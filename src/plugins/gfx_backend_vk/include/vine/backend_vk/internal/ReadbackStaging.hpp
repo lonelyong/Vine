@@ -19,7 +19,8 @@ VN_BACKEND_VK_NS_BEGIN
 enum class StagingRefusal : std::uint8_t
 {
     Ok,          // The copy is ready: record into commands() and run() it.
-    Unsupported, // No host-visible coherent memory type serves the buffer: this device cannot copy to the host.
+    Unsupported, // This device cannot copy THIS picture to the host: no host-visible coherent memory type serves the
+                 // buffer, or the picture is larger than any buffer the device can create (see MemoryAllocator::acceptsBufferSize).
     Failed,      // A Vulkan object could not be created (out of memory, a lost device).
 };
 
@@ -95,8 +96,9 @@ class VN_BACKEND_VK_API ReadbackStaging final
      * @param allocator    The device's memory pool (the buffer's slice comes from it, borrowed).
      * @param queue_family The queue family the copy's OWN command pool belongs to (the device's graphics family).
      * @param bytes        How many bytes the copy will write (width * height * texel size).
-     * @return Ok when @ref commands may be recorded; Unsupported when no host-visible coherent memory type exists;
-     *         Failed when a Vulkan object could not be created.
+     * @return Ok when @ref commands may be recorded; Unsupported when this device cannot copy the picture in one buffer
+     *         (no host-visible coherent memory type, or a picture above the device's `maxBufferSize`); Failed when a
+     *         Vulkan object could not be created.
      */
     [[nodiscard]] StagingRefusal open(const VolkDeviceTable& table,
                                       VkDevice               device,

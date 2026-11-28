@@ -2,6 +2,7 @@
 #include <vine/String.hpp>
 
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -152,6 +153,47 @@ TEST(String, NumericConversions)
 
     EXPECT_DOUBLE_EQ(vn::String(u8"not-a-number").toDouble(&ok), 0.0);
     EXPECT_FALSE(ok);
+}
+
+TEST(String, NumberSpellsEveryIntegerType)
+{
+    EXPECT_EQ(vn::String::number(0).as_std_u8str(), std::u8string(u8"0"));
+    EXPECT_EQ(vn::String::number(-42).as_std_u8str(), std::u8string(u8"-42"));
+    EXPECT_EQ(vn::String::number(INT_MAX).as_std_u8str(), std::u8string(u8"2147483647"));
+    EXPECT_EQ(vn::String::number(INT_MIN).as_std_u8str(), std::u8string(u8"-2147483648"));
+    EXPECT_EQ(vn::String::number(UINT_MAX).as_std_u8str(), std::u8string(u8"4294967295"));
+    EXPECT_EQ(vn::String::number(LLONG_MIN).as_std_u8str(), std::u8string(u8"-9223372036854775808"));
+    EXPECT_EQ(vn::String::number(ULLONG_MAX).as_std_u8str(), std::u8string(u8"18446744073709551615"));
+    // size_t is `unsigned long` here and `unsigned long long` on Windows: both overloads spell the same digits.
+    EXPECT_EQ(vn::String::number(std::size_t{ 7 }).as_std_u8str(), std::u8string(u8"7"));
+}
+
+TEST(String, NumberSpellsAnyBaseFromTwoToThirtySix)
+{
+    EXPECT_EQ(vn::String::number(255, 16).as_std_u8str(), std::u8string(u8"ff"));
+    EXPECT_EQ(vn::String::number(-255, 16).as_std_u8str(), std::u8string(u8"-ff"));
+    EXPECT_EQ(vn::String::number(255, 2).as_std_u8str(), std::u8string(u8"11111111"));
+    EXPECT_EQ(vn::String::number(35, 36).as_std_u8str(), std::u8string(u8"z"));
+    EXPECT_EQ(vn::String::number(ULLONG_MAX, 16).as_std_u8str(), std::u8string(u8"ffffffffffffffff"));
+}
+
+TEST(String, NumberRefusesABaseOutsideTwoToThirtySix)
+{
+    // No digit alphabet exists below 2 or above 36: the answer is empty, not a wrapped or truncated spelling.
+    EXPECT_TRUE(vn::String::number(1, 1).empty());
+    EXPECT_TRUE(vn::String::number(1, 0).empty());
+    EXPECT_TRUE(vn::String::number(-1, 37).empty());
+    EXPECT_TRUE(vn::String::number(1, -16).empty());
+    // The unsigned body is its own copy of the rule, so it needs its own witness.
+    EXPECT_TRUE(vn::String::number(1U, 37).empty());
+}
+
+TEST(String, NumberSpellsTheWidestValueWithoutTruncation)
+{
+    // The longest spelling any overload produces: a sign, the one bit, and 63 zeros - what the digits' buffer must hold.
+    const vn::String binary = vn::String::number(LLONG_MIN, 2);
+    EXPECT_EQ(binary.size(), 65u);
+    EXPECT_EQ(binary.as_std_u8str(), std::u8string(u8"-1") + std::u8string(63, u8'0'));
 }
 
 TEST(String, Local8BitAsciiRoundTrip)

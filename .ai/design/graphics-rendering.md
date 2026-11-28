@@ -404,8 +404,8 @@ two had already declared the target filled), and the second silenced a report a 
 |---|---|---|
 | F11 | produced | `ImageRef` = target + attachment (+ depth); one producer per frame. |
 | F12 | imported | `Texture` + revision + an optional `Sampler`; the upload key is `(Texture*, revision)`. |
-| F13 | Narrow binding | `ProducedImage` binds only the declared attachment; `ProducedTarget` keeps the whole target. |
-| F14 | Full-screen ABI | Source colour attachments occupy 0..C-1, depth follows, imported sources fill the remaining bindings in declaration order. |
+| F13 | Declared, not narrowed | `ProducedImage` names ONE attachment and `ProducedTarget` the whole target, and the identity decides the frame's wiring (which producer, which attachment, which edge) - but a full-screen program reads the source by SAMPLER BINDING (`F14`), so declaring one image of an MRT target does not hide its other attachments from a program that reads them. Binding exactly the declared image is backlog `T82` |
+| F14 | Full-screen ABI | Source colour attachments occupy 0..C-1 and the source's sampleable depth picture sits at C; a source with no depth picture (or with `kFullscreenSamplerBindings` colours, which fill every binding) leaves that slot on the stand-in. An imported source (`byTexture`) of a full-screen pass is resolved, ordered and kept alive by its declaration but never uploaded or bound by the draw - it is backlog `T82` |
 | F15 | Sampler | min/mag, mipmap, address, border, anisotropy, lod bias, LOD range; cached by value. |
 | F27 | One input list | `PassDesc::inputs`: one `ImageInput` per declaration, each naming one identity (`byImage` / `byTarget` / `byName` / `byTexture`); resolution, edges, wiring checks, the frame table and `Plan::describe` read that one list in declaration order (2.13). |
 | F31 | One writer predicate | `RenderPass::writesTarget()`: the pass changes its target when it issues a packet or announces an attachment policy (a clear is a write). The scheduler's producer edges, the produced table and the wiring's filler check read that one answer (2.16). |
@@ -609,7 +609,7 @@ two had already declared the target filled), and the second silenced a report a 
 | T1 | `RenderTargetTest` / `VkMsaaTest` / `VkContentDrawTest` / `VkContentTargetTest`. |
 | T2 | A 1-sample triangle edge has 0 blended pixels; 4 samples > 0; the interior is still a solid colour. |
 | T3 | A 4-sample depth is readable and has no intermediate values; after resolve it matches the 1-sample one point by point. |
-| T4 | `VkContentDrawTest.AFullscreenCopySamplesTheSourceTarget` / `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays` / `ABaseColorTextureIsUploadedAndSampled` / `ACubeMapIsUploadedWithEveryFaceAndSampled` / `ColorTest` / `ColorfTest` / `ShaderAbiTest`. |
+| T4 | `VkContentDrawTest.AFullscreenCopySamplesTheSourceTarget` / `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays` / `ABaseColorTextureIsUploadedAndSampled` / `ACubeMapIsUploadedWithEveryFaceAndSampled` / `ColorTest` / `ColorfTest` / `ShaderAbiTest`, and the depth slot (`F14`): `VkDeferredTest.AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours` (a one-colour source at binding 1 and the four-colour G-buffer at binding 4, two frames, the driver's own layout verdict asserted). |
 | T5 | Shadows: the ground darkens with a casting light; without one the evidence is byte-identical. |
 | T6 | The dynamic-state list: every item the command's `record()` writes is declared in the pipeline (witness: `../bugs/vsg-depth-bias-not-declared-dynamic.md`). |
 | T7 | Every colour format: `VkContentTargetTest.AColourFormatBuildsExactlyWhenTheDeviceBacksItAndTheEightBitFamilyReadsBack` (agreement between the device mask and the build path, plus the 8-bit readback values), `VkBackendTest.AColourFormatIsATargetOnlyWhenTheDeviceBacksEveryUse` (mapping, names, all-or-nothing feature rule), `CoreReadbackTest.TheTablesAnswerATexelWidthOrNothingAndCoverBothSides`, `RenderTargetTest.MultipleColorAttachments`. |
@@ -630,6 +630,15 @@ See `../backlog/graphics.md`; open items stay by trigger condition.
 ### 9.3 Compatibility / migration
 
 Old names/paths appear only in §7's rejected options or in git history; new code follows §4's interfaces.
+
+2026-11-28 - the backend contract has a frozen surface (`VN_RENDER_BACKEND_ABI_VERSION` `4u`): `Capabilities::Limits`
+gained `max_target_extent`, which `capabilities()` returns BY VALUE across the module boundary, so a backend module
+built against `3u` must be rebuilt. The revision was bumped LATE (the field landed at `3u` first);
+`scripts/check_backend_abi.py` (ctest `backend_abi`) now freezes the contract headers' declarations in
+`scripts/backend_abi_baseline.txt` and refuses a changed surface at an unchanged revision. What a host must change:
+recompile every backend module; a host that reads `max_target_extent` from a `3u` module would otherwise read whatever
+its caller's memory held. What a module must change: nothing beyond the rebuild - the field is trailing and
+defaulted.
 
 2026-11-26 - the frame's three workload counts have one width (`BC-45`): `FrameCounts`, `PrepareReport`, `FrameResult`
 and `FrameCounters` all use `std::uint64_t` for `passes` / `draw_packets` / `draws`, and `drawItemsOf` no longer clamps a

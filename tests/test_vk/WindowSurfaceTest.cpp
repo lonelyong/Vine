@@ -6,7 +6,9 @@
  * machine's surfaces give - every one of them supports colour attachments, prefers an 8-bit sRGB pair and states a
  * current extent. The resolution is a pure function of the surface's answers (review 29), so the synthetic table below
  * pins the branches no desktop produces: the `VK_FORMAT_UNDEFINED` sentinel, a free surface's clamp, the image-count cap,
- * the composite-alpha fallback and the one refusal that means "this surface cannot be drawn into".
+ * the composite-alpha fallback, the format RANK (which pair wins when a surface lists several) and the one refusal that
+ * means "this surface cannot be drawn into". Each refusal's sentence is pinned beside its value (review 31), because a
+ * cause that reaches a host without its words is a cause the host cannot act on.
  *
  * THE PREMISE OF EVERY CASE IS A SURFACE THAT ALLOWS A WINDOW TARGET: `allowedCapabilities()` states one, and each case
  * changes only the field it is about - so a case that goes red because the defaults stopped being allowed is telling the
@@ -26,6 +28,7 @@
 namespace
 {
 
+using vn::backend_vk::surfaceRefusalSentence;
 using vn::backend_vk::surfaceSwapchain;
 using vn::backend_vk::SurfaceRefusal;
 using vn::backend_vk::SurfaceSwapchain;
@@ -175,6 +178,59 @@ TEST(VkWindowSurfaceTest, ASurfaceWhoseImagesCannotBeDrawnIntoIsRefusedWithItsCa
     VkSurfaceCapabilitiesKHR allowed  = allowedCapabilities();
     const SurfaceSwapchain   accepted = surfaceSwapchain(allowed, formats, 0U, 0U);
     EXPECT_TRUE(accepted.ok());
+}
+
+TEST(VkWindowSurfaceTest, TheFirstPairOfTheHighestRankWinsWhateverOrderTheSurfaceLists)
+{
+    const VkSurfaceCapabilitiesKHR capabilities = allowedCapabilities();
+
+    // AN 8-BIT SRGB PAIR BEATS A WIDER SRGB PAIR LISTED BEFORE IT: the rank is the FORMAT, not the position.
+    const VkSurfaceFormatKHR wide_first[] = { VkSurfaceFormatKHR{ VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+                                              sRGBPair() };
+    const SurfaceSwapchain  wide        = surfaceSwapchain(capabilities, wide_first, 0U, 0U);
+    ASSERT_TRUE(wide.ok());
+    EXPECT_EQ(wide.format.format, VK_FORMAT_B8G8R8A8_SRGB);
+
+    // ANY SRGB COLOUR SPACE BEATS A FIRST ENTRY THAT IS NOT SRGB: the surface's order is its preference only WITHIN a
+    // rank, so a picture that decodes is worth more than the position the surface gave a linear-space pair.
+    const VkSurfaceFormatKHR space_later[] = {
+        VkSurfaceFormatKHR{ VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_DCI_P3_NONLINEAR_EXT },
+        VkSurfaceFormatKHR{ VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+    };
+    const SurfaceSwapchain spaced = surfaceSwapchain(capabilities, space_later, 0U, 0U);
+    ASSERT_TRUE(spaced.ok());
+    EXPECT_EQ(spaced.format.format, VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+}
+
+TEST(VkWindowSurfaceTest, AtTheSameRankTheEarlierPairWins)
+{
+    const VkSurfaceCapabilitiesKHR capabilities = allowedCapabilities();
+
+    // TWO PAIRS OF ONE RANK: the first one the surface lists is its preference - a later entry of the same rank does
+    // not override an earlier one.
+    const VkSurfaceFormatKHR same_rank[] = { VkSurfaceFormatKHR{ VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+                                             VkSurfaceFormatKHR{ VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR } };
+
+    const SurfaceSwapchain shape = surfaceSwapchain(capabilities, same_rank, 0U, 0U);
+
+    ASSERT_TRUE(shape.ok());
+    EXPECT_EQ(shape.format.format, VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+}
+
+TEST(VkWindowSurfaceTest, EveryRefusalHasItsOwnSentenceAndNoneHasNone)
+{
+    // THE SENTENCE IS PART OF THE VOCABULARY: the device reports the acquire's `why` verbatim, so a refusal whose
+    // sentence is empty would reach a host as a generic "the next image could not be acquired" with its cause lost.
+    EXPECT_TRUE(surfaceRefusalSentence(SurfaceRefusal::None).empty()) << "None is not a refusal, so it has no sentence";
+    const vn::String no_formats = surfaceRefusalSentence(SurfaceRefusal::NoFormats);
+    const vn::String zero       = surfaceRefusalSentence(SurfaceRefusal::ZeroExtent);
+    const vn::String no_colour  = surfaceRefusalSentence(SurfaceRefusal::NoColorUsage);
+    EXPECT_FALSE(no_formats.empty());
+    EXPECT_FALSE(zero.empty());
+    EXPECT_FALSE(no_colour.empty());
+    EXPECT_NE(no_formats, zero) << "two causes must not share one sentence";
+    EXPECT_NE(zero, no_colour);
+    EXPECT_NE(no_formats, no_colour);
 }
 
 TEST(VkWindowSurfaceTest, AZeroExtentAndAnEmptyFormatListAreTheOtherTwoRefusals)

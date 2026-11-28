@@ -2584,10 +2584,12 @@
   two threads - the compile added the describe share, `publishEngineMicros` added the engine share at the START OF THE
   NEXT frame. So after `waitForFrame(N)` a host saw N's half number, the last frame ever run never got one, a `prepare()`
   zeroed the slot it had just completed, and the two threading modes meant two different things.
-- **The shape now**: `detail::PassCost { const void* pass; std::uint64_t micros; }`, one per slot on
+- **The shape now**: `detail::PassCost { std::uint64_t registration; std::uint64_t micros; }`, one per slot on
   `detail::EngineFrame::pass_costs`; both halves add their share to the frame they own;
   `FramePump::publishAnswer(FrameResult, span<const PassCost>)` publishes it under the answer's lock;
-  `SessionShape::frameTable(span<const PassCost>)` joins BY PASS IDENTITY (positional folding is a silently wrong number).
+  `SessionShape::frameTable(span<const PassCost>)` joins BY THE ROW'S REGISTRATION TICKET (positional folding is a
+  silently wrong number, and the pass node's address is not identity - a replacement node often reuses the removed
+  node's block; measured 2026-11-28: 2251 us inherited by a pass that had never run).
   Deleted: `Slot::record_micros`, `addEngineMicros`, `publishEngineMicros`, `note/takePendingMicros`, `engine_micros`, the
   `!threaded()` branch in `runEngineHalf`, and the compile's second walk over the slots.
 - **Never put a per-frame measurement in a session cell** - the two-writer cell is the defect. Peers agree: Filament's
@@ -3686,3 +3688,176 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Gates.** `test_vk` 258/258 (48 suites), `test_graphics` 714/714, doc + static gates 0, build 0 warnings.
 - **Next.** "What does the memory heap allow": `memoryHeaps[].size` and `maxMemoryAllocationCount` are read by nobody;
   the pool can only learn "out of device memory" from the driver after the attempt.
+
+### 2026-11-28 - review 31: the surface resolved once (one rank, one sentence, one count)
+
+- **Landing.** `formatRank(VkSurfaceFormatKHR)` (`constexpr`, `WindowTarget.cpp` file scope) ranks 2 = 8-bit sRGB image
+  format, 1 = any `SRGB_NONLINEAR` colour space, 0 = else; `surfaceSwapchain` takes the FIRST pair of the highest rank
+  in ONE scan. The two scans it replaced (an sRGB one, then an 8-bit one overriding it) were behaviourally identical but
+  stated the priority through loop order.
+- **Also landed.** `surfaceRefusalSentence(SurfaceRefusal)` (declared in `WindowTarget.hpp`, defined in
+  `WindowTarget.cpp`): one home for the words of each cause, printed by `createSwapchain`. `createSwapchain`'s format
+  listing now separates its two facts - a FAILED query says "the format list could not be read", an empty list reaches
+  `SurfaceRefusal::NoFormats` - and `formats.resize(format_count)` makes the listing call the authority on its own count.
+  `WindowTarget::imageIndex()` deleted (no consumer, `G8`); the class note's "first acquire builds the chain" corrected
+  (`attach` builds it).
+- **Why the rank is the engine's rule, not taste.** Passes write linear, an off-screen 8-bit target stores linear
+  (`RenderTarget::ColorFormat`, `ADR-2026-11-26-linear-light-is-encoded-by-the-target-format`), and the presenting
+  target's `*_SRGB` format is where the encode happens. wgpu sorts the surface's list with
+  `sort_by_key(|fc| !fc.format.has_srgb_suffix())` and documents the first entry as preferred; vk-bootstrap's default
+  desired pairs are the two 8-bit sRGB pairs with `available_formats[0]` as fallback.
+- **Witness.** `VkWindowSurfaceTest` 8 -> 11: `TheFirstPairOfTheHighestRankWinsWhateverOrderTheSurfaceLists`,
+  `AtTheSameRankTheEarlierPairWins`, `EveryRefusalHasItsOwnSentenceAndNoneHasNone`. Mutations: `>` -> `>=` reddens only
+  the same-rank case; dropping the rank-2 tier reddens the wide-pair case plus the earlier sRGB preference case; a
+  shared sentence reddens the sentence case. Restored-identical, 261/48 green.
+- **Trap recorded.** Restoring a mutated file with `copy2`/`copyfile` keeps the mtime and ninja then does NOT rebuild -
+  the battery must REWRITE the file (or `touch` it) between arms, else the next arm measures the previous binary.
+- **Examined, not changed.** `compatibility()` does two `push_back`s into empty vectors per call (two allocations per
+  window pass by construction): the copy lands in `PassTarget`'s per-frame snapshot by design, so an optimisation
+  belongs there (`G10` costed). The composite-alpha fallback's last arm needs no test because Vulkan states
+  `supportedCompositeAlpha` has at least one bit set.
+- **Gates.** `test_vk` 261/261 (48 suites), `test_graphics` 714/714, doc + static gates 0, build 0 warnings.
+- **Next.** Review 30 §6 still names the next NEW seam: the memory heap (`memoryHeaps[].size`,
+  `maxMemoryAllocationCount` read by nobody).
+
+### 2026-11-28 - review 32: the device's largest allocation (one ceiling, one clause)
+
+- **Landing.** `MemoryAllocator::open` takes `max_allocation_bytes`
+  (`VkPhysicalDeviceMaintenance3Properties::maxMemoryAllocationSize`, read by `Device::initialize` beside
+  `vkGetPhysicalDeviceMemoryProperties`; 0 = not read). `Impl::ceilingOf(type)` = the smaller of the type's heap and
+  that maximum (stated 0 = unknown, never "nothing fits"). `allocate` refuses `requirements.size > ceiling` BEFORE the
+  block scan as `MemoryRefusal::BeyondAllocationLimit` (report gains `limit_bytes`); `createBlock` clamps `wanted` to
+  the ceiling so the 64 KiB rounding cannot cross it. `memoryRefusalClause(refusal)` (next to the enum, null for `Ok`)
+  is now the one home of each refusal's lead clause; the device's switch spells only code/category/severity.
+- **Why it is a refusal and not an OOM.** `VUID-vkAllocateMemory-pAllocateInfo-01713` makes `allocationSize` above the
+  heap INVALID, and `maxMemoryAllocationSize` is "even if there is more space available in the heap" with a spec floor
+  of only 1 GiB - so above it the driver answers `VK_ERROR_OUT_OF_DEVICE_MEMORY` although releasing cannot help. The
+  correct repair is "the resource must shrink", so it is its own value
+  (`vk.memory.beyond_allocation_limit`, Warning / UnsupportedRequest).
+- **Correction of the previous note.** Review 31's "Next" said `memoryHeaps[].size` is read by nobody - WRONG: the
+  pool already read it (`heapBytesOf`) to cap the first block at an eighth of the heap. What nobody read was the
+  HEAP AS A CEILING and `maxMemoryAllocationSize` at all. Lesson: a "next seam" line is a claim, and the census
+  that opens the next round must re-check it before it is trusted.
+- **Witness.** Six new `VkMemoryAllocatorTest` cases: above-heap refused without a driver call (creator never reached,
+  report carries request + ceiling), above-`maxMemoryAllocationSize` refused with heap room, request AT the ceiling
+  still reaches the driver, block rounded to 64 KiB stays inside the ceiling, unstated ceiling refuses nothing, every
+  refusal has its own clause. `test_vk` 261 -> **267** (48 suites).
+- **Mutations** (each restored by REWRITING the source, ninja rebuilt every arm): M1 guard off -> the two refusal
+  cases; M2 `>` -> `>=` -> the boundary case; M3 clamp off -> the rounding case (message names the block past the
+  heap); M4 heap-only `ceilingOf` -> the max-alloc case; M5 one clause removed -> the vocabulary case; M6 0 read as a
+  ceiling -> the unstated case. Restored tree: 0 markers, 267/267, 714/714, 0 warnings.
+- **Examined, not changed.** `maxMemoryAllocationCount` stays unread (floor 4096 vs a handful of blocks; exceeding it
+  is UB, "may return TOO_MANY_OBJECTS" - nothing to check without tracking allocations the pool does not own, `G8`);
+  no `VK_EXT_memory_budget` (policy advice, and §2.12 has no eviction ladder); the ceiling stays per memory type, not
+  a model of total heap occupancy.
+- **Gates.** `test_vk` 267/267 (48 suites), `test_graphics` 714/714, doc gates (ai/docs/cross-refs/doc-symbols) and
+  the static gates 0, build 0 warnings.
+- **Next.** "What may a `VkBuffer` be": `maxBufferSize` (maintenance4, core 1.3) and
+  `maxStorageBufferRange` / `maxUniformBufferRange` are read by nobody; census first (creation bound vs descriptor
+  range bound), then a refusal where the size is decided.
+
+### 2026-11-28 - review 33: what a buffer may be (one factory, `maxBufferSize`)
+
+- **The seam.** Review 32's "next" named `maxBufferSize`; the census found the bigger fact: a `VkBuffer` was created in
+  THREE spellings (ContentAbi's factory, a verbatim copy in `ContentImages`, an inline sequence in `ReadbackStaging`),
+  so any creation rule was one-path-at-a-time. The copy is the finding; the missing ceilings are what it would have
+  missed.
+- **Landed.** `HostBuffer.hpp` holds `detail::createHostBuffer` / `destroyBuffer` (the one creation site, its own header
+  so `ReadbackStaging` includes it without the content vocabulary). `MemoryAllocator::open` takes `max_buffer_bytes`;
+  `acceptsBufferSize` refuses `BeyondBufferLimit` (`limit_bytes` = ceiling) or `InvalidRequest` (zero) through the one
+  sink; `Device::initialize` reads maintenance3 + maintenance4 in ONE `vkGetPhysicalDeviceProperties2`. New code
+  `vk.memory.beyond_buffer_limit` (Warning / UnsupportedRequest), clause + vocabulary walk (9 causes), sentence names a
+  buffer ("could not be created", "the largest buffer ... is"). Readback maps `NoType` / `BeyondAllocationLimit` /
+  `BeyondBufferLimit` / `InvalidRequest` to `StagingRefusal::Unsupported`. Uniform descriptor ranges: one
+  `static_assert` (<= 16384) beside the push-range floor. The `vk.content.uniform_ring_full` note no longer promises
+  growth.
+- **Facts to keep.** `maxBufferSize`'s spec floor is **2^30 (1 GiB)**, NOT 4 GiB-1 (this machine states 0xffffffff;
+  the floor is what a floor device gives); `maxMemoryAllocationSize`'s floor is also 2^30, and the two ceilings are
+  INDEPENDENT (here 2 GiB vs 4 GiB-1). wgpu reads both and refuses `MaxBufferSize{requested, maximum}`; VMA checks
+  neither.
+- **Witness.** 5 cases: over-ceiling refused with a null buffer and no allocation, and the size AT the ceiling created;
+  zero refused (`InvalidRequest`, one report, no allocation); unstated ceiling (0) refuses nothing; the sink report
+  carries requested + limit; the readback answers `Unsupported`. `test_vk` 267 -> **272** (48 suites).
+- **Mutations.** M1 factory skips the ask -> the over-ceiling and zero cases; M2 `>` -> `>=` -> the at-ceiling half;
+  M3 zero rule dropped -> the zero case; M4 `open` stores 0 -> the three ceiling cases; M5 readback maps to `Failed` ->
+  the readback case; M6 clause null -> the vocabulary walk ("value 5"). Restored: 0 markers, 272/272, 714/714,
+  0 warnings.
+- **Gate lesson.** `check_vk_buffer_creation.py`'s first run printed 10 findings, ALL in comments - a "second creation
+  site" rule must scan CODE. It now strips line/block comments (a small state machine; `//` and `/*` in strings are a
+  documented non-goal) and was probed with a real second spelling (1 finding, exit 1). A gate that has only ever been
+  green is not evidence.
+- **Examined, not changed.** T67 stays trigger-gated (this machine: one heap whose one type is device-local AND
+  host-visible, so the trigger is not hit) - and this round made its fix a one-function change. No runtime read of
+  `maxUniformBufferRange` (compile-time floor); `maxStorageBufferRange` has no consumer. The ring's refused growth is
+  reported by the pool's own refusal, not by a new episode.
+- **Gates.** `test_vk` 272/272, `test_graphics` 714/714, doc gates (ai-docs / docs / cross-refs / doc-symbols) and the
+  static gates 0, `vk_buffer_creation` 0 in 52 file(s) with 2 factory mentions, diagnostics 117/117 registered, build
+  0 warnings.
+
+## Review 34 (2026-11-28): the backend contract surface is frozen at `4u`
+
+- **The revision had no lock.** `Capabilities::Limits` gained `max_target_extent` in `9c2d3b47` while
+  `VN_RENDER_BACKEND_ABI_VERSION` stayed `3u`; `capabilities()` returns `Capabilities` BY VALUE, so a module built at
+  `3u` is accepted by the registry and writes the shorter struct into the host's return slot - the host reads a garbage
+  extent ceiling. The registry's check can only refuse a module that states its own revision; the host's half had no
+  mechanism. Now `4u`.
+- **The gate.** `scripts/check_backend_abi.py` (ctest `backend_abi`) hashes the quoted-include closure of the contract
+  headers a module implements or reads by value (57 headers, 758 declarations: class/struct/enum heads, `virtual`s,
+  data members at type scope, enum bodies; comments stripped) against `scripts/backend_abi_baseline.txt`, an
+  append-only `<revision> <sha256>` history. To move the surface: bump the `#define`, run
+  `python3 scripts/check_backend_abi.py --print-baseline`, append the line in the same change. Probes: one field added
+  at a frozen revision -> 1 finding; header `3u` vs baseline `4u` -> 1; restored -> 0.
+- **A limit is refused or clamped, and the field says which.** Target SHAPES are refused before creation
+  (`max_samples`, `max_color_attachments`, `max_target_extent`); QUALITY values are clamped (`max_anisotropy` ->
+  `samplerFor`; `max_line_width` -> `recordRasterState`). The `Limits` class note claimed "refused, never silently
+  lowered" for all five; corrected.
+- **Recorded, not done.** `T80` attachment load/store has a group boolean AND a per-attachment list (peers have only the
+  latter); `T81` shader input is GLSL source only (peers take bytecode). Both trigger-gated.
+- **Examined, no finding.** No umbrella header (57-header closure in every TU; guide 5.1 is the map), `Device.cpp`'s
+  4636 lines (units already separate), one frame in flight (`ADR-2026-11-15`), the honest-default rule (every default
+  on `RenderDevice` / `RenderFrameExecutor` read against its note: none lies).
+- **Verified.** Build 0 errors / 0 warnings; ctest `backend_abi` green; `test_graphics` 714/714, `test_vk` 272/272;
+  doc gates 0/0/0/0 (279 notes / 60 docs); static gates 0 (include hygiene 1175, api-style 0 new / 1 baseline, public
+  docs 0 new / 0 stale / 101 files, export 20/20, vk_exposure 0, diagnostics 117/117).
+
+## Review 35 (2026-11-28): the frame table's cost join uses the row's ticket
+
+- **The defect**: `detail::PassCost` held the pass NODE's address and `SessionShape::frameTable` joined on it. A
+  whole-session plan removes a row before the replacement node is allocated, so the allocator hands the removed
+  node's block to its successor and a pass that had never run reported the removed pass' **2251 us**. Silent: the
+  number is the one a host reads to pick a pass to profile.
+- **The fix**: `PassCost::registration` (`SessionShape::Slot::registration`, monotonic, never handed out twice) filled
+  in `EngineCompile` and joined in `frameTable`; `graphics-architecture.md` 2.20 gained the fifth spelling ("a row
+  across frames"), `graphics-threading.md` 2.12's "BY PASS IDENTITY" claim corrected, `FrameTable.hpp` says a
+  replacement answers 0.
+- **Witness**: `RenderEngineTest.ARecycledPassAddressDoesNotInheritTheRemovedPassesCost` - red-first at 2251 vs 0,
+  with the address-reuse precondition asserted (the `Z32` shape); green after. Mutation `cost.registration != 0U`
+  (any answered row is taken) reddens it AND `TheFrameTableCarriesWhatEachPassLastCost`; restored by rewriting.
+- **Trap**: a class note can call a token "identity" while it is a stand-in. An address is identity only in 2.20's
+  backend-table shape, where the table HOLDS the object; a cross-frame join must use a ticket.
+
+
+## Review 36 (2026-11-28): the full-screen ABI's depth slot is bound
+
+- **The defect**: `kFullscreenSamplerBindings` (5) says the fifth binding is the source's DEPTH ("four colour
+  attachments and its depth"), `graphics-rendering.md` F14 says "depth follows", `ImageSource` says a full-screen
+  draw binds "(and its depth)" - and `ContentDraw::recordFullscreen` filled every slot past `color_views` with the
+  1x1 white stand-in. A full-screen program reading the depth sampled a constant; measured red-first: source depth
+  0.2500, copy `(255,255,255,255)`.
+- **The fix**: `FullscreenSource::depth_view` (`TargetObjects::depthPictureView()`, null for colour-only and
+  borrowing sources) bound at binding `views.size()` when the ABI has a slot; the source-sampling loop moves the
+  depth picture to the sampled layout through `transitionDepthPicture` (the shadow map's own verb) and logs it in
+  `MovedLayout{depth_picture=true}` so a frame that never reaches the queue restores the record.
+- **Witness**: `VkDeferredTest.AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours` - one-colour
+  source at binding 1 and the four-colour G-buffer at binding 4, two frames (layout round trip), green at
+  `(64,0,0,255)` for depth 0.25 with the uncovered corner 0.
+- **Mutations**: (A) never bind the depth view -> both blocks red (stand-in); (B) bind it but skip the layout move
+  -> red only through the DRIVER SINK (`VUID-vkCmdDraw-imageLayout-00344`, "doesn't match the previous known layout
+  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL") - the pixels stay green on lavapipe, so a layout fact needs
+  the validation layer as its instrument; (C) hard-code the slot to 1 -> red on the four-colour block only.
+- **Recorded `T82`**: `byImage` does not narrow (the declaration names the wiring identity; the PROGRAM's binding
+  picks the texel) and an imported texture on a full-screen pass is resolved, ordered and kept alive but never
+  uploaded or bound. F13/F14 corrected to the shipped rule.
+- **Trap**: a capability can be stated by a constant, a set layout and three design sentences and still be
+  unreachable, because the recorder is the only place that decides what is BOUND. Read the recorder against the
+  constant, not the constant against itself.

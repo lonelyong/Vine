@@ -155,12 +155,12 @@ void SessionShape::compileFrame()
     plan_rows_.reserve(slots_.size());
     // THE FRAME'S COST TABLE, reset to one zeroed entry per registered slot: the costs belong to THIS frame, and a pass
     // that does not run in it (disabled, or dropped by a cycle) stays at 0 without a second walk over the slots. The
-    // token is the pass itself, so the number can still be attributed after a plan change retires or re-orders rows
-    // (see detail::PassCost).
+    // token is the ROW'S REGISTRATION TICKET, not the node's address: a plan change retires and replaces rows, and the
+    // allocator hands the removed node's block to its replacement (see detail::PassCost).
     frame_->pass_costs.assign(slots_.size(), PassCost{});
     for (std::size_t index = 0; index < slots_.size(); ++index) {
-        Slot& slot                     = slots_[index];
-        frame_->pass_costs[index].pass = slot.pass.get();
+        Slot& slot                           = slots_[index];
+        frame_->pass_costs[index].registration = slot.registration;
         PlanRow row;
         row.pass    = slot.pass.get();
         row.content = slot.pass != nullptr ? slot.pass->content() : nullptr;

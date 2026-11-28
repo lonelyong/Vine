@@ -73,3 +73,12 @@ add_subdirectory(test_logging)
 add_test(
     NAME check_translations
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_translations.py --require-lupdate)
+
+# THE BACKEND CONTRACT IS FROZEN AT ITS REVISION (.ai/design/graphics-architecture.md 2.16): a backend module is
+# compiled against VN_RENDER_BACKEND_ABI_VERSION, and a value type or virtual set that crosses the boundary moves the
+# revision with it. The registry already refuses a module that states another revision; this gate covers the other
+# direction - a host whose surface moved while the number did not - because measured 2026-11-28 the Capabilities
+# struct gained a field at an unchanged revision, and a stale module would have returned the shorter struct by value.
+add_test(
+    NAME backend_abi
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_backend_abi.py --root ${CMAKE_SOURCE_DIR})

@@ -646,6 +646,58 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   pinned by the same `GRAPHICS_BIT` that selects the family, so the copy paths stay unchecked by construction
   (mutations: the floor weakened to `> 0` reddens exactly the 20-bit case, and disabling only the pool reddens both
   `VkPassTimingTest` cases - wgpu asks the same value the same way).
+- `graphics-2026-11-28-review-31.md` — the thirty-first pass, a SIMPLIFICATION of the seam review 29 opened rather than
+  a new one: the format pair was chosen by two sequential scans whose priority existed only as loop order (now
+  `formatRank` and one scan), the "why a surface allows no chain" sentence was spelt twice while a FAILED format query
+  was reported as "offers no formats" (now `surfaceRefusalSentence` is the one home, the query failure has its own
+  sentence, and the list is resized to the count the listing call wrote), the class note claimed the first `acquire`
+  builds the chain (`attach` builds it), `SurfaceSwapchain`'s "every field is one the surface states" was false for
+  exactly three fields, and `imageIndex()` had no consumer (deleted). Three cases pin the rank and the sentences; the
+  `>` -> `>=` mutation, the dropped rank-2 tier and a shared sentence each redden exactly their own case.
+- `graphics-2026-11-28-review-32.md` — the thirty-second pass, the seam review 31 §6 named: "what does the memory heap
+  allow". The pool read a memory type's heap only to cap its first block at an eighth of it, so a request above the
+  heap became `vkAllocateMemory` with `allocationSize` above the heap - a valid-usage violation
+  (`VUID-vkAllocateMemory-pAllocateInfo-01713`) - and `maxMemoryAllocationSize` (the platform's per-allocation ceiling,
+  spec floor 1 GiB, "even if there is more space available in the heap") was read by nobody, so a resource above it
+  answered "out of memory" although no release can help. Both facts are now one `ceilingOf`: requests above it are
+  `BeyondAllocationLimit` before the driver is asked, every block is clamped inside it, the report carries the ceiling,
+  and each refusal's lead clause is a tested value (`memoryRefusalClause`) instead of a literal per switch arm. Six
+  mutations (guard off, `>=`, clamp off, heap-only ceiling, missing clause, 0 read as a ceiling) each redden exactly
+  their own case; `test_vk` 267 / 48.
+- `graphics-2026-11-28-review-33.md` - the thirty-third pass, the seam review 32 §6 named: "what may a `VkBuffer`
+  be". A buffer was created in three spellings (the factory, a verbatim copy in `ContentImages`, an inline sequence in
+  `ReadbackStaging`), and none consulted `maxBufferSize` (`VUID-VkBufferCreateInfo-size-06409`, spec floor 1 GiB) or the
+  zero-size rule (`-00912`). The factory is now the one creation site (its own `HostBuffer.hpp`, so a low-level unit
+  includes it without the content ABI), the pool answers both size rules (`acceptsBufferSize` -> `BeyondBufferLimit` /
+  `InvalidRequest`, reported with the ceiling), the readback maps them to `Unsupported`, the uniform descriptor ranges
+  are a compile-time floor assertion, and ctest `vk_buffer_creation` keeps a second `VkBufferCreateInfo` out (comments
+  stripped: the first version counted ten findings, all in prose). Six mutations plus a gate probe redden exactly their
+  own cases; `test_vk` 272 / 48.
+- `graphics-2026-11-28-review-34.md` — the thirty-fourth pass, the first that reads the WHOLE graphics module and its
+  shipped backend against peer engines rather than one seam: the abstraction map (frame submission, pass graph, binding,
+  pipeline state, lifetime, capabilities, error reporting, module ABI, shader input, attachment load/store) and one live
+  defect — `Capabilities::Limits` gained `max_target_extent` in `9c2d3b47` while `VN_RENDER_BACKEND_ABI_VERSION` stayed
+  `3u`, and `capabilities()` returns the struct BY VALUE, so a stale module hands back the shorter layout and the host
+  reads a garbage ceiling. Fixed as `4u` plus an append-only surface gate (`scripts/check_backend_abi.py`, ctest
+  `backend_abi`: 57 contract headers, 758 declarations; a field added at a frozen revision and a header/baseline
+  disagreement are each red, then restored). The `Limits` class note now states which fields are refused and which are
+  clamped; `T80` (group + per-attachment load/store) and `T81` (source-only shader input) are recorded.
+- `graphics-2026-11-28-review-35.md` — the thirty-fifth pass, a measured symptom in the cold path review 34's
+  census did not classify: `detail::PassCost` joined the last answered frame's per-pass cost to the frame table
+  BY THE PASS NODE'S ADDRESS, and a whole-session plan removes a row before its replacement is allocated, so
+  the allocator hands the removed node's block to the successor - the new row reported the removed pass' 2251 us
+  although it had never run. The join is now the row's registration ticket (`Slot::registration`), the same
+  identity the deferred take-back uses; `2.20` gains the fifth spelling and `graphics-threading.md` 2.12 no longer
+  claims "BY PASS IDENTITY". Witness red-first at 2251 vs 0 with the address-reuse precondition asserted; the
+  join mutation reddens both cost cases.
+- `graphics-2026-11-28-review-36.md` — the thirty-sixth pass, the full-screen ABI's binding list read as a rule: the
+  source's DEPTH slot (`kFullscreenSamplerBindings`' fifth binding, `graphics-rendering.md` F14's "depth follows") was
+  declared by the constant, the set layout and three design sentences, and never bound - a full-screen program reading
+  it sampled the 1x1 white stand-in, silently. The depth picture is now bound after the colour attachments (and moved
+  to the sampled layout like the shadow map); the same pass corrects F13/F14's two retired-reference-backend claims
+  (narrowing, imported sources) and records them as `T82`. Witness red-first at (255,255,255,255) against a written
+  depth of 0.25, green at (64,0,0,255) for both a one-colour and the four-colour G-buffer source; mutations on the
+  binding, the layout move and the slot arithmetic each redden it.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

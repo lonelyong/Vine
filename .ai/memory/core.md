@@ -19,3 +19,12 @@
   `ITEM_ALREADY_EXISTS` on a duplicate - inside the `noexcept` `Object::getType()`, so the result was
   `std::terminate`, exit code 3 and no gtest failure at all. A duplicate registration is not an error any
   more, but **never build a descriptor without going through `obtain()`**.
+- **`String::number(value, base = 10)` is the number-to-text factory** (the counterpart of `QString::number`):
+  six integer overloads (`int` / `unsigned` / `long` / `unsigned long` / `long long` / `unsigned long long`)
+  forward to two 64-bit bodies, so the argument's own type picks the overload and no call narrows. The digits
+  come from `std::to_chars` into a 72-byte stack buffer (the longest spelling is 65: a sign plus 64 binary
+  digits), and the `ec` check makes a shrunken buffer fail closed rather than truncate. A `base` outside 2..36
+  returns an **empty** String, as `QString::number` answers a null string there; a negative value keeps its
+  minus sign in every base. There is **no `double` overload on purpose** (`G8`: no consumer needs a rounded
+  spelling - `vn::format("{:.3f}", x)` covers the cases that exist). Preferred over
+  `String::fromUtf8(std::to_string(x))` everywhere; pins are `StringTest.Number*` (4 cases).

@@ -117,6 +117,14 @@ add_test(NAME vk_layout_literals
 	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_layout_literals.py --root ${CMAKE_SOURCE_DIR})
 set_tests_properties(vk_layout_literals PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# THE BUFFER IS CREATED IN ONE PLACE (.ai/design/vk-backend.md 2.13): `detail::createHostBuffer` applies the device's
+# `maxBufferSize` and the zero-size rule before `vkCreateBuffer`, and every stream / staging buffer / ring / readback
+# goes through it. A second `VkBufferCreateInfo` is a creation that skipped those rules (review 33 W1), so the check
+# runs with ctest beside the other vk gates.
+add_test(NAME vk_buffer_creation
+	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_buffer_creation.py --root ${CMAKE_SOURCE_DIR})
+set_tests_properties(vk_buffer_creation PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
 # THE BINDING NUMBERS HAVE ONE C++ HOME AND THE GLSL SIDE IS CHECKED AGAINST IT (.ai/design/vk-backend.md 2.26): the
 # set layouts and the descriptor writes are built from `ContentAbi.hpp`, and the shader texts / the engine's shadow
 # generator cannot include it - a mismatch is a VUID at pipeline creation rather than a compile error.

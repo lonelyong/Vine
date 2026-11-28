@@ -45,8 +45,9 @@ struct WindowDevice {
  *   borrowed `WindowDevice` (see @ref attach), so the target never destroys what it did not make. The CONNECTION a
  *   surface is created on is borrowed the same way, from the device's `WindowSystem` - one per session, outliving
  *   every target made through it.
- * - LIFECYCLE. @ref attach is called once the logical device exists; the first @ref acquire builds the swapchain, and
- *   a resize or an out-of-date answer rebuilds it (`vkDeviceWaitIdle` first, then the old swapchain is replaced).
+ * - LIFECYCLE. @ref attach is called once the logical device exists and BUILDS THE FIRST CHAIN there - a target whose
+ *   chain cannot be built is not attached. Afterwards a resize, an out-of-date acquire or a SUBOPTIMAL answer OWES a
+ *   rebuild, and the next @ref acquire performs it (`vkDeviceWaitIdle` first, then the old chain is replaced).
  *   A REBUILD THAT FAILS IS A STATE, NOT AN ENDING: the old chain is destroyed before the new one is built, so a
  *   failure leaves the target attached with a chain OWED, and the next @ref acquire builds it (see @ref ready).
  *   A window the platform destroyed under the target leaves it DETACHED: every later call answers the truth instead
@@ -147,7 +148,8 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *   call (the same meaning @ref present gives it), so the frame draws and the chain follows on the next frame.
      *
      * @param why Receives the reason when no image could be acquired, or null.
-     * @return true when @ref imageIndex names a recorded image.
+     * @return true when an image was acquired: @ref beginPass, @ref recordPresentTransition and @ref present then act on
+     *         it until one of them hands it back.
      */
     [[nodiscard]] bool acquire(vn::String* why);
 
@@ -182,9 +184,6 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      * @param commands The command buffer the pass was recorded into.
      */
     void endPass(VkCommandBuffer commands) const noexcept;
-
-    /** @brief Gets the acquired image's index (valid between @ref acquire and @ref present). */
-    [[nodiscard]] std::uint32_t imageIndex() const noexcept;
 
     /** @brief Gets the swapchain's current extent in pixels. */
     [[nodiscard]] std::uint32_t width() const noexcept;
@@ -257,6 +256,10 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
 
 /**
  * @brief Why a surface allows no swapchain this backend can draw into (see `surfaceSwapchain`).
+ *
+ * @details
+ * - EACH CAUSE HAS ONE SENTENCE: `surfaceRefusalSentence` answers the words a host reads for a value of this enum, so
+ *   the vocabulary is (cause, sentence) in one place instead of a switch per caller (`G1` / `G12`).
  */
 enum class SurfaceRefusal : std::uint8_t
 {
@@ -267,13 +270,28 @@ enum class SurfaceRefusal : std::uint8_t
 };
 
 /**
+ * @brief Gets the sentence that explains one surface refusal (the acquire's `why` reports it verbatim).
+ *
+ * @details
+ * - THE WORDS BELONG TO THE VALUE: the enum states the causes and this function states what each cause MEANS to a
+ *   host, so a cause cannot be added with no sentence, and two causes cannot silently share one.
+ * - `SurfaceRefusal::None` answers an EMPTY string - it is not a refusal.
+ *
+ * @param refusal The answer `surfaceSwapchain` gave.
+ * @return The sentence for @p refusal; empty for `SurfaceRefusal::None`.
+ */
+[[nodiscard]] vn::String surfaceRefusalSentence(SurfaceRefusal refusal);
+
+/**
  * @brief What ONE swapchain of this surface may be: the surface's answers resolved into one request.
  *
  * @details
  * - THE SURFACE IS THE AUTHORITY (review 29). `VkSurfaceCapabilitiesKHR` states the extent the presentation engine
  *   presents at, the image count it allows, the composite modes it supports and the usages its images permit, and the
- *   format list states the format pairs it prefers. This value is those answers RESOLVED: every field is one the
- *   surface states, so `VkSwapchainCreateInfoKHR` is filled from it without a second check anywhere else.
+ *   format list states the format pairs it offers. This value is those answers RESOLVED: every field is INSIDE what
+ *   the surface allows, narrowed by the three choices `surfaceSwapchain` states (which pair out of the list, one image
+ *   more than the minimum, which supported composite mode) - so `VkSwapchainCreateInfoKHR` is filled from it without a
+ *   second check anywhere else.
  * - THE ONE ANSWER IT REFUSES TO RESOLVE is a surface that cannot be drawn into (see @ref refusal): every pass this
  *   backend records draws into the window's image, so a surface without colour-attachment usage has no window target,
  *   and that is a named refusal rather than a driver error whose sentence names nothing.

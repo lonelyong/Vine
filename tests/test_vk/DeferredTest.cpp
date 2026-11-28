@@ -61,6 +61,7 @@ using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
 using vn::graphics::ColorReadback;
 using vn::graphics::DepthPolicy;
+using vn::graphics::DepthReadback;
 using vn::graphics::DeviceDesc;
 using vn::graphics::DevicePresentation;
 using vn::graphics::DrawItem;
@@ -74,10 +75,12 @@ using vn::graphics::LightValue;
 using vn::graphics::Material;
 using vn::graphics::PassDraw;
 using vn::graphics::PresentOutcome;
+using vn::graphics::Primitive;
 using vn::graphics::ReadbackStatus;
 using vn::graphics::RenderBackendRegistry;
 using vn::graphics::RenderTarget;
 using vn::graphics::ShaderProgram;
+using vn::graphics::Topology;
 
 namespace
 {
@@ -289,6 +292,112 @@ struct Scene {
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
 }
 
+/// @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by the caller).
+[[nodiscard]] int byteOf(float value)
+{
+    return static_cast<int>(value * 255.0F + 0.5F);
+}
+
+/// @brief A position-only vertex stage: the smallest scene stage a frame can draw with when the assertion is about
+///        DEPTH, not about shading (the content ABI's push is the camera pair every scene stage reads).
+constexpr const char8_t* kPlainVertexStage = u8R"(
+#version 450
+layout(location = 0) in vec3 in_position;
+
+layout(push_constant) uniform PushConstants
+{
+    mat4 projection;
+    mat4 modelView;
+} vn_pc;
+
+void main()
+{
+    gl_Position = vn_pc.projection * vn_pc.modelView * vec4(in_position, 1.0);
+}
+)";
+
+/// @brief The matching fragment stage: writes the same colour the pass clears to, so only DEPTH differs in the source.
+constexpr const char8_t* kPlainFragmentStage = u8R"(
+#version 450
+layout(location = 0) out vec4 out_color;
+void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
+)";
+
+/// @brief A positions-only triangle in clip space at depth 0.5 (the near half under reverse-Z, so a TestAndWrite pass
+///        accepts it against the cleared far plane - see makeTriangle).
+[[nodiscard]] intrusive_ptr<Geometry> makePlainTriangle()
+{
+    auto geometry = intrusive_ptr<Geometry>(new Geometry());
+    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        -0.75F, -0.75F, 0.5F,
+        0.75F,  -0.75F, 0.5F,
+        0.0F,   0.75F,  0.5F,
+    })));
+    std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
+    Primitive                  primitive;
+    primitive.topology = Topology::Triangles;
+    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    geometry->clearPrimitives();
+    geometry->addPrimitive(primitive);
+    geometry->bumpRevision();
+    return geometry;
+}
+
+/// @brief The 64x64 RGBA8 + D32F target the depth picture is read from (D32F is the depth format a readback decodes).
+[[nodiscard]] intrusive_ptr<RenderTarget> makeDepthSourceTarget()
+{
+    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    target->setName(String(u8"vk_deferred_depth_source"));
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->attachDepth(RenderTarget::DepthFormat::D32F);
+    target->setSize(kTargetSize, kTargetSize);
+    return target;
+}
+
+/// @brief One frame that writes DEPTH into @p source and then copies one sampler binding of it into @p destination.
+///
+/// The pass spells the rasterisation facts a depth write needs (a TestAndWrite policy and a clear), and the copy is
+/// the SDK's own plain-copy program with the binding stated in its text - the full-screen ABI's "binding N reads the
+/// source's attachment N".
+[[nodiscard]] FrameDescription depthCopyFrame(RenderTarget* source, RenderTarget* destination, int binding)
+{
+    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    program->setName(u8"vk_deferred_plain_program");
+    program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Vertex, String(kPlainVertexStage), String(u8"main") });
+    program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Fragment, String(kPlainFragmentStage), String(u8"main") });
+
+    FrameDescription frame;
+
+    FrameDescription::Pass writer;
+    writer.pass  = vn::test::framePassForTest();
+    writer.order = 0;
+
+    DrawItem command(makePlainTriangle(), nullptr, vn::math::Mat4d{});
+    command.program             = program;
+    command.program_description = program->description();
+    auto commands               = std::make_shared<std::vector<DrawItem>>();
+    commands->push_back(std::move(command));
+
+    DrawPacket scene_draw;
+    scene_draw.kind      = DrawKind::Scene;
+    scene_draw.view.camera = identityCamera();
+    scene_draw.commands  = std::move(commands);
+
+    PassDraw write_pass;
+    write_pass.target        = source;
+    write_pass.attachment_policy = AttachmentPolicy{};
+    write_pass.attachment_policy->color       = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+    write_pass.attachment_policy->clear_depth = true;
+    write_pass.state.depth   = DepthPolicy::TestAndWrite;
+    write_pass.packets.push_back(std::move(scene_draw));
+    writer.draw = std::move(write_pass);
+    frame.passes.push_back(std::move(writer));
+
+    FrameDescription copy = copyFrame(source, destination, vn::graphics::fullscreenCopyProgram(binding));
+    frame.passes.push_back(std::move(copy.passes.front()));
+    return frame;
+}
+
 } // namespace
 
 TEST(VkDeferredTest, TheDeferredFrameLightsTheGbuffer)
@@ -477,6 +586,119 @@ TEST(VkDeferredTest, EveryGbufferAttachmentWasWritten)
         << "the four full-screen copy programs have to compile on this backend";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U)
         << "a copy of a G-buffer attachment was skipped";
+
+    backend->shutdown();
+}
+
+TEST(VkDeferredTest, AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours)
+{
+    // THE DEPTH HALF OF THE FULL-SCREEN ABI (graphics-rendering.md F14; ContentAbi.hpp's kFullscreenSamplerBindings;
+    // ImageSource's "every colour attachment, plus its depth while that one is sampleable"): a produced target's
+    // picture set is its colour attachments AND its sampleable depth, and the depth occupies the binding right after
+    // the colours - so a ONE-COLOUR source answers its depth at binding 1. Until 2026-11-28 that binding was filled
+    // with the 1x1 white stand-in and nothing said so: a depth preview, an SSAO or a fog pass shaded against a
+    // constant while every counter read healthy.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    // WHAT THE DRIVER SAYS DURING THE FRAME: a picture bound while it is in another layout is legal-or-not fact, not a
+    // picture fact - the validation layer is the instrument for it (see Device::reportDriverMessage), and the frame
+    // this case states must be legal.
+    std::vector<vn::graphics::RenderDiagnostic> driver_messages;
+    backend->setDiagnosticSink([&driver_messages](const vn::graphics::RenderDiagnostic& diagnostic) {
+        driver_messages.push_back(diagnostic);
+    });
+
+    intrusive_ptr<RenderTarget> source      = makeDepthSourceTarget();
+    intrusive_ptr<RenderTarget> destination = makeColorTarget();
+
+    for (int frame_index = 0; frame_index < 2; ++frame_index) {
+        // THE SECOND FRAME IS HALF THE RULE: the first one left the source's depth picture in SHADER_READ_ONLY (it was
+        // sampled), so the second frame's geometry pass has to state where the picture comes back to - the same round
+        // trip the colour pictures pin in TheDeferredFrameIsDrawnAgainAfterItsGbufferWasSampled, for the depth record.
+        const PresentOutcome outcome = backend->executeFrame(depthCopyFrame(source.get(), destination.get(), 1), nullptr);
+        EXPECT_EQ(outcome, PresentOutcome::Skipped) << "a target is not a surface";
+
+        const DepthReadback depth = backend->readDepthImage(source.get());
+        ASSERT_TRUE(depth.ok()) << "frame " << frame_index << ": the depth readback was refused: " << static_cast<int>(depth.status);
+        ASSERT_EQ(depth.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize));
+        const float centre_depth =
+            depth.values[static_cast<std::size_t>((kTargetSize / 2) * kTargetSize + (kTargetSize / 2))];
+        // Reverse-Z: the clip z = 0.5 the triangle states becomes device depth (1 - 0.5) / 2 = 0.25, and the uncovered
+        // corner keeps the cleared far plane (0). The threshold only says "the triangle wrote SOMETHING", so a
+        // conversion change does not turn this into a different assertion.
+        EXPECT_GT(centre_depth, 0.2F) << "frame " << frame_index << ": the triangle inside the source wrote no depth";
+
+        const ColorReadback copy = backend->readColorImage(destination.get(), 0);
+        ASSERT_TRUE(copy.ok()) << "frame " << frame_index << ": the copy's readback was refused: " << static_cast<int>(copy.status);
+        ASSERT_EQ(copy.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
+
+        const std::array<int, 4> centre = pixelAt(copy.values, kTargetSize / 2, kTargetSize / 2);
+        const std::array<int, 4> corner = pixelAt(copy.values, 2, 2);
+        std::printf("[vk-depth-slot] frame %d: source depth centre %.4f -> copy r=%d g=%d b=%d a=%d, corner r=%d g=%d b=%d a=%d\n",
+                    frame_index,
+                    static_cast<double>(centre_depth),
+                    centre[0],
+                    centre[1],
+                    centre[2],
+                    centre[3],
+                    corner[0],
+                    corner[1],
+                    corner[2],
+                    corner[3]);
+
+        // THE COPIED TEXEL IS THE DEPTH PICTURE'S: sampling a depth image with a plain sampler answers (depth, 0, 0, 1),
+        // so the red channel states the value the readback above reports and the other two are zero. The stand-in
+        // would answer (255, 255, 255, 255), which is what this failed with before the slot was bound.
+        EXPECT_LE(std::abs(centre[0] - byteOf(centre_depth)), 1)
+            << "frame " << frame_index << ": binding 1 did not read the source's depth picture";
+        EXPECT_EQ(centre[1], 0) << "frame " << frame_index << ": a depth sample answers zero in green";
+        EXPECT_EQ(centre[2], 0) << "frame " << frame_index << ": a depth sample answers zero in blue";
+        EXPECT_EQ(centre[3], 255) << "frame " << frame_index << ": a depth sample answers one in alpha";
+        // AND THE BINDING FOLLOWS THE IMAGE, not a constant: the corner the triangle never covered holds the pass'
+        // depth clear (the reverse-Z far plane, 0).
+        EXPECT_EQ(corner[0] + corner[1] + corner[2], 0)
+            << "frame " << frame_index << ": the depth binding did not follow the picture (the uncovered corner reads "
+            << corner[0] << ", " << corner[1] << ", " << corner[2] << ")";
+
+        EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::CompileFailed), 0U)
+            << "the plain scene program and the SDK's copy program have to compile on this backend";
+        EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U)
+            << "a draw of the depth-copy frame was skipped";
+    }
+
+    // AND THE SLOT IS "AFTER THE COLOURS", not a fixed binding: the canonical FOUR-colour G-buffer answers its depth at
+    // binding 4 (its depth is written by the same triangle, so the copied texel carries a depth rather than the white
+    // stand-in). A backend that hard-coded the slot would pass one of the two blocks and fail the other.
+    {
+        Scene gbuffer_scene = makeScene();
+        ASSERT_NE(gbuffer_scene.gbuffer_program, nullptr) << "the SDK ships the G-buffer geometry program";
+        FrameDescription frame;
+        frame.passes.push_back(gbufferEntry(gbuffer_scene));
+        FrameDescription copy = copyFrame(gbuffer_scene.gbuffer.get(), destination.get(), vn::graphics::fullscreenCopyProgram(4));
+        frame.passes.push_back(std::move(copy.passes.front()));
+        (void)backend->executeFrame(frame, nullptr);
+
+        const ColorReadback copy_read = backend->readColorImage(destination.get(), 0);
+        ASSERT_TRUE(copy_read.ok()) << "the four-colour source's copy readback was refused: " << static_cast<int>(copy_read.status);
+        const std::array<int, 4> centre = pixelAt(copy_read.values, kTargetSize / 2, kTargetSize / 2);
+        std::printf("[vk-depth-slot] four-colour source: binding 4 copy r=%d g=%d b=%d a=%d\n",
+                    centre[0],
+                    centre[1],
+                    centre[2],
+                    centre[3]);
+        EXPECT_GT(centre[0], 0) << "the four-colour source's depth picture was not bound at binding 4";
+        EXPECT_EQ(centre[1] + centre[2], 0) << "a depth sample answers zero outside the red channel";
+        EXPECT_EQ(centre[3], 255) << "a depth sample answers one in alpha";
+    }
+
+    for (const vn::graphics::RenderDiagnostic& message : driver_messages) {
+        EXPECT_NE(message.severity, vn::graphics::DiagnosticSeverity::Error)
+            << "the driver rejected an object of the depth-copy frame: "
+            << std::string(reinterpret_cast<const char*>(message.message.data()), message.message.size());
+    }
 
     backend->shutdown();
 }

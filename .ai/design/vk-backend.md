@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **258 cases / 48 suites** (2026-11-28).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **272 cases / 48 suites** (2026-11-28).
 
 ### 1.2 Goals
 
@@ -285,11 +285,13 @@ and every cache has a witness a test can read.**
 
 ### 2.12 Allocation failure is classified in one place, the device (`G1` / `G4`)
 
-- **What it is**: `MemoryAllocator` answers **facts** only — a `MemoryRefusal` (`NoType` / `DeviceLost` / `OutOfMemory` / `DriverRefused` / `InvalidRequest` / `NotOpen` /
+- **What it is**: `MemoryAllocator` answers **facts** only — a `MemoryRefusal` (`NoType` / `DeviceLost` / `OutOfMemory` / `BeyondAllocationLimit` /
+  `BeyondBufferLimit` / `DriverRefused` / `InvalidRequest` / `NotOpen` /
   `Internal`) + the driver's raw `VkResult` + the requested bytes / type / pool's current numbers, in a `MemoryRefusalReport`, handed to a sink on **every allocation,
   including a successful one**. The sink is installed by `Device` in `initialize()` and is its only consumer; `Device::noteMemoryRefusal` is the only classification
   point: `DeviceLost` goes through `noteDeviceLost` (the session ends, one report), `OutOfMemory` is a warning that the host may release content, `DriverRefused` is an
-  error to report, and the two wiring defects each have their own.
+  error to report, and the two wiring defects each have their own. The clause each refusal leads with is `memoryRefusalClause` (one per value, tested by walking the
+  vocabulary); the numbers are added by the device.
 - **Why**: `allocate` has six call sites and five of them need only "did it work" — handing the reason back means asking every call site to remember to use it, and they
   will not. That is exactly the defect that was fixed: `vkAllocateMemory`'s `VkResult` was dropped and **device loss was read all the way through as "out of video
   memory"**, with the host retrying on a dead device (audit `A1`).
@@ -302,6 +304,24 @@ and every cache has a witness a test can read.**
   sentence, and the host knows from it that releasing one large resource helps and releasing small ones may not. **There is no reclamation ladder**: nothing in the pool
   can be evicted (a release already destroys wholly empty blocks, keeping at most one as a cache), and what really frees video memory is the host's `releaseContent`, so
   the honest move is to say why it is not enough rather than to grow a mechanism that pretends it can make room (`G8`).
+- **The device's single-allocation ceiling is refused before the driver is asked** (review 32): every block is one `vkAllocateMemory`, and `allocationSize` must be at
+  most the memory type's heap (`VUID-vkAllocateMemory-pAllocateInfo-01713`) and at most `VkPhysicalDeviceMaintenance3Properties::maxMemoryAllocationSize` (a platform
+  ceiling "even if there is more space available in the heap", spec floor 1 GiB). A request above the smaller of the two is `BeyondAllocationLimit` — the resource must
+  shrink, and releasing content cannot help — and every block is clamped inside the same ceiling so a 64 KiB rounding cannot cross it. Both facts are read where the
+  pool opens (`initialize()`: the memory properties and one `vkGetPhysicalDeviceProperties2` for maintenance3); a stated 0 means "not read", not "nothing fits".
+- **The device's single-buffer ceiling is refused in the same place, before `vkCreateBuffer`** (review 33): `VkBufferCreateInfo::size` must be at most
+  `VkPhysicalDeviceMaintenance4Properties::maxBufferSize` (`VUID-VkBufferCreateInfo-size-06409`, spec floor 1 GiB) - an INVALID call rather than a failed one, and the
+  failure a caller would see above it (a refused or clipped allocation) reads as driver pressure. `MemoryAllocator::acceptsBufferSize` answers it (and the zero-size
+  rule, `VUID-VkBufferCreateInfo-size-00912`) and reports a refusal through the same sink as `BeyondBufferLimit`, carrying the ceiling in `limit_bytes`; the two
+  ceilings are read in ONE `vkGetPhysicalDeviceProperties2` call (maintenance3 + maintenance4 chained) because they are the same kind of device answer about one
+  resource's size. It is a command, not an accessor: no memory changed hands, and a caller's own "could not be uploaded" cannot tell "shrink it" from "the device is
+  full".
+- **One buffer factory** (review 33): `detail::createHostBuffer` / `destroyBuffer` in `HostBuffer.hpp` are the only place a `VkBuffer` is created or released in this
+  backend - streams, staging buffers, the uniform ring and a readback all come through them, so every creation rule (the two ceilings above, the binding, the mapping
+  policy) is stated once. The rule used to be spelled three times (the factory, a verbatim copy in `ContentImages`, an inline sequence in `ReadbackStaging`, which had
+  no zero-size guard), and the copy is how a rule gets added to one path and missed by another; `scripts/check_vk_buffer_creation.py` (ctest `vk_buffer_creation`)
+  fails the day a `VkBufferCreateInfo` appears in code anywhere else under the plugin. The verbs have their own header because they are about buffers, not about the
+  content ABI - `ReadbackStaging` includes the factory without the content vocabulary (`C10`).
 
 ### 2.13 Diagnostics carry a code, a subject and a limit: the sentence is for people, the values are for the host (`G4` / `G11`)
 
@@ -312,8 +332,11 @@ and every cache has a witness a test can read.**
 - **Boundary**: the code vocabulary belongs to **the module that reports it** (the SDK does not know `Vk*`, `C3` / `C10`), so it is a string rather than a central enum;
   `check_diagnostic_formats.py` checks it both ways (what is used must be registered, what is registered must be used) and uses `scripts/diagnostic_code_baseline.txt` to
   put a **ceiling** on call sites that have not been converted — a new report must carry a code.
-- **Converted**: **every report** in this backend — memory, session, targets, windows, initialisation, frames and preparation, content: seven families, 65 codes in all;
+- **Converted**: **every report** in this backend — memory, session, targets, windows, initialisation, frames and preparation, content: seven families, 74 codes in all;
   `scripts/diagnostic_code_baseline.txt` no longer lists any of this plugin's files (audit `A3`), and that file has been **empty** since batch 4.
+- **The numbers in a sentence come from `vn::String::number`**: the digits a report states ("asks for 8, this device offers 4", "3.2 MiB") are
+  spelled by core's `QString::number`-shaped factory, so one value reads the same way in every module; this backend used to carry an internal
+  `numberText` wrapper and now has none - the capability lives on `String`, not in a copy of it.
 - **Cost**: one `String` field on the report path (the episode is already deduplicated, so it is not on the hot path); `limit` is a `std::optional` and costs nothing when
   no limit is reported.
 
@@ -755,30 +778,54 @@ and every cache has a witness a test can read.**
   table built without the device's number would have accepted the 5..8 range on a 4-attachment device, which is the
   defect review 25 `B1` fixed on the live path. A default that under-promises refuses what the device might serve; one
   that over-promises draws what it may not.
-- **Why two limits need no ask at all**: the push range is 128 B (Vulkan guarantees `maxPushConstantsSize >= 128`) and a
+- **Why some limits need no ask at all**: the push range is 128 B (Vulkan guarantees `maxPushConstantsSize >= 128`) and a
   content pass binds `kTextureSlots + 1` samplers (guaranteed `maxPerStageDescriptorSamplers >= 16`), so the guarantee is
   written as a `static_assert` in `ContentAbi.hpp` - a table that outgrew the floor fails the BUILD instead of failing
-  on some device.
+  on some device. The same argument covers every uniform descriptor RANGE (review 33): `maxUniformBufferRange`'s floor is
+  16384 and the four block sizes are compile-time values, so one `static_assert` holds them under it - while
+  `maxStorageBufferRange`'s floor (128 MiB) has no consumer, because this backend writes no storage descriptor.
 - **Boundary**: `DynamicRendering`'s stack arrays are sized by the API's 8 (`kMaxColorAttachments`) and trust the table to
   have refused more (review 25 `B1`); the extent has no API ceiling, so it is the device's answer alone.
 - **Cases**: `VkContentTargetTest.ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn` (the request is the REPORTED
   ceiling + 1, so the case holds on any device; exactly one diagnostic with both numbers, and nothing built) plus
   `BackendTest`'s assertion that the answer is at least the guaranteed 4096 (`T21`).
 
-### 2.28 The surface is the authority for what a swapchain may be (`G4` / `G12`)
+### 2.28 The surface is the authority for what a swapchain may be (`G1` / `G3` / `G4` / `G7` / `G12`)
 
 - **What it is**: `surfaceSwapchain(capabilities, formats, announced width, announced height)` resolves
   `VkSurfaceCapabilitiesKHR` and the format list into ONE value (`SurfaceSwapchain`: format pair, extent, image count,
   composite mode), and `WindowTarget::Impl::createSwapchain` fills `VkSwapchainCreateInfoKHR` from it - every field is
-  one the surface STATES, so the request restates nothing and asks for nothing the surface refused (review 29).
+  INSIDE what the surface allows, narrowed by the three choices the function states (which pair out of the list, one
+  image more than the minimum, which supported composite mode), so the request restates nothing and asks for nothing
+  the surface refused (review 29; review 31 corrected the earlier "every field is one the surface states" wording,
+  which held for the extent and the composite MODE SET and not for those three).
+- **Which pair wins is ONE rule** (`G3` / `G7`): the FIRST pair of the HIGHEST rank, where rank 2 is an 8-bit sRGB image
+  format, rank 1 any `SRGB_NONLINEAR` colour space, rank 0 anything else - within one rank the surface's own order
+  decides. The rank is the engine's transfer-function rule, not a taste: the passes write linear, an off-screen 8-bit
+  target stores linear, and the presenting target's `*_SRGB` format is the one place the encode happens
+  (`RenderTarget::ColorFormat`, `ADR-2026-11-26-linear-light-is-encoded-by-the-target-format`); wgpu reaches the same
+  preference by sorting the surface's list with `sort_by_key(|fc| !fc.format.has_srgb_suffix())` (its `formats` doc
+  names the first entry "preferred"), and vk-bootstrap lists the same two 8-bit sRGB pairs first. The priority is a
+  value (`formatRank`), so a third tier is one edit; the two sequential scans it replaced encoded the same priority in
+  loop order.
+- **One refusal, one sentence** (`G1`): `SurfaceRefusal` names the causes and `surfaceRefusalSentence(SurfaceRefusal)`
+  the words a host reads for each - `createSwapchain` prints it instead of re-spelling the three sentences, so a cause
+  cannot arrive without words and two causes cannot share one. The format listing call is the authority on its own
+  COUNT: the vector is sized by the count the second call writes, so a list that shrank between the two calls is not
+  padded with entries nobody named, and a surface that lists none reaches `SurfaceRefusal::NoFormats` instead of a
+  sentence spoken a second time.
 - **Why it is a pure function**: no desktop produces the interesting answers, so the branches live in a value a test can
   drive (`VkWindowSurfaceTest`, `T22`): the `VK_FORMAT_UNDEFINED` sentinel, a free surface's clamp
-  (`currentExtent` = `UINT32_MAX` into `minImageExtent`..`maxImageExtent`), the `minImageCount + 1` cap, and the
-  composite fallback.
+  (`currentExtent` = `UINT32_MAX` into `minImageExtent`..`maxImageExtent`), the `minImageCount + 1` cap, the format rank
+  (an 8-bit sRGB pair beats an earlier wider sRGB one, an sRGB space beats a non-sRGB first entry, and the earlier
+  entry wins within a rank), and the composite fallback - whose last arm needs no test of its own because Vulkan states
+  `supportedCompositeAlpha` has "at least one bit" set, so with OPAQUE / POST / PRE absent the remaining bit is
+  INHERIT, a mode the surface supports.
 - **Why a refusal is a value**: every window pass draws into the image, so a surface whose `supportedUsageFlags` has no
   `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT` has no window target at all. Asking the usage before requesting it turns that
   into `SurfaceRefusal::NoColorUsage` (the acquire's `why` says it), instead of a `vkCreateSwapchainKHR` failure whose
-  sentence names nothing. `NoFormats` and `ZeroExtent` are the other two, each with its own sentence.
+  sentence names nothing. `NoFormats` and `ZeroExtent` are the other two, each with its own sentence
+  (`surfaceRefusalSentence`).
 - **Why the sentinel is substituted**: `VK_FORMAT_UNDEFINED` is the spec's "no preferred format" answer, not a format -
   `imageFormat` may not be UNDEFINED - so the classic `B8G8R8A8_UNORM` + `SRGB_NONLINEAR` pair is chosen, the same
   fallback vk-bootstrap uses.
@@ -951,11 +998,11 @@ and every cache has a witness a test can read.**
 
 ### 3.1.6 F6 Fullscreen drawing
 
-- **Behaviour**: the vertex stage from `fullscreenVertexProgram()` + the caller's fragment stage; the source's colour attachments bind to set 0's 0..N-1, the shadow map
+- **Behaviour**: the vertex stage from `fullscreenVertexProgram()` + the caller's fragment stage; the source's colour attachments bind to set 0's 0..N-1, its sampleable depth picture to N, the shadow map
   and the light block to 7 / 8; `planScreen()` **forces** `DepthPolicy::Disabled`.
 - **Constraints**: `C7`, `N3`.
 - **Acceptance**: `ContentDrawTest`'s `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays`, `ShadowTest`'s
-  `AFullscreenPassShadesWithTheMapItResolved`, `DeferredTest`.
+  `AFullscreenPassShadesWithTheMapItResolved`, `DeferredTest`'s `AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours`.
 - **Caveat**: `P1`, `P2`.
 
 ### 3.1.7 F7 Textures and samplers
@@ -982,7 +1029,7 @@ and every cache has a witness a test can read.**
 
 ### 3.1.9 F9 Descriptor-set cache
 
-- **Behaviour**: content sets are cached by (the five texture views + the shadow map), full-screen sets by (the source view + the shadow map), and the per-draw set is one per
+- **Behaviour**: content sets are cached by (the five texture views + the shadow map), full-screen sets by (the source's picture views - colour attachments and depth - plus the shadow map), and the per-draw set is one per
   ring generation; the pool is created with `FREE_DESCRIPTOR_SET`, entries are released one by one, and one unused for 600 frames is swept every 120 frames.
 - **Constraints**: `C5`, `N1`.
 - **Acceptance**: `VkUniformRingTest.*`; the mutation that turns the cache off makes both cost-model cases red at once.
@@ -992,7 +1039,10 @@ and every cache has a witness a test can read.**
 
 - **Behaviour**: `MemoryAllocator` creates `VkDeviceMemory` blocks per memory type, resources hold a `MemorySlice{memory, offset, size, block}` and bind by offset;
   `MemoryUsage` decides the type (host-visible forces coherent), `MemoryKind` carries `bufferImageGranularity`; a release merges with the adjacent free run; a wholly
-  empty block is destroyed when another block of the same kind exists; a host-visible block is mapped once as a whole.
+  empty block is destroyed when another block of the same kind exists; a host-visible block is mapped once as a whole. Every block is at most the smaller of the type's
+  heap and the device's `maxMemoryAllocationSize`, and a request above either is `BeyondAllocationLimit` - refused before the driver is asked (§2.12). The pool also
+  answers a buffer's CREATION ceiling (`maxBufferSize`) and the zero-size rule through `acceptsBufferSize`, which the one buffer factory asks before
+  `vkCreateBuffer` (§2.12, `HostBuffer.hpp`).
 - **The pool's byte account is the host's memory figure**: five numbers from `MemoryStats` (`used_bytes` / `reserved_bytes` / `peak_used_bytes` / `free_bytes` /
   `largest_free_run`) travel in `FrameReport::memory` (`DeviceMemory`) whenever the device is up, gated by `Features::Feature::MemoryUsage`; they are the pool's own
   bookkeeping - **not** the whole VRAM as the driver sees it, and **not** the frame's traffic (`FrameUploads`) - while the block / slice counters stay the snapshot's
@@ -1000,7 +1050,11 @@ and every cache has a witness a test can read.**
 - **Constraints**: `C6`, `N4`.
 - **Acceptance**: `VkMemoryPoolTest.*` (6 targets = 12 slices ≤ 2 blocks; a steady-state frame allocates nothing; a readback gives its bytes back; shutdown reaches zero;
   `ThePoolsByteFiguresReachTheHostsFrameReport` - the five figures cross into `FrameReport::memory` and agree with `memoryStats()` on every one),
-  `VkMemoryAllocatorTest.*` (adjacent merging; linear / optimal do not share a page).
+  `VkMemoryAllocatorTest.*` (adjacent merging; linear / optimal do not share a page; a resource above its heap or above the device's `maxMemoryAllocationSize` is
+  refused without a driver call; a request AT the ceiling and one against an unstated ceiling still reach the driver; a block rounded to 64 KiB stays inside the
+  ceiling; a buffer above the device's `maxBufferSize` or of zero bytes is refused before `vkCreateBuffer` and one AT the buffer ceiling is created; the buffer
+  refusal reaches the sink with its requested/limit numbers; every refusal has its own clause and `Ok` has none), `VkMemoryFailureTest.AReadbackAboveTheBufferCeilingIsUnsupportedNotFailed`
+  (the readback's mapping of the buffer ceiling is `Unsupported`, not `Failed`).
 - **Caveat**: `P7` (whether it can be mapped depends on the memory type; the pool opens before the first consumer of memory).
 
 ### 3.1.11 F11 Readback
@@ -1114,15 +1168,15 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |
 | `DynamicRendering` | one dynamic-rendering instance: the attachment transitions (through `BarrierBatch::order`), `vkCmdBeginRendering` / `vkCmdEndRendering`, the resolve fields, and `resolveAttachmentOps` (the per-attachment load/store rule, one place) | F4 / §2.7 |
 | `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and the surface's answers resolved into the request (`surfaceSwapchain`, `SurfaceSwapchain`) | F3 / §2.28 |
-| `MemoryAllocator` | the device memory pool (blocks / slices / mapping) | F10 |
+| `MemoryAllocator` | the device memory pool (blocks / slices / mapping) and the two single-resource size ceilings it answers (`maxMemoryAllocationSize` at placement, `maxBufferSize` at creation) | F10 / §2.12 |
 | `PipelineCacheFile` | the cache file format, validation, the atomic write | F12 |
 | `ReadbackStaging` | one readback's staging sequence (the copy states the caller's `transferReadState().layout`; the unit names no render-seam type) | F11 |
 | `BarrierPlan.hpp` / `StateMapping` | `stateOf` / `barrierBetween` / `loadOpOf` / `storeOpOf` / the clock's boundary stages; `recordBarriers` and `BarrierBatch` (`move` = transition + record, `order` = dependency only) state a pass' moves as ONE dependency, and it is the only file that spells a `VK_IMAGE_LAYOUT_*` | §2.7 / §2.19 |
 | `ShaderCompiler.hpp` | `compileStage` + `SpirvModule` (glslang); the variant's define names (the variant VALUE itself is the SDK's `ProgramVariant`) | F5 |
 | `Handles` (`internal/` + `support/`) | the escape hatch | F15 |
 | `ContentAbi.hpp` | the content block layout this backend packs (offsets are the SDK's ABI) AND the binding table every set layout / descriptor write / offset order reads; the GLSL side is checked against it (ctest `vk_bindings`) | F5 / F6 / §2.26, `graphics-material.md` |
+| `HostBuffer.hpp` | the ONE buffer factory and destroyer: the two creation ceilings, the zero-size rule, the binding; a second `VkBufferCreateInfo` in code reddens ctest `vk_buffer_creation` | F10 / §2.12 |
 | `SampleCounts.hpp` | which sample counts this device builds, and the refusal when one is asked for | F4, `ADR-2026-11-14` |
-| `NumberText.hpp` | the number spelling every refusal uses, so a report's digits read the same everywhere | §2.13 |
 | `backend_vk_global.hpp` | the export macro and the namespace the plugin is built under | F15 |
 
 ## 5. Constraints, Requirements and Invariants
@@ -1348,7 +1402,12 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - How to detect it: `test_vk`'s `VkMemoryFailureTest.ALostDeviceDuringAnAllocationEndsTheSession` (inject `VK_ERROR_DEVICE_LOST`: `initialized()` must turn false) and
   `VkMemoryAllocatorTest.ARefusedBlockSaysWhichKindOfFailureItIs` (the four kinds are four values, and the driver's raw result travels with the report).
 - How to prevent it: classification lives in one place (§2.12) and the pool reports facts only; `MemoryBlockCreator` is the failure path's injection point —
-  `vkAllocateMemory` does not fail on a healthy machine, and without it these cases cannot be written.
+  `vkAllocateMemory` does not fail on a healthy machine, and without it these cases cannot be written. The one class that never reaches the driver is
+  `BeyondAllocationLimit`: the heap and `maxMemoryAllocationSize` are device answers the pool holds, so a resource above them is refused from the facts
+  (`VkMemoryAllocatorTest.AResourceLargerThanItsHeapIsRefusedWithoutAskingTheDriver`, `...DevicesAllocationCeilingIsRefusedEvenWithHeapRoom`, and
+  `ABlockRoundedUpTo64KiBStaysInsideTheCeiling` for the rounding). The same doctrine covers buffer CREATION since review 33: `maxBufferSize` and the zero-size rule
+  (`VUID-VkBufferCreateInfo-size-06409` / `-00912`) are refused by `acceptsBufferSize` before `vkCreateBuffer`, and the one factory (`HostBuffer.hpp`) plus the
+  `vk_buffer_creation` gate make a second creation path - the way a rule gets missed - impossible to add silently.
 
 ### 6.17 P17 A frame that never reached the queue moved nothing
 - How it fails: the layout records are written WHILE RECORDING (that is what lets the next pass state the right
@@ -1478,7 +1537,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 258 cases / 48 suites on 2026-11-28); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 272 cases / 48 suites on 2026-11-28); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -1500,7 +1559,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T20 | the binding numbers have one C++ home and the shader texts agree with it | `ctest -R vk_bindings` (`scripts/check_vk_bindings.py`: `vine_params.glsl`'s blocks, the slot samplers in `TextureSlot` order and `BuiltinShaders.cpp`'s `shadowBindings(...)` call against `ContentAbi.hpp`; moving the lights or the shadow map in either text reddens it) - §2.26 |
 
 | T21 | a declaration above the device's extent ceiling is refused with both numbers, and the ceiling itself is at least Vulkan's floor | `VkContentTargetTest.ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn` (request = reported ceiling + 1; one `vk.target.extent_above_limit` with `requested` / `supported`, readback NotReady) and `BackendTest`'s `max_target_extent >= 4096` - §2.27 |
-| T22 | a surface's answers become one request, and the answers no desktop gives are pinned | `VkWindowSurfaceTest.*` (8 synthetic cases: the surface's own extent, the free-surface clamp, the image-count cap, the sRGB preference, the `VK_FORMAT_UNDEFINED` sentinel, the composite fallback, and the `NoColorUsage` / `ZeroExtent` / `NoFormats` refusals) - §2.28 |
+| T22 | a surface's answers become one request, the answers no desktop gives are pinned, and every refusal carries its own sentence | `VkWindowSurfaceTest.*` (11 synthetic cases: the surface's own extent, the free-surface clamp, the image-count cap, the format rank (an 8-bit sRGB pair beats an earlier wider sRGB one, an sRGB space beats a non-sRGB first entry, the earlier entry wins within a rank), the `VK_FORMAT_UNDEFINED` sentinel, the composite fallback, the `NoColorUsage` / `ZeroExtent` / `NoFormats` refusals, and each refusal's sentence being non-empty and distinct) - §2.28 |
 | T23 | the clock and `GpuTimings` read the CHOSEN family's timestamp bits (and the period), and the advertised feature always has a report behind it | `VkDeviceChoiceTest.TheFamilysZeroBitsAnswerNoClockWhateverTheDeviceReports` / `TheFamilysLowestLegalAnswerIsAUsableClock` / `ABitCountVulkanDoesNotDefineIsNotAClock` / `ATickWithoutAPeriodIsNotAClock` (fabricated answers; the `>= 36` → `> 0` mutation reddens exactly the 20-bit case) and `VkPassTimingTest` (with the pool disabled while the feature stays on, both cases redden) - §2.29 |
 
 ## 9. Status and Evolution
@@ -1510,7 +1569,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **258 cases / 48 suites**, `test_graphics` **714 / 86** (2026-11-28, `--gtest_list_tests`). The target map, the shapes and the leases are one
+- `test_vk` **272 cases / 48 suites**, `test_graphics` **714 / 86** (2026-11-28, `--gtest_list_tests`). The target map, the shapes and the leases are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

@@ -30,7 +30,6 @@
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
-#include <vine/backend_vk/internal/NumberText.hpp>
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/SampleCounts.hpp>
@@ -192,13 +191,13 @@ constexpr int kProbeWindowHeight = 360;
     constexpr VkDeviceSize kMiB = 1024U * 1024U;
     if (bytes >= kMiB) {
         const std::uint64_t tenths = (static_cast<std::uint64_t>(bytes) * 10U + kMiB / 2U) / kMiB;
-        return numberText(static_cast<std::uint32_t>(tenths / 10U)) + vn::String(u8".") +
-               numberText(static_cast<std::uint32_t>(tenths % 10U)) + vn::String(u8" MiB");
+        return vn::String::number(tenths / 10U) + vn::String(u8".") + vn::String::number(tenths % 10U) +
+               vn::String(u8" MiB");
     }
     if (bytes >= kKiB) {
-        return numberText(static_cast<std::uint32_t>((bytes + kKiB / 2U) / kKiB)) + vn::String(u8" KiB");
+        return vn::String::number((bytes + kKiB / 2U) / kKiB) + vn::String(u8" KiB");
     }
-    return numberText(static_cast<std::uint32_t>(bytes)) + vn::String(u8" B");
+    return vn::String::number(bytes) + vn::String(u8" B");
 }
 
 /**
@@ -244,19 +243,30 @@ constexpr int kProbeWindowHeight = 360;
  */
 [[nodiscard]] vn::String memoryRefusalSentence(const char8_t* what, const MemoryRefusalReport& report)
 {
+    // A REFUSAL ABOUT A BUFFER SPEAKS IN BUFFERS (see MemoryRefusal::BeyondBufferLimit): its bytes are a buffer's size,
+    // not a slice of memory, and the ceiling it names is the buffer ceiling.
+    const bool buffer_limit = report.refusal == MemoryRefusal::BeyondBufferLimit;
     vn::String sentence = vn::String(u8"vk: ") + vn::String(what);
     if (report.requested_bytes > 0U) {
         sentence += vn::String(u8": ") + bytesText(report.requested_bytes) +
-                    (report.usage == MemoryUsage::DeviceLocal ? u8" of device-local memory"
-                                                              : u8" of host-visible memory");
+                    (buffer_limit ? u8""
+                                  : (report.usage == MemoryUsage::DeviceLocal ? u8" of device-local memory"
+                                                                              : u8" of host-visible memory"));
         if (report.type_index != kNoMemoryType) {
-            sentence += vn::String(u8" (type ") + numberText(report.type_index) + u8")";
+            sentence += vn::String(u8" (type ") + vn::String::number(report.type_index) + u8")";
         }
         if (report.driver_result != VK_SUCCESS) {
             sentence += vn::String(u8" was refused by ");
             sentence += resultText(report.driver_result);
         } else {
-            sentence += u8" could not be allocated";
+            sentence += buffer_limit ? u8" could not be created" : u8" could not be allocated";
+        }
+        if (report.limit_bytes > 0U) {
+            // THE CEILING THE REQUEST BROKE (see MemoryRefusal::BeyondAllocationLimit / BeyondBufferLimit): a number the
+            // host can compare its resource against, not an adjective.
+            sentence += buffer_limit ? vn::String(u8"; the largest buffer this device can create is ")
+                                     : vn::String(u8"; the largest allocation this device can create is ");
+            sentence += bytesText(report.limit_bytes);
         }
     } else if (report.driver_result != VK_SUCCESS) {
         sentence += vn::String(u8": ");
@@ -1039,6 +1049,10 @@ struct Device::Impl {
     struct MemoryReports {
         /// The device heap is exhausted: releasing content may help (a warning a host can act on).
         vn::graphics::ReportOnce out_of_memory;
+        /// The resource is larger than any single allocation this device creates: it must shrink, not wait.
+        vn::graphics::ReportOnce beyond_allocation_limit;
+        /// The buffer is larger than the device's `maxBufferSize`: it must shrink, and no allocation was ever asked for.
+        vn::graphics::ReportOnce beyond_buffer_limit;
         /// `vkAllocateMemory` refused for a reason that is neither a lost device nor an exhausted heap.
         vn::graphics::ReportOnce driver_refused;
         /// This device has no memory type that serves the resource's usage.
@@ -1054,6 +1068,8 @@ struct Device::Impl {
         void rearmAll() noexcept
         {
             out_of_memory.rearm();
+            beyond_allocation_limit.rearm();
+            beyond_buffer_limit.rearm();
             driver_refused.rearm();
             no_type.rearm();
             invalid_request.rearm();
@@ -2161,6 +2177,22 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
                 moved_layouts.push_back(MovedLayout{ &sampled, index, false, previous });
             }
             sampled_batch.flush();
+
+            // THE SOURCE'S DEPTH PICTURE FOLLOWS ITS COLOUR ATTACHMENTS INTO THE FULL-SCREEN ABI (see
+            // ContentAbi.hpp's `kFullscreenSamplerBindings` and ContentDraw::FullscreenSource): the depth is bound at
+            // the binding right after the colours, so it has to be in the sampled layout by the time the pass begins -
+            // exactly like the shadow map below, and through the same one-image verb (it carries its own record,
+            // including a multisampled target's resolve picture). No picture, no binding: a colour-only source and a
+            // borrowed depth answer a null view, and the recorder drops back to the stand-in.
+            if (sampled.colors.size() < detail::kFullscreenSamplerBindings && sampled.depthPicture() != VK_NULL_HANDLE) {
+                const ImageLayout previous = sampled.depthPictureLayout();
+                if (previous != ImageLayout::ShaderReadOnly) {
+                    // THE REWIND LOG (see rewindUnrunFrame), the depth half: the record is reached through the accessors
+                    // because a resolved or borrowed picture is not this target's field (see MovedLayout).
+                    moved_layouts.push_back(MovedLayout{ &sampled, 0U, true, previous });
+                    (void)sampled.transitionDepthPicture(owner.device_table, commands, ImageLayout::ShaderReadOnly, &barrier_tally);
+                }
+            }
         }
 
         // THE SHADOW MAP THIS PASS SAMPLES: the CLAIM resolved it (see resolveShadowSource) and the pass slot keeps the
@@ -2224,6 +2256,14 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
                 ContentDraw::FullscreenSource source{};
                 if (const std::shared_ptr<TargetObjects>& source_entry = pass_run.sources[packet_index]; source_entry != nullptr) {
                     source.views = source_entry->color_views;
+                    // THE DEPTH PICTURE IS PART OF THE SOURCE'S PICTURE SET (see `ImageSource`: "every colour
+                    // attachment, plus its depth while that one is sampleable"), and it takes the binding right after
+                    // the colour attachments - when the ABI has a slot left for it (see kFullscreenSamplerBindings).
+                    // A borrower's `depthPictureView()` is null (the lender owns that picture), so a borrowed depth
+                    // is never bound here.
+                    if (source_entry->color_views.size() < detail::kFullscreenSamplerBindings) {
+                        source.depth_view = source_entry->depthPictureView();
+                    }
                 }
                 recorder.recordFullscreen(scope, description, packet.plans.front(), source, &refusal);
             }
@@ -3323,11 +3363,30 @@ bool Device::initialize()
 
     vkGetPhysicalDeviceMemoryProperties(impl->physical, &impl->memory);
 
+    // THE DEVICE'S LARGEST SINGLE ALLOCATION IS ASKED WHERE THE POOL IS OPENED (see MemoryAllocator): the heap is the
+    // other ceiling a block has, and `maxMemoryAllocationSize` can sit far below it (the spec's floor is 1 GiB), so a
+    // resource above either can never exist here - and the pool refuses it BEFORE handing `vkAllocateMemory` a size that
+    // breaks VUID-vkAllocateMemory-pAllocateInfo-01713. THE SAME CALL ANSWERS THE SINGLE-BUFFER CEILING
+    // (`maxBufferSize`, the spec's floor is also 1 GiB): a buffer above it is an invalid `vkCreateBuffer`
+    // (VUID-VkBufferCreateInfo-size-06409), so it is read here, once, beside the allocation ceiling.
+    VkPhysicalDeviceMaintenance3Properties allocation_limits{};
+    allocation_limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES;
+    VkPhysicalDeviceMaintenance4Properties buffer_limits{};
+    buffer_limits.sType     = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES;
+    allocation_limits.pNext = &buffer_limits;
+    VkPhysicalDeviceProperties2 allocation_properties{};
+    allocation_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    allocation_properties.pNext = &allocation_limits;
+    vkGetPhysicalDeviceProperties2(impl->physical, &allocation_properties);
+
     // THE MEMORY POOL COMES FIRST OF EVERYTHING THAT OWNS MEMORY: every resource below - the window's depth image, the
     // attachments, the textures, the streams and the ring - asks it for a slice, and it is the one place that answers
     // which memory type serves a purpose (see MemoryAllocator). `bufferImageGranularity` is the device's rule about
     // which slices may share a page, so it is a device fact, read here and nowhere else.
-    if (!impl->allocator.open(impl->device_table, impl->device, impl->memory, properties.limits.bufferImageGranularity)) {
+    if (!impl->allocator.open(impl->device_table, impl->device, impl->memory,
+                              allocation_limits.maxMemoryAllocationSize,
+                              buffer_limits.maxBufferSize,
+                              properties.limits.bufferImageGranularity)) {
         reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                           DiagnosticCategory::InitFailed,
                                           u8"vk.init.memory_pool_failed",
@@ -3728,7 +3787,29 @@ void Device::noteMemoryRefusal(const MemoryRefusalReport& report)
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::ResourcePressure,
                                               u8"vk.memory.out_of_memory",
-                                              memoryRefusalSentence(u8"the device is out of memory", report)));
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
+        }
+        return;
+    case MemoryRefusal::BeyondAllocationLimit:
+        if (impl->memory_reports.beyond_allocation_limit.shouldReport()) {
+            // AN UNSUPPORTED REQUEST, NOT PRESSURE: no released content makes a resource shorter, so this is answered
+            // like `NoType` - the content cannot exist on this device as it is stated, and the sentence carries the
+            // ceiling so a host can compare its resource against a number instead of an adjective.
+            reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
+                                              DiagnosticCategory::UnsupportedRequest,
+                                              u8"vk.memory.beyond_allocation_limit",
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
+        }
+        return;
+    case MemoryRefusal::BeyondBufferLimit:
+        if (impl->memory_reports.beyond_buffer_limit.shouldReport()) {
+            // THE SAME REPAIR AS THE ALLOCATION CEILING - the resource must shrink - and the same class for the same
+            // reason; only the ceiling it names differs (and no allocation was ever asked for: the refusal happened at
+            // `vkCreateBuffer`'s doorstep, see MemoryAllocator::acceptsBufferSize).
+            reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
+                                              DiagnosticCategory::UnsupportedRequest,
+                                              u8"vk.memory.beyond_buffer_limit",
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
         }
         return;
     case MemoryRefusal::DriverRefused:
@@ -3738,7 +3819,7 @@ void Device::noteMemoryRefusal(const MemoryRefusalReport& report)
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                               DiagnosticCategory::ResourcePressure,
                                               u8"vk.memory.driver_refused",
-                                              memoryRefusalSentence(u8"the driver refused an allocation", report)));
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
         }
         return;
     case MemoryRefusal::NoType:
@@ -3746,7 +3827,7 @@ void Device::noteMemoryRefusal(const MemoryRefusalReport& report)
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.memory.no_type",
-                                              memoryRefusalSentence(u8"this device has no memory type that serves the request", report)));
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
         }
         return;
     case MemoryRefusal::InvalidRequest:
@@ -3754,7 +3835,7 @@ void Device::noteMemoryRefusal(const MemoryRefusalReport& report)
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                               DiagnosticCategory::ContentSkipped,
                                               u8"vk.memory.invalid_request",
-                                              memoryRefusalSentence(u8"a resource asked for zero bytes of memory", report)));
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
         }
         return;
     case MemoryRefusal::NotOpen:
@@ -3762,7 +3843,7 @@ void Device::noteMemoryRefusal(const MemoryRefusalReport& report)
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                               DiagnosticCategory::InitFailed,
                                               u8"vk.memory.not_open",
-                                              memoryRefusalSentence(u8"device memory was asked for before the pool was opened", report)));
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
         }
         return;
     case MemoryRefusal::Internal:
@@ -3770,7 +3851,7 @@ void Device::noteMemoryRefusal(const MemoryRefusalReport& report)
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                               DiagnosticCategory::InitFailed,
                                               u8"vk.memory.internal",
-                                              memoryRefusalSentence(u8"the pool could not place a resource in a block it had just made", report)));
+                                              memoryRefusalSentence(memoryRefusalClause(report.refusal), report)));
         }
         return;
     }

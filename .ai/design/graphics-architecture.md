@@ -243,7 +243,13 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       number BEFORE it calls anything the module declares. `factory->name()` is already a virtual call into a possibly
       foreign vtable, so even the refusal's own message carries no backend name - `engine.backend.abi_mismatch` /
       `engine.backend.abi_missing` name the two revisions instead (report on the registry's `diagnostics()`, a load-time
-      event that has no engine).
+      event that has no engine). The LOAD-TIME half can only refuse a module that states its OWN revision; the other
+      direction - a host whose surface moved while the number did not - is what `scripts/check_backend_abi.py`
+      (ctest `backend_abi`) closes: it hashes the contract headers' declarations (class heads, `virtual`s, data members
+      at type scope, enum bodies), compares them with the append-only `scripts/backend_abi_baseline.txt`, and fails
+      when the surface changed at an unchanged revision (measured 2026-11-28: `Capabilities::Limits` gained a field
+      while the number stayed `3u`; `capabilities()` returns the struct by value, so a stale module hands back the
+      shorter layout - the finding the gate now catches).
     * **Why the report is neither a virtual nor a field of `RenderBackendInfo`**: both are reads through the object the check
       has not vouched for yet, which makes the report itself the crash. The handshake is therefore a C entry point returning
       a standard-layout value whose first member is the revision - the shape `PluginAbi` already uses in appfw.
@@ -298,7 +304,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 2.20 **A derived value names its input's IDENTITY, never a stand-in** (`G1` / `G10`): a cache, a baked table or a
     mirror may answer a later question from an older answer only while it can name the thing that answer was computed
-    from. Four spellings cover the module, and a new table chooses one of them:
+    from. Five spellings cover the module, and a new table chooses one of them:
     - **a source-revision value**: the key is the source's own `revision()`, measured inside the same lock that builds
       the value (the rule behind `Geometry::description`, `MaterialValues::description` and `ShaderProgram::description`,
       one home in `detail::DescriptionCache`);
@@ -310,7 +316,12 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       address a different key (`../decisions/ADR-2026-11-11-content-identity-is-a-handle.md`);
     - **a backend table**: it HOLDS the object its address key names, so the address cannot be recycled while the entry
       is queryable, and it ends at the frame end once that share is the last (`../decisions/ADR-2026-11-09-address-keys-hold-the-object.md`,
-      review 21 `Z25`).
+      review 21 `Z25`);
+    - **a row across frames**: the row's REGISTRATION TICKET (`detail::PassCost::registration`,
+      `SessionShape::Slot::registration`) - a whole-session plan removes a row before the replacement node is
+      allocated, so the allocator often hands the removed node's block to its successor, and a join on the pass
+      node's address reports the removed pass' cost for one that has never run (measured 2026-11-28: 2251 us
+      inherited; the frame table's `record_micros` is the one cold path that reads such a join).
     Why: a counter or an address owned by the input's tree collides across inputs, and an address is recycled by the
     next object of the same size; both failures are silent - the picture is wrong and every counter reports health.
     Boundary: a per-instance number may be compared inside its own object (a `MaterialInstance`'s composite revision);
@@ -433,7 +444,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | C2 | Pass registration, named outputs, diagnostics and presentation each have one owner, no second list. |
 | C3 | Scheduling is in the engine only; the backend only materialises `FrameDescription.passes`. |
 | C4 | A public SDK header states the CONTRACT, not the survey: it names no concrete backend (`check_vk_exposure.py` V5) and no unit a plugin keeps in its own `internal/` (V6) - the id's meaning is the contract, the table that answers it is that plugin's. The one exception is a diagnostic code, whose prefix is an identity a host matches. |
-| C5 | A backend module states its SDK ABI revision once (`VN_DECLARE_RENDER_BACKEND_ABI()`), and the registry refuses another revision before it calls into the module. A virtual set or a value type that crosses the boundary changes ⇒ `VN_RENDER_BACKEND_ABI_VERSION` is bumped in the same change, and a new virtual ships a default implementation. |
+| C5 | A backend module states its SDK ABI revision once (`VN_DECLARE_RENDER_BACKEND_ABI()`), and the registry refuses another revision before it calls into the module. A virtual set or a value type that crosses the boundary changes ⇒ `VN_RENDER_BACKEND_ABI_VERSION` is bumped in the same change, and a new virtual ships a default implementation. The surface is frozen in `scripts/backend_abi_baseline.txt`: `scripts/check_backend_abi.py` (ctest `backend_abi`) hashes the contract headers' declarations and refuses a changed surface at an unchanged revision, because the load-time check cannot see a host that forgot to move the number. |
 | C6 | A module's test links the module's OBJECT SET (`<ShortName>Objects`, a build-tree target), never its shared library plus copies of its sources: one definition per process, on every platform (`cmake/VineLibraryHelper.cmake`'s `OBJECT_TARGET`, 2.19). |
 
 ### 5.2 Requirements (R#)
@@ -511,7 +522,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | T1 | `test_graphics` / `test_gui` / `test_core` all green. |
 | T2 | `check_ai_docs.py --strict` / `check_doc_symbols.py` / `check_public_docs.py` 0 findings. |
 | T3 | `test_vk` on the lavapipe + validation device: 0 VUID, no skipped device case, and the window pixels asserted through `TestHostWindow.hpp`. |
-| T4 | The ABI gate: `test_graphics`'s `RenderBackendRegistryTest` covers equality, both refusals and the report on the route; `test_vk` passes with the plugin's own `vineRenderBackendAbi()` (a module that states nothing cannot register). |
+| T4 | The ABI gate: `test_graphics`'s `RenderBackendRegistryTest` covers equality, both refusals and the report on the route; `test_vk` passes with the plugin's own `vineRenderBackendAbi()` (a module that states nothing cannot register); ctest `backend_abi` reports 0 findings against the frozen surface, and a probe that adds a field to `Capabilities::Limits` at that revision reports 1. |
 | T5 | `test_graphics` runs its whole suite under AddressSanitizer with no ODR report, and its binary references no graphics library | `VN_ASAN_TARGET=test_graphics VN_ASAN_FILTER='*' scripts/asan_check.sh` → `RESULT: PASS`; `ldd bin/test_graphics` names no `libvnGraphics` (C6, 2.19) |
 
 ## 9. Status and Evolution

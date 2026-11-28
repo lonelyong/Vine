@@ -2028,9 +2028,10 @@ bool ContentCaches::create(const VolkDeviceTable&     table,
         return false;
     }
 
-    // THE FULL-SCREEN SET (set 0 of a full-screen program): the source's colour attachments at 0..4, the lights at 6, and
-    // the SAME shadow pair the content set declares at 7/8 - a full-screen pass whose fragment is the engine's forward
-    // shading states both, so the layout has to offer them (see FrameScratch::buildFullscreenSet for what is bound there).
+    // THE FULL-SCREEN SET (set 0 of a full-screen program): the source's colour attachments at 0..C-1 and its depth
+    // picture at C (see ContentDraw::FullscreenSource), the lights at 6, and the SAME shadow pair the content set declares
+    // at 7/8 - a full-screen pass whose fragment is the engine's forward shading states both, so the layout has to offer
+    // them (see FrameScratch::buildFullscreenSet for what is bound there).
     VkDescriptorSetLayoutBinding fullscreen_bindings[8]{};
     for (std::uint32_t slot = 0; slot < detail::kFullscreenSamplerBindings; ++slot) {
         fullscreen_bindings[slot].binding         = kFullscreenSamplerBindingBase + slot;

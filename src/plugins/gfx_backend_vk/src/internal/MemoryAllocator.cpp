@@ -108,6 +108,27 @@ constexpr VkDeviceSize kBlockAlignment = 64U * 1024U;
 
 } // namespace
 
+const char8_t* memoryRefusalClause(const MemoryRefusal refusal) noexcept
+{
+    // ONE CLAUSE PER CAUSE, and no `default`: a value added to the enum without a clause falls out of this switch as
+    // null, and the vocabulary test walks every value, so the omission is red instead of a sentence that never forms.
+    switch (refusal) {
+    case MemoryRefusal::Ok: return nullptr;
+    case MemoryRefusal::NoType: return u8"this device has no memory type that serves the request";
+    case MemoryRefusal::DeviceLost: return u8"the device was lost while memory was being allocated";
+    case MemoryRefusal::OutOfMemory: return u8"the device is out of memory";
+    case MemoryRefusal::BeyondAllocationLimit:
+        return u8"the resource is larger than this device can allocate in one block";
+    case MemoryRefusal::BeyondBufferLimit:
+        return u8"the resource is larger than this device can create as one buffer";
+    case MemoryRefusal::DriverRefused: return u8"the driver refused an allocation";
+    case MemoryRefusal::InvalidRequest: return u8"a resource asked for zero bytes of memory";
+    case MemoryRefusal::NotOpen: return u8"device memory was asked for before the pool was opened";
+    case MemoryRefusal::Internal: return u8"the pool could not place a resource in a block it had just made";
+    }
+    return nullptr;
+}
+
 struct MemoryAllocator::Impl {
     ///\n    /// THE POOL'S LOCK. Every session draws its resources from this one pool, and two frame drivers grow their
     /// rings and build their targets on two threads (S6c-2): a block list mutated by one while the other walks it is
@@ -149,12 +170,13 @@ struct MemoryAllocator::Impl {
     const VolkDeviceTable*           table{ nullptr };
     VkDevice                          device{ VK_NULL_HANDLE };
     VkPhysicalDeviceMemoryProperties  memory{};
+    VkDeviceSize                      max_allocation{ 0 };
+    VkDeviceSize                      max_buffer{ 0 };
     VkDeviceSize                      granularity{ 1 };
     MemoryBlockSizes                  block_sizes{};
     std::vector<std::unique_ptr<Block>> blocks{};
     std::uint32_t                     next_block_id{ 1 };
 
-    /// The numbers stats() answers, kept live rather than recomputed (release is the hot path, not this).
     /// @brief Gets the pool's numbers WITH the lock held (the caller owns it; see @c lock).
     [[nodiscard]] MemoryStats statsLocked() const noexcept
     {
@@ -179,7 +201,34 @@ struct MemoryAllocator::Impl {
     {
         return table != nullptr && device != VK_NULL_HANDLE;
     }
+
+    /// The numbers stats() answers, kept live rather than recomputed (release is the hot path, not this).
     MemoryStats numbers{};
+
+    /**
+     * @brief Gets the largest single allocation @p type can ever be served by (0 when the device did not state one).
+     *
+     * @details
+     * - TWO ANSWERS, THE SMALLER WINS: the memory type's heap (a block cannot exceed it - `vkAllocateMemory`'s
+     *   `VUID-vkAllocateMemory-pAllocateInfo-01713`) and the device's `maxMemoryAllocationSize` (a platform ceiling that
+     *   can sit far below the heap). Either being 0 means "not stated", and a ceiling nobody stated is not a ceiling
+     *   of zero - the same reading `heapBytesOf` and the `MemoryBlockSizes` cap already use.
+     *
+     * @param type The memory type index.
+     * @return The ceiling in bytes, or 0 when neither fact names one.
+     */
+    [[nodiscard]] VkDeviceSize ceilingOf(const std::uint32_t type) const noexcept
+    {
+        const VkDeviceSize heap    = heapBytesOf(memory, type);
+        const VkDeviceSize stated  = max_allocation;
+        if (heap == 0U) {
+            return stated;
+        }
+        if (stated == 0U) {
+            return heap;
+        }
+        return std::min(heap, stated);
+    }
 
     /// Where every allocation's outcome goes (see setFailureSink); empty keeps the classification in the return value.
     MemoryFailureSink sink{};
@@ -291,7 +340,14 @@ struct MemoryAllocator::Impl {
         // THE BASE IS CAPPED AT AN EIGHTH OF THE HEAP: a device with 128 MiB of device-local memory must not see this
         // pool reserve 64 MiB of it for the first small image. A request larger than the cap still gets its block.
         const VkDeviceSize capped = heap > 0U ? std::min(base, heap / 8U) : base;
-        const VkDeviceSize wanted = alignedUp(std::max(size, capped), kBlockAlignment);
+        VkDeviceSize       wanted = alignedUp(std::max(size, capped), kBlockAlignment);
+        // THE ROUNDING MUST NOT CROSS THE DEVICE'S CEILING: `allocate` refused a request above it, but a request just
+        // below it rounds up to 64 KiB, and a block past the heap is the spec violation that check exists to prevent.
+        // The block keeps its exact size here (it is not required to be a multiple of `kBlockAlignment`).
+        const VkDeviceSize ceiling = ceilingOf(type);
+        if (ceiling > 0U) {
+            wanted = std::min(wanted, ceiling);
+        }
 
         VkMemoryAllocateInfo allocate{};
         allocate.sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
@@ -314,7 +370,8 @@ struct MemoryAllocator::Impl {
             block->memory = VK_NULL_HANDLE;
             refusal       = refusalOf(driver_result);
             return nullptr;
-        }        blocks.push_back(std::move(block));
+        }
+        blocks.push_back(std::move(block));
         ++numbers.blocks;
         numbers.reserved_bytes += wanted;
         numbers.blocks_live = static_cast<std::uint32_t>(blocks.size());
@@ -335,6 +392,8 @@ MemoryAllocator::~MemoryAllocator()
 bool MemoryAllocator::open(const VolkDeviceTable&                  table,
                            const VkDevice                          device,
                            const VkPhysicalDeviceMemoryProperties& memory,
+                           const VkDeviceSize                      max_allocation_bytes,
+                           const VkDeviceSize                      max_buffer_bytes,
                            const VkDeviceSize                      granularity,
                            const MemoryBlockSizes                  block_sizes)
 {
@@ -345,12 +404,14 @@ bool MemoryAllocator::open(const VolkDeviceTable&                  table,
     if (device == VK_NULL_HANDLE) {
         return false;
     }
-    impl->table       = &table;
-    impl->device      = device;
-    impl->memory      = memory;
-    impl->granularity = granularity > 1U ? granularity : 1U;
-    impl->block_sizes = block_sizes;
-    impl->numbers     = MemoryStats{};
+    impl->table          = &table;
+    impl->device         = device;
+    impl->memory         = memory;
+    impl->max_allocation = max_allocation_bytes;
+    impl->max_buffer     = max_buffer_bytes;
+    impl->granularity    = granularity > 1U ? granularity : 1U;
+    impl->block_sizes    = block_sizes;
+    impl->numbers        = MemoryStats{};
     return true;
 }
 
@@ -375,6 +436,8 @@ void MemoryAllocator::close() noexcept
     impl->table         = nullptr;
     impl->device        = VK_NULL_HANDLE;
     impl->memory        = VkPhysicalDeviceMemoryProperties{};
+    impl->max_allocation = 0;
+    impl->max_buffer     = 0;
     impl->granularity   = 1;
 }
 
@@ -391,6 +454,41 @@ bool MemoryAllocator::supportsHostVisible() const noexcept
     // BEFORE it stops the device.
     const std::lock_guard<std::mutex> held(impl->lock);
     return impl->openedLocked() && findMemoryType(impl->memory, ~0U, MemoryUsage::HostVisible).has_value();
+}
+
+bool MemoryAllocator::acceptsBufferSize(const VkDeviceSize bytes, const MemoryUsage usage, MemoryRefusal* refusal) noexcept
+{
+    const std::lock_guard<std::mutex> held(impl->lock);
+    // THE REPORT A REFUSAL CARRIES is built like `allocate`'s (see MemoryRefusalReport): the buffer's size is a linear
+    // resource's, and the memory TYPE is not resolved yet - creation precedes the memory-requirements query.
+    MemoryRefusalReport report;
+    report.usage           = usage;
+    report.kind            = MemoryKind::Linear;
+    report.requested_bytes = bytes;
+    const auto refuse = [this, &report, refusal](const MemoryRefusal answer) {
+        report.refusal = answer;
+        report.stats   = impl->statsLocked();
+        if (refusal != nullptr) {
+            *refusal = answer;
+        }
+        if (impl->sink) {
+            impl->sink(report);
+        }
+        return false;
+    };
+
+    if (refusal != nullptr) {
+        *refusal = MemoryRefusal::Ok;
+    }
+    if (bytes == 0U) {
+        return refuse(MemoryRefusal::InvalidRequest);
+    }
+    // A CEILING OF 0 IS "NOT STATED", not "this device allows nothing" - the reading every other ceiling here uses.
+    if (impl->max_buffer > 0U && bytes > impl->max_buffer) {
+        report.limit_bytes = impl->max_buffer;
+        return refuse(MemoryRefusal::BeyondBufferLimit);
+    }
+    return true;
 }
 
 void MemoryAllocator::setFailureSink(MemoryFailureSink sink)
@@ -455,6 +553,16 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
         return refuse(MemoryRefusal::NoType, VK_SUCCESS);
     }
     report.type_index = *type;
+
+    // THE DEVICE'S CEILING IS A REFUSAL, NOT A DRIVER ANSWER: every block is one `vkAllocateMemory`, so a resource whose
+    // own requirement exceeds the type's heap (the spec's `VUID-vkAllocateMemory-pAllocateInfo-01713`) or the device's
+    // `maxMemoryAllocationSize` can never be served by any block this pool will create - and asking anyway would either
+    // break that rule or come back `VK_ERROR_OUT_OF_DEVICE_MEMORY`, whose repair (release content) is the wrong advice.
+    const VkDeviceSize ceiling = impl->ceilingOf(*type);
+    if (ceiling > 0U && requirements.size > ceiling) {
+        report.limit_bytes = ceiling;
+        return refuse(MemoryRefusal::BeyondAllocationLimit, VK_SUCCESS);
+    }
 
     // A BLOCK THAT FITS IS ALWAYS PREFERRED: reaching into one is a few comparisons; creating one is a device call.
     for (const auto& candidate : impl->blocks) {

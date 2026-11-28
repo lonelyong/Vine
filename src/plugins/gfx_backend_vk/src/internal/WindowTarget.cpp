@@ -24,6 +24,20 @@ constexpr VkFormat kDepthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
 /// @brief How long an acquire waits for the presentation engine before the frame is skipped (see WindowTarget::acquire).
 constexpr std::uint64_t kAcquireTimeoutNanoseconds = 1'000'000'000ULL;
 
+/// @brief How well one surface format pair fits this backend: 2 = 8-bit sRGB, 1 = some sRGB colour space, 0 = anything.
+///
+/// THE PASSES WRITE LINEAR AND THE TARGET FORMAT CARRIES THE TRANSFER FUNCTION (see `RenderTarget::ColorFormat` and
+/// `ADR-2026-11-26-linear-light-is-encoded-by-the-target-format`): an off-screen 8-bit target stores linear bytes and
+/// nothing encodes into it, so a window is the one place that encoding can happen - an `*_SRGB` pair is what puts the
+/// same linear light on screen at the right brightness. A surface that offers none still presents in what it lists.
+[[nodiscard]] constexpr int formatRank(const VkSurfaceFormatKHR offered) noexcept
+{
+    if (offered.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        return 0;
+    }
+    return offered.format == VK_FORMAT_B8G8R8A8_SRGB || offered.format == VK_FORMAT_R8G8B8A8_SRGB ? 2 : 1;
+}
+
 } // namespace
 
 SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
@@ -37,21 +51,18 @@ SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
         return shape;
     }
 
-    // THE SURFACE'S ORDER IS ITS PREFERENCE, narrowed by what the engine's linear shading wants a window to decode (the
-    // off-screen targets are the linear spellings): an 8-bit sRGB pair first, else any sRGB colour space, else the first
-    // entry - which is what the picture was presented with before this value existed.
-    shape.format = formats.front();
+    // THE SURFACE'S ORDER IS ITS PREFERENCE, narrowed by what the engine's linear shading wants a window to decode:
+    // the FIRST pair of the HIGHEST rank wins - an 8-bit sRGB pair beats any other sRGB colour space, which beats what
+    // the surface listed first, and within one rank the earlier entry wins. One scan states the priority as the value
+    // it is; the two scans this replaces (an sRGB one, then an 8-bit one overriding it) said the same thing through
+    // loop order, so a third tier could only be added by reasoning about where to insert it.
+    shape.format  = formats.front();
+    int best_rank = formatRank(shape.format);
     for (const VkSurfaceFormatKHR& offered : formats) {
-        if (offered.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        const int rank = formatRank(offered);
+        if (rank > best_rank) {
             shape.format = offered;
-            break;
-        }
-    }
-    for (const VkSurfaceFormatKHR& offered : formats) {
-        if (offered.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR &&
-            (offered.format == VK_FORMAT_B8G8R8A8_SRGB || offered.format == VK_FORMAT_R8G8B8A8_SRGB)) {
-            shape.format = offered;
-            break;
+            best_rank    = rank;
         }
     }
     // THE UNDEFINED SENTINEL IS "NO PREFERRED FORMAT", NOT A FORMAT (review 29): a surface may answer with one entry
@@ -84,7 +95,9 @@ SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
 
     shape.composite_alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if ((capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0U) {
-        // Take the first supported mode rather than failing: the picture is the same.
+        // Take the first supported mode rather than failing: the picture is the same. The LAST arm needs no test of
+        // its own: the surface states at least one mode (Vulkan requires it), so with OPAQUE, POST and PRE all
+        // absent the one bit left is INHERIT - a mode it supports.
         const VkCompositeAlphaFlagsKHR supported = capabilities.supportedCompositeAlpha;
         shape.composite_alpha = (supported & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR) != 0U ? VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR
                                 : (supported & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0U ? VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR
@@ -99,6 +112,22 @@ SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
         return shape;
     }
     return shape;
+}
+
+vn::String surfaceRefusalSentence(const SurfaceRefusal refusal)
+{
+    switch (refusal) {
+    case SurfaceRefusal::NoFormats:
+        return vn::String(u8"vk: the window surface offers no formats");
+    case SurfaceRefusal::ZeroExtent:
+        return vn::String(u8"vk: the window surface has a zero extent");
+    case SurfaceRefusal::NoColorUsage:
+        return vn::String(u8"vk: the window surface's images cannot be drawn into (its supportedUsageFlags has no "
+                          u8"VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)");
+    case SurfaceRefusal::None:
+        break; // not a refusal, so no sentence (see the header)
+    }
+    return vn::String{};
 }
 
 struct WindowTarget::Impl {
@@ -370,39 +399,40 @@ struct WindowTarget::Impl {
             return false;
         }
 
+        // THE LISTING CALL IS THE AUTHORITY ON ITS OWN COUNT (`G4`, review 31): the vector is sized by the count the
+        // SECOND call writes, so the resolver sees exactly the pairs the driver listed - a list that shrank between the
+        // two calls is not padded with entries nobody named, and a surface that now lists none reaches the
+        // `SurfaceRefusal::NoFormats` answer below instead of a second sentence spoken here.
         std::uint32_t format_count = 0;
-        if (vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, surface, &format_count, nullptr) != VK_SUCCESS || format_count == 0U) {
+        if (vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, surface, &format_count, nullptr) != VK_SUCCESS) {
             if (why != nullptr) {
-                *why = vn::String(u8"vk: the window surface offers no formats");
+                *why = vn::String(u8"vk: the window surface's format list could not be read");
             }
             return false;
         }
         std::vector<VkSurfaceFormatKHR> formats(format_count);
-        if (vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, surface, &format_count, formats.data()) != VK_SUCCESS) {
+        if (format_count > 0U &&
+            vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, surface, &format_count, formats.data()) != VK_SUCCESS) {
             if (why != nullptr) {
-                *why = vn::String(u8"vk: the window surface's formats could not be read");
+                *why = vn::String(u8"vk: the window surface's format list could not be read");
             }
             return false;
         }
+        formats.resize(format_count);
         // WHAT THIS SURFACE MAY BE, AS ONE VALUE (see `surfaceSwapchain`, review 29): the format pair, the extent, the
-        // image count and a composite mode, every one of them the surface's own answer - so the request below restates
-        // nothing it has not read, and refuses before `vkCreateSwapchainKHR` what the surface already said no to.
+        // image count and a composite mode - every field inside what the surface allows, and each chosen by the one
+        // rule the function states - so the request below restates nothing it has not read, and refuses before
+        // `vkCreateSwapchainKHR` what the surface already said no to.
         const SurfaceSwapchain shape =
             surfaceSwapchain(capabilities,
                              formats,
                              requested_width > 0 ? static_cast<std::uint32_t>(requested_width) : 0U,
                              requested_height > 0 ? static_cast<std::uint32_t>(requested_height) : 0U);
         if (!shape.ok()) {
+            // THE CAUSE'S OWN SENTENCE (`surfaceRefusalSentence`): one place spells each refusal, and none of them is
+            // repeated in this function (review 31).
             if (why != nullptr) {
-                switch (shape.refusal) {
-                case SurfaceRefusal::NoFormats: *why = vn::String(u8"vk: the window surface offers no formats"); break;
-                case SurfaceRefusal::ZeroExtent: *why = vn::String(u8"vk: the window surface has a zero extent"); break;
-                case SurfaceRefusal::NoColorUsage:
-                    *why = vn::String(u8"vk: the window surface's images cannot be drawn into (its supportedUsageFlags "
-                                      u8"has no VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)");
-                    break;
-                case SurfaceRefusal::None: break; // unreachable: ok() answered false
-                }
+                *why = surfaceRefusalSentence(shape.refusal);
             }
             return false;
         }
@@ -700,11 +730,6 @@ void WindowTarget::endPass(const VkCommandBuffer commands) const noexcept
     }
     impl->pass_open = false;
     endRendering(*impl->device.table, commands);
-}
-
-std::uint32_t WindowTarget::imageIndex() const noexcept
-{
-    return impl->image_index;
 }
 
 std::uint32_t WindowTarget::width() const noexcept

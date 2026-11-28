@@ -133,9 +133,11 @@ class SessionShape {
     /** @brief Gets what a frame of this engine consists of: the passes it runs, in order, with what each cost.
      *
      * @details
-     * - THE ROWS ARE THE DECLARATIONS AS THEY STAND; THE NUMBERS ARE THE ANSWERED FRAME'S. The two are joined BY PASS
-     *   IDENTITY (see detail::PassCost), so a pass registered, removed or re-ordered after that frame answers 0 instead
-     *   of inheriting a neighbour's cost - a positional join would hand it one.
+     * - THE ROWS ARE THE DECLARATIONS AS THEY STAND; THE NUMBERS ARE THE ANSWERED FRAME'S. The two are joined BY THE
+     *   ROW'S REGISTRATION TICKET (see detail::PassCost), so a pass registered, removed or re-ordered after that
+     *   frame answers 0 instead of inheriting a neighbour's cost - and a replacement pass does not inherit the removed
+     *   pass' number either, because the allocator very often hands its node the removed node's address, which a join
+     *   on identity cannot use.
      *
      * @param answered The last answered frame's per-pass cost (borrowed for the call; empty before the first answer).
      * @return The table, in announcement order; empty when nothing is registered.

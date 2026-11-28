@@ -82,9 +82,12 @@ struct VN_GRAPHICS_API Features {
  * @details
  * - A LIMIT ANSWERS "how far", a feature answers "at all" (see Features): "anisotropy exists" and "up to which
  *   factor" are different facts, and a host showing or clamping a quality setting needs both.
- * - Nothing here is enforced by the engine on the host's behalf: a request above a limit is REFUSED by the backend
- *   that would have to honour it (reported once), never silently lowered. A host reads these before it authors a
- *   pipeline, because only the host can decide what to do when the device cannot serve the shape it wants.
+ * - WHAT HAPPENS ABOVE A LIMIT IS THE FIELD'S OWN CONTRACT, and there are two shapes: a SHAPE the backend cannot
+ *   build is REFUSED before anything is created (`max_samples`, `max_color_attachments`, `max_target_extent` - each
+ *   reported once with both numbers), while a QUALITY value is CLAMPED to what the device honours (`max_anisotropy`,
+ *   `max_line_width` - the sample or the line is still the picture the host asked for, at the device's resolution).
+ *   Each field below says which. A host reads these before it authors a pipeline whenever a silent clamp is not
+ *   acceptable.
  * - ALL FIVE ARE DEVICE ANSWERS: they come from the physical-device limits the session was opened on, so they describe
  *   the machine rather than a backend's choice; a device without the capability reports the neutral value (1 sample,
  *   1 attachment, a 1-pixel extent, 1.0 width/anisotropy), which is a true answer rather than a missing one.

@@ -4841,6 +4841,54 @@ TEST(RenderEngineTest, TheFrameTableCarriesWhatEachPassLastCost)
     EXPECT_EQ(after.passes[1].record_micros, 0u) << "a pass that did not run has no cost this frame";
 }
 
+TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
+{
+    // THE COST COLUMN JOINS BY IDENTITY, NOT BY ADDRESS (design 2.20). A whole-session plan REMOVES a row before the
+    // replacement node is allocated (see SessionShape::applyPlanRows), so the allocator very often hands the removed
+    // node's block to the next node of the same kind - the same shape review 22 measured for a replaced light. A join
+    // on the address then reports the removed pass' number for a pass that has never run, and every counter reads
+    // healthy; the row's own registration ticket is the identity that survives.
+    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto root  = setIdentityRoot(*scene);
+    for (int index = 0; index < 2000; ++index) {
+        root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr));
+    }
+    (void)scene->publish();
+
+    PassDesc first;
+    first.name    = u8"first";
+    first.camera  = intrusive_ptr<Camera>(new Camera());
+    setupLookAtCamera(*first.camera);
+    first.content = scene;
+    Plan only_first;
+    only_first.passes.push_back(first);
+    ASSERT_TRUE(engine->applyPlan(only_first).applied());
+    engine->frame();
+
+    const FrameTable measured = engine->frameTable();
+    ASSERT_EQ(measured.passes.size(), 1u);
+    ASSERT_GT(measured.passes[0].record_micros, 0u) << "the pass ran, so it has a cost to inherit";
+    const RenderPass* const measured_pass = measured.passes[0].pass;
+
+    PassDesc second = first;
+    second.name     = u8"second";
+    Plan only_second;
+    only_second.passes.push_back(second);
+    ASSERT_TRUE(engine->applyPlan(only_second).applied());
+
+    const FrameTable replaced = engine->frameTable();
+    ASSERT_EQ(replaced.passes.size(), 1u);
+    ASSERT_EQ(replaced.passes[0].pass, measured_pass)
+        << "the allocator did not hand the removed node's block back - this case is not in the dangerous configuration";
+    EXPECT_EQ(replaced.passes[0].record_micros, 0u)
+        << "a pass that has not run cannot inherit the removed pass' cost through a recycled address";
+}
+
 TEST(RenderEngineTest, PassOrderAnswersWhereARegisteredPassRuns)
 {
     // The order lives in the ENGINE (addPass places the pass in its slot list), so this is the only way to ask

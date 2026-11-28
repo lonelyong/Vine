@@ -15,6 +15,7 @@
 #include <vine/imaging/PixelFormat.hpp>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/HostBuffer.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -205,7 +206,8 @@ struct ContentImages::Impl {
     std::uint64_t bytes_total{ 0 };
 
     /**
-     * @brief Creates a buffer and binds a host-visible coherent slice of the pool to it.
+     * @brief Creates a buffer through the ONE factory (see detail::createHostBuffer): the size ceilings, the binding
+     *        rule and the report are the factory's, not this cache's.
      *
      * @param size   Bytes to allocate (must be > 0).
      * @param usage  Buffer usage flags.
@@ -218,32 +220,7 @@ struct ContentImages::Impl {
                                         VkBuffer&                buffer,
                                         MemorySlice&             memory) const
     {
-        VkBufferCreateInfo info{};
-        info.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.size        = size;
-        info.usage       = usage;
-        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (table->vkCreateBuffer(device, &info, nullptr, &buffer) != VK_SUCCESS) {
-            buffer = VK_NULL_HANDLE;
-            return false;
-        }
-
-        VkMemoryRequirements requirements{};
-        table->vkGetBufferMemoryRequirements(device, buffer, &requirements);
-
-        memory = allocator->allocate(requirements, MemoryUsage::HostVisible, MemoryKind::Linear);
-        if (!memory.valid()) {
-            table->vkDestroyBuffer(device, buffer, nullptr);
-            buffer = VK_NULL_HANDLE;
-            return false;
-        }
-        if (table->vkBindBufferMemory(device, buffer, memory.memory, memory.offset) != VK_SUCCESS) {
-            allocator->release(memory);
-            table->vkDestroyBuffer(device, buffer, nullptr);
-            buffer = VK_NULL_HANDLE;
-            return false;
-        }
-        return true;
+        return detail::createHostBuffer(*table, device, *allocator, size, usage, buffer, memory);
     }
 
     /** @brief Destroys a buffer and gives its slice back to the pool (idempotent). */

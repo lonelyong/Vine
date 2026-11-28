@@ -4,7 +4,6 @@
 #include <optional>
 #include <utility>
 
-#include <vine/backend_vk/internal/NumberText.hpp>
 #include <vine/backend_vk/internal/SampleCounts.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -217,11 +216,10 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                                              vn::graphics::DiagnosticSeverity::Warning,
                                              vn::graphics::DiagnosticCategory::TargetBuildFailed,
                                              u8"vk.target.extent_above_limit",
-                                             vn::String(u8"vk: a target asks for ") +
-                                                 numberText(static_cast<std::uint32_t>(wanted.width)) + u8"x" +
-                                                 numberText(static_cast<std::uint32_t>(wanted.height)) +
+                                             vn::String(u8"vk: a target asks for ") + vn::String::number(wanted.width) +
+                                                 u8"x" + vn::String::number(wanted.height) +
                                                  u8" pixels, above what this device allows (up to " +
-                                                 numberText(limits_.max_target_extent) +
+                                                 vn::String::number(limits_.max_target_extent) +
                                                  u8" in either dimension; see Capabilities::limits.max_target_extent); "
                                                  u8"it was not built",
                                              vn::graphics::DiagnosticLimit{ widest_extent, limits_.max_target_extent }));
@@ -244,13 +242,13 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
             // The two reasons a count is unbuildable are said as the difference they are: a request past the limit,
             // and a number that is not a sample count at all. Both carry the pair a host acts on (requested vs
             // offered) and their own code, so the two are distinguishable without reading the sentence.
-            const vn::String request = vn::String(u8"vk: a target asks for ") + numberText(requested_samples) + u8" samples per pixel";
+            const vn::String request = vn::String(u8"vk: a target asks for ") + vn::String::number(requested_samples) + u8" samples per pixel";
             const bool       above   = requested_samples > largest_samples;
             const vn::String why     = above
-                                           ? request + u8", above what this device offers (up to " + numberText(largest_samples) +
+                                           ? request + u8", above what this device offers (up to " + vn::String::number(largest_samples) +
                                                  u8"; see Capabilities::limits.max_samples)"
                                            : request + u8", which is not a sample count this device offers (the counts are powers of two, up to " +
-                                                 numberText(largest_samples) + u8"; see Capabilities::limits.max_samples)";
+                                                 vn::String::number(largest_samples) + u8"; see Capabilities::limits.max_samples)";
             if (report_) {
                 report_(targetDiagnostic(target,
                                          vn::graphics::DiagnosticSeverity::Warning,
@@ -278,7 +276,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                                          vn::graphics::DiagnosticSeverity::Warning,
                                          vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                          u8"vk.target.multisampled_depth_unsupported",
-                                         vn::String(u8"vk: a target asks for ") + numberText(requested_samples) +
+                                         vn::String(u8"vk: a target asks for ") + vn::String::number(requested_samples) +
                                              u8" samples per pixel and a depth attachment; this device cannot resolve a multisampled depth "
                                              u8"(its supportedDepthResolveModes does not include sample0), so the target is refused "
                                              u8"(see Capabilities::limits.max_samples)",
@@ -309,7 +307,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                                              vn::graphics::DiagnosticSeverity::Warning,
                                              vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                              u8"vk.target.borrow_multisampled",
-                                             vn::String(u8"vk: a target asks for ") + numberText(requested_samples) +
+                                             vn::String(u8"vk: a target asks for ") + vn::String::number(requested_samples) +
                                                  u8" samples per pixel and borrows its depth (RenderTarget::shareDepth); one depth image "
                                                  u8"cannot be a multi-sample attachment for one pass and a single-sample picture for another",
                                              vn::graphics::DiagnosticLimit{ requested_samples, 1U }));
@@ -341,10 +339,10 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                                              vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                              u8"vk.target.borrow_extent_mismatch",
                                              vn::String(u8"vk: a target borrows the depth of a differently sized target (") +
-                                                 numberText(static_cast<std::uint32_t>(lender->width())) + u8"x" +
-                                                 numberText(static_cast<std::uint32_t>(lender->height())) + u8" against " +
-                                                 numberText(static_cast<std::uint32_t>(target.width())) + u8"x" +
-                                                 numberText(static_cast<std::uint32_t>(target.height())) + u8"); a shared depth has one extent"));
+                                                 vn::String::number(lender->width()) + u8"x" +
+                                                 vn::String::number(lender->height()) + u8" against " +
+                                                 vn::String::number(target.width()) + u8"x" +
+                                                 vn::String::number(target.height()) + u8"; a shared depth has one extent"));
                 }
             }
             return nullptr;
@@ -377,9 +375,9 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                                          vn::graphics::DiagnosticCategory::TargetBuildFailed,
                                          u8"vk.target.too_many_colors",
                                          vn::String(u8"vk: a target asks for ") +
-                                             numberText(static_cast<std::uint32_t>(wanted.shape.device_color_formats.size())) +
+                                             vn::String::number(wanted.shape.device_color_formats.size()) +
                                              u8" colour attachments, above what this device allows (up to " +
-                                             numberText(static_cast<std::uint32_t>(color_ceiling)) +
+                                             vn::String::number(color_ceiling) +
                                              u8"; see Capabilities::limits.max_color_attachments); it was not built",
                                          vn::graphics::DiagnosticLimit{ static_cast<std::uint64_t>(wanted.shape.device_color_formats.size()),
                                                                         static_cast<std::uint64_t>(color_ceiling) }));

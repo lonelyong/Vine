@@ -39,6 +39,8 @@
 #include <vine/math/Matrix4x4.hpp>
 
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/HostBuffer.hpp>
+#include <vine/backend_vk/internal/ReadbackStaging.hpp>
 
 #include "PlanTestSupport.hpp"
 
@@ -377,7 +379,21 @@ struct AllocationDevice {
         }
         volkLoadDeviceTable(&table, handles.device);
         vkGetPhysicalDeviceMemoryProperties(handles.physical, &memory);
-        ready = allocator.open(table, handles.device, memory, kGranularity, vn::backend_vk::MemoryBlockSizes{ kBlockBytes, kBlockBytes });
+        // THE DEVICE'S OWN CEILINGS, read the way `Device::initialize` reads them (see MemoryAllocator::open): one
+        // properties query carries both structures.
+        VkPhysicalDeviceMaintenance3Properties allocation_limits{};
+        allocation_limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES;
+        VkPhysicalDeviceMaintenance4Properties buffer_limits{};
+        buffer_limits.sType     = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES;
+        allocation_limits.pNext = &buffer_limits;
+        VkPhysicalDeviceProperties2 allocation_properties{};
+        allocation_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        allocation_properties.pNext = &allocation_limits;
+        vkGetPhysicalDeviceProperties2(handles.physical, &allocation_properties);
+        max_allocation = allocation_limits.maxMemoryAllocationSize;
+        max_buffer     = buffer_limits.maxBufferSize;
+        ready          = allocator.open(table, handles.device, memory, max_allocation, max_buffer, kGranularity,
+                                        vn::backend_vk::MemoryBlockSizes{ kBlockBytes, kBlockBytes });
     }
 
     ~AllocationDevice()
@@ -403,7 +419,45 @@ struct AllocationDevice {
 
     VolkDeviceTable                  table{};
     VkPhysicalDeviceMemoryProperties memory{};
+    VkDeviceSize                     max_allocation{ 0 };
+    VkDeviceSize                     max_buffer{ 0 };
     vn::backend_vk::Handles          handles{};
+};
+
+/// @brief The ceiling the buffer cases fabricate: small enough to reach with a real device, real memory and a real pool.
+constexpr VkDeviceSize kFabricatedBufferCeiling = 1024U * 1024U;
+
+/// @brief An allocator opened on the fixture's device against a FABRICATED memory shape.
+///
+/// THE DEVICE IS REAL, THE FACTS ARE NOT: a healthy machine states a heap and a single-allocation ceiling far above
+/// anything a case would request, so the two ceilings the pool enforces cannot be reached through the real shape. The
+/// pool reads only the properties it was opened with, and every block creation goes through the recording creator -
+/// a case therefore never hands the real driver an allocation.
+struct FabricatedPool
+{
+    FabricatedPool(const AllocationDevice& device,
+                   const VkDeviceSize      heap_bytes,
+                   const VkDeviceSize      max_allocation,
+                   const VkDeviceSize      max_buffer = 0U)
+    {
+        memory.memoryTypeCount      = 1U;
+        memory.memoryTypes[0]       = VkMemoryType{ VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0U };
+        memory.memoryHeapCount      = 1U;
+        memory.memoryHeaps[0].size  = heap_bytes;
+        memory.memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+        ready = allocator.open(device.table, device.handles.device, memory, max_allocation, max_buffer,
+                               AllocationDevice::kGranularity,
+                               vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes });
+        allocator.setBlockCreator([this](VkDevice, const VkMemoryAllocateInfo& info, VkDeviceMemory*) {
+            attempts.push_back(info);
+            return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        });
+    }
+
+    vn::backend_vk::MemoryAllocator   allocator;
+    VkPhysicalDeviceMemoryProperties  memory{};
+    std::vector<VkMemoryAllocateInfo> attempts;
+    bool                              ready{ false };
 };
 
 } // namespace
@@ -595,6 +649,307 @@ TEST(VkMemoryAllocatorTest, ARefusalSaysHowMuchRoomThePoolStillHas)
         fixture.allocator.release(slices[index]);
     }
     EXPECT_EQ(fixture.allocator.stats().used_bytes, 0U);
+}
+
+TEST(VkMemoryAllocatorTest, AResourceLargerThanItsHeapIsRefusedWithoutAskingTheDriver)
+{
+    // VUID-vkAllocateMemory-pAllocateInfo-01713: `allocationSize` must be at most the memory type's heap. Without this
+    // check the pool hands the driver exactly that invalid call - and when a driver answers it, the host hears "out of
+    // memory" (release something) for a resource that can never exist at its stated size.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    constexpr VkDeviceSize kHeap = 1U * 1024U * 1024U;
+    FabricatedPool pool(fixture, kHeap, 0U); // one 1 MiB heap; no separate ceiling stated
+    ASSERT_TRUE(pool.ready) << "the allocator did not open against the fabricated shape";
+
+    std::vector<vn::backend_vk::MemoryRefusalReport> reports;
+    pool.allocator.setFailureSink([&reports](const vn::backend_vk::MemoryRefusalReport& report) { reports.push_back(report); });
+
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+    const vn::backend_vk::MemorySlice slice =
+        pool.allocator.allocate(AllocationDevice::requirement(kHeap * 2U, 256U),
+                                vn::backend_vk::MemoryUsage::DeviceLocal,
+                                vn::backend_vk::MemoryKind::Linear,
+                                &refusal);
+
+    EXPECT_FALSE(slice.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::BeyondAllocationLimit)
+        << "a request above the heap is not memory pressure: it can never fit, whatever is released";
+    EXPECT_TRUE(pool.attempts.empty()) << "the driver was asked for an allocation larger than the heap";
+    ASSERT_FALSE(reports.empty());
+    EXPECT_EQ(reports.back().requested_bytes, kHeap * 2U) << "the report did not say what was asked for";
+    EXPECT_EQ(reports.back().limit_bytes, kHeap) << "the refusal did not carry the ceiling it broke";
+    EXPECT_EQ(pool.allocator.stats().blocks, 0U) << "a refused request was counted as a block";
+}
+
+TEST(VkMemoryAllocatorTest, AResourceLargerThanTheDevicesAllocationCeilingIsRefusedEvenWithHeapRoom)
+{
+    // `VkPhysicalDeviceMaintenance3Properties::maxMemoryAllocationSize` is a ceiling on ONE allocation "even if there
+    // is more space available in the heap" (the spec says so in those words), and its required minimum is only 1 GiB -
+    // so this is a real cap on ordinary hardware, not a formality. Above it a driver answers
+    // VK_ERROR_OUT_OF_DEVICE_MEMORY, which reads as exhaustion; the pool knows better and says so before asking.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    constexpr VkDeviceSize kHeap    = 64U * 1024U * 1024U;
+    constexpr VkDeviceSize kCeiling = 8U * 1024U * 1024U;
+    FabricatedPool pool(fixture, kHeap, kCeiling);
+    ASSERT_TRUE(pool.ready);
+
+    std::vector<vn::backend_vk::MemoryRefusalReport> reports;
+    pool.allocator.setFailureSink([&reports](const vn::backend_vk::MemoryRefusalReport& report) { reports.push_back(report); });
+
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+    const vn::backend_vk::MemorySlice slice =
+        pool.allocator.allocate(AllocationDevice::requirement(kCeiling + 1U, 256U),
+                                vn::backend_vk::MemoryUsage::DeviceLocal,
+                                vn::backend_vk::MemoryKind::Linear,
+                                &refusal);
+
+    EXPECT_FALSE(slice.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::BeyondAllocationLimit);
+    EXPECT_TRUE(pool.attempts.empty()) << "the driver was asked for an allocation above the device's stated ceiling";
+    ASSERT_FALSE(reports.empty());
+    EXPECT_EQ(reports.back().limit_bytes, kCeiling)
+        << "the ceiling reported is not the smaller of the heap and maxMemoryAllocationSize";
+}
+
+TEST(VkMemoryAllocatorTest, ARequestAtTheCeilingIsNotRefusedByIt)
+{
+    // THE BOUNDARY IS "at most", not "less than": the spec refuses only an `allocationSize` ABOVE the ceiling, and a
+    // pool that refused equality would make the device's largest useful resource unallocatable. The creator's own
+    // VK_ERROR_OUT_OF_DEVICE_MEMORY proves the request reached the driver - nothing was pre-refused.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    constexpr VkDeviceSize kHeap = 1U * 1024U * 1024U;
+    FabricatedPool pool(fixture, kHeap, 0U);
+    ASSERT_TRUE(pool.ready);
+
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+    const vn::backend_vk::MemorySlice slice =
+        pool.allocator.allocate(AllocationDevice::requirement(kHeap, 256U),
+                                vn::backend_vk::MemoryUsage::DeviceLocal,
+                                vn::backend_vk::MemoryKind::Linear,
+                                &refusal);
+
+    EXPECT_FALSE(slice.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::OutOfMemory)
+        << "an allocation exactly at the ceiling was refused by the ceiling instead of reaching the driver";
+    ASSERT_EQ(pool.attempts.size(), 1U);
+    EXPECT_EQ(pool.attempts.front().allocationSize, kHeap) << "the block sent a size the device may refuse";
+}
+
+TEST(VkMemoryAllocatorTest, ABlockRoundedUpTo64KiBStaysInsideTheCeiling)
+{
+    // A REQUEST JUST BELOW THE CEILING ROUNDS UP to the pool's 64 KiB block alignment, and a block past the heap is the
+    // same spec violation the request check prevents (VUID-vkAllocateMemory-pAllocateInfo-01713). The block is clamped
+    // to the ceiling instead of the request being refused - it is still larger than what the resource needs.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    constexpr VkDeviceSize kHeap = 1U * 1024U * 1024U + 32U * 1024U; // not a multiple of the 64 KiB block alignment
+    FabricatedPool pool(fixture, kHeap, 0U);
+    ASSERT_TRUE(pool.ready);
+
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+    const vn::backend_vk::MemorySlice slice =
+        pool.allocator.allocate(AllocationDevice::requirement(kHeap - 31U * 1024U, 256U),
+                                vn::backend_vk::MemoryUsage::DeviceLocal,
+                                vn::backend_vk::MemoryKind::Linear,
+                                &refusal);
+
+    EXPECT_FALSE(slice.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::OutOfMemory)
+        << "a request below the ceiling was refused instead of clamped";
+    ASSERT_EQ(pool.attempts.size(), 1U) << "the request never reached a block";
+    EXPECT_LE(pool.attempts.front().allocationSize, kHeap)
+        << "a 64 KiB rounding pushed the block past the heap's size";
+    EXPECT_GE(pool.attempts.front().allocationSize, kHeap - 31U * 1024U)
+        << "the clamped block is smaller than the resource it holds";
+}
+
+TEST(VkMemoryAllocatorTest, AnUnstatedCeilingRefusesNothing)
+{
+    // 0 IS "NOT STATED", the same reading `heapBytesOf` uses: a memory shape that leaves the heap or the maximum at 0
+    // must not turn the pool into "nothing fits" - the checks it feeds are skipped and the driver decides.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    FabricatedPool pool(fixture, 0U, 0U);
+    ASSERT_TRUE(pool.ready);
+
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+    const vn::backend_vk::MemorySlice slice =
+        pool.allocator.allocate(AllocationDevice::requirement(4096U, 256U),
+                                vn::backend_vk::MemoryUsage::DeviceLocal,
+                                vn::backend_vk::MemoryKind::Linear,
+                                &refusal);
+
+    EXPECT_FALSE(slice.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::OutOfMemory)
+        << "an unstated heap or ceiling was read as a ceiling of zero";
+    EXPECT_EQ(pool.attempts.size(), 1U) << "the request never reached the driver's decide step";
+}
+
+TEST(VkMemoryAllocatorTest, ABufferAboveTheDeviceBufferCeilingNeverReachesVkCreateBuffer)
+{
+    // THE CREATION CEILING IS ITS OWN RULE (VUID-VkBufferCreateInfo-size-06409, post-1.3): a buffer above it cannot
+    // exist, so the refusal happens BEFORE `vkCreateBuffer` - a driver handed that size would receive an invalid call
+    // whose only answer reads as a driver bug - and nothing is allocated. The device is real; the ceiling is a
+    // fabricated 1 MiB so the refusal is reachable on every machine.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    vn::backend_vk::MemoryAllocator allocator;
+    ASSERT_TRUE(allocator.open(fixture.table, fixture.handles.device, fixture.memory, fixture.max_allocation,
+                               kFabricatedBufferCeiling, AllocationDevice::kGranularity,
+                               vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+
+    VkBuffer                     buffer  = VK_NULL_HANDLE;
+    vn::backend_vk::MemorySlice  memory{};
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+    EXPECT_FALSE(vn::backend_vk::detail::createHostBuffer(fixture.table, fixture.handles.device, allocator,
+                                                          kFabricatedBufferCeiling + 1U, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                                          buffer, memory, &refusal));
+    EXPECT_EQ(buffer, VK_NULL_HANDLE) << "a refused size still reached vkCreateBuffer";
+    EXPECT_FALSE(memory.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::BeyondBufferLimit);
+    EXPECT_EQ(allocator.stats().allocations, 0U) << "a refused creation took memory";
+
+    // AND THE CEILING ITSELF IS NOT REFUSED: the answer is "above maxBufferSize", not "no buffer fits".
+    EXPECT_TRUE(vn::backend_vk::detail::createHostBuffer(fixture.table, fixture.handles.device, allocator,
+                                                         kFabricatedBufferCeiling, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                                         buffer, memory, &refusal));
+    ASSERT_NE(buffer, VK_NULL_HANDLE);
+    EXPECT_TRUE(memory.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::Ok);
+    fixture.table.vkDestroyBuffer(fixture.handles.device, buffer, nullptr);
+    allocator.release(memory);
+    allocator.close();
+}
+
+TEST(VkMemoryAllocatorTest, AZeroByteBufferIsRefusedAsACallerDefect)
+{
+    // VUID-VkBufferCreateInfo-size-00912: size 0 is an invalid create. The rule lives in the one factory now, so every
+    // caller inherits it - the readback path, which had no guard of its own, included (review 33 W3).
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    vn::backend_vk::MemoryAllocator allocator;
+    ASSERT_TRUE(allocator.open(fixture.table, fixture.handles.device, fixture.memory, fixture.max_allocation,
+                               fixture.max_buffer, AllocationDevice::kGranularity,
+                               vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+    std::vector<vn::backend_vk::MemoryRefusalReport> reported;
+    allocator.setFailureSink([&reported](const vn::backend_vk::MemoryRefusalReport& report) { reported.push_back(report); });
+
+    VkBuffer                     buffer  = VK_NULL_HANDLE;
+    vn::backend_vk::MemorySlice  memory{};
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+    EXPECT_FALSE(vn::backend_vk::detail::createHostBuffer(fixture.table, fixture.handles.device, allocator, 0U,
+                                                          VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, buffer, memory, &refusal));
+    EXPECT_EQ(buffer, VK_NULL_HANDLE);
+    EXPECT_FALSE(memory.valid());
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::InvalidRequest);
+    EXPECT_EQ(allocator.stats().allocations, 0U) << "a zero-byte refusal took memory";
+    ASSERT_EQ(reported.size(), 1U) << "the zero-size refusal was not reported";
+    EXPECT_EQ(reported.front().refusal, vn::backend_vk::MemoryRefusal::InvalidRequest);
+    allocator.close();
+}
+
+TEST(VkMemoryAllocatorTest, AnUnstatedBufferCeilingRefusesNothing)
+{
+    // 0 MEANS "THE ANSWER WAS NOT READ", the same reading the block ceilings use - not a ceiling of zero, which would
+    // refuse every buffer this backend makes. A closed pool states nothing, so no device is needed to ask.
+    vn::backend_vk::MemoryAllocator allocator;
+    vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::OutOfMemory;
+    EXPECT_TRUE(allocator.acceptsBufferSize(4ULL * 1024ULL * 1024ULL * 1024ULL, vn::backend_vk::MemoryUsage::HostVisible, &refusal));
+    EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::Ok) << "an unstated buffer ceiling was read as a ceiling of zero";
+}
+
+TEST(VkMemoryAllocatorTest, TheBufferCeilingRefusalReachesTheSinkWithItsNumbers)
+{
+    // A CALLER'S OWN SENTENCE CANNOT TELL "SHRINK IT" FROM "THE DEVICE IS FULL" (see MemoryAllocator::acceptsBufferSize):
+    // the refusal goes through the pool's ONE report channel, and it carries the ceiling the request broke so the
+    // device's diagnostic can name the number.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    vn::backend_vk::MemoryAllocator allocator;
+    ASSERT_TRUE(allocator.open(fixture.table, fixture.handles.device, fixture.memory, fixture.max_allocation,
+                               kFabricatedBufferCeiling, AllocationDevice::kGranularity,
+                               vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+    std::vector<vn::backend_vk::MemoryRefusalReport> reported;
+    allocator.setFailureSink([&reported](const vn::backend_vk::MemoryRefusalReport& report) { reported.push_back(report); });
+
+    EXPECT_FALSE(allocator.acceptsBufferSize(kFabricatedBufferCeiling + 4096U, vn::backend_vk::MemoryUsage::HostVisible));
+    ASSERT_EQ(reported.size(), 1U);
+    EXPECT_EQ(reported.front().refusal, vn::backend_vk::MemoryRefusal::BeyondBufferLimit);
+    EXPECT_EQ(reported.front().requested_bytes, kFabricatedBufferCeiling + 4096U);
+    EXPECT_EQ(reported.front().limit_bytes, kFabricatedBufferCeiling);
+    allocator.close();
+}
+
+TEST(VkMemoryFailureTest, AReadbackAboveTheBufferCeilingIsUnsupportedNotFailed)
+{
+    // THE READBACK'S OWN VOCABULARY (see StagingRefusal): a picture that cannot fit one buffer is something THIS DEVICE
+    // cannot do, not a call that failed - a retry cannot change it, and the device maps Unsupported onto
+    // ReadbackStatus::Unsupported. The refusal comes from the one factory, before `vkCreateBuffer`.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    vn::backend_vk::MemoryAllocator allocator;
+    ASSERT_TRUE(allocator.open(fixture.table, fixture.handles.device, fixture.memory, fixture.max_allocation,
+                               4096U, AllocationDevice::kGranularity,
+                               vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+
+    vn::backend_vk::ReadbackStaging staging;
+    EXPECT_EQ(staging.open(fixture.table, fixture.handles.device, allocator, fixture.handles.graphics_family, 8192U),
+              vn::backend_vk::StagingRefusal::Unsupported);
+    allocator.close();
+}
+
+TEST(VkMemoryAllocatorTest, EveryRefusalHasItsOwnClauseAndOkHasNone)
+{
+    // THE SENTENCE'S VOCABULARY IS PINNED AS A VALUE (see memoryRefusalClause): the device's switch spells each
+    // refusal's code and category, but the clause it leads with is this function - so a cause added without words, or
+    // two causes sharing one clause, is red here instead of shipping a sentence that names the wrong problem.
+    using vn::backend_vk::MemoryRefusal;
+    constexpr MemoryRefusal kCauses[] = {
+        MemoryRefusal::NoType,      MemoryRefusal::DeviceLost,           MemoryRefusal::OutOfMemory,
+        MemoryRefusal::BeyondAllocationLimit, MemoryRefusal::BeyondBufferLimit, MemoryRefusal::DriverRefused,
+        MemoryRefusal::InvalidRequest, MemoryRefusal::NotOpen, MemoryRefusal::Internal,
+    };
+
+    EXPECT_EQ(vn::backend_vk::memoryRefusalClause(MemoryRefusal::Ok), nullptr)
+        << "a success has no refusal clause";
+    for (const MemoryRefusal cause : kCauses) {
+        const char8_t* const clause = vn::backend_vk::memoryRefusalClause(cause);
+        ASSERT_NE(clause, nullptr) << "a refusal cause has no clause (value " << static_cast<int>(cause) << ")";
+        EXPECT_GT(std::u8string_view(clause).size(), 0U);
+    }
+    for (std::size_t left = 0; left < std::size(kCauses); ++left) {
+        for (std::size_t right = left + 1U; right < std::size(kCauses); ++right) {
+            EXPECT_NE(std::u8string_view(vn::backend_vk::memoryRefusalClause(kCauses[left])),
+                      std::u8string_view(vn::backend_vk::memoryRefusalClause(kCauses[right])))
+                << "two refusal causes share one clause";
+        }
+    }
 }
 
 TEST(VkMemoryAllocatorTest, AllocationBeforeOpenIsAWiringDefectNotOutOfMemory)

@@ -13,6 +13,8 @@
 
 # --- vk backend: the memory pool (see vk-backend.md 2.12) ---
 vk.memory.out_of_memory       — the device heap is exhausted; releasing content may help
+vk.memory.beyond_allocation_limit — the resource is larger than any single allocation this device creates (its heap, or maxMemoryAllocationSize); it must shrink
+vk.memory.beyond_buffer_limit — a buffer is larger than any buffer this device creates (maxBufferSize); it must shrink, and no allocation was asked for
 vk.memory.driver_refused      — vkAllocateMemory refused for a reason that is neither a lost device nor an exhausted heap
 vk.memory.no_type             — no memory type this resource allows serves the usage: this device cannot host it
 vk.memory.invalid_request     — a resource asked for zero bytes: a content defect

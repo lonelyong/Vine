@@ -1,0 +1,14 @@
+# Backend ABI surface baseline - scripts/check_backend_abi.py.
+#
+# One line per frozen revision: <VN_RENDER_BACKEND_ABI_VERSION> <sha256 of the contract surface>.
+# The surface is the quoted-include closure of the headers a backend module implements or reads by value
+# (see the script's SEEDS and its doc for what counts inside a header).
+#
+# APPEND-ONLY. The batch that moves the surface appends a line with the NEW revision and changes the #define in
+# BackendAbi.hpp in the same commit. An existing line is never edited: that is what makes "the surface moved and the
+# number moved with it" visible in the diff, and what catches the case where it did not (review 34: a field was added
+# to Capabilities::Limits at an unchanged revision).
+#
+# 4 - the revision that added `Capabilities::Limits::max_target_extent` (review 28). Revisions 1-3 predate this gate;
+#     their surfaces are in git (the header's revision list says what each one moved).
+4 c4f354a4732181898b922b37144231ec605c53148492a3b42a7ba35660b358a7

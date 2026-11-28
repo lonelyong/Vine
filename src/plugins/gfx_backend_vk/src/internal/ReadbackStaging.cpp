@@ -2,6 +2,8 @@
 
 #include <limits>
 
+#include <vine/backend_vk/internal/HostBuffer.hpp>
+
 VN_BACKEND_VK_NS_BEGIN
 
 ReadbackStaging::~ReadbackStaging()
@@ -40,31 +42,23 @@ StagingRefusal ReadbackStaging::open(const VolkDeviceTable& table,
         return StagingRefusal::Failed;
     }
 
-    VkBufferCreateInfo buffer_info{};
-    buffer_info.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    buffer_info.size        = bytes;
-    buffer_info.usage       = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (table.vkCreateBuffer(device, &buffer_info, nullptr, &buffer_) != VK_SUCCESS) {
-        buffer_ = VK_NULL_HANDLE;
-        release();
-        return StagingRefusal::Failed;
-    }
-
-    VkMemoryRequirements requirements{};
-    table.vkGetBufferMemoryRequirements(device, buffer_, &requirements);
-
-    // NO HOST-VISIBLE COHERENT TYPE IS `Unsupported`, NOT `Failed`: the device cannot copy to the host at all, and a
-    // caller acts on that difference (see StagingRefusal).
+    // THE ONE BUFFER FACTORY (see detail::createHostBuffer): creation, the pool's two size ceilings and the binding
+    // are its rule, so a readback is refused for exactly the reasons every other buffer is - and never hands the
+    // driver a size `vkCreateBuffer` would reject.
     MemoryRefusal refusal = MemoryRefusal::Ok;
-    memory_               = allocator.allocate(requirements, MemoryUsage::HostVisible, MemoryKind::Linear, &refusal);
-    if (!memory_.valid()) {
+    if (!detail::createHostBuffer(table, device, allocator, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, buffer_, memory_, &refusal)) {
         release();
-        return refusal == MemoryRefusal::NoType ? StagingRefusal::Unsupported : StagingRefusal::Failed;
-    }
-    if (table.vkBindBufferMemory(device, buffer_, memory_.memory, memory_.offset) != VK_SUCCESS) {
-        release();
-        return StagingRefusal::Failed;
+        // NOT A FAILURE OF A DRIVER CALL IS `Unsupported`: no host-visible coherent type serves the copy, or the
+        // picture is larger than any buffer this device creates (or of zero bytes) - either way THIS device cannot
+        // copy it in one buffer, and a retry cannot change that. A driver call that failed stays `Failed` (its refusal
+        // is `Ok`, which says the pool never refused the size).
+        switch (refusal) {
+        case MemoryRefusal::NoType:
+        case MemoryRefusal::BeyondAllocationLimit:
+        case MemoryRefusal::BeyondBufferLimit:
+        case MemoryRefusal::InvalidRequest: return StagingRefusal::Unsupported;
+        default: return StagingRefusal::Failed;
+        }
     }
 
     VkCommandBufferAllocateInfo command_allocate{};
@@ -167,9 +161,10 @@ void ReadbackStaging::release() noexcept
         fence_ = VK_NULL_HANDLE;
     }
     if (allocator_ != nullptr) {
-        allocator_->release(memory_);
-    }
-    if (buffer_ != VK_NULL_HANDLE) {
+        // THE FACTORY'S OWN DESTROYER (see HostBuffer.hpp): the buffer goes before the slice it is bound in, in the one
+        // order every other buffer here is released in.
+        detail::destroyBuffer(*table_, device_, *allocator_, buffer_, memory_);
+    } else if (buffer_ != VK_NULL_HANDLE) {
         table_->vkDestroyBuffer(device_, buffer_, nullptr);
         buffer_ = VK_NULL_HANDLE;
     }

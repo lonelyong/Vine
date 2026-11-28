@@ -223,8 +223,11 @@ There is exactly one answer to "when does this copy expire": the publication val
   describe share, the engine half its expansion, and both land on the frame value (`detail::PassCost`) - `publishFrameAnswer`
   hands them to the pump under the same lock as the rest of the answer. So `frameTable()` read right after
   `waitForFrame(N)` reports N's whole number, a frame still in flight publishes nothing, a `prepare()` cannot rewrite what a
-  frame that ran cost, and the read joins costs to rows BY PASS IDENTITY (a plan change between the answer and the read
-  hands no pass a neighbour's number). The engine half never writes the session's pass table, and the two threading modes
+  frame that ran cost, and the read joins costs to rows BY THE ROW'S REGISTRATION TICKET (a plan change between the
+  answer and the read hands no pass a neighbour's number, and a replacement pass does not inherit its predecessor's
+  either - the pass node's ADDRESS is not identity: a whole-session plan removes the row before the new node is
+  allocated, so the allocator often hands the removed node's block to its replacement; measured 2026-11-28, 2251 us
+  inherited). The engine half never writes the session's pass table, and the two threading modes
   publish at the same moment - the old "engine share lands at the next frame's start" shape broke all five
   (ADR-2026-11-26-a-pass-cost-belongs-to-the-frame).
 - **The completion notification is a report, not a callback** (`G10`): a frame's **present outcome** is the `PresentOutcome` value, published with its frame number through

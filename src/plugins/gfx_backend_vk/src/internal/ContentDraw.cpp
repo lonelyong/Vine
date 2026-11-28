@@ -489,7 +489,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         if (!scratch.reserveSlice(slice)) {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::UniformRingFull),
-                   vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped and the ring grows before the next frame"));
+                   vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
             continue;
         }
         // The material block's DEFAULTS are the default material's values, so a call with no material packs nothing
@@ -633,14 +633,21 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     const VkViewport&     viewport = scope.viewport;
     const VkRect2D&       scissor  = scope.scissor;
 
-    // THE SLOTS: binding N is the source's attachment N; a binding past the source's count reads the fallback (a
-    // full-screen program only declares the bindings its own ABI states, so nothing reads them). The layout is the same
+    // THE SLOTS: binding N is the source's attachment N, and the source's DEPTH picture follows its colour attachments
+    // (see FullscreenSource and kFullscreenSamplerBindings) - a binding past the source's picture set reads the fallback
+    // (a full-screen program only declares the bindings its own ABI states, so nothing reads them). The layout is the same
     // SAMPLED ROW the source's entry moves name, taken once (see BarrierPlan).
     const VkImageLayout                              sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
+    const std::uint32_t                              depth_slot     = static_cast<std::uint32_t>(source.views.size());
     std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
     for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
         slots[slot_index].sampler     = head.fallback_sampler;
-        slots[slot_index].imageView   = slot_index < source.views.size() ? source.views[slot_index] : head.fallback_view;
+        slots[slot_index].imageView   = slot_index < source.views.size() ? source.views[slot_index]
+                                        : (slot_index == depth_slot)       ? source.depth_view
+                                                                           : VK_NULL_HANDLE;
+        if (slots[slot_index].imageView == VK_NULL_HANDLE) {
+            slots[slot_index].imageView = head.fallback_view;
+        }
         slots[slot_index].imageLayout = sampled_layout;
     }
 
@@ -663,8 +670,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     if (!scratch.reserveSlice(slice)) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::UniformRingFull),
-                   vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped and the ring grows before the "
-                              u8"next frame"));
+                   vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
         return;
     }
     writeSlice(slice, vn::graphics::VineMaterialBlock{}, lights_block, vn::graphics::VineDrawBlock{}, shadow_block);

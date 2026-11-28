@@ -91,7 +91,8 @@ struct VN_GRAPHICS_API PassRow {
     /// alone; with FrameThreading::EngineThread reading it before `waitForFrame` therefore answers the frame BEFORE the
     /// one just requested.
     /// Zero before this pass has ever run, and for a pass that did not run in that frame (a disabled one, or one
-    /// registered since).
+    /// registered since). A pass that REPLACED another answers 0 too, never the removed pass' number: the join is the
+    /// row's registration ticket, not the node's address (a successor node is often handed its predecessor's block).
     /// WHAT THAT COST IS: the frame is compiled before it runs (see RenderEngine::buildFrameValue), so a pass'
     /// share of a frame is its hook, its inputs, its own description AND the expansion that collects the view it
     /// stated (see DrawListSource) - and not the wire announcements that follow (those are the backend's, see

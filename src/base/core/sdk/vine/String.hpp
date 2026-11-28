@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <climits>
 #include <compare>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 
@@ -1583,6 +1585,112 @@ class VN_CORE_API String final {
             return {};
         }
         return String(reinterpret_cast<const char8_t*>(text.data()), text.size());
+    }
+
+    /**
+     * @brief Spells an `int` as text in @p base; the same digits number(long long, int) writes.
+     *
+     * @param value The number to spell.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text, with a minus sign for a negative value.
+     */
+    static String number(int value, int base = 10)
+    {
+        return number(static_cast<long long>(value), base);
+    }
+
+    /**
+     * @brief Spells an `unsigned int` as text in @p base; the same digits number(unsigned long long, int) writes.
+     *
+     * @param value The number to spell; no sign can appear in the result.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text.
+     */
+    static String number(unsigned int value, int base = 10)
+    {
+        return number(static_cast<unsigned long long>(value), base);
+    }
+
+    /**
+     * @brief Spells a `long` as text in @p base; the same digits number(long long, int) writes.
+     *
+     * @param value The number to spell.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text, with a minus sign for a negative value.
+     */
+    static String number(long value, int base = 10)
+    {
+        return number(static_cast<long long>(value), base);
+    }
+
+    /**
+     * @brief Spells an `unsigned long` as text in @p base; the same digits number(unsigned long long, int) writes.
+     *
+     * @param value The number to spell; no sign can appear in the result.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text.
+     */
+    static String number(unsigned long value, int base = 10)
+    {
+        return number(static_cast<unsigned long long>(value), base);
+    }
+
+    /**
+     * @brief Spells a signed 64-bit integer as text in @p base - the one place a String is built from a number.
+     *
+     * @details
+     * - THE COUNTERPART OF `QString::number`. A sentence that names the numbers a host can act on ("asks for 8, this device
+     *   offers 4") needs them as text, and a caller used to pair `std::to_string` with `fromUtf8` to get one.
+     * - `std::to_chars` writes the digits (no locale, no iostreams) into a stack buffer, and the String copies them once;
+     *   there is no template to parse, so spelling one value costs no formatting machinery.
+     * - A whole sentence with placeholders is `vn::format()`'s job - that one parses a template, which one value does not
+     *   need.
+     * - THE OVERLOADS DIFFER ONLY IN PARAMETER TYPE: an int, a long and a long long holding the same value spell the same
+     *   digits; the parameter's width decides what it can hold, nothing else.
+     *
+     * @param value The number to spell.
+     * @param base  Radix of the digits, 2 to 36, 10 by default; outside that range no digit alphabet exists, and the
+     *              result is empty rather than a guess.
+     * @return The number as text; a negative value keeps its minus sign in every base ("-ff" in base 16, "-11111111" in
+     *         base 2).
+     * @note A floating-point overload is deliberately absent: no caller needs a rounded spelling today, and `vn::format()`
+     *       covers the cases that exist.
+     */
+    static String number(long long value, int base = 10)
+    {
+        if (base < 2 || base > 36) {
+            return {};
+        }
+        char       buffer[72]; // 64 binary digits of the widest value plus a sign: no base 2..36 spelling is longer
+        const auto result = std::to_chars(buffer, buffer + sizeof buffer, value, base);
+        if (result.ec != std::errc{}) {
+            return {}; // unreachable with this buffer; a shrunken one fails closed instead of truncating
+        }
+        return fromUtf8(std::string_view(buffer, static_cast<std::size_t>(result.ptr - buffer)));
+    }
+
+    /**
+     * @brief Spells an unsigned 64-bit integer as text in @p base - the unsigned twin of number(long long, int).
+     *
+     * @details
+     * - THE BODY REPEATS ON PURPOSE: a value above `LLONG_MAX` has no signed spelling, so it cannot pass through the
+     *   signed overload; the digits, the buffer and the checks are the same ones.
+     *
+     * @param value The number to spell; no sign can appear in the result.
+     * @param base  Radix of the digits, 2 to 36, 10 by default; outside that range the result is empty.
+     * @return The number as text.
+     */
+    static String number(unsigned long long value, int base = 10)
+    {
+        if (base < 2 || base > 36) {
+            return {};
+        }
+        char       buffer[72]; // 64 binary digits of the widest value: no base 2..36 spelling is longer
+        const auto result = std::to_chars(buffer, buffer + sizeof buffer, value, base);
+        if (result.ec != std::errc{}) {
+            return {}; // unreachable with this buffer; a shrunken one fails closed instead of truncating
+        }
+        return fromUtf8(std::string_view(buffer, static_cast<std::size_t>(result.ptr - buffer)));
     }
 
     /** Create a lowercase hex string from a byte sequence

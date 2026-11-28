@@ -75,9 +75,16 @@ class VN_BACKEND_VK_API ContentDraw final {
      *   call report and skip instead of binding nothing.
      * - ONE CONTIGUOUS SPAN because the set binds 0..N-1 as one call (`vkUpdateDescriptorSets` over the same array),
      *   which is also why `PassRole` keeps its views in their own span.
+     * - THE DEPTH PICTURE FOLLOWS THE COLOURS (`graphics-rendering.md` F14, `kFullscreenSamplerBindings`): a produced
+     *   target's picture set is every colour attachment AND its sampleable depth, so the depth occupies binding
+     *   `views.size()` - the value is null when the source has no depth picture, or when the ABI has no slot left for
+     *   one (a source with `kFullscreenSamplerBindings` colours fills every binding itself).
      */
     struct FullscreenSource {
-        std::span<const VkImageView> views{}; // The source's attachment views, bound at set 0 bindings 0..N-1.
+        /// The source's colour attachment views, bound at set 0 bindings 0..N-1.
+        std::span<const VkImageView> views{};
+        /// The source's sampleable depth picture (`TargetObjects::depthPictureView`), bound at binding `views.size()`.
+        VkImageView depth_view{ VK_NULL_HANDLE };
     };
 
     /**
@@ -217,7 +224,8 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @param scope   The pass' recording scope (see DrawScope): command buffer, rectangle, head and shadow.
      * @param draw    The full-screen draw (its fragment program and camera are read; borrowed).
      * @param plan    The resolved program and state, from the frame head.
-     * @param source  The source target's views (see FullscreenSource), in attachment order.
+     * @param source  The source target's views (see FullscreenSource): its colour attachments in order, then its depth
+     *                picture.
      * @param refusal Receives the reason when the draw was skipped (cleared on entry), or null.
      */
     void recordFullscreen(const DrawScope&                scope,

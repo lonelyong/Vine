@@ -276,14 +276,16 @@ class VN_GRAPHICS_API ImageInput {
  *   `ImportedTexture` is one texture, with the revision its upload was built from and the sampler state it is read
  *   with (absent = the backend's input sampler). The state belongs to the INPUT, not to the texture: the same texture may be read with
  *   different filter/wrap settings by two passes, or by two declarations of one pass.
- * - A `ProducedImage` is NARROWED by the binding layer: a content pass binds exactly the attachment (or the depth)
- *   the input names, so one image of an MRT target is one sampler rather than every attachment. A `ProducedTarget`
- *   still offers every colour attachment, and the full-screen ABI keeps its own "binding N = attachment N" reading
- *   of the whole source target even when the pass declared that source as one produced image.
- * - Both kinds travel in one ordered list. The CONTENT binding path binds them in declaration order; the FULL-SCREEN
- *   ABI binds the produced source's attachments (and its depth) first, then the imported textures at the program's
- *   remaining declared sampler bindings, in input declaration order. A program/pass binding mismatch is reported
- *   by the backend before the call is drawn.
+ * - THE PROGRAM'S BINDING PICKS THE TEXEL (`graphics-rendering.md` F13 / F14). A full-screen fragment stage samples a
+ *   produced source's colour attachments at 0..C-1 and its sampleable depth picture at C, whatever grain the input was
+ *   declared at - `byImage` names the identity the frame orders and reports (which producer, which attachment), it does
+ *   not hide the source's other attachments from a program that reads them. An IMPORTED texture of a full-screen pass
+ *   is resolved, ordered and held alive by its declaration, but the draw neither uploads nor binds it today: the ABI's
+ *   sampler bindings are the source's pictures (backlog `T82`), so a program that declares such a binding samples the
+ *   1x1 stand-in.
+ * - Both kinds travel in one ordered list, and every reader of a pass walks that one list (resolution, edges, the
+ *   wiring checks, the frame table) - the CONTENT path's material textures come from the draw's material, so the list's
+ *   job there is ordering and lifetime.
  * - This is deliberately NOT a base class of `ImageRef` or `Texture`: their lifetimes and failure rules differ, and
  *   inheritance would force one rule on both. The value only states what a consumer needs.
  */

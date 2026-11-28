@@ -25,14 +25,16 @@ namespace detail
  *   from that frame's own answer - so the two halves never write one shared cell at two different times (design 2.12).
  * - WHAT IT COSTS: the pass' "describe + collect" interval - the content half's share (its hook, inputs, description
  *   and the binding of the view it stated) plus the engine half's expansion of the frame's draw lists.
- * - THE TOKEN IS THE PASS ITSELF, stored as an opaque pointer and only ever COMPARED, never dereferenced - the same
- *   shape `SessionShape::Slot::owner` uses. A plan change may retire or re-order passes between the frame that
- *   measured the number and the read that reports it, and a token survives that where a slot index would not: a pass
- *   that arrived after the measured frame never inherits a neighbour's cost.
+ * - THE TOKEN IS THE ROW'S REGISTRATION TICKET (`SessionShape::Slot::registration`), the shape's own monotonic
+ *   identity for a row - the same one a deferred take-back uses - and it is only ever COMPARED, never interpreted.
+ *   AN ADDRESS IS NOT AN IDENTITY: a whole-session plan removes a row before the replacement node is allocated, and
+ *   the allocator hands the same block to the next node of the same kind (measured 2026-11-28: the replacement pass
+ *   inherited the removed pass' 2251 us, and every counter read healthy). A ticket is never handed out twice, so a
+ *   pass that arrived after the measured frame answers 0 instead of inheriting a neighbour's cost.
  */
 struct PassCost {
-    /// Which pass this cost belongs to (an identity token; compared, never dereferenced).
-    const void* pass{ nullptr };
+    /// The row this cost belongs to (a ticket; compared, never interpreted - see the note above).
+    std::uint64_t registration{ 0 };
     /// Microseconds of describe + collect for that pass in that frame; 0 means "it did not run then".
     std::uint64_t micros{ 0 };
 };

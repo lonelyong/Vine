@@ -138,11 +138,13 @@ FrameTable SessionShape::frameTable(std::span<const PassCost> answered) const
             row.inputs.push_back(input.description());
         }
         row.output = pass->outputName();
-        // THE COST IS THE ANSWERED FRAME'S, JOINED BY PASS IDENTITY: a row only takes a number that names THIS pass, so
-        // a pass registered or re-ordered after that frame answers 0 rather than inheriting a neighbour's cost (see
-        // detail::PassCost). One linear scan over the answered frame's entries - a read path, not a per-frame one.
+        // THE COST IS THE ANSWERED FRAME'S, JOINED BY THE ROW'S REGISTRATION TICKET: a row only takes a number that
+        // names THIS row, so a pass registered, removed or re-ordered after that frame answers 0 rather than
+        // inheriting a neighbour's cost (see detail::PassCost). The ticket is the shape's identity for a row; the pass
+        // node's ADDRESS is not one - a replacement node of the same kind is often handed the removed node's block.
+        // One linear scan over the answered frame's entries - a read path, not a per-frame one.
         for (const PassCost& cost : answered) {
-            if (cost.pass == pass) {
+            if (cost.registration == slot.registration) {
                 row.record_micros = cost.micros;
                 break;
             }

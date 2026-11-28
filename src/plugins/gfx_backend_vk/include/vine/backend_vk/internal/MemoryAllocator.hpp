@@ -46,18 +46,35 @@ enum class MemoryKind : std::uint8_t
     Optimal, ///< A resource with an implementation-defined layout: every image this backend creates is optimal-tiled.
 };
 
-/** @brief Why an allocation was refused (see MemoryAllocator::allocate). */
+/** @brief Why a size the backend asked the device for was refused (see MemoryAllocator::allocate / acceptsBufferSize). */
 enum class MemoryRefusal : std::uint8_t
 {
-    Ok,             ///< The slice exists.
-    NoType,         ///< No memory type the resource allows serves the requested usage - this device cannot host it.
-    DeviceLost,     ///< `VK_ERROR_DEVICE_LOST`: the session is over (the device's ONE classification point handles it).
-    OutOfMemory,    ///< `VK_ERROR_OUT_OF_DEVICE_MEMORY` / `VK_ERROR_OUT_OF_HOST_MEMORY`: releasing content may help.
-    DriverRefused,  ///< Any other `VkResult` from `vkAllocateMemory`: a device limit, a bad handle, a driver bug.
-    InvalidRequest, ///< The request itself is unusable (a zero-byte resource): a defect in the caller.
-    NotOpen,        ///< `allocate` ran before `open`: a wiring defect, not a device fact.
-    Internal,       ///< The pool contradicted its own invariant (a placement failed in a block it had just made).
+    Ok,                    ///< The slice exists / the size may be created.
+    NoType,                ///< No memory type the resource allows serves the requested usage - this device cannot host it.
+    DeviceLost,            ///< `VK_ERROR_DEVICE_LOST`: the session is over (the device's ONE classification point handles it).
+    OutOfMemory,           ///< `VK_ERROR_OUT_OF_DEVICE_MEMORY` / `VK_ERROR_OUT_OF_HOST_MEMORY`: releasing content may help.
+    BeyondAllocationLimit, ///< Larger than any single allocation this device creates (its heap, or `maxMemoryAllocationSize`): the resource must shrink; releasing cannot help.
+    BeyondBufferLimit,     ///< Larger than any buffer this device creates (`maxBufferSize`): the buffer must shrink; releasing cannot help, and no allocation was ever asked for.
+    DriverRefused,         ///< Any other `VkResult` from `vkAllocateMemory`: a device limit, a bad handle, a driver bug.
+    InvalidRequest,        ///< The request itself is unusable (a zero-byte resource or buffer): a defect in the caller.
+    NotOpen,               ///< `allocate` ran before `open`: a wiring defect, not a device fact.
+    Internal,              ///< The pool contradicted its own invariant (a placement failed in a block it had just made).
 };
+
+/**
+ * @brief Gets the clause a memory refusal leads with: the words a host reads, one per cause.
+ *
+ * @details
+ * - EACH CAUSE HAS ONE CLAUSE, for the same reason a surface refusal has one sentence: the words belong to the value,
+ *   and the numbers (the requested bytes, the ceiling, the pool's room) are added by the party that holds them (see
+ *   MemoryRefusalReport and `Device::noteMemoryRefusal`). A new cause that is added without its clause fails the unit
+ *   test that walks this vocabulary, which is the only place that walk can be written down.
+ * - `Ok` has none: a success is not a refusal, so a caller asking for its clause is misreading its own report.
+ *
+ * @param refusal The refusal a report carries.
+ * @return The clause, or null for `Ok`.
+ */
+[[nodiscard]] const char8_t* memoryRefusalClause(MemoryRefusal refusal) noexcept;
 
 /** @brief The memory type a request resolved to when it resolved to none (see MemoryRefusalReport). */
 inline constexpr std::uint32_t kNoMemoryType = ~0U;
@@ -143,7 +160,8 @@ struct MemoryRefusalReport
     VkResult      driver_result{ VK_SUCCESS };       ///< `vkAllocateMemory`'s own answer when a block was attempted.
     MemoryUsage   usage{ MemoryUsage::DeviceLocal }; ///< The purpose the caller stated.
     MemoryKind    kind{ MemoryKind::Optimal };       ///< The kind the caller stated.
-    VkDeviceSize  requested_bytes{ 0 };              ///< The resource's `VkMemoryRequirements::size`.
+    VkDeviceSize  requested_bytes{ 0 };              ///< The resource's `VkMemoryRequirements::size` (or the buffer's `VkBufferCreateInfo::size`).
+    VkDeviceSize  limit_bytes{ 0 };                  ///< The ceiling a `BeyondAllocationLimit` / `BeyondBufferLimit` refusal applied; 0 means no ceiling refused it.
     std::uint32_t type_index{ kNoMemoryType };       ///< The memory type it resolved to, or `kNoMemoryType`.
     MemoryStats   stats{};                           ///< The pool's numbers AT this refusal (see MemoryStats).
 };
@@ -206,6 +224,16 @@ struct MemoryBlockSizes
  *   capped at an eighth of the memory type's heap so a small device does not see a block it can never fill. A block
  *   that becomes entirely free is destroyed when another block of its type is left, which bounds what a one-off
  *   large resource (a big readback) keeps reserved for the rest of the session.
+ * - EVERY BLOCK STAYS INSIDE THE TWO CEILINGS A SINGLE ALLOCATION HAS: the memory type's heap (`vkAllocateMemory`
+ *   requires `allocationSize` to be at most it - `VUID-vkAllocateMemory-pAllocateInfo-01713`) and the device's
+ *   `maxMemoryAllocationSize` (a platform ceiling that can sit far below the heap, with a spec floor of 1 GiB). A
+ *   request above either is refused as `BeyondAllocationLimit` BEFORE the driver is asked, because that call would
+ *   be a spec violation or an `VK_ERROR_OUT_OF_DEVICE_MEMORY` a host would read as "release something".
+ * - THE SINGLE-BUFFER CEILING IS THE THIRD SIZE ANSWER IT KEEPS (see @ref acceptsBufferSize): `maxBufferSize` is not
+ *   a memory fact - a buffer above it cannot be CREATED (`VUID-VkBufferCreateInfo-size-06409`), so the failure happens
+ *   before any allocation - but it is the same kind of fact as the other two (one resource size the device states,
+ *   read once at initialize), and the one buffer factory asks it here so the answer, the refusal and the sentence
+ *   live in one place instead of in each caller.
  *
  * @warning
  * - Not thread-safe: one frame at a time, on the thread that drives the device (the backend's contract).
@@ -232,20 +260,33 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *
      * @details
      * - THE DEVICE FACTS IT KEEPS are the entry points, the handle, the memory properties (to answer which type serves
-     *   a usage, and how large that type's heap is) and `bufferImageGranularity` (the placement rule). None of them is
-     *   owned: the allocator must be closed before the device is destroyed.
+     *   a usage, and how large that type's heap is), the device's largest single allocation and
+     *   `bufferImageGranularity` (the placement rule). None of them is owned: the allocator must be closed before the
+     *   device is destroyed.
      * - A SECOND `open` WITHOUT `close` is refused (it would orphan the blocks of the first).
+     * - THE HEAP AND `maxMemoryAllocationSize` ARE THE TWO CEILINGS A BLOCK RESPECTS (see the class note): the first
+     *   is carried by @p memory, the second is stated here because it names a different fact - a platform may refuse a
+     *   single allocation at 1 GiB while its heap is many times that.
+     * - THE SINGLE-BUFFER CEILING SITS HERE FOR THE SAME REASON, one step earlier in a resource's life: it gates
+     *   buffer CREATION, not allocation, but it is the same device fact about one resource's size, it is read from the
+     *   same properties query, and its one consumer (the buffer factory) already borrows this pool.
      *
-     * @param table        The device's entry points (volk table, borrowed).
-     * @param device       The logical device (borrowed).
-     * @param memory       The device's memory properties.
-     * @param granularity  `VkPhysicalDeviceLimits::bufferImageGranularity`; 0 is read as 1.
-     * @param block_sizes  The first-fill sizes per usage (see MemoryBlockSizes).
+     * @param table               The device's entry points (volk table, borrowed).
+     * @param device              The logical device (borrowed).
+     * @param memory              The device's memory properties.
+     * @param max_allocation_bytes `VkPhysicalDeviceMaintenance3Properties::maxMemoryAllocationSize`; 0 means the
+     *                            answer was not read (not "this device allows nothing").
+     * @param max_buffer_bytes    `VkPhysicalDeviceMaintenance4Properties::maxBufferSize`; 0 means the answer was not
+     *                            read (see @ref acceptsBufferSize).
+     * @param granularity         `VkPhysicalDeviceLimits::bufferImageGranularity`; 0 is read as 1.
+     * @param block_sizes         The first-fill sizes per usage (see MemoryBlockSizes).
      * @return true when the allocator is open; false when it already was, or the device is null.
      */
     [[nodiscard]] bool open(const VolkDeviceTable&                  table,
-                            VkDevice                                device,
+                            VkDevice                               device,
                             const VkPhysicalDeviceMemoryProperties& memory,
+                            VkDeviceSize                            max_allocation_bytes,
+                            VkDeviceSize                            max_buffer_bytes,
                             VkDeviceSize                            granularity,
                             MemoryBlockSizes                        block_sizes = MemoryBlockSizes{});
 
@@ -275,6 +316,28 @@ class VN_BACKEND_VK_API MemoryAllocator final
     [[nodiscard]] bool supportsHostVisible() const noexcept;
 
     /**
+     * @brief Answers whether one buffer of @p bytes can be CREATED here, reporting the answer when it cannot.
+     *
+     * @details
+     * - THE CREATION CEILING, ASKED BEFORE THE DRIVER: `VUID-VkBufferCreateInfo-size-06409` requires a buffer's size
+     *   to be at most `VkPhysicalDeviceMaintenance4Properties::maxBufferSize` (the spec's floor is 1 GiB), so a larger
+     *   request is an invalid call, not a failed one - there is no `VkResult` at that point a host could act on.
+     * - IT IS A COMMAND, NOT AN ACCESSOR: a refusal is REPORTED through the failure sink exactly like an allocation's
+     *   (`vk.memory.beyond_buffer_limit`, carrying the ceiling in `limit_bytes`), because a caller's own sentence
+     *   ("the stream could not be uploaded") cannot tell "shrink it" from "the device is full".
+     * - A SIZE OF ZERO IS NOT A BUFFER (`VUID-VkBufferCreateInfo-size-00912`) and is refused as `InvalidRequest`.
+     * - A SUCCESS REPORTS NOTHING: no memory changed hands, so there is no episode to re-arm - the allocation that
+     *   follows a successful creation reports its own `Ok`.
+     *
+     * @param bytes The `VkBufferCreateInfo::size` the caller intends to state.
+     * @param usage What the buffer will hold (recorded in a refusal's report; the creation ceiling does not depend on
+     *              it).
+     * @param refusal Receives the answer when it is not `Ok`, or null when the caller does not branch on it.
+     * @return true when the size may be handed to `vkCreateBuffer`.
+     */
+    [[nodiscard]] bool acceptsBufferSize(VkDeviceSize bytes, MemoryUsage usage, MemoryRefusal* refusal = nullptr) noexcept;
+
+    /**
      * @brief Carves a range that satisfies @p requirements out of a block, creating a block when none fits.
      *
      * @details
@@ -284,6 +347,9 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *   device call and reaching into one is not.
      * - A request larger than the usage's base size gets a block sized to the request, so one huge resource does not
      *   change the policy for the next small one.
+     * - THE DEVICE'S CEILING IS CHECKED FIRST (see `BeyondAllocationLimit`): a resource larger than any block this
+     *   device can ever create is refused before a driver call, and the report carries the ceiling it broke. The
+     *   second check in `createBlock` keeps a 64 KiB rounding from pushing an otherwise valid block past it.
      *
      * @param requirements What Vulkan said the resource needs (size, alignment, allowed type bits).
      * @param usage        What the memory is for (decides the memory type).
