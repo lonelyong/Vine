@@ -20,9 +20,10 @@
 | `RenderArea` | [RenderArea.hpp](../../src/viz/graphics/sdk/vine/graphics/RenderArea.hpp) | "**哪条 pass 画这块窗口**、多大" | 呈现（一条）、尺寸与比例、目标（借用） |
 | `PassChain` | [PassChain.hpp](../../src/viz/graphics/sdk/vine/graphics/PassChain.hpp) | "一个视图怎么画"（一条链的配方与运行期开关） | 一条链的 pass、档、离屏目标 |
 
-**一块区只画一幅画**（多格已下线）。这不是省事：一帧里两条都画默认帧缓冲的 pass 会互相擦，而"点归谁、谁有焦点、谁清屏"
-这些事实没有一个 owner 时，踩过的坑是**静默**的（第二条清屏公告被后端丢掉、第二个共用相机的视图被静默吞掉）。
-需要两幅画面时，正确做法是**你自己说清接线**（见 §6）。
+**一块区只画一幅画**（多格已下线）。这不是省事：一帧里**可以**有多条 pass 画同一个窗口（叠层就是这么画的：窗口这一帧
+的第一条 pass 无条件清两个附件，后面的 pass 声明不清屏就保留前面的画面），但"这幅画是哪一条"只有一个答案——谁吃输入
+（`routedView()`）、谁拥有尺寸、`presentingPass()` 报谁。以前"谁呈现"靠**静默**推断（第二个共用相机的视图被默默吞掉），
+现在它是宿主的一句话。需要两幅画面时，正确做法是**你自己说清接线**（见 §6）。
 
 ## 2. 架构图
 
@@ -251,8 +252,9 @@ vn::raw_ptr<vn::graphics::RenderPass> which = control->surface()->presentingPass
   `docs/guides/graphics.md` §3.14。
 - **PiP / 画中画**：给那条 pass 一个子矩形（`desc.viewport = Viewport{...}`，设备像素）、并让它的输入是另一张**离屏目标**
   （`RenderTarget`，作为 pass 的输入声明）。`VN_VSG_*` 那几个 demo 开关走的就是这条路。
-- **两块并排**：两支 pass，各自一个子矩形、各自读自己的离屏目标；**清屏只有一条**（`clear_enabled = false` 关掉其余的，
-  或者只让第一条清）—— 否则第二条会把第一条画的擦掉。位置与尺寸由你的布局算（`resize` 的一次公告 + 你的矩形）。
+- **两块并排**：两支 pass，各自一个子矩形、各自读自己的离屏目标；**只有第一条 pass 清屏**（其余 `clear_enabled = false`）
+  —— 清屏是整张附件的 load op，不是只擦这条 pass 的视口，所以第二条再清会把第一条画的整幅擦掉。位置与尺寸由你的布局算
+  （`resize` 的一次公告 + 你的矩形）。
 - **叠加 HUD**：在默认画面那条 pass 之后加一条不做深度、不清屏的 pass（`PassStage::Overlay` 就是给它的档位）。
 - **要第二个"相机 + 内容"**：那就是第二个视图，得配第二个窗口（第二个 `RenderControl`）——一个区只画一幅画。
 

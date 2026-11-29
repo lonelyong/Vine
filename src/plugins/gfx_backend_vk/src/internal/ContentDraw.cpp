@@ -633,20 +633,44 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     const VkViewport&     viewport = scope.viewport;
     const VkRect2D&       scissor  = scope.scissor;
 
-    // THE SLOTS: binding N is the source's attachment N, and the source's DEPTH picture follows its colour attachments
-    // (see FullscreenSource and kFullscreenSamplerBindings) - a binding past the source's picture set reads the fallback
-    // (a full-screen program only declares the bindings its own ABI states, so nothing reads them). The layout is the same
-    // SAMPLED ROW the source's entry moves name, taken once (see BarrierPlan).
-    const VkImageLayout                              sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
-    const std::uint32_t                              depth_slot     = static_cast<std::uint32_t>(source.views.size());
+    // THE SLOTS, IN ONE DECLARED ORDER (see FullscreenSource, kFullscreenSamplerBindings and the pass' declared
+    // imports): binding N is the source's colour attachment N, the source's DEPTH picture follows them at C, and the
+    // pass' IMPORTED textures take the bindings after that picture set, in declaration order (resolved by the frame
+    // head into plan.imports). A binding past all three reads the fallback. The layout is the same SAMPLED ROW the
+    // source's entry moves name, taken once (see BarrierPlan).
+    const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
+    const std::uint32_t depth_slot     = static_cast<std::uint32_t>(source.views.size());
+    const std::uint32_t first_import   = depth_slot + (source.depth_view != VK_NULL_HANDLE ? 1U : 0U);
+    // THE DECLARATION THAT HAS NO BINDING IS REPORTED, not folded into the stand-in silently: the recorder is the party
+    // that knows the source's picture set, so it is where "does this import fit" is answered.
+    if (first_import + plan.import_count > kTextureSlots) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
+                   vn::String(u8"vk: a full-screen pass declared an imported texture its source's picture set leaves no "
+                              u8"binding for; the binding samples the 1x1 stand-in"));
+    }
     std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
     for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
-        slots[slot_index].sampler     = head.fallback_sampler;
-        slots[slot_index].imageView   = slot_index < source.views.size() ? source.views[slot_index]
-                                        : (slot_index == depth_slot)       ? source.depth_view
-                                                                           : VK_NULL_HANDLE;
-        if (slots[slot_index].imageView == VK_NULL_HANDLE) {
+        const FrameHead::SlotBinding* import = nullptr;
+        if (slot_index >= first_import && slot_index - first_import < plan.import_count) {
+            import = &plan.imports[slot_index - first_import];
+        }
+        if (slot_index < source.views.size()) {
+            slots[slot_index].imageView = source.views[slot_index];
+            slots[slot_index].sampler   = head.fallback_sampler;
+        }
+        else if (slot_index == depth_slot && source.depth_view != VK_NULL_HANDLE) {
+            slots[slot_index].imageView = source.depth_view;
+            slots[slot_index].sampler   = head.fallback_sampler;
+        }
+        else if (import != nullptr && import->present) {
+            // THE DECLARATION'S OWN SAMPLER when it named one (resolved where the view was), else the input sampler.
+            slots[slot_index].imageView = import->view;
+            slots[slot_index].sampler   = import->sampler;
+        }
+        else {
             slots[slot_index].imageView = head.fallback_view;
+            slots[slot_index].sampler   = head.fallback_sampler;
         }
         slots[slot_index].imageLayout = sampled_layout;
     }

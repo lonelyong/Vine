@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -147,6 +148,31 @@ layout(location = 0) out vec4 out_color;
 void main()
 {
     out_color = texture(vn_tex, vec2(0.5, 0.5));
+}
+)";
+
+/// @brief Reads the material block's presence bit for the base-colour slot and draws it: GREEN when the slot is
+/// present, RED when it is not.
+///
+/// This is the seam value `vine_material.glsl` short-circuits an absent slot by ("never by the value of the stand-in
+/// image"): a failed upload must leave the bit CLEAR, and the engine's stages then contribute the material's factor.
+/// The multiplicative slots make factor-only and factor x a WHITE stand-in the same picture, so the bit itself is the
+/// observable.
+constexpr const char8_t* kSlotFlagFragment = u8R"(
+#version 450
+layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
+{
+    vec4  base_color;
+    vec4  emissive;
+    vec4  params;
+    uvec4 flags;
+} vn_material;
+
+layout(location = 0) out vec4 out_color;
+
+void main()
+{
+    out_color = (vn_material.flags.x & 1u) != 0u ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0);
 }
 )";
 
@@ -796,6 +822,87 @@ TEST(VkContentDrawTest, ABaseColorTextureIsUploadedAndSampled)
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagStaysClear)
+{
+    // A TEXTURE'S EXTENT IS THE DEVICE'S ANSWER (`Capabilities::limits.max_texture_extent`): one row over the ceiling
+    // makes `vkCreateImage` a spec-invalid call (VUID-VkImageCreateInfo-extent-00944, and -00945 for a cube), whose
+    // failure shape is the driver's and whose report would read as a memory problem. The image cache refuses it BY
+    // NAME instead - and the failed slot must leave the material block's presence bit CLEAR, so the shader
+    // contributes the material's factor rather than the stand-in texel (T75's unproven half: `vine_material.glsl`
+    // short-circuits an absent slot by the flag, never by the stand-in's value).
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const std::uint32_t ceiling = backend->capabilities().limits.max_texture_extent;
+    ASSERT_GE(ceiling, 4096U) << "the reported ceiling is below Vulkan's guaranteed 4096 - nothing to compare against";
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kSlotFlagFragment);
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+
+    // ONE FRAME PER TEXTURE: the material declares the base-colour slot either way; only the upload's outcome differs.
+    const auto drawWithTexture = [&](const intrusive_ptr<Texture2D>& texture) {
+        const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        material->setTexture(TextureSlot::BaseColor, texture);
+
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+
+        auto commands = std::make_shared<std::vector<DrawItem>>();
+        commands->push_back(std::move(command));
+
+        DrawPacket draw;
+        draw.kind         = DrawKind::Scene;
+        draw.view.camera  = identityCamera();
+        draw.commands     = commands;
+        backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
+
+        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        EXPECT_TRUE(read.ok());
+        return read.ok() ? pixelAt(read.values, kTargetSize / 2, kTargetSize / 2) : std::array<int, 4>{};
+    };
+
+    // THE CONTROL: a texture the device takes sets the flag bit, and the probe draws GREEN.
+    const auto small_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto       small_texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    small_texture->setImage(small_image);
+    EXPECT_EQ(drawWithTexture(small_texture), (std::array<int, 4>{ 0, 255, 0, 255 }))
+        << "a texture the device takes must still set its slot flag";
+
+    // THE REFUSAL: one row wider than the ceiling, so the CPU-side image stays small and nothing is created.
+    const auto too_wide = static_cast<int>(ceiling + 1U);
+    const auto wide_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(too_wide, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto       wide_texture = intrusive_ptr<Texture2D>(new Texture2D(too_wide, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    wide_texture->setImage(wide_image);
+    EXPECT_EQ(drawWithTexture(wide_texture), (std::array<int, 4>{ 255, 0, 0, 255 }))
+        << "a failed slot must leave the presence bit clear (the shader falls back to the factor)";
+
+    // THE REPORT NAMES BOTH NUMBERS, ONCE.
+    std::size_t refused = 0;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code != u8"vk.content.material_texture_skipped") {
+            continue;
+        }
+        ++refused;
+        const std::string& text = diagnostic.message.as_std_str();
+        EXPECT_NE(text.find(std::to_string(ceiling + 1U)), std::string::npos) << text;
+        EXPECT_NE(text.find(std::to_string(ceiling)), std::string::npos) << text;
+    }
+    EXPECT_EQ(refused, 1U) << "one slot refused is one report";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
+        << "the spec-invalid vkCreateImage reached the driver";
     backend->shutdown();
 }
 

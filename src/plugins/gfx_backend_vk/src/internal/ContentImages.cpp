@@ -147,6 +147,9 @@ struct ContentImages::Impl {
     /// invalid create, so the request is clamped here - the same number the capabilities report.
     float max_anisotropy{ 1.0F };
 
+    /// The largest texture side the device creates (see setMaxTextureExtent); 0 = unstated, which refuses nothing.
+    std::uint32_t max_texture_extent{ 0 };
+
     std::unordered_map<const vn::graphics::Texture*, std::shared_ptr<Entry>> textures;
 
     /**
@@ -291,14 +294,29 @@ struct ContentImages::Impl {
             return false;
         }
 
+        const auto width  = static_cast<std::uint32_t>(texture.width());
+        const auto height = static_cast<std::uint32_t>(texture.height());
+        // THE EXTENT IS THE DEVICE'S ANSWER (see setMaxTextureExtent and Capabilities::limits.max_texture_extent):
+        // above it `vkCreateImage` is a spec-invalid call (`VUID-VkImageCreateInfo-extent-00944`, and `-00945` for a
+        // cube), whose failure shape is the driver's and whose report would blame the memory. The ceiling is the
+        // smaller of the 2-D and cube dimensions, so ONE comparison covers both shapes this backend builds.
+        if (max_texture_extent != 0U && (width > max_texture_extent || height > max_texture_extent)) {
+            if (why != nullptr) {
+                *why = vn::String(u8"vk: a material texture is ") + vn::String::number(width) + u8"x" +
+                       vn::String::number(height) + u8" pixels; this device takes at most " +
+                       vn::String::number(max_texture_extent) + u8" per side";
+            }
+            return false;
+        }
+
         const auto layers = static_cast<std::uint32_t>(texture.layerCount());
         const auto mips   = static_cast<std::uint32_t>(texture.mipCount());
 
         VkImageCreateInfo info{};
         info.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType     = VK_IMAGE_TYPE_2D;
-        info.extent.width  = static_cast<std::uint32_t>(texture.width());
-        info.extent.height = static_cast<std::uint32_t>(texture.height());
+        info.extent.width  = width;
+        info.extent.height = height;
         info.extent.depth  = 1U;
         info.mipLevels     = mips;
         info.arrayLayers   = layers;
@@ -545,6 +563,14 @@ void ContentImages::setMaxAnisotropy(const float max_anisotropy) noexcept
     // BELOW 2 THERE IS NOTHING TO FILTER ANISOTROPICALLY: the value is clamped up to 1 so a caller cannot build a
     // sampler with a meaningless factor.
     impl->max_anisotropy = max_anisotropy >= 1.0F ? max_anisotropy : 1.0F;
+}
+
+void ContentImages::setMaxTextureExtent(const std::uint32_t max_extent) noexcept
+{
+    if (!impl) {
+        return;
+    }
+    impl->max_texture_extent = max_extent;
 }
 
 void ContentImages::setRetirement(ParkFn park)

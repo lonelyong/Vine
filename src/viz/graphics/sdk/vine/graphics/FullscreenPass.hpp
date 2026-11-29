@@ -55,8 +55,10 @@ class VN_GRAPHICS_API FullscreenPass : public RenderPass {
     /** @brief Receives the engine-resolved input sources.
      *
      * Stores the first resolved PRODUCED target (an ImageSource::ProducedImage or ProducedTarget) as the source
-     * to sample. Imported textures in the same input list are bound at the sampler bindings the program declares
-     * beyond the source's attachments (see ContentPass's full-screen ABI).
+     * to sample. Imported textures in the same input list take the sampler bindings after the source's picture set,
+     * in declaration order - the source's colour attachments at 0..C-1, its sampleable depth at C, then the imports
+     * (design `graphics-rendering.md` F14). A declaration the picture set leaves no binding for is reported and its
+     * binding samples the 1x1 stand-in.
      *
      * @param inputs Resolved input sources in declaration order (borrowed).
      */

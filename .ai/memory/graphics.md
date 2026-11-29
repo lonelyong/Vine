@@ -277,7 +277,7 @@
   because the whole `ensureTarget` body holds `targets_mutex` (`built()`/`colorCount()`/format change only on build/resize); confirm that before
   reading `TargetImages` outside the gate; ③ **adding a submitter means adding the submit lock first**: `vkQueueSubmit`'s object-level external synchronisation does not vanish because "each has its own fence".
 - **S6c-1 landed (2026-11-15, T48 step six c, first half: the frame-head snapshot)**: the device cache got **one single lock** (`ContentCaches::Lock`,
-  non-reentrant; a `Lock&` parameter turns "I hold the lock" into compile-time evidence), and a frame takes it once at the **frame head**: `planCommand`/`planScreen`/`resolveTextures`
+  non-reentrant; a `Lock&` parameter turns "I hold the lock" into compile-time evidence), and a frame takes it once at the **frame head**: `planCommand`/`planFullscreen`/`resolveTextures`/`resolveImports`
   write pipeline, vertex/index/instance buffer handles, material, texture view/sampler **by value** into `CommandPlan`/`ResolvedTextures`,
   and texture uploads are recorded into the frame command buffer at the frame head too; `record`/`recordFullscreen` only read those values. Observation point: `contentCacheCounters().cache_lock_acquisitions`
   — a fixed **4** for the whole frame (frame head 1 + books 2 + `endFrame` 1), **not growing with the draw count**; `VkFrameHeadTest` gives the same number for 1 and 6 commands,
@@ -946,7 +946,7 @@
   `SceneView::publishContent` does not publish the chain-owned transparent scene (one `never published`, that pass draws nothing) and
   `applySurfaceGeometry` does not resize the chain either (the demo used to resize in its own layout step, two sources of size). The demo is fixed, see
   `.ai/bugs/demo-chain-never-adopted.md`.
-- **vk**: a full-screen packet must **always** be `DepthPolicy::Disabled` (enforced by `ContentDraw::planScreen`, the reference backend's M4b rule).
+- **vk**: a full-screen packet must **always** be `DepthPolicy::Disabled` (enforced by `ContentCaches::planFullscreen`, the reference backend's M4b rule).
   A full-screen triangle sits at z = 0.0 = the reverse-Z far plane; the window pass's D24 clears to 0 and deferred's composite **borrows** the G-buffer
   depth ⇒ inheriting `TestAndWrite` discards the whole block, while **zero VUIDs and every `recorded=1` in the recording layer**. The case is
   `AScreenCopyIsDrawnWhateverThePassDepthPolicySays`; the old screen fixture explicitly set `Disabled`, which is exactly why it did not catch it.
@@ -3861,3 +3861,113 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Trap**: a capability can be stated by a constant, a set layout and three design sentences and still be
   unreachable, because the recorder is the only place that decides what is BOUND. Read the recorder against the
   constant, not the constant against itself.
+
+## Review 37 (2026-11-28): a full-screen pass' imported textures reach its sampler slots
+
+- **The defect**: three SDK statements - `FullscreenPass::resolveInputTextures` ("bound at the sampler bindings the
+  program declares beyond the source's attachments"), `ImageSource`'s imported note and the SDK case
+  `PassChainTest.AFullscreenPassKeepsImportedTextureInputsForItsProgram` (which names binding 1 as the import's slot) -
+  promised that a full-screen pass' `byTexture` input is sampled, and the shipped recorder had no slot for it: every
+  binding past the source's picture set was the white stand-in. Measured red-first: a green texel declared at binding 1
+  of a colour-only source read `(255,255,255,255)`; behind a D32F depth picture (import at 2) the same white; and a
+  no-room declaration (G-buffer + import) was dropped with NO report.
+- **The fix (one declared slot order)**: `FrameHead::DrawPlan` gains `imports` / `import_count`; the new
+  `ContentCaches::resolveImports` walks the pass' resolved inputs, takes the `ImportedTexture` entries in declaration
+  order, uploads each through `ContentImages::viewFor` on the frame's command buffer (the head - a copy may not be
+  recorded inside a rendering instance), borrows the entry for the frame and builds the declared `Sampler` when the
+  input names one. `recordFullscreen` places them at `first_import = views.size() + (depth_view ? 1 : 0)`, so the slot
+  is the picture set's answer, not a constant; an import the five-binding span leaves no room for (or one the cache
+  cannot serve) is reported as `vk.content.screen_import_skipped` and samples the stand-in while the draw still runs.
+- **Witness**: `VkDeferredTest.AFullscreenProgramReadsItsImportedTextureAfterTheSourcePictures`, four blocks - the
+  import at binding 1 of a colour-only source (green texel), at binding 2 behind a depth picture, a declared
+  `ClampToEdge` sampled at uv (1.25, 1.25) reading the EDGE texel (green; the default Repeat wraps to texel 0, red),
+  and the no-room declaration reported once.
+- **Mutations** (restored by rewriting, `grep MUTATION` 0): (A1) resolved but `present = false` -> blocks 1/2/3 red,
+  block 4 green (the report rides the resolved count, a separate guard); (A2) the head never resolves -> all four red;
+  (A3) `first_import` pinned at 1 -> block 2 and block 4 red, blocks 1/3 green; (A4) the declared sampler dropped ->
+  block 3 red only.
+- **Trap**: a slot COUNT is not a slot ORDER. `kFullscreenSamplerBindings` says how many samplers a set offers; the
+  bindings after the source's picture set are the only ones an import can take, and the recorder - not the constant -
+  is the party that knows the picture set (review 36's lesson, held for imports). A source with its five pictures
+  fills the span: the declaration then has no binding and must be reported, not folded into the stand-in.
+- **Closed**: backlog `T82` deleted. Its first half is built here; its second (`byImage` does not narrow) is the
+  design - the declaration names the identity the frame orders and reports, the PROGRAM's binding picks the texel
+  (F13/F14, and every in-tree preview relies on it) - now stated in `PassDesc::inputs` instead of "in binding order".
+
+## Review 38 (2026-11-29): the SDK's window clear is the shipped rule, and it has a witness
+
+- **The defect**: `AttachmentPolicy`'s note stated the RETIRED vsg backend's window mechanism as the engine's
+  contract - one render pass instance per frame, a scissored depth clear at the pass' viewport
+  (`vkCmdClearAttachments`), and a later COLOUR clear "refused and reported" (`UnsupportedRequest`; `vsg-backend.md`
+  `F7` records that mechanism as history). The shipped backend has dynamic rendering (one instance PER PASS) and ONE
+  load rule for both target kinds: `preserve = window_written` / `holdsPicture()`, and a stated dimension always
+  wins - so a later window pass' colour clear CLEARS. The note also claimed the scissored clear that
+  `PassDesc::clear_depth` already contradicted ("a clear is a LOAD OPERATION ON THE WHOLE ATTACHMENT"), named the
+  long-dead `FrameRecorder::setClearPolicy`, and never stated the shipped half: the frame's FIRST window pass clears
+  both attachments whatever it states (the acquired image holds nothing a pass may keep).
+- **The fix**: the note states the one rule and the one differing input (off-screen: an earlier pass' picture;
+  window: nothing before the frame's first pass, the frame's own passes after it); a later colour clear is a stated
+  dimension like any other; a backend that cannot honour reports it; a previous frame's depth needs an off-screen
+  target. The whole-attachment clear lives in `AttachmentPolicy`; `PassDesc::clear_depth` keeps the consequence and a
+  pointer; `depthOnly()`'s doc drops the rectangle. `vk-backend.md` §2.7 gains the window input and the never-refused
+  clear, §7 `D15` (the scissored clear is not carried over), §8 `T24`.
+- **Witness**: `VkWindowPresentTest.ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy`, three blocks on a real
+  window - a later `depthOnly()` pass keeps the magenta+green picture; frames where a later pass clears WHITE wipe
+  the triangle (and every swapchain image then holds white); a FIRST pass that states keep-the-colour draws the
+  triangle on opaque BLACK. Green from the start: the behaviour was right, the contract statement was not.
+- **Mutations** (restored by rewriting, `grep MUTATION` 0): (A1) `preserve = false` for windows -> block 1 red
+  (white where green/magenta were expected); (A2) `preserve = true` -> block 3 red (the corner reads the previous
+  frame's white); (A3) the group colour clear dropped when preserving -> block 2 red (centre green, corner magenta)
+  and `AttachmentOpsTest.TheGroupSpellingAnswersEveryAttachment` red.
+- **Trap**: the SDK type that OWNS a contract can describe a retired backend just as a design page can. When two SDK
+  headers answer the same question (`AttachmentPolicy` vs `PassDesc::clear_depth`), the tie-break is the
+  implementation plus which mechanism the shipped backend actually has - not which sentence is older or richer.
+
+## Review 39 (2026-11-29): the area's one-picture rule states the shipped reason, in the guides too
+
+- **The defect**: the user guides and `RenderArea.hpp`'s class note justified "one area, one picture" with the
+  retired mechanism review 38 had just removed from `AttachmentPolicy` - "the backend keeps only the first clear"
+  (`docs/guides/graphics.md` §3.11, `docs/guides/render-views.md` intro) and "the swapchain's ONE clear means the
+  presenting pass is whose clear policy the frame starts with" (the SDK note). Shipped: several passes may draw one
+  window (the chains run `present` plus HUD overlays), every clear is honoured (a later colour clear CLEARS - review
+  38's witness), the frame's first window pass clears both attachments whatever it states, and the deferred chain's
+  presenting pass (`present`, `DrawKind::Fullscreen`) states no clear at all - so the note's clause is false in the
+  shipped demo.
+- **The fix (statement-only)**: the area owns WHICH pass is the picture - input routing (`routedView()`), the size,
+  `presentingPass()` - and says nothing about clearing; the guides say the same and state "only the first pass
+  clears" as the host's consequence of the whole-attachment clear (review 38), not as backend arbitration. No code
+  change, no ABI change; behaviour and witnesses were right (`RenderAreaTest.OneAreaDrawsOnePicture`, review 38's
+  window case).
+- **Examined, not changed**: `T80` (the ADR-2026-11-24 default+override split has one resolution point and a witness;
+  "one storage" in the peers' shape needs the clear value travel with the op = an ADR amendment + ABI revision),
+  `T81` (needs the start-up measurement), `appfw-render-view.md`'s "no second answer for clearing/order" (reads as
+  "the framework does not arbitrate", correct), `PassTarget::holdsPicture()`'s window branch (by design; its caller
+  branches on the kind).
+- **Trap**: a user guide is a contract home. When a rule is corrected in the SDK, grep the guides for the mechanism
+  it replaced - the guides may justify a different, still-correct rule with the retired reason, which teaches a host
+  to avoid a mechanism that works.
+
+## Review 40 (2026-11-29): a texture's extent is a device answer, and the failed slot's bit has a witness
+
+- **The defect**: `vk-backend.md` §2.27 claims every device limit this backend CONSUMES is read once; a texture's
+  extent was consumed without being read - `ContentImages::createTextureImage` copied `Texture::width()/height()`
+  into `VkImageCreateInfo::extent`, so above `maxImageDimension2D` (or `maxImageDimensionCube` for a cube) the call
+  was spec-invalid (VUID-VkImageCreateInfo-extent-00944 / -00945) and its refusal read as a memory problem. Measured
+  red-first: `InitFailed == 1` (the layer's VUID), no `vk.content.material_texture_skipped`.
+- **The fix**: `Capabilities::Limits::max_texture_extent` = min(maxImageDimension2D, maxImageDimensionCube), read
+  once and forwarded beside `max_anisotropy`; `VN_RENDER_BACKEND_ABI_VERSION` `5u` + baseline line in the same batch;
+  `ContentImages` refuses above it before the create, with both numbers in the sentence (0 = unstated refuses
+  nothing); the existing `MaterialTextureSkipped` / `FullscreenImportSkipped` vocabulary carries the cause - no new
+  code (G1/G8).
+- **Witness**: `VkContentDrawTest.ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagStaysClear` - a
+  ceiling+1 x 1 texture (one row, cheap; nothing is created); a probe fragment draws the material block's presence
+  bit (GREEN present / RED absent); the 1x1 control is GREEN, the refused slot RED, one report names both numbers,
+  `InitFailed == 0`; `BackendTest` asserts `>= 4096`. This is also what closed T75: the bit follows `binding.present`.
+- **Mutations** (restored by rewriting, `grep MUTATION` 0): M1 check removed -> red (`refused 0`, `InitFailed 1`);
+  M2 numbers dropped -> red on the two message assertions; M3 every bit forced set -> red (refused frame GREEN);
+  M4 `>`->`>=` -> green, depth (no texture AT the ceiling can be built here).
+- **Examined, not changed**: the fullscreen path sizes its slot storage/loops/fit-check with the MATERIAL count
+  (`kTextureSlots`) while its layout uses `kFullscreenSamplerBindings` (equal today, nothing keeps them equal) - a
+  shape change for its own batch; array-layer/mip floors hold by construction once the extent is bounded.
+- **Trap**: an upstream doc sentence ("every limit is read") is a CLAIM about all consumers; the way to test it is
+  to enumerate the places that BUILD the thing the limit bounds, not the places that already read it.

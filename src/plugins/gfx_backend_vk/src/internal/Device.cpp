@@ -1869,6 +1869,12 @@ void Device::FrameDriver::resolveFrameHead(FrameHead& head, ContentCaches::Frame
                 // The destination's stand-in and shadow sampler: a full-screen draw samples the target it names, so its
                 // slots are the source's views (assembled where the source is), not a material's.
                 owner.caches.resolveTextures(nullptr, commands, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally);
+                // AND THE PASS' DECLARED IMPORTS: the textures its input list names are uploaded here (a copy may not be
+                // recorded inside a rendering instance) and resolved into `plan.imports`; the recorder places them
+                // after the source's picture set, which is a fact only it holds (see ContentDraw::recordFullscreen).
+                if (pass_head.entry != nullptr) {
+                    owner.caches.resolveImports(pass_head.entry->inputs, commands, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally);
+                }
                 continue;
             }
             if (description.commands == nullptr) {
@@ -3499,6 +3505,11 @@ bool Device::initialize()
                                                      properties.limits.maxViewportDimensions[0],
                                                      properties.limits.maxViewportDimensions[1] });
 
+    // THE TEXTURE CEILING (see Capabilities::limits.max_texture_extent): a texture is the OTHER image this backend
+    // creates, and it creates either a 2-D image or a cube - so the answer is the smaller of the two shapes'
+    // dimensions, one number that has to hold for both.
+    impl->caps.limits.max_texture_extent = std::min(properties.limits.maxImageDimension2D, properties.limits.maxImageDimensionCube);
+
     // THE PIPELINE CACHE FILE (see PipelineCacheFile): a cache is valid for ONE device and driver identity, so the key
     // is read here and the file is refused unless it states the same one. A refused file is a slower start, never a
     // failed session - the next shutdown overwrites it with this session's.
@@ -3533,6 +3544,9 @@ bool Device::initialize()
     // validation error.
     impl->caches.setLineWidthLimit(impl->caps.limits.max_line_width);
     impl->caches.setMaxAnisotropy(impl->caps.limits.max_anisotropy);
+    // AND THE TEXTURE CEILING: the image cache refuses a texture above it by name, before vkCreateImage could
+    // receive a spec-invalid extent (see ContentImages::setMaxTextureExtent).
+    impl->caches.setMaxTextureExtent(impl->caps.limits.max_texture_extent);
     impl->caches.setCreationFeedback(impl->creation_feedback);
 
     // EVERY DRIVER COMES UP WITH THE DEVICE, not only the device's own: a session borrowed before initialize()

@@ -50,8 +50,12 @@
  *      was FORGOTTEN in the batch that added the field, which is the failure this number exists to prevent; the
  *      answer is the gate `scripts/check_backend_abi.py` (ctest `backend_abi`): it hashes the contract surface and
  *      refuses a changed surface at an unchanged revision, so the two cannot move apart silently again.
+ * 5u - `Capabilities::Limits` gained `max_texture_extent` (review 40), the same by-value hazard as 4u: a module built
+ *      against 4u writes the shorter layout into a 5u host's return slot, and the texture ceiling the host reads is
+ *      garbage. The gate refuses that move at 4u now, which is why this bump is the field's own commit and not a
+ *      later repair.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 4u
+#define VN_RENDER_BACKEND_ABI_VERSION 5u
 
 VN_GRAPHICS_NS_BEGIN
 

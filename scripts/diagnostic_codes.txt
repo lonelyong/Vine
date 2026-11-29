@@ -57,6 +57,7 @@ vk.content.screen_no_program        — a full-screen draw named no fragment pro
 vk.content.screen_program_refused   — a full-screen draw's fragment or vertex stage could not be staged: it drew nothing
 vk.content.screen_pipeline_refused  — the full-screen pipeline was refused: the draw was skipped
 vk.content.screen_no_source         — a full-screen draw named no source target, so there is nothing to sample
+vk.content.screen_import_skipped    — a full-screen pass' imported texture could not be bound (the source's picture set left it no binding, or the upload failed): the binding samples the 1x1 stand-in
 vk.content.wrong_path               — a full-screen draw reached the content path (or a scene draw the screen path): a wiring defect
 vk.content.stand_in_missing         — the 1x1 stand-in every absent texture slot binds could not be made: draws were skipped
 vk.content.uniform_ring_full        — the frame's uniform ring had no slice left: the draw was skipped and the ring grows

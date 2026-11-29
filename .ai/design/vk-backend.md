@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **272 cases / 48 suites** (2026-11-28).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **276 cases / 48 suites** (2026-11-29).
 
 ### 1.2 Goals
 
@@ -200,6 +200,14 @@ and every cache has a witness a test can read.**
   rows live instead of a second conditional inside the recorder. **A pass that announces NO policy clears NOTHING**: a
   later pass into a set that already holds a picture LOADs it, and only a fresh set falls back to `Clear` (there is
   nothing to keep). Reading nullopt as "clear both" wiped the demo's deferred result and every later window pass.
+  **THE TWO TARGET KINDS DIFFER IN ONE INPUT TO THAT RULE**: an off-screen set answers `holdsPicture()` from its own
+  record, a window answers `FrameRecording::window_written` - what THIS frame has already drawn, because the acquired
+  image's earlier content belongs to the presentation engine. So the frame's FIRST window pass clears both
+  attachments whatever it states, and from then on a later pass' stated colour clear CLEARS like any other dimension
+  (nothing is refused - the retired backend's scissored `vkCmdClearAttachments` refusal did not carry over, `D15`).
+  **A CLEAR IS A LOAD OP OVER THE WHOLE ATTACHMENT** (the instance's render area is the target's), which is why a HUD
+  that wants a reset only inside its rectangle writes depth there instead (SDK `AttachmentPolicy` / `PassDesc::clear_depth`).
+  Witness: `VkWindowPresentTest.ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy` (`T24`).
 - **A pass states four ROLES, not thirteen fields**: `PassAttachmentSet` is `color` (the images rendering writes), `picture`
   (their resolve targets), `depth` and `depth_picture` (`DynamicRendering.hpp`). A role with one image is a `PassImage`
   value (image + view + its record), a role with one image per colour attachment is a `PassRole` of three parallel spans -
@@ -395,7 +403,7 @@ and every cache has a witness a test can read.**
   rather than by a lock: it belongs to its own driver.
 - **Cost (honestly)**: `ContentDraw`'s `record` pays one more pointer indirection per frame (two borrowed references), and what it buys is that "who owns in-frame state" can
   point at one object in one line.
-- **Lock and frame-head snapshot**: `ContentCaches` has **its own lock** (`ContentCaches::Lock`, non-reentrant) and a frame takes it **once, at the frame head**: `planCommand` / `planScreen`
+- **Lock and frame-head snapshot**: `ContentCaches` has **its own lock** (`ContentCaches::Lock`, non-reentrant) and a frame takes it **once, at the frame head**: `planCommand` / `planFullscreen`
   (both overloads) / `resolveTextures` write what each draw call needs (pipeline, vertex / index / instance buffer handles, material, texture view / sampler, shadow sampler)
   **by value** into `FrameHead::DrawPlan` (the frame-level texture / sampler facts hang off `FrameHead`), and texture uploads are recorded into the frame's own command buffer
   at the frame head (outside a render pass, the only legal place). **The recording path afterwards takes no lock and touches no cache entry**; when an entry is replaced or
@@ -772,6 +780,15 @@ and every cache has a witness a test can read.**
   refused by `TargetTable::ensure` (`vk.target.extent_above_limit`, one episode, `DiagnosticLimit{ requested, supported }`)
   before `vkCreateImage` could receive a spec-invalid extent whose failure shape is the driver's and whose report would
   blame the memory. Zero extents keep their own episode (`vk.target.size_unknown`).
+- **A TEXTURE gets its own number, of the shapes it is built in**: `ContentImages` passed `Texture::width()` / `height()`
+  straight into `vkCreateImage`, so a texture above `maxImageDimension2D` (or `maxImageDimensionCube` when a six-layer
+  texture sets the cube flag) reached the driver as a spec-invalid call (`VUID-VkImageCreateInfo-extent-00944` /
+  `-00945`) whose refusal read as a memory problem. `Capabilities::limits.max_texture_extent` is the SMALLER of those
+  two answers - one number that holds for either shape - and `ContentImages` refuses above it before the create, naming
+  both numbers. The refusal travels the content path's existing vocabulary (`vk.content.material_texture_skipped` /
+  `vk.content.fullscreen_import_skipped`), so the failed slot's presence bit stays CLEAR and the stages contribute the
+  material's factor, not the stand-in texel (the rule `vine_material.glsl` states - the failed slot's bit is the
+  shader's switch, and `T25`'s case is its witness).
 - **Why the defaults are FLOORS**: `TargetTable::Limits`' defaults are what Vulkan GUARANTEES (4 colour attachments, 4096
   in either dimension, 1 sample), never what it ALLOWS (`maxColorAttachments`' maximum is the API's 8). The count default
   used to be that 8 while the field's own doc said the API ceiling is "never a substitute" for the device's answer - a
@@ -788,7 +805,11 @@ and every cache has a witness a test can read.**
   have refused more (review 25 `B1`); the extent has no API ceiling, so it is the device's answer alone.
 - **Cases**: `VkContentTargetTest.ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn` (the request is the REPORTED
   ceiling + 1, so the case holds on any device; exactly one diagnostic with both numbers, and nothing built) plus
-  `BackendTest`'s assertion that the answer is at least the guaranteed 4096 (`T21`).
+  `BackendTest`'s assertion that the answer is at least the guaranteed 4096 (`T21`), and
+  `VkContentDrawTest.ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagStaysClear` (the texture is ceiling + 1 wide
+  with ONE row, so the CPU-side image stays small and the refusal happens before anything is created; the control 1x1
+  texture sets the slot's presence bit, the refused one leaves it clear - the probe draws the factor - and ONE
+  `vk.content.material_texture_skipped` names both numbers: `T25`).
 
 ### 2.28 The surface is the authority for what a swapchain may be (`G1` / `G3` / `G4` / `G7` / `G12`)
 
@@ -875,7 +896,7 @@ and every cache has a witness a test can read.**
 | F3 | Window and swap chain | surface, FIFO, one present semaphore per image, a 1 s acquire timeout, rebuild | landed (Linux/X11) |
 | F4 | Offscreen targets | dynamic-rendering attachment sets, MRT, MSAA + depth resolve, borrowed depth, resize keeping the pipelines | landed |
 | F5 | Content drawing | program → SPIR-V → pipeline (the pipeline states a vertex AND a fragment module, §2.22); state mapping; vertex / index / instance streams | landed |
-| F6 | Fullscreen drawing | the screen ABI; depth forced to Disabled; binds the shadow map the pass resolved | landed |
+| F6 | Fullscreen drawing | the screen ABI (source pictures, then the pass' imported textures); depth forced to Disabled; binds the shadow map the pass resolved | landed |
 | F7 | Textures and samplers | revision cache, the 1×1 stand-in, uploads before the rendering instance | landed |
 | F8 | The constant ring | one persistently mapped buffer per frame, slices + dynamic offsets | landed |
 | F9 | Descriptor-set cache | cached by (the view set, the shadow map); released entry by entry, swept periodically | landed |
@@ -998,11 +1019,14 @@ and every cache has a witness a test can read.**
 
 ### 3.1.6 F6 Fullscreen drawing
 
-- **Behaviour**: the vertex stage from `fullscreenVertexProgram()` + the caller's fragment stage; the source's colour attachments bind to set 0's 0..N-1, its sampleable depth picture to N, the shadow map
-  and the light block to 7 / 8; `planScreen()` **forces** `DepthPolicy::Disabled`.
+- **Behaviour**: the vertex stage from `fullscreenVertexProgram()` + the caller's fragment stage; the source's colour attachments bind to set 0's 0..N-1, its sampleable depth picture to N, the pass' imported textures
+  to the bindings after that picture set in declaration order, the shadow map and the light block to 7 / 8;
+  `planFullscreen()` **forces** `DepthPolicy::Disabled`. A declared import the picture set leaves no binding for is
+  reported (`vk.content.screen_import_skipped`) and samples the stand-in.
 - **Constraints**: `C7`, `N3`.
 - **Acceptance**: `ContentDrawTest`'s `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays`, `ShadowTest`'s
-  `AFullscreenPassShadesWithTheMapItResolved`, `DeferredTest`'s `AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours`.
+  `AFullscreenPassShadesWithTheMapItResolved`, `DeferredTest`'s `AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours`
+  and `AFullscreenProgramReadsItsImportedTextureAfterTheSourcePictures`.
 - **Caveat**: `P1`, `P2`.
 
 ### 3.1.7 F7 Textures and samplers
@@ -1108,7 +1132,7 @@ and every cache has a witness a test can read.**
 - **Behaviour**: `frameReport()` gathers one frame's counters, progress, uploads and timings, plus the pool's byte account (a now-fact, not a frame fact);
   `prepareFrame` answers a `PrepareReport`; driver messages and backend
   refusals take the same diagnostic route; every condition has one `ReportOnce`.
-- **Frozen code spellings** (`BC-40`): the four `vk.content.screen_*` codes keep the word `screen` although the
+- **Frozen code spellings** (`BC-40`): the five `vk.content.screen_*` codes keep the word `screen` although the
   internal vocabulary says `Fullscreen` since `T57`. A code is what a HOST matches, so it keeps the spelling it
   shipped with; only the enumerator (`ContentRefusalCause::Fullscreen*`) is internal and renamable.
 - **Two window codes, two facts** (`BC-40`): `vk.window.presenter_missing` means exactly "the pass named no presenter
@@ -1532,12 +1556,13 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | D12 | reporting an unready presenter as `vk.window.presenter_missing` | `G4`: a code is an identity a host matches, and the second condition is not the first fact - the window's own state was never said. `Z14` split the codes and made the window answer `presentationState()` | — |
 | D13 | PARKING a texture entry whose upload was refused, instead of removing the failure from the recording phase | `G1` / `G3`: the interleaving was the defect. Parking keeps a reader of `recordUpload` believing it may fail halfway, and leaves the batch's staging describing a copy whose destination nobody publishes - two answers for "what this batch recorded". One staging buffer per upload plus a prepare/record split removes the state instead (§2.23) | `../decisions/ADR-2026-11-27-an-upload-is-prepared-then-recorded.md` |
 | D14 | answering `Lost` from a local captured at the failure site, or resetting `books.timing` on the failure path | `G1` / `G3`: a local in `executeFrame` is not reachable from `claimPasses`, which is where the walk gives the image back, so the two answers would drift apart again; and "reset the device time where the frame failed" is one more exit to remember - the exit that was forgotten IS `Z20`. One field beside the hold, one answer function, and one reset before any exit can return (§2.24) | — |
+| D15 | carrying the retired backend's scissored depth clear (`vkCmdClearAttachments` at the pass' viewport) into this backend | `G8` / `G1`: dynamic rendering's load op covers the whole attachment and no consumer needs a rectangle-scoped reset; the SDK states the alternative (write depth there - `PassDesc::clear_depth`). The window is one rendering instance PER PASS, so a later pass' colour clear is a load op like any other: honoured, never refused (review 38, §2.7 `T24`) | — |
 
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 272 cases / 48 suites on 2026-11-28); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 276 cases / 48 suites on 2026-11-29); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -1561,6 +1586,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T21 | a declaration above the device's extent ceiling is refused with both numbers, and the ceiling itself is at least Vulkan's floor | `VkContentTargetTest.ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn` (request = reported ceiling + 1; one `vk.target.extent_above_limit` with `requested` / `supported`, readback NotReady) and `BackendTest`'s `max_target_extent >= 4096` - §2.27 |
 | T22 | a surface's answers become one request, the answers no desktop gives are pinned, and every refusal carries its own sentence | `VkWindowSurfaceTest.*` (11 synthetic cases: the surface's own extent, the free-surface clamp, the image-count cap, the format rank (an 8-bit sRGB pair beats an earlier wider sRGB one, an sRGB space beats a non-sRGB first entry, the earlier entry wins within a rank), the `VK_FORMAT_UNDEFINED` sentinel, the composite fallback, the `NoColorUsage` / `ZeroExtent` / `NoFormats` refusals, and each refusal's sentence being non-empty and distinct) - §2.28 |
 | T23 | the clock and `GpuTimings` read the CHOSEN family's timestamp bits (and the period), and the advertised feature always has a report behind it | `VkDeviceChoiceTest.TheFamilysZeroBitsAnswerNoClockWhateverTheDeviceReports` / `TheFamilysLowestLegalAnswerIsAUsableClock` / `ABitCountVulkanDoesNotDefineIsNotAClock` / `ATickWithoutAPeriodIsNotAClock` (fabricated answers; the `>= 36` → `> 0` mutation reddens exactly the 20-bit case) and `VkPassTimingTest` (with the pool disabled while the feature stays on, both cases redden) - §2.29 |
+| T24 | a window frame's passes load and clear by ONE rule, and the first pass' clear cannot be kept | `VkWindowPresentTest.ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy` (three blocks: a later depth-only pass keeps the drawn picture; a later pass' stated colour clear wipes it - white over the triangle; a FIRST pass that states keep-the-colour still clears it, read after every swapchain image holds the previous picture - `preserve` forced false reddens the first block, forced true reddens the third, and dropping the group colour clear reddens the second - §2.7) |
+| T25 | a texture above the device's extent ceiling is refused by name, and the failed slot's presence bit stays clear | `VkContentDrawTest.ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagStaysClear` (a 1x1 control sets the bit; a ceiling+1 x 1 texture reports one `vk.content.material_texture_skipped` naming both numbers and the probe draws the factor, not the stand-in; forcing every slot's bit set reddens the refusal half, dropping the numbers reddens the message half) and `BackendTest`'s `max_texture_extent >= 4096` - §2.27 |
 
 ## 9. Status and Evolution
 
@@ -1569,7 +1596,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **272 cases / 48 suites**, `test_graphics` **714 / 86** (2026-11-28, `--gtest_list_tests`). The target map, the shapes and the leases are one
+- `test_vk` **276 cases / 48 suites** (2026-11-29), `test_graphics` **715 / 86** (2026-11-29, `--gtest_list_tests`). The target map, the shapes and the leases are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

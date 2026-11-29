@@ -138,6 +138,18 @@ class VN_BACKEND_VK_API ContentImages final {
     void setMaxAnisotropy(float max_anisotropy) noexcept;
 
     /**
+     * @brief Sets the largest texture side the device creates (0 = unstated, which refuses nothing).
+     *
+     * @details
+     * - `Capabilities::limits.max_texture_extent` is this number: above it `vkCreateImage` would be a spec-invalid
+     *   call (`VUID-VkImageCreateInfo-extent-00944`, and `-00945` for a cube), so the image cache refuses the
+     *   texture by name instead - the same rule a target's extent follows (`TargetTable::ensure`).
+     *
+     * @param max_extent The device's smallest 2-D / cube image dimension, or 0 when nothing was answered.
+     */
+    void setMaxTextureExtent(std::uint32_t max_extent) noexcept;
+
+    /**
      * @brief Hands this cache the device's park queue and completion clock, so a released image can be deferred.
      *
      * @details

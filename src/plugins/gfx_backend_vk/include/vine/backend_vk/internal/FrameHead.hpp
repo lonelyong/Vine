@@ -116,8 +116,16 @@ class FrameHead final {
         VkBuffer                             index_buffer{ VK_NULL_HANDLE };    ///< This command's primitive, or null.
         std::uint32_t                        index_count{ 0 };
 
-        /// The texture slots this call binds (all of them absent for a full-screen packet, which binds its source instead).
+        /// The texture slots a CONTENT call binds (all of them absent for a full-screen packet, whose source and
+        /// imported textures are the two fields below).
         std::array<SlotBinding, detail::kTextureSlots> slots{};
+
+        /// A full-screen packet's imported textures, in declaration order (see ContentCaches::resolveImports): an
+        /// absent entry is one the cache could not serve, and its binding samples the stand-in. The recorder places
+        /// them after the source's picture set - not at a constant binding (see ContentDraw::recordFullscreen).
+        std::array<SlotBinding, detail::kTextureSlots> imports{};
+        /// How many entries of @ref imports the pass declared (the rest are untouched).
+        std::uint32_t import_count{ 0 };
 
         /** @brief Releases what this plan names; the stream vector keeps its capacity. */
         void clear() noexcept
@@ -132,6 +140,8 @@ class FrameHead final {
             index_buffer    = VK_NULL_HANDLE;
             index_count     = 0;
             slots           = {};
+            imports         = {};
+            import_count    = 0U;
             vertex_streams.clear();
         }
     };

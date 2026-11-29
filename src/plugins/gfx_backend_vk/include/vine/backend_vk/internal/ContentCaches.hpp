@@ -21,6 +21,7 @@
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
+#include <vine/graphics/ImageInput.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/graphics/DrawState.hpp>
@@ -566,6 +567,14 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     void setMaxAnisotropy(float max_anisotropy) noexcept;
 
+    /**
+     * @brief Sets the largest texture side the device creates, so a bigger texture is refused by name (see
+     *        ContentImages::setMaxTextureExtent).
+     *
+     * @param max_extent The device's smallest 2-D / cube image dimension, or 0 when nothing was answered.
+     */
+    void setMaxTextureExtent(std::uint32_t max_extent) noexcept;
+
     /** @brief Gets how many times the cache lock was acquired over this device's lifetime (see @ref Lock). */
     [[nodiscard]] std::uint64_t lockAcquisitions() const noexcept;
 
@@ -668,6 +677,43 @@ class VN_BACKEND_VK_API ContentCaches final {
                          ContentImages::BatchId                   batch,
                          FrameBuilds&                             builds,
                          RecordingTally*                          tally = nullptr);
+
+    /**
+     * @brief Resolves a full-screen pass' IMPORTED inputs, in declaration order, into the bindings after its source.
+     *
+     * @details
+     * - THE DECLARATION DECIDES WHAT IS BOUND, THE SOURCE DECIDES WHERE: the imported textures of the pass' input
+     *   list take the sampler bindings the source's picture set leaves free - its colour attachments at 0..C-1 and
+     *   its sampleable depth picture at C (see ContentDraw::FullscreenSource) - so the first import sits at C, or at
+     *   C+1 when a depth picture takes C. The RECORDER places them, because it is the party that knows the picture
+     *   set; this verb resolves each texture the way a material slot is resolved: uploaded (or found resident) on the
+     *   frame's command buffer, its entry borrowed for the frame, its declared sampler state built when it names one.
+     *   The recording path therefore reads a value and asks no cache (`C3`).
+     * - THE SPAN IS THE CAP: a full-screen set offers `kFullscreenSamplerBindings` sampler bindings in total, so a
+     *   pass declaring more imports than that is refused here (`vk.content.screen_import_skipped`) and the extras
+     *   sample the stand-in - a declaration past the ABI's span is never silently satisfied.
+     * - ONE ABSENT SLOT IS NOT A SKIPPED DRAW (the material path's rule): a texture the cache cannot serve, or one
+     *   that is not complete yet, stays the stand-in and the refusal names the cause.
+     *
+     * @param inputs   The pass' declared inputs, resolved for this frame (`FrameDescription::Pass::inputs`).
+     * @param commands The frame's command buffer (uploads are recorded here, outside any rendering instance).
+     * @param head     The frame's stand-in and samplers (see @ref resolveTextures).
+     * @param plan     Receives the import bindings (`plan.imports` / `plan.import_count`).
+     * @param refusal  Receives the first reason an import is not bound.
+     * @param held     The caller's cache-lock proof (see Lock).
+     * @param batch    The driver recording the uploads (see @ref ContentImages::BatchId).
+     * @param builds   This frame's book: every image entry served here is BORROWED for the frame's life.
+     * @param tally    Receives the barriers the uploads recorded, or null.
+     */
+    void resolveImports(std::span<const vn::graphics::ImageSource> inputs,
+                        VkCommandBuffer                              commands,
+                        FrameHead&                                   head,
+                        FrameHead::DrawPlan&                         plan,
+                        ContentRefusal&                              refusal,
+                        const Lock&                                  held,
+                        ContentImages::BatchId                       batch,
+                        FrameBuilds&                                 builds,
+                        RecordingTally*                              tally = nullptr);
 
     /** @brief Gets whether @p batch recorded a texture copy into a command buffer that has not been waited for yet. */
     [[nodiscard]] bool hasPendingUploads(ContentImages::BatchId batch) const;

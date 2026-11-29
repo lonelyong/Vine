@@ -19,6 +19,7 @@ const char8_t* contentRefusalCode(const ContentRefusalCause cause) noexcept
     case ContentRefusalCause::FullscreenProgramRefused: return u8"vk.content.screen_program_refused";
     case ContentRefusalCause::FullscreenPipelineRefused: return u8"vk.content.screen_pipeline_refused";
     case ContentRefusalCause::FullscreenNoSource: return u8"vk.content.screen_no_source";
+    case ContentRefusalCause::FullscreenImportSkipped: return u8"vk.content.screen_import_skipped";
     case ContentRefusalCause::GeometryRefused: return u8"vk.content.geometry_refused";
     case ContentRefusalCause::NoGeometry: return u8"vk.content.no_geometry";
     case ContentRefusalCause::PrimitiveAbsent: return u8"vk.content.primitive_absent";

@@ -213,7 +213,7 @@ with `VkPipelineRenderingCreateInfo` + `renderPass = VK_NULL_HANDLE` from the at
   and a barrier between two identical states is deliberate - it is the execution dependency a render pass used to
   provide. The trap, its VUID and the mutation that proves the transitions load-bearing are `vk-backend.md` `P15`.
 - What it bought: one load/store pair per attachment instead of a render-pass variant, so the HUD case (keep the
-  picture, clear only the depth inside its rectangle), the "clear one attachment, load another, discard a third" case
+  picture, reset only the depth), the "clear one attachment, load another, discard a third" case
   (2026-11-24: `AttachmentPolicy::color_ops` / `depth_op`, authored through `PassDesc`) and the MSAA resolve pair are values
   rather than structures - and the last legacy creation call in the backend is gone. The backend resolves the one fact
   the engine cannot know: a stated `Load` on a set with no picture becomes `Clear` (`resolveAttachmentOps`).
@@ -404,8 +404,8 @@ two had already declared the target filled), and the second silenced a report a 
 |---|---|---|
 | F11 | produced | `ImageRef` = target + attachment (+ depth); one producer per frame. |
 | F12 | imported | `Texture` + revision + an optional `Sampler`; the upload key is `(Texture*, revision)`. |
-| F13 | Declared, not narrowed | `ProducedImage` names ONE attachment and `ProducedTarget` the whole target, and the identity decides the frame's wiring (which producer, which attachment, which edge) - but a full-screen program reads the source by SAMPLER BINDING (`F14`), so declaring one image of an MRT target does not hide its other attachments from a program that reads them. Binding exactly the declared image is backlog `T82` |
-| F14 | Full-screen ABI | Source colour attachments occupy 0..C-1 and the source's sampleable depth picture sits at C; a source with no depth picture (or with `kFullscreenSamplerBindings` colours, which fill every binding) leaves that slot on the stand-in. An imported source (`byTexture`) of a full-screen pass is resolved, ordered and kept alive by its declaration but never uploaded or bound by the draw - it is backlog `T82` |
+| F13 | Declared, not narrowed | `ProducedImage` names ONE attachment and `ProducedTarget` the whole target, and the identity decides the frame's wiring (which producer, which attachment, which edge) - but a full-screen program reads the source by SAMPLER BINDING (`F14`), so declaring one image of an MRT target does not hide its other attachments from a program that reads them, and the declaration's grain never decides which binding a program reads |
+| F14 | Full-screen ABI | Source colour attachments occupy 0..C-1 and the source's sampleable depth picture sits at C; a source with no depth picture (or with `kFullscreenSamplerBindings` colours, which fill every binding) leaves that slot on the stand-in. An imported source (`byTexture`) of a full-screen pass then takes the sampler binding after that picture set, in declaration order; a declaration the picture set leaves no binding for is reported (`vk.content.screen_import_skipped`) and its binding samples the 1x1 stand-in |
 | F15 | Sampler | min/mag, mipmap, address, border, anisotropy, lod bias, LOD range; cached by value. |
 | F27 | One input list | `PassDesc::inputs`: one `ImageInput` per declaration, each naming one identity (`byImage` / `byTarget` / `byName` / `byTexture`); resolution, edges, wiring checks, the frame table and `Plan::describe` read that one list in declaration order (2.13). |
 | F31 | One writer predicate | `RenderPass::writesTarget()`: the pass changes its target when it issues a packet or announces an attachment policy (a clear is a write). The scheduler's producer edges, the produced table and the wiring's filler check read that one answer (2.16). |
@@ -609,7 +609,7 @@ two had already declared the target filled), and the second silenced a report a 
 | T1 | `RenderTargetTest` / `VkMsaaTest` / `VkContentDrawTest` / `VkContentTargetTest`. |
 | T2 | A 1-sample triangle edge has 0 blended pixels; 4 samples > 0; the interior is still a solid colour. |
 | T3 | A 4-sample depth is readable and has no intermediate values; after resolve it matches the 1-sample one point by point. |
-| T4 | `VkContentDrawTest.AFullscreenCopySamplesTheSourceTarget` / `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays` / `ABaseColorTextureIsUploadedAndSampled` / `ACubeMapIsUploadedWithEveryFaceAndSampled` / `ColorTest` / `ColorfTest` / `ShaderAbiTest`, and the depth slot (`F14`): `VkDeferredTest.AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours` (a one-colour source at binding 1 and the four-colour G-buffer at binding 4, two frames, the driver's own layout verdict asserted). |
+| T4 | `VkContentDrawTest.AFullscreenCopySamplesTheSourceTarget` / `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays` / `ABaseColorTextureIsUploadedAndSampled` / `ACubeMapIsUploadedWithEveryFaceAndSampled` / `ColorTest` / `ColorfTest` / `ShaderAbiTest`, the depth slot (`F14`): `VkDeferredTest.AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours` (a one-colour source at binding 1 and the four-colour G-buffer at binding 4, two frames, the driver's own layout verdict asserted), and the import slots (`F14`): `VkDeferredTest.AFullscreenProgramReadsItsImportedTextureAfterTheSourcePictures` (the import at binding 1 of a colour-only source, at binding 2 behind a depth picture, the declared `ClampToEdge` read outside [0,1], and the no-room declaration reported once). |
 | T5 | Shadows: the ground darkens with a casting light; without one the evidence is byte-identical. |
 | T6 | The dynamic-state list: every item the command's `record()` writes is declared in the pipeline (witness: `../bugs/vsg-depth-bias-not-declared-dynamic.md`). |
 | T7 | Every colour format: `VkContentTargetTest.AColourFormatBuildsExactlyWhenTheDeviceBacksItAndTheEightBitFamilyReadsBack` (agreement between the device mask and the build path, plus the 8-bit readback values), `VkBackendTest.AColourFormatIsATargetOnlyWhenTheDeviceBacksEveryUse` (mapping, names, all-or-nothing feature rule), `CoreReadbackTest.TheTablesAnswerATexelWidthOrNothingAndCoverBothSides`, `RenderTargetTest.MultipleColorAttachments`. |
@@ -630,6 +630,12 @@ See `../backlog/graphics.md`; open items stay by trigger condition.
 ### 9.3 Compatibility / migration
 
 Old names/paths appear only in §7's rejected options or in git history; new code follows §4's interfaces.
+
+2026-11-29 - the backend contract moved to `VN_RENDER_BACKEND_ABI_VERSION` `5u`: `Capabilities::Limits` gained
+`max_texture_extent` (review 40), the same by-value hazard as `4u`'s `max_target_extent` - and this time the gate
+required the bump in the same batch, which is why it is one commit. What a host must change: recompile every backend
+module; a host that reads `max_texture_extent` from a `4u` module would read its caller's memory. What a module must
+change: nothing beyond the rebuild - the field is trailing and defaulted (1 = nothing answered, which refuses nothing).
 
 2026-11-28 - the backend contract has a frozen surface (`VN_RENDER_BACKEND_ABI_VERSION` `4u`): `Capabilities::Limits`
 gained `max_target_extent`, which `capabilities()` returns BY VALUE across the module boundary, so a backend module

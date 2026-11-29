@@ -9,7 +9,11 @@
  *   - the WINDOW's pixels are what the frame drew: after the present, the test reads the window back through the
  *     host-window instrument `tests/test_vk/TestHostWindow.hpp`: an `XGetImage` on X11 and a `PrintWindow` /
  *     `PW_RENDERFULLCONTENT` compositor read on Win32, with that file's platform traps (P87-P89) in one home - and
- *     compares the centre with the triangle's colour. The vk backend never sees the instrument.
+ *     compares the centre with the triangle's colour. The vk backend never sees the instrument;
+ *   - a WINDOW FRAME's passes load and clear by ONE rule (see AttachmentPolicy): a later pass keeps what an earlier
+ *     one drew unless it resets the dimension - a later pass' colour clear CLEARS, nothing is refused - while the
+ *     frame's FIRST pass clears both attachments whatever it states, because the acquired image holds nothing a
+ *     pass may keep (`ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy`).
  *
  * The cases skip when there is no Vulkan device, no desktop to create a window on, or no window instrument (a Linux
  * build without the xcb development package; the backend itself opens `libxcb.so.1` with dlopen and never links it).
@@ -24,6 +28,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -369,6 +375,159 @@ TEST(VkWindowPresentTest, AWindowFrameIsDrawnAndPresented)
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
         << "validation reported something on the window path";
+
+    backend->shutdown();
+#endif
+}
+
+TEST(VkWindowPresentTest, ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy)
+{
+#if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
+    GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
+#else
+    // THE WINDOW'S LOAD RULE (see AttachmentPolicy): ONE rule answers both target kinds, and the only input that
+    // differs is "does the set already hold a picture a pass may keep". On a window that input is the FRAME's own
+    // answer - the acquired image holds nothing until the frame's first window pass writes it - so the three blocks
+    // below pin the three answers a host can meet:
+    //   1. a LATER pass that resets only the depth keeps the colour an earlier pass drew;
+    //   2. a LATER pass that states a colour clear CLEARS the image (a stated dimension is not a refusal);
+    //   3. a FIRST pass that states "keep the colour" still clears it, because the acquired image's content belongs
+    //      to the presentation engine and not to the host.
+    TestDisplay display;
+    if (!display.open()) {
+        GTEST_SKIP() << display.skipReason();
+    }
+    TestHostWindow window(display, kWindowWidth, kWindowHeight);
+    if (window.handle() == nullptr) {
+        GTEST_SKIP() << "a host window could not be created on this desktop";
+    }
+    ASSERT_TRUE(window.wasViewableAtCreation()) << "the fixture waits for a viewable window before a case presents anything";
+
+    // THE INSTRUMENT CHECK, and here it gates the WHOLE case: every assertion below is a window pixel.
+    paintInstrument(display, window);
+    const std::array<std::uint8_t, 3> instrument = window.waitForPixel(
+        kWindowWidth / 2,
+        kWindowHeight / 2,
+        [](const std::array<std::uint8_t, 3>& pixel) { return pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200; },
+        std::chrono::milliseconds{ 1000 });
+    if (window.readError() != 0 || instrument[0] <= 200 || instrument[1] <= 200 || instrument[2] <= 200) {
+        GTEST_SKIP() << "the window instrument reads rgb=" << static_cast<unsigned>(instrument[0]) << "," << static_cast<unsigned>(instrument[1])
+                     << "," << static_cast<unsigned>(instrument[2]) << " for a plain white fill";
+    }
+
+    const DeviceDesc desc{ DevicePresentation::Handle, window.handle() };
+    auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
+    ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
+
+    SurfaceTargetResult                            result = SurfaceTargetResult::NoPresentation;
+    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(window.handle(), &result);
+    ASSERT_NE(target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
+    ASSERT_EQ(result, SurfaceTargetResult::Ok);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    // The colours keep red and blue equal where they must be told apart (see windowFrame), so a read that hands back
+    // the surface's own byte order reads the same answer either way.
+    const Colorf magenta(1.0F, 0.0F, 1.0F, 1.0F);
+    const Colorf white(1.0F, 1.0F, 1.0F, 1.0F);
+
+    const intrusive_ptr<ShaderProgram> program  = makeProgram();
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    auto                               commands = std::make_shared<std::vector<DrawItem>>();
+    DrawItem                           command(geometry, nullptr, vn::math::Mat4d{});
+    command.program             = program;
+    command.program_description = program->description();
+    commands->push_back(std::move(command));
+
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = commands;
+
+    // TWO PASSES ARE TWO IDENTITIES: a backend keys per-pass retained state by the object (see
+    // ADepthOnlyClearKeepsTheDrawnPicture), so each role below owns its own.
+    const intrusive_ptr<vn::graphics::RenderPass> painting(new vn::graphics::RenderPass());
+    const intrusive_ptr<vn::graphics::RenderPass> overlay(new vn::graphics::RenderPass());
+
+    const auto add_pass = [&](std::vector<FrameDescription::Pass>& passes,
+                              const vn::graphics::RenderPass*     identity,
+                              int                                 order,
+                              std::optional<AttachmentPolicy>     policy,
+                              bool                                with_draw) {
+        FrameDescription::Pass entry;
+        entry.pass  = identity;
+        entry.order = order;
+        PassDraw pass;
+        pass.target            = nullptr; // the window
+        pass.attachment_policy = std::move(policy);
+        if (with_draw) {
+            pass.packets.push_back(draw);
+        }
+        entry.draw = std::move(pass);
+        passes.push_back(std::move(entry));
+    };
+
+    const auto magenta_pixels = [](const std::array<std::uint8_t, 3>& pixel) { return pixel[0] > 200 && pixel[1] < 40 && pixel[2] > 200; };
+    const auto green_pixels   = [](const std::array<std::uint8_t, 3>& pixel) { return pixel[0] < 40 && pixel[1] > 200 && pixel[2] < 40; };
+    const auto white_pixels   = [](const std::array<std::uint8_t, 3>& pixel) { return pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200; };
+    const auto black_pixels   = [](const std::array<std::uint8_t, 3>& pixel) { return pixel[0] < 40 && pixel[1] < 40 && pixel[2] < 40; };
+
+    // BLOCK 1: a LATER pass that resets only the depth keeps the picture (the HUD's own clear).
+    FrameDescription kept;
+    add_pass(kept.passes, painting.get(), 0, AttachmentPolicy{ magenta, true }, true);
+    add_pass(kept.passes, overlay.get(), 1, AttachmentPolicy::depthOnly(), false);
+    EXPECT_EQ(presentUntilReady(*backend, kept, target, 8), PresentOutcome::Presented);
+    const std::array<std::uint8_t, 3> kept_centre =
+        window.waitForPixel(kWindowWidth / 2, kWindowHeight / 2, green_pixels, std::chrono::milliseconds{ 1000 });
+    const std::array<std::uint8_t, 3> kept_corner = window.waitForPixel(2, 2, magenta_pixels, std::chrono::milliseconds{ 1000 });
+    EXPECT_TRUE(green_pixels(kept_centre)) << "the triangle's green did not reach the window's centre pixel (rgb = " << static_cast<unsigned>(kept_centre[0])
+                                           << ", " << static_cast<unsigned>(kept_centre[1]) << ", " << static_cast<unsigned>(kept_centre[2]) << ")";
+    EXPECT_TRUE(magenta_pixels(kept_corner)) << "a later depth-only pass cleared the colour an earlier pass drew (rgb = "
+                                             << static_cast<unsigned>(kept_corner[0]) << ", " << static_cast<unsigned>(kept_corner[1]) << ", "
+                                             << static_cast<unsigned>(kept_corner[2]) << ")";
+
+    // BLOCK 2: a LATER pass that states a COLOUR clear clears the image. Presented more times than the swapchain has
+    // images, so EVERY image holds this picture when block 3 runs - that is what makes block 3's answer exact on a
+    // machine whose presentation engine hands the images back in any order.
+    for (int frame = 0; frame < 6; ++frame) {
+        FrameDescription reset;
+        add_pass(reset.passes, painting.get(), 0, AttachmentPolicy{ magenta, true }, true);
+        add_pass(reset.passes, overlay.get(), 1, AttachmentPolicy{ white, true }, false);
+        ASSERT_EQ(backend->executeFrame(reset, target), PresentOutcome::Presented) << "frame " << frame;
+    }
+    const std::array<std::uint8_t, 3> reset_centre =
+        window.waitForPixel(kWindowWidth / 2, kWindowHeight / 2, white_pixels, std::chrono::milliseconds{ 1000 });
+    const std::array<std::uint8_t, 3> reset_corner = window.waitForPixel(2, 2, white_pixels, std::chrono::milliseconds{ 1000 });
+    EXPECT_TRUE(white_pixels(reset_centre)) << "a later pass' colour clear did not erase the triangle drawn before it (rgb = "
+                                            << static_cast<unsigned>(reset_centre[0]) << ", " << static_cast<unsigned>(reset_centre[1]) << ", "
+                                            << static_cast<unsigned>(reset_centre[2]) << ")";
+    EXPECT_TRUE(white_pixels(reset_corner)) << "a later pass' colour clear did not reach the window's corner (rgb = "
+                                            << static_cast<unsigned>(reset_corner[0]) << ", " << static_cast<unsigned>(reset_corner[1]) << ", "
+                                            << static_cast<unsigned>(reset_corner[2]) << ")";
+
+    // BLOCK 3: the FIRST window pass has nothing it may keep, so it clears the colour WHATEVER it states - and this
+    // pass states "keep the colour" on purpose. Every swapchain image holds block 2's white, so a corner that is NOT
+    // white is the proof that the acquired image was not loaded.
+    AttachmentPolicy keep_the_colour;
+    keep_the_colour.clear_color = false; // "keep the colour" - which a first window pass cannot honour
+    keep_the_colour.clear_depth = true;
+    keep_the_colour.color       = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+    FrameDescription first;
+    add_pass(first.passes, painting.get(), 0, keep_the_colour, true);
+    EXPECT_EQ(backend->executeFrame(first, target), PresentOutcome::Presented);
+    const std::array<std::uint8_t, 3> first_centre =
+        window.waitForPixel(kWindowWidth / 2, kWindowHeight / 2, green_pixels, std::chrono::milliseconds{ 1000 });
+    const std::array<std::uint8_t, 3> first_corner = window.waitForPixel(2, 2, black_pixels, std::chrono::milliseconds{ 1000 });
+    EXPECT_TRUE(green_pixels(first_centre)) << "the triangle's green did not reach the window's centre pixel (rgb = "
+                                            << static_cast<unsigned>(first_centre[0]) << ", " << static_cast<unsigned>(first_centre[1]) << ", "
+                                            << static_cast<unsigned>(first_centre[2]) << ")";
+    EXPECT_TRUE(black_pixels(first_corner)) << "the frame's FIRST window pass KEPT the acquired image's colour (rgb = "
+                                            << static_cast<unsigned>(first_corner[0]) << ", " << static_cast<unsigned>(first_corner[1]) << ", "
+                                            << static_cast<unsigned>(first_corner[2]) << "); that image holds nothing a pass may keep";
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
+        << "validation reported something on the window path (a later colour clear is valid)";
 
     backend->shutdown();
 #endif

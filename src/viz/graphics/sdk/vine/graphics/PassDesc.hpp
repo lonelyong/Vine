@@ -84,19 +84,22 @@ struct VN_GRAPHICS_API PassDesc {
     /// borrow is the mechanism a backend builds its framebuffer from).
     std::optional<DepthView> depth_view;
 
-    /// What this pass READS, in binding order: one entry per declaration, each naming one identity
+    /// What this pass READS, in declaration order: one entry per declaration, each naming one identity
     /// (see ImageInput::byImage / byTarget / byName / byTexture).
     ///
     /// ONE FIELD for the whole wiring: every reader of the pass - frame resolution, scheduling edges, the
     /// wiring checks, the frame table and `Plan::describe` - reads THIS list in THIS order, so a wire is
     /// resolved once and reported once. State the identity you HOLD: a target you own, the ImageRef a
     /// producer binds, a published name, or an imported texture (design `graphics-rendering.md` 2.13).
+    /// The order is also what a FULL-SCREEN pass' imported textures bind in: they take the sampler bindings
+    /// after the source's picture set, in this order (F14). A scene pass' material textures come from the
+    /// draw's material, so there the list is the pass' wiring rather than a binding table.
     std::vector<ImageInput> inputs;
 
     /// Whether this pass clears its target's COLOUR attachments, or unset for the KIND's own policy: a full-screen pass
     /// never clears (it composites over what is already there), a Scene pass does. It is ONE OF TWO independent
     /// dimensions - `clear_depth` is the other - so a pass that keeps the picture and resets only depth states `false`
-    /// here and `true` there (a HUD overlay owning the depth inside its rectangle).
+    /// here and `true` there (a HUD overlay that wants a clean depth for its own draws).
     std::optional<bool> clear_enabled;
     /// The colour its target is cleared to, or unset for the kind's own default (the #333333 grey a hand-built
     /// pass clears to — a surface that has its own colour states it here).
@@ -111,10 +114,8 @@ struct VN_GRAPHICS_API PassDesc {
     /// Whether the depth attachment is cleared, or unset for the kind's own policy: it follows `clear_enabled` for a
     /// pass that clears (a Scene pass clears both, a full-screen pass neither), and a pass that clears NO colour clears no
     /// depth either unless it says so here. `clear_enabled = false` + `clear_depth = true` is therefore a DEPTH-ONLY
-    /// clear, and a clear is a LOAD OPERATION ON THE WHOLE ATTACHMENT: it is not confined to this pass' viewport or
-    /// scissor (the backend's render area is the target's), so a pass that clears depth erases the depth its
-    /// co-pass' content left everywhere, not only inside its own rectangle. A pass that must reset depth inside its
-    /// rectangle writes depth there instead of clearing (see AttachmentPolicy for what each target can express).
+    /// clear - and a clear covers the WHOLE attachment (see AttachmentPolicy), not only this pass' viewport, so a
+    /// pass that must reset depth inside its rectangle writes depth there instead of clearing.
     std::optional<bool> clear_depth;
     /// Per-attachment load/store for the colour attachments, in attachment order (see AttachmentPolicy::color_ops).
     ///

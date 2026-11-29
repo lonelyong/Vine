@@ -12,3 +12,5 @@
 # 4 - the revision that added `Capabilities::Limits::max_target_extent` (review 28). Revisions 1-3 predate this gate;
 #     their surfaces are in git (the header's revision list says what each one moved).
 4 c4f354a4732181898b922b37144231ec605c53148492a3b42a7ba35660b358a7
+# 5 - the revision that added `Capabilities::Limits::max_texture_extent` (review 40).
+5 d22d6e00801260eee7aabf3859410d9955a9a5873a1422e5733d612d9ea11f41

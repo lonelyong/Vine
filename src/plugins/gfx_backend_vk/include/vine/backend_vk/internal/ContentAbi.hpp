@@ -87,6 +87,10 @@ inline constexpr std::uint32_t kFullscreenSamplerBindingBase = 0U;
 /// The depth is bound ONLY when the source has a sampleable picture and a slot is left for it (a source with this many
 /// colour attachments fills every binding itself, and a colour-only source answers a null depth): see
 /// `ContentDraw::FullscreenSource` and `graphics-rendering.md` F14.
+///
+/// The pass' IMPORTED textures then take whatever bindings the source's picture set leaves, in declaration order: a
+/// one-colour source with no depth picture binds its first import at 1, one with a depth picture at 2. A declaration
+/// with no binding left is reported (`vk.content.screen_import_skipped`) and samples the 1x1 stand-in (F14).
 inline constexpr std::uint32_t kFullscreenSamplerBindings = 5U;
 
 /// @brief Set 1: the per-draw block (`VineDrawBlock`), declared by `vine_params.glsl`.

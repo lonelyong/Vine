@@ -205,6 +205,7 @@ SEAM_SHARED_HEADERS = frozenset((
     "FrameGate.hpp",
     "FrameReport.hpp",
     "Geometry.hpp",
+    "ImageInput.hpp",
     "LightAbi.hpp",
     "MaterialAbi.hpp",
     "Readback.hpp",

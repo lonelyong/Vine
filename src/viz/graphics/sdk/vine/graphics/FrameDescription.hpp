@@ -40,11 +40,11 @@ class ShaderProgram;
  * @details
  * - A PASS' OWN FACT, a field of its description (PassDraw::attachment_policy): the pass describes the clear its
  *   content expects and every draw of that pass gets it. Nothing is cleared at call time - a backend that
- *   clears through its render pass' load-op applies it when the pass records.
+ *   clears through its attachment load op applies it when the pass records.
  * - TWO INDEPENDENT DIMENSIONS: @ref clear_color and @ref clear_depth say WHICH attachments this pass resets, and
- *   they are not one flag because a HUD overlay needs exactly one of them - "clear the depth inside my rectangle,
- *   keep the picture underneath" is `clear_color = false, clear_depth = true`, and that pass then occludes itself
- *   correctly without ever clearing what it is drawn over. The names are the pass DECLARATION's two halves (see
+ *   they are not one flag because a HUD overlay needs exactly one of them - "reset the depth, keep the picture
+ *   underneath" is `clear_color = false, clear_depth = true`, and that pass then occludes itself correctly without
+ *   ever clearing what it is drawn over. The names are the pass DECLARATION's two halves (see
  *   PassDesc::clear_enabled / PassDesc::clear_depth), which is what these are the resolved form of.
  * - PER ATTACHMENT: @ref color is attachment 0's clear and @ref extra_colors carries the ones the pass states
  *   for the rest, in attachment order. An attachment nobody states a colour for is left TRANSPARENT BLACK
@@ -58,15 +58,23 @@ class ShaderProgram;
  *   that. Left empty, the two group flags above decide every attachment, which is the ordinary spelling.
  * - DEPTH IS A FLAG, NOT A VALUE: every backend clears depth to its own far plane (reverse-Z here, far = 0 -
  *   see Camera), so a value here would be a second place to get the clip convention wrong.
- * - WHAT A TARGET CAN EXPRESS IS THE TARGET'S FACT, and a backend that cannot honour a request reports it rather
- *   than clearing differently (see DiagnosticCategory::UnsupportedRequest). An OFF-SCREEN target expresses every
- *   combination of the two dimensions through its render-pass variants. The WINDOW is one render pass instance per
- *   frame: its first pass owns the colour and the depth clear, a LATER pass can still clear the depth inside its own
- *   rectangle (a scissored clear - a HUD owning its depth), and a later pass that asks for a COLOUR clear is refused
- *   and reported, because the frame's colour has already been written. A pass that needs a previous frame's depth
- *   therefore still renders into an off-screen target and composites it.
+ * - WHAT A TARGET KEEPS IS THE TARGET'S FACT, and ONE RULE answers both kinds: a pass keeps an attachment when an
+ *   earlier pass put a picture there and this pass does not reset that dimension. The two kinds differ in that ONE
+ *   input:
+ *   - an OFF-SCREEN target keeps what an earlier pass wrote - of this frame or an earlier one - so a pass that
+ *     states nothing gets the picture;
+ *   - the WINDOW's acquired image holds nothing a pass may keep until the frame's FIRST window pass writes it (its
+ *     content before that belongs to the presentation engine), so that pass CLEARS both attachments whatever it
+ *     states; from then on the frame's earlier window passes ARE that picture, and a later pass keeps what they
+ *     wrote unless it resets the dimension - a later COLOUR clear is a stated dimension like any other and clears.
+ *   A backend that cannot honour a request reports it rather than clearing differently (see
+ *   DiagnosticCategory::UnsupportedRequest), and a pass that needs a picture no target keeps states it differently
+ *   (a previous frame's depth needs an off-screen target to hold it).
+ * - A CLEAR COVERS THE WHOLE ATTACHMENT: it is a load operation on the image, not a draw confined to this pass'
+ *   viewport or scissor. A HUD that must reset depth only inside its rectangle writes depth there instead of
+ *   clearing (see PassDesc::clear_depth).
  * - It lives with the rest of a pass' description, not with the backend interface: a backend is one of its
- *   readers (FrameRecorder::setClearPolicy).
+ *   readers, and it resolves the two dimensions into its own load/store vocabulary.
  *
  * @note
  * - A DEFAULT-CONSTRUCTED policy is not "the default clear": this value is only ever built by the pass that states
@@ -91,7 +99,7 @@ struct AttachmentPolicy {
       , color(in_color)
     {}
 
-    /** @brief A policy that clears ONLY the depth: a HUD owning the depth inside its rectangle. */
+    /** @brief A policy that clears ONLY the depth: a HUD that wants a clean depth for its own draws. */
     ///
     /// The spelling of the second dimension alone (see the class note): the colour the pass is drawn over is KEPT, so
     /// the pass occludes itself against its own depth without ever washing out the picture underneath.

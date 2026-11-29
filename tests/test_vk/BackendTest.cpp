@@ -122,6 +122,10 @@ TEST(VkBackendTest, TheDeviceComesUpAndGoesDownCleanly)
     // THE EXTENT CEILING IS THE SMALLEST OF THE DEVICE'S FIVE DIMENSION ANSWERS (see
     // Capabilities::limits.max_target_extent): Vulkan guarantees 4096 for each, so no conformant device answers less.
     EXPECT_GE(capabilities.limits.max_target_extent, 4096U);
+    // THE TEXTURE CEILING IS THE SMALLER OF THE 2-D AND CUBE DIMENSIONS (see
+    // Capabilities::limits.max_texture_extent): a texture is created as either shape, and Vulkan guarantees 4096 for
+    // both, so the answer is at least the floor.
+    EXPECT_GE(capabilities.limits.max_texture_extent, 4096U);
 
     // IDEMPOTENT, and back to a fresh object: the SDK requires a device whose surface is recreated to take this path.
     backend->shutdown();

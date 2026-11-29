@@ -78,8 +78,9 @@ class VN_BACKEND_VK_API ContentDraw final {
      * - THE DEPTH PICTURE FOLLOWS THE COLOURS (`graphics-rendering.md` F14, `kFullscreenSamplerBindings`): a produced
      *   target's picture set is every colour attachment AND its sampleable depth, so the depth occupies binding
      *   `views.size()` - the value is null when the source has no depth picture, or when the ABI has no slot left for
-     *   one (a source with `kFullscreenSamplerBindings` colours fills every binding itself).
-     */
+     *   one (a source with `kFullscreenSamplerBindings` colours fills every binding itself). * - THE PASS' IMPORTED TEXTURES ARE NOT HERE: they are the frame head's answer (`FrameHead::DrawPlan::imports`,
+ *   resolved by `ContentCaches::resolveImports`), and the recorder places them after this picture set, in declaration
+ *   order - the party that knows the picture set is the one that decides where they start (F14).     */
     struct FullscreenSource {
         /// The source's colour attachment views, bound at set 0 bindings 0..N-1.
         std::span<const VkImageView> views{};

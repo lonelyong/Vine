@@ -698,6 +698,41 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   (narrowing, imported sources) and records them as `T82`. Witness red-first at (255,255,255,255) against a written
   depth of 0.25, green at (64,0,0,255) for both a one-colour and the four-colour G-buffer source; mutations on the
   binding, the layout move and the slot arithmetic each redden it.
+- `graphics-2026-11-28-review-37.md` — the thirty-seventh pass, the other half of the full-screen binding list:
+  `byTexture` on a full-screen pass was resolved, ordered and held alive by three SDK statements that promised it is
+  sampled - and the recorder had no slot for it, so the binding read the 1x1 white stand-in, and a declaration the
+  five-sampler span had no room for was dropped without a report. The frame head now resolves the pass' imports
+  (`ContentCaches::resolveImports`) and the recorder places them after the source's picture set in declaration order;
+  an import that cannot be bound is reported (`vk.content.screen_import_skipped`). Witness: the import at binding 1 of
+  a colour-only source, at binding 2 behind a depth picture, a declared `ClampToEdge` reading the edge texel, and the
+  no-room declaration reported once; four mutation arms (present flag, head call, slot arithmetic, sampler state) each
+  redden exactly their blocks. Backlog `T82` is closed.
+- `graphics-2026-11-29-review-38.md` — the thirty-eighth pass, `AttachmentPolicy`'s own note read as a contract: it
+  described the RETIRED vsg backend's window mechanism (one render pass instance per frame, a scissored depth clear
+  at the pass' viewport, a later colour clear refused as `UnsupportedRequest`) while the shipped backend honours the
+  same rule on both target kinds - the frame's first window pass clears whatever it states (the acquired image holds
+  nothing a pass may keep), and a later pass keeps or resets each dimension by its own policy, a colour clear
+  included. The note states that rule now, the whole-attachment clear has one home (`PassDesc::clear_depth` points at
+  it), and the long-dead `FrameRecorder` reference is gone (`vk-backend.md` `D15` records the scissored clear as not
+  carried over). Witness: `VkWindowPresentTest.ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy` (keeps / resets
+  / a first pass that cannot keep); three mutation arms (`window_written` forced false, forced true, the group clear
+  dropped) redden one block each.
+- `graphics-2026-11-29-review-39.md` — the thirty-ninth pass, the other homes of the load rule: the user guides and
+  `RenderArea.hpp`'s note justified "one area, one picture" with the same retired mechanism review 38 removed from
+  the SDK ("the backend keeps only the first clear", "the swapchain's ONE clear means the presenting pass' policy
+  starts the frame"). The shipped rule: several passes may draw one window (overlays do), the frame's first window
+  pass clears both attachments whatever it states, and the area owns only WHICH pass is the picture - input
+  routing, size, `presentingPass()`; the deferred chain's presenting pass is a fullscreen copy that states no clear.
+  Statement-only (behaviour and its witnesses were right): `RenderArea.hpp`, `docs/guides/graphics.md` §3.11,
+  `docs/guides/render-views.md` intro / §6; `T80` / `T81` re-examined and left trigger-gated.
+- `graphics-2026-11-29-review-40.md` — the fortieth pass, §2.27's rule (a device limit is read once and refused
+  against) against the backend's SECOND kind of image: `ContentImages` passed a texture's raw extent into
+  `vkCreateImage`, so a texture above `maxImageDimension2D` / `maxImageDimensionCube` was a spec-invalid call
+  (VUID-00944 / -00945) whose failure read as a memory problem - measured red-first as one `InitFailed` (the
+  validation layer) and no named report. `Capabilities::Limits` gained `max_texture_extent` (min of the two shapes'
+  answers, ABI `5u` + baseline), the image cache refuses above it with both numbers in the sentence, and the same
+  case closes T75: the failed slot's presence bit stays clear and the probe draws the material's factor, not the
+  stand-in texel. Mutations: check off / numbers dropped / every bit forced set each reddens its own assertion.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

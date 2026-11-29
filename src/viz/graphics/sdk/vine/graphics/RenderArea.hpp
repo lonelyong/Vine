@@ -29,8 +29,12 @@ class SurfaceLedger; // the ONE creator (createArea), which owns the result (see
  *   (`area->present(pipeline->presentingPass())`), and with nothing declared a view's default window pass presents
  *   the area (`area->present(*view)`).
  * - ONE AREA, ONE PICTURE: a second presentation of any kind is refused and reported once - two passes cannot both
- *   be the picture, and the swapchain's ONE clear means the presenting pass is whose clear policy the frame starts
- *   with.
+ *   be the picture. THE AREA OWNS THE ANSWER TO "WHICH PASS IS THE PICTURE", and that answer is what makes the rest
+ *   unambiguous: whose picture it is, which size the view reads, and which pass presentingPass() names - the
+ *   window's input follows the same answer (SurfaceWindow::routedView reads the presented view). The presentation
+ *   says NOTHING about clearing: each window pass states its own policy, and the frame's first window pass clears
+ *   both attachments whatever it states (see AttachmentPolicy) - the chain is what puts a clearing pass first, not
+ *   this declaration (the shipped deferred chain's presenting pass is a fullscreen copy that states no clear).
  * - ONE AREA, ONE ENGINE, AND THE ENGINE OWNS IT: the only way to get an area is RenderEngine::createArea,
  *   which keeps it - so the relation has an owner rather than a convention, a second area cannot be constructed at
  *   all, and two windows never share a frame. This area's size is always the size that frame's passes lay

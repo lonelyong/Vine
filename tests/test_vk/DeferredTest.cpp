@@ -34,6 +34,9 @@
 #include <vine/Color.hpp>
 #include <vine/String.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
+#include <vine/graphics/Texture.hpp>
+#include <vine/imaging/Image.hpp>
+#include <vine/imaging/PixelFormat.hpp>
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/ChainPresets.hpp>
 #include <vine/graphics/DepthPolicy.hpp>
@@ -79,6 +82,7 @@ using vn::graphics::Primitive;
 using vn::graphics::ReadbackStatus;
 using vn::graphics::RenderBackendRegistry;
 using vn::graphics::RenderTarget;
+using vn::graphics::Sampler;
 using vn::graphics::ShaderProgram;
 using vn::graphics::Topology;
 
@@ -343,6 +347,17 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return geometry;
 }
 
+/// @brief The 64x64 RGBA8 target with NO depth attachment: its picture set is its one colour attachment, so the
+///        first binding after it is the first free slot a full-screen import can take.
+[[nodiscard]] intrusive_ptr<RenderTarget> makeColorOnlyTarget()
+{
+    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    target->setName(String(u8"vk_deferred_color_only_source"));
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->setSize(kTargetSize, kTargetSize);
+    return target;
+}
+
 /// @brief The 64x64 RGBA8 + D32F target the depth picture is read from (D32F is the depth format a readback decodes).
 [[nodiscard]] intrusive_ptr<RenderTarget> makeDepthSourceTarget()
 {
@@ -354,23 +369,30 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return target;
 }
 
-/// @brief One frame that writes DEPTH into @p source and then copies one sampler binding of it into @p destination.
-///
-/// The pass spells the rasterisation facts a depth write needs (a TestAndWrite policy and a clear), and the copy is
-/// the SDK's own plain-copy program with the binding stated in its text - the full-screen ABI's "binding N reads the
-/// source's attachment N".
-[[nodiscard]] FrameDescription depthCopyFrame(RenderTarget* source, RenderTarget* destination, int binding)
+/// @brief A 1x1 RGBA8 texture whose texel is opaque GREEN: a colour neither the clear (black), the 1x1 stand-in
+///        (white) nor a depth sample (red only) can produce, so "the import was bound" is one byte-exact claim.
+[[nodiscard]] intrusive_ptr<vn::graphics::Texture2D> makeImportedTexture()
+{
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    const std::span<std::byte> texel = image->mipData(0);
+    texel[0]                         = std::byte{ 0 };
+    texel[1]                         = std::byte{ 255 };
+    texel[2]                         = std::byte{ 0 };
+    texel[3]                         = std::byte{ 255 };
+
+    auto texture = intrusive_ptr<vn::graphics::Texture2D>(new vn::graphics::Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    texture->setImage(image);
+    return texture;
+}
+
+/// @brief The scene pass that BUILDS a full-screen source: it clears the target and draws one depth-writing triangle
+///        into it (a target no pass has drawn into has no picture set to sample).
+[[nodiscard]] FrameDescription::Pass writerEntry(RenderTarget* source)
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
     program->setName(u8"vk_deferred_plain_program");
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Vertex, String(kPlainVertexStage), String(u8"main") });
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Fragment, String(kPlainFragmentStage), String(u8"main") });
-
-    FrameDescription frame;
-
-    FrameDescription::Pass writer;
-    writer.pass  = vn::test::framePassForTest();
-    writer.order = 0;
 
     DrawItem command(makePlainTriangle(), nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -379,22 +401,74 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     commands->push_back(std::move(command));
 
     DrawPacket scene_draw;
-    scene_draw.kind      = DrawKind::Scene;
+    scene_draw.kind        = DrawKind::Scene;
     scene_draw.view.camera = identityCamera();
-    scene_draw.commands  = std::move(commands);
+    scene_draw.commands    = std::move(commands);
+
+    FrameDescription::Pass writer;
+    writer.pass  = vn::test::framePassForTest();
+    writer.order = 0;
 
     PassDraw write_pass;
-    write_pass.target        = source;
+    write_pass.target            = source;
     write_pass.attachment_policy = AttachmentPolicy{};
     write_pass.attachment_policy->color       = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
     write_pass.attachment_policy->clear_depth = true;
-    write_pass.state.depth   = DepthPolicy::TestAndWrite;
+    write_pass.state.depth       = DepthPolicy::TestAndWrite;
     write_pass.packets.push_back(std::move(scene_draw));
     writer.draw = std::move(write_pass);
-    frame.passes.push_back(std::move(writer));
+    return writer;
+}
 
-    FrameDescription copy = copyFrame(source, destination, vn::graphics::fullscreenCopyProgram(binding));
-    frame.passes.push_back(std::move(copy.passes.front()));
+/// @brief ONE full-screen pass copying a sampler binding of @p source into @p destination, with @p texture DECLARED
+///        as an imported input - the resolved form `ImageInput::byTexture` becomes for a frame.
+[[nodiscard]] FrameDescription::Pass importCopyPass(RenderTarget*                       source,
+                                                    RenderTarget*                       destination,
+                                                    const intrusive_ptr<ShaderProgram>& program,
+                                                    const vn::graphics::Texture*        texture,
+                                                    std::optional<Sampler>              sampler = {})
+{
+    FrameDescription::Pass copy = copyFrame(source, destination, program).passes.front();
+    copy.inputs.push_back(ImageSource::imported(texture, std::move(sampler)));
+    return copy;
+}
+
+/// @brief A 2x2 RGBA8 texture whose texel 0 is RED and whose other three are GREEN: sampling it OUTSIDE [0, 1]
+///        distinguishes the declared address mode (ClampToEdge reads an edge texel) from the backend's default
+///        (Repeat wraps to texel 0).
+[[nodiscard]] intrusive_ptr<vn::graphics::Texture2D> makeEdgeTexture()
+{
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
+    const std::span<std::byte> texels = image->mipData(0);
+    constexpr std::array<std::array<int, 4>, 4> kTexels{ { { 255, 0, 0, 255 }, { 0, 255, 0, 255 }, { 0, 255, 0, 255 }, { 0, 255, 0, 255 } } };
+    for (std::size_t texel = 0; texel < kTexels.size(); ++texel) {
+        for (std::size_t channel = 0; channel < 4U; ++channel) {
+            texels[texel * 4U + channel] = std::byte{ static_cast<std::uint8_t>(kTexels[texel][channel]) };
+        }
+    }
+    auto texture = intrusive_ptr<vn::graphics::Texture2D>(new vn::graphics::Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
+    texture->setImage(image);
+    return texture;
+}
+
+/// @brief A full-screen fragment stage sampling binding 1 OUTSIDE [0, 1]: what it reads is the declared address mode.
+constexpr const char8_t* kEdgeSampleFragmentStage = u8R"(
+#version 450
+layout(binding = 1) uniform sampler2D vn_import_map;
+layout(location = 0) out vec4 out_color;
+void main() { out_color = texture(vn_import_map, vec2(1.25, 1.25)); }
+)";
+
+/// @brief One frame that writes DEPTH into @p source and then copies one sampler binding of it into @p destination.
+///
+/// The pass spells the rasterisation facts a depth write needs (a TestAndWrite policy and a clear), and the copy is
+/// the SDK's own plain-copy program with the binding stated in its text - the full-screen ABI's "binding N reads the
+/// source's attachment N".
+[[nodiscard]] FrameDescription depthCopyFrame(RenderTarget* source, RenderTarget* destination, int binding)
+{
+    FrameDescription frame;
+    frame.passes.push_back(writerEntry(source));
+    frame.passes.push_back(copyFrame(source, destination, vn::graphics::fullscreenCopyProgram(binding)).passes.front());
     return frame;
 }
 
@@ -697,6 +771,148 @@ TEST(VkDeferredTest, AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsCo
     for (const vn::graphics::RenderDiagnostic& message : driver_messages) {
         EXPECT_NE(message.severity, vn::graphics::DiagnosticSeverity::Error)
             << "the driver rejected an object of the depth-copy frame: "
+            << std::string(reinterpret_cast<const char*>(message.message.data()), message.message.size());
+    }
+
+    backend->shutdown();
+}
+
+TEST(VkDeferredTest, AFullscreenProgramReadsItsImportedTextureAfterTheSourcePictures)
+{
+    // THE IMPORT HALF OF THE FULL-SCREEN ABI (graphics-rendering.md F14; FullscreenPass::resolveInputTextures;
+    // ImageSource's imported note): a full-screen pass' declared imported textures take the sampler bindings that
+    // follow its source's picture set - the source's colour attachments 0..C-1 and its sampleable depth picture at C -
+    // in declaration order. Until 2026-11-28 every one of those bindings was the 1x1 white stand-in whatever the
+    // declaration said: a LUT, a noise or a mask texture sampled white while every counter read healthy.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    // EVERY REPORT THE DEVICE MAKES, in one list: block C asserts on the CODE of the one this round adds, and the
+    // tail asserts the driver accepted every object of the happy blocks.
+    std::vector<vn::graphics::RenderDiagnostic> messages;
+    backend->setDiagnosticSink([&messages](const vn::graphics::RenderDiagnostic& diagnostic) {
+        messages.push_back(diagnostic);
+    });
+
+    intrusive_ptr<vn::graphics::Texture2D> texture = makeImportedTexture();
+    ASSERT_TRUE(texture->isComplete()) << "a 1x1 texel with pixels is a complete texture";
+    intrusive_ptr<RenderTarget> destination = makeColorTarget();
+
+    // BLOCK A - A COLOUR-ONLY SOURCE (C = 1, no depth attachment): the import takes binding 1, the first binding after
+    // the source's colour attachment. The pass states nothing else, so the picture is the import's texel and nothing
+    // a clear, the stand-in or a depth sample could answer.
+    {
+        intrusive_ptr<RenderTarget> source = makeColorOnlyTarget();
+        FrameDescription            frame;
+        frame.passes.push_back(writerEntry(source.get()));
+        frame.passes.push_back(importCopyPass(source.get(), destination.get(), vn::graphics::fullscreenCopyProgram(1), texture.get()));
+        ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped) << "a target is not a surface";
+
+        const ColorReadback read = backend->readColorImage(destination.get(), 0);
+        ASSERT_TRUE(read.ok()) << "block A: the readback was refused: " << static_cast<int>(read.status);
+        ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
+        const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+        std::printf("[vk-import-slot] one colour, no depth: binding 1 -> r=%d g=%d b=%d a=%d\n",
+                    centre[0],
+                    centre[1],
+                    centre[2],
+                    centre[3]);
+        EXPECT_EQ(centre[0], 0) << "binding 1 did not read the imported texture (its blue is zero)";
+        EXPECT_EQ(centre[1], 255) << "binding 1 did not read the imported texture (the stand-in answers 255,255,255,255)";
+        EXPECT_EQ(centre[2], 0) << "binding 1 did not read the imported texture (its green leaves blue at zero)";
+        EXPECT_EQ(centre[3], 255) << "the imported texel is opaque";
+    }
+
+    // BLOCK B - THE SAME IMPORT BEHIND A DEPTH PICTURE: this source attaches a D32F depth, its picture takes binding 1
+    // (the rule block A and the depth case pin), so the import moves to binding 2. A backend that pinned the import
+    // at a constant binding would pass one of the two blocks and fail the other.
+    {
+        intrusive_ptr<RenderTarget> source = makeDepthSourceTarget();
+        FrameDescription            frame;
+        frame.passes.push_back(writerEntry(source.get()));
+        frame.passes.push_back(importCopyPass(source.get(), destination.get(), vn::graphics::fullscreenCopyProgram(2), texture.get()));
+        ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+
+        const ColorReadback read = backend->readColorImage(destination.get(), 0);
+        ASSERT_TRUE(read.ok()) << "block B: the readback was refused: " << static_cast<int>(read.status);
+        const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+        std::printf("[vk-import-slot] one colour + depth: binding 2 -> r=%d g=%d b=%d a=%d\n",
+                    centre[0],
+                    centre[1],
+                    centre[2],
+                    centre[3]);
+        EXPECT_EQ(centre[0], 0) << "binding 2 did not read the imported texture (its blue is zero)";
+        EXPECT_EQ(centre[1], 255) << "binding 2 did not read the imported texture: the depth slot's stand-in or the depth picture was bound instead";
+        EXPECT_EQ(centre[2], 0);
+        EXPECT_EQ(centre[3], 255);
+    }
+
+    // BLOCK D - THE DECLARED SAMPLER BELONGS TO THE INPUT (graphics-rendering.md F12): the same 2x2 texture sampled at
+    // (1.25, 1.25) reads an EDGE texel with the declared ClampToEdge and wraps to texel 0 (red) with the backend's
+    // default (Repeat) - so the declaration's sampler state has to reach the sampler the import binds with.
+    {
+        intrusive_ptr<RenderTarget>          source = makeColorOnlyTarget();
+        intrusive_ptr<vn::graphics::Texture2D> edge   = makeEdgeTexture();
+        ASSERT_TRUE(edge->isComplete());
+        Sampler clamp;
+        clamp.min_filter  = Sampler::Filter::Nearest;
+        clamp.mag_filter  = Sampler::Filter::Nearest;
+        clamp.mipmap_mode = Sampler::MipmapMode::Nearest;
+        clamp.address_u   = Sampler::AddressMode::ClampToEdge;
+        clamp.address_v   = Sampler::AddressMode::ClampToEdge;
+
+        auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+        program->setName(u8"vk_import_edge_program");
+        program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Fragment, String(kEdgeSampleFragmentStage), String(u8"main") });
+
+        FrameDescription frame;
+        frame.passes.push_back(writerEntry(source.get()));
+        frame.passes.push_back(importCopyPass(source.get(), destination.get(), program, edge.get(), clamp));
+        ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+
+        const ColorReadback read = backend->readColorImage(destination.get(), 0);
+        ASSERT_TRUE(read.ok()) << "block D: the readback was refused: " << static_cast<int>(read.status);
+        const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+        std::printf("[vk-import-slot] declared ClampToEdge at uv 1.25 -> r=%d g=%d b=%d a=%d\n",
+                    centre[0],
+                    centre[1],
+                    centre[2],
+                    centre[3]);
+        EXPECT_EQ(centre[0], 0) << "the declared ClampToEdge was not used: the sample wrapped to texel 0 (red)";
+        EXPECT_EQ(centre[1], 255) << "the edge texel is green";
+        EXPECT_EQ(centre[2], 0);
+        EXPECT_EQ(centre[3], 255);
+    }
+
+    // BLOCK C - NO ROOM: the canonical G-buffer fills all five bindings with its four colours and its depth, so a
+    // declared import has no binding at all. The draw still runs (its program reads attachment 0) and the import that
+    // could not be bound is REPORTED instead of vanishing.
+    {
+        Scene scene = makeScene();
+        FrameDescription frame;
+        frame.passes.push_back(gbufferEntry(scene));
+        frame.passes.push_back(importCopyPass(scene.gbuffer.get(), destination.get(), vn::graphics::fullscreenCopyProgram(0), texture.get()));
+
+        messages.clear();
+        ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+        const ColorReadback read = backend->readColorImage(destination.get(), 0);
+        EXPECT_TRUE(read.ok()) << "block C: a declared import without a slot must not skip the draw that could run";
+
+        int reported = 0;
+        for (const vn::graphics::RenderDiagnostic& message : messages) {
+            if (message.code == u8"vk.content.screen_import_skipped") {
+                ++reported;
+            }
+        }
+        EXPECT_EQ(reported, 1) << "an import the span has no room for has to be reported once, not dropped silently";
+    }
+
+    for (const vn::graphics::RenderDiagnostic& message : messages) {
+        EXPECT_NE(message.severity, vn::graphics::DiagnosticSeverity::Error)
+            << "the driver rejected an object of the import-copy frames: "
             << std::string(reinterpret_cast<const char*>(message.message.data()), message.message.size());
     }
 

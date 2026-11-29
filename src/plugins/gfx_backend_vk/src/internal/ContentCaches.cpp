@@ -2311,6 +2311,12 @@ void ContentCaches::setMaxAnisotropy(const float max_anisotropy) noexcept
     impl->images.setMaxAnisotropy(max_anisotropy);
 }
 
+void ContentCaches::setMaxTextureExtent(const std::uint32_t max_extent) noexcept
+{
+    const Lock held = lock();
+    impl->images.setMaxTextureExtent(max_extent);
+}
+
 bool ContentCaches::hasPendingUploads(const ContentImages::BatchId batch) const
 {
     const Lock held = lock();
@@ -2481,6 +2487,64 @@ void ContentCaches::resolveTextures(const vn::graphics::MaterialDescription* con
         if (authored != VK_NULL_HANDLE) {
             binding.sampler = authored;
         }
+    }
+}
+
+void ContentCaches::resolveImports(std::span<const vn::graphics::ImageSource> inputs,
+                                   const VkCommandBuffer                        commands,
+                                   FrameHead&                                   head,
+                                   FrameHead::DrawPlan&                         plan,
+                                   ContentRefusal&                              refusal,
+                                   const Lock&                                  held,
+                                   const ContentImages::BatchId                 batch,
+                                   FrameBuilds&                                 builds,
+                                   RecordingTally*                              tally)
+{
+    (void)held;
+    plan.import_count = 0;
+    for (const vn::graphics::ImageSource& input : inputs) {
+        if (!input.isImported() || input.texture == nullptr) {
+            continue; // a produced input's binding is the source's picture set, which the recorder assembles
+        }
+        // THE SPAN IS THE CAP (see the header): a full-screen set offers kFullscreenSamplerBindings sampler
+        // bindings in total, so more declarations than that have no binding whatever the source's picture set is.
+        if (plan.import_count == plan.imports.size()) {
+            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
+                           vn::String(u8"vk: a full-screen pass declares more imported textures than the full-screen ABI's "
+                                      u8"sampler span holds; the extra bindings sample the 1x1 stand-in"));
+            break;
+        }
+        FrameHead::SlotBinding& binding = plan.imports[plan.import_count];
+        binding                         = FrameHead::SlotBinding{};
+        binding.view                    = head.fallback_view;
+        binding.sampler                 = head.fallback_sampler;
+        // AN INCOMPLETE TEXTURE IS AN ABSENT SLOT (the material path's rule): not ready yet is not an error, and a
+        // texture with no pixels has nothing to upload.
+        if (input.texture->isComplete() && commands != VK_NULL_HANDLE) {
+            vn::String                       upload_why;
+            const ContentImages::TextureView image = impl->images.viewFor(*input.texture, commands, batch, &upload_why, tally);
+            if (image.view == VK_NULL_HANDLE) {
+                refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                               contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
+                               upload_why.empty() ? vn::String(u8"vk: an imported texture of a full-screen pass could not be uploaded")
+                                                  : std::move(upload_why));
+            }
+            else {
+                binding.view    = image.view;
+                binding.present = true;
+                // THE ENTRY IS THE FRAME'S NOW (see borrow): a release announced while this frame records parks the
+                // image behind this share instead of destroying what the command buffer is about to sample.
+                builds.borrow(image.owner);
+                if (input.sampler.has_value()) {
+                    const VkSampler authored = impl->images.samplerFor(*input.sampler);
+                    if (authored != VK_NULL_HANDLE) {
+                        binding.sampler = authored;
+                    }
+                }
+            }
+        }
+        ++plan.import_count;
     }
 }
 

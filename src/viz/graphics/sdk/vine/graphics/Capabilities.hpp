@@ -127,6 +127,14 @@ struct VN_GRAPHICS_API Limits {
     /// device's image, framebuffer and viewport dimensions, because one target must fit all of them. Vulkan
     /// guarantees 4096 in either dimension, so a conformant device answers at least that.
     std::uint32_t max_target_extent{ 1 };
+
+    /// The largest width or height one texture may declare (1 = nothing was answered).
+    ///
+    /// A CEILING of the same kind as @ref max_target_extent: a texture above it is refused by the backend that
+    /// would have to create its image, with a diagnostic naming both numbers. It is the SMALLEST of the device's
+    /// 2-D and cube image dimensions, because the backend creates either shape for a texture (a six-layer one is a
+    /// cube) and one number has to hold for both. Vulkan guarantees 4096 in either dimension.
+    std::uint32_t max_texture_extent{ 1 };
 };
 
 /**

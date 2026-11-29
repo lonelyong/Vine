@@ -280,9 +280,9 @@ class VN_GRAPHICS_API ImageInput {
  *   produced source's colour attachments at 0..C-1 and its sampleable depth picture at C, whatever grain the input was
  *   declared at - `byImage` names the identity the frame orders and reports (which producer, which attachment), it does
  *   not hide the source's other attachments from a program that reads them. An IMPORTED texture of a full-screen pass
- *   is resolved, ordered and held alive by its declaration, but the draw neither uploads nor binds it today: the ABI's
- *   sampler bindings are the source's pictures (backlog `T82`), so a program that declares such a binding samples the
- *   1x1 stand-in.
+ *   takes the sampler binding after that picture set, in declaration order (F14), so a program that declares the
+ *   binding samples it; one the picture set leaves no binding for is reported and samples the 1x1 stand-in instead of
+ *   vanishing.
  * - Both kinds travel in one ordered list, and every reader of a pass walks that one list (resolution, edges, the
  *   wiring checks, the frame table) - the CONTENT path's material textures come from the draw's material, so the list's
  *   job there is ordering and lifetime.
