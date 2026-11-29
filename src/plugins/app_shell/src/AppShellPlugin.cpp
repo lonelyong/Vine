@@ -1,12 +1,21 @@
 ﻿#include "AppShellPlugin.hpp"
 
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+
+#include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/plugin_export.hpp>
+#include <vine/logging/Log.hpp>
 
 #include "AppShellUi.hpp"
 #include "ConsoleLogRouter.hpp"
@@ -20,6 +29,65 @@ void reportPhase(const vn::String& text)
     if (vn::appfw::StartupProgress* progress = vn::appfw::StartupProgress::current(); progress != nullptr) {
         progress->setLabel(text);
     }
+}
+
+/// Names the render backend this application runs its render surfaces on.
+///
+/// THE APPLICATION NAMES ITS BACKEND. The registry answers what is installed; asking it for "the first one" would
+/// pick by the ALPHABET, so a newly installed plugin could switch every window's renderer without a line changing
+/// here (G4). This also lets another installed backend run in a normal build: `VN_RENDER_BACKEND=<name>`.
+/// Runs before any window or document exists: a document's view attaches when it is shown.
+void chooseRenderBackend()
+{
+    vn::String name(u8"vk");
+    if (const char* chosen = std::getenv("VN_RENDER_BACKEND"); chosen != nullptr && *chosen != '\0') {
+        name = vn::String::fromUtf8(chosen);
+    }
+    vn::appfw::gui::RenderControl::setDefaultBackendName(name);
+}
+
+/// Opens the document named on the command line (`--open <type-id>`), if one was asked for.
+///
+/// Goes through the SAME path the user's own command goes through (`DocumentManager::create`), not through anything
+/// shell-specific, so a type that has no create factory simply is not openable this way. The host follows the
+/// document manager's `currentChanged`, so the window takes no part in the open.
+void openDocumentFromCommandLine()
+{
+    const char* const* argv = vn::appfw::Application::current() != nullptr ? vn::appfw::Application::current()->argv() : nullptr;
+    if (argv == nullptr) {
+        return;
+    }
+
+    // `--open <type-id>`：找第一个出现在参数里的那个（值在下一个参数里）。值缺失时什么都不做。
+    vn::String type_id;
+    for (const char* const* it = argv; *it != nullptr; ++it) {
+        if (std::strcmp(*it, "--open") == 0) {
+            const char* value = *(it + 1);
+            if (value != nullptr) {
+                type_id = vn::String::fromUtf8(value);
+            }
+            break;
+        }
+    }
+    if (type_id.empty()) {
+        return;
+    }
+
+    auto* app = vn::appfw::Application::current();
+    auto* documents = app != nullptr ? app->documentManager() : nullptr;
+    if (documents == nullptr) {
+        return;
+    }
+
+    // 和用户自己的命令走**同一条**路：能不能建由文档类型自己说了算（没有 create 工厂的类型就是打不开）。
+    vn::appfw::Document* document = documents->create(type_id);
+    if (document == nullptr) {
+        // 值可能是任意用户输入，直接当成一段字节打出来（不做任何解释）：它是命令行的回显，不是标识符解析。
+        const std::string_view requested{ reinterpret_cast<const char*>(type_id.data()), type_id.size() };
+        VN_LOGW("app_shell: --open {} could not be opened (no such type, or it cannot be created)", requested);
+        return;
+    }
+    documents->setCurrent(document);
 }
 
 } // namespace
@@ -55,11 +123,11 @@ vn::async::Task<void> AppShellPlugin::load(PluginLoadContext* context)
     buildAppShellRibbon(wnd);
 
     reportPhase(vn::appfw::translate("app_shell", "Preparing the panels"));
-    dock_ = buildAppShellDock(wnd);
+    const AppShellDock dock = buildAppShellDock(wnd);
 
     // 控制台日志路由：配置项注册、配置同步与 sink 安装（见 ConsoleLogRouter）。
     reportPhase(vn::appfw::translate("app_shell", "Connecting the console"));
-    installConsoleLogSink(dock_.console_panel, context);
+    installConsoleLogSink(dock.console_panel, context);
     co_return;
 }
 
@@ -75,7 +143,7 @@ vn::async::Task<void> AppShellPlugin::postLoad(PluginLoadContext* context)
     // 启动参数指定的那份文档**在启动里**打开（不是启动后第一拍）：打开会建会话，而**在窗口上屏之前**建会话，
     // 那第一帧才是屏外的预热帧、由线程池渲染（`initAsync()` 的契约）。排到窗口上屏之后，第一帧就由应用线程
     // 渲染，启动占用判据直接超（实测 204 ms / 限 150 ms）—— 这正是"宿主给时机"要早给的原因。
-    openDocumentFromCommandLine(wnd);
+    openDocumentFromCommandLine();
     co_return;
 }
 

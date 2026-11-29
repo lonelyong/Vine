@@ -1,16 +1,11 @@
 #include "AppShellUi.hpp"
 
-#include <cstdlib>
-#include <cstring>
 #include <functional>
 #include <memory>
-#include <string>
 
 #include <QtGlobal>
 
 #include <vine/appfw/Application.hpp>
-#include <vine/appfw/Document.hpp>
-#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/AboutPanel.hpp>
@@ -21,7 +16,6 @@
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/RibbonButton.hpp>
@@ -221,58 +215,6 @@ AppShellDock buildAppShellDock(gui::MainWindow* wnd)
 
     result.console_panel = console_panel;
     return result;
-}
-
-void chooseRenderBackend()
-{
-    // THE APPLICATION NAMES ITS BACKEND. The registry answers what is installed; asking it for "the first one" would
-    // pick by the ALPHABET, so a newly installed plugin could switch every window's renderer without a line changing
-    // here (G4). This also lets another installed backend run in a normal build: `VN_RENDER_BACKEND=<name>`.
-    String name(u8"vk");
-    if (const char* chosen = std::getenv("VN_RENDER_BACKEND"); chosen != nullptr && *chosen != '\0') {
-        name = String::fromUtf8(chosen);
-    }
-    vn::appfw::gui::RenderControl::setDefaultBackendName(name);
-}
-
-void openDocumentFromCommandLine(gui::MainWindow* wnd)
-{
-    (void)wnd; // 打开走文档管理器，不经过窗口；参数留着是因为调用点就在外壳里（将来要把它显示出来时就有地方）。
-
-    const char* const* argv = Application::current() != nullptr ? Application::current()->argv() : nullptr;
-    if (argv == nullptr) {
-        return;
-    }
-
-    // `--open <type-id>`：找第一个出现在参数里的那个（值在下一个参数里）。值缺失时什么都不做。
-    String type_id;
-    for (const char* const* it = argv; *it != nullptr; ++it) {
-        if (std::strcmp(*it, "--open") == 0) {
-            const char* value = *(it + 1);
-            if (value != nullptr) {
-                type_id = String::fromUtf8(value);
-            }
-            break;
-        }
-    }
-    if (type_id.empty()) {
-        return;
-    }
-
-    auto* documents = Application::current() != nullptr ? Application::current()->documentManager() : nullptr;
-    if (documents == nullptr) {
-        return;
-    }
-
-    // 和用户自己的命令走**同一条**路：能不能建由文档类型自己说了算（没有 create 工厂的类型就是打不开）。
-    Document* document = documents->create(type_id);
-    if (document == nullptr) {
-        // 值可能是任意用户输入，直接当成一段字节打出来（不做任何解释）：它是命令行的回显，不是标识符解析。
-        const std::string_view requested{ reinterpret_cast<const char*>(type_id.data()), type_id.size() };
-        VN_LOGW("app_shell: --open {} could not be opened (no such type, or it cannot be created)", requested);
-        return;
-    }
-    documents->setCurrent(document);
 }
 
 VN_APPFW_NS_END

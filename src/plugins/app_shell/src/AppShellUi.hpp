@@ -2,8 +2,6 @@
 
 #include <vine/appfw/appfw_global.hpp>
 
-#include <vine/async/Task.hpp>
-
 VN_APPFW_NS_BEGIN
 
 namespace gui
@@ -48,28 +46,5 @@ struct AppShellDock {
  * @return The built dock layout.
  */
 AppShellDock buildAppShellDock(gui::MainWindow* wnd);
-
-/**
- * @brief Names the render backend this application runs its render surfaces on.
- *
- * The registry lists what is installed and never decides which one is used: "the first entry" is ordered by the
- * backend's NAME, so a plugin would switch the renderer by being named earlier. The application states its choice
- * here, and `VN_RENDER_BACKEND` overrides it (that is how one build runs on another installed backend).
- *
- * Call it during startup, before any document opens: a document's view attaches when it is shown.
- */
-void chooseRenderBackend();
-
-/**
- * @brief Opens the document named by the command line, if one was asked for.
- *
- * `Vine --open <type-id>` starts with that document shown. It goes through the SAME path the user's own command goes
- * through (DocumentManager::create) rather than through anything shell-specific, so a type that has no create factory
- * simply is not openable this way - and it must run after every plugin has loaded, because that is when the types are
- * registered. AppShellPlugin::postLoad() is exactly that point.
- *
- * @param wnd Main window whose document host shows it.
- */
-void openDocumentFromCommandLine(gui::MainWindow* wnd);
 
 VN_APPFW_NS_END

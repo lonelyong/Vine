@@ -2,8 +2,6 @@
 
 #include <vine/appfw/Plugin.hpp>
 
-#include "AppShellUi.hpp"
-
 VN_APPFW_NS_BEGIN
 
 /**
@@ -14,11 +12,11 @@ VN_APPFW_NS_BEGIN
  * under `commands/` next to the shell's other commands.
  *
  * It owns the SHELL and no area: the standard catalogue (View / Plugins / Help), the docks, the console routing and
- * the application-level choices (which backend the process names, which document `--open` shows). A document brings
- * its own view and render surface - one document, one view, its own resources (appfw-document-model.md §7/§9) - so
- * the central area is the document host's and the content plugin owns what it draws. The display commands are no
- * exception: they own no view either, they drive whatever 3D area the dispatch target answers through
- * `gui::View3D`.
+ * the application-level choices - which backend the process names, which document `--open` shows - which this class
+ * makes in its own startup beats. A document brings its own view and render surface (one document, one view, its own
+ * resources - appfw-document-model.md §7/§9), so the central area is the document host's and the content plugin owns
+ * what it draws. The display commands are no exception: they own no view either, they drive whatever 3D area the
+ * dispatch target answers through `gui::View3D`.
  */
 class AppShellPlugin : public Plugin {
     VN_OBJECT_META_DECL;
@@ -45,7 +43,7 @@ class AppShellPlugin : public Plugin {
      * WHY HERE: a document's type, openers and view are registered by plugins, so the open cannot run before the
      * whole load pass is done; the manager runs postLoad() at exactly that point. Opening here also builds the
      * document's render session before the first paint, which is what lets the first frame be the off-screen warm-up
-     * frame (see `openDocumentFromCommandLine()` in AppShellUi.hpp).
+     * frame.
      *
      * @param context Load context (the open goes through the application's document manager).
      * @return A task that completes when the document (if one was named) is shown.
@@ -53,10 +51,6 @@ class AppShellPlugin : public Plugin {
     vn::async::Task<void> postLoad(PluginLoadContext* context) override;
 
     void unload(PluginLoadContext* context) override;
-
-  private:
-    /// Dock layout built by load() (owned by the window's dock manager).
-    AppShellDock dock_;
 };
 
 VN_APPFW_NS_END
