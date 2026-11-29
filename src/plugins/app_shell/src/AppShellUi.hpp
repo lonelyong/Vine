@@ -25,12 +25,15 @@ class ConsolePanel;
 void buildAppShellRibbon(gui::MainWindow* wnd);
 
 /**
- * @brief Result of building the app shell dock layout.
+ * @brief Builds the shell's Backstage: the Plugins and Help navigation pages and the About content page.
+ *
+ * The pages navigate; an entry is still a command (the command name is the identity), so the ribbon catalogue and
+ * the Backstage show the same commands on two surfaces. The Help page is terminal, like the Help tab
+ * (`appfw-backstage.md`).
+ *
+ * @param wnd Target main window; it receives the Backstage.
  */
-struct AppShellDock {
-    /// Console panel created as the bottom dock (owned by the dock manager).
-    gui::ConsolePanel* console_panel = nullptr;
-};
+void buildAppShellBackstage(gui::MainWindow* wnd);
 
 /**
  * @brief Builds the app shell dock layout (left / right / bottom, plus the console).
@@ -43,8 +46,8 @@ struct AppShellDock {
  * central slot empty and the document host takes it over when a document is shown.
  *
  * @param wnd Target main window.
- * @return The built dock layout.
+ * @return The console panel (owned by the dock manager): the one piece of the layout the console-log routing binds to.
  */
-AppShellDock buildAppShellDock(gui::MainWindow* wnd);
+gui::ConsolePanel* buildAppShellDock(gui::MainWindow* wnd);
 
 VN_APPFW_NS_END

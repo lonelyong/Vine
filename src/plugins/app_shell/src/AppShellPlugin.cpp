@@ -121,13 +121,14 @@ vn::async::Task<void> AppShellPlugin::load(PluginLoadContext* context)
 
     reportPhase(vn::appfw::translate("app_shell", "Preparing the ribbon"));
     buildAppShellRibbon(wnd);
+    buildAppShellBackstage(wnd);
 
     reportPhase(vn::appfw::translate("app_shell", "Preparing the panels"));
-    const AppShellDock dock = buildAppShellDock(wnd);
+    auto* console_panel = buildAppShellDock(wnd);
 
     // 控制台日志路由：配置项注册、配置同步与 sink 安装（见 ConsoleLogRouter）。
     reportPhase(vn::appfw::translate("app_shell", "Connecting the console"));
-    installConsoleLogSink(dock.console_panel, context);
+    installConsoleLogSink(console_panel, context);
     co_return;
 }
 

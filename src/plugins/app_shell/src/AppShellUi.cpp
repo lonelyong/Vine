@@ -1,19 +1,16 @@
 #include "AppShellUi.hpp"
 
 #include <functional>
-#include <memory>
 
 #include <QtGlobal>
 
 #include <vine/appfw/Application.hpp>
-#include <vine/appfw/PluginManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/AboutPanel.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/ConsolePanel.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
-#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
@@ -141,7 +138,10 @@ void buildAppShellRibbon(gui::MainWindow* wnd)
     addCommandButton(help_group, vn::appfw::translate("app_shell", "Document manager"), u8":/icons/show_documents.svg", u8"show_document_types");
     addCommandButton(help_group, vn::appfw::translate("app_shell", "Help"), u8":/icons/show_help.svg", u8"show_help");
     addCommandButton(help_group, vn::appfw::translate("app_shell", "About"), u8":/icons/about.svg", u8"about");
+}
 
+void buildAppShellBackstage(gui::MainWindow* wnd)
+{
     // 应用按钮打开 Backstage：页面只是导航，条目仍是命令（命令名就是身份）。
     auto* backstage = new gui::Backstage(wnd);
 
@@ -184,10 +184,8 @@ void buildAppShellRibbon(gui::MainWindow* wnd)
     wnd->setBackstage(backstage);
 }
 
-AppShellDock buildAppShellDock(gui::MainWindow* wnd)
+gui::ConsolePanel* buildAppShellDock(gui::MainWindow* wnd)
 {
-    AppShellDock result;
-
     auto* manager = wnd->dockPanelManager();
 
     auto* left_panel = manager->createDockPanel(vn::appfw::translate("app_shell", "Project"), gui::DockAreas::Left);
@@ -213,8 +211,7 @@ AppShellDock buildAppShellDock(gui::MainWindow* wnd)
         VN_LOGW("app_shell: no visual user I/O to bind the console panel to; the console will show nothing");
     }
 
-    result.console_panel = console_panel;
-    return result;
+    return console_panel;
 }
 
 VN_APPFW_NS_END

@@ -7,9 +7,9 @@ VN_APPFW_NS_BEGIN
 /**
  * @brief App shell plugin: the product's standard UI and its base display commands.
  *
- * The plugin is a thin orchestrator: the Ribbon/dock catalogue is built by AppShellUi, the console-log routing
- * (config item, config sync, sink) is owned by ConsoleLogRouter, and the display commands (`set_shading_*`) live
- * under `commands/` next to the shell's other commands.
+ * The plugin is a thin orchestrator: the Ribbon catalogue, the Backstage and the docks are built by AppShellUi, the
+ * console-log routing (config item, config sync, sink) is owned by ConsoleLogRouter, and the display commands
+ * (`set_shading_*`) live under `commands/` next to the shell's other commands.
  *
  * It owns the SHELL and no area: the standard catalogue (View / Plugins / Help), the docks, the console routing and
  * the application-level choices - which backend the process names, which document `--open` shows - which this class
