@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -28,9 +29,13 @@
 #include <vine/appfw/gui/RibbonTab.hpp>
 #include <vine/appfw/gui/VisualUserIO.hpp>
 
+#include <vine/graphics/ShadingMode.hpp>
+
 #include <vine/logging/Log.hpp>
 
 #include <vine/String.hpp>
+
+#include "commands/ShadingModeCommands.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -44,15 +49,20 @@ namespace
  * @param text Button label.
  * @param icon Icon resource path.
  * @param command Registered command name.
+ * @param checked Optional "is this mode on now" provider; empty leaves the toggle to the caller.
  * @return The created button (owned by the group).
  */
-gui::RibbonButton* addCommandButton(gui::RibbonGroup* group, const String& text, const String& icon, const String& command)
+gui::RibbonButton* addCommandButton(gui::RibbonGroup* group, const String& text, const String& icon, const String& command,
+                                    std::function<bool()> checked = {})
 {
     auto* button = new gui::RibbonButton();
     button->setText(text);
     button->setIcon(gui::Icon(icon));
     button->setButtonSize(gui::RibbonItemSize::Large);
     button->setCommand(command);
+    if (checked) {
+        button->setCheckedProvider(std::move(checked));
+    }
     group->addButton(button);
     return button;
 }
@@ -80,6 +90,19 @@ void buildAppShellRibbon(gui::MainWindow* wnd)
 {
     auto* bar = wnd->ribbonBar();
 
+    // The View tab is the shell's display half. A shading mode is a base capability of any presentation with a 3D
+    // area (gui::View3D), not a document type's feature: the commands live in this shared plugin, and a target without
+    // an area refuses at dispatch (with no view shown, NeedsView greys the buttons out).
+    auto* view_tab = new gui::RibbonTab();
+    view_tab->setId(u8"vine.tab.view");
+    view_tab->setRole(gui::RibbonTabRole::View);
+    view_tab->setTitle(vn::appfw::translate("app_shell", "View"));
+    bar->addTab(view_tab);
+    auto* display_group = new gui::RibbonGroup();
+    display_group->setId(u8"view.display");
+    display_group->setTitle(vn::appfw::translate("app_shell", "Display"));
+    view_tab->addGroup(display_group);
+
     auto* plugin_tab = new gui::RibbonTab();
     plugin_tab->setId(u8"vine.tab.plugins");
     plugin_tab->setRole(gui::RibbonTabRole::Plugins);
@@ -101,6 +124,21 @@ void buildAppShellRibbon(gui::MainWindow* wnd)
     help_group->setId(u8"help.commands");
     help_group->setTitle(vn::appfw::translate("app_shell", "Help"));
     help_tab->addGroup(help_group);
+
+    // One button per mode. The checked state is "which mode is the target area's request in" and is read from the
+    // dispatch target (isCurrentShadingMode), so switching documents or running a command moves the highlight instead
+    // of the button remembering a mode that may be stale. The icons are this plugin's own resources (res/res.qrc,
+    // prefix /icons); they moved here with the commands.
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Lit"), u8":/icons/shading_lit.svg", vn::appfw::kShadingModeLitCommand,
+                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Lit); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Flat"), u8":/icons/shading_flat.svg", vn::appfw::kShadingModeFlatCommand,
+                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Flat); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Unlit"), u8":/icons/shading_unlit.svg", vn::appfw::kShadingModeUnlitCommand,
+                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Unlit); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Normals"), u8":/icons/shading_normals.svg", vn::appfw::kShadingModeNormalsCommand,
+                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Normals); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", vn::appfw::kShadingModeWireframeCommand,
+                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Wireframe); });
 
     addCommandButton(plugin_group, vn::appfw::translate("app_shell", "Plugin information"), u8":/icons/show_plugins.svg", u8"show_plugins");
     addCommandButton(plugin_group, vn::appfw::translate("app_shell", "Render backends"), u8":/icons/show_plugins.svg", u8"show_render_backends");

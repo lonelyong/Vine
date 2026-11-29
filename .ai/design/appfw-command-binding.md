@@ -216,7 +216,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T1 | enabled follows registration and preference | `GuiTest.RibbonItemsFollowTheCommandState` |
 | T2 | a target requirement drives the grey-out | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T3 | the description becomes the tooltip, the caller wins | `GuiTest.RibbonItemsFollowTheCommandState` |
-| T4 | the provider and the command act on the same area | `GuiTest.RibbonItemsFollowTheCommandState`, `ModelViewerTest.TheShadingModeCommandsDriveTheCurrentModelView` |
+| T4 | the provider and the command act on the same area | `GuiTest.RibbonItemsFollowTheCommandState`, `AppShellDisplayTest.AShadingCommandDrivesTheTargetViews3DArea` |
 | T5 | a single read of flags and description, through aliases | `GuiTest.CommandManager_FlagsAndDescriptionResolveThroughAliases` |
 | T6 | a menu shows its items' tooltips | `GuiTest.RibbonMenusShowCommandTooltips` |
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
@@ -225,7 +225,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 9.1 Current status
 
-F1–F5 are in place; `test_gui` is green; model_viewer's five shading buttons use a provider.
+F1–F5 are in place; `test_gui` is green; app_shell's five shading buttons use a provider.
 
 ### 9.2 Known gaps / backlog
 
@@ -244,7 +244,7 @@ F1–F5 are in place; `test_gui` is green; model_viewer's five shading buttons u
 
 - `src/fw/appfw/src/gui/CommandBinding.hpp` (the single implementation of the rule)
 - `src/fw/appfw/src/gui/RibbonButton.cpp`, `RibbonAction.cpp` (writing back to the native control)
-- `src/plugins/model_viewer/src/commands/ShadingModeCommands.hpp` (the `isCurrentShadingMode` provider)
+- `src/plugins/app_shell/src/commands/ShadingModeCommands.hpp` (the `isCurrentShadingMode` provider)
 
 ### 10.2 Documents and ADRs
 

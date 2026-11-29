@@ -362,7 +362,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 ### 6.8 A GUI command in a console host
 
-- How it fails: `show_commands` constructs `CommandManagerDialog`, `model_viewer`'s shading command needs a 3D view, or a document-type command runs on another type; the body crashes, changes nothing, or reports a misleading failure.
+- How it fails: `show_commands` constructs `CommandManagerDialog`, `app_shell`'s shading command needs a 3D view, or a document-type command runs on another type; the body crashes, changes nothing, or reports a misleading failure.
 - How to detect it: `--list-commands` shows the command's requirements and current availability; running it returns `NotApplicable` with a reason.
 - How to prevent it: declare `host_capabilities = Widgets` or `document_types`; declare `NeedsView` when a presentation is required, and check the ability the command needs (a render control, a capability interface) at the start of its body. The manager pre-checks the declared facts before the body.
 
@@ -420,7 +420,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
 | T15 | `--json` plus a command exits 2 | `test_cli` usage case |
 | T16 | `--no-plugins` lists only host commands | `vine-cli --no-plugins --list-commands` |
-| T17 | `model_viewer` shading is available on a model document with a render control and `NotApplicable` on a demo document (declared type) or a view without one (the command's own check, a failed `gui::View3D` cast) | `ModelViewerTest` + `DocumentViewTest` |
+| T17 | `app_shell` shading is available on any document whose view has a 3D area and `NotApplicable` on a view without one (the command's own check, a failed `gui::View3D` cast) | `AppShellDisplayTest` + `DocumentViewTest` |
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
 | T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `vine-cli --list-commands` |

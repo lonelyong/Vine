@@ -64,6 +64,10 @@
         <translation>控制台</translation>
     </message>
     <message>
+        <source>Display</source>
+        <translation>显示</translation>
+    </message>
+    <message>
         <source>Document</source>
         <translation>文档</translation>
     </message>
@@ -76,6 +80,14 @@
         <translation>文档标题或类型 id（留空取消）：</translation>
     </message>
     <message>
+        <source>Flat</source>
+        <translation>平面</translation>
+    </message>
+    <message>
+        <source>Flat: per-face normals (every pixel of a triangle shares one direction)</source>
+        <translation>平面：逐面法线（同一个三角形的每个像素一个朝向）</translation>
+    </message>
+    <message>
         <source>Help</source>
         <translation>帮助</translation>
     </message>
@@ -86,6 +98,14 @@
     <message>
         <source>List every command and its alias</source>
         <translation>列出所有命令及其别名</translation>
+    </message>
+    <message>
+        <source>Lit</source>
+        <translation>实面</translation>
+    </message>
+    <message>
+        <source>Lit: ambient + key + fill light (default)</source>
+        <translation>实面：环境光 + 主光 + 补光（默认）</translation>
     </message>
     <message>
         <source>Logging to the console</source>
@@ -114,6 +134,14 @@
     <message>
         <source>No render backend is registered</source>
         <translation>没有已注册的渲染后端</translation>
+    </message>
+    <message>
+        <source>Normals</source>
+        <translation>法线</translation>
+    </message>
+    <message>
+        <source>Normals: view-space normals as colour (shows orientation, missing or flipped normals)</source>
+        <translation>法线：视图空间法线当颜色（看朝向、缺失或内外翻的法线）</translation>
     </message>
     <message>
         <source>Open documents: </source>
@@ -208,16 +236,40 @@
         <translation>文档没有关闭：它现在不允许关闭（例如有未保存的修改）</translation>
     </message>
     <message>
+        <source>The target view has no 3D area: show a 3D view, then try again</source>
+        <translation>目标视图没有 3D 区：先显示一块 3D 视图再试</translation>
+    </message>
+    <message>
         <source>There is no document to close</source>
         <translation>没有要关闭的文档</translation>
+    </message>
+    <message>
+        <source>There is no execution context</source>
+        <translation>没有执行上下文</translation>
+    </message>
+    <message>
+        <source>This mode did not take effect: the graphics layer refused the rebuild (see the diagnostics)</source>
+        <translation>这一档没能生效：图形层拒绝了这次重建（见诊断）</translation>
     </message>
     <message>
         <source>Turn logging to the console on or off</source>
         <translation>开启/关闭日志输出到控制台</translation>
     </message>
     <message>
+        <source>Unlit</source>
+        <translation>无光照</translation>
+    </message>
+    <message>
+        <source>Unlit: surface colour only - tells a wrong shape apart from wrong lighting</source>
+        <translation>无光照：只画表面色 —— 分清是形状不对还是光照不对</translation>
+    </message>
+    <message>
         <source>User I/O is not ready</source>
         <translation>用户 I/O 未就绪</translation>
+    </message>
+    <message>
+        <source>View</source>
+        <translation>视图</translation>
     </message>
     <message>
         <source>Vine help</source>
@@ -226,6 +278,14 @@
     <message>
         <source>When on, the default log output goes to the console panel</source>
         <translation>开启后，默认日志输出到控制台面板</translation>
+    </message>
+    <message>
+        <source>Wireframe</source>
+        <translation>线框</translation>
+    </message>
+    <message>
+        <source>Wireframe: only the triangle edges (shows how the mesh is connected)</source>
+        <translation>线框：只画三角面的边（看网格怎么连的）</translation>
     </message>
     <message>
         <source>”.</source>

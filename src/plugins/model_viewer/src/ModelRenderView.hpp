@@ -164,7 +164,7 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
  *    画面是一片平色），帧率读数由**控件的查看器预设**提供（`control_->setViewerOptions(... .stats = true)`，
  *    尺寸与比例归链维护）—— 读数归本视图，因为"这一份文档的帧率"就是这一块渲染面的帧率。
  *  - **回答"命令该作用在哪块区"**：本视图实现 `gui::View3D`，`renderControl()` 返回本视图自己的控件（本视图只有
- *    一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件（本插件的"显示模式"命令、`test_plugin` 的实时
+ *    一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件（外壳的"显示模式"命令、`test_plugin` 的实时
  *    渲染演示）不必认识任何具体视图类，也不用去问窗口“谁是当前的”。
  *  - **点击选中**：本视图自己带一个拾取型操纵器（`ModelPickManipulator`：导航原样转发给轨道操纵器，另外把"点击"
  *    交回本视图），点到谁就把谁的材质换成**高亮材质**（原来那份留着，落空或换选时原样还回去）。选择是**业务**（住
@@ -517,7 +517,7 @@ inline void ModelRenderView::activate()
     // 单槽发布会让两个可见区域互相覆盖（见 ADR-2026-10-24-command-target.md）。
 }
 
-void ModelRenderView::deactivate()
+inline void ModelRenderView::deactivate()
 {
     // 下屏的收尾：视图不持有任何窗口级状态，所以这里没有要收的东西（见上）。
 }

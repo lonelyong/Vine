@@ -50,4 +50,6 @@ Adopt B.
 - `tests/test_gui/DocumentViewTest.cpp`, `tests/test_gui/test_gui.cpp`, `tests/test_cli/CliOutputTest.cpp`: fixtures no longer override `viewKind()`; the CLI listing asserts `needs_view`; `GuiTest.DeclaredDocumentTypeImpliesTheDocumentRequirement` pins the derived document requirement.
 - `src/fw/appfw/sdk/vine/appfw/gui/View3D.hpp`: the 3D-area ability interface (`renderControl()`), derived by a view that has a render area; its key function lives in `src/fw/appfw/src/gui/View3D.cpp` so the typeinfo is emitted once for cross-plugin casts.
 - `src/plugins/model_viewer/src/commands/ShadingModeCommands.cpp`: a failed cast to `gui::View3D` is the ability check.
+  - 2026-11-30: the commands moved to `src/plugins/app_shell/src/commands/ShadingModeCommands.cpp` when display modes
+    became a base capability of the shell; the failed-cast rule is unchanged.
 - `src/fw/appfw/sdk/vine/appfw/Plugin.hpp`: ABI 14u (13u removed the taxonomy; 14u moved the 3D area out of `DocumentView`).

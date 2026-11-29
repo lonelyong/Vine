@@ -115,7 +115,7 @@ The resolved profiles today and next:
 
 - What: a command declares `CommandRequirements`: target presence (`needs_document`, `needs_view`), document types (a set of `Document::typeId()` values; empty = any; a non-empty set implies `needs_document`), host capabilities (`Widgets`, `Render`; empty = any) and interactive input. `Command::requirements()` returns the non-target facts; the manager ORs `CommandFlags::NeedsDocument` / `NeedsView` into the effective value, so the old flags stay a valid spelling and a richer override only adds facts. `Command::availability(context)` defaults to evaluating the effective requirements; a command may override it for dynamic state.
 - What a target can DO is not declared: `CommandTarget` carries the document and the view as references only. A command that needs an ability asks the object that owns it - `obj_cast<T>(target.document)` for a document ability, an interface implemented by `gui::targetView(target)` for a view ability (the 3D area is `gui::View3D`, whose `renderControl()` names the area) - and refuses with `NotApplicable` when the cast fails. The framework keeps no capability taxonomy (see `../decisions/ADR-2026-11-29-view-abilities-are-interfaces.md`).
-- Why: `show_commands` opens `CommandManagerDialog` and needs `Widgets`; `model_viewer`'s shading commands accept only `model` documents (identity) and ask the view for a render control (ability); `switch_document` needs `UserIO` but not widgets; `close_document` needs a document. Without a declared value, each body repeats the check, the UI cannot grey the item out, and the CLI cannot say why it will refuse. Without the interface rule, every new ability would become another enum value in the core SDK (G9) and still could not express per-instance state.
+- Why: `show_commands` opens `CommandManagerDialog` and needs `Widgets`; `app_shell`'s shading commands need a presentation target and ask the view for a 3D area (ability), whatever document type it shows; `switch_document` needs `UserIO` but not widgets; `close_document` needs a document. Without a declared value, each body repeats the check, the UI cannot grey the item out, and the CLI cannot say why it will refuse. Without the interface rule, every new ability would become another enum value in the core SDK (G9) and still could not express per-instance state.
 - Boundary: the declared requirements cover the facts the framework can evaluate before the body. A dynamic condition (selection count, edit mode, backend state, an ability the target does not implement) stays in `availability()` or `execute()` and returns a `NotApplicable` with a detail; the command body remains the final authority.
 - Boundary (G8): an ability is a dispatch-time answer - the binding and `--list-commands` evaluate declared facts only. A declared capability set (an open id set, like `document_types`) is backlog until a command must be greyed out before dispatch on an ability; see `../backlog/appfw-cli.md` T12.
 - The evaluator checks in a fixed order: document presence, document type, view presence, host capability, interactive. The first failure wins, so the refusal message is deterministic.
@@ -198,7 +198,7 @@ The resolved profiles today and next:
 - **Behaviour**: a command declares `CommandRequirements`; `Command::requirements()` defaults from `NeedsDocument` / `NeedsView`; `Command::availability(context)` defaults to evaluating the requirements; `CommandManager` pre-checks before the body; `CommandBinding` and `--list-commands` use the same answer.
 - **Constraints** (C2, C3, C11, C12): requirements are typed data; a static failure returns `NotApplicable` before `execute()`; a dynamic condition is command-owned and returns a reason.
 - **Requirements** (R12, R15, R16, R17, R18): document type must be in the declared set (and implies a document); the target must carry a view when `needs_view` is set; host capabilities must be a subset; a target ability is the command's own interface check.
-- **Acceptance** (T2, T7, T17, T18, T19): GUI-only commands refuse in the CLI with the Widgets reason; `model_viewer` shading refuses on a non-model document (declared) and on a view without a render control (the command's own `NotApplicable`); the binding and the CLI agree.
+- **Acceptance** (T2, T7, T17, T18, T19): GUI-only commands refuse in the CLI with the Widgets reason; `app_shell` shading declares `NeedsView` only and refuses on a view without a 3D area (the command's own `NotApplicable`); the binding and the CLI agree.
 - **Caveats** (N9, N10): `NeedsView` is presence only; a dynamic condition - an ability included - is refused at dispatch.
 
 ### 3.1.3 F3 Plugin state and order
@@ -255,9 +255,9 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 
 | Plugin | Loads | GUI contributions | CLI contributions | Command requirements |
 | --- | --- | --- | --- | --- |
-| `app_shell` | every host | ribbon, dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none |
+| `app_shell` | every host | ribbon (including the View tab and its shading buttons), dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none; the five `set_shading_*` commands declare `NeedsView` only (any document type; the 3D area is their own `gui::View3D` cast) |
 | `demo_plugin` | every host | view, panel when `Widgets` / `Render` | document type, openers, commands | commands acting on a demo document declare `document_types = {"demo"}`; `open_demo` creates one and declares none |
-| `model_viewer` | its product (`model-viewer`) | view, panel when `Widgets` / `Render` | document type, openers, commands | shading commands: `document_types = {"model"}` + `NeedsView`; the 3D area is the command's own `gui::View3D` cast; opening commands declare none |
+| `model_viewer` | its product (`model-viewer`) | view, panel when `Widgets` / `Render` | document type, openers, panel | opening commands declare none; the display commands it used to own now live in `app_shell` |
 | `gfx_backend_vk` | every host | backend factory registered | backend registered (unused without `Render`) | none |
 | `test_plugin` | every host | test commands | test commands | none; `NeedsView` where declared |
 
@@ -599,9 +599,9 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 ### 6.10 A document-type command on the wrong document
 
-- How it fails: `model_viewer`'s shading command runs on a `demo` document, changes nothing, or reaches a `dynamic_cast` it did not expect.
+- How it fails: a command declared for one type runs on another (a `demo` command on a model document), changes nothing, or reaches a `dynamic_cast` it did not expect.
 - How to detect it: the command returns `NotApplicable` with a type reason; `--list-commands` shows the required type ids while the current document is another type.
-- How to prevent it: declare `document_types = {"model"}`; the manager and binding refuse before the body. The manual `typeId()` guard becomes an assertion, not the only check.
+- How to prevent it: declare `document_types = {"demo"}`; the manager and binding refuse before the body. A document type is identity, not an ability: a command that needs something the view can DO declares `NeedsView` and asks the object (see §6.11, and the shell's shading commands for the 3D area).
 
 ### 6.11 `NeedsView` is presence, not an ability
 
@@ -724,7 +724,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T14 | The GUI still loads the shell and content plugins and builds views | `test_gui` regression |
 | T15 | `--list-plugins --json` is one valid JSON document | `test_cli` JSON case |
 | T16 | All in-tree plugins load after the ABI bump | `test_appfw` + `test_vsg` |
-| T17 | `model_viewer` shading is available on a model document with a render control and `NotApplicable` on a demo document (declared type) or a view without one (the command's own check, a failed `gui::View3D` cast) | `ModelViewerTest` + `DocumentViewTest` |
+| T17 | `app_shell` shading is available on any document whose view has a 3D area and `NotApplicable` on a view without one (the command's own check, a failed `gui::View3D` cast) | `AppShellDisplayTest` + `DocumentViewTest` |
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
 | T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `test_cli --list-commands` |
@@ -746,7 +746,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 ### 9.1 Current Status
 
-Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9) and the shared/product domains (F10) are implemented, with the plugin ABI at 14u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shading commands check it by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
+Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9) and the shared/product domains (F10) are implemented, with the plugin ABI at 14u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `model_viewer`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
 
 The prefix installs three front ends - `Vine`, `vine-cli` and `model-viewer` - sharing `AppConfig::name = "Vine"` (data directory, registrations, user preference) and differing in `product_id` and display name. `Vine` sets no product id and scans the shared domain only; `vine-cli` scans the shared domain plus `plugins/vine/apps/vine-cli`; `model-viewer` scans the shared domain plus `plugins/vine/apps/model-viewer`, which is where its `model_viewer` plugin lives. `vn_add_product` writes each executable's subsystem, name, folder and install rule; `vn_add_plugin` derives the plugin roots from the runtime/install layout, and the shared identity unit under `src/apps/common` carries the facts every front end shares. The CLI's SIGINT cancellation (`app-vine-cli.md` F8) is implemented by the CLI's own watcher, not by the framework: the handler only wakes the application thread, which cancels the live chains, unblocks a pending read and exits 130.
 
@@ -765,7 +765,7 @@ The prefix installs three front ends - `Vine`, `vine-cli` and `model-viewer` - s
 - `PluginPolicy` is applied by the manager: `deny` refuses a name at every load, `allow` selects roots for a load set and pulls their dependencies, and `load = false` tells the boot not to run `loadAllAsync()` at all (an explicit `loadAll()` by a tool or a test is still allowed).
 - The shared roots are `<prefix>/plugins/vine` and the existing `installed.d`; the product roots are `<prefix>/plugins/vine/apps/<product_id>` and `apps/<product_id>/installed.d`. In-tree plugins are shared except `model_viewer`, which ships under `plugins/vine/apps/model-viewer` for the model-viewer product; `tests/test_cli/product_plugin` covers the product domain in the CLI suite.
 - `app_shell` `load()` replaces `MainWindow::current()` as the primary guard with `hasCapability(Widgets)` (keeping the window check); `postLoad()` opens a command-line document only with a window. Its GUI commands add `host_capabilities = Widgets`.
-- `model_viewer` shading commands declare `document_types = {"model"}` and `NeedsView` (presence); the body asks for the 3D area by casting the target view to `gui::View3D` (a failed cast refuses with `NotApplicable`), and the `typeId()` guard stays as an assertion.
+- `app_shell` gains the five `set_shading_*` commands (moved from `model_viewer`): they declare `NeedsView` (presence) only and ask for the 3D area by casting the target view to `gui::View3D` (a failed cast refuses with `NotApplicable`); no `typeId()` guard remains. The shell's View tab hosts their buttons, and the icons moved with the commands.
 - `CommandBinding` replaces its `NeedsDocument` / `NeedsView` pair with `CommandRequirements::evaluate` and uses the reason for the tooltip. `appfw-command-binding.md` F1/F2, R2 and §10.1, and `appfw-command-manager.md` §2.0/§4.1/§8, were updated in this batch.
 - `PluginEntry`'s `enabled` / `loaded` / `skipped` are replaced by `state`; `Incompatible` is removed. `PluginManagerDialog` renders the state (label, explanation, badge, toggle visibility) and shows the domain in the row tooltip; every test reads `state` and `blocked_by`.
 - `AppConfig::load_plugins` is replaced by `plugins.load`; `persist_config` is replaced by `config_persistence` (`false` → `None`, `true` → `ReadWrite`).
@@ -784,7 +784,7 @@ The prefix installs three front ends - `Vine`, `vine-cli` and `model-viewer` - s
 - `UserIO.hpp`, `ConsoleUserIO.cpp`: console output and input.
 - `ConfigManager.cpp`, `Application.cpp`: persistence and shutdown.
 - `AppShellPlugin.cpp` and its commands: `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` are GUI; `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document` are headless.
-- `ShadingModeCommands.cpp`: the manual document-type guard the requirements replace.
+- `app_shell/src/commands/ShadingModeCommands.cpp`: the five display-mode commands; `NeedsView` only, with a `gui::View3D` cast as the ability check.
 - `VineProductHelper.cmake`: `vn_add_product` (subsystem, name, folder, install rule). `VinePluginHelper.cmake`: `vn_add_plugin` and the root/RUNPATH rule.
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the facts every front end shares.
 - `src/apps/vine-cli`: the console product (`main.cpp`, CMake target); `src/apps/vine`: the GUI product; `src/apps/model-viewer`: the model-viewer product (`model-viewer` executable, product id `model-viewer`).

@@ -22,6 +22,10 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # without loading the plugin - the plugin's load() registers exactly
                                              # those functions.
                                              ${CMAKE_SOURCE_DIR}/src/plugins/model_viewer/src
+                                             # ShadingModeCommands.hpp of the shared shell: the display
+                                             # commands live there, and the cases include the plugin's
+                                             # own path.
+                                             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src
                                              # ConsoleUserIO is appfw-private (it lives in
                                              # src/, not sdk/): the headless progress test
                                              # constructs it directly, like test_asyncqt
@@ -36,11 +40,12 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
 # does, the payload metadata has to move out of this target again.
 target_sources(${TEST_NAME}
     PRIVATE ${CMAKE_SOURCE_DIR}/src/plugins/model_viewer/src/ModelPayload.cpp
-            # The "display mode" commands: their cases register and run them through the REAL command
-            # manager (app->commandManager()->executeCommandAndWait), which is what the layer they live in
-            # is for, so the classes' metadata has to exist in this target - same reason as the payload
-            # above, and equally safe because nothing here dlopens model_viewer.
-            ${CMAKE_SOURCE_DIR}/src/plugins/model_viewer/src/commands/ShadingModeCommands.cpp)
+            # The shell's display commands: the cases register and run them through a REAL command manager
+            # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
+            # has to exist in this target. The sandbox cases do load the real app_shell as well - that is
+            # safe: the cases use a manager of their own (the names cannot collide), and Type::obtain answers
+            # a second image with the descriptor it already has.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/ShadingModeCommands.cpp)
 
 # A plugin loaded from OUTSIDE the application directory (which is exactly what UserPluginSandbox
 # copies into /tmp/vn_test_plugins) cannot use its own RUNPATH to find anything: the loader only

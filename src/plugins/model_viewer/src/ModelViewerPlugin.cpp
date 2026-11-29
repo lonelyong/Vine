@@ -1,7 +1,6 @@
 #include "ModelViewerPlugin.hpp"
 
 #include <vine/appfw/Application.hpp>
-#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
 #include <vine/appfw/StartupProgress.hpp>
@@ -10,12 +9,7 @@
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
-#include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/appfw/gui/RibbonBar.hpp>
-#include <vine/appfw/gui/RibbonButton.hpp>
-#include <vine/appfw/gui/RibbonGroup.hpp>
-#include <vine/appfw/gui/RibbonTab.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/logging/Log.hpp>
 
@@ -24,7 +18,6 @@
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
-#include "commands/ShadingModeCommands.hpp"
 
 namespace vn::model_viewer
 {
@@ -104,110 +97,6 @@ void ModelViewerPlugin::registerDocumentSurface(vn::appfw::Application& app)
       },
       .source_scheme = u8"file",
     });
-}
-
-vn::async::Task<void> ModelViewerPlugin::postLoad(vn::appfw::PluginLoadContext* context)
-{
-    if (context != nullptr) {
-        installShadingModeRibbon(*context);
-    }
-    co_return;
-}
-
-namespace
-{
-
-/// 登记一条本插件的命令：名字被占时不说难听话 —— 插件重载会走到这里第二次，那不是错误。
-///
-/// 经过 PluginLoadContext：钩子里的登记不能依赖“管理器在钩子抠起时还挂着 owner 标签”，
-/// 上下文按次打标签（见 PluginLoadContext::registerCommand()）。
-template <typename CommandT>
-void registerModelCommand(vn::appfw::PluginLoadContext& context, const char8_t* id)
-{
-    const vn::String name(id);
-    if (!context.registerCommand<CommandT>(name)) {
-        VN_LOGW("model_viewer: the command '{}' was not registered (the name is taken)", reinterpret_cast<const char*>(id));
-    }
-}
-
-} // namespace
-
-void ModelViewerPlugin::installShadingModeRibbon(vn::appfw::PluginLoadContext& context)
-{
-    // 登记命令：一处说得清"这五条属于本插件"（不用 VN_DECLARE_COMMAND 的静态自动登记，见 ShadingModeCommands.hpp
-    // 的说明）。
-    if (context.commandManager() != nullptr) {
-        registerModelCommand<SetShadingLitCommand>(context, kShadingModeLitCommand);
-        registerModelCommand<SetShadingFlatCommand>(context, kShadingModeFlatCommand);
-        registerModelCommand<SetShadingUnlitCommand>(context, kShadingModeUnlitCommand);
-        registerModelCommand<SetShadingNormalsCommand>(context, kShadingModeNormalsCommand);
-        registerModelCommand<SetShadingWireframeCommand>(context, kShadingModeWireframeCommand);
-    }
-
-    auto* wnd = vn::appfw::gui::MainWindow::current();
-    if (wnd == nullptr) {
-        return; // 无头运行：没有 ribbon，命令本身照样能执行。
-    }
-    auto* bar = wnd->ribbonBar();
-    if (bar == nullptr) {
-        return;
-    }
-
-    // 幂等：插件重载会再走一遍 postLoad()；tab 的 id 是它的身份（标题只用于显示）。
-    const vn::String tab_id(u8"model_viewer.tab.model");
-    if (bar->findTab(tab_id) != nullptr) {
-        return;
-    }
-
-    // 自己的 tab（外壳那几个 tab 是它自己的事）：插件给自家功能挂 UI，与"面板自己建自己挂"同一条规矩。
-    auto* tab = new vn::appfw::gui::RibbonTab();
-    tab->setId(tab_id);
-    tab->setTitle(vn::appfw::translate("model_viewer", "Model"));
-
-    // 帮助是终止 tab：本 tab 放到它前面，而不是追加到它后面。
-    const auto placed = bar->addTab(tab, vn::appfw::gui::RibbonPlacement::before(vn::appfw::gui::RibbonTabRole::Help));
-    if (placed.status != vn::appfw::gui::RibbonPlaceStatus::Placed) {
-        VN_LOGW("model_viewer: the document tab was placed at a fallback position");
-    }
-
-    auto* group = new vn::appfw::gui::RibbonGroup();
-    group->setId(u8"model_viewer.group.shading");
-    group->setTitle(vn::appfw::translate("model_viewer", "Display"));
-    tab->addGroup(group);
-
-    // 五档各一个按钮，勾选态由"这块 3D 区现在画的是哪一档"回答（provider 读派发目标，见 isCurrentShadingMode）：
-    // 于是切文档、命令执行之后按钮都会自己跟上，而不是按钮自己记一个可能过期的档位。
-    // 图标是插件自己的资源（res/res.qrc，前缀 /model_viewer/icons）：每个档位一个可辨认的形状，按钮才不是五列纯文字。
-    const struct {
-        vn::String                label;
-        const char8_t*            icon;
-        const char8_t*            command;
-        vn::graphics::ShadingMode mode;
-    } entries[] = {
-        { vn::appfw::translate("model_viewer", "Lit"),       u8":/model_viewer/icons/shading_lit.svg",  kShadingModeLitCommand,       vn::graphics::ShadingMode::Lit  },
-        { vn::appfw::translate("model_viewer", "Flat"),      u8":/model_viewer/icons/shading_flat.svg", kShadingModeFlatCommand,      vn::graphics::ShadingMode::Flat },
-        { vn::appfw::translate("model_viewer", "Unlit"),
-         u8":/model_viewer/icons/shading_unlit.svg",                                                    kShadingModeUnlitCommand,
-         vn::graphics::ShadingMode::Unlit                                                                                                                             },
-        { vn::appfw::translate("model_viewer", "Normals"),
-         u8":/model_viewer/icons/shading_normals.svg",                                                  kShadingModeNormalsCommand,
-         vn::graphics::ShadingMode::Normals                                                                                                                           },
-        { vn::appfw::translate("model_viewer", "Wireframe"),
-         u8":/model_viewer/icons/shading_wireframe.svg",                                                kShadingModeWireframeCommand,
-         vn::graphics::ShadingMode::Wireframe                                                                                                                         },
-    };
-
-    for (const auto& item : entries) {
-        auto* button = new vn::appfw::gui::RibbonButton();
-        button->setText(item.label);
-        button->setIcon(vn::appfw::gui::Icon(vn::String(item.icon)));
-        button->setButtonSize(vn::appfw::gui::RibbonItemSize::Large);
-        button->setCommand(vn::String(item.command));
-        button->setCheckedProvider([mode = item.mode] { return isCurrentShadingMode(mode); });
-        group->addButton(button);
-    }
-
-    VN_LOGI("model_viewer: the shading ribbon group is up (5 shading-mode buttons)");
 }
 
 void ModelViewerPlugin::installInfoPanel(vn::appfw::Application& app)

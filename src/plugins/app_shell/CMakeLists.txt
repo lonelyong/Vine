@@ -15,8 +15,9 @@ set_target_properties(${APP_SHELL_TARGET} PROPERTIES
     AUTORCC ON
 )
 
-# vn::Graphics: the central view is a RenderControl; the shell drives its session (engine, view, camera, scene) but
-# draws nothing into it - content plugins (demo_plugin) bring their own dependencies for that.
+# vn::Graphics: the shell names the default render backend, and its display commands drive a target view's 3D
+# area through gui::View3D / RenderControl. The shell builds no render session of its own: a document's view owns
+# that (demo_plugin / model_viewer bring their own dependencies for the content).
 target_link_libraries(${APP_SHELL_TARGET} PRIVATE vn::Appfw vn::Graphics vn::Logging Qt6::Core Qt6::Gui Qt6::Widgets
     Qt6::Svg)
 

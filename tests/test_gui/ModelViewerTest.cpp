@@ -29,7 +29,6 @@
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
-#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -51,7 +50,6 @@
 #include "ModelInfoPanel.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
-#include "commands/ShadingModeCommands.hpp"
 
 namespace
 {
@@ -466,112 +464,6 @@ TEST(ModelViewerTest, TheSceneCarriesItsOwnFrameRateReadout)
     // 改大小安全：读数的摆位与尺寸由链在 resize 时算（不再有查看器那套 layout 步）。
     scene_view->resize(400, 300, control->devicePixelRatio());
     EXPECT_TRUE(scene_view->chain()->fpsOverlayPass()->isEnabled());
-}
-
-TEST(ModelViewerTest, TheShadingModeCommandsDriveTheCurrentModelView)
-{
-    // 走**真实**那条路：命令管理器执行命令（命令层的用途就是这个），命令通过宿主发布的那个"当前 3D 视图"找到
-    // 要改的视图 —— 所以这条用例用的是**应用自己的**文档管理器与视图注册表（生产里只有一个），而不是用例临时
-    // 造的那一套（那是给不碰命令管道的用例用的）。
-    auto* app = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current());
-    ASSERT_NE(app, nullptr) << "这条用例要在 GUI 应用里跑";
-    auto* documents = app->documentManager();
-    auto* views     = app->viewRegistry();
-    auto* commands  = app->commandManager();
-    ASSERT_NE(documents, nullptr);
-    ASSERT_NE(views, nullptr);
-    ASSERT_NE(commands, nullptr);
-
-    ASSERT_TRUE(registerModelType(*documents));
-    ASSERT_TRUE(registerModelOpener(*documents));
-    ASSERT_TRUE(views->registerView(kModelType, vn::model_viewer::createRenderView));
-
-    vn::appfw::gui::MainWindow window;
-    auto*                      docks = window.dockPanelManager();
-    ASSERT_NE(docks, nullptr);
-    vn::appfw::gui::CentralDocumentHost host(*documents, *views, *docks);
-
-    // 打开并显示一份模型：宿主显示 ⇒ 视图 activate() ⇒ 它自己成为“宿主当前视图”。
-    ASSERT_NE(openModel(*documents, u8"立方体", vn::model_viewer::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<vn::model_viewer::ModelRenderView*>(host.currentView());
-    ASSERT_NE(view, nullptr);
-    auto* control = view->renderControl();
-    ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
-    ASSERT_NE(scene_view, nullptr);
-    ASSERT_NE(scene_view->chain(), nullptr) << "上屏之后视图该有自己的默认管线";
-    // 命令靠**派发时解析出的目标**找到要改的东西（目标是视图，视图自己回答它那块 3D 区 —— 不再有发布到窗口的槽，
-    // 见 ADR-2026-10-24-command-target.md），所以先把这两件事说清楚：现在的主窗口就是这一个，而这份文档的视图
-    // 正在上屏。
-    ASSERT_EQ(vn::appfw::gui::MainWindow::current(), &window);
-    ASSERT_EQ(vn::appfw::gui::targetView(vn::appfw::gui::resolveCommandTarget(&window)), view) << "派发解析出的目标就是这块视图（不再有窗口级的第二处回答）";
-
-    // 命令按名字注册（插件自己的自动登记队列只在插件模块里 flush，这里是可执行文件 ⇒ 用例显式登记）。
-    ASSERT_TRUE(commands->registerCommand<vn::model_viewer::SetShadingLitCommand>(vn::String(vn::model_viewer::kShadingModeLitCommand)));
-    ASSERT_TRUE(commands->registerCommand<vn::model_viewer::SetShadingFlatCommand>(vn::String(vn::model_viewer::kShadingModeFlatCommand)));
-    ASSERT_TRUE(commands->registerCommand<vn::model_viewer::SetShadingUnlitCommand>(vn::String(vn::model_viewer::kShadingModeUnlitCommand)));
-    ASSERT_TRUE(commands->registerCommand<vn::model_viewer::SetShadingNormalsCommand>(vn::String(vn::model_viewer::kShadingModeNormalsCommand)));
-    ASSERT_TRUE(commands->registerCommand<vn::model_viewer::SetShadingWireframeCommand>(vn::String(vn::model_viewer::kShadingModeWireframeCommand)));
-
-    // 五档各跑一遍：每一档都要求"视图那条链真的换了档"，而且**别的设置还在**（帧率读数是查看器开的，命令走的是链上
-    // 那一处开关，不该顺手把它关掉）。
-    struct Case {
-        const char8_t*            command;
-        vn::graphics::ShadingMode mode;
-        bool                      wireframe;
-    };
-
-    const Case cases[] = {
-        { vn::model_viewer::kShadingModeLitCommand,       vn::graphics::ShadingMode::Lit,       false },
-        { vn::model_viewer::kShadingModeFlatCommand,      vn::graphics::ShadingMode::Flat,      false },
-        { vn::model_viewer::kShadingModeUnlitCommand,     vn::graphics::ShadingMode::Unlit,     false },
-        { vn::model_viewer::kShadingModeNormalsCommand,   vn::graphics::ShadingMode::Normals,   false },
-        { vn::model_viewer::kShadingModeWireframeCommand, vn::graphics::ShadingMode::Wireframe, true  },
-    };
-    for (const Case& item : cases) {
-        const auto result = commands->executeCommandAndWait(vn::String(item.command), vn::appfw::gui::resolveCommandTarget(&window));
-        EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success) << "命令该成功（说清了什么就不算失败：" << result.message().as_std_str() << "）";
-        EXPECT_EQ(scene_view->chain()->shadingMode(), item.mode);
-        EXPECT_TRUE(vn::model_viewer::isCurrentShadingMode(item.mode)) << "按钮的勾选 provider 读的是同一块 3D 区";
-        EXPECT_TRUE(scene_view->chain()->isStatsVisible()) << "命令不该把帧率读数顺手关掉";
-        // 线框是"程序 + 光栅化"两个覆盖；其余档不许留下光栅化覆盖。
-        const auto polygon = scene_view->chain()->presentingPass() != nullptr ? scene_view->chain()->presentingPass()->polygonModeOverride()
-                                                                              : std::optional<vn::graphics::PolygonMode>{};
-        if (item.wireframe) {
-            ASSERT_TRUE(polygon.has_value());
-            EXPECT_EQ(*polygon, vn::graphics::PolygonMode::Line);
-        }
-        else {
-            EXPECT_FALSE(polygon.has_value()) << "非线框档不该留光栅化覆盖";
-        }
-    }
-
-    // 命令改的是**目标的视图**（一块区只画一幅画，多格已下线）：目标在派发时解析（当前文档视图 → 它的控件），
-    // 命令就作用在它的视图上 —— 不需要焦点、也不需要认识任何具体视图类。
-    EXPECT_EQ(scene_view, control->view()) << "这份文档的视图就是控件那个视图";
-
-    // 宿主自己搭的链：命令碰上它时只问那条链能不能换档，不替它重建（"别人搭的链别人管"）。把控件自己那个视图的链
-    // 换成宿主的，就能看见这一条路。
-    {
-        vn::graphics::ChainDesc options;
-        options.camera  = scene_view->camera();
-        options.content = scene_view->scene();
-        scene_view->setChain(vn::graphics::PassChain::build(control->engine(), options));
-    }
-    ASSERT_NE(scene_view->chain(), nullptr);
-    const auto host_chain_run =
-        commands->executeCommandAndWait(vn::String(vn::model_viewer::kShadingModeUnlitCommand), vn::appfw::gui::resolveCommandTarget(&window));
-    EXPECT_EQ(host_chain_run.status(), vn::appfw::CommandStatus::Success);
-    EXPECT_EQ(scene_view->chain()->shadingMode(), vn::graphics::ShadingMode::Unlit) << "宿主搭的链也换得了这一档（怎么重建归控件）";
-
-    // 守卫：当前文档不是模型（这里直接清掉当前文档）⇒ 命令如实说"不适用"，而不是去改别人的视图。
-    ASSERT_TRUE(documents->setCurrent(nullptr));
-    const auto refused =
-        commands->executeCommandAndWait(vn::String(vn::model_viewer::kShadingModeWireframeCommand), vn::appfw::gui::resolveCommandTarget(&window));
-    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
-    EXPECT_FALSE(refused.message().empty()) << "要说清为什么（不静默）";
-    // 没有当前文档就没有上屏的视图：派发解析得出**空目标**（不是谁“收回”了，是没有人被问到）。
-    EXPECT_TRUE(vn::appfw::gui::resolveCommandTarget(&window).isEmpty()) << "没有上屏的视图时没有目标可给";
 }
 
 TEST(ModelViewerTest, EachDocumentViewOwnsItsOwnRenderArea)

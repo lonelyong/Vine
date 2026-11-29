@@ -11,7 +11,7 @@
 ### 1.1 Problem and background
 
 A tab's identity is a **title string** and its order is **append**: `RibbonBar::addTab()` can only put a tab at the end, and `RibbonTab` / `RibbonGroup` have no id.
-So a plugin cannot say "I go before Help", cannot reliably find "Help" to add something into it, and every reference breaks when the title changes (translation, rename) — app_shell builds "plugins / help" in `load()` and model_viewer appends "model" in `postLoad()`, which is exactly how "model" ends up after "help".
+So a plugin cannot say "I go before Help", cannot reliably find "Help" to add something into it, and every reference breaks when the title changes (translation, rename) — at the time, app_shell built "plugins / help" in `load()` and model_viewer appended "model" in `postLoad()`, which was exactly how "model" ended up after "help". (model_viewer no longer adds a tab: the display commands and their group live in app_shell's View tab.)
 
 ### 1.2 Goals
 
@@ -282,8 +282,8 @@ See `../backlog/appfw-ribbon.md`; it is the one list of what is not in the code,
 - `src/fw/appfw/sdk/vine/appfw/gui/RibbonPlacement.hpp`
 - `src/fw/appfw/sdk/vine/appfw/gui/Gui.hpp` (`RibbonTabRole`, `RibbonTabPolicy`)
 - `src/fw/appfw/src/gui/RibbonBar.cpp` (the resolver and the physical mirror)
-- `src/plugins/app_shell/src/AppShellUi.cpp` (the standard catalogue)
-- `src/plugins/model_viewer/src/ModelViewerPlugin.cpp` (`before(Help)`, the checked-state provider of the five shading buttons)
+- `src/plugins/app_shell/src/AppShellUi.cpp` (the standard catalogue: View / Plugins / Help, the Display group and the checked-state providers of the five shading buttons)
+- `src/plugins/app_shell/src/commands/ShadingModeCommands.hpp` (`isCurrentShadingMode`, the provider the buttons use)
 
 ### 10.2 Documents and ADRs
 

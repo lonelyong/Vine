@@ -181,6 +181,9 @@
 
 - Tab/group identity, roles and order: see `.ai/design/appfw-ribbon.md`; the standard catalogue lives in
   app_shell and a plugin tab anchors with a role.
+- Display modes are a base capability: the five `set_shading_*` commands live in `app_shell` (shared), declare
+  `NeedsView` only (no `document_types`) and cast the target view to `gui::View3D`; the shell's View tab hosts
+  their buttons. `model_viewer` owns no ribbon contribution.
 - The state of a `setCommand()` item (button, menu item, Backstage) is **derived**: enabled follows
   `isCommandEnabled()` plus the `NeedsDocument` / `NeedsView` requirement on the dispatch target, the tooltip
   follows the description and the checked state comes from `setCheckedProvider()`; the implementation exists
