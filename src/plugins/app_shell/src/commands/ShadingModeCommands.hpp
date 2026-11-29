@@ -100,7 +100,7 @@ class ShadingModeCommand : public Command
 class SetShadingLitCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
-    VN_DECLARE_COMMAND(SetShadingLitCommand, u8"set_shading_lit")
+    VN_DECLARE_COMMAND(SetShadingLitCommand, kShadingModeLitCommand)
 
   public:
     String description() const override
@@ -119,7 +119,7 @@ class SetShadingLitCommand : public ShadingModeCommand
 class SetShadingFlatCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
-    VN_DECLARE_COMMAND(SetShadingFlatCommand, u8"set_shading_flat")
+    VN_DECLARE_COMMAND(SetShadingFlatCommand, kShadingModeFlatCommand)
 
   public:
     String description() const override
@@ -138,7 +138,7 @@ class SetShadingFlatCommand : public ShadingModeCommand
 class SetShadingUnlitCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
-    VN_DECLARE_COMMAND(SetShadingUnlitCommand, u8"set_shading_unlit")
+    VN_DECLARE_COMMAND(SetShadingUnlitCommand, kShadingModeUnlitCommand)
 
   public:
     String description() const override
@@ -157,7 +157,7 @@ class SetShadingUnlitCommand : public ShadingModeCommand
 class SetShadingNormalsCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
-    VN_DECLARE_COMMAND(SetShadingNormalsCommand, u8"set_shading_normals")
+    VN_DECLARE_COMMAND(SetShadingNormalsCommand, kShadingModeNormalsCommand)
 
   public:
     String description() const override
@@ -176,7 +176,7 @@ class SetShadingNormalsCommand : public ShadingModeCommand
 class SetShadingWireframeCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
-    VN_DECLARE_COMMAND(SetShadingWireframeCommand, u8"set_shading_wireframe")
+    VN_DECLARE_COMMAND(SetShadingWireframeCommand, kShadingModeWireframeCommand)
 
   public:
     String description() const override

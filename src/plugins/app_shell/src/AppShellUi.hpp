@@ -15,10 +15,12 @@ class ConsolePanel;
 } // namespace gui
 
 /**
- * @brief Builds the app shell Ribbon tabs and their command buttons.
+ * @brief Builds the shell's standard Ribbon catalogue: View (the base display group), Plugins and Help (terminal).
  *
- * Each button is bound to a registered command name; adding an entry is a
- * single addCommandButton() call. Tabs and groups are created in a fixed order.
+ * The catalogue belongs to the host (appfw-ribbon.md §2.6): a plugin anchors to a role, never to these titles. Each
+ * button is bound to a registered command name and its state follows that command (appfw-command-binding.md);
+ * adding an entry is a single addCommandButton() call. The display buttons are the shell's own commands: they own
+ * no view, they drive whatever 3D area the dispatch target answers through `gui::View3D`.
  *
  * @param wnd Target main window; its RibbonBar receives the tabs.
  */

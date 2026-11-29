@@ -262,6 +262,7 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 | `test_plugin` | every host | test commands | test commands | none; `NeedsView` where declared |
 
 - **Behaviour**: `app_shell` loads in every host; `load()` builds its GUI only with `Widgets`; `postLoad()` opens a command-line document only with a window; commands stay registered. `demo_plugin` registers its document type, openers and commands in every host and creates its view only with `Widgets` / `Render`. `model_viewer` registers the same facts inside the `model-viewer` product only (its root decides visibility, §2.14). No split into `model_core` / `demo_core` is required for this design.
+- **Boundary**: the shell owns the standard catalogue (View / Plugins / Help), the docks, the console routing and the base display commands; it owns no content view or render surface. A document's view belongs to the content plugin that registered it (one document, one view, its own resources), and a display command owns no area either - it asks the dispatch target for `gui::View3D` and refuses when the cast fails.
 - **Constraints** (C2, C12): the guard is `Application::hasCapability()`; a contribution that cannot be optional is a separate plugin (or a packaging case), not a whole-plugin capability field.
 - **Requirements** (R12, R15): the CLI can load the shell and content plugins; the GUI still builds the shell and views.
 - **Acceptance** (T2, T6, T14, T20, T21, T22).

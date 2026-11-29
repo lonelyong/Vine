@@ -297,6 +297,7 @@ Discovery, loading, disabling, skipping and unloading, the configuration and dat
 - No per-plugin library subdirectory (with private dependencies); the install RPATH is already reserved for it.
 - No file copying at install time (registration is by path).
 - A product id must be set in both the build and the app; a mismatch leaves the product root unscanned (the listing shows the shared plugins only).
+- `app_shell` and `test_plugin` declare their plugin and command classes in `vn::appfw`, so a reader cannot separate a plugin's own vocabulary from the framework's (`demo_plugin` uses `vn::demo`, `model_viewer` uses `vn::model_viewer`). The classes are module-local and no code outside the plugin names them, so the rename to `vn::app_shell` / `vn::test_plugin` changes no behaviour; it waits for a change that already touches those class lists (trigger: the next functional edit to either plugin's classes), so the rename does not become a batch of its own.
 
 ### 9.3 Compatibility / migration
 

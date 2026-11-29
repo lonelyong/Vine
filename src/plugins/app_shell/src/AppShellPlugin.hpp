@@ -7,17 +7,18 @@
 VN_APPFW_NS_BEGIN
 
 /**
- * @brief App shell plugin: provides base GUI functionality (plugin info
- * viewer, configuration window) and adds two Ribbon buttons on the main
- * window to trigger them.
+ * @brief App shell plugin: the product's standard UI and its base display commands.
  *
- * The plugin is a thin orchestrator: the Ribbon/workspace UI is built by
- * AppShellUi, the console-log routing (config item, config sync, sink) is
- * owned by ConsoleLogRouter.
+ * The plugin is a thin orchestrator: the Ribbon/dock catalogue is built by AppShellUi, the console-log routing
+ * (config item, config sync, sink) is owned by ConsoleLogRouter, and the display commands (`set_shading_*`) live
+ * under `commands/` next to the shell's other commands.
  *
- * It owns the SHELL and nothing that is drawn inside it: a plugin that contributes content to the central 3D view does
- * that from its own load() (the view is published by buildAppShellDock()), and the render session comes up in
- * postLoad(), once every plugin has loaded.
+ * It owns the SHELL and no area: the standard catalogue (View / Plugins / Help), the docks, the console routing and
+ * the application-level choices (which backend the process names, which document `--open` shows). A document brings
+ * its own view and render surface - one document, one view, its own resources (appfw-document-model.md §7/§9) - so
+ * the central area is the document host's and the content plugin owns what it draws. The display commands are no
+ * exception: they own no view either, they drive whatever 3D area the dispatch target answers through
+ * `gui::View3D`.
  */
 class AppShellPlugin : public Plugin {
     VN_OBJECT_META_DECL;
@@ -39,21 +40,22 @@ class AppShellPlugin : public Plugin {
     vn::async::Task<void> load(PluginLoadContext* context) override;
 
     /**
-     * @brief Brings the shell's render session up - after every plugin has loaded.
+     * @brief Opens the document named on the command line, once every plugin has loaded.
      *
-     * WHY HERE: the pipelines are built from the passes the content plugins register, so the session cannot come up
-     * before they have all had their load(). postLoad() is the first moment that is true (the manager runs it once the
-     * whole load pass is done) and it is still adjacent to the main window going up, which the attach needs.
+     * WHY HERE: a document's type, openers and view are registered by plugins, so the open cannot run before the
+     * whole load pass is done; the manager runs postLoad() at exactly that point. Opening here also builds the
+     * document's render session before the first paint, which is what lets the first frame be the off-screen warm-up
+     * frame (see `openDocumentFromCommandLine()` in AppShellUi.hpp).
      *
-     * @param context Load context exposing host capabilities.
-     * @return A task that completes when the session is attached (or was reported as not attachable yet).
+     * @param context Load context (the open goes through the application's document manager).
+     * @return A task that completes when the document (if one was named) is shown.
      */
     vn::async::Task<void> postLoad(PluginLoadContext* context) override;
 
     void unload(PluginLoadContext* context) override;
 
   private:
-    /// Dock layout built by load() and brought up by postLoad() (owned by the window's dock manager).
+    /// Dock layout built by load() (owned by the window's dock manager).
     AppShellDock dock_;
 };
 
