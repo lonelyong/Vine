@@ -56,7 +56,7 @@ class VN_APPFW_API Application : public Object {
      * AppConfig::organization, the default organization when the config sets none), builds the managers, and the leaf
      * constructor creates the Qt application object (see the protected constructor and initialize()), which is why no
      * Qt object may exist when this runs. The configuration file is loaded last (see AppConfig::config_file and
-     * AppConfig::persist_config).
+     * AppConfig::config_persistence).
      *
      * A host has nothing left to call before run().
      *
@@ -185,9 +185,9 @@ class VN_APPFW_API Application : public Object {
      * The whole startup phase happens inside the loop, because the window system needs it: a window is on screen only
      * once the loop has dispatched the notification that says so, and what depends on a window being on screen - the
      * plugin load, an embedded render surface - can only run after that. So run() posts one step and starts the loop;
-     * that step walks the boot's three phases in order (startupStart(), startup(), startupEnd()), each of them deciding
-     * on the main thread when the next one may run. A host without a window walks the same three, which is what makes the
-     * two differ only in what goes on screen.
+     * that step walks the boot's beats in order (startupStart(), startup(), startupEnd(), then the serving beat
+     * started()), each of them deciding on the main thread when the next one may run. A host without a window walks the
+     * same beats, which is what makes the two differ only in what goes on screen.
      *
      * The loop keeps turning for the whole boot except where a phase has to block it: the plugin load runs on the main
      * thread (a plugin's load() builds windows and views) - so what the boot reports, and anything the user does, stays
@@ -197,7 +197,7 @@ class VN_APPFW_API Application : public Object {
      * work takes, which is the "the window does not repaint, the progress does not update" case this shape exists to
      * avoid.
      *
-     * The boot also loads the plugins (AppConfig::load_plugins) as the first thing its second phase does, which is what
+     * The boot also loads the plugins (AppConfig::plugins.load) as the first thing its second phase does, which is what
      * lets a host call run() and nothing else.
      *
      * One run() per Application, because run() owns the teardown: it ends with shutdown(), which unloads the plugins and
@@ -256,6 +256,56 @@ class VN_APPFW_API Application : public Object {
      * @return The application info; it lives as long as the Application.
      */
     const AppInfo& appInfo() const;
+
+    /**
+     * @brief Returns this product's resolved host profile.
+     *
+     * @details
+     * - The value is what the leaf resolved from `AppConfig::host`: a GUI leaf always carries `Widgets`; a headless leaf
+     *   carries only what the product declared.
+     * - This is the fact a plugin branches on for its contributions; `HostKind` is identity and policy metadata, never
+     *   the criterion of a loadability or availability decision.
+     *
+     * @return The host profile; it lives as long as the Application.
+     */
+    const AppHost& host() const;
+
+    /**
+     * @brief Reports whether the running process provides a host capability.
+     *
+     * @details
+     * - This is the plugin-side spelling of `host().capabilities & capability`, so a contribution guard and a
+     *   `CommandRequirements::host_capabilities` value cannot disagree about what the process provides.
+     *
+     * @param capability Capability to test; `HostCapability::None` is always provided.
+     * @return true when the process provides it.
+     */
+    bool hasCapability(HostCapability capability) const;
+
+    /**
+     * @brief Returns the product-level plugin policy.
+     *
+     * @details
+     * - The product's selection is one of three layers: this policy, the user's `plugins.disabled` preference and the
+     *   run override (`PluginManager::setSkipList()`). `PluginManager` applies them in that order.
+     *
+     * @return The policy; it lives as long as the Application.
+     */
+    const PluginPolicy& pluginPolicy() const;
+
+    /**
+     * @brief Returns whether the configuration file is read and/or written.
+     *
+     * @return The persistence mode this run was built with.
+     */
+    ConfigPersistence configPersistence() const;
+
+    /**
+     * @brief Returns the product id that names the product plugin domain.
+     *
+     * @return The id; empty when this process uses only the shared plugin domain.
+     */
+    const String& productId() const;
 
     /**
      * @brief Returns the application's service manager.
@@ -557,7 +607,7 @@ class VN_APPFW_API Application : public Object {
     /**
      * @brief Phase two of the boot: loads the plugins, runs the host's startup work, and returns when both are through.
      *
-     * The framework's part is the plugin load (AppConfig::load_plugins), which runs on the main thread because a plugin's
+     * The framework's part is the plugin load (AppConfig::plugins.load), which runs on the main thread because a plugin's
      * load() builds windows, views and render surfaces; it is the first thing the phase does, so the commands, services
      * and UI the plugins register are there before anything the host adds.
      *
@@ -606,12 +656,29 @@ class VN_APPFW_API Application : public Object {
      */
     virtual vn::async::Task<void> startupEnd();
 
+    /**
+     * @brief Beat four: the boot is over and the host serves.
+     *
+     * @details
+     * - Called once, after the startup progress sink is closed: it is the first point where a host may run a top-level
+     *   command, because the boot's sink is a foreground ProgressHost and the serialization gate refuses ordinary
+     *   commands while it is current. A host whose whole job begins when the boot is over - the CLI's command dispatch
+     *   and REPL - does its work here and calls exit() when it is done; the GUI, whose work is the running window, leaves
+     *   the default (nothing) and keeps serving through its event loop.
+     * - A host that needs the boot's reporting while it works still does that work in startup(); this beat is for work
+     *   that must not hold the boot's foreground slot.
+     * - An exception here is a failure of the host's serving phase: the application exits with the startup-failure code.
+     *
+     * @return A task that completes when the host's serving phase is done; the loop keeps running until the host exits.
+     */
+    virtual vn::async::Task<void> started();
+
   private:
-    /// Walks the boot's three phases (startupStart() -> startup() -> startupEnd()); the order lives in this one place
-    /// and it is flat: the three phases, each followed by a return to the application thread, read as a sequence under
-    /// a single `try`.
+    /// Walks the boot's beats (startupStart() -> startup() -> startupEnd(), then the serving beat started()); the order
+    /// lives in this one place and it is flat: each beat followed by a return to the application thread reads as a
+    /// sequence under a single `try`.
     ///
-    /// The three cannot be three bare calls: a phase returning is not a phase being done (the first one waits for what
+    /// The phases cannot be bare calls: a phase returning is not a phase being done (the first one waits for what
     /// the boot puts up to be really on screen), and in an ordinary function "the next statement" means "after the
     /// previous one returned", so a flat sequence of phases that suspend is not expressible. The coroutine straightens
     /// "wait for the next phase" into `co_await`: the loop keeps turning while the boot waits, which is what "wait for
@@ -685,7 +752,7 @@ class VN_APPFW_API Application : public Object {
     void cancelStartup();
     /// Creates the boot's progress sink (idempotent: an existing one is returned). For the startup sequence only - the
     /// sink's lifetime is the startup phase's, and a host does not create one ahead of time (that would make `isBusy()`
-    /// true before the boot, which refuses every top-level command); report from inside the three phases instead.
+    /// true before the boot, which refuses every top-level command); report from inside the startup beats instead.
     ///
     /// @return The application's progress sink.
     StartupProgress* beginStartupProgress();

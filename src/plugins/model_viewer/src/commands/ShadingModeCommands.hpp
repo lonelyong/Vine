@@ -49,9 +49,10 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode);
  * `registerCommand<T>()`：一处说得清、可读、用例也能照做（见 ModelViewerPlugin）。名字是下面那几个常量。
  *
  * **作用在哪个视图上**：**派发时解析出的目标**（`CommandExecutionContext::target()`）—— 目标是视图，视图
- * 自己回答它那块 3D 区（`DocumentView::renderControl()`），一块渲染区只画一幅画（多格已下线，见
+ * 实现 `gui::View3D` 时才有那块 3D 区（命令 cast 接口，失败就是“没有”），一块渲染区只画一幅画（多格已下线，见
  * `RenderArea`）。命令因此不需要认识任何具体视图类，也不需要问“谁是当前窗口”：目标随执行走，两个窗口/两个
- * 窗格各答各的。前提用 `CommandFlags::NeedsView` 声明，缺 3D 区时由框架统一拒绝（不再在这里写空链判断）。
+ * 窗格各答各的。前提用 `CommandFlags::NeedsView` 声明“需要呈现目标”，缺视图时由框架统一拒绝；“这块视图有没有
+ * 3D 区”是命令自己的判断（`gui::View3D`，框架不含视图种类），在 execute() 开头返回 NotApplicable。
  *
  * 剩下的一道守卫是**类型**：
  *
@@ -78,6 +79,9 @@ class ShadingModeCommand : public vn::appfw::Command {
     {
         return vn::appfw::CommandFlags::NeedsView;
     }
+
+    /// The type is a declared requirement (the body keeps its defensive check): a demo document never reaches the body.
+    vn::appfw::CommandRequirements requirements() const override;
 
     /// 执行：设目标视图那条链的着色模式（见类注释里的守卫与"改哪条链"）。
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;

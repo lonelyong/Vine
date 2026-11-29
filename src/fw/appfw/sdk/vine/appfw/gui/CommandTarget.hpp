@@ -16,9 +16,10 @@ VN_APPFWGUI_NS_BEGIN
  * - The window's central document host knows which view is on screen, and that view is the presentation a command
  *   acts on: `target.document` is its document and `target.view` is the view itself. The document is taken FROM the
  *   view on purpose - a view knows its document, the reverse is not true (see ADR-2026-10-24-command-target.md).
- * - `target.view` is filled only when the view has a render control, i.e. when there is a 3D area to act on. A 2D
- *   view therefore resolves to a document-only target, and `CommandFlags::NeedsView` refuses uniformly instead of
- *   every 3D command discovering the missing control itself.
+ * - `target.view` is the current view whenever one is shown, and nothing else about it is summarized: an ability the
+ *   command needs (a 3D area = `gui::View3D`, a render mode, an editable selection) is asked of the view through the
+ *   interface that names it, never through a taxonomy the framework keeps. `NeedsView` declares PRESENCE; the command
+ *   checks the ability itself and refuses with `NotApplicable` when the cast fails.
  * - Nothing shown, central area not ours, or no window at all (a console-only host) resolves to an EMPTY target -
  *   a legal state, not a failure: document-level commands still run, view-level ones get the uniform refusal.
  * - Resolution happens at DISPATCH time and travels with the execution, so a command never asks "what is current"
@@ -55,10 +56,8 @@ inline vn::appfw::CommandTarget resolveCommandTarget(MainWindow* window)
         return target;
     }
 
-    target.document = &view->document();
-    if (view->renderControl() != nullptr) {
-        target.view = view;
-    }
+    target.document  = &view->document();
+    target.view      = view;
     return target;
 }
 
@@ -70,7 +69,11 @@ inline vn::appfw::CommandTarget resolveCommandTarget(MainWindow* window)
  *   target without importing GUI types (see CommandTarget in `vine/appfw/Command.hpp`).
  *
  * @param target Target handed to the execution.
- * @return The view, or null when the target has no presentation with a 3D area.
+ * @return The view, or null when the target has no presentation.
+ *
+ * @note This is also where a view ability is asked for: cast the returned view to the capability interface that
+ *       names the ability (for the 3D area: `dynamic_cast<gui::View3D*>(view)`, see `View3D.hpp`), and refuse with
+ *       `NotApplicable` when that answers null.
  */
 inline DocumentView* targetView(const vn::appfw::CommandTarget& target)
 {

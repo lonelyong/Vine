@@ -1,7 +1,7 @@
 # The display state of a command item
 
 > **Status**: current
-> **Last verified**: 2026-10-28
+> **Last verified**: 2026-11-29
 > **Scope**: how a command item (a button, a drop-down or application-menu entry, a Backstage item) derives its enabled / tooltip / checked state from `CommandManager` and from this dispatch's target; not the identity and placement of ribbon tabs and groups (see `appfw-ribbon.md`).
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `gui/RibbonButton.hpp`, `gui/RibbonAction.hpp`, `src/fw/appfw/src/gui/CommandBinding.hpp`; the cases in `tests/test_gui`.
 > **Backlog**: `../backlog/appfw-ribbon.md`
@@ -17,7 +17,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 - One rule: the item that called `setCommand(name)` is a **view** of the command, and its display state is derived in one place.
 - Every kind of command item is covered: ribbon buttons, drop-down items, application-menu items, Backstage items, quick-access items.
-- A target requirement (`NeedsDocument` / `NeedsView`) is judged against **this dispatch's target**, and a missing target only greys the item out without touching the preference.
+- A command's declared availability (`CommandRequirements`: target, document types, host capabilities, interactive) is judged against **this dispatch's context**, and a missing fact only greys the item out without touching the preference.
 - The tooltip follows the command's description; the checked state comes from an optional provider, with no "radio group" model introduced.
 
 ### 1.3 Non-goals
@@ -43,12 +43,12 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 - What: `RibbonButton` and `RibbonAction` each hold an internal `detail::CommandBinding` (`src/gui/CommandBinding.hpp`) that subscribes, computes and writes back. They only supply the callback that puts the state onto the native control.
 - Why: if buttons and menu / Backstage items each wrote their own copy, a rule such as `NeedsDocument` would sooner or later be updated in one place only.
-- Boundary: it is a GUI-layer internal type and adds no public API; the command layer (`CommandManager`) knows nothing about widgets.
+- Boundary: it is a GUI-layer internal type and adds no public API; the command layer (`CommandManager`) knows nothing about widgets. The evaluation itself is the command layer's: `CommandRequirements::evaluate()` (see `appfw-app-hosts.md` §2.13), so the binding, the manager and `--list-commands` answer from one rule.
 
 ### 2.3 What is derived is the display state, not the persisted preference (G1, G4)
 
-- What: `enabled = isCommandEnabled(name)`, minus the case where `NeedsDocument` / `NeedsView` is not satisfied by the current target.
-- Why: the disable preference belongs to the user (it is written into the configuration); a missing target belongs to the context, and mixing the two turns "cannot be clicked for now" into "permanently disabled".
+- What: `enabled = isCommandEnabled(name)`, minus the case where the command's effective `CommandRequirements` are not satisfied by the current context.
+- Why: the disable preference belongs to the user (it is written into the configuration); a missing target / document type / host capability belongs to the context, and mixing the two turns "cannot be clicked for now" into "permanently disabled".
 - Boundary: a refresh only calls `QWidget/QAction::setEnabled` and never writes back to the manager; `NotApplicable` is not a disable either.
 
 ### 2.4 Refreshes are driven by manager events, marshalled when they cross a thread (G11)
@@ -81,8 +81,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | Enabled state follows the command | registration, user preference and target requirement decide together | landed |
-| F2 | Target requirements grey the item out | a `NeedsDocument` / `NeedsView` command with no target only greys the item | landed |
+| F1 | Enabled state follows the command | registration, user preference and declared requirements decide together | landed |
+| F2 | Declared requirements grey the item out | a command whose `CommandRequirements` the current context does not satisfy is greyed, not refused after the click | landed |
 | F3 | The description as the tooltip | the caller may take over | landed |
 | F4 | The checked-state provider | re-evaluated on every refresh | landed |
 | F5 | Every item kind covered | buttons, drop-down items, application menus, Backstage | landed |
@@ -95,12 +95,12 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Acceptance** (T1): `GuiTest.RibbonItemsFollowTheCommandState`.
 - **Caveat** (N1): an item built while its command is not yet registered starts greyed out and recovers when the registration event arrives.
 
-### 3.1.2 F2 Target requirements grey the item out
+### 3.1.2 F2 Declared requirements grey the item out
 
-- **Behaviour**: `CommandFlags` come from `CommandManager::commandFlags()`; the target comes from `resolveCommandTarget(MainWindow::current())`.
+- **Behaviour**: the effective `CommandRequirements` and the declared answer come from `CommandManager::commandRequirements()` / `commandAvailability()`; the target comes from `resolveCommandTarget(MainWindow::current())`, and the host capabilities and interactive answer from the application.
 - **Constraints** (C2): only the item's clickability is lowered; the command's state is unchanged and nothing is written to the configuration.
-- **Requirements** (R2): `NeedsDocument` looks at `target.document`, `NeedsView` at `target.view` (a view counts only when it has a 3D area).
-- **Acceptance** (T2): `GuiTest.RibbonItemsFollowTheResolvedTarget`.
+- **Requirements** (R2): the binding calls `CommandRequirements::evaluate()`; `NeedsDocument` / `NeedsView` are merged into the effective value by the manager (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the refusal reason feeds the tooltip.
+- **Acceptance** (T2): `GuiTest.RibbonItemsFollowTheResolvedTarget`; `test_cli.ListCommandsReportsRequirementsAndAvailability` answers from the same evaluator.
 - **Caveat** (N2): the current document with no view resolves to an empty target (`resolveCommandTarget` takes the document from the view).
 
 ### 3.1.3 F3 The description as the tooltip
@@ -157,7 +157,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 ### 5.2 Requirements (R#)
 
 - R1: after a registration or enable change the item becomes clickable again by itself.
-- R2: a missing target greys the item out without rewriting the command.
+- R2: an unsatisfied declared requirement greys the item out without rewriting the command.
 - R3: a change of description reaches the tooltip; once the caller takes over, its text is kept.
 - R4: the checked state is re-evaluated after the command executes.
 - R5: the rule for every command item has one implementation, `CommandBinding`.

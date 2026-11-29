@@ -78,17 +78,13 @@ void CommandBinding::refresh()
 
     bool enabled = manager->isCommandEnabled(command_);
 
-    // NeedsDocument / NeedsView are the same declarations that turn a missing layer into NotApplicable at dispatch,
-    // so the item shows "cannot run now" exactly when the command would be refused. This disables the ITEM only: the
+    // The same evaluator the dispatcher runs: document, type, view kind, host capability and interactive input, read
+    // from the context this window resolves. A command refused here would be refused at dispatch with the same reason,
+    // which is what keeps the item's state and the command's answer one fact. This disables the ITEM only: the
     // persisted enabled preference is a different thing and is never written from here.
-    if (const auto flags = manager->commandFlags(command_); enabled && flags) {
-        const CommandTarget target = resolveCommandTarget(MainWindow::current());
-        if (vn::testFlag(*flags, CommandFlags::NeedsDocument) && target.document == nullptr) {
-            enabled = false;
-        }
-        if (vn::testFlag(*flags, CommandFlags::NeedsView) && target.view == nullptr) {
-            enabled = false;
-        }
+    if (enabled) {
+        const CommandContext context = makeCommandContext(Application::current(), resolveCommandTarget(MainWindow::current()));
+        enabled                       = manager->commandAvailability(command_, context).available;
     }
 
     const String description = manager->commandDescription(command_).value_or(String());

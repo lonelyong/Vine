@@ -38,6 +38,7 @@
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/View3D.hpp>
 
 namespace
 {
@@ -217,7 +218,7 @@ struct PaletteRestorer {
 ///
 /// 框架不建窗格注册表、不做焦点路由（appfw-render-view.md §6.4）：视图想切哪块就改自己这个指针，命令每次派发
 /// 读到的就是它 —— 这也是“多窗格时框架不用改”这句话的可执行版本。
-class TwoPaneView final : public vn::appfw::gui::DocumentView {
+class TwoPaneView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
   public:
     TwoPaneView(vn::appfw::Document& document, ViewBook& book)
       : DocumentView(document, new QWidget())
@@ -271,6 +272,26 @@ class TwoPaneView final : public vn::appfw::gui::DocumentView {
 };
 
 } // namespace
+
+/// 3D 区是**能力接口**：cast 成功就是有，失败就是没有；多窗格时由视图回答用哪一块。
+/// 这正是命令那侧唯一的判据（`dynamic_cast<gui::View3D*>(gui::targetView(target))`）。
+TEST(DocumentViewTest, The3DAreaIsAnAbilityInterface)
+{
+    TestDocument document{ vn::String(kShownType) };
+    ViewBook     book;
+
+    // 2D 视图不派生接口 ⇒ cast 失败就是“没有 3D 区”，不需要一个返回 null 的能力函数。
+    TestView plain(document, book);
+    EXPECT_EQ(dynamic_cast<vn::appfw::gui::View3D*>(&plain), nullptr);
+
+    // 3D 视图派生接口，多窗格时由视图自己回答用哪一块。
+    TwoPaneView panes(document, book);
+    auto*       area = dynamic_cast<vn::appfw::gui::View3D*>(&panes);
+    ASSERT_NE(area, nullptr);
+    EXPECT_EQ(area->renderControl(), panes.pane(0));
+    panes.usePane(1);
+    EXPECT_EQ(area->renderControl(), panes.pane(1));
+}
 
 TEST(DocumentViewTest, ATypeHasOneViewAndAnEmptyOrNullRegistrationIsRefused)
 {
@@ -441,17 +462,18 @@ TEST(DocumentViewTest, NoActiveDocumentMeansNoCommandTarget)
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     EXPECT_TRUE(vn::appfw::gui::resolveCommandTarget(&window).isEmpty()) << "没有当前文档：没有目标";
 
-    // 文档活跃，但它的视图是 2D（不回答 3D 区）⇒ 仍然没有目标：**文档活跃 ≠ 有 3D 目标**。
+    // 文档活跃 ⇒ 目标有了：文档 + 它的视图（视图在不在，就是 NeedsView 问的那个问题）。
     vn::appfw::Document* document = openDocument(documents, kShownType);
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(documents.setCurrent(document));
     ASSERT_NE(host.currentView(), nullptr) << "视图在屏幕上";
 
-    // 派发解析给出的是**只有文档**的目标：文档层有了，3D 区那层没有 —— 于是 NeedsView 的命令会得到统一拒绝，
-    // 而 NeedsDocument 的命令照常跑（2D 文档不是二等公民）。
+    // 派发解析给出的是**文档 + 视图**，不带“视图是什么种类”的摘要：目标只带引用，视图能不能做某件事由命令
+    // 问视图自己（能力接口）。
     const auto target = vn::appfw::gui::resolveCommandTarget(&window);
     EXPECT_EQ(target.document, document);
-    EXPECT_EQ(target.view, nullptr) << "2D 视图没有可作用的 3D 区";
+    EXPECT_EQ(target.view, host.currentView());
+    EXPECT_FALSE(target.isEmpty());
 
     // 文档不再活跃 ⇒ 回到"没有目标"。视图对象还在（视图不随激活消失），只是没人问它。
     ASSERT_TRUE(documents.setCurrent(nullptr));
@@ -488,13 +510,17 @@ TEST(DocumentViewTest, AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast)
     const auto first_target = vn::appfw::gui::resolveCommandTarget(&window);
     EXPECT_EQ(first_target.document, document);
     EXPECT_EQ(vn::appfw::gui::targetView(first_target), view);
-    EXPECT_EQ(vn::appfw::gui::targetView(first_target)->renderControl(), view->pane(0)) << "命令从目标拿到的就是视图当前那一块";
+    auto* first_area = dynamic_cast<vn::appfw::gui::View3D*>(vn::appfw::gui::targetView(first_target));
+    ASSERT_NE(first_area, nullptr) << "视图实现了 3D 区接口";
+    EXPECT_EQ(first_area->renderControl(), view->pane(0)) << "命令从目标拿到的就是视图当前那一块";
 
     // 用户换到第二块：视图改自己的指针，下一次派发的目标随之改答 —— 框架代码一行没动。
     view->usePane(1);
     const auto second_target = vn::appfw::gui::resolveCommandTarget(&window);
     EXPECT_EQ(vn::appfw::gui::targetView(second_target), view) << "仍然是同一个视图";
-    EXPECT_EQ(vn::appfw::gui::targetView(second_target)->renderControl(), view->pane(1)) << "另一块窗格不会让命令改错东西";
+    auto* second_area = dynamic_cast<vn::appfw::gui::View3D*>(vn::appfw::gui::targetView(second_target));
+    ASSERT_NE(second_area, nullptr);
+    EXPECT_EQ(second_area->renderControl(), view->pane(1)) << "另一块窗格不会让命令改错东西";
 }
 
 // ============ 多文档：tab 与浮动 ============

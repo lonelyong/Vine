@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <memory>
 #include <stop_token>
+#include <vector>
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/HostProfile.hpp>
 #include <vine/async/Task.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -88,11 +90,15 @@ enum class CommandFlags : std::uint32_t
     NeedsDocument = 1 << 3,
 
     /**
-     * @brief Acts on the presentation (a view's 3D area) the dispatch resolved.
+     * @brief Acts on the presentation the dispatch resolved.
      *
      * Refused with NotApplicable when the execution carries no view - a console command, a headless run
      * and a window with no document open all have none. The view is read through
      * CommandExecutionContext::target().
+     *
+     * This declares PRESENCE only. What the view can do - a 3D area, a render mode, an editable selection - is
+     * asked of the view itself: it implements the interface that names that ability, and the command checks the
+     * cast at the start of its body and refuses with NotApplicable when it fails (see CommandTarget).
      */
     NeedsView = 1 << 4
 };
@@ -143,12 +149,11 @@ enum class CommandStatus : std::uint8_t
      * Set a message explaining what the context was missing; the host shows it. An empty
      * message means "nothing to say" and is reported as silence rather than as a failure.
      *
-     * The command decides this itself, by looking at the context it runs in: "the current document
-     * is not a mesh" is a check the command makes (application()->documentManager()->current()
-     * and its typeId()), not something the framework filters for it. The SDK carries no
-     * applicable-document-type metadata on commands on purpose: the filter then lives next to the
-     * logic that needs it, and this class's vtable stays as it is for plugins built against an
-     * earlier ABI.
+     * A STATIC condition ("only model documents", "only with widgets") belongs in CommandRequirements,
+     * where the UI and the CLI can see it before the command runs. This status is for the DYNAMIC half:
+     * a condition that depends on state the declaration cannot name (a selection, an edit mode, a
+     * backend that failed to come up) - including a capability interface the target does not
+     * implement, which the command checks at the start of its body.
      */
     NotApplicable,
 };
@@ -222,6 +227,41 @@ class VN_APPFW_API CommandResult {
 };
 
 /**
+ * @brief Why a command is not available in a context.
+ *
+ * @details
+ * - One reason per check, in the evaluator's fixed order (document, type, view, host capability, interactive), so the
+ *   refusal text a user sees is deterministic rather than "whichever check happened to run first".
+ * - `None` accompanies `available = true`; the remaining values are the only refusals the declared half can produce.
+ *   A dynamic refusal stays a `NotApplicable` result from the command and is not one of these codes.
+ */
+enum class CommandAvailabilityReason : std::uint8_t
+{
+    None,
+    NotRegistered,
+    Disabled,
+    NeedsDocument,
+    WrongDocumentType,
+    NeedsView,
+    MissingHostCapability,
+    NotInteractive,
+};
+
+/**
+ * @brief The answer `CommandRequirements::evaluate()` gives for one context.
+ */
+struct CommandAvailability {
+    /// Whether the command may run in the context the answer was computed for.
+    bool available = true;
+
+    /// Which check refused it; `None` when available.
+    CommandAvailabilityReason reason = CommandAvailabilityReason::None;
+
+    /// Human-readable explanation for the UI tooltip and the CLI listing; empty when available.
+    String detail;
+};
+
+/**
  * @brief What an execution acts on: a document, its presentation, or neither.
  *
  * @details
@@ -232,6 +272,11 @@ class VN_APPFW_API CommandResult {
  *   is current at run time": the two differ as soon as a second window or a second pane exists.
  * - The view is an opaque Object here on purpose: the command layer names the target without importing GUI types.
  *   GUI code reads it typed through `gui::targetView(target)`.
+ * - The target carries REFERENCES ONLY, never a summary of what they can do. A command asks the object itself:
+ *   `obj_cast<T>(target.document)` for a document ability, and a capability interface implemented by the view for a
+ *   presentation ability (`gui::targetView(target)` then `dynamic_cast`). An object that does not implement an
+ *   interface cannot be operated through it, so the cast IS the capability answer; the framework keeps no
+ *   capability taxonomy of its own.
  */
 struct CommandTarget {
     /// The document the execution acts on, or nullptr.
@@ -250,6 +295,101 @@ struct CommandTarget {
         return document == nullptr && view == nullptr;
     }
 };
+
+/**
+ * @brief The facts a command's availability is evaluated against.
+ *
+ * @details
+ * - Built once by the dispatcher (`makeCommandContext()`), so a plugin guard, a command declaration and a listing all
+ *   answer from the same host profile and target.
+ * - `application` is borrowed for the call; the target's layers are borrowed the same way (they are what the dispatch
+ *   resolved, not owned copies).
+ * - The document type is read from the target, not stored beside it: two copies of that fact could disagree.
+ */
+struct CommandContext {
+    /// The application whose host profile and user IO answer the host facts; may be null in a fixture.
+    Application* application = nullptr;
+
+    /// What the execution acts on.
+    CommandTarget target;
+
+    /// What the running process provides (`Application::host().capabilities`).
+    HostCapability host_capabilities = HostCapability::None;
+
+    /// Whether user input can be requested (a terminal, a window); false in a pipe or a batch run.
+    bool interactive = false;
+
+    /**
+     * @brief Returns the type id of the target document, or an empty string when there is none.
+     *
+     * @return The document type id the availability checks and the command body both read.
+     */
+    String documentType() const;
+};
+
+/**
+ * @brief The facts a command declares about where it can run.
+ *
+ * @details
+ * - Every field is a fact the FRAMEWORK can evaluate without knowing a presentation or a plugin: target presence,
+ *   document identity, host capability and interactive input. What an object can DO is not declared here - a command
+ *   asks the object through a capability interface and refuses with a reason when it does not implement it (see
+ *   CommandTarget).
+ * - `needs_document` and `needs_view` are declared here as well as by the legacy `CommandFlags::NeedsDocument` /
+ *   `NeedsView`; `Command::effectiveRequirements()` merges both spellings, so a command may migrate one flag at a time
+ *   and the manager always evaluates the union.
+ * - A non-empty `document_types` implies `needs_document`: naming the types a command accepts is already a statement
+ *   that a document must be open, and `evaluate()` reads the two together instead of trusting the caller to set both.
+ * - `document_types` holds `Document::typeId()` values - IDENTITY, not ability (use an interface for "anything
+ *   exportable"); empty means any document.
+ * - `host_capabilities` is a required subset: empty means any host, otherwise every declared bit must be provided.
+ * - `interactive` means the command prompts the user; the console implementation answers it from the terminal.
+ */
+struct CommandRequirements {
+    /// Whether the command needs an open document; implied by a non-empty `document_types`.
+    bool needs_document = false;
+
+    /// Whether the command needs a presentation target; what that view can do is the command's own check.
+    bool needs_view = false;
+
+    /// Document type ids the command accepts; empty = any type.
+    std::vector<String> document_types;
+
+    /// Host capabilities the command needs; empty = any host.
+    HostCapability host_capabilities = HostCapability::None;
+
+    /// Whether the command asks the user for input while it runs.
+    bool interactive = false;
+
+    /**
+     * @brief Evaluates the declaration against one context.
+     *
+     * @details
+     * - The checks run in a fixed order: document presence, document type, view presence, host capability,
+     *   interactive input. The first failure wins, so the refusal is deterministic and the reason is the most specific
+     *   fact that is missing.
+     * - This is the declared half only. A dynamic condition (selection count, edit mode, backend state) belongs in
+     *   `Command::availability()` or the body and is reported separately.
+     *
+     * @param context The facts of one dispatch or one listing row.
+     * @return The answer; `available` is true when every declared fact is satisfied.
+     */
+    CommandAvailability evaluate(const CommandContext& context) const;
+};
+
+/**
+ * @brief Builds the availability context of one dispatch or listing row.
+ *
+ * @details
+ * - One factory, so the host capabilities, the interactive answer and the target are read the same way everywhere.
+ * - The application may be null (a fixture constructing a context by hand); the result then carries no host
+ *   capabilities and is non-interactive.
+ *
+ * @param application Application whose host profile is read; may be null.
+ * @param target What the dispatch resolved (or the listing is about).
+ * @return The context.
+ */
+VN_APPFW_API CommandContext makeCommandContext(Application* application, const CommandTarget& target);
 
 /**
  * @brief Execution context handed to Command::execute().
@@ -355,6 +495,19 @@ class VN_APPFW_API CommandExecutionContext {
     virtual const CommandTarget& target() const = 0;
 
     /**
+     * @brief Returns the availability context this execution was admitted with.
+     *
+     * @details
+     * - The body reads the same facts the manager evaluated, instead of recomputing the host profile or the document
+     *   type: a command that asks `context().documentType()` cannot disagree with the declaration that admitted it.
+     * - The default implementation builds the value from `application()` and `target()`; a manager that already has it
+     *   may override this to avoid recomputing the interactive answer.
+     *
+     * @return The context of this execution.
+     */
+    virtual CommandContext context() const;
+
+    /**
      * @brief Returns the tokens that followed the command name.
      *
      * @details
@@ -431,6 +584,45 @@ class VN_APPFW_API Command : public Object {
      * @return The command flags.
      */
     virtual CommandFlags flags() const = 0;
+
+    /**
+     * @brief Declares the non-target facts the framework can evaluate before the body runs.
+     *
+     * @details
+     * - This is the declaration the UI greys an item with, the CLI lists, and the manager pre-checks. A dynamic
+     *   condition stays in availability() or the body.
+     * - The default declares nothing; a command with the legacy `NeedsDocument` / `NeedsView` flags does NOT have to
+     *   migrate: effectiveRequirements() merges the flags into this value.
+     *
+     * @return The declared requirements (target presence, document types, host capabilities, interactive input).
+     */
+    virtual CommandRequirements requirements() const;
+
+    /**
+     * @brief Returns the requirements with the legacy target flags merged in.
+     *
+     * @details
+     * - One place merges the spellings: `NeedsDocument` sets `needs_document`, `NeedsView` sets `needs_view`, and a
+     *   non-empty `document_types` sets `needs_document` too (naming the accepted types already requires a document).
+     *   The manager, the listing cache and the default availability() all read this value, so a command that only
+     *   declares flags keeps working unchanged.
+     *
+     * @return The effective requirements of this command.
+     */
+    CommandRequirements effectiveRequirements() const;
+
+    /**
+     * @brief Answers whether the command can run in the given context.
+     *
+     * @details
+     * - The default evaluates effectiveRequirements(), which is the same answer the listing shows.
+     * - A command with a dynamic condition overrides this, typically calls the base first, then adds its own check and
+     *   returns a reason. A refusal here reaches the caller as `CommandStatus::NotApplicable`, not as a failure.
+     *
+     * @param context The facts of the dispatch being admitted.
+     * @return The answer; a refusal carries the reason and a detail text.
+     */
+    virtual CommandAvailability availability(const CommandContext& context) const;
 
     /**
      * @brief Runs the command business logic.

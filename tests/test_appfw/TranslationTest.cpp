@@ -36,9 +36,9 @@ namespace
 vn::appfw::AppConfig testConfig()
 {
     vn::appfw::AppConfig config;
-    config.name           = u8"test_appfw";
-    config.persist_config = false; // 不碰开发机上的真实配置
-    config.load_plugins   = false; // 语言与插件无关
+    config.name               = u8"test_appfw";
+    config.config_persistence = vn::appfw::ConfigPersistence::None; // 不碰开发机上的真实配置
+    config.plugins.load       = false; // 语言与插件无关
     return config;
 }
 
@@ -200,8 +200,9 @@ TEST(TranslationTest, TheLanguageComesFromTheConfigurationFile)
     const auto probeUnder = [&](const char* language) {
         writeLanguageConfig(file, language);
 
-        vn::appfw::AppConfig config = testConfig();
-        config.config_file          = file;
+        vn::appfw::AppConfig config    = testConfig();
+        config.config_persistence      = vn::appfw::ConfigPersistence::ReadOnly;
+        config.config_file             = file;
 
         auto app = std::make_unique<vn::appfw::Application>(config, 1, argv);
         EXPECT_NE(app, nullptr);
@@ -230,8 +231,9 @@ TEST(TranslationTest, StandardConfigLabelsFollowTheInstalledLanguage)
     const auto probeUnder = [&](const char* language) {
         writeLanguageConfig(file, language);
 
-        vn::appfw::AppConfig config = testConfig();
-        config.config_file          = file;
+        vn::appfw::AppConfig config    = testConfig();
+        config.config_persistence      = vn::appfw::ConfigPersistence::ReadOnly;
+        config.config_file             = file;
 
         auto app = std::make_unique<vn::appfw::Application>(config, 1, argv);
         EXPECT_NE(app, nullptr);
@@ -268,8 +270,9 @@ TEST(TranslationTest, APluginCatalogComesFromThePluginItself)
     const auto file = std::filesystem::temp_directory_path() / "vine_translation_plugin_test.json";
     writeLanguageConfig(file, "zh_CN");
 
-    vn::appfw::AppConfig config = testConfig();
-    config.config_file          = file;
+    vn::appfw::AppConfig config  = testConfig();
+    config.config_persistence    = vn::appfw::ConfigPersistence::ReadOnly;
+    config.config_file           = file;
 
     auto app = std::make_unique<vn::appfw::Application>(config, 1, argv);
     ASSERT_NE(app, nullptr);
@@ -316,8 +319,9 @@ TEST(TranslationTest, AFailedBatchLoadLeavesNoCatalogInstalled)
     const auto file = std::filesystem::temp_directory_path() / "vine_translation_failed_batch_test.json";
     writeLanguageConfig(file, "zh_CN");
 
-    vn::appfw::AppConfig config = testConfig();
-    config.config_file          = file;
+    vn::appfw::AppConfig config  = testConfig();
+    config.config_persistence    = vn::appfw::ConfigPersistence::ReadOnly;
+    config.config_file           = file;
 
     // 插件目录里只有那个"构造就抛"的夹具：loadAll() 会停在 create()，然后把整批回滚。
     vn::appfw::PluginManager::setBuiltInPluginDirectory(throwingPluginDirectory());
@@ -351,8 +355,9 @@ TEST(TranslationTest, ALooseFileOverridesTheEmbeddedCatalog)
     const auto file = std::filesystem::temp_directory_path() / "vine_translation_override_test.json";
     writeLanguageConfig(file, "zh_CN");
 
-    vn::appfw::AppConfig config = testConfig();
-    config.config_file          = file;
+    vn::appfw::AppConfig config  = testConfig();
+    config.config_persistence    = vn::appfw::ConfigPersistence::ReadOnly;
+    config.config_file           = file;
 
     // 插件副本 + 同名的 `i18n_fixture_zh_CN.qm`：查找顺序是先模块旁、后模块内嵌，所以应该读到松散文件里的译文。
     const std::filesystem::path dir     = pluginDirectoryWithLooseCatalog(loose_qm);

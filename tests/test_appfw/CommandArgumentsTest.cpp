@@ -170,9 +170,9 @@ class CommandArgumentsManagerTest : public ::testing::Test {
         static char* argv[] = { arg0, nullptr };
 
         vn::appfw::AppConfig config;
-        config.name           = u8"test_appfw_command_arguments";
-        config.persist_config = false;
-        config.load_plugins   = false;
+        config.name               = u8"test_appfw_command_arguments";
+        config.config_persistence = vn::appfw::ConfigPersistence::None;
+        config.plugins.load       = false;
 
         app     = std::make_unique<vn::appfw::Application>(config, 1, argv);
         manager = app->commandManager();

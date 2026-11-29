@@ -1,0 +1,510 @@
+# vine-cli
+
+> **Status**: draft
+> **Last verified**: 2026-11-29
+> **Scope**: the `vine-cli` product: console target, identity, invocation grammar, options, exit codes, command dispatch, REPL, configuration and output streams. The host contract it consumes is `appfw-app-hosts.md`.
+> **Sources**: `src/apps/vine/src/main.cpp`, `src/apps/vine/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `tests/test_appfw`.
+> **Backlog**: `../backlog/appfw-cli.md`
+
+## 1. Overview
+
+### 1.1 Problem and background
+
+`Vine` is the only installed product, and it is a windowed one: it needs a display to start, even when the work is "open this model and print what is inside it". `tools/urdf2vine` is a non-installed developer tool with its own hard-coded argument handling, not a product surface.
+
+A console product has to answer questions a plugin cannot:
+
+- What is the process identity, and which data directory does it read?
+- How does a command line become `CommandArguments`?
+- What does success, failure, a non-applicable request or a cancellation return to the shell?
+- Where do results, logs and progress go?
+- What happens on SIGINT, on a pipe, or with no command at all?
+
+Answering them inside `Vine` would mean a GUI process pretending to be a console, and answering them inside a plugin would mean a plugin owning the process.
+
+### 1.2 Goals
+
+- An installed `vine-cli` console executable that runs on a machine with no display.
+- The same commands, arguments, history, cancellation and command requirements (target presence, document type, host capability) as the GUI.
+- A command-availability answer with a reason, shared by the GUI binding and `--list-commands`.
+- A declared invocation grammar and a stable exit-code contract.
+- A REPL for interactive use and one-shot execution for scripts and CI.
+- Read-only configuration by default, so a query never rewrites the GUI's settings.
+- Clean stream separation: results on stdout, diagnostics on stderr.
+- A thin `main.cpp`; process concerns live in one host leaf, not in the app.
+
+### 1.3 Non-goals
+
+- No rendering and no windows; the CLI declares neither `Widgets` nor `Render`.
+- No command-level JSON payloads; `--json` covers framework queries only.
+- No external subcommand executables (`vine-cli-<name>`) in this revision.
+- No shell completion scripts.
+- No new command hierarchy or a second argument parser.
+- No GUI fallback or a `--headless` mode on `Vine`.
+- No separate user configuration directory by default.
+
+### 1.4 One-paragraph conclusion
+
+`vine-cli` is a separate console product that declares `HostKind::Console`, loads every plugin, and dispatches `argv` through the existing `CommandManager` from the boot's `started()` beat. A command declares its requirements; GUI-only commands declare `host_capabilities = Widgets` and refuse with `NotApplicable` and a reason, while text and document commands run. Its `main` parses an intent, prints version/help without constructing an application, otherwise boots the headless host, runs one command or the REPL, maps the result to an explicit exit code, and exits.
+
+## 2. Design Points
+
+### 2.1 A separate console product (G1, G7)
+
+- What: `vine-cli` is a new target under `src/apps`, installed next to `Vine`, not a plugin inside it.
+- Why: a plugin cannot own `argv`, the exit code, the process identity or the decision not to create a `QApplication`. A `--headless` mode on `Vine` would still carry the GUI's identity, arguments and startup frame into every console run.
+- Boundary: the CLI shares libraries and plugins with the GUI; it does not share the GUI's process or its shell.
+
+### 2.2 A thin main: parse, declare, run (G3, G7)
+
+- What: `main` calls the invocation parser, returns early for `--version` / `--help`, builds `AppConfig`, installs diagnostics, calls `createCliApplication()`, and returns `run()`.
+- Why: the boot sequence already exists; a second copy in an app is where the next product diverges.
+- Boundary: process identity and product policy are declarations in `main`; dispatch, boot and teardown belong to the host leaf.
+
+### 2.3 Shared product identity, distinct display name (G1, G6)
+
+- What: `AppConfig::name` stays `"Vine"` so the data directory and preferences are shared; `AppConfig::product_id` is `"vine-cli"` so the product plugin root is `plugins/vine/apps/vine-cli`; `AppInfo::name` is `"Vine CLI"` so `--version` and the about text name the front end. The shared facts (process name, the build's version, copyright, licence, links, credits, the crash identity line) live in `src/apps/common` (`apps::productConfig()`); `main` supplies only the display name, the product id and the description.
+- Why: a shared plugin is installed once and visible to both products; a CLI-private plugin must be invisible to `Vine`. The product id is the one fact that separates the two, and two mains setting the same version and links is two answers to one question (G1).
+- Boundary: a product that must be isolated sets a different `AppConfig::name`; the framework does not special-case the CLI.
+
+### 2.4 One command system, two front ends (G1, G5)
+
+- What: a one-shot invocation resolves the first token through `CommandManager`, copies the remaining tokens into `CommandArguments`, and awaits `executeCommandAsync()` from the boot's `started()` beat, with a target of `{current document, no view}` and a `CommandContext` whose host capabilities are `None` and whose interactive flag comes from `UserIO`. The manager evaluates the command's requirements before the body.
+- Why: names, aliases, history, cancellation, events and command requirements already have one implementation. A second command type would fork the meaning of a command. The serving beat is required because the startup progress sink is a foreground `ProgressHost`: a command dispatched from `startup()` is refused by the serialization gate.
+- Boundary: the CLI decides how a result becomes an exit code and a stream; the command decides what the result means and declares what context it needs.
+
+### 2.5 `argv` is already tokenised (G4)
+
+- What: tokens from `argv` enter `CommandArguments` verbatim. The REPL's line is the only text that goes through `tokenizeCommandLine()`.
+- Why: the shell has already split and unquoted the arguments; re-tokenising a joined line loses quoting and reinterprets literal `-` tokens.
+- Boundary: `CommandArguments` carries tokens, not a line; `executeCommandLineAsync()` remains the text entry.
+
+### 2.6 Exit codes are a process contract (G4)
+
+- What: `Success` → 0, `Failed` → 1, usage error → 2, `NotApplicable` → 3, `Cancelled` → 130. The mapping is explicit code, not the `CommandStatus` value.
+- Why: scripts read the number; an enum value is not a process ABI, and `NotApplicable` must not look like a failure or like success.
+- Boundary: the CLI maps a command result; a command does not know process exit codes.
+
+### 2.7 Read-only configuration by default (G4, G10)
+
+- What: the CLI uses `ConfigPersistence::ReadOnly`; `--save-config` selects `ReadWrite`; `--no-config` selects `None`.
+- Why: `--list-plugins` must see the user's disabled preferences, but a query must not rewrite the GUI's file.
+- Boundary: the path can be overridden with `--config`; the persistence mode still decides whether a save happens.
+
+### 2.8 stdout for results, stderr for diagnostics (G4, G11)
+
+- What: command output, `--list-*` tables and JSON go to stdout; logs, progress, usage and errors go to stderr.
+- Why: a script can capture the result without filtering the log, and `--json` stays one parseable document.
+- Boundary: `ConsoleProgressReporter` and the logging sink already write to the console; `--quiet` and `--json` suppress the progress lines.
+
+### 2.9 The REPL is a host command (G3, G6)
+
+- What: no command and an interactive stdin enter the `repl` host command; it reads a line, calls `executeCommandLineAsync()`, prints the result, and repeats until `quit`, `exit` or EOF.
+- Why: a command chain gives the REPL cancellation, history, events and the same output path as every other command; a private loop would duplicate them.
+- Boundary: the REPL is a host registration, not a plugin and not a public SDK type.
+
+### 2.10 SIGINT cancels and exits 130 (G10, G11)
+
+- What: a POSIX signal handler writes one byte to a process-wide self-pipe (a Windows console control handler sets an event); a `QSocketNotifier` / `QWinEventNotifier` on the application thread calls `commandManager()->cancelAll()`, `userIO()->cancelPendingInput()` (a REPL parks in a read that holds no token) and `exit(130)`. `CliApplication` owns the watcher for its lifetime and restores the previous SIGINT disposition when it is destroyed.
+- Why: a console user expects Ctrl-C to stop the work, and a shell expects 130. Calling framework code from a signal handler is undefined, so the handler only wakes the application thread; the pending read is unblocked through the same call shutdown uses, because a read owns its wait and holds no cancellation token.
+- Boundary: `exit()` stops the loop; `run()` still owns teardown. The callback runs once; later signals are drained and change nothing. The pipe/event is process-wide and never closed, so a handler that was already running cannot write into a closed descriptor.
+
+### 2.11 Prompts require a TTY (G4, G11)
+
+- What: `ConsoleUserIO::isInteractive()` reports whether stdin is a terminal; a read returns `std::nullopt` when it is not, and `--non-interactive` forces that answer.
+- Why: a command that asks for a missing argument must fail in CI, not wait forever on a pipe.
+- Boundary: a command may check the same flag to produce a usage message; the console implementation owns the TTY check.
+
+### 2.12 The CLI loads plugins, not a pre-filtered subset (G5, G7)
+
+- What: every plugin in the shared domain loads, plus every plugin in the CLI product domain `plugins/vine/apps/vine-cli`; the CLI declares `HostKind::Console` and no `Widgets` / `Render`. A command's requirements decide whether it runs. `app_shell` loads and its text/document commands run; `show_commands` declares `Widgets` and refuses with `NotApplicable`.
+- Why: filtering plugins by capability loses the headless half of `app_shell` and `demo_plugin`; the command is the unit of applicability, not the plugin. The product domain keeps a CLI-private plugin invisible to `Vine`.
+- Boundary: the plugin manager still applies ABI, dependency and product policy; the CLI does not add a second capability filter.
+
+### 2.13 Command names express operations, not UI (G1, G12)
+
+- What: a command that only makes sense with a presentation target declares `NeedsView` (presence) and checks the ability it needs itself (a render control, a capability interface) - a console host never has one, so the declaration is enough there; a command for one document type declares `document_types`; a command that opens a dialog declares `host_capabilities = Widgets`; a command intended for both front ends is named for the operation (`convert`, `inspect`) rather than the widget that usually triggers it.
+- Why: a UI-shaped name in a script is misleading, and the requirements are the framework's applicability contract.
+- Boundary: the naming rule is a convention; the enforcement is the command's `CommandRequirements` plus its own dynamic `availability()`.
+
+## 3. Features
+
+### 3.1 Feature Index
+
+| # | Feature | Behaviour | Status |
+| --- | --- | --- | --- |
+| F1 | Console target | `VineCli` target, `vine-cli` output name, console subsystem, install to `bin` | implemented |
+| F2 | Invocation parsing | Global options, command, `--`, token list, usage errors | implemented |
+| F3 | Pre-boot version/help | Print and return without constructing an application | implemented |
+| F4 | Plugin and command listing | `--list-plugins`, `--list-commands` with requirements and availability, table and JSON | implemented |
+| F5 | Command dispatch | One command, target `{document, no view}`, requirements pre-check, result to exit code | implemented |
+| F6 | REPL | Host command, line tokenising, `quit` / EOF | implemented |
+| F7 | Configuration persistence | ReadOnly default, `--save-config`, `--no-config` | implemented |
+| F8 | Signals and prompts | SIGINT → cancel / 130; non-interactive reads fail | implemented |
+| F9 | Logging and crash identity | stderr logging, `vine-cli` crash name, shared product data | implemented |
+| F10 | Shell and content plugins | Load `app_shell` / `demo_plugin`; text commands run, GUI commands refuse by requirement; `model_viewer` belongs to the model-viewer product | implemented |
+
+### 3.1.1 F1 Console target
+
+- **Behaviour**: `vn_add_product(VineCli CONSOLE ID vine-cli)` configures `OUTPUT_NAME vine-cli`, `WIN32_EXECUTABLE FALSE`, `FOLDER vine/apps`, and installs to `${CMAKE_INSTALL_BINDIR}`. The same id selects the product plugin root `plugins/vine/apps/vine-cli`. The version `--version` prints is the project's (`PROJECT_VERSION`), applied once by the shared identity unit.
+- **Constraints** (C1, C2): console subsystem; no `QApplication` in the process; `AppConfig::product_id = "vine-cli"`.
+- **Requirements** (R1): `vine-cli --version` writes to stdout on Windows and Linux.
+- **Acceptance** (T1, T14): CTest smoke sees the version line.
+- **Caveats** (N7): the name avoids a case-only collision with `Vine`.
+
+### 3.1.2 F2 Invocation parsing
+
+- **Behaviour**: parse global options until the first non-option token or `--`; the first non-option token is the command; the rest are `CommandArguments`; unknown option or command is a usage error.
+
+| Option | Meaning |
+| --- | --- |
+| `-h`, `--help` | global help, no application |
+| `-v`, `--version` | product, framework and ABI line, no application |
+| `--list-commands` | command table or JSON |
+| `--list-plugins` | plugin table or JSON |
+| `--json` | framework queries only |
+| `--no-plugins` | product policy disables plugin loading |
+| `--plugins a,b` | product policy allow roots |
+| `--skip-plugin <name>` | run skip list |
+| `--plugin-dir <dir>` | override the built-in plugin root |
+| `--config <file>` | configuration path |
+| `--no-config` | persistence `None` |
+| `--save-config` | persistence `ReadWrite` |
+| `--non-interactive` | reads fail instead of waiting |
+| `--quiet` / `--verbose` | log and progress level |
+| `--` | end global options |
+
+- **Constraints** (C3, C7): no re-tokenisation; `--` ends global parsing.
+- **Requirements** (R8, R9): exit 2 for usage; a non-TTY with no command prints usage and exits 2.
+- **Acceptance** (T5, T7): parser cases.
+- **Caveats**: a command named like an option needs `--`; the tokenisation rule is §6.3.
+
+### 3.1.3 F3 Pre-boot version/help
+
+- **Behaviour**: `--version` prints `Vine CLI <product version> (framework <framework version>, plugin ABI <n>)`; `--help` prints the grammar and global options; both return before `Application` exists.
+- **Constraints** (C2, C4): no Qt application, no config read, no plugin load.
+- **Requirements** (R1, R2): no data directory is created.
+- **Acceptance** (T1, T2, T8).
+- **Caveats** (§6.1).
+
+### 3.1.4 F4 Plugin and command listing
+
+- **Behaviour**: `--list-plugins` boots the host, reads ReadOnly config, and prints name, version, domain (shared/product), scope (built-in/user/all-users), state, blocked-by and path; `--list-commands` prints name, group, description, flags, owner, aliases, requirements and the declared availability with its reason.
+- **Constraints** (C4, C9): one JSON document under `--json`; no progress lines on stdout.
+- **Requirements** (R3, R4, R10, R13, R20): every plugin has a state; every command exposes its requirements and declared availability; no plugin is hidden as "incompatible"; the listing reports domain/scope/product.
+- **Acceptance** (T3, T4, T13, T15, T19, T22).
+- **Caveats** (§6.1, §6.9, §6.12).
+
+### 3.1.5 F5 Command dispatch
+
+- **Behaviour**: resolve the command name, build a `CommandContext` with the current document, no view, no `Widgets`/`Render` and the `UserIO` interactive flag, then execute with a `{current document, nullptr}` target. The manager evaluates the command's requirements before the body; the result is printed on stdout (`Success`) or stderr (`Failed` / `Cancelled` / `NotApplicable`) and mapped to the exit code.
+- **Constraints** (C3, C5): no second command type; `NotApplicable` is not a failure; a static requirement failure runs no body.
+- **Requirements** (R6, R11, R16, R17, R18): `NeedsView` returns 3 (a console host has no view); a document-type command checks the current `typeId()`; a view ability is the command's own check and never reaches a console host; the manager and binding use the same evaluator.
+- **Acceptance** (T5, T6, T17, T18, T19).
+- **Caveats**: a one-shot run starts with no document unless the command opens one; a dynamic condition may still refuse after the click.
+
+### 3.1.6 F6 REPL
+
+- **Behaviour**: no command with a TTY enters the `repl` host command; each line is tokenised and dispatched; `quit`, `exit` or EOF ends it with 0; SIGINT cancels the live chain and exits 130.
+- **Constraints** (C8): the REPL is a host command, not a second dispatch path.
+- **Requirements** (R9): non-TTY with no command is a usage error, not a REPL.
+- **Acceptance** (T10, T12).
+- **Caveats** (N6): cancellation must unblock the pending read.
+
+### 3.1.7 F7 Configuration persistence
+
+- **Behaviour**: ReadOnly default; `--save-config` selects ReadWrite; `--no-config` selects None; `--config <file>` selects the path.
+- **Constraints** (C5): ReadOnly never writes.
+- **Requirements** (R5): `--list-*` leaves the file byte-identical.
+- **Acceptance** (T8).
+- **Caveats** (N4).
+
+### 3.1.8 F8 Signals and prompts
+
+- **Behaviour**: SIGINT cancels the live chain, unblocks a read parked on stdin, and exits 130; a non-interactive read returns `nullopt`; `--non-interactive` forces it. `CliApplication` installs a `CliSigintWatcher` (self-pipe + `QSocketNotifier` on POSIX, console control handler + `QWinEventNotifier` on Windows); `test_plugin`'s `test_wait` is the cancellation-aware fixture.
+- **Constraints** (C6): no complex work in the signal handler.
+- **Requirements** (R7): a missing argument fails instead of hanging.
+- **Acceptance** (T9, T11).
+- **Caveats** (C6, N6).
+
+### 3.1.9 F9 Logging and crash identity
+
+- **Behaviour**: console logging to stderr; `--verbose` raises the level, `--quiet` lowers it; the crash handler uses `vine-cli` as the file stem and the display identity in the context line.
+- **Constraints** (C2): `--version` / `--help` install no logging and create no directory.
+- **Requirements** (R2): stdout stays clean for `--json`.
+- **Acceptance** (T8, T15).
+- **Caveats** (§6.1).
+
+### 3.1.10 F10 Shell and content plugins
+
+- **Behaviour**: the CLI loads the shared plugins (`app_shell`, `demo_plugin`, `gfx_backend_vk`, `test_plugin`) plus any plugin in `plugins/vine/apps/vine-cli`. `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `model_viewer` lives in the `model-viewer` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
+- **Constraints** (C10): the CLI declares no widget or render capability; its product id is `vine-cli`.
+- **Requirements** (R3, R12, R15, R19, R20): the shell and content plugins are listed as loaded; text commands run; GUI-only commands are `NotApplicable` with a reason; a product plugin is visible only in this product; the listing reports the domain.
+- **Acceptance** (T2, T6, T17, T20, T21, T22, T23, T24).
+- **Caveats** (N6, N8, N11).
+
+## 4. Public Interface
+
+### 4.1 Existing types the product uses
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `Application` | Headless host leaf | boot, managers, `run()`, `exit()` |
+| `CommandManager` | Command execution | names, aliases, arguments, history, cancellation |
+| `CommandArguments` | Token carrier | value semantics; tokens, not a line |
+| `ConsoleUserIO` | Console output and input | thread-safe output; the prompt path needs the TTY rule |
+| `UserIO` | Command interaction | `putString`, reads, `cancelPendingInput` |
+
+### 4.2 Proposed additions
+
+The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `CliInvocation`, `CliExitCode`, `CliApplication` and `createCliApplication`. This product fixes the values:
+
+- `HostKind::Console`, `HostCapability::None`.
+- `AppConfig::product_id = "vine-cli"`; plugins for this product live in `plugins/vine/apps/vine-cli`.
+- `ConfigPersistence::ReadOnly` by default; `--save-config` selects `ReadWrite`.
+- the option names in §3.1.2 and the result mapping in §2.6.
+
+## 5. Constraints, Requirements and Invariants
+
+### 5.1 Constraints (C#)
+
+- **C1** The executable uses the console subsystem on Windows; it is not a `WIN32_EXECUTABLE`.
+- **C2** `--version` and `--help` construct no `Application`, no `QCoreApplication`, no logger file and no data directory.
+- **C3** `argv` tokens enter `CommandArguments` verbatim; only a REPL line is tokenised.
+- **C4** `--json` is valid only for `--list-*` and `--version` in this revision.
+- **C5** The default persistence is `ReadOnly`; `--save-config` is the only opt-in to writing.
+- **C6** The SIGINT path does no allocation, logging or framework call inside the signal handler.
+- **C7** `--` ends global option parsing; the next token is the command.
+- **C8** The REPL is a host command registered by the CLI host; it is not a second command type.
+- **C9** `--list-plugins --json` emits one JSON document on stdout; logs and progress stay on stderr.
+- **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vine-cli`, and the product plugin root is `plugins/vine/apps/vine-cli`.
+
+### 5.2 Requirements (R#)
+
+- **R1** `vine-cli --version` prints the display name and product version and exits 0.
+- **R2** `--version` and `--help` create no user data directory and touch no configuration file.
+- **R3** `--list-plugins` includes every discovered plugin with its state, blocked-by and diagnostic; no plugin is labelled "incompatible".
+- **R4** `--list-commands` includes every registered command with its flags, owner, effective requirements and declared availability.
+- **R5** A ReadOnly run leaves the configuration file byte-identical.
+- **R6** `NeedsView` commands return `NotApplicable` and exit 3; `NeedsDocument` commands run when a document is current.
+- **R7** A non-interactive read returns `std::nullopt` and the command fails with a usage or cancellation message instead of blocking.
+- **R8** An unknown option, unknown command or missing required argument exits 2.
+- **R9** No command with a TTY enters the REPL; no command without a TTY prints usage and exits 2.
+- **R10** `--plugins` selects roots; their compatible dependencies load unless denied.
+- **R11** A command result maps to the explicit exit code in §2.6.
+- **R12** The CLI loads `app_shell` and a content plugin and can execute their text/document commands.
+- **R13** `--json` output is a single parseable document with no log or progress prefix.
+- **R14** `--no-plugins` with `--plugin-dir` or `--plugins` exits 2.
+- **R15** `app_shell` loads in the CLI; its GUI-only commands are `NotApplicable` with the Widgets reason, and its text commands run.
+- **R16** A command with `document_types` runs only when the current document's `typeId()` is in the set.
+- **R17** A command with `needs_view` runs only when the target has a view (`CommandFlags::NeedsView` declares that presence); an ability of the view is the command's own interface check.
+- **R18** The CLI uses the same `CommandRequirements::evaluate` as the manager and the GUI binding.
+- **R19** Shared-domain plugins are discovered by the CLI; product-domain plugins under `apps/vine-cli` are discovered only by the CLI.
+- **R20** `--list-plugins` prints the domain, install scope, product and `shadowed_by` for every candidate.
+
+### 5.3 Invariants (N#)
+
+- **N1** One `Application` per process; the CLI does not switch hosts.
+- **N2** Plugins are native code; capability filtering is not a sandbox.
+- **N3** `--json` does not carry command payloads; `CommandResult::data()` is not serialised.
+- **N4** CLI and GUI may write the same configuration file; ReadOnly is the default to avoid it.
+- **N5** The CLI loads every plugin but builds no GUI contribution and runs no command whose requirements include `Widgets` or `Render`.
+- **N6** A cancelled REPL line unblocks its pending read before the process exits.
+- **N7** `vine-cli` is not named `vine`; the names differ beyond case on every filesystem.
+- **N8** No `model_core` / `demo_core` split is required; the content plugins load and register their document types and commands.
+- **N9** A static requirement failure returns `NotApplicable` before the command body, with the reason in the message.
+- **N10** The CLI's product id is `vine-cli`; a plugin in `apps/vine-cli` is invisible to `Vine`.
+- **N11** A shared plugin is visible to the CLI and the GUI; disabling it through the shared preference affects both.
+
+## 6. Caveats and Traps
+
+### 6.1 `--version` creates a data directory
+
+- How it fails: `--version` constructs an `Application` to read `AppInfo`; the constructor computes and logging creates the user data directory, so a read-only query leaves a trace.
+- How to detect it: `~/.local/share/Vine` appears after `vine-cli --version`.
+- How to prevent it: parse first; keep a product identity constant usable without an application; test with a temporary `HOME`.
+
+### 6.2 A prompt on a pipe
+
+- How it fails: a command with a missing argument reads stdin, which is a CI pipe; the process waits forever.
+- How to detect it: the process is idle with no output and a blocked read.
+- How to prevent it: `isInteractive()`, `std::nullopt` on a non-TTY read, `--non-interactive`.
+
+### 6.3 `argv` re-tokenised
+
+- How it fails: a path with a space or a quote is split or merged, and a literal `--` is consumed twice.
+- How to detect it: compare the tokens the command receives with the shell's argv.
+- How to prevent it: fill `CommandArguments` from argv; reserve `tokenizeCommandLine()` for the REPL.
+
+### 6.4 JSON polluted by command output
+
+- How it fails: a command prints human text or a progress line on stdout; the JSON consumer sees two documents.
+- How to detect it: parse the output; it is not one document.
+- How to prevent it: `--json` is a framework-query flag; command execution with `--json` exits 2.
+
+### 6.5 The CLI writes the GUI's configuration
+
+- How it fails: a query saves the configuration on shutdown, so the GUI's file changes.
+- How to detect it: the file's mtime changes after `--list-plugins`.
+- How to prevent it: ReadOnly by default; `--save-config` explicit.
+
+### 6.6 The CLI has no stdout on Windows
+
+- How it fails: the target is linked as a GUI executable, so `stdout` is detached.
+- How to detect it: `vine-cli --version | more` prints nothing; the process exits 0.
+- How to prevent it: `WIN32_EXECUTABLE FALSE` in `vn_add_product(VineCli CONSOLE)`; a CTest smoke test.
+
+### 6.7 REPL cancellation leaves a pending read
+
+- How it fails: SIGINT cancels the chain but the console reader still owns the prompt; teardown waits or the read resumes into a destroyed event.
+- How to detect it: the process does not exit after Ctrl-C; the shutdown warning names a pending read.
+- How to prevent it: the SIGINT watcher calls `commandManager()->cancelAll()` **and** `userIO()->cancelPendingInput()` before `exit(130)`, exactly like `Application::shutdown()`; the REPL checks `isCancelled()` when a read ends without a line and returns `Cancelled` instead of mistaking a cancellation for EOF.
+
+### 6.8 A GUI command in a console host
+
+- How it fails: `show_commands` constructs `CommandManagerDialog`, `model_viewer`'s shading command needs a 3D view, or a document-type command runs on another type; the body crashes, changes nothing, or reports a misleading failure.
+- How to detect it: `--list-commands` shows the command's requirements and current availability; running it returns `NotApplicable` with a reason.
+- How to prevent it: declare `host_capabilities = Widgets` or `document_types`; declare `NeedsView` when a presentation is required, and check the ability the command needs (a render control, a capability interface) at the start of its body. The manager pre-checks the declared facts before the body.
+
+### 6.9 Listing with no plugins
+
+- How it fails: `--list-plugins` prints only host plugins, and the operator cannot tell whether discovery failed or the product disabled plugins.
+- How to detect it: the list omits a plugin that exists on disk.
+- How to prevent it: show the policy state (`DeniedByPolicy`), the scanned root, and the `--no-plugins` / `--plugins` values.
+
+### 6.10 Command output under `--json`
+
+- How it fails: a command writes through `UserIO` to stdout, so the JSON envelope has a human prefix.
+- How to detect it: the first byte is not `{` or `[`.
+- How to prevent it: reject `--json` for command execution; a command-level contract is backlog.
+
+### 6.11 A CLI plugin installed in the shared root
+
+- How it fails: a plugin meant only for `vine-cli` is installed in `plugins/vine`; `Vine` discovers it too and may load it.
+- How to detect it: `--list-plugins` reports `domain = Shared` for a plugin expected to be product-only.
+- How to prevent it: `vn_add_plugin(... PRODUCT vine-cli)` and `PluginDomain::Product`; the product id selects `plugins/vine/apps/vine-cli`.
+- Moving a product plugin into the shared root does not make it portable: it may depend on product-only libraries or services, and the dependency check refuses it.
+
+## 7. Rejected Options
+
+| # | Option | Why not | ADR |
+| --- | --- | --- | --- |
+| D1 | Name the executable `vine` | Collides with `Vine` on case-insensitive filesystems (G10) | none |
+| D2 | Add `--headless` to `Vine` | Keeps the GUI process identity, startup frame and window dependencies; a console run still pays for them (G1, G7) | none |
+| D3 | Write the CLI in Python or a shell script | A second runtime and a second command implementation; the C++ modules and plugins are already the product (G1, G5) | none |
+| D4 | Use a separate configuration directory by default | Loses shared plugin preferences and registrations (G6) | none |
+| D5 | Support `--json` for every command | `CommandResult::data()` is `std::any`; there is no serialisation contract (G8, G4) | none |
+| D6 | Add a second command system | Duplicates names, tokens, history, cancellation and events (G1, G6) | none |
+| D7 | Make the CLI a plugin in `Vine` | A plugin cannot own argv, exit code or the process identity (G1, G7) | none |
+| D8 | Link the CLI as a `WIN32_EXECUTABLE` | No stdout/stderr on Windows (G10) | none |
+| D9 | Treat `argv` as one command line string | Re-tokenisation loses quoting and reinterprets literals (G4) | none |
+| D10 | Load every plugin and build every contribution, then disable the incompatible ones | Builds GUI/view objects in a host without the capability and still risks a static initializer; requirements refuse the command, not the contribution (G10) | none |
+
+## 8. Tests and Acceptance
+
+| # | Criterion | Test case / command |
+| --- | --- | --- |
+| T1 | `--version` prints the display name and exits 0 | `vine-cli --version` |
+| T2 | `--help` prints the grammar and exits 0 | `vine-cli --help` |
+| T3 | `--list-plugins` shows `app_shell` as loaded | `vine-cli --list-plugins` |
+| T4 | `--list-commands` shows requirements and declared availability | `vine-cli --list-commands` |
+| T5 | Unknown option/command exits 2 | `vine-cli --nope`, `vine-cli nosuchcommand` |
+| T6 | Command results map to 0/1/3 | fixture commands in `test_cli` |
+| T7 | `argv` is not re-tokenised; `--` ends options | `test_cli` parser cases |
+| T8 | ReadOnly leaves the config unchanged; `--version` creates no data directory | temporary `HOME` |
+| T9 | A non-interactive read does not block | fixture command with a missing argument |
+| T10 | The REPL dispatches a line and exits on EOF | `test_cli` REPL case |
+| T11 | SIGINT cancels and exits 130 | CTest `vine_cli_sigint`: `test_wait` observes the stop token and the process exits 130 |
+| T12 | `quit` / `exit` / EOF end the REPL with 0 | `test_cli` REPL case |
+| T13 | `--list-plugins --json` is one valid document with requirements | `test_cli` JSON case |
+| T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
+| T15 | `--json` plus a command exits 2 | `test_cli` usage case |
+| T16 | `--no-plugins` lists only host commands | `vine-cli --no-plugins --list-commands` |
+| T17 | `model_viewer` shading is available on a model document with a render control and `NotApplicable` on a demo document (declared type) or a view without one (the command's own check, a failed `gui::View3D` cast) | `ModelViewerTest` + `DocumentViewTest` |
+| T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
+| T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
+| T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `vine-cli --list-commands` |
+| T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document` |
+| T22 | GUI-only shell commands are `NotApplicable` with the Widgets reason | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` |
+| T23 | A shared plugin is visible in the CLI and the GUI | fixture shared plugin; `--list-plugins` in both |
+| T24 | A CLI product plugin is invisible to `Vine` | fixture plugin under `apps/vine-cli`; absent from `Vine` |
+| T25 | `--list-plugins` shows domain/scope/product and shadowed_by | `vine-cli --list-plugins --json` |
+
+## 9. Status and Evolution
+
+### 9.1 Current Status
+
+Draft. The `vine-cli` target, invocation parser, pre-boot answers, queries, command dispatch, REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented; `test_cli` and the `vine_cli_version` / `vine_cli_list_commands` / `vine_cli_product_plugin` / `vine_cli_sigint` CTest smokes pass. The product id is `vine-cli`; the GUI product still sets none, so the two front ends share the installed plugin tree while the CLI also scans its product root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VineCli CONSOLE ID vine-cli)` writes the executable contract, `vn_add_plugin(... PRODUCT vine-cli)` writes the product domain, and the shared identity unit under `src/apps/common` carries the version, links and credits.
+
+### 9.2 Known Gaps and Backlog
+
+- Command-level JSON, declarative command parameters/help/completion, external subcommands, shell completion, `--log-file` / `--no-color` / `--timeout`, and a config file lock: see `../backlog/appfw-cli.md`.
+- The REPL command dispatches each line as a top-level command, as designed. A plugin command marked `CommandFlags::Exclusive` typed there takes the foreground by cancelling every live chain, the REPL's own chain included, so that line ends the shell. No in-tree command is Exclusive; a nested `executeChild(name, args)` entry is the fix when a consumer needs a shell to survive an exclusive line.
+- The content plugins load and register their document types and commands; a view is not built in the CLI. No `model_core` / `demo_core` split is required for content (`appfw-app-hosts.md` §3.1.9).
+- A CLI-private plugin installs under `plugins/vine/apps/vine-cli`; a cross-app plugin stays in the shared root `plugins/vine`.
+
+### 9.3 Compatibility and Migration
+
+- The new target adds `VineCli` / `vine-cli`; `Vine` is unchanged.
+- The CLI depends on plugin ABI 14u and the `AppConfig` changes in `appfw-app-hosts.md` §9.3; it lands after those, not before.
+- `AppInfo::name = "Vine CLI"` while `AppConfig::name = "Vine"` keeps the data directory shared; `AppConfig::product_id = "vine-cli"` selects the product plugin root, and a product that needs isolation changes the config name. The shared identity unit links both products; the version is `PROJECT_VERSION`, so a release bump does not edit a source file.
+- If `tools/urdf2vine` is later promoted, its argument handling becomes a command, not a second CLI.
+
+## 10. References
+
+### 10.1 Code
+
+- `src/apps/vine-cli/main.cpp`, `src/apps/vine-cli/CMakeLists.txt`: the console product entry and target.
+- `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the identity both front ends share; `src/apps/common/CMakeLists.txt`: its target.
+- `src/fw/appfw/src/cli/CliSigintWatcher.hpp`, `CliSigintWatcher.cpp`: the Ctrl-C watcher (self-pipe + `QSocketNotifier`, console control handler + `QWinEventNotifier`), owned by `CliApplication`.
+- `tests/test_cli/SigintCancels.cmake`: T11's POSIX-only signal harness; `src/plugins/test_plugin/src/commands/WaitCommand.hpp` (`test_wait`): the cancellation-aware fixture.
+- `tests/test_cli/product_plugin`: the T32 product-domain fixture (plugin plus the lib/ dependency that proves the RUNPATH depth).
+- `Application.hpp`, `Application.cpp`: boot, `run()`, `exit()`, `started()`, `productId()` and shutdown.
+- `PluginManager.hpp`, `PluginManager.cpp`: shared/product discovery and domain-aware install.
+- `CommandManager.hpp`, `CommandManager.cpp`, `Command.hpp`, `CommandArguments.hpp`: dispatch, flags, requirements, results and tokens.
+- `CommandTarget.hpp`, `DocumentView.hpp`: the resolved target, the view's `renderControl()` and the interface rule.
+- `UserIO.hpp`, `ConsoleUserIO.cpp`: output, prompts, `cancelPendingInput`.
+- `ConfigManager.cpp`: load/save.
+- `AppShellPlugin.cpp` and `src/plugins/app_shell/src/commands`: the shell commands the CLI can run or must refuse.
+- `ShadingModeCommands.cpp`: the model-type requirement example.
+- `tests/test_appfw`: the headless fixture suite.
+- `tests/test_cli`: the parser, listing-format and in-process host suite; the CTest smokes are in `tests/test_cli/CMakeLists.txt`.
+
+The CLI's files (all landed):
+
+```text
+src/fw/appfw/sdk/vine/appfw/cli/CliOptions.hpp
+src/fw/appfw/sdk/vine/appfw/cli/CliApplication.hpp
+src/fw/appfw/sdk/vine/appfw/cli/CliAppBuilder.hpp
+src/fw/appfw/src/cli/CliOptions.cpp
+src/fw/appfw/src/cli/CliApplication.cpp
+src/fw/appfw/src/cli/CliAppBuilder.cpp
+src/fw/appfw/src/cli/CliOutput.hpp
+src/fw/appfw/src/cli/CliOutput.cpp
+src/fw/appfw/src/cli/CliReplCommand.hpp
+src/fw/appfw/src/cli/CliReplCommand.cpp
+src/apps/vine-cli/main.cpp
+src/apps/vine-cli/CMakeLists.txt
+tests/test_cli/
+```
+
+A shared product-identity unit under `src/apps/common` carries the facts both front ends share (`apps::productConfig()`, `apps::buildKind()`, `apps::crashIdentityLine()`); `src/apps/vine-cli/main.cpp` supplies only the display name, product id and description. The T32 fixture for the product domain is `tests/test_cli/product_plugin` (built with `vn_add_plugin(... PRODUCT vine-cli NO_INSTALL)`).
+
+### 10.2 Documents and ADRs
+
+- `appfw-app-hosts.md` §2.2, §2.3, §2.8, §2.9, §2.11, §2.14, §2.15, §5.1, §6.5, §6.7, §9.3: the host contract, persistence, plugin domains and migration.
+- `../decisions/ADR-2026-11-29-command-availability-is-declared.md`: why a command declares requirements and the body keeps the final check.
+- `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md`: why a shared plugin is installed once and a CLI-private plugin lives under `apps/vine-cli`.
+- `appfw-command-binding.md`: the current display rule the binding replaces.
+- `appfw-command-manager.md` §2.0, §4.1: the declared availability and the pre-dispatch check.
+- `appfw-command-arguments.md` §2.1, §2.3, §2.5: tokenising, dispatch and the interactive fallback.
+- `appfw-app-info.md` §2.2: the display-name fallback.
+- `appfw-startup-phases.md` §2.1: the four beats the CLI's `started()` participates in.
+- `../backlog/appfw-cli.md`: open items.
+
+### 10.3 External Sources
+
+- Docker/kubectl/cargo: a subcommand front end over one command registry; `--help`, `--version` and `--`.
+- git: companion front ends sharing product configuration.
+- VS Code: `--disable-extensions`, `--extensions-dir` and `--list-extensions` as the shape of plugin-selection flags.
+- POSIX shells: exit code 130 for a process terminated by SIGINT; exit code 2 for usage errors.

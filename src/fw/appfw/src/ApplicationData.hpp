@@ -93,8 +93,15 @@ struct ApplicationData {
     mutable std::mutex registration_owner_mutex;
     String             registration_owner;
 
-    /// Whether the framework loads the plugins during the startup phase (AppConfig::load_plugins).
-    bool load_plugins = true;
+    /// Host profile and product-level plugin policy (AppConfig::host / AppConfig::plugins).
+    AppHost      host;
+    PluginPolicy plugin_policy;
+
+    /// Whether the configuration file is read and/or written (AppConfig::config_persistence).
+    ConfigPersistence config_persistence = ConfigPersistence::ReadWrite;
+
+    /// Stable product id naming the product plugin domain; empty = shared domain only.
+    String product_id;
 
     /// What the application is (AppConfig::info), with an empty name resolved to AppConfig::name.
     AppInfo app_info;

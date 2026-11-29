@@ -8,6 +8,7 @@
 #include <vine/Colorf.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/View3D.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -76,7 +77,8 @@ vn::async::Task<CommandResult> TestRenderLiveCommand::execute(CommandExecutionCo
 {
     // 目标就是派发解析出的那块 3D 区（`NeedsView` 已在命令体之前拒绝了没有它的情形）。
     auto* view = context != nullptr ? vn::appfw::gui::targetView(context->target()) : nullptr;
-    auto* rc   = view != nullptr ? view->renderControl() : nullptr;
+    auto* area = dynamic_cast<vn::appfw::gui::View3D*>(view);
+    auto* rc   = area != nullptr ? area->renderControl() : nullptr;
     if (rc == nullptr) {
         co_return CommandResult(CommandStatus::Failed, String(u8"未找到主渲染视图"));
     }

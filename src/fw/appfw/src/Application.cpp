@@ -207,7 +207,13 @@ Application::Application(ApplicationData* data, const AppConfig& config, int arg
         QCoreApplication::setApplicationName(toQString(config.name));
     }
 
-    dptr()->load_plugins = config.load_plugins;
+    dptr()->host              = config.host;
+    dptr()->plugin_policy     = config.plugins;
+    dptr()->config_persistence = config.config_persistence;
+    dptr()->product_id        = config.product_id;
+    // The product id is a process-wide fact: the plugin manager computes the product plugin root from it before any
+    // discovery runs, and a product configured without one is explicitly shared-only.
+    PluginManager::setProductId(config.product_id);
 
     // The about text and the process identity are one fact: an unnamed AppInfo takes the application name.
     dptr()->app_info = config.info;
@@ -238,13 +244,17 @@ void Application::initialize(const AppConfig& config)
 {
     setupUserIO();
 
-    // An explicit file always wins; otherwise the framework layout under the user's data directory is used unless the
-    // host opted out (tests, tools). A file that cannot be read is logged by setConfigFile() and the defaults apply.
-    if (!config.config_file.empty()) {
-        static_cast<void>(setConfigFile(config.config_file));
-    }
-    else if (config.persist_config) {
-        static_cast<void>(setConfigFile(defaultConfigFile()));
+    // The persistence mode decides whether the file is touched at all; an explicit path only selects WHERE. `None`
+    // therefore ignores an explicit file too (a test or tool that must leave the user's state alone), `ReadOnly` loads
+    // it and shutdown() skips the save, `ReadWrite` does both. A file that cannot be read is logged by setConfigFile()
+    // and the defaults apply.
+    if (dptr()->config_persistence != ConfigPersistence::None) {
+        if (!config.config_file.empty()) {
+            static_cast<void>(setConfigFile(config.config_file));
+        }
+        else {
+            static_cast<void>(setConfigFile(defaultConfigFile()));
+        }
     }
 
     // The values this run starts with, taken before anything applies them: that is the baseline pendingRestartKeys()
@@ -306,7 +316,7 @@ vn::async::Task<void> Application::startup()
 vn::async::Task<void> Application::loadPluginsAtBoot()
 {
     auto* const d = dptr();
-    if (!d->load_plugins || d->plugin_manager == nullptr) {
+    if (!d->plugin_policy.load || d->plugin_manager == nullptr) {
         co_return;
     }
 
@@ -398,6 +408,11 @@ vn::async::Task<void> Application::startupEnd()
     co_return; // Nothing to put away by default: a leaf (the GUI) takes its frame down and shows the main window here.
 }
 
+vn::async::Task<void> Application::started()
+{
+    co_return; // The default host keeps serving through the loop; a command-driven host overrides this.
+}
+
 int Application::run()
 {
     auto* const d = dptr();
@@ -437,7 +452,7 @@ int Application::run()
 
 vn::async::DetachedTask Application::startupSequence()
 {
-    // Flat on purpose: the three phases, each padded with a resumeOnMainThread(), read as a sequence under one `try`.
+    // Flat on purpose: the boot's beats, each padded with a resumeOnMainThread(), read as a sequence under one `try`.
     // The header carries the contract (why each phase has to be a coroutine, why the failing path rejoins after it).
     beginStartupProgress()->stage(translate("appfw", "Starting"));
 
@@ -478,6 +493,16 @@ vn::async::DetachedTask Application::startupSequence()
         }
         co_await startupEnd();
         co_await MainThreadDispatcher::resumeOnMainThread();
+        if (finish_if_over()) {
+            co_return;
+        }
+
+        // The boot is over: close the reporting door before the host serves. StartupProgress owns a foreground
+        // ProgressHost, and a top-level command would be refused by the serialization gate while it is current - which
+        // is exactly the work a command-driven host (the CLI) does in the beat below.
+        endStartupProgress();
+        co_await started();
+        co_await MainThreadDispatcher::resumeOnMainThread();
     }
     catch (const Exception& error) {
         // TaskCancelledException is how the async library spells "the user asked to stop" for work that observes the
@@ -500,8 +525,7 @@ vn::async::DetachedTask Application::startupSequence()
     }
 
     if (ending == Ending::Succeeded) {
-        endStartupProgress(); // Last, so the presenters go back to following what runs next
-        co_return;
+        co_return; // The progress door was already closed before the host's serving beat.
     }
 
     // `co_await` cannot be written inside a catch handler (the failing phase may have thrown on another thread), so the
@@ -582,8 +606,9 @@ void Application::shutdown()
         VN_LOGW("Application shutdown: pending events were dropped instead of delivered");
     }
 
-    // Persist last: plugin unload and the final events may still change values.
-    if (!dptr()->config_file.empty()) {
+    // Persist last: plugin unload and the final events may still change values. A ReadOnly run ends without writing,
+    // which is what makes `--list-*` safe to run next to the GUI's own file.
+    if (!dptr()->config_file.empty() && dptr()->config_persistence == ConfigPersistence::ReadWrite) {
         const String    path(dptr()->config_file.u8string());
         std::error_code ec;
         std::filesystem::create_directories(dptr()->config_file.parent_path(), ec);
@@ -722,6 +747,33 @@ raw_ptr<PluginManager> Application::pluginManager() const
 const AppInfo& Application::appInfo() const
 {
     return dptr()->app_info;
+}
+
+const AppHost& Application::host() const
+{
+    return dptr()->host;
+}
+
+bool Application::hasCapability(HostCapability capability) const
+{
+    // `None` is provided by every process; the test is that simple on purpose - the same bits are compared inside
+    // CommandRequirements::evaluate, so a plugin guard and a command declaration answer identically.
+    return (dptr()->host.capabilities & capability) == capability;
+}
+
+const PluginPolicy& Application::pluginPolicy() const
+{
+    return dptr()->plugin_policy;
+}
+
+ConfigPersistence Application::configPersistence() const
+{
+    return dptr()->config_persistence;
+}
+
+const String& Application::productId() const
+{
+    return dptr()->product_id;
 }
 
 raw_ptr<ServiceManager> Application::serviceManager() const

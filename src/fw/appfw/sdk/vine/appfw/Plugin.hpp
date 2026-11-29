@@ -77,11 +77,36 @@
  * be replayed. The manager carries arguments only: it does not type, validate or store them, and it never writes them
  * into a command instance - see `.ai/design/appfw-command-manager.md`.
  *
+ * 11u: availability is a declared value, evaluated in one place. `Command` gained `requirements()`,
+ * `effectiveRequirements()` and `availability()` (appended, so the vtable grew); `CommandExecutionContext` gained
+ * `context()`; `CommandTarget` gained `view_kind` and now carries EVERY document view, not only one with a 3D area;
+ * `DocumentView` gained `viewKind()`; `UserIO` gained `isInteractive()`; `CommandInfo` gained `requirements`.
+ * `AppConfig` replaced `persist_config` / `load_plugins` with `config_persistence` / `plugins`, and gained `host` and
+ * `product_id`. A plugin built against 10u must be rebuilt (the command, view and user-IO vtables changed); the
+ * handshake refuses the old binary.
+ *
+ * 12u: the boot gained a fourth beat, `Application::started()`, appended after `startupEnd()` so the earlier virtuals
+ * keep their slots. A command-driven host (the CLI) serves its intent there because the boot's startup progress owns the
+ * foreground ProgressHost, and the command serialization gate refuses ordinary commands while it is current. The
+ * `Application` vtable grew, so a plugin built against 11u must be rebuilt; the handshake refuses the old binary.
+ *
+ * 13u: the framework stopped carrying a presentation taxonomy. `CommandRequirements` and `CommandTarget` changed layout
+ * (`view_kinds` / `view_kind` removed, `needs_view` added), `DocumentView` lost `viewKind()` and
+ * `CommandAvailabilityReason` lost `WrongViewKind`. A view's or a document's abilities are asked of the object itself -
+ * a capability interface it derives - and a command that needs one checks it at the start of its body. All plugins are
+ * rebuilt; the handshake refuses a binary built against 12u.
+ *
+ * 14u: the 3D area became a named ability interface. `DocumentView` lost `renderControl() const` (the slot 9u appended);
+ * the 3D-area ability is `gui::View3D` (`renderControl() const`, a pure interface a 3D view derives beside its
+ * `DocumentView` base), so "implements the interface" and "has an area" cannot disagree. A command casts the resolved
+ * target view to `View3D` and refuses with `NotApplicable` when the cast fails. The `DocumentView` vtable shrank, so a
+ * plugin built against 13u must be rebuilt; the handshake refuses it.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic only), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 10u
+#define VN_APPFW_PLUGIN_ABI_VERSION 14u
 
 VN_APPFW_NS_BEGIN
 

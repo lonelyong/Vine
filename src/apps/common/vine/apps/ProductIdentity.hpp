@@ -1,0 +1,66 @@
+#pragma once
+
+#include <vine/String.hpp>
+
+#include <vine/appfw/AppConfig.hpp>
+
+namespace vn::apps {
+
+/**
+ * @brief What distinguishes one installed front end from another while both are the same product.
+ *
+ * @details
+ * - `AppConfig::name` and the data directory stay "Vine" for every front end, so plugins installed once, the
+ *   configuration and the user's plugin preferences are shared. This struct carries only what differs: the name shown
+ *   to the user and the product plugin domain.
+ * - `product_id` is the same stable, path-safe id `vn_add_product(... ID <id>)` gives the target: it selects
+ *   `plugins/vine/apps/<product_id>` and must match the build. Empty means "shared domain only" (the GUI).
+ *
+ * @note A product that needs isolation changes `AppConfig::name` in its own code; the framework does not special-case
+ * a front end.
+ */
+struct ProductIdentity {
+    /// Display name (`AppInfo::name`): "Vine" for the GUI, "Vine CLI" for the console front end, "Vine Model Viewer"
+    /// for the model-viewer product.
+    String display_name;
+
+    /// Product plugin domain id ("vine-cli", "model-viewer"); empty selects the shared plugin domain only.
+    String product_id;
+
+    /// One-line description shown by the about surfaces; empty leaves the description unset.
+    String description;
+};
+
+/**
+ * @brief Builds the product manifest every front end shares.
+ *
+ * @details
+ * - The shared facts live here once: the process name "Vine" (data directory, plugin registrations, user preference),
+ *   the version the build system generated, the copyright, the licence, the project links and the credits.
+ * - The caller fills `description`, `logo`, `build_facts` and `splash` afterwards when its front end shows more.
+ *
+ * @param identity What distinguishes this front end: display name, product id and description.
+ * @return A configuration with the shared identity applied.
+ */
+appfw::AppConfig productConfig(const ProductIdentity& identity);
+
+/**
+ * @brief Returns the build kind as the about surfaces and the crash identity report it.
+ *
+ * @return "Debug" or "Release", decided by NDEBUG.
+ */
+String buildKind();
+
+/**
+ * @brief Composes the one line naming the application and the build at the top of a crash report.
+ *
+ * @details
+ * - Composed here, not in the crash module: an identity line is application knowledge, and the module stays
+ *   product-agnostic (it knows nothing about Vine).
+ *
+ * @param info Application identity the host declared in its AppConfig.
+ * @return "Vine CLI 1.0.0 (Debug)", or just the name when no version was declared.
+ */
+String crashIdentityLine(const appfw::AppInfo& info);
+
+} // namespace vn::apps

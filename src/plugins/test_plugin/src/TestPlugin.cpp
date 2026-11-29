@@ -8,10 +8,12 @@
 #include <vine/appfw/plugin_export.hpp>
 
 #include "commands/HelloCommand.hpp"
+#include "commands/WaitCommand.hpp"
 
 VN_APPFW_NS_BEGIN
 
 VN_OBJECT_META_IMPL(TestPlugin, Plugin)
+VN_OBJECT_META_IMPL(WaitCommand, Command)
 
 TestPlugin::TestPlugin() = default;
 

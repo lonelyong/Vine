@@ -1,7 +1,7 @@
 # appfw's CommandManager
 
 > **Status**: current
-> **Last verified**: 2026-11-03
+> **Last verified**: 2026-11-29
 > **Scope**: command registration, the execution chain, history, disabling, the result status and carrying arguments; the dialog and the input / output are in `appfw-userio.md`.
 > **Sources**: `CommandManager.hpp`, `Command.hpp`, `CommandArguments.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -20,12 +20,14 @@ Each of those turns into a requirement on the same object: a synchronous entry m
 - An exclusive command either takes over or is refused outright; it never runs alongside an older chain.
 - History keeps value snapshots only; disabling is a flag in the registry, not a removal.
 - `Failed` (an error) and `NotApplicable` (no object right now) stay apart.
+- A command declares its availability (`CommandRequirements`); one evaluator answers the manager, the binding and the CLI.
 
 ### 1.3 Non-goals
 
 - No run-time hot unload of a command; disabling is only a flag.
 - No synchronous `executeCommandAndWait()` inside a command (it would deadlock).
-- No filtering of the ribbon by document type in the framework.
+- No filtering of the ribbon by a hand-written condition: the binding evaluates `CommandRequirements`; a dynamic condition stays in `availability()` or the body.
+- No string `when` expression language; the requirements are typed data.
 - No `Scheduler` class extraction; the scheduling logic stays in `Impl`.
 
 ### 1.4 One-paragraph conclusion
@@ -34,8 +36,8 @@ Each of those turns into a requirement on the same object: a synchronous entry m
 
 ## 2. Design Points
 
-2.0 **A command declares which layer it needs, and the framework refuses uniformly**: the application, document and view layers may all be absent, so a command declares its premise with `CommandFlags::NeedsDocument` / `NeedsView`, the refusal happens before dispatch (`NotApplicable` plus which layer is missing), and the command body reads `CommandExecutionContext::target()` instead of checking for null itself; the console and a headless test are legal situations.
-The target is resolved **at dispatch** (`gui::resolveCommandTarget()`: the current document's view → its document, and a view only enters the target when it has a 3D area) and travels with the execution, see `../decisions/ADR-2026-10-24-command-target.md`.
+2.0 **A command declares its availability, and one evaluator refuses uniformly**: `CommandRequirements` carries the facts the framework can evaluate before the body - target presence (`needs_document`, `needs_view`), document types, host capabilities and interactive input. A target's abilities are asked of the object itself (an interface it derives), so the declaration carries only framework-evaluable facts. `Command::requirements()` declares the non-target facts; `effectiveRequirements()` merges the legacy `CommandFlags::NeedsDocument` / `NeedsView` and derives `needs_document` from a non-empty `document_types`, so a command may migrate one flag at a time and the union is what runs. `CommandManager` evaluates the effective value (and the command's own `availability()` override, which defaults to the same evaluation) before taking over a chain or admitting a command; a refusal is `NotApplicable` with a reason, and the body does not run. `CommandBinding` and the CLI's `--list-commands` call the same `CommandRequirements::evaluate()`, so a greyed item, a listed reason and a dispatch refusal cannot disagree. A dynamic condition the declaration cannot express - an ability of the target included - is the command's own (`availability()` or the body), reported as `NotApplicable` with a detail; an `availability()` override may also name a `CommandAvailabilityReason`.
+The target is resolved **at dispatch** (`gui::resolveCommandTarget()`: the current document's view → its document, and the view enters the target as a reference) and travels with the execution, see `../decisions/ADR-2026-10-24-command-target.md`.
 
 ### 2.1 The four public entries
 
@@ -119,6 +121,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | F5 | History | value snapshots, capacity 1024, no result payload | landed |
 | F6 | Disabling | a registry flag + a persisted preference + both entries gated | landed |
 | F7 | The command manager dialog | list / state / disable / enable | landed |
+| F8 | Declared availability | `CommandRequirements` + one evaluator; the manager, the binding and the CLI's listing agree | landed |
 
 ### 3.1.1 F1 Top-level execution
 
@@ -176,6 +179,14 @@ The name entry carries no caller data and the instance entry carries it in field
 - **Acceptance** (T7): `CommandManagerDialogTest.*`.
 - **Caveat** (N7): the table style is shared with the plugin manager through `TableStyle.hpp`.
 
+### 3.1.8 F8 Declared availability
+
+- **Behaviour**: `CommandRequirements::evaluate(context)` checks document presence, document type, view presence, host capability and interactive input, in that fixed order; the first failure answers `available = false` with a reason and a detail. `CommandManager` runs it before the take-over/admission step; `CommandBinding` and `--list-commands` read the cached effective requirements.
+- **Constraints** (C8): the declared facts are typed data; a static refusal returns `NotApplicable` before the body; a dynamic condition is the command's own and must carry a reason.
+- **Requirements** (R8): `NeedsDocument` / `NeedsView` remain valid spellings and merge into the effective value (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); the manager, binding and CLI use the same evaluator.
+- **Acceptance** (T8): `test_appfw` requirement/refusal cases, `test_gui` binding cases, `test_cli.ListCommandsReportsRequirementsAndAvailability`, `test_cli.GuiOnlyCommandIsNotApplicable`.
+- **Caveat** (N8): the binding answers the declared half only; a dynamic refusal still arrives as `NotApplicable` at dispatch (`appfw-app-hosts.md` §6.12).
+
 ## 4. Public Interface
 
 ### 4.1 `CommandManager`
@@ -192,6 +203,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | `setCommandEnabled()` / `isCommandEnabled()` / `disabledCommands()` | disabling | persisted |
 | `names()` / `commandInfos()` / `isRegistered()` | enumeration / existence | disabled commands are still listed |
 | `commandFlags()` / `commandDescription()` | one entry's flags / description (cached at registration, aliases resolved) | the command UI is in `appfw-command-binding.md` |
+| `commandRequirements(name)` / `commandAvailability(name, context)` | the effective declared requirements and the declared answer | never instantiates the command; aliases resolve |
 | `historyCount()` / `historyAt()` / `clearHistory()` | history | value snapshots |
 
 ### 4.2 `Command` / `CommandExecutionContext`
@@ -200,7 +212,8 @@ The name entry carries no caller data and the instance entry carries it in field
 | --- | --- | --- |
 | `execute(CommandExecutionContext*)` | the command body | a coroutine |
 | `flags()` / `name()` / `group()` | metadata | called outside the locks |
-| `arguments()` | this execution's tokens | immutable, alive with the frame |
+| `requirements()` / `effectiveRequirements()` / `availability(context)` | the declared facts and the answer | the default availability evaluates the effective requirements |
+| `context()` / `target()` / `arguments()` | this execution's facts, target and tokens | immutable / borrowed for the frame |
 | `executeChild(name)` / `executeChild(unique_ptr<Command>)` | nesting | joins the parent chain |
 | `stopToken()` / `isCancelled()` | cancellation | stopped, never replaced |
 
@@ -217,6 +230,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | C5 | History keeps value snapshots only, never a result payload. |
 | C6 | Disabling is a flag; both the by-name and the by-instance entries are gated. |
 | C7 | The dialog greys a disabled row out and never hides it. |
+| C8 | Declared availability is typed data, evaluated before the body; the manager, the GUI binding and the CLI listing call the same `CommandRequirements::evaluate()`. |
 
 ### 5.2 Requirements (R#)
 
@@ -229,6 +243,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | R5 | A command object may be destroyed once its execution returns; history holds no pointer. |
 | R6 | `isRegistered()` tests existence only; executability is `isCommandEnabled()`. |
 | R7 | The dialog offers no "unload command". |
+| R8 | `NeedsDocument` / `NeedsView` merge into the effective requirements (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the first missing fact names the refusal reason. |
 
 ### 5.3 Invariants (N#)
 

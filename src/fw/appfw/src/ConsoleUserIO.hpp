@@ -44,6 +44,44 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     void clear() override;
     void cancelPendingInput() override;
 
+    /// True when stdin is a terminal; a pipe or a redirected stream answers false, so a prompting command is refused
+    /// with a reason instead of waiting for input that will never arrive.
+    bool isInteractive() const override;
+
+    /**
+     * @brief Forces the non-interactive answer regardless of the terminal.
+     *
+     * @details
+     * - A host that must not wait for a person (a batch run, `--non-interactive`) sets this before the loop starts.
+     *   isInteractive() then answers false, and every read is refused immediately instead of parking on stdin.
+     * - The flag is independent of the terminal: a TTY with this set behaves exactly like a pipe.
+     *
+     * @param non_interactive true to refuse reads and report a non-interactive host.
+     */
+    void setNonInteractive(bool non_interactive);
+
+    /**
+     * @brief Routes progress lines to stderr instead of stdout.
+     *
+     * @details
+     * - A command's result goes to stdout; a progress line is a diagnostic. A CLI front end keeps the two streams apart
+     *   so a script can capture the result and still show the progress.
+     * - The default is stdout, which is what a headless tool and the progress tests read.
+     *
+     * @param to_stderr true to write progress on stderr.
+     */
+    void setProgressToStderr(bool to_stderr);
+
+    /**
+     * @brief Enables or disables progress lines.
+     *
+     * @details
+     * - `--quiet` (and a JSON query) suppresses the lines; the command still reports progress to its ProgressHost.
+     *
+     * @param enabled true to print progress lines.
+     */
+    void setProgressEnabled(bool enabled);
+
     vn::async::Task<std::optional<String>>        getStringAsync(const String& prompt = {}) override;
     vn::async::Task<std::optional<int>>           getIntAsync(const String& prompt = {}) override;
     vn::async::Task<std::optional<double>>        getDoubleAsync(const String& prompt = {}) override;
@@ -91,6 +129,8 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     /// writing while the rest of this object is being destroyed - a virtual call
     /// there would dispatch to UserIO::putString(), which is pure.
     void writeLine(const String& str);
+    /// Writes one progress line to the stream this instance selected (stdout by default).
+    void writeProgressLine(const String& str);
 
   private:
     std::shared_ptr<StdinReader> reader_;
@@ -102,6 +142,12 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     /// True once the destructor started; a read that its cancellation resumes must not park again.
     /// Guarded by state_mutex_.
     bool closed_{ false };
+    /// Forced non-interactive answer (`--non-interactive`); atomic because reads may resume on another thread.
+    std::atomic<bool> non_interactive_{ false };
+    /// Whether progress lines are printed at all.
+    std::atomic<bool> progress_enabled_{ true };
+    /// Whether progress lines go to stderr rather than stdout.
+    std::atomic<bool> progress_to_stderr_{ false };
     /// Guards stdout so concurrent writers cannot interleave half a line.
     std::mutex output_mutex_;
     /// Prints the progress of a LongRunning command as throttled console lines:

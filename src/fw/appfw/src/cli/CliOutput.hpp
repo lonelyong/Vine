@@ -1,0 +1,114 @@
+#pragma once
+
+#include <vine/appfw/appfw_global.hpp>
+
+#include <filesystem>
+#include <span>
+
+#include <vine/String.hpp>
+
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/HostProfile.hpp>
+#include <vine/appfw/PluginManager.hpp>
+
+VN_APPFW_NS_BEGIN
+
+/**
+ * @brief Facts a CLI listing prints beside the rows.
+ *
+ * @details
+ * - The product identity and the two plugin roots make "why is this plugin absent" answerable from the output alone:
+ *   a plugin that is not listed can be missing because the policy excluded it, because the root is not what the
+ *   operator expected, or because the product has no product id.
+ */
+struct CliListingContext
+{
+    /// Product display name ("Vine CLI").
+    String product;
+
+    /// Product plugin id ("vine-cli"); empty when the process uses the shared domain only.
+    String product_id;
+
+    /// Host kind this process resolved.
+    HostKind host_kind = HostKind::Console;
+
+    /// Host capabilities this process resolved.
+    HostCapability capabilities = HostCapability::None;
+
+    /// Shared built-in plugin root that was scanned.
+    std::filesystem::path plugin_directory;
+
+    /// Product plugin root that was scanned; empty when no product id is set.
+    std::filesystem::path product_plugin_directory;
+};
+
+/**
+ * @brief One command row: metadata, execution characteristics and the declared answer.
+ *
+ * @details
+ * - The flags come from the registry cache (`CommandManager::commandFlags()`); the requirements are the effective ones
+ *   cached at registration (legacy target flags already merged). Both are snapshots, because the manager resolves the
+ *   state once and the listing only renders it.
+ */
+struct CliCommandRow
+{
+    /// Name, group, description, aliases, owner and effective requirements.
+    CommandInfo info;
+
+    /// Execution characteristics (Undoable / Exclusive / LongRunning).
+    CommandFlags flags = CommandFlags::None;
+
+    /// Declared availability for the context the listing was built with.
+    CommandAvailability availability;
+};
+
+/**
+ * @brief Formats the plugin listing as a human-readable table.
+ *
+ * @param context Facts printed in the header.
+ * @param entries Plugins to list, in the manager's order.
+ * @return The text, ending with a newline.
+ */
+VN_APPFW_API String cliPluginListText(const CliListingContext& context, std::span<const PluginEntry> entries);
+
+/**
+ * @brief Formats the plugin listing as one JSON document.
+ *
+ * @details
+ * - The schema is stable: `product`, `product_id`, `host { kind, capabilities }`, `plugin_directory`,
+ *   `product_plugin_directory` (present when set) and `plugins []`. Every plugin row carries name, display name,
+ *   version, description, vendor, domain, product id, scope, state, blocked_by, shadowed_by, detail, framework version,
+ *   dependencies and path.
+ *
+ * @param context Facts printed in the header.
+ * @param entries Plugins to list.
+ * @return One compact JSON document.
+ */
+VN_APPFW_API String cliPluginListJson(const CliListingContext& context, std::span<const PluginEntry> entries);
+
+/**
+ * @brief Formats the command listing as human-readable blocks.
+ *
+ * @param context Facts printed in the header.
+ * @param rows Commands to list, in the manager's order.
+ * @return The text, ending with a newline.
+ */
+VN_APPFW_API String cliCommandListText(const CliListingContext& context, std::span<const CliCommandRow> rows);
+
+/**
+ * @brief Formats the command listing as one JSON document.
+ *
+ * @details
+ * - The schema is stable: `product`, `product_id`, `host { kind, capabilities }`, `commands []`. Each command carries
+ *   name, group, description, owner, aliases, enabled, flags, requirements
+ *   (`needs_document`, `needs_view`, `document_types`, `host_capabilities`, `interactive`) and availability
+ *   (`available`, `reason`, `detail`).
+ *
+ * @param context Facts printed in the header.
+ * @param rows Commands to list.
+ * @return One compact JSON document.
+ */
+VN_APPFW_API String cliCommandListJson(const CliListingContext& context, std::span<const CliCommandRow> rows);
+
+VN_APPFW_NS_END

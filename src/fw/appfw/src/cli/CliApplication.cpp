@@ -1,0 +1,256 @@
+#include <vine/appfw/cli/CliApplication.hpp>
+
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <QCoreApplication>
+
+#include <vine/String.hpp>
+#include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/PluginManager.hpp>
+#include <vine/appfw/StartupProgress.hpp>
+#include <vine/appfw/UserIO.hpp>
+
+#include "../ApplicationData.hpp"
+#include "../ConsoleUserIO.hpp"
+#include "CliOutput.hpp"
+#include "CliReplCommand.hpp"
+#include "CliSigintWatcher.hpp"
+
+VN_APPFW_NS_BEGIN
+
+/**
+ * @brief The CLI's application data: the invocation the host serves.
+ *
+ * @details
+ * - The invocation must be available while the base constructor runs initialize(), because createUserIO() reads
+ *   `--non-interactive` and the progress switches from it. A derived data block is the framework's way to hand a leaf's
+ *   state to a virtual called during construction.
+ */
+struct CliApplicationData final : ApplicationData
+{
+    explicit CliApplicationData(CliInvocation value)
+      : invocation(std::move(value))
+    {}
+
+    CliInvocation invocation;
+
+    /// Process-wide Ctrl-C watcher; destroyed before the base's QCoreApplication (ApplicationData declares it first, so
+    /// it is destroyed last), and with it the notifier that runs on that application object's dispatcher.
+    std::unique_ptr<CliSigintWatcher> sigint;
+};
+
+VN_OBJECT_META_IMPL(CliApplication, Application)
+
+namespace
+{
+
+/// Returns the executable name for usage messages; a fixture without argv[0] falls back to the product's usual name.
+String programName(const ApplicationData& data)
+{
+    if (data.argc <= 0 || data.argv == nullptr || data.argv[0] == nullptr) {
+        return String(u8"vine-cli");
+    }
+
+    const std::filesystem::path path(String::fromUtf8(data.argv[0]).as_std_u8str());
+    const String                name(path.filename().u8string());
+    return name.empty() ? String(u8"vine-cli") : name;
+}
+
+/// Writes one result text to stdout, adding the newline the caller may have omitted.
+void writeStdout(const String& text)
+{
+    std::cout << text.as_std_str();
+    if (text.as_std_str().empty() || text.as_std_str().back() != '\n') {
+        std::cout << '\n';
+    }
+    std::cout.flush();
+}
+
+/// Writes a usage diagnostic and the hint, as the process contract expects (exit code 2 follows).
+void writeUsageError(const String& program, const String& error)
+{
+    std::cerr << program.as_std_str() << ": " << error.as_std_str() << '\n';
+    std::cerr << "Try '" << program.as_std_str() << " --help' for more information." << std::endl;
+}
+
+/// Maps a command result to the process exit code (R8).
+CliExitCode exitCodeFor(CommandStatus status)
+{
+    switch (status) {
+    case CommandStatus::Success: return CliExitCode::Success;
+    case CommandStatus::Failed: return CliExitCode::Failed;
+    case CommandStatus::NotApplicable: return CliExitCode::NotApplicable;
+    case CommandStatus::Cancelled: return CliExitCode::Cancelled;
+    }
+    return CliExitCode::Failed;
+}
+
+/// Prints a command result: the message goes to stdout on success, to stderr otherwise.
+void printResult(const CommandResult& result)
+{
+    const bool success = result.status() == CommandStatus::Success;
+    std::ostream& stream = success ? std::cout : std::cerr;
+
+    if (!result.message().empty()) {
+        stream << result.message().as_std_str() << '\n';
+    }
+    else if (!success) {
+        switch (result.status()) {
+        case CommandStatus::NotApplicable: stream << "the command does not apply here\n"; break;
+        case CommandStatus::Cancelled: stream << "the command was cancelled\n"; break;
+        case CommandStatus::Failed:
+        case CommandStatus::Success: stream << "the command failed\n"; break;
+        }
+    }
+    stream.flush();
+}
+
+/// Builds the listing header facts from the running application.
+CliListingContext listingContext(const Application& app)
+{
+    CliListingContext context;
+    context.product                   = app.appInfo().name;
+    context.product_id                = app.productId();
+    context.host_kind                 = app.host().kind;
+    context.capabilities              = app.host().capabilities;
+    context.plugin_directory          = PluginManager::builtInPluginDirectory();
+    context.product_plugin_directory  = PluginManager::productPluginDirectory();
+    return context;
+}
+
+} // namespace
+
+CliApplication::CliApplication(const AppConfig& config, CliInvocation invocation, int argc, char** argv)
+  : Application(new CliApplicationData(std::move(invocation)), config, argc, argv)
+{
+    // The console leaf owns a QCoreApplication, not a QApplication: the process must be able to run on a machine with no
+    // display, and the base class cannot know which Qt application object a leaf wants.
+    dptr()->app = std::make_unique<QCoreApplication>(dptr()->argc, dptr()->argv);
+
+    // Ctrl-C is a process concern, so this leaf owns it: cancel every live chain, unblock a read parked on stdin, and
+    // stop the loop with the shell's interrupted status. The watcher delivers the signal on this thread; the handler
+    // itself only writes to a self-pipe / sets an event (see CliSigintWatcher.hpp). Installed before initialize() so a
+    // long configuration read is interruptible too; it can only fire once the loop runs.
+    static_cast<CliApplicationData*>(dptr())->sigint = std::make_unique<CliSigintWatcher>([this] {
+        if (CommandManager* commands = commandManager(); commands != nullptr) {
+            commands->cancelAll();
+        }
+        if (UserIO* io = userIO(); io != nullptr) {
+            io->cancelPendingInput();
+        }
+        exit(static_cast<int>(CliExitCode::Cancelled));
+    });
+
+    initialize(config);
+
+    // The host command is registered before any plugin loads, so a plugin cannot take the name and the shell is
+    // available even with --no-plugins.
+    static_cast<void>(commandManager()->registerCommand<CliReplCommand>(u8"repl"));
+}
+
+CliApplication::~CliApplication() = default;
+
+UserIO* CliApplication::createUserIO()
+{
+    const CliInvocation& invocation = static_cast<CliApplicationData*>(dptr())->invocation;
+
+    auto* io = new ConsoleUserIO;
+    io->setNonInteractive(invocation.non_interactive);
+    // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. --quiet and
+    // a JSON query suppress the progress lines entirely.
+    io->setProgressToStderr(true);
+    io->setProgressEnabled(!invocation.quiet && !invocation.json);
+    return io;
+}
+
+vn::async::Task<void> CliApplication::started()
+{
+    // The framework's plugin load already ran in startup(); this beat is the first one where a top-level command is
+    // admitted, because the startup progress sink (a foreground ProgressHost) was closed before it.
+    auto* const          data       = static_cast<CliApplicationData*>(dptr());
+    const CliInvocation& invocation = data->invocation;
+    const String         program    = programName(*dptr());
+
+    switch (invocation.intent) {
+    case CliIntent::Help:
+        writeStdout(cliHelpText(program));
+        exit(static_cast<int>(CliExitCode::Success));
+        co_return;
+
+    case CliIntent::Version:
+        writeStdout(invocation.json ? cliVersionJson(appInfo()) : cliVersionText(appInfo()));
+        exit(static_cast<int>(CliExitCode::Success));
+        co_return;
+
+    case CliIntent::ListPlugins: {
+        // A listing is a query of the filesystem as it is now; the load already discovered once, but a rescan makes
+        // the answer independent of whether this run loaded anything at all (--no-plugins).
+        pluginManager()->rescan();
+        const std::vector<PluginEntry> entries = pluginManager()->pluginEntries();
+        const CliListingContext        context = listingContext(*this);
+        writeStdout(invocation.json ? cliPluginListJson(context, entries) : cliPluginListText(context, entries));
+        exit(static_cast<int>(CliExitCode::Success));
+        co_return;
+    }
+
+    case CliIntent::ListCommands: {
+        CommandTarget target;
+        target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
+
+        const CommandContext             command_context = makeCommandContext(this, target);
+        const std::vector<CommandInfo>   infos           = commandManager()->commandInfos();
+        std::vector<CliCommandRow>       rows;
+        rows.reserve(infos.size());
+        for (const CommandInfo& info : infos) {
+            const std::optional<CommandFlags> flags = commandManager()->commandFlags(info.name);
+            rows.push_back(CliCommandRow{ info,
+                                          flags.value_or(CommandFlags::None),
+                                          commandManager()->commandAvailability(info.name, command_context) });
+        }
+
+        const CliListingContext context = listingContext(*this);
+        writeStdout(invocation.json ? cliCommandListJson(context, rows) : cliCommandListText(context, rows));
+        exit(static_cast<int>(CliExitCode::Success));
+        co_return;
+    }
+
+    case CliIntent::Repl: {
+        if (userIO() == nullptr || !userIO()->isInteractive()) {
+            writeUsageError(program, String(u8"no command given and stdin is not a terminal"));
+            exit(static_cast<int>(CliExitCode::Usage));
+            co_return;
+        }
+        const CommandResult result = co_await commandManager()->executeCommandAsync(String(u8"repl"), CommandTarget{});
+        printResult(result);
+        exit(static_cast<int>(exitCodeFor(result.status())));
+        co_return;
+    }
+
+    case CliIntent::RunCommand: {
+        if (!commandManager()->commandRequirements(invocation.command).has_value()) {
+            writeUsageError(program, String(u8"unknown command '") + invocation.command + u8"'");
+            exit(static_cast<int>(CliExitCode::Usage));
+            co_return;
+        }
+
+        CommandTarget target;
+        target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
+        const CommandResult result =
+            co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
+        printResult(result);
+        exit(static_cast<int>(exitCodeFor(result.status())));
+        co_return;
+    }
+    }
+
+    co_return;
+}
+
+VN_APPFW_NS_END

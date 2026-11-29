@@ -29,6 +29,14 @@ class ShowConfigWindowCommand : public Command {
         return CommandFlags::None;
     }
 
+    /// Opens a window: a console host refuses it with MissingHostCapability before the body runs.
+    CommandRequirements requirements() const override
+    {
+        CommandRequirements value;
+        value.host_capabilities = HostCapability::Widgets;
+        return value;
+    }
+
     vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
 };
 

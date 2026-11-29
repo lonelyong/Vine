@@ -220,6 +220,54 @@
         <translation>仅当前用户</translation>
     </message>
     <message>
+        <source>Unusable</source>
+        <translation>不可用</translation>
+    </message>
+    <message>
+        <source>Shadowed</source>
+        <translation>被遮蔽</translation>
+    </message>
+    <message>
+        <source>Not selected by the product</source>
+        <translation>产品未选择</translation>
+    </message>
+    <message>
+        <source>Disabled for all users</source>
+        <translation>对所有用户禁用</translation>
+    </message>
+    <message>
+        <source>Blocked by a dependency</source>
+        <translation>被依赖阻塞</translation>
+    </message>
+    <message>
+        <source>Unusable: the library is there but cannot be read as a Vine plugin of this framework revision.</source>
+        <translation>不可用：库文件存在，但无法按本框架修订版读取为 Vine 插件。</translation>
+    </message>
+    <message>
+        <source>Shadowed: a same-name copy from a higher-precedence location is the one that loads.</source>
+        <translation>被遮蔽：优先级更高的位置提供了同名副本，加载的是那一份。</translation>
+    </message>
+    <message>
+        <source> The winner is </source>
+        <translation> 赢家是 </translation>
+    </message>
+    <message>
+        <source>Not selected by the product&apos;s plugin policy; only the product can change that.</source>
+        <translation>产品插件策略未选择它；只有产品本身能改变这一点。</translation>
+    </message>
+    <message>
+        <source>Disabled for every user by its registration file; only an administrator can change that.</source>
+        <translation>其注册文件对所有用户禁用；只有管理员能改变这一点。</translation>
+    </message>
+    <message>
+        <source>A declared dependency cannot be loaded.</source>
+        <translation>声明的依赖无法加载。</translation>
+    </message>
+    <message>
+        <source>Unknown state.</source>
+        <translation>未知状态。</translation>
+    </message>
+    <message>
         <source>Dependencies</source>
         <translation>依赖</translation>
     </message>
@@ -252,16 +300,8 @@
         <translation>已禁用</translation>
     </message>
     <message>
-        <source>Disabled (still running)</source>
-        <translation>已禁用（运行中）</translation>
-    </message>
-    <message>
         <source>Disabled the command &quot;%1&quot; (it stays disabled after a restart).</source>
         <translation>已禁用命令“%1”（重启后仍保持禁用）。</translation>
-    </message>
-    <message>
-        <source>Disabled: it keeps running for this session (its commands and configuration stay in effect) and is not loaded after a restart.</source>
-        <translation>已禁用：本次运行中仍在运行（命令与配置仍然有效），重启后不再加载。</translation>
     </message>
     <message>
         <source>Disabled: not loaded this run, so it has no commands or configuration; it stays unloaded after a restart. Enable it with the button on the right or the context menu.</source>
@@ -274,6 +314,14 @@
     <message>
         <source>A plugin directory…</source>
         <translation>插件目录…</translation>
+    </message>
+    <message>
+        <source> (product </source>
+        <translation>（产品 </translation>
+    </message>
+    <message>
+        <source> (shared)</source>
+        <translation>（共享）</translation>
     </message>
     <message>
         <source>Choose a plugin directory</source>
@@ -712,6 +760,14 @@
         <translation>命令执行失败</translation>
     </message>
     <message>
+        <source>No such command.</source>
+        <translation>没有这个命令。</translation>
+    </message>
+    <message>
+        <source>This command is disabled.</source>
+        <translation>该命令已被禁用。</translation>
+    </message>
+    <message>
         <source>The current document has no page to show</source>
         <translation>当前文档没有可显示的页</translation>
     </message>
@@ -732,12 +788,28 @@
         <translation>没有文档管理器。</translation>
     </message>
     <message>
-        <source>This command needs a 3D view.</source>
-        <translation>该命令需要一块 3D 视图。</translation>
-    </message>
-    <message>
         <source>This command needs an open document.</source>
         <translation>该命令需要一份打开的文档。</translation>
+    </message>
+    <message>
+        <source>This command does not apply to a &quot;%1&quot; document.</source>
+        <translation>该命令不适用于“%1”文档。</translation>
+    </message>
+    <message>
+        <source>This command needs a view.</source>
+        <translation>该命令需要一个视图。</translation>
+    </message>
+    <message>
+        <source>This command needs a graphical host.</source>
+        <translation>该命令需要图形宿主。</translation>
+    </message>
+    <message>
+        <source>This command needs a render host.</source>
+        <translation>该命令需要渲染宿主。</translation>
+    </message>
+    <message>
+        <source>This command needs interactive input.</source>
+        <translation>该命令需要交互式输入。</translation>
     </message>
     <message>
         <source>This only records a preference; it does not touch the running application and takes effect on the next start.</source>

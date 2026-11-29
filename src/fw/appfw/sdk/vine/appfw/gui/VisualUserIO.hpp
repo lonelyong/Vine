@@ -26,6 +26,21 @@ class ConsolePanel;
  * do.
  */
 class VN_APPFW_API VisualUserIO : public UserIO {
+  public:
+    /**
+     * @brief Reports whether this host can ask the user for input.
+     *
+     * @details
+     * - A windowed process always has a person in front of it, so the answer is unconditional; a console
+     *   implementation reads its terminal instead.
+     *
+     * @return Always true.
+     */
+    bool isInteractive() const override
+    {
+        return true;
+    }
+
     VN_OBJECT_META_DECL;
     VN_DISABLE_COPY_MOVE(VisualUserIO);
 

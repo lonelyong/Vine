@@ -29,6 +29,14 @@ class AboutCommand : public Command {
         return CommandFlags::None;
     }
 
+    /// Opens the about dialog: a console host refuses it with MissingHostCapability before the body runs.
+    CommandRequirements requirements() const override
+    {
+        CommandRequirements value;
+        value.host_capabilities = HostCapability::Widgets;
+        return value;
+    }
+
     vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
 };
 

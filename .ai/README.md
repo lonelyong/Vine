@@ -20,7 +20,7 @@ applications** (`src/apps/vine` → `Vine.exe`); `tools/<name>` holds **non-inst
 module's own process half (e.g. `src/base/crash/handler`'s `CrashHandler.exe`) stays in the module and
 does not move into `src/apps/`.
 
-## design/ — the living design (60)
+## design/ — the living design (62)
 
 Every design page has the same shape: **one-line purpose → design points (2.x) → features (F#) →
 public interface → caveats (N#) → rejected options (D#, one line + ADR link) → acceptance (T#) →
@@ -42,7 +42,7 @@ related documents**.
 - `graphics-threading.md` — the threading model (**living**): the content side publishes one immutable snapshot with `publish()` and the engine half only reads it; each of the two threads has one writer, the only payloads that cross the boundary are "the published value" and "the completion report", and the bytes are polled through two atomic revisions; the surface belongs to the content thread and the swapchain to the engine thread, and parallelism lives only in the pure values of the derive layer.
 - `vk-backend.md` — **the normative design of `gfx_backend_vk` (direct Vulkan)**: session / one frame / targets / content / memory pool / pipeline cache, `F1–F15` / `C1–C9` / `R1–R6` / `N1–N7` / `P1–P15` / `D1–D6` / `T1–T9`; §9.2 is its gap list.
 
-**appfw (17)**
+**appfw (19)**
 - `appfw-startup-phases.md` — the three startup beats and the startup worker thread.
 - `appfw-startup-splash.md` — the splash frame and startup progress.
 - `appfw-render-surface.md` — render-surface lifetime and the platform fallback.
@@ -59,6 +59,8 @@ related documents**.
 - `appfw-command-binding.md` — a command entry's display state: enabled / target requirements / tooltip description / checked provider.
 - `appfw-backstage.md` — the application-button event, menu versus Backstage, the top-level overlay window and page navigation.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
+- `appfw-app-hosts.md` — host profiles (kind + capabilities), plugin state/order, shared vs product plugin domains, command requirements and availability, product plugin policy, the CLI host leaf, and the product/app-target contract.
+- `app-vine-cli.md` — the `vine-cli` product: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.
 
 **base and the rest (29)**
@@ -92,13 +94,16 @@ related documents**.
 - `robotics-proximity-design.md` — Robotics proximity (interfaces, the VMR comparison, the FCL integration point).
 - `window-design.md` — the window module's cross-platform window context.
 
-## decisions/ — decision records (ADRs) (111)
+## decisions/ — decision records (ADRs) (114)
 
 One ADR records one decision: background, options, decision, consequences, evidence. Status is
 `accepted` (or partly superseded, when a live half remains); the date is immutable; when a later ADR
 replaces one whole, the replaced file is deleted and its successor states what it replaced - git
 keeps the old argument.
 
+- `ADR-2026-11-29-command-availability-is-declared.md` — **a command declares its availability, and one evaluator answers the manager, the binding and the CLI**: `CommandRequirements` (target presence, document type, host capability, interactive) is typed data on the command; `Command::availability()` defaults to evaluating it and a command overrides only for dynamic state. This replaces the old "the command alone checks `NotApplicable`" note, and rejects a plugin-level `host_requirements` gate (it would hide `app_shell`'s text commands), a string `when` DSL, context-id sets as the general model and registration-time external metadata; its `view_kinds` element is superseded by the next ADR.
+- `ADR-2026-11-29-view-abilities-are-interfaces.md` — **a target's abilities are interfaces it derives, not a taxonomy the framework keeps**: `CommandTarget` carries references only; a command casts the document (`obj_cast<T>`) or the view (`gui::targetView` then `dynamic_cast`) and refuses with `NotApplicable` when the cast fails; `NeedsView` means presence, documents keep `document_types` as identity, the 3D area is `gui::View3D`, and the plugin ABI becomes 14u. Rejects `ViewKind` (a closed taxonomy that duplicated the 3D-area answer and had one test-only producer), and defers a declared capability id set until a command must grey out before dispatch.
+- `ADR-2026-11-29-plugin-domain-is-its-root.md` — **a plugin's domain is its discovery root**: shared `<prefix>/plugins/vine` for cross-app plugins, product `<prefix>/plugins/vine/apps/<product_id>` for one app; `PluginDomain` is separate from `PluginScope`, `PluginInfo` names no app, install scope is compared first (built-in > user > all-users) with product over shared only as a tie-breaker, and a lower-precedence copy is `Shadowed`. CMake gains `vn_add_product(... ID <product_id>)` and `vn_add_plugin(... [PRODUCT <product_id>])` (one entry point; the keyword selects the root, the destination and the RUNPATH depth), and `VN_APP_TARGET` is removed.
 - `ADR-2026-11-28-the-normal-transform-is-the-inverse-transpose.md` — **a normal is turned by the inverse transpose, in
   one fragment both content stages include**: both built-in vertex stages multiplied the authored normal by the
   placement's own upper 3x3, which is right only while the placement is rigid or uniformly scaled - and a non-uniform
@@ -753,13 +758,14 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   their state, both `whenAny` spellings refuse an empty list, `retry` stops retrying a cancellation, and the registration-failure
   plumbing is deleted with its false premise.
 
-## backlog/ — open work (16)
+## backlog/ — open work (17)
 
 Only items that are **not done and have a trigger**; delete them when done, and delete them when the
 decision is not to do them (the reason goes into an ADR).
 
 - `graphics.md` — graphics / vsg open items (content, backend resources, platforms, object model).
 - `appfw-startup.md` — what is left of the startup flow (the Windows half).
+- `appfw-cli.md` — CLI open items (command-level JSON, declarative command help, external subcommands, per-host plugin deployment, core/gui split, plugin install domain, per-product preference).
 - `appfw-ribbon.md` — Ribbon open items (order, item id, custom layouts, contextual tabs, manifest).
 - `appfw-command-arguments.md` — what is left of command arguments (declarative arguments, help/completion, asking for a missing argument, object arguments, length limits).
 - `appfw-eventbus.md` — EventBus open items (the O(N²) drain on a large pending set, and the enum width that belongs to the next plugin-ABI batch).

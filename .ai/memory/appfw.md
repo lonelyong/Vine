@@ -1,6 +1,6 @@
 # appfw notes (`src/fw/appfw`)
 
-> **Last verified**: 2026-11-19.
+> **Last verified**: 2026-11-29.
 > The current design is split by module across the appfw pages under `.ai/design/`; this file holds only
 > the cross-module rules a working session must recall immediately.
 > History, rejected options and round-by-round review records are in git; open items are in
@@ -8,13 +8,16 @@
 
 ## Startup
 
-- Three steps: `startupStart()` → `startup()` → `startupEnd()`, all `vn::async::Task<void>`, protected,
+- Four steps: `startupStart()` → `startup()` → `startupEnd()` → `started()`, all `vn::async::Task<void>`, protected,
   declared at the end of the class.
-- `run()` calls `exec()` first, then posts one startup step; `startupSequence()` flattens the three steps and
+- `run()` calls `exec()` first, then posts one startup step; `startupSequence()` flattens the steps and
   pads each one with a `MainThreadDispatcher::resumeOnMainThread()` (after a `co_await` the code runs on the
   waking thread).
 - The progress reporter is created and closed by the driver: `beginStartupProgress()` before the first step,
-  `endStartupProgress()` after the last one; the `startupEnd()` step can still report.
+  `endStartupProgress()` after `startupEnd()`. `started()` then runs with the sink already closed - that is the
+  first point where an ordinary top-level command is admitted, because `StartupProgress` owns a foreground
+  `ProgressHost` and the serialization gate refuses commands while it is current. A command-driven host (the CLI)
+  serves there; the GUI leaves the default empty.
 - A startup exception is fatal: `failStartup()` = log + close the progress reporter + `exit(1)`, and **does
   not** run `startupEnd()`. A plugin `loadAll()` returning false only means "one plugin did not load"; it
   logs a warning and the application starts as usual.
@@ -33,9 +36,10 @@
   abandoned flag, and every suspension point of `startupSequence()` (plus the end of the plugin load) returns on
   `bootAbandoned()` - otherwise `isBusy()` would stay true forever and the main window would go up in a torn-down
   application. `run()` is one per Application (it ends with `shutdown()`).
-- One `Application` per process: a second construction throws `vn::Exception(INVALID_OPERATION, "only one
-  Application may exist per process")`, and the process-wide slot is withdrawn again if the constructor itself
-  throws.
+- One **live** `Application` per process: a second construction while one is alive throws
+  `vn::Exception(INVALID_OPERATION, "only one Application may exist per process")`. Sequential construction after
+  the previous instance was destroyed is supported (the test executables do it); the module command queue is kept
+  for exactly that case.
 - `Application::isBusy()` reads `ProgressHost::currentSnapshot()`, never the borrowed `current()`: the question is
   asked by an observer (command admission, on whichever thread) that may outlive the operation it looks at.
 - `Application::exit()` is safe from any thread; from a worker it is queued, and when no loop is running the request
@@ -62,13 +66,58 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **10u**.
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **14u** (14u moved the 3D-area ability to `gui::View3D`; 13u removed the view-kind taxonomy: `needs_view` presence + ability interfaces;
+  12u added `Application::started()`; 11u added command requirements, one plugin state and the shared/product domains).
+- `VN_DECLARE_COMMAND` queues a registrar in the module-local queue; `vinePluginRegisterCommands` COPIES the queue
+  into the current manager (it no longer consumes it), so a second `Application` in the same process still gets the
+  plugin's commands. A duplicate registration into the same manager is refused by name and ignored.
 - `uuid` is the identity: same name with a different uuid (first position wins), different names with the
   same uuid (both stay), and a registration file that disagrees with the library (the library wins) are all
   only warnings.
 - `Application::shutdown()` is protected: only `run()`'s teardown path calls it; the host, commands and
   plugins stop the process with `exit()`. Calling `shutdown()` while the loop still runs or from a
   non-application thread only warns; it is not refused.
+
+## CLI (`vine-cli`)
+
+- Target `src/apps/vine-cli`, built with `vn_add_product(VineCli CONSOLE ID vine-cli)` (output name `vine-cli`, console
+  subsystem, install to `bin`); build tree `build/bin/vine-cli`. Product identity:
+  `AppConfig::name = "Vine"` (shared data), `product_id = "vine-cli"`, `AppInfo::name = "Vine CLI"`.
+- Shared identity lives in `src/apps/common` (`apps::productConfig()`, `apps::buildKind()`,
+  `apps::crashIdentityLine()`); it links into both products and takes the version from `PROJECT_VERSION`.
+  `main` supplies only display name, product id and description.
+- `CliApplication` serves its intent in `started()` (not `startup()`: the boot's progress sink is a foreground host and
+  commands are refused while it is current). `--version` / `--help` are answered in `main` before any `Application`.
+- Parser and help/version text: `sdk/vine/appfw/cli/CliOptions.hpp`; host leaf: `CliApplication.hpp` / `CliAppBuilder.hpp`;
+  table/JSON formatting: private `src/cli/CliOutput.hpp`; the REPL is the host command `repl`.
+- Exit codes: 0 success, 1 failed, 2 usage, 3 not applicable, 130 cancelled. Config defaults to `ReadOnly`;
+  `--save-config` is the only opt-in; `--json` is refused for command execution and for `--help`.
+- `--no-plugins` conflicts with `--plugins` / `--plugin-dir`; a list query rejects `--save-config`.
+- Tests: `tests/test_cli` (parser, formatting, in-process host against the real plugin tree) plus the
+  `vine_cli_version` / `vine_cli_list_commands` / `vine_cli_product_plugin` CTest smokes.
+- Trap: a command dispatched from `startup()` is refused by the serialization gate (exit 2 if the host maps it to
+  usage, no output); serve from `started()`. See `appfw-startup-phases.md` §6.4 / `appfw-app-hosts.md` §6.21.
+- SIGINT (F8, implemented): `CliSigintWatcher` (private `src/cli`) installs a POSIX handler that writes one byte to a
+  process-wide self-pipe, or a Windows console-control handler that sets an event; a `QSocketNotifier` /
+  `QWinEventNotifier` on the application thread runs the callback once: `commandManager()->cancelAll()`,
+  `userIO()->cancelPendingInput()` (a REPL read holds no token), then `exit(130)`. The handler does nothing else; the
+  watcher restores the previous disposition on destruction. `vine_cli_sigint` (POSIX only) runs `test_wait` from
+  `test_plugin`, which sleeps with its stop token and prints started/cancelled.
+
+## Products and plugin deployment (CMake)
+
+- `vn_add_product(<target> GUI|CONSOLE [ID <id>])` is the one product statement: subsystem, `OUTPUT_NAME` (the id),
+  folder `vine/apps`, install to `CMAKE_INSTALL_BINDIR`, and `VN_PRODUCT_ID` in the caller's scope. `ID` must be
+  path-safe (`[a-z0-9][a-z0-9_-]*`).
+- `vn_add_plugin(<target> <short_name> [PRODUCT <id>] [NO_INSTALL])`: shared root `plugins/vine`, product root
+  `plugins/vine/apps/<id>`. The build root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` (+ `$<CONFIG>` under a
+  multi-config generator), never from an app target; `VN_APP_TARGET` is gone (a stale cache entry is ignored).
+- RUNPATH: shared root `$ORIGIN;$ORIGIN/../..;$ORIGIN/../../lib`; product root is **two** path segments deeper
+  (`apps/<id>`), so it is `$ORIGIN;$ORIGIN/../../../..;$ORIGIN/../../../../lib`. `NO_INSTALL` writes no install rule
+  (test fixtures).
+- T32 fixture: `tests/test_cli/product_plugin` builds `cli_product_fixture` with `PRODUCT vine-cli NO_INSTALL`; it links
+  `libcli_fixture_dep` from `build/lib`, which no other module loads, so `state=loaded` proves the RUNPATH depth. The
+  CTest is `vine_cli_product_plugin` (`ProductPluginDeploys.cmake`).
 
 ## Document model
 

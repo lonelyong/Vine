@@ -1,5 +1,6 @@
 ﻿#include "AppShellPlugin.hpp"
 
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -31,6 +32,14 @@ AppShellPlugin::AppShellPlugin() = default;
 
 vn::async::Task<void> AppShellPlugin::load(PluginLoadContext* context)
 {
+    // This plugin loads in EVERY host: its text and document commands are registered statically by the plugin manager
+    // and stay available. Only the widget-building half needs `Widgets`, and the capability - not "is there a window
+    // right now" - is the fact that says so. A console host therefore gets the shell's commands and none of its windows.
+    static_cast<void>(context);
+    const auto* app = Application::current();
+    if (app == nullptr || !app->hasCapability(HostCapability::Widgets)) {
+        co_return;
+    }
     auto* wnd = gui::MainWindow::current();
     if (!wnd) {
         co_return;

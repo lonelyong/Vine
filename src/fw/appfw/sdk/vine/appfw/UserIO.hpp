@@ -258,6 +258,25 @@ class VN_APPFW_API UserIO : public Object {
     virtual vn::async::Task<std::optional<PathList>> getDirsAsync(const String& prompt = {}, const DirReadOptions& options = {});
 
     /**
+     * @brief Reports whether this implementation can ask the user for input.
+     *
+     * @details
+     * - A command that prompts declares `CommandRequirements::interactive`, and the evaluator refuses it when the answer
+     *   is false: a pipe, a batch run or a test fixture must fail with a reason instead of waiting forever on input
+     *   nobody will type.
+     * - The console implementation answers from the terminal (`isatty`), the GUI implementation always true, and the
+     *   base answers false - "no console, no promise".
+     * - Declared last, like the file dialogs, because a virtual added in the middle of this class moves every later slot
+     *   (see the plugin ABI note).
+     *
+     * @return true when a read may prompt the user.
+     */
+    virtual bool isInteractive() const
+    {
+        return false;
+    }
+
+    /**
      * @brief Returns the bound command manager.
      *
      * @return The command manager, or nullptr if unbound.

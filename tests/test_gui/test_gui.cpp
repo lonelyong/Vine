@@ -78,6 +78,7 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/PluginManagerDialog.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/View3D.hpp>
 
 #include <DockingPaneGeometry.h>
 #include <DockingPaneTheme.h>
@@ -408,7 +409,7 @@ class NeedsDocumentCommand : public vn::appfw::Command {
 
 VN_OBJECT_META_IMPL(NeedsDocumentCommand, vn::appfw::Command)
 
-// 声明"我需要一块 3D 视图"的命令（同上：体的返回值证明不了什么，结果只能来自框架）。
+// 声明"我需要一个呈现目标"的命令（同上：体的返回值证明不了什么，结果只能来自框架）。
 class NeedsViewCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -440,6 +441,41 @@ class NeedsViewCommand : public vn::appfw::Command {
 };
 
 VN_OBJECT_META_IMPL(NeedsViewCommand, vn::appfw::Command)
+
+// 只声明“接受的文档类型”、不设 needs_document 的命令：框架把前者派生为后者（一种拼写，各条路径一致）。
+class DocumentTypedCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"document_typed";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements value;
+        value.document_types.push_back(vn::String(u8"model"));
+        return value;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(DocumentTypedCommand, vn::appfw::Command)
 
 // 嵌套子命令：LongRunning，复用父命令的取消/进度宿主。
 class NestedChildCommand : public vn::appfw::Command {
@@ -581,8 +617,8 @@ class RibbonStateDocument final : public vn::appfw::Document {
     vn::String type_id_;
 };
 
-/// 带一块 3D 区的用例视图：绑定用例只问 renderControl() 是不是空，控件本身没有挂进任何控件树。
-class RibbonProbeView final : public guifw::DocumentView {
+/// 带一块渲染区的用例视图：绑定用例只问“它是不是 `View3D`”，控件本身没有挂进任何控件树。
+class RibbonProbeView final : public guifw::DocumentView, public guifw::View3D {
   public:
     explicit RibbonProbeView(vn::appfw::Document& document)
       : DocumentView(document, new QWidget())
@@ -1272,7 +1308,7 @@ TEST_F(GuiTest, RibbonItemsFollowTheResolvedTarget)
     groupView->addButton(view_item);
     view_item->setCommand(needs_view);
 
-    // 有一份带 3D 区的当前文档：两份要求都满足。
+    // 有一份带视图的当前文档：两份要求都满足（NeedsView 只问“有没有视图”）。
     auto* shown = documents->create(kRibbonStateTypeWithView);
     ASSERT_NE(shown, nullptr);
     ASSERT_TRUE(documents->setCurrent(shown));
@@ -1301,6 +1337,20 @@ TEST_F(GuiTest, RibbonItemsFollowTheResolvedTarget)
 
     cm->unregisterCommand(needs_document);
     cm->unregisterCommand(needs_view);
+}
+
+// 声明了“接受的文档类型”就已经是“需要文档”：框架把两种拼写合成一个事实，调用方无需两处都设。
+TEST_F(GuiTest, DeclaredDocumentTypeImpliesTheDocumentRequirement)
+{
+    DocumentTypedCommand command;
+
+    const vn::appfw::CommandRequirements effective = command.effectiveRequirements();
+    EXPECT_TRUE(effective.needs_document) << "document_types 非空 ⇒ needs_document";
+
+    // 没有文档时必须是 NeedsDocument：派生之前这里会拿空类型名回答 WrongDocumentType（一个误导人的拒绝理由）。
+    const auto answer = effective.evaluate(vn::appfw::makeCommandContext(nullptr, vn::appfw::CommandTarget()));
+    EXPECT_FALSE(answer.available);
+    EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NeedsDocument);
 }
 
 // 命令在工作线程结束时，刷新必须先编组回应用线程：工作线程不许碰控件。
@@ -7249,7 +7299,16 @@ class BuiltInPluginDirectoryScope {
 
     ~BuiltInPluginDirectoryScope()
     {
-        vn::appfw::PluginManager::setBuiltInPluginDirectory(saved_);
+        restore();
+    }
+
+    /// 提前还原真实目录（随后的 rescan() 才看到真实插件树）；幂等。
+    void restore()
+    {
+        if (!restored_) {
+            vn::appfw::PluginManager::setBuiltInPluginDirectory(saved_);
+            restored_ = true;
+        }
     }
 
     BuiltInPluginDirectoryScope(const BuiltInPluginDirectoryScope&)            = delete;
@@ -7257,6 +7316,7 @@ class BuiltInPluginDirectoryScope {
 
   private:
     std::filesystem::path saved_;
+    bool                  restored_{ false };
 };
 
 /// 把插件库拷到程序目录之外、注册为"当前用户安装"，并把程序目录临时换成空目录。
@@ -7289,6 +7349,12 @@ class UserPluginSandbox {
         // Only now hide the application directory, so the sandbox plugins are the
         // only ones a scan can find.
         directory_scope_ = std::make_unique<BuiltInPluginDirectoryScope>(emptyDirectory());
+
+        // The manager's discovery list must agree with what a scan would see: setPluginEnabled() answers
+        // "is this BuiltIn?" from it, and a stale entry from the real tree would refuse a sandbox plugin.
+        if (manager_ != nullptr) {
+            manager_->rescan();
+        }
     }
 
     ~UserPluginSandbox()
@@ -7306,6 +7372,13 @@ class UserPluginSandbox {
         }
         std::filesystem::remove_all(directory(), ec);
         std::filesystem::remove_all(emptyDirectory(), ec);
+
+        // Restore the real directory and rescan, so the next test starts from the real tree instead of inheriting
+        // this sandbox's discovery list.
+        directory_scope_.reset();
+        if (manager_ != nullptr) {
+            manager_->rescan();
+        }
     }
 
     UserPluginSandbox(const UserPluginSandbox&)            = delete;
@@ -7354,6 +7427,54 @@ class SkipListScope {
   private:
     std::vector<vn::String> saved_;
 };
+
+/// 产品 id 作用域：它决定产品插件根 `plugins/vine/apps/<id>` 与产品注册根
+/// `apps/<id>/installed.d`，是进程级事实（Application 构造时设置）；用例临时改、退出时还原。
+class ProductIdScope {
+  public:
+    explicit ProductIdScope(const vn::String& product_id)
+      : saved_(vn::appfw::PluginManager::productId())
+    {
+        vn::appfw::PluginManager::setProductId(product_id);
+    }
+
+    ~ProductIdScope()
+    {
+        vn::appfw::PluginManager::setProductId(saved_);
+    }
+
+    ProductIdScope(const ProductIdScope&)            = delete;
+    ProductIdScope& operator=(const ProductIdScope&) = delete;
+
+  private:
+    vn::String saved_;
+};
+
+/// 把一个真实插件库拷进目标目录，返回拷贝后的路径；找不到源库时返回空。
+std::filesystem::path copyPluginLibrary(const char* stem, const std::filesystem::path& target)
+{
+    const auto library = findPluginLibrary(stem);
+    if (library.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(target, ec);
+    const auto copy = target / library.filename();
+    std::filesystem::copy_file(library, copy, std::filesystem::copy_options::overwrite_existing, ec);
+    return ec ? std::filesystem::path{} : copy;
+}
+
+/// 返回多个同名候选（赢家在前、Shadowed 副本在后），用于验证优先级。
+std::vector<const vn::appfw::PluginEntry*> pluginEntriesNamed(const std::vector<vn::appfw::PluginEntry>& entries, const vn::String& name)
+{
+    std::vector<const vn::appfw::PluginEntry*> matches;
+    for (const auto& entry : entries) {
+        if (entry.info.name == name) {
+            matches.push_back(&entry);
+        }
+    }
+    return matches;
+}
 
 constexpr char8_t s_shell_plugin[]     = u8"app_shell";   // 被依赖的插件
 constexpr char8_t s_dependent_plugin[] = u8"test_plugin"; // 依赖 app_shell 的插件
@@ -7418,15 +7539,14 @@ TEST(PluginLifecycleTest, DisabledDependencyBlocksDependents)
     const auto* shell   = findPluginEntry(entries, u8"app_shell");
     ASSERT_NE(shell, nullptr) << "被禁用的插件仍必须被发现并列出";
     EXPECT_EQ(shell->scope, vn::appfw::PluginScope::User);
-    EXPECT_FALSE(shell->enabled);
-    EXPECT_FALSE(shell->loaded);
+    EXPECT_EQ(shell->state, vn::appfw::PluginState::DisabledByUser);
     EXPECT_FALSE(shell->path.empty());
     EXPECT_TRUE(shell->info.version == u8"1.0.0");
 
     const auto* dependent = findPluginEntry(entries, u8"test_plugin");
     ASSERT_NE(dependent, nullptr);
-    EXPECT_TRUE(dependent->enabled);
-    EXPECT_FALSE(dependent->loaded);
+    EXPECT_EQ(dependent->state, vn::appfw::PluginState::BlockedByDependency);
+    EXPECT_TRUE(dependent->blocked_by == u8"app_shell");
     EXPECT_EQ(dependent->info.dependencies.size(), 1u);
 
     // 恢复被依赖方：状态交给下一个用例（沙箱析构时才卸载）。
@@ -7461,8 +7581,7 @@ TEST(PluginLifecycleTest, DisabledPluginIsListedWithMetadataButNotLoaded)
     const auto  entries   = pm->pluginEntries();
     const auto* dependent = findPluginEntry(entries, u8"test_plugin");
     ASSERT_NE(dependent, nullptr) << "被禁用的插件仍必须被发现并列出";
-    EXPECT_FALSE(dependent->enabled);
-    EXPECT_FALSE(dependent->loaded);
+    EXPECT_EQ(dependent->state, vn::appfw::PluginState::DisabledByUser);
     EXPECT_TRUE(dependent->info.display_name == u8"测试插件");
     EXPECT_TRUE(dependent->info.version == u8"1.0.0");
     EXPECT_FALSE(dependent->info.description.empty());
@@ -7545,9 +7664,7 @@ TEST(PluginLifecycleTest, SkippedPluginStaysVisibleAndIsNeverInstantiated)
     const auto  entries = pm->pluginEntries();
     const auto* skipped = findPluginEntry(entries, u8"test_plugin");
     ASSERT_NE(skipped, nullptr) << "被跳过的插件仍必须被发现并列出";
-    EXPECT_TRUE(skipped->skipped);
-    EXPECT_FALSE(skipped->enabled) << "跳过的插件不会加载，所以启用状态为 false";
-    EXPECT_FALSE(skipped->loaded);
+    EXPECT_EQ(skipped->state, vn::appfw::PluginState::SkippedByHost);
     EXPECT_FALSE(skipped->path.empty());
     EXPECT_TRUE(skipped->info.version == u8"1.0.0");
     EXPECT_FALSE(pm->libraryPath(u8"test_plugin").empty());
@@ -7561,8 +7678,7 @@ TEST(PluginLifecycleTest, SkippedPluginStaysVisibleAndIsNeverInstantiated)
         const auto  refreshed = pm->pluginEntries();
         const auto* after     = findPluginEntry(refreshed, u8"test_plugin");
         ASSERT_NE(after, nullptr);
-        EXPECT_TRUE(after->skipped);
-        EXPECT_FALSE(after->loaded);
+        EXPECT_EQ(after->state, vn::appfw::PluginState::SkippedByHost);
         EXPECT_FALSE(after->path.empty()) << "显式 load() 也必须先发现，元数据才可见";
     }
 
@@ -7605,15 +7721,12 @@ TEST(PluginLifecycleTest, SkippedDependencyBlocksDependents)
     const auto  entries = pm->pluginEntries();
     const auto* shell   = findPluginEntry(entries, u8"app_shell");
     ASSERT_NE(shell, nullptr) << "被跳过的插件仍必须被发现并列出";
-    EXPECT_TRUE(shell->skipped);
-    EXPECT_FALSE(shell->enabled);
-    EXPECT_FALSE(shell->loaded);
+    EXPECT_EQ(shell->state, vn::appfw::PluginState::SkippedByHost);
 
     const auto* dependent = findPluginEntry(entries, u8"test_plugin");
     ASSERT_NE(dependent, nullptr);
-    EXPECT_FALSE(dependent->skipped) << "依赖方自己没有被跳过";
-    EXPECT_TRUE(dependent->enabled);
-    EXPECT_FALSE(dependent->loaded);
+    EXPECT_EQ(dependent->state, vn::appfw::PluginState::BlockedByDependency);
+    EXPECT_TRUE(dependent->blocked_by == u8"app_shell") << "依赖方自己没有被跳过";
 }
 
 // 禁用状态持久化在配置里（键 plugins.disabled，字符串数组），随 vine.json
@@ -7726,13 +7839,13 @@ TEST(PluginLifecycleTest, ManagerDialogListsDisabledPlugins)
     ASSERT_NE(dialog, nullptr);
     ASSERT_NO_FATAL_FAILURE(dialog->refresh());
 
-    // 被禁用的插件仍在发现列表里，且状态是 "已加载 + 已禁用"（本次继续运行）。
+    // 被禁用的插件仍在发现列表里，状态是 DisabledByUser，但本次继续运行。
     const auto  entries = pm->pluginEntries();
     const auto* shell   = findPluginEntry(entries, u8"app_shell");
     ASSERT_NE(shell, nullptr);
     EXPECT_EQ(shell->scope, vn::appfw::PluginScope::User);
-    EXPECT_FALSE(shell->enabled);
-    EXPECT_TRUE(shell->loaded) << "禁用不改变本次运行状态：已加载的插件运行到退出";
+    EXPECT_EQ(shell->state, vn::appfw::PluginState::DisabledByUser);
+    EXPECT_TRUE(pm->isLoaded(u8"app_shell")) << "禁用不改变本次运行状态：已加载的插件运行到退出";
     EXPECT_TRUE(shell->info.version == u8"1.0.0");
 
     // 详情页对 "未发现的名字" 与 "未加载的插件" 都不能崩。
@@ -7890,7 +8003,7 @@ TEST(PluginLifecycleTest, UnloadOrderIsReverseDependencyOrder)
 
     std::size_t loaded = 0;
     for (const auto& entry : entries) {
-        if (entry.loaded) {
+        if (entry.state == vn::appfw::PluginState::Loaded) {
             ++loaded;
         }
     }
@@ -7901,7 +8014,7 @@ TEST(PluginLifecycleTest, UnloadOrderIsReverseDependencyOrder)
         return it == order.end() ? order.size() : static_cast<std::size_t>(it - order.begin());
     };
     for (const auto& entry : entries) {
-        if (!entry.loaded) {
+        if (entry.state != vn::appfw::PluginState::Loaded) {
             continue;
         }
         for (const auto& dep : entry.info.dependencies) {
@@ -7916,8 +8029,7 @@ TEST(PluginLifecycleTest, UnloadOrderIsReverseDependencyOrder)
         vn::appfw::PluginEntry entry;
         entry.info.name         = name;
         entry.info.dependencies = std::move(deps);
-        entry.enabled           = true;
-        entry.loaded            = loaded_flag;
+        entry.state             = loaded_flag ? vn::appfw::PluginState::Loaded : vn::appfw::PluginState::Discovered;
         return entry;
     };
 
@@ -8137,8 +8249,7 @@ TEST(PluginLifecycleTest, HandWrittenRegistrationCanDisableForAllUsers)
     const auto* entry   = findPluginEntry(entries, u8"test_plugin");
     ASSERT_NE(entry, nullptr) << "被策略禁用的插件仍要能被发现（列表里可见）";
     EXPECT_EQ(entry->scope, vn::appfw::PluginScope::User);
-    EXPECT_FALSE(entry->enabled) << "注册文件里的 enabled = false 是策略";
-    EXPECT_FALSE(entry->loaded);
+    EXPECT_EQ(entry->state, vn::appfw::PluginState::DisabledByPolicy) << "注册文件里的 enabled = false 是策略";
 
     // 用户可以存下"启用"偏好，但策略仍然赢。
     EXPECT_TRUE(pm->setPluginEnabled(u8"test_plugin", true));
@@ -8187,17 +8298,270 @@ TEST(PluginLifecycleTest, InstalledLocationIsDiscoveredAndDeduplicated)
 
     const auto entries = pm->pluginEntries();
     const auto count   = std::count_if(entries.begin(), entries.end(), [](const vn::appfw::PluginEntry& e) { return e.info.name == u8"test_plugin"; });
-    EXPECT_EQ(count, 1) << "同一插件被多处提供时只能出现一次";
+    ASSERT_EQ(count, 2) << "同一插件被多处提供时：赢家 + Shadowed 副本都要列出";
 
-    const auto* entry = findPluginEntry(entries, u8"test_plugin");
+    std::vector<const vn::appfw::PluginEntry*> candidates;
+    for (const auto& entry : entries) {
+        if (entry.info.name == u8"test_plugin") {
+            candidates.push_back(&entry);
+        }
+    }
+    // 排序把赢家放在副本前面：名字相同、赢家 rank 更低。
+    const auto* entry = candidates[0];
     ASSERT_NE(entry, nullptr);
     EXPECT_EQ(entry->scope, vn::appfw::PluginScope::User);
-    // 注册按文件名的顺序读取，所以先发现哪一个位置由注册文件名决定；关键是只有一份
-    // 被发现，另一份不会产生第二条记录。
+    EXPECT_NE(entry->state, vn::appfw::PluginState::Shadowed);
+    EXPECT_TRUE(entry->shadowed_by.empty());
+    // 注册按文件名的顺序读取，所以先发现哪一个位置由注册文件名决定。
     EXPECT_TRUE(entry->path == first_copy || entry->path == second_dir / source.filename());
+
+    const auto* shadowed = candidates[1];
+    EXPECT_EQ(shadowed->state, vn::appfw::PluginState::Shadowed);
+    EXPECT_FALSE(shadowed->shadowed_by.empty());
+    EXPECT_EQ(shadowed->path, entry->path == first_copy ? second_dir / source.filename() : first_copy);
 
     EXPECT_TRUE(pm->uninstallPlugin(second_id, vn::appfw::PluginScope::User));
     std::filesystem::remove_all(second_dir, ec);
+}
+
+// 产品根是 <内置插件目录>/apps/<product_id>（T24/T29）：只有声明了该 product_id 的进程扫描它；
+// 没有 product_id 时共享插件照常可见，而依赖产品插件的共享插件变成 BlockedByDependency。
+TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm = app->pluginManager();
+    ASSERT_NE(pm, nullptr);
+
+    if (!builtInPluginDirectoryReady()) {
+        GTEST_SKIP() << "plugin directory not built";
+    }
+
+    std::error_code ec;
+    const auto      root = std::filesystem::temp_directory_path() / "vn_plugin_product_root";
+    std::filesystem::remove_all(root, ec);
+    ASSERT_FALSE(copyPluginLibrary("test_plugin", root).empty()) << "共享根里的插件";
+    ASSERT_FALSE(copyPluginLibrary("app_shell", root / "apps" / "vine-cli").empty()) << "产品根里的插件";
+    {
+        BuiltInPluginDirectoryScope built_in(root);
+        {
+            ProductIdScope product_id(u8"vine-cli");
+            pm->rescan();
+            const auto  entries = pm->pluginEntries();
+            const auto* product = findPluginEntry(entries, u8"app_shell");
+            ASSERT_NE(product, nullptr) << "产品根必须被本产品扫描";
+            EXPECT_EQ(product->domain, vn::appfw::PluginDomain::Product);
+            EXPECT_TRUE(product->product_id == u8"vine-cli");
+            EXPECT_EQ(product->state, vn::appfw::PluginState::Discovered);
+
+            const auto* shared = findPluginEntry(entries, u8"test_plugin");
+            ASSERT_NE(shared, nullptr) << "共享根对每个产品都可见";
+            EXPECT_EQ(shared->domain, vn::appfw::PluginDomain::Shared);
+            EXPECT_TRUE(shared->product_id.empty());
+        }
+
+        // 没有产品 id：产品根整棵不被扫描；共享插件仍在，但它的依赖不可用。
+        pm->rescan();
+        const auto  entries = pm->pluginEntries();
+        EXPECT_EQ(findPluginEntry(entries, u8"app_shell"), nullptr) << "没有 product_id 时不得扫描产品根";
+        const auto* shared = findPluginEntry(entries, u8"test_plugin");
+        ASSERT_NE(shared, nullptr);
+        EXPECT_EQ(shared->domain, vn::appfw::PluginDomain::Shared);
+        EXPECT_EQ(shared->state, vn::appfw::PluginState::BlockedByDependency);
+        EXPECT_TRUE(shared->blocked_by == u8"app_shell");
+    }
+
+    pm->rescan(); // 还原成真实目录后的发现列表，后面的用例不继承这里的条目
+    std::filesystem::remove_all(root, ec);
+}
+
+// 同一个安装作用域内产品副本压过共享副本（T25/T28）：注册目录本身是 domain，
+// installPlugin() 写到 apps/<id>/installed.d，输的一方以 Shadowed 列出并指出赢家。
+TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm = app->pluginManager();
+    ASSERT_NE(pm, nullptr);
+
+    if (!builtInPluginDirectoryReady()) {
+        GTEST_SKIP() << "plugin directory not built";
+    }
+
+    std::error_code ec;
+    const auto      shared_dir  = std::filesystem::temp_directory_path() / "vn_plugin_shared_domain";
+    const auto      product_dir = std::filesystem::temp_directory_path() / "vn_plugin_product_domain";
+    std::filesystem::remove_all(shared_dir, ec);
+    std::filesystem::remove_all(product_dir, ec);
+    ASSERT_FALSE(copyPluginLibrary("app_shell", shared_dir).empty());
+    const auto product_copy = copyPluginLibrary("app_shell", product_dir);
+    ASSERT_FALSE(product_copy.empty());
+
+    BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_domain_empty");
+
+    const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_FALSE(shared_id.empty());
+
+    ProductIdScope product_id(u8"vine-cli");
+    const auto     product_id_value =
+        pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
+    ASSERT_FALSE(product_id_value.empty());
+
+    // 注册报告 domain、product 与根：产品注册落在 apps/vine-cli/installed.d，且在同一作用域内先于共享根。
+    const auto registrations = pm->pluginRegistrations();
+    const auto product_reg   = std::find_if(registrations.begin(), registrations.end(), [](const vn::appfw::PluginRegistration& registration) {
+        return registration.domain == vn::appfw::PluginDomain::Product;
+    });
+    const auto shared_reg = std::find_if(registrations.begin(), registrations.end(), [](const vn::appfw::PluginRegistration& registration) {
+        return registration.domain == vn::appfw::PluginDomain::Shared;
+    });
+    ASSERT_NE(product_reg, registrations.end()) << "产品注册必须在列表里";
+    ASSERT_NE(shared_reg, registrations.end()) << "共享注册必须在列表里";
+    EXPECT_LT(std::distance(registrations.begin(), product_reg), std::distance(registrations.begin(), shared_reg))
+        << "同一作用域内产品根先于共享根";
+    EXPECT_EQ(product_reg->scope, vn::appfw::PluginScope::User);
+    EXPECT_TRUE(product_reg->product_id == u8"vine-cli");
+    const std::string product_file(reinterpret_cast<const char*>(product_reg->file.data()), product_reg->file.size());
+    EXPECT_NE(product_file.find("apps"), std::string::npos) << product_file;
+    EXPECT_NE(product_file.find("vine-cli"), std::string::npos) << product_file;
+
+    pm->rescan();
+    const auto entries = pm->pluginEntries();
+    const auto copies  = pluginEntriesNamed(entries, u8"app_shell");
+    ASSERT_EQ(copies.size(), 2u) << "赢家与副本都要列出";
+    EXPECT_EQ(copies[0]->domain, vn::appfw::PluginDomain::Product) << "同作用域内产品压过共享";
+    EXPECT_TRUE(copies[0]->path == product_copy);
+    EXPECT_EQ(copies[1]->state, vn::appfw::PluginState::Shadowed);
+    EXPECT_EQ(copies[1]->domain, vn::appfw::PluginDomain::Shared);
+    EXPECT_TRUE(copies[1]->shadowed_by == vn::String(copies[0]->path.u8string()));
+
+    // 卸载按 domain 找根：产品注册只能从产品根删。
+    EXPECT_TRUE(pm->uninstallPlugin(product_id_value, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
+    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+
+    // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
+    built_in.restore();
+    pm->rescan();
+    std::filesystem::remove_all(shared_dir, ec);
+    std::filesystem::remove_all(product_dir, ec);
+}
+
+// 共享插件只能依赖共享插件（T26/T31，C14）：依赖只有产品域提供时，共享的依赖方是
+// BlockedByDependency，detail 说明跨域；它的依赖方（链）同样被剪掉并指向直接依赖。
+TEST(PluginLifecycleTest, SharedPluginIsBlockedByAProductOnlyDependency)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm = app->pluginManager();
+    ASSERT_NE(pm, nullptr);
+
+    if (!builtInPluginDirectoryReady()) {
+        GTEST_SKIP() << "plugin directory not built";
+    }
+
+    std::error_code ec;
+    const auto      shared_dir  = std::filesystem::temp_directory_path() / "vn_plugin_cross_shared";
+    const auto      product_dir = std::filesystem::temp_directory_path() / "vn_plugin_cross_product";
+    std::filesystem::remove_all(shared_dir, ec);
+    std::filesystem::remove_all(product_dir, ec);
+    ASSERT_FALSE(copyPluginLibrary("test_plugin", shared_dir).empty());
+    const std::filesystem::path chain_lib(VN_CHAIN_PLUGIN);
+    ASSERT_TRUE(std::filesystem::copy_file(chain_lib, shared_dir / chain_lib.filename(), std::filesystem::copy_options::overwrite_existing, ec));
+    ASSERT_FALSE(copyPluginLibrary("app_shell", product_dir).empty());
+
+    BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_cross_empty");
+
+    const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_FALSE(shared_id.empty());
+
+    ProductIdScope product_id(u8"vine-cli");
+    const auto     product_registration =
+        pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
+    ASSERT_FALSE(product_registration.empty());
+
+    pm->rescan();
+    const auto  entries   = pm->pluginEntries();
+    const auto* dependent = findPluginEntry(entries, u8"test_plugin");
+    ASSERT_NE(dependent, nullptr);
+    EXPECT_EQ(dependent->domain, vn::appfw::PluginDomain::Shared);
+    EXPECT_EQ(dependent->state, vn::appfw::PluginState::BlockedByDependency);
+    EXPECT_TRUE(dependent->blocked_by == u8"app_shell");
+    const std::string detail(reinterpret_cast<const char*>(dependent->detail.data()), dependent->detail.size());
+    EXPECT_NE(detail.find("shared plugins"), std::string::npos) << "跨域原因必须说出来：" << detail;
+
+    const auto* chain = findPluginEntry(entries, u8"chain_plugin");
+    ASSERT_NE(chain, nullptr);
+    EXPECT_EQ(chain->state, vn::appfw::PluginState::BlockedByDependency) << "被阻塞插件的依赖方同样不得加载";
+    EXPECT_TRUE(chain->blocked_by == u8"test_plugin");
+
+    // 产品域里的 app_shell 自己可加载。
+    const auto* provider = findPluginEntry(entries, u8"app_shell");
+    ASSERT_NE(provider, nullptr);
+    EXPECT_EQ(provider->domain, vn::appfw::PluginDomain::Product);
+    EXPECT_EQ(provider->state, vn::appfw::PluginState::Discovered);
+
+    EXPECT_TRUE(pm->uninstallPlugin(product_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
+    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+
+    // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
+    built_in.restore();
+    pm->rescan();
+    std::filesystem::remove_all(shared_dir, ec);
+    std::filesystem::remove_all(product_dir, ec);
+}
+
+// 产品插件可以先在产品域、再在共享域解析依赖（T27，C14）：产品域的 test_plugin
+// 依赖共享域的 app_shell 时两者都可加载。
+TEST(PluginLifecycleTest, ProductPluginMayDependOnASharedPlugin)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm = app->pluginManager();
+    ASSERT_NE(pm, nullptr);
+
+    if (!builtInPluginDirectoryReady()) {
+        GTEST_SKIP() << "plugin directory not built";
+    }
+
+    std::error_code ec;
+    const auto      shared_dir  = std::filesystem::temp_directory_path() / "vn_plugin_product_dep_shared";
+    const auto      product_dir = std::filesystem::temp_directory_path() / "vn_plugin_product_dep_product";
+    std::filesystem::remove_all(shared_dir, ec);
+    std::filesystem::remove_all(product_dir, ec);
+    ASSERT_FALSE(copyPluginLibrary("app_shell", shared_dir).empty());
+    ASSERT_FALSE(copyPluginLibrary("test_plugin", product_dir).empty());
+
+    BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_product_dep_empty");
+
+    const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_FALSE(shared_id.empty());
+
+    ProductIdScope product_id(u8"vine-cli");
+    const auto     product_registration =
+        pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
+    ASSERT_FALSE(product_registration.empty());
+
+    pm->rescan();
+    const auto  entries   = pm->pluginEntries();
+    const auto* dependent = findPluginEntry(entries, u8"test_plugin");
+    ASSERT_NE(dependent, nullptr);
+    EXPECT_EQ(dependent->domain, vn::appfw::PluginDomain::Product);
+    EXPECT_EQ(dependent->state, vn::appfw::PluginState::Discovered) << "产品插件可以依赖共享插件";
+    EXPECT_TRUE(dependent->blocked_by.empty());
+
+    const auto* provider = findPluginEntry(entries, u8"app_shell");
+    ASSERT_NE(provider, nullptr);
+    EXPECT_EQ(provider->domain, vn::appfw::PluginDomain::Shared);
+    EXPECT_EQ(provider->state, vn::appfw::PluginState::Discovered);
+
+    EXPECT_TRUE(pm->uninstallPlugin(product_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
+    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+
+    // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
+    built_in.restore();
+    pm->rescan();
+    std::filesystem::remove_all(shared_dir, ec);
+    std::filesystem::remove_all(product_dir, ec);
 }
 
 // 关闭时的反初始化：unload() 按依赖反序调用（依赖方先于被依赖方），
@@ -8221,7 +8585,10 @@ TEST(PluginLifecycleTest, UnloadAllKeepsMetadataAndIsIdempotent)
     const auto entries = pm->pluginEntries();
     EXPECT_FALSE(entries.empty()) << "卸载后仍保留元数据（插件列表可见）";
     for (const auto& entry : entries) {
-        EXPECT_FALSE(entry.loaded);
+        if (entry.state == vn::appfw::PluginState::Unavailable) {
+            continue; // 读不出元数据的库本来就没有 uuid 可保留（N8：仍要列出）
+        }
+        EXPECT_NE(entry.state, vn::appfw::PluginState::Loaded);
         EXPECT_FALSE(entry.path.empty());
         EXPECT_FALSE(entry.info.uuid.isNull());
     }
@@ -8350,7 +8717,7 @@ TEST(PluginLifecycleTest, PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan)
     const auto  entries = pm->pluginEntries();
     const auto* shell   = findPluginEntry(entries, u8"app_shell");
     ASSERT_NE(shell, nullptr) << "已加载的插件不得因为一次重扫而从列表里消失";
-    EXPECT_TRUE(shell->loaded);
+    EXPECT_EQ(shell->state, vn::appfw::PluginState::Loaded);
     EXPECT_EQ(pm->libraryPath(u8"app_shell"), copied) << "报告里的库路径应当是它真正加载的那一份";
 
     static_cast<void>(pm->unloadAll());
@@ -8442,7 +8809,7 @@ TEST(PluginLifecycleTest, RescanFindsANewRegistrationWithoutALoad)
 
     // findPluginEntry() 返回的是指向容器内部的指针，所以快照必须先落到具名变量上：
     // 直接把 pm->pluginEntries() 传给它是把指针指进一个临时 vector，整条表达式结束就悬垂，
-    // 之后读到的 entry->loaded 是堆上的残留字节（Debug 堆填空是 0xDD，于是恒为 true）。
+    // 之后读到的 entry->state 是堆上的残留字节（Debug 堆填空是 0xDD，于是恒为 Loaded）。
     pm->rescan();
     const auto first_scan = pm->pluginEntries();
     EXPECT_EQ(findPluginEntry(first_scan, u8"test_plugin"), nullptr) << "还没登记的位置不该被发现";
@@ -8454,7 +8821,7 @@ TEST(PluginLifecycleTest, RescanFindsANewRegistrationWithoutALoad)
     const auto  refreshed = pm->pluginEntries();
     const auto* entry     = findPluginEntry(refreshed, u8"test_plugin");
     ASSERT_NE(entry, nullptr) << "重扫必须看到刚登记的插件，否则 Refresh 就是空按钮";
-    EXPECT_FALSE(entry->loaded) << "重扫只发现，不加载";
+    EXPECT_NE(entry->state, vn::appfw::PluginState::Loaded) << "重扫只发现，不加载";
 
     EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User));
     std::filesystem::remove_all(dir, ec);
@@ -8550,8 +8917,8 @@ TEST(PluginLifecycleTest, DisabledDependencyBlocksDependentsTransitively)
     EXPECT_FALSE(pm->isLoaded(u8"test_plugin"));
     EXPECT_FALSE(pm->isLoaded(u8"chain_plugin")) << "传递依赖同样不得加载";
 
-    // 三者都被发现并列入（“不加载”不等于“看不见”）；链尾的 enabled 仍为 true：
-    // 它自己没被禁用，只是依赖不可用。
+    // 三者都被发现并列入（“不加载”不等于“看不见”）；链尾自己没被禁用，
+    // 只是依赖不可用，所以是 BlockedByDependency。
     const auto  entries = pm->pluginEntries();
     const auto* shell   = findPluginEntry(entries, u8"app_shell");
     const auto* test    = findPluginEntry(entries, u8"test_plugin");
@@ -8559,10 +8926,10 @@ TEST(PluginLifecycleTest, DisabledDependencyBlocksDependentsTransitively)
     ASSERT_NE(shell, nullptr);
     ASSERT_NE(test, nullptr);
     ASSERT_NE(chain, nullptr);
-    EXPECT_FALSE(shell->enabled);
-    EXPECT_TRUE(test->enabled);
-    EXPECT_TRUE(chain->enabled);
-    EXPECT_FALSE(chain->loaded);
+    EXPECT_EQ(shell->state, vn::appfw::PluginState::DisabledByUser);
+    EXPECT_EQ(test->state, vn::appfw::PluginState::BlockedByDependency);
+    EXPECT_EQ(chain->state, vn::appfw::PluginState::BlockedByDependency);
+    EXPECT_TRUE(chain->blocked_by == u8"test_plugin");
     EXPECT_EQ(chain->info.dependencies.size(), 1u);
 
     // 显式 load() 不解析依赖：照常加载，只在日志里提醒依赖没在跑。
@@ -8605,8 +8972,8 @@ TEST(PluginLifecycleTest, UnresolvablePluginsAreSkippedWhileTheRestLoads)
     const auto  entries = pm->pluginEntries();
     const auto* chain   = findPluginEntry(entries, u8"chain_plugin");
     ASSERT_NE(chain, nullptr);
-    EXPECT_TRUE(chain->enabled) << "它自己没被禁用，只是依赖不可用";
-    EXPECT_FALSE(chain->loaded);
+    EXPECT_EQ(chain->state, vn::appfw::PluginState::BlockedByDependency) << "它自己没被禁用，只是依赖不可用";
+    EXPECT_TRUE(chain->blocked_by == u8"test_plugin");
 
     EXPECT_TRUE(pm->setPluginEnabled(u8"test_plugin", true));
 }
@@ -8652,7 +9019,7 @@ TEST(PluginLifecycleTest, UnloadOrderTerminatesOnACycle)
         for (const auto* dependency : dependencies) {
             e.info.dependencies.push_back(dependency);
         }
-        e.loaded = loaded;
+        e.state = loaded ? vn::appfw::PluginState::Loaded : vn::appfw::PluginState::Discovered;
         return e;
     };
 

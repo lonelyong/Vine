@@ -28,6 +28,22 @@ class HelloCommand : public Command {
         return CommandFlags::None;
     }
 
+    /**
+     * @brief Declares the widget requirement of the message box the body opens.
+     *
+     * @details
+     * - The command shows a QMessageBox, so a console host must refuse it with NotApplicable instead of running a body
+     *   that cannot work there. The declaration is what makes `--list-commands` answer the same way before the click.
+     *
+     * @return Requirements carrying the Widgets capability.
+     */
+    CommandRequirements requirements() const override
+    {
+        CommandRequirements value;
+        value.host_capabilities = HostCapability::Widgets;
+        return value;
+    }
+
     vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
 };
 

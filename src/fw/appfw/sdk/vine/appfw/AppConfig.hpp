@@ -7,8 +7,45 @@
 #include <vine/String.hpp>
 
 #include "AppInfo.hpp"
+#include "HostProfile.hpp"
 
 VN_APPFW_NS_BEGIN
+
+/**
+ * @brief Whether the configuration file is read and/or written.
+ *
+ * @details
+ * - `None` neither reads nor writes: a process that must stay out of the user's configuration (a test, a short-lived
+ *   tool) uses it even when an explicit path is set.
+ * - `ReadOnly` reads and never saves: a query such as `--list-plugins` must see the user's disabled plugins without
+ *   rewriting the GUI's file.
+ * - `ReadWrite` reads and saves, which is what a normal product run does.
+ */
+enum class ConfigPersistence : std::uint8_t {
+    None,
+    ReadOnly,
+    ReadWrite,
+};
+
+/**
+ * @brief Product-level plugin selection.
+ *
+ * @details
+ * - This is the product's answer ("what this build ships and selects"), distinct from the user's `plugins.disabled`
+ *   preference and from the run override (`PluginManager::setSkipList()`): three facts with three lifetimes.
+ * - `allow` selects roots; a dependency of an allowed root is pulled in transitively. `deny` always wins. `load = false`
+ *   selects none, which is what a tool or a test that manages its own plugin list declares.
+ */
+struct PluginPolicy {
+    /// Whether the framework loads plugins during the boot at all.
+    bool load = true;
+
+    /// Plugin names (roots) the product selects; empty selects every discovered plugin.
+    std::vector<String> allow;
+
+    /// Plugin names the product never loads; wins over `allow` and over the user preference.
+    std::vector<String> deny;
+};
 
 /**
  * @brief Startup frame ("splash screen") configuration.
@@ -66,20 +103,21 @@ struct AppConfig {
     /// Application::defaultConfigFile().
     std::filesystem::path config_file;
 
-    ///
-    /// Whether the default configuration file is read and saved. Set to false
-    /// to keep a process out of the user's configuration (tests, short-lived
-    /// tools); an explicit config_file is always used regardless.
-    bool persist_config = true;
+    /// Whether the configuration file is read and/or written; `None` keeps the process out of the user's configuration
+    /// (tests, short-lived tools) even when an explicit config_file is set.
+    ConfigPersistence config_persistence = ConfigPersistence::ReadWrite;
 
-    ///
-    /// Whether the framework loads the plugins during the startup phase
-    /// (PluginManager::loadAllAsync()), so a host does not write that out itself. The load happens once
-    /// the startup interface is on screen and before the host's own startup work (see
-    /// Application::startup()), which is what lets a host rely on the commands and services
-    /// the plugins register. Set to false for a host that manages the plugin list itself: a test
-    /// that loads specific plugins, a tool that loads none.
-    bool load_plugins = true;
+    /// What this product is: host kind and the capabilities the process provides. The leaf resolves what it
+    /// structurally guarantees (a GUI leaf adds Widgets); a product declares Render itself.
+    AppHost host;
+
+    /// Stable, lower-case, path-safe product id ("vine", "vine-cli"): it names the product plugin domain
+    /// `plugins/vine/apps/<product_id>`. Empty uses the shared domain only.
+    String product_id;
+
+    /// Product-level plugin selection; see PluginPolicy. The framework loads the selected roots during the startup
+    /// phase, so a host does not write `loadAll()` itself.
+    PluginPolicy plugins;
 
     /// Startup frame shown while the application boots; see SplashConfig.
     SplashConfig splash;

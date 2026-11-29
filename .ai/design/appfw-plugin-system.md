@@ -1,7 +1,7 @@
 # appfw's plugin system
 
 > **Status**: current
-> **Last verified**: 2026-11-18
+> **Last verified**: 2026-11-29
 > **Scope**: plugin discovery / loading / unloading, dependencies, configuration persistence, metadata and the ABI handshake.
 > **Sources**: `Plugin.hpp`, `PluginManager.hpp`, `tests/test_appfw`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -30,7 +30,7 @@ The metadata also has to be enough for a manager dialog: a contact address, a re
 
 ### 1.4 One-paragraph conclusion
 
-Discovery only reads metadata, loading is what instantiates; the decision order is skip > BuiltIn > registration policy > user preference; unloading walks the dependency graph in reverse and never calls `dlclose`; disabling only writes a preference and takes effect on the next start.
+Discovery only reads metadata, loading is what instantiates; the decision order is skip > product policy > BuiltIn > registration policy > user preference, applied after domain precedence; unloading walks the dependency graph in reverse and never calls `dlclose`; disabling only writes a preference and takes effect on the next start.
 
 ## 2. Design Points
 
@@ -43,13 +43,17 @@ Discovery only reads metadata, loading is what instantiates; the decision order 
 | Disabling | Persist a user preference; the plugin is still discovered and listed, but is never instantiated, never run through its lifecycle and never registers commands. |
 | Skipping | A hard switch inside the host process (`setSkipList()`, not persisted); it wins over everything and the plugin is still listed. |
 | Unloading | Call `unload()` in reverse dependency order at shutdown; the DLL mapping is left alone. |
+| Domain | Shared root (`plugins/vine`, `installed.d`) or this product's root (`plugins/vine/apps/<product_id>`, `apps/<product_id>/installed.d`); the root decides visibility. |
 
-Decision order: **skip ⇒ BuiltIn ⇒ registration policy ⇒ user preference**.
+Decision order: **skip ⇒ product policy ⇒ BuiltIn ⇒ registration policy ⇒ user preference**, with domain precedence applied first.
+One `PluginState` reports the result (`PluginEntry::state`); `blocked_by` and `detail` explain it.
+A lower-precedence copy of a name is `Shadowed`; a shared plugin resolves dependencies only among shared plugins (cross-domain ⇒ `BlockedByDependency`).
+The roots and the precedence rule are owned by `appfw-app-hosts.md` §2.14/§2.15; this page uses them.
 Neither a skipped nor a disabled plugin is a satisfiable dependency, and the log distinguishes `skipped by the host` / `disabled dependency` / `missing dependency`.
 
 ### 2.2 Dependencies and unload order
 
-- `unloadOrder(entries)` is a pure function: only `loaded` entries take part, the transitive closure of `PluginInfo::dependencies` is honoured, and each round picks the plugin that no remaining plugin depends on.
+- `unloadOrder(entries)` is a pure function: only `PluginState::Loaded` entries take part, the transitive closure of `PluginInfo::dependencies` is honoured, and each round picks the plugin that no remaining plugin depends on.
 - The load list cannot be walked backwards: after an explicit `load("child")` followed by `loadAll()` picking up `parent`, the list is `[child, parent]`, and reverse order would unload `parent` first.
 - A declared cycle (only an explicit `load()` can build one) falls back to the caller's order, so the walk terminates and every plugin is still unloaded.
 - The list is taken before `unload()` is called; one plugin throwing is logged only, and a `false` return means "some plugin threw".
@@ -81,7 +85,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 - What: `CommandManager` stamps a registration with the owner tag it reads at that moment (`Application::registrationOwner()`). The manager sets that tag only around the work it performs itself — flushing a plugin's module command table — and a lifecycle hook that registers a command does it through `PluginLoadContext::registerCommand()`, which sets the tag around that one call and restores the previous value.
 - Why: a hook is a coroutine. While it is suspended the main thread may deliver other work (the synchronous door `load()` actively pumps), and every registration made there would inherit the paused plugin's name. Keeping no tag across a hook makes the attribution independent of suspension points (G4: the rule does not depend on an unwritten timing convention; G10: no lifetime is held longer than the work it describes).
-- Boundary: statically declared commands (`VN_DECLARE_COMMAND`) are unaffected — the manager flushes their module queue inside its own scope. A plugin that registers "by hand" from a hook and bypasses the context gets an unattributed command (owner empty), never another plugin's name. See `../decisions/ADR-2026-11-18-plugin-command-attribution.md`.
+- Boundary: statically declared commands (`VN_DECLARE_COMMAND`) are unaffected — the manager flushes their module queue inside its own scope. The flush COPIES the queue instead of consuming it, so a second `CommandManager` in the same process (a test that runs several `Application`s one after another, an embedding tool) still receives the plugin's commands; a duplicate registration into the SAME manager is refused by name and ignored. A plugin that registers "by hand" from a hook and bypasses the context gets an unattributed command (owner empty), never another plugin's name. See `../decisions/ADR-2026-11-18-plugin-command-attribution.md`.
 
 ## 3. Features
 
@@ -102,7 +106,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 ### 3.1.1 F1 Discovery
 
 - **Behaviour**: scan the BuiltIn / User / AllUsers directories, load the library, take `PluginInfo` from `vinePluginQuery()`.
-- **Constraints** (C1): discovery instantiates nothing; a library whose ABI does not match never enters the discovery list (its metadata cannot be read safely).
+- **Constraints** (C1): discovery instantiates nothing; a library whose ABI does not match never has its metadata read, and is listed as `Unavailable` with the diagnostic (it claims no plugin name).
 - **Requirements** (R1): a name is discovered once, BuiltIn > User > AllUsers.
 - **Acceptance** (T1): `PluginLifecycleTest`'s discovery / dedup cases.
 - **Caveat** (N1): a library rejected by the ABI check is locatable only through the log.
@@ -119,7 +123,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 - **Behaviour**: `setPluginEnabled()` only writes the `plugins.disabled` preference; `setSkipList()` is the in-process hard switch.
 - **Constraints** (C3): disabling takes effect on the next start; skipping is not persisted and disappears with the process.
-- **Requirements** (R3): a skipped or disabled plugin still appears in `pluginEntries()`, carrying `enabled` / `loaded` / `skipped`.
+- **Requirements** (R3): a skipped or disabled plugin still appears in `pluginEntries()`, carrying `state` (`SkippedByHost` / `DisabledByUser` / `DisabledByPolicy`) and its reason in `detail`.
 - **Acceptance** (T3): `DisableIsPersistedInConfig`, `SkippedPluginStaysVisibleAndIsNeverInstantiated`.
 - **Caveat** (N3): a BuiltIn plugin cannot be disabled or uninstalled; the dialog does not show a button it cannot honour.
 
@@ -141,8 +145,8 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 ### 3.1.6 F6 Install / registration
 
-- **Behaviour**: install = write `installed.d/<id>.plugin`; uninstall = delete the file; `path` is required, `name` / `uuid` / `enabled` are optional.
-- **Constraints** (C6): identity is whatever the library's `PluginInfo` says; the file is written to a temporary name and renamed.
+- **Behaviour**: install = write `installed.d/<id>.plugin`; uninstall = delete the file; `path` is required, `name` / `uuid` / `enabled` are optional. `installPlugin()` takes the domain: `Shared` writes the shared root, `Product` writes `apps/<product_id>/installed.d` and is refused without a product id.
+- **Constraints** (C6): identity is whatever the library's `PluginInfo` says; the file is written to a temporary name and renamed; the domain is the root, not a key in the file.
 - **Requirements** (R6): same name with a different uuid (the first one wins), different names with the same uuid (both stay) and a registration file that disagrees with the library (the library wins) all produce a warning only.
 - **Acceptance** (T6): `InstallWritesRegistrationFile`, `HandWrittenRegistrationCanDisableForAllUsers`.
 - **Caveat** (N6): AllUsers needs a writable system directory; for an ordinary user the failure is reported with "current user only" as the suggested alternative.
@@ -167,7 +171,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 - **Behaviour**: `rescan()` runs the discovery half of a load - walk the application directory and every registration, read each plugin's metadata - and creates no instance, runs no lifecycle and touches no registration. `pluginEntries()` reports a loaded plugin even when no location provides it any more (an explicit `load()` by path), because the instance is still running.
 - **Constraints** (C9): a scan clears and refills the discovery list; the loaded list is untouched, so a scan never unloads anything.
-- **Requirements** (R9): a plugin installed or removed while the process runs is visible after one rescan, still unloaded (`PluginEntry::loaded == false`) until the next `loadAll()`.
+- **Requirements** (R9): a plugin installed or removed while the process runs is visible after one rescan, still unloaded (`state` is not `Loaded`) until the next `loadAll()`.
 - **Acceptance** (T9): `RescanFindsANewRegistrationWithoutALoad`, `PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan`.
 - **Caveat** (N9): a rescan loads libraries to read their metadata (that is what discovery is), so it is not free; it must not run while a load pass owns the batch (it refuses and logs, like a nested `loadAll()`).
 
@@ -187,12 +191,13 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `rescan()` / `pluginEntries()` | scan / list | instantiates nothing; the list also reports a loaded plugin no location provides |
+| `rescan()` / `pluginEntries()` | scan / list | instantiates nothing; the list also reports a loaded plugin no location provides; each row carries one `PluginState` |
 | `load(name)` / `loadAll()` / `loadAllAsync()` | loading | dependency resolution / classification; returns a borrowed `raw_ptr<Plugin>` |
 | `unloadAll()` | unload in reverse dependency order | idempotent |
 | `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference | takes effect on the next start; the library argument lets a location-keyed policy apply |
 | `setSkipList()` / `isSkipped()` | in-process hard switch | wins over everything |
-| `installPlugin()` / `uninstallPlugin()` | registration file | BuiltIn is refused |
+| `setProductId()` / `productId()` / `productPluginDirectory()` | product domain | the id names the product root; empty scans only the shared domain |
+| `installPlugin(path, scope, domain)` / `uninstallPlugin(id, scope, domain)` | registration file | BuiltIn is refused; a product install needs a product id |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -200,14 +205,14 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 | # | Constraint |
 | --- | --- |
-| C1 | Discovery instantiates nothing; a library with a mismatched ABI never enters the list. |
+| C1 | Discovery instantiates nothing; a library with a mismatched ABI never has its metadata read (listed as `Unavailable`). |
 | C2 | The hooks are `Task<void>`; every exit says `co_return;`; loading happens on the application thread. |
 | C3 | Disabling takes effect on the next start; skipping is not persisted. |
 | C4 | The list is taken before `unload()`; one exception does not affect the rest. |
 | C5 | Platform paths are settled by Qt; no `appdata` level in between. |
 | C6 | Identity is whatever the library's `PluginInfo` says; the registration file is written to a temporary name and renamed. |
 | C7 | `PluginInfo` is Qt-free; an SVG goes into a constant before it is passed to the macro. |
-| C8 | No disable button for a BuiltIn or skipped plugin. |
+| C8 | No disable button for a BuiltIn, skipped, shadowed or unavailable plugin. |
 | C9 | A scan clears and refills the discovery list; the loaded list is untouched, so a scan never unloads. |
 | C10 | A command registered inside a lifecycle hook goes through `PluginLoadContext::registerCommand()`; the manager holds no owner tag across a suspension. |
 | C11 | One manager per process: the locations and the skip list are process-wide, the owned state is per instance. |
@@ -216,9 +221,9 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 | # | Requirement |
 | --- | --- |
-| R1 | A name is discovered once, BuiltIn > User > AllUsers. |
+| R1 | A name is discovered once: BuiltIn > User > AllUsers, then Product > Shared within that scope; the loser is `Shadowed`. |
 | R2 | A disabled or skipped plugin is never instantiated; a dependency failure is classified. |
-| R3 | A skipped or disabled plugin still appears in `pluginEntries()`. |
+| R3 | A skipped, disabled, shadowed or unavailable plugin still appears in `pluginEntries()`. |
 | R4 | `unload()` releases the plugin's own resources only. |
 | R5 | Persistence is on by default; `persist_config=false` reads and writes nothing. |
 | R6 | An identity conflict is a warning only; the library wins. |
@@ -231,7 +236,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | # | Invariant |
 | --- | --- |
 | N1 | Unloading is de-initialisation; no `dlclose`. |
-| N2 | A disabled plugin is not a satisfiable dependency; neither is a skipped one. |
+| N2 | A disabled plugin is not a satisfiable dependency; neither is a skipped one, and a shared plugin cannot depend on a product-domain provider. |
 | N3 | `loadAll()` refuses a cycle; an explicit `load()` can build one, and unloading then falls back to the caller's order. |
 | N4 | A plugin's data directory is keyed by plugin name, not by library path. |
 
@@ -279,6 +284,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T7 | metadata / icon / dialog | `ManagerDialogShowsMetadataAndIcons` |
 | T8 | command attribution from a hook | `DisabledPluginIsListedWithMetadataButNotLoaded` (the `test_runtime_hello` case) |
 | T9 | rescan / location-keyed policy | `RescanFindsANewRegistrationWithoutALoad`, `PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan`, `PathKeyedRegistrationBlocksAnExplicitLoad` |
+| T10 | product root / precedence / cross-domain dependencies | `ProductRootIsScannedOnlyByItsOwnProduct`, `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy`, `SharedPluginIsBlockedByAProductOnlyDependency`, `ProductPluginMayDependOnASharedPlugin` |
 
 ## 9. Status and Evolution
 
@@ -290,12 +296,11 @@ Discovery, loading, disabling, skipping and unloading, the configuration and dat
 
 - No per-plugin library subdirectory (with private dependencies); the install RPATH is already reserved for it.
 - No file copying at install time (registration is by path).
-- A library rejected by the ABI check does not enter the discovery list, so only the log identifies it.
+- A product id must be set in both the build and the app; a mismatch leaves the product root unscanned (the listing shows the shared plugins only).
 
 ### 9.3 Compatibility / migration
 
-`VN_APPFW_PLUGIN_ABI_VERSION` is **10u**; after an argument-count change in `VN_DECLARE_PLUGIN` every plugin must be recompiled.
-Adding the non-virtual `PluginLoadContext::registerCommand()` adds a symbol and moves no layout, and `isPluginEnabled(name, library)` is an **overload** rather than a defaulted parameter - a default argument would replace the one-argument symbol and a plugin built against 10u would fail to resolve it at load time. Both stay within a revision, so 10u is unchanged.
+`VN_APPFW_PLUGIN_ABI_VERSION` is **14u**. 14u moves the 3D-area ability out of `DocumentView`: the base class loses `renderControl()`, and a view that has a render area derives `gui::View3D`; a command casts the target view to that interface and refuses with `NotApplicable` when the cast fails. 13u removes the view taxonomy: `CommandRequirements` carries `needs_view` instead of `view_kinds`, `CommandTarget` drops `view_kind`, `DocumentView` drops `viewKind()` and `CommandAvailabilityReason` drops `WrongViewKind`; a target's abilities are interfaces it derives, checked by the command against the cast. 12u adds `Application::started()`, the boot's serving beat, appended after `startupEnd()` so earlier virtual slots keep their indices; a command-driven host (the CLI) serves there because the startup progress sink is a foreground `ProgressHost` and the command gate refuses ordinary commands while it is current. `PluginEntry`'s `enabled` / `loaded` / `skipped` are replaced by `state` plus `blocked_by` / `detail`; `PluginEntry` and `PluginRegistration` gain `domain` / `product_id`; `installPlugin()` / `uninstallPlugin()` gain a domain argument (defaulted to `Shared`); `unloadOrder()` reads `state == Loaded`. Every plugin and consumer is rebuilt after a change to `Plugin`, `Command`, `DocumentView` or `Application`'s virtual set; the handshake refuses an old binary.
 
 ## 10. References
 

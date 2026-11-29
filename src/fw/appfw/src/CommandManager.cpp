@@ -93,6 +93,9 @@ struct RegisteredCommand {
     /// Execution characteristics cached from the same probe as the listing metadata.
     CommandFlags flags{ CommandFlags::None };
 
+    /// Effective availability requirements cached from the same probe (legacy flags merged).
+    CommandRequirements requirements;
+
     /// false while the user disabled the command: registered and listed, but not
     /// executable until it is enabled again.
     bool enabled{ true };
@@ -100,9 +103,10 @@ struct RegisteredCommand {
 
 /// What the listing reports about a command, probed once when it is registered.
 struct ListingMetadata {
-    String       group;
-    String       description;
-    CommandFlags flags{ CommandFlags::None };
+    String              group;
+    String              description;
+    CommandFlags        flags{ CommandFlags::None };
+    CommandRequirements requirements;
 };
 
 /// Views a String's UTF-8 bytes without allocating.
@@ -130,9 +134,10 @@ ListingMetadata listingMetadata(const String& name, const std::function<Command*
     try {
         std::unique_ptr<Command> probe(factory());
         if (probe) {
-            metadata.group       = probe->group();
-            metadata.description = probe->description();
-            metadata.flags       = probe->flags();
+            metadata.group        = probe->group();
+            metadata.description  = probe->description();
+            metadata.flags        = probe->flags();
+            metadata.requirements = probe->effectiveRequirements();
         }
         else {
             VN_LOGW("Command factory returned no instance; listing metadata stays empty: {}", toUtf8View(name));
@@ -1214,16 +1219,15 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     const bool         exclusive = testFlag(flags, CommandFlags::Exclusive);
     const bool         top_level = scope == ChainScope::TopLevel;
 
-    // Uniform target checks, before anything is taken over or admitted: a command that declares the layer it acts
-    // on never writes its own empty-chain guard, and the refusal says which layer is missing. NotApplicable is an
-    // explanation, not a failure - a console or headless run is a legal host, not a broken one.
-    if (testFlag(flags, CommandFlags::NeedsDocument) && target.document == nullptr) {
-        VN_LOGI("Command needs a document and this execution has none: {}", toUtf8View(command->name()));
-        co_return CommandResult(CommandStatus::NotApplicable, translate("appfw", "This command needs an open document."));
-    }
-    if (testFlag(flags, CommandFlags::NeedsView) && target.view == nullptr) {
-        VN_LOGI("Command needs a view and this execution has none: {}", toUtf8View(command->name()));
-        co_return CommandResult(CommandStatus::NotApplicable, translate("appfw", "This command needs a 3D view."));
+    // One evaluator, before anything is taken over or admitted: the declaration (with the legacy target flags merged
+    // into it by effectiveRequirements()) is checked against the context the dispatch resolved. A refusal names the most
+    // specific missing fact, and NotApplicable is an explanation, not a failure - a console or headless run is a legal
+    // host, not a broken one. A command that overrides availability() adds its dynamic half in the same call.
+    const CommandContext      command_context = makeCommandContext(d->app, target);
+    const CommandAvailability availability   = command->availability(command_context);
+    if (!availability.available) {
+        VN_LOGI("Command '{}' is not applicable: {}", toUtf8View(command->name()), toUtf8View(availability.detail));
+        co_return CommandResult(CommandStatus::NotApplicable, availability.detail);
     }
 
     if (exclusive && top_level) {
@@ -1521,8 +1525,9 @@ bool CommandManager::registerCommand(TypeId command_class, String name, std::fun
     {
         std::lock_guard<std::mutex> lock(d->registry_mutex);
         RegisteredCommand           entry{ command_class, std::move(factory), owner, std::move(metadata.group), std::move(metadata.description) };
-        entry.flags   = metadata.flags;
-        entry.enabled = enabled;
+        entry.flags        = metadata.flags;
+        entry.requirements = std::move(metadata.requirements);
+        entry.enabled      = enabled;
         if (!d->registry.emplace(std::move(name), std::move(entry)).second) {
             return false;
         }
@@ -1606,6 +1611,29 @@ std::optional<CommandFlags> CommandManager::commandFlags(const String& name) con
         return std::nullopt;
     }
     return it->second.flags;
+}
+
+std::optional<CommandRequirements> CommandManager::commandRequirements(const String& name) const
+{
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    const auto                  it = d->registry.find(d->resolveName(name));
+    if (it == d->registry.end()) {
+        return std::nullopt;
+    }
+    return it->second.requirements;
+}
+
+CommandAvailability CommandManager::commandAvailability(const String& name, const CommandContext& context) const
+{
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    const auto                  it = d->registry.find(d->resolveName(name));
+    if (it == d->registry.end()) {
+        return { false, CommandAvailabilityReason::NotRegistered, translate("appfw", "No such command.") };
+    }
+    if (!it->second.enabled) {
+        return { false, CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
+    }
+    return it->second.requirements.evaluate(context);
 }
 
 std::optional<String> CommandManager::commandDescription(const String& name) const
@@ -1758,11 +1786,12 @@ std::vector<CommandInfo> CommandManager::commandInfos() const
 
     for (const auto& entry : d->registry) {
         CommandInfo info;
-        info.name        = entry.first;
-        info.group       = entry.second.group;
-        info.description = entry.second.description;
-        info.owner       = entry.second.owner;
-        info.enabled     = entry.second.enabled;
+        info.name         = entry.first;
+        info.group        = entry.second.group;
+        info.description  = entry.second.description;
+        info.owner        = entry.second.owner;
+        info.enabled      = entry.second.enabled;
+        info.requirements = entry.second.requirements;
         index_by_name.emplace(info.name, result.size());
         result.push_back(std::move(info));
     }

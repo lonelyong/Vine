@@ -3,7 +3,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(Qt6 CONFIG QUIET COMPONENTS LinguistTools)
 qt_standard_project_setup()
 
-vn_add_plugin(MODEL_VIEWER_TARGET model_viewer)
+vn_add_plugin(MODEL_VIEWER_TARGET model_viewer PRODUCT model-viewer)
 
 set_target_properties(${MODEL_VIEWER_TARGET} PROPERTIES
     AUTOMOC ON

@@ -11,6 +11,7 @@
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/View3D.hpp>
 
 #include "DemoDocument.hpp"
 #include "DemoScene.hpp"
@@ -29,11 +30,11 @@ namespace vn::demo
  *    `activate()` 再试）；
  *  - 会话起来之后才去装贴图（`assembleDemoContentLater()`，它自己等 attach 结束），重活仍在别的线程上。
  *
- * 这块控件由视图自己回答（`renderControl()`：本视图只有一个窗格），派发时解析的目标就是本视图 —— 别的插件
+ * 这块控件由视图自己回答（实现 `gui::View3D`：本视图只有一个窗格），派发时解析的目标就是本视图 —— 别的插件
  * （`test_plugin` 的实时渲染演示就是）不必认识任何具体视图类；视图不往窗口上发布任何东西（没有发布槽，见
  * ADR-2026-10-24-command-target.md）。
  */
-class DemoView final : public vn::appfw::gui::DocumentView {
+class DemoView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
   public:
     /**
      * @brief 造一份演示视图（连同它自己的渲染面）。
@@ -62,7 +63,7 @@ class DemoView final : public vn::appfw::gui::DocumentView {
     /// 下屏：没有窗口级状态要收（会话与场景留着，切回来就接着用）。
     void deactivate() override;
 
-    /// @brief 命令该作用于的那块 3D 区：本视图只有一个窗格，就是它自己的渲染控件。
+    /// @brief `gui::View3D` 的实现：本视图只有一个窗格，就是它自己的渲染控件。
     ///
     /// @return 控件；生命周期与本视图相同。
     vn::appfw::gui::RenderControl* renderControl() const override

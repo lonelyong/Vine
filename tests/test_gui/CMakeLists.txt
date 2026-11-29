@@ -90,6 +90,16 @@ add_dependencies(${TEST_NAME} vn_plugin_fixture_legacy vn_plugin_fixture_future 
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
+# The model-viewer product is a declaration (vn_add_product ID + vn_add_plugin PRODUCT): pin the layout in the build
+# tree so a mistyped or missing id fails here instead of at run time (an unscanned product root is silent - N12).
+add_test(NAME model_viewer_product_layout
+    COMMAND ${CMAKE_COMMAND}
+        -DPLUGIN=$<TARGET_FILE:model_viewer>
+        -DAPP=$<TARGET_FILE:ModelViewer>
+        -DSHARED=$<TARGET_FILE:app_shell>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/ModelViewerProductLayout.cmake)
+add_dependencies(${TEST_NAME} ModelViewer model_viewer app_shell)
+
 # 这个用例会创建真实的 QWidget：在 ctest 下强制用 offscreen 平台，
 # 否则 WSLg / 远程桌面里会弹出一堆窗口（被中断时会留下卡死的窗口）。
 # 手跑时仍可自己指定：QT_QPA_PLATFORM=offscreen ./bin/test_gui

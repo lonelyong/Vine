@@ -78,6 +78,10 @@ list(INSERT CMAKE_MODULE_PATH 0 ${CMAKE_SOURCE_DIR}/cmake)
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
+# vn_add_product(): the one statement of an installed application's subsystem, name, solution folder and install rule
+# (see cmake/VineProductHelper.cmake). Function definitions only, so the top level is the right place for it.
+include(VineProductHelper)
+
 # Shader embedding rules are declared here, at the top level, so that targets in
 # any directory below (src/... and tests/...) can depend on the same generated
 # header (see cmake/VineShaders.cmake).

@@ -54,14 +54,22 @@ using CommandRegistrar = std::function<bool(CommandManager*)>;
 VN_MODULE_LOCAL std::vector<CommandRegistrar>& moduleCommandQueue();
 
 /**
- * @brief Registers the queued commands of one module and empties its queue.
+ * @brief Registers the queued commands of one module into a manager.
  *
  * Takes the queue explicitly, so the whole flush is a function of its arguments:
  * the caller is the module's own registration entry point and passes its own
  * container (see moduleCommandQueue()), which means nothing here can be interposed by
  * another library.
  *
- * @param registrars Module-local queue of command registrars.
+ * The registrars are COPIED, not consumed. A process may host several Applications
+ * one after another (the test executables do, and an embedding tool can), and each
+ * one owns its own CommandManager: consuming the queue would leave every later
+ * manager without the plugin's commands, while the plugin instances (which live as
+ * long as their module) are reused. Registering the same command into a fresh
+ * manager is exactly what the new manager needs; registering it twice into the SAME
+ * manager is refused by name and ignored.
+ *
+ * @param registrars Module-local queue of command registrars; kept for the next call.
  * @param manager    Command manager to register into; nullptr is ignored.
  */
 inline void flushQueuedCommands(std::vector<CommandRegistrar>& registrars, CommandManager* manager)
@@ -69,11 +77,10 @@ inline void flushQueuedCommands(std::vector<CommandRegistrar>& registrars, Comma
     if (!manager) {
         return;
     }
-    // Moved out before running: a registrar may load another plugin (or otherwise
-    // queue further commands), and those must not be flushed by this call as well.
-    std::vector<CommandRegistrar> batch = std::move(registrars);
-    registrars.clear();
-    for (auto& registrar : batch) {
+    // A copy, taken before the loop: a registrar may load another plugin (or otherwise queue further commands), and
+    // those must not be flushed by this call as well - they stay for the next flush.
+    const std::vector<CommandRegistrar> batch = registrars;
+    for (const auto& registrar : batch) {
         registrar(manager);
     }
 }

@@ -136,6 +136,10 @@ struct CommandInfo {
     /// false while the user disabled the command: it stays registered and listed,
     /// but it cannot be executed until it is enabled again.
     bool enabled = true;
+
+    /// Effective availability requirements cached at registration (flags merged): the listing and the item's
+    /// enabled state read this instead of instantiating the command.
+    CommandRequirements requirements;
 };
 
 /**
@@ -697,6 +701,36 @@ class VN_APPFW_API CommandManager {
      * @return The flags, or std::nullopt when the name does not resolve to a registered command.
      */
     std::optional<CommandFlags> commandFlags(const String& name) const;
+
+    /**
+     * @brief Returns the effective availability requirements of a command, read from the registry.
+     *
+     * @details
+     * - Cached at registration time (the same probe that caches group/description/flags), with the legacy
+     *   `NeedsDocument` / `NeedsView` flags merged in, so a UI or a CLI can print why a command refuses without
+     *   instantiating it.
+     * - Aliases resolve exactly like the execution entry points do.
+     *
+     * @param name Command or alias name.
+     * @return The requirements, or std::nullopt when the name does not resolve to a registered command.
+     */
+    std::optional<CommandRequirements> commandRequirements(const String& name) const;
+
+    /**
+     * @brief Answers whether a command would be admitted in a context, from the declared requirements.
+     *
+     * @details
+     * - This is the same evaluator the dispatch path runs (`CommandRequirements::evaluate()`), so the binding, the CLI
+     *   listing and the manager cannot disagree about a static refusal.
+     * - It answers the DECLARED half only: a command's dynamic `availability()` runs at dispatch, and a command that
+     *   overrides it may still refuse.
+     * - A name that is not registered, or a command the user disabled, is reported as such rather than as `available`.
+     *
+     * @param name    Command or alias name.
+     * @param context The facts to evaluate against.
+     * @return The answer with the reason and a detail text.
+     */
+    CommandAvailability commandAvailability(const String& name, const CommandContext& context) const;
 
     /**
      * @brief Returns the description of a command, read from the registry.

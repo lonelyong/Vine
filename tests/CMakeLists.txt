@@ -67,6 +67,7 @@ add_subdirectory(test_progress)
 add_subdirectory(test_crash)
 add_subdirectory(test_gui)
 add_subdirectory(test_appfw)
+add_subdirectory(test_cli)
 add_subdirectory(test_asyncqt)
 add_subdirectory(test_logging)
 

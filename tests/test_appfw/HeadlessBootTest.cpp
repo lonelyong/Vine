@@ -176,9 +176,9 @@ TEST(HeadlessBootTest, TheBootReportsItsProgressAndLoadsThePluginsWithoutAWindow
     static char* argv[] = { arg0, nullptr };
 
     vn::appfw::AppConfig config;
-    config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = true; // 默认值，写明"加载是框架的内置动作"
+    config.name               = u8"test_appfw";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = true; // 默认值，写明"加载是框架的内置动作"
 
     // 只有夹具插件：这个叶子不是 `createApplication()` 建的，所以构建器替宿主做的那一个副作用（把内置插件目录指过去，
     // 见 AppBuilder.cpp）要自己写，否则框架会顺手扫真正的内置插件目录（那里是 GUI 插件）。
@@ -300,9 +300,9 @@ TEST(HeadlessBootTest, AFailingStartupWorkEndsTheProcess)
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false; // 这条用例只量"工作抛异常"那一头，插件不是主角
-    auto app              = std::make_unique<WorkingHostApplication>(config, 1, argv);
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // 这条用例只量"工作抛异常"那一头，插件不是主角
+    auto app                  = std::make_unique<WorkingHostApplication>(config, 1, argv);
     ASSERT_NE(app, nullptr);
 
     // 宿主那一拍里的异常（这里从池上的工作重抛回来）是致命的：启动序列记日志、收上报口、以非零码停掉主循环。
@@ -356,8 +356,8 @@ TEST(HeadlessBootTest, ACancelledWaitEndsTheBootWithoutCallingItAFailure)
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false; // this case is about the host's own phase being cancelled
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // this case is about the host's own phase being cancelled
 
     auto app = std::make_unique<TokenWaitingHostApplication>(config, 1, argv);
     ASSERT_NE(app, nullptr);
@@ -418,8 +418,8 @@ TEST(HeadlessBootTest, ALoopStopDuringAPhaseLeavesNoReportingDoorAndSkipsTheRest
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false;
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
 
     auto app = std::make_unique<AbandonedBootApplication>(config, 1, argv);
     ASSERT_NE(app, nullptr);
@@ -461,8 +461,8 @@ TEST(HeadlessBootTest, ASecondApplicationInOneProcessIsRefusedWithAReadableReaso
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false;
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
 
     auto first = std::make_unique<vn::appfw::Application>(config, 1, argv);
     ASSERT_NE(first, nullptr);
@@ -494,8 +494,8 @@ TEST(HeadlessBootTest, AnExitFromAnotherThreadBeforeTheLoopRunsIsIgnored)
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false;
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
 
     auto app = std::make_unique<WorkingHostApplication>(config, 1, argv);
     ASSERT_NE(app, nullptr);
@@ -549,8 +549,8 @@ TEST(HeadlessBootTest, ACancelledBootEndsCleanlyWithoutFinishingTheBoot)
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = true;
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = true;
 
     vn::appfw::PluginManager::setBuiltInPluginDirectory(bootPluginDirectory());
 
@@ -616,8 +616,8 @@ TEST(HeadlessBootTest, ALeafPhaseCanWaitWithoutBlockingTheLoop)
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false; // 这条用例量的是"叶子那一拍在等"，插件不是主角
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // 这条用例量的是"叶子那一拍在等"，插件不是主角
 
     auto app = std::make_unique<AwaitingPhaseApplication>(config, 1, argv);
     ASSERT_NE(app, nullptr);
@@ -662,8 +662,8 @@ TEST(HeadlessBootTest, TheSynchronousDoorLoadsAPluginThatComesBackToTheApplicati
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false; // 同步门由用例自己调，不经过启动阶段
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // 同步门由用例自己调，不经过启动阶段
 
     vn::appfw::PluginManager::setBuiltInPluginDirectory(bootPluginDirectory());
 
@@ -693,8 +693,8 @@ TEST(HeadlessBootTest, TwoPluginsClaimingOneIdentityAreBothFoundAndReported)
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false; // 同步门由用例自己调，不经过启动阶段
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // 同步门由用例自己调，不经过启动阶段
 
     vn::appfw::PluginManager::setBuiltInPluginDirectory(twinPluginDirectory());
 
@@ -722,8 +722,8 @@ TEST(HeadlessBootTest, ARegistrationThatDisagreesWithItsLibraryIsReportedAndTheL
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false;
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
 
     const std::filesystem::path dir = bootPluginDirectory();
     vn::appfw::PluginManager::setBuiltInPluginDirectory(dir);
@@ -782,8 +782,8 @@ TEST(HeadlessBootTest, ShutdownFromAnotherThreadIsReportedAndStillRuns)
 
     vn::appfw::AppConfig config;
     config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false;
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
 
     auto app = std::make_unique<WorkingHostApplication>(config, 1, argv);
     ASSERT_NE(app, nullptr);
@@ -808,9 +808,9 @@ TEST(HeadlessBootTest, ARegisteredDocumentTypeRecordsTheRegistrationOwnerTag)
     static char* argv[] = { arg0, nullptr };
 
     vn::appfw::AppConfig config;
-    config.name           = u8"test_appfw_documents";
-    config.persist_config = false;
-    config.load_plugins   = false; // 这里只钉“标签→注册表”这条线，不加载任何插件
+    config.name               = u8"test_appfw_documents";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // 这里只钉“标签→注册表”这条线，不加载任何插件
 
     // 不扫真正的内置插件目录（那里面是 GUI 插件）：给一个空目录。
     vn::appfw::PluginManager::setBuiltInPluginDirectory(freshPluginDirectory("vn_test_appfw_documents"));

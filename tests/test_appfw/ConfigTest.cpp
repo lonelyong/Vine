@@ -39,9 +39,9 @@ TEST(ConfigTest, OnlyRestartRequiredItemsCanBePending)
     static char* argv[] = { arg0, nullptr };
 
     vn::appfw::AppConfig config;
-    config.name           = u8"test_appfw";
-    config.persist_config = false; // 不碰开发机上的真实配置：本次运行的配置从空开始
-    config.load_plugins   = false;
+    config.name               = u8"test_appfw";
+    config.config_persistence = vn::appfw::ConfigPersistence::None; // 不碰开发机上的真实配置：本次运行的配置从空开始
+    config.plugins.load       = false;
 
     auto app = std::make_unique<vn::appfw::Application>(config, 1, argv);
     ASSERT_NE(app, nullptr);
@@ -78,10 +78,10 @@ TEST(ConfigTest, TheBaselineIsThisRunNotTheProcess)
     writeLanguageConfig(file, "en");
 
     vn::appfw::AppConfig config;
-    config.name           = u8"test_appfw";
-    config.persist_config = false;
-    config.load_plugins   = false;
-    config.config_file    = file;
+    config.name               = u8"test_appfw";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
+    config.config_file        = file;
 
     {
         auto app = std::make_unique<vn::appfw::Application>(config, 1, argv);

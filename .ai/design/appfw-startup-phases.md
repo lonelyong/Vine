@@ -1,9 +1,9 @@
-# appfw's three startup beats and the startup work thread
+# appfw's startup beats, the serving beat and the startup work thread
 
 > **Status**: current
-> **Last verified**: 2026-11-19
-> **Scope**: the three beats, the thread contract, failure / cancellation / exit; the splash is in `appfw-startup-splash.md`.
-> **Sources**: `Application.hpp`, `PluginManager.hpp`, `tests/test_appfw`.
+> **Last verified**: 2026-11-29
+> **Scope**: the four beats (`startupStart()` → `startup()` → `startupEnd()` → `started()`), the thread contract, failure / cancellation / exit; the splash is in `appfw-startup-splash.md`.
+> **Sources**: `Application.hpp`, `PluginManager.hpp`, `CliApplication.cpp`, `tests/test_appfw`, `tests/test_cli`.
 > **Backlog**: `../backlog/appfw-startup.md`
 
 ## 1. Overview
@@ -16,10 +16,11 @@ Measured, "cold start to a drawable main window" splits into: splash on screen �
 
 ### 1.2 Goals
 
-- Startup splits into three beats, with the order written in one place.
+- Startup splits into four beats, with the order written in one place.
 - A beat that can be awaited is expressed as a coroutine; the host's heavy work is the host's to put on the pool.
 - A startup exception is fatal and a cancellation is not a failure; progress updates per phase.
 - The application thread's longest continuous occupancy has a gate (150 ms by default).
+- A command-driven host serves in a beat where the boot's foreground progress slot is already closed, so its commands are admitted.
 
 ### 1.3 Non-goals
 
@@ -30,11 +31,12 @@ Measured, "cold start to a drawable main window" splits into: splash on screen �
 ### 1.4 One-paragraph conclusion
 
 `run()` calls `exec()` first and then pushes one startup step; `startupSequence()` lays out `startupStart()` → `startup()` → `startupEnd()` flat, with one
-`resumeOnMainThread()` after each beat; an exception goes through `failStartup()`, a cancellation through `cancelStartup()`, and neither goes through `startupEnd()`.
+`resumeOnMainThread()` after each beat. It then closes the startup progress sink and runs `started()`, the beat a command-driven host serves in. An
+exception goes through `failStartup()`, a cancellation through `cancelStartup()`, and neither goes through `startupEnd()`.
 
 ## 2. Design Points
 
-### 2.1 The three beats
+### 2.1 The four beats
 
 ```cpp
 class Application {
@@ -45,10 +47,11 @@ class Application {
     virtual vn::async::Task<void> startupStart();   // beat 1 (must suspend: wait until what it put up is really on screen)
     virtual vn::async::Task<void> startup();        // beat 2 (framework: plugin loading; the host overrides it to add its own work)
     virtual vn::async::Task<void> startupEnd();     // beat 3 (the wrap-up, fully synchronous)
+    virtual vn::async::Task<void> started();        // beat 4 (the boot is over; a command-driven host serves here)
 };
 ```
 
-`startupSequence()` is a member coroutine (`DetachedTask`, eager) that lays the three beats out flat (comments elided;
+`startupSequence()` is a member coroutine (`DetachedTask`, eager) that lays the beats out flat (comments elided;
 the operator flow is the point):
 
 ```cpp
@@ -62,6 +65,9 @@ try {
     co_await startup();       co_await MainThreadDispatcher::resumeOnMainThread();
     if (finish_if_over()) co_return;
     co_await startupEnd();    co_await MainThreadDispatcher::resumeOnMainThread();
+    if (finish_if_over()) co_return;
+    endStartupProgress();     // the boot is over before the host serves
+    co_await started();       co_await MainThreadDispatcher::resumeOnMainThread();
 }
 catch (const Exception& error) {                       // TaskCancelledException carries CANCELLED
     ending = error.code() == Exception::CANCELLED ? Ending::Cancelled : Ending::Failed;
@@ -69,11 +75,15 @@ catch (const Exception& error) {                       // TaskCancelledException
 catch (const std::exception&) { ending = Ending::Failed; }
 catch (...) { ending = Ending::Failed; }
 
-if (ending == Ending::Succeeded) { endStartupProgress(); co_return; }
+if (ending == Ending::Succeeded) co_return;
 co_await MainThreadDispatcher::resumeOnMainThread();    // `co_await` is not allowed in a catch handler
 if (bootAbandoned()) co_return;                        // no loop left to stop
 ending == Ending::Cancelled ? cancelStartup() : failStartup();
 ```
+
+The fourth beat exists because `StartupProgress` owns a **foreground** `ProgressHost`: while the sink is current, the command serialization gate
+refuses ordinary top-level commands. A host whose entire job is command dispatch (the CLI) therefore cannot serve from `startup()`; it serves
+from `started()`, after the sink is closed. A GUI host leaves the default empty and keeps serving through its event loop.
 
 ### 2.2 The thread contract
 
@@ -86,6 +96,7 @@ ending == Ending::Cancelled ? cancelStartup() : failStartup();
 
 - An exception: any beat throwing → log it → `failStartup()` (closes the reporting door + `exit(1)`), without `startupEnd()`.
 - A plugin `loadAll()` returning false only means "one plugin did not load": log a warning and start normally.
+- A host that finishes its serving beat calls `exit(code)` itself; the sink is already closed, so `shutdown()` sees a completed boot, not an abandoned one.
 - Cancellation: `StartupProgress::stopToken()` / `requestCancel()`; `cancelStartup()` unloads the loaded plugins + closes the reporting door + `exit(0)`, and is not a failure.
 - A cancellation that arrives as an exception is the same cancellation: `vn::async::CancellationToken` *is* `std::stop_token`, so
 the work a phase awaits (`sleepFor(d, token)`, `whenAll(…, token)`, `withCancellation`) throws `TaskCancelledException`
@@ -104,19 +115,20 @@ the rest of the process.
 
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
-| F1 | Driving the three beats | `startupSequence()` lays out the three beats, back to the main thread after each | landed |
+| F1 | Driving the four beats | `startupSequence()` lays out the beats, back to the main thread after each | landed |
 | F2 | The host's startup work | the host overrides `startup()` and puts heavy work in `co_await vn::async::run(...)` | landed |
 | F3 | Plugin loading | `loadAllAsync()` is the startup door; `loadAll()` the synchronous one | landed |
 | F4 | Cancellation | a stop token; `cancelStartup()` goes through `exit(0)` | landed |
 | F5 | The occupancy gate | `VN_GATE_BOOT_OCCUPANCY_MS`, 150 ms by default | landed |
 | F6 | Synchronous init | `RenderControl::init()` is paid once on the application thread | landed |
+| F7 | The serving beat | `started()` runs after the progress sink is closed, so a command-driven host's commands are admitted | landed |
 
-### 3.1.1 F1 Driving the three beats
+### 3.1.1 F1 Driving the four beats
 
-- **Behaviour**: `run()` calls `exec()` first and then pushes the startup step; `startupSequence()` `co_await`s the three beats in order.
+- **Behaviour**: `run()` calls `exec()` first and then pushes the startup step; `startupSequence()` `co_await`s the four beats in order.
 - **Constraints** (C1): `resumeOnMainThread()` after every beat; the next beat and the wrap-up run on the application thread.
-- **Requirements** (R1): the three beats are declared as one group at the end of the class; `startupStart` / `startup` / `startupEnd` are all protected.
-- **Acceptance** (T1): `test_appfw`'s startup-step / main-thread assertions.
+- **Requirements** (R1): the four beats are declared as one group at the end of the class; `startupStart` / `startup` / `startupEnd` / `started` are all protected.
+- **Acceptance** (T1): `test_appfw`'s startup-step / main-thread assertions; `test_cli`'s command-dispatch cases.
 - **Caveat** (N1): `co_await` cannot appear inside a catch block, so the failure path gets its own `resumeOnMainThread()`.
 
 ### 3.1.2 F2 The host's startup work
@@ -167,12 +179,12 @@ the rest of the process.
 
 ### 4.1 `Application`
 
-The host's half is the public `run()` and the three protected hooks. Everything else this page names - `beginStartupProgress()`, `endStartupProgress()`, `startupCancelled()`, `bootAbandoned()`, `failStartup()`, `cancelStartup()` - is private to the class and belongs to the driver: a host does not open, close or fail a boot from outside; it overrides the phases.
+The host's half is the public `run()` and the four protected hooks. Everything else this page names - `beginStartupProgress()`, `endStartupProgress()`, `startupCancelled()`, `bootAbandoned()`, `failStartup()`, `cancelStartup()` - is private to the class and belongs to the driver: a host does not open, close or fail a boot from outside; it overrides the phases.
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `run()` | the startup loop + the three beats | blocks until exit; one run per Application |
-| `startupStart()` / `startup()` / `startupEnd()` | the hooks a leaf overrides | protected, declared at the end of the class |
+| `run()` | the startup loop + the four beats | blocks until exit; one run per Application |
+| `startupStart()` / `startup()` / `startupEnd()` / `started()` | the hooks a leaf overrides | protected, declared at the end of the class |
 
 ### 4.2 `MainThreadDispatcher`
 
@@ -201,7 +213,7 @@ The host's half is the public `run()` and the three protected hooks. Everything 
 
 | # | Requirement |
 | --- | --- |
-| R1 | The three beats are protected and declared at the end of the class. |
+| R1 | The four beats are protected and declared at the end of the class. |
 | R2 | The host calls `resumeOnMainThread()` before touching the UI from a worker thread. |
 | R3 | Every exit of a plugin hook writes `co_return;`; the ABI revision is stated in §9.3. |
 | R4 | A plugin takes the same stop token; one outside startup gets a token that never stops. |
@@ -213,10 +225,11 @@ The host's half is the public `run()` and the three protected hooks. Everything 
 | # | Invariant |
 | --- | --- |
 | N1 | Startup runs entirely inside the loop. |
-| N2 | The reporting door opens before the first beat and closes after the last. |
+| N2 | The reporting door opens before the first beat and closes before the serving beat. |
 | N3 | Neither a startup exception nor a cancellation goes through `startupEnd()`. |
 | N4 | The main thread never blocks waiting for a worker. |
 | N5 | A boot the loop abandoned closes its reporting door in `shutdown()` and runs none of its remaining phases. |
+| N6 | `started()` runs with the progress sink already closed: this is the first point where a top-level command is admitted. |
 
 ## 6. Caveats and Traps
 
@@ -242,6 +255,17 @@ The host's half is the public `run()` and the three protected hooks. Everything 
   `startupSequence()` and the end of the plugin load ask `bootAbandoned()` and return. The application has to outlive its
   boot either way - the boot's frames are detached and cannot be joined.
 
+### 6.4 Dispatching a command from `startup()`
+
+- How it fails: the startup progress sink is a foreground `ProgressHost`, so `CommandManager` refuses an ordinary top-level
+  command with "another operation is in progress" - or, in a host that maps the refusal to a usage error, with the wrong exit
+  code and no output. The plugin load and the command both look healthy in the log, yet the command never runs.
+- How to detect it: a command driven from a startup override returns a serialization-gate refusal; `--list-commands` works
+  because it does not execute a command.
+- How to prevent it: do command dispatch in `started()`, which runs after `endStartupProgress()`. The CLI is the consumer: its
+  one-shot run and its REPL live there. Do not work around it by posting twice or by checking `isBusy()` - the rule is the beat,
+  not the timing.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -263,12 +287,13 @@ The host's half is the public `run()` and the three protected hooks. Everything 
 | T6 | `initAsync()` does not suspend | `RenderControlTest.InitAsyncCompletesWithoutSuspending` |
 | T7 | a cancellation delivered as `TaskCancelledException` exits 0 and skips the last phase | `HeadlessBootTest.ACancelledWaitEndsTheBootWithoutCallingItAFailure` |
 | T8 | a loop stop during a phase closes the door and skips the rest | `HeadlessBootTest.ALoopStopDuringAPhaseLeavesNoReportingDoorAndSkipsTheRest` |
+| T9 | a command-driven host serves after the sink is closed | `test_cli` command-dispatch cases |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-The three beats, the asynchronous plugin door, cancellation, the occupancy gate and the synchronous init are all landed.
+The four beats, the asynchronous plugin door, cancellation, the occupancy gate and the synchronous init are all landed.
 
 ### 9.2 Known gaps / backlog
 
@@ -278,8 +303,8 @@ The three beats, the asynchronous plugin door, cancellation, the occupancy gate 
 
 ### 9.3 Compatibility / migration
 
-The old names `beginStartup` / `finishStartup` / `runStartup` and the `run(work)` overload exist only in git history; new code is written against the three beats
-`startupStart` / `startup` / `startupEnd`. `VN_APPFW_PLUGIN_ABI_VERSION` is **10u**; the number itself lives in `Plugin.hpp` and
+The old names `beginStartup` / `finishStartup` / `runStartup` and the `run(work)` overload exist only in git history; new code is written against the four beats
+`startupStart` / `startup` / `startupEnd` / `started`. `VN_APPFW_PLUGIN_ABI_VERSION` is **14u**; the number itself lives in `Plugin.hpp` and
 `appfw-plugin-system.md` §9.3 owns its history - this page only says which revision the boot's hooks require.
 
 ## 10. References
@@ -289,7 +314,8 @@ The old names `beginStartup` / `finishStartup` / `runStartup` and the `run(work)
 - `src/fw/appfw/sdk/vine/appfw/Application.hpp`
 - `src/fw/appfw/sdk/vine/appfw/PluginManager.hpp`
 - `src/fw/appfw/sdk/vine/appfw/MainThreadDispatcher.hpp`
-- `tests/test_appfw`
+- `src/fw/appfw/src/cli/CliApplication.cpp`
+- `tests/test_appfw`, `tests/test_cli`
 
 ### 10.2 Documents and ADRs
 

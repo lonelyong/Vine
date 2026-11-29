@@ -4,6 +4,7 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/View3D.hpp>
 
 #include "../ModelDocument.hpp"
 
@@ -16,11 +17,21 @@ VN_OBJECT_META_IMPL(SetShadingUnlitCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(SetShadingNormalsCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(SetShadingWireframeCommand, vn::appfw::Command)
 
+vn::appfw::CommandRequirements ShadingModeCommand::requirements() const
+{
+    // Declared, not re-checked per body: the manager refuses a shading command on any document that is not a model, and
+    // a listing can print the accepted type ids. The typeId() check in execute() stays as the defensive second line.
+    vn::appfw::CommandRequirements value;
+    value.document_types.push_back(vn::String(ModelDocument::kTypeId));
+    return value;
+}
+
 bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
 {
     auto* window  = vn::appfw::gui::MainWindow::current();
     auto* view    = vn::appfw::gui::targetView(vn::appfw::gui::resolveCommandTarget(window));
-    auto* control = view != nullptr ? view->renderControl() : nullptr;
+    auto* area    = dynamic_cast<vn::appfw::gui::View3D*>(view);
+    auto* control = area != nullptr ? area->renderControl() : nullptr;
     // The REQUEST, not the built chain: it is the area's own record of what it was asked to show, it survives a
     // surface that has not attached yet, and Viewer::setShadingMode() only changes it when the request succeeded.
     return control != nullptr && control->viewerOptions().mode == mode;
@@ -32,8 +43,8 @@ vn::async::Task<vn::appfw::CommandResult> ShadingModeCommand::execute(vn::appfw:
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("model_viewer", "There is no execution context"));
     }
 
-    // 目标就是派发解析出来的那一块：文档 + 它的视图。框架已经用 `NeedsView` 在命令体之前拒绝了“没有 3D 区”的
-    // 情形，所以这里不写那个空链判断 —— 剩下的只是“它是不是该改的东西”。
+    // 目标就是派发解析出来的那一块：文档 + 它的视图。框架已经用 `NeedsView` 拒绝了“没有视图”，剩下两件是命令
+    // 自己的：它是不是该改的文档（文档身份），以及这块视图有没有 3D 区（视图的能力：`gui::View3D` 接口）。
     const vn::appfw::CommandTarget& target = context->target();
 
     // 守卫：演示文档也有视图，但那是演示的视图 —— 模型查看器的命令不该改它（appfw-document-model.md：一个文档
@@ -45,7 +56,8 @@ vn::async::Task<vn::appfw::CommandResult> ShadingModeCommand::execute(vn::appfw:
 
     // 视图与它那块控件：目标是数据，所以拿不到时仍要说清楚，而不是解引用空指针（正常派发走不到这里）。
     auto* view    = vn::appfw::gui::targetView(target);
-    auto* control = view != nullptr ? view->renderControl() : nullptr;
+    auto* area    = dynamic_cast<vn::appfw::gui::View3D*>(view);
+    auto* control = area != nullptr ? area->renderControl() : nullptr;
     if (control == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("model_viewer", "The target view has no 3D area: show this model, then try again"));

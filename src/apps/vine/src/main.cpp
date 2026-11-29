@@ -12,11 +12,13 @@
 
 #include <vine/crash/CrashHandler.hpp>
 
+#include <vine/apps/ProductIdentity.hpp>
 #include <vine/appfw/AppBuilder.hpp>
 #include <vine/appfw/gui/GuiAppBuilder.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
 
 namespace fw    = vn::appfw;
+namespace apps  = vn::apps;
 namespace guifw = fw::gui;
 
 using vn::String;
@@ -42,74 +44,33 @@ String compilerInfo()
 #endif
 }
 
-/**
- * @brief Whether this build is a debug build, as one "about" detail row.
- *
- * @return "Debug" or "Release".
- */
-String buildKindInfo()
-{
-#ifdef NDEBUG
-    return u8"Release";
-#else
-    return u8"Debug";
-#endif
-}
-
-/**
- * @brief One line naming the application and the build, written at the top of a crash report.
- *
- * @details
- * - Composed here, not in the crash module: an identity line is application knowledge, and the module stays product-agnostic
- *   (it knows nothing about Vine).
- *
- * @param info Application identity the host declared in its AppConfig.
- * @return "Vine 1.0.0 (Debug)", or just the name when no version was declared.
- */
-String identityLine(const fw::AppInfo& info)
-{
-    std::string line = info.name.as_std_str();
-    if (!info.version.empty()) {
-        line += ' ';
-        line += info.version.as_std_str();
-    }
-    line += " (";
-    line += buildKindInfo().as_std_str();
-    line += ')';
-    return String::fromUtf8(line);
-}
-
 } // namespace
 
 int main(int argc, char** argv)
 {
     // 通过 builder 构建应用：构造函数建身份、Qt 应用对象、UserIO、配置文件与窗口（不 show）；
-    // main 只声明应用身份（应用名/可选组织名），数据与配置目录由框架默认推导：
-    // <用户数据>/<org>/<app>/{config,logs}，见 Application::dataDirectory()。
-    fw::AppConfig config;
-    config.name           = u8"Vine";
+    // 数据与配置目录由框架默认推导：<用户数据>/<org>/<app>/{config,logs}，见 Application::dataDirectory()。
+    //
+    // 前端之间共享的身份（进程名 "Vine"、版本、版权、链接、致谢、崩溃身份行）在 src/apps/common 里只写一处；
+    // 这里只声明 GUI 自己的显示名/说明，并补上启动框、logo 与构建事实。
+    fw::AppConfig config = apps::productConfig(apps::ProductIdentity{
+        .display_name = u8"Vine",
+        .product_id   = String(), // 不设产品 id：GUI 只扫描共享插件域
+        .description  = u8"基于 Qt 与 C++20 的模块化应用框架",
+    });
     // config.organization 留空以使用框架默认组织名。
-    // config.built_in_plugin_dir 留空以使用默认的自带插件目录；config.load_plugins 默认开，
+    // config.built_in_plugin_dir 留空以使用默认的自带插件目录；config.plugins.load 默认开，
     // 插件由框架在启动阶段加载（下面的 run() 里），宿主不用自己调 loadAll()。
     // 启动框：显示到 startupEnd() 为止，期间报告正在启动/正在加载哪个插件。
     config.splash.enabled = true;
 
-    // “关于”的内容属于应用，在这里声明一次：框架持有它（Application::appInfo()），关于页/关于对话框/标题都读它。
-    // 版本与构建事实本应由构建系统生成（见 .ai/backlog/appfw-app-info.md 的 T1）。
-    config.info.name        = config.name;
-    config.info.version     = u8"1.0.0";
-    config.info.description = u8"基于 Qt 与 C++20 的模块化应用框架";
-    config.info.copyright   = u8"© 2026 Vine";
-    config.info.license     = u8"MIT";
-    config.info.homepage    = u8"https://github.com/zuijiuzhou/Vine";
-    config.info.issues_url  = u8"https://github.com/zuijiuzhou/Vine/issues";
-    config.info.logo        = ":/icons/about.svg"; // 由 app_shell 注册的资源；面板在装配时解析
+    // “关于”只有 GUI 展示的内容在应用里声明一次：logo 来自 app_shell 注册的资源，构建事实由本翻译单元汇总。
+    config.info.logo = ":/icons/about.svg"; // 由 app_shell 注册的资源；面板在装配时解析
     config.info.build_facts = {
         { u8"Qt", String::fromUtf8(qVersion()) },
         { u8"编译器", compilerInfo() },
-        { u8"构建", buildKindInfo() },
+        { u8"构建", apps::buildKind() },
     };
-    config.info.credits = u8"Qt 6 \nEigen 3 \nwolfSSL \nSARibbon \nDockingPanes \nspdlog \ngtest";
 
     // 崩溃报告属于进程，不属于界面，所以它在 createGuiApplication() 之前装好：此后无论崩在 Qt 初始化、插件加载、
     // 启动阶段还是渲染循环里，留下的都是同一份报告。
@@ -118,7 +79,7 @@ int main(int argc, char** argv)
     {
         vn::crash::Config crash_config;
         crash_config.app_name = config.name;
-        crash_config.context  = { identityLine(config.info) };
+        crash_config.context  = { apps::crashIdentityLine(config.info) };
         vn::crash::install(crash_config);
     }
 

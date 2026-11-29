@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vine/appfw/Command.hpp>
+
 #include "UIElement.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -7,8 +9,6 @@ class Document;
 VN_APPFW_NS_END
 
 VN_APPFWGUI_NS_BEGIN
-
-class RenderControl;
 
 /**
  * @brief One document's presentation: what turns a `Document` into something on screen.
@@ -27,9 +27,16 @@ class RenderControl;
  *
  * VIEW STATE IS NOT DOCUMENT STATE: it is never saved, never makes a document dirty, and disappears with the view.
  *
- * THE VIEW IS WHERE "WHICH 3D AREA?" IS ANSWERED: `renderControl()` names the area a command should act on, so the
- * window derives its primary control from the current view instead of a view publishing itself into a window-wide
- * slot (see `../decisions/ADR-2026-10-24-command-target.md`).
+ * THE VIEW IS THE COMMAND TARGET: `gui::resolveCommandTarget()` takes the host's current view as the execution's
+ * presentation target, so no view publishes itself into a window-wide slot (see
+ * `../decisions/ADR-2026-10-24-command-target.md`).
+ *
+ * ABILITIES BEYOND PRESENTING ARE DECLARED AS INTERFACES: a view that has a 3D area derives `gui::View3D`
+ * (`View3D.hpp`), a view that can edit its content or answer a selection derives the interface that names that
+ * ability, and a command asks the target for it (`gui::targetView(target)` then a cast) before acting. An object that
+ * does not implement an interface cannot be operated through it, so the cast IS the capability answer - the framework
+ * keeps no taxonomy of view kinds and no registry of abilities (see
+ * `../decisions/ADR-2026-11-29-view-abilities-are-interfaces.md`).
  */
 class VN_APPFW_API DocumentView : public UIElement {
     VN_OBJECT_META_DECL
@@ -77,31 +84,6 @@ class VN_APPFW_API DocumentView : public UIElement {
      */
     virtual void deactivate()
     {}
-
-    /**
-     * @brief Returns the render control a command should act on in this view, or null when the view has no 3D area.
-     *
-     * @details
-     * - The view answers, because the view owns the area: `gui::resolveCommandTarget()` reaches this through the
-     *   document host's current view when a command is dispatched, so no view publishes itself into a window-wide
-     *   slot any more.
-     * - A view that hosts SEVERAL panes answers for the one the user last worked in - **the view owns that decision**,
-     *   because it is the view that created the panes; the framework keeps no pane registry and no layout rule.
-     * - A 2D view (and a view that draws nothing) returns null - "this view has no 3D area" - which is a legal
-     *   answer, not a failure.
-     * - The answer is NOT gated on activation: it is a query and not state that switches off, so an off-screen view
-     *   returns the same control before and after `activate()`. WHO may ask is the caller's decision -
-     *   `gui::resolveCommandTarget()` asks only the host's current view, so an inactive view is never consulted.
-     * - Do not ask the window "am I the one on screen?" from inside `activate()`: the host CLEARS its current view
-     *   before calling activate() and installs the new one after, so there the window answers "no view", whatever
-     *   this view would say. Activation is already the signal - it is the callback you are in.
-     *
-     * @return This view's render control, or null when it has none.
-     */
-    virtual RenderControl* renderControl() const
-    {
-        return nullptr;
-    }
 
   protected:
     /**

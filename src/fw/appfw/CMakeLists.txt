@@ -16,6 +16,10 @@ vn_add_library(APPFW_TARGET_NAME Appfw)
 # framework version it was built with, not the one it is loaded into.
 target_compile_definitions(${APPFW_TARGET_NAME} PUBLIC VN_APPFW_VERSION="${PROJECT_VERSION}")
 
+# gui/View3D is the SDK's ability interface for "this view has a 3D area". Its key function is compiled in
+# src/gui/View3D.cpp, so this library emits the typeinfo once and a command's dynamic_cast crosses a plugin boundary
+# against the same type.
+
 set_target_properties(${APPFW_TARGET_NAME} PROPERTIES
     AUTOMOC ON
     AUTOUIC ON

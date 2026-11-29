@@ -56,11 +56,19 @@ QString joinStrings(const std::vector<String>& list)
     return result.isEmpty() ? QStringLiteral("—") : result;
 }
 
-/// Returns the discovery entry of a plugin, or nullptr when unknown.
-const vn::appfw::PluginEntry* findEntry(const std::vector<vn::appfw::PluginEntry>& entries, const String& name)
+/// Returns the discovery entry a row key names, or nullptr when unknown.
+///
+/// A winning plugin is keyed by its name; a shadowed copy or an unusable library is keyed by its library path, because
+/// several rows can share one name.
+const vn::appfw::PluginEntry* findEntry(const std::vector<vn::appfw::PluginEntry>& entries, const String& key)
 {
     for (const auto& entry : entries) {
-        if (entry.info.name == name) {
+        if (!entry.path.empty() && String(entry.path.u8string()) == key) {
+            return &entry;
+        }
+    }
+    for (const auto& entry : entries) {
+        if (entry.info.name == key && entry.state != vn::appfw::PluginState::Shadowed && entry.state != vn::appfw::PluginState::Unavailable) {
             return &entry;
         }
     }
@@ -143,20 +151,25 @@ QPixmap renderSvgIcon(const QString& svg, int size)
  * @brief Returns the short state label shown next to a plugin's name.
  *
  * @param entry Discovery entry, or nullptr when the plugin is unknown.
- * @return The state, e.g. "已加载" or "由程序跳过".
+ * @return The state, e.g. "Loaded" or "Skipped by the application".
  */
 QString stateLabel(const vn::appfw::PluginEntry* entry)
 {
     if (entry == nullptr) {
         return translate("appfw", "Metadata missing");
     }
-    if (entry->skipped) {
-        return translate("appfw", "Skipped by the application");
+    switch (entry->state) {
+    case vn::appfw::PluginState::Unavailable: return translate("appfw", "Unusable");
+    case vn::appfw::PluginState::Shadowed: return translate("appfw", "Shadowed");
+    case vn::appfw::PluginState::Discovered: return translate("appfw", "Not loaded");
+    case vn::appfw::PluginState::Loaded: return translate("appfw", "Loaded");
+    case vn::appfw::PluginState::SkippedByHost: return translate("appfw", "Skipped by the application");
+    case vn::appfw::PluginState::DeniedByPolicy: return translate("appfw", "Not selected by the product");
+    case vn::appfw::PluginState::DisabledByPolicy: return translate("appfw", "Disabled for all users");
+    case vn::appfw::PluginState::DisabledByUser: return translate("appfw", "Disabled");
+    case vn::appfw::PluginState::BlockedByDependency: return translate("appfw", "Blocked by a dependency");
     }
-    if (!entry->enabled) {
-        return entry->loaded ? translate("appfw", "Disabled (still running)") : translate("appfw", "Disabled");
-    }
-    return entry->loaded ? translate("appfw", "Loaded") : translate("appfw", "Not loaded");
+    return translate("appfw", "Unknown");
 }
 
 /**
@@ -175,25 +188,34 @@ QString stateExplanation(const vn::appfw::PluginEntry* entry)
             "appfw",
             "No metadata for this plugin: the library is no longer where it was registered, or the file the registration points at cannot be read.");
     }
-    if (entry->skipped) {
+    const QString detail = entry->detail.empty() ? QString() : QStringLiteral(" ") + Convert::toQString(entry->detail);
+    switch (entry->state) {
+    case vn::appfw::PluginState::Unavailable:
+        return translate("appfw", "Unusable: the library is there but cannot be read as a Vine plugin of this framework revision.") + detail;
+    case vn::appfw::PluginState::Shadowed:
+        return translate("appfw", "Shadowed: a same-name copy from a higher-precedence location is the one that loads.") +
+               (entry->shadowed_by.empty() ? QString() : translate("appfw", " The winner is ") + Convert::toQString(entry->shadowed_by));
+    case vn::appfw::PluginState::Discovered:
+        return translate("appfw", "Enabled but not loaded: a dependency is missing or the load failed - see the log.");
+    case vn::appfw::PluginState::Loaded:
+        return translate("appfw",
+                         "Loaded: its commands and configuration are in effect; it is unloaded in reverse dependency order when the application exits.");
+    case vn::appfw::PluginState::SkippedByHost:
         return translate("appfw",
                          "Skipped by the program: the host put this plugin on its skip list, so it was not loaded this run and only the program can undo that "
                          "(a launch option or program logic).");
-    }
-    if (!entry->enabled && entry->loaded) {
-        return translate("appfw",
-                         "Disabled: it keeps running for this session (its commands and configuration stay in effect) and is not loaded after a restart.");
-    }
-    if (!entry->enabled) {
+    case vn::appfw::PluginState::DeniedByPolicy:
+        return translate("appfw", "Not selected by the product's plugin policy; only the product can change that.");
+    case vn::appfw::PluginState::DisabledByPolicy:
+        return translate("appfw", "Disabled for every user by its registration file; only an administrator can change that.");
+    case vn::appfw::PluginState::DisabledByUser:
         return translate("appfw",
                          "Disabled: not loaded this run, so it has no commands or configuration; it stays unloaded after a restart. Enable it with the button "
                          "on the right or the context menu.");
+    case vn::appfw::PluginState::BlockedByDependency:
+        return translate("appfw", "A declared dependency cannot be loaded.") + detail;
     }
-    if (entry->loaded) {
-        return translate("appfw",
-                         "Loaded: its commands and configuration are in effect; it is unloaded in reverse dependency order when the application exits.");
-    }
-    return translate("appfw", "Enabled but not loaded: a dependency is missing or the load failed - see the log.");
+    return translate("appfw", "Unknown state.");
 }
 
 /// Returns the stylesheet of the state badge for a plugin.
@@ -204,17 +226,29 @@ QString badgeStyle(const vn::appfw::PluginEntry* entry)
     const char* background = "#eceff1";
     const char* foreground = "#37474f";
     if (entry != nullptr) {
-        if (entry->skipped) {
-            background = "#ede7f6";
-            foreground = "#4527a0";
-        }
-        else if (!entry->enabled) {
-            background = "#fff3e0";
-            foreground = "#b25000";
-        }
-        else if (entry->loaded) {
+        switch (entry->state) {
+        case vn::appfw::PluginState::Loaded:
             background = "#e8f5e9";
             foreground = "#1b5e20";
+            break;
+        case vn::appfw::PluginState::SkippedByHost:
+            background = "#ede7f6";
+            foreground = "#4527a0";
+            break;
+        case vn::appfw::PluginState::DeniedByPolicy:
+        case vn::appfw::PluginState::DisabledByPolicy:
+        case vn::appfw::PluginState::DisabledByUser:
+            background = "#fff3e0";
+            foreground = "#b25000";
+            break;
+        case vn::appfw::PluginState::Unavailable:
+            background = "#ffebee";
+            foreground = "#b71c1c";
+            break;
+        case vn::appfw::PluginState::BlockedByDependency:
+        case vn::appfw::PluginState::Shadowed:
+        case vn::appfw::PluginState::Discovered:
+            break;
         }
     }
     return QStringLiteral("background:%1; color:%2; border-radius:9px; padding:3px 10px; font-weight:600;")
@@ -609,14 +643,18 @@ PluginManagerDialog::PluginManagerDialog(vn::appfw::PluginManager* manager)
         const auto* entry         = findEntry(entries, selected);
 
         // Same rule as the buttons: only offer the actions that can take effect.
-        const bool  toggleable   = entry != nullptr && entry->scope != vn::appfw::PluginScope::BuiltIn && !entry->skipped;
+        const bool toggleable = entry != nullptr && entry->scope != vn::appfw::PluginScope::BuiltIn &&
+                                entry->state != vn::appfw::PluginState::SkippedByHost && entry->state != vn::appfw::PluginState::Shadowed &&
+                                entry->state != vn::appfw::PluginState::Unavailable;
         const auto* registration = entry != nullptr ? findRegistration(registrations, entry->path) : nullptr;
+        const bool  preference_disabled =
+            entry != nullptr && (entry->state == vn::appfw::PluginState::DisabledByUser || entry->state == vn::appfw::PluginState::DisabledByPolicy);
 
         QMenu    menu(data->list);
         QAction* view_action = menu.addAction(translate("appfw", "View details"));
         view_action->setEnabled(entry != nullptr);
-        QAction* toggle_action = menu.addAction(entry != nullptr && entry->enabled ? translate("appfw", "Disable the plugin (takes effect after a restart)")
-                                                                                   : translate("appfw", "Enable the plugin (takes effect after a restart)"));
+        QAction* toggle_action = menu.addAction(!preference_disabled ? translate("appfw", "Disable the plugin (takes effect after a restart)")
+                                                                     : translate("appfw", "Enable the plugin (takes effect after a restart)"));
         toggle_action->setVisible(toggleable);
         QAction* uninstall_action = menu.addAction(translate("appfw", "Uninstall the plugin (removes the registration, effective after a restart)"));
         uninstall_action->setVisible(registration != nullptr);
@@ -724,21 +762,28 @@ void PluginManagerDialog::refresh()
         data->entries       = data->manager->pluginEntries();
         data->registrations = data->manager->pluginRegistrations();
 
-        // Discovery, not loading: plugins that are disabled, skipped by the host or
-        // failed to load are listed as well, with their metadata, so they can be
-        // inspected here instead of being invisible.
-        for (const auto& entry : data->entries) {            const String  plugin_name = entry.info.name;
+        // Discovery, not loading: plugins that are disabled, skipped by the host,
+        // shadowed by a higher-precedence copy or unusable are listed as well, with
+        // their metadata, so they can be inspected here instead of being invisible.
+        for (const auto& entry : data->entries) {
+            const String  plugin_name = entry.info.name;
             const QString name        = Convert::toQString(plugin_name);
             const QString display     = entry.info.display_name.empty() ? name : Convert::toQString(entry.info.display_name);
+
+            // A winning plugin is keyed by name; a shadowed copy or an unusable library by its path, because several
+            // rows can share one name.
+            const bool   exact_row = entry.state == vn::appfw::PluginState::Shadowed || entry.state == vn::appfw::PluginState::Unavailable;
+            const String key       = exact_row ? String(entry.path.u8string()) : plugin_name;
+            const QString key_text = Convert::toQString(key);
 
             // The filter matches what the eye can see: name, display name, vendor
             // and description.
             QString    haystack = display + QLatin1Char(' ') + name + QLatin1Char(' ') + Convert::toQString(entry.info.vendor) + QLatin1Char(' ') +
                                   Convert::toQString(entry.info.description);
-            const bool matches  = filter.isEmpty() || haystack.toLower().contains(filter.toLower());
+            const bool matches = filter.isEmpty() || haystack.toLower().contains(filter.toLower());
 
             auto* item = new QListWidgetItem(data->list);
-            item->setData(Qt::UserRole, name);
+            item->setData(Qt::UserRole, key_text);
             item->setIcon(QIcon(data->iconFor(entry.info.icon, 20)));
 
             QString text = display;
@@ -753,16 +798,19 @@ void PluginManagerDialog::refresh()
                 tooltip += QLatin1Char('\n') + translate("appfw", "Vendor: ") + Convert::toQString(entry.info.vendor);
             }
             tooltip += QLatin1Char('\n') + translate("appfw", "Source: ") + scopeLabel(entry.scope);
+            tooltip += entry.domain == vn::appfw::PluginDomain::Product
+                           ? translate("appfw", " (product ") + Convert::toQString(entry.product_id) + translate("appfw", ")")
+                           : translate("appfw", " (shared)");
             tooltip += QLatin1Char('\n') + translate("appfw", "State: ") + stateExplanation(&entry);
             item->setToolTip(tooltip);
 
             // Not running for a reason that is not the user's choice: say so dimly.
-            if (entry.skipped || !entry.enabled) {
+            if (entry.state != vn::appfw::PluginState::Loaded && entry.state != vn::appfw::PluginState::Discovered) {
                 greyOut(item);
             }
 
             item->setHidden(!matches);
-            if (matches && plugin_name == prev) {
+            if (matches && key == prev) {
                 select_row = data->list->count() - 1;
             }
         }
@@ -865,8 +913,9 @@ void PluginManagerDialog::uninstallSelectedPlugin()
     }
 
     // Removing the registration takes effect at the next start; a running plugin
-    // keeps running until then (see PluginManager::uninstallPlugin).
-    const bool removed = data->manager->uninstallPlugin(registration->id, registration->scope);
+    // keeps running until then (see PluginManager::uninstallPlugin). The domain comes
+    // from the registration: a product registration lives in its own root.
+    const bool removed = data->manager->uninstallPlugin(registration->id, registration->scope, registration->domain);
     data->message_label->setText(removed ? translate("appfw", "Registration removed (") + scopeLabel(registration->scope) +
                                                translate("appfw", "); it is not loaded after a restart.")
                                          : translate("appfw", "Removing the registration failed: the registration file does not exist or is not writable."));
@@ -890,9 +939,11 @@ void PluginManagerDialog::togglePluginEnabled()
     // Enabling and disabling are persisted preferences, not runtime loads: the
     // running state is untouched and the change applies at the next start. An
     // application-provided plugin is refused (see PluginManager::setPluginEnabled).
-    if (data->manager->setPluginEnabled(name, !entry->enabled)) {
-        data->message_label->setText(entry->enabled ? translate("appfw", "Disabled; it takes effect after a restart.")
-                                                    : translate("appfw", "Enabled; it takes effect after a restart."));
+    const bool preference_disabled =
+        entry->state == vn::appfw::PluginState::DisabledByUser || entry->state == vn::appfw::PluginState::DisabledByPolicy;
+    if (data->manager->setPluginEnabled(entry->info.name, preference_disabled)) {
+        data->message_label->setText(preference_disabled ? translate("appfw", "Enabled; it takes effect after a restart.")
+                                                         : translate("appfw", "Disabled; it takes effect after a restart."));
     }
     else {
         data->message_label->setText(
@@ -916,11 +967,15 @@ void PluginManagerDialog::showDetail(const vn::String& name)
     const auto& entries = data->entries;
     const auto* entry   = findEntry(entries, name);
 
+    // The row key may be a library path (a shadowed copy); the plugin name is what commands and configuration are
+    // attributed to.
+    const String plugin_name = entry != nullptr ? entry->info.name : name;
+
     // The entry and its registration come from the same refresh; both are read when the list is built.
     const auto& registrations = data->registrations;
     const auto* registration  = entry != nullptr ? findRegistration(registrations, entry->path) : nullptr;
 
-    const QString id      = Convert::toQString(name);
+    const QString id      = Convert::toQString(plugin_name);
     const QString display = entry != nullptr && !entry->info.display_name.empty() ? Convert::toQString(entry->info.display_name) : id;
 
     // ---- Header: icon, title, identity, vendor contact, state badge ----
@@ -959,11 +1014,15 @@ void PluginManagerDialog::showDetail(const vn::String& name)
     data->status_label->setText(stateExplanation(entry));
 
     // ---- Actions: only what can take effect is shown ----
-    const bool toggleable = entry != nullptr && entry->scope != vn::appfw::PluginScope::BuiltIn && !entry->skipped;
+    const bool toggleable = entry != nullptr && entry->scope != vn::appfw::PluginScope::BuiltIn &&
+                            entry->state != vn::appfw::PluginState::SkippedByHost && entry->state != vn::appfw::PluginState::Shadowed &&
+                            entry->state != vn::appfw::PluginState::Unavailable;
     data->toggle_btn->setVisible(toggleable);
     if (toggleable) {
-        data->toggle_btn->setText(entry->enabled ? translate("appfw", "Disable the plugin (takes effect after a restart)")
-                                                 : translate("appfw", "Enable the plugin (takes effect after a restart)"));
+        const bool preference_disabled =
+            entry->state == vn::appfw::PluginState::DisabledByUser || entry->state == vn::appfw::PluginState::DisabledByPolicy;
+        data->toggle_btn->setText(preference_disabled ? translate("appfw", "Enable the plugin (takes effect after a restart)")
+                                                      : translate("appfw", "Disable the plugin (takes effect after a restart)"));
     }
 
     data->uninstall_btn->setVisible(registration != nullptr);
@@ -1000,7 +1059,7 @@ void PluginManagerDialog::showDetail(const vn::String& name)
 
     // Commands reported by the plugin.
     data->cmd_table->setRowCount(0);
-    for (const auto& ci : data->manager->commandInfosForPlugin(name)) {
+    for (const auto& ci : data->manager->commandInfosForPlugin(plugin_name)) {
         const int row = data->cmd_table->rowCount();
         data->cmd_table->insertRow(row);
         data->cmd_table->setItem(row, 0, new QTableWidgetItem(Convert::toQString(ci.name)));
@@ -1010,7 +1069,7 @@ void PluginManagerDialog::showDetail(const vn::String& name)
 
     // Config items reported by the plugin.
     data->cfg_table->setRowCount(0);
-    for (const auto* item : data->manager->configItemsForPlugin(name)) {
+    for (const auto* item : data->manager->configItemsForPlugin(plugin_name)) {
         if (item == nullptr) {
             continue;
         }

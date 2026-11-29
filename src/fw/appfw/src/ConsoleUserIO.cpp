@@ -1,9 +1,16 @@
 ﻿#include "ConsoleUserIO.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <iostream>
 #include <string>
 #include <thread>
+
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <vine/logging/Log.hpp>
 
@@ -62,7 +69,7 @@ struct ConsoleUserIO::StdinReader {
 
 ConsoleUserIO::ConsoleUserIO()
   : reader_(std::make_shared<StdinReader>())
-  , progress_(new ConsoleProgressReporter([this](const String& line) { writeLine(line); }))
+  , progress_(new ConsoleProgressReporter([this](const String& line) { writeProgressLine(line); }))
 {
     progress_->start();
 }
@@ -106,11 +113,50 @@ void ConsoleUserIO::writeLine(const String& str)
     std::cout << str.as_std_str() << std::endl;
 }
 
+void ConsoleUserIO::writeProgressLine(const String& str)
+{
+    if (!progress_enabled_.load(std::memory_order_relaxed)) {
+        return;
+    }
+
+    // A progress line is a diagnostic, not the command's result: the CLI keeps it on stderr so stdout stays parseable.
+    std::lock_guard lock(output_mutex_);
+    std::ostream&     stream = progress_to_stderr_.load(std::memory_order_relaxed) ? std::cerr : std::cout;
+    stream << str.as_std_str() << std::endl;
+}
+
+void ConsoleUserIO::setNonInteractive(bool non_interactive)
+{
+    non_interactive_.store(non_interactive, std::memory_order_relaxed);
+}
+
+void ConsoleUserIO::setProgressToStderr(bool to_stderr)
+{
+    progress_to_stderr_.store(to_stderr, std::memory_order_relaxed);
+}
+
+void ConsoleUserIO::setProgressEnabled(bool enabled)
+{
+    progress_enabled_.store(enabled, std::memory_order_relaxed);
+}
+
 void ConsoleUserIO::clear()
 {
     std::lock_guard lock(output_mutex_);
     // ANSI: clear the screen and move the cursor home.
     std::cout << "\033[2J\033[1;1H" << std::flush;
+}
+
+bool ConsoleUserIO::isInteractive() const
+{
+    if (non_interactive_.load(std::memory_order_relaxed)) {
+        return false;
+    }
+#if defined(_WIN32)
+    return _isatty(_fileno(stdin)) != 0;
+#else
+    return isatty(fileno(stdin)) != 0;
+#endif
 }
 
 void ConsoleUserIO::cancelPendingInput()
@@ -138,6 +184,12 @@ bool ConsoleUserIO::beginRead()
     std::lock_guard state_lock(state_mutex_);
     if (closed_) {
         VN_LOGW("A user-input read was started while the headless I/O is shutting down; refusing it");
+        return false;
+    }
+    if (non_interactive_.load(std::memory_order_relaxed)) {
+        // The host declared that no person can answer (a pipe, a batch run, --non-interactive): refuse instead of
+        // parking a command on stdin where nothing will ever wake it.
+        VN_LOGW("A user-input read was requested on a non-interactive host; refusing it");
         return false;
     }
     if (slot_busy_) {

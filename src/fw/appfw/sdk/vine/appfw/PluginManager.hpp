@@ -2,6 +2,7 @@
 #include "appfw_global.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <vector>
@@ -28,16 +29,54 @@ enum class PluginScope
 };
 
 /**
+ * @brief Which discovery root a plugin was found under.
+ *
+ * @details
+ * - `Shared` is the root every product scans (`plugins/vine`, `installed.d`); `Product` is one product's own root
+ *   (`plugins/vine/apps/<product_id>`, `apps/<product_id>/installed.d`).
+ * - The domain is derived from the root, never declared by the plugin: `PluginInfo` carries no app list and no product
+ *   id (C13). Moving the file changes visibility; it does not change compatibility.
+ */
+enum class PluginDomain : std::uint8_t
+{
+    Shared,
+    Product,
+};
+
+/**
+ * @brief The one answer to "will this plugin run, and if not, why".
+ *
+ * @details
+ * - The states are decided in one fixed order, by the manager: metadata/ABI, shadowing, skip, product policy, BuiltIn,
+ *   registration policy, user preference, dependency resolution, load. No consumer re-combines flags into a fourth
+ *   interpretation (C4).
+ * - `Loaded` says the instance exists now; the other states say why it does not (or would not on the next load). A
+ *   plugin can be `DisabledByUser` and still running: disabling never unloads this session.
+ */
+enum class PluginState : std::uint8_t
+{
+    Unavailable,        // The library is there but cannot be used: it is not a Vine plugin, or its ABI is incompatible.
+    Shadowed,           // A same-name copy lost the precedence rule; shadowed_by names the winner.
+    Discovered,         // Eligible, not loaded (yet, or a load failed - see the log).
+    Loaded,             // The instance exists.
+    SkippedByHost,      // Refused by setSkipList() for this process.
+    DeniedByPolicy,     // The product's deny list, or its allow list, selects it out (not a per-plugin user choice).
+    DisabledByPolicy,   // A registration file disables it for every user.
+    DisabledByUser,     // The user's plugins.disabled preference disables it.
+    BlockedByDependency,// A declared dependency cannot be satisfied; blocked_by names it.
+};
+
+/**
  * @brief A plugin library found in one of the configured plugin locations.
  *
- * Discovery is independent of loading: a plugin that the user disabled, or that
- * the host skips, is still discovered and reported here (its metadata comes from
- * the library's query entry point), but it is never instantiated and its
- * lifecycle never runs. enabled, skipped and loaded are resolved by
+ * Discovery is independent of loading: a plugin that the user disabled, that the host
+ * skips, that lost a precedence rule or that cannot be used at all is still discovered
+ * and reported here (its metadata comes from the library's query entry point, or from
+ * the file name when the library cannot be read). The state is resolved by
  * pluginEntries() at query time.
  */
 struct VN_APPFW_API PluginEntry {
-    /// Metadata declared by the plugin.
+    /// Metadata declared by the plugin; for an Unavailable library, only name (the file stem) is meaningful.
     PluginInfo info;
 
     /// Library file the plugin was found in.
@@ -46,17 +85,26 @@ struct VN_APPFW_API PluginEntry {
     /// Location class the plugin was found in.
     PluginScope scope{ PluginScope::BuiltIn };
 
+    /// Discovery root the plugin was found under.
+    PluginDomain domain{ PluginDomain::Shared };
+
+    /// The product owning the root; empty for Shared.
+    String product_id;
+
     /// Framework version the library was built with (PluginAbi); may be empty.
     String framework_version;
 
-    /// Effective preference; a disabled plugin is not loaded.
-    bool enabled{ true };
+    /// The one resolved state; see PluginState.
+    PluginState state{ PluginState::Discovered };
 
-    /// Whether an instance exists right now.
-    bool loaded{ false };
+    /// The unsatisfied dependency when state == BlockedByDependency; empty otherwise.
+    String blocked_by;
 
-    /// Refused by the host skip list (setSkipList()); implies !enabled.
-    bool skipped{ false };
+    /// The winning library when state == Shadowed; empty otherwise.
+    String shadowed_by;
+
+    /// Human-readable reason for the state; empty when there is nothing to explain.
+    String detail;
 };
 
 /**
@@ -66,6 +114,10 @@ struct VN_APPFW_API PluginEntry {
  * per-user or the system registration directory, and the next start loads the
  * plugin it points at. Writing a file needs no application support, which is how
  * a package manager or an administrator installs a plugin.
+ *
+ * The domain is the root the file was read from, not a key in the file: a product
+ * registration lives under `apps/<product_id>/installed.d` and is invisible to
+ * every other product.
  */
 struct VN_APPFW_API PluginRegistration {
     /// Registration file name without the extension (unique per scope).
@@ -85,6 +137,12 @@ struct VN_APPFW_API PluginRegistration {
 
     /// Directory the file was read from.
     PluginScope scope{ PluginScope::User };
+
+    /// Discovery root the file was read from.
+    PluginDomain domain{ PluginDomain::Shared };
+
+    /// The product owning the registration root; empty for Shared.
+    String product_id;
 
     /// false: disabled for everyone (administrator policy).
     bool enabled{ true };
@@ -110,8 +168,19 @@ struct VN_APPFW_API PluginRegistration {
  * Independent of all that, the host itself can refuse a plugin with
  * setSkipList(): that switch is process-local and wins over every other input,
  * including an application-provided plugin. A skipped plugin is still discovered
- * and listed (PluginEntry::skipped) so it stays visible, but it is never
+ * and listed (PluginState::SkippedByHost) so it stays visible, but it is never
  * instantiated.
+ *
+ * Discovery roots and precedence
+ *
+ * Two roots exist: the shared one (plugins/vine and installed.d), scanned by every
+ * product, and this product's own (plugins/vine/apps/<product_id> and
+ * apps/<product_id>/installed.d), scanned only by the product that names the id.
+ * The install scope is compared first (BuiltIn > User > AllUsers), then the domain
+ * (Product > Shared) within that scope; the first candidate for a plugin name wins
+ * and a lower-precedence copy is reported as PluginState::Shadowed. A shared plugin
+ * may depend only on shared plugins, while a product plugin resolves product first,
+ * then shared (C14).
  *
  * Composition and identity
  *
@@ -174,6 +243,39 @@ class VN_APPFW_API PluginManager {
     [[nodiscard]] static std::filesystem::path builtInPluginDirectory();
 
     /**
+     * @brief Sets the product id that names this product's plugin domain.
+     *
+     * @details
+     * - The id is a process-wide fact applied by the Application constructor from `AppConfig::product_id`; a plugin
+     *   cannot name apps itself, so the id is what separates "installed once and shared" from "owned by one product".
+     * - The product root is `builtInPluginDirectory()/apps/<product_id>`. An empty id means the shared domain only:
+     *   no product root is scanned and a product-scoped install is refused.
+     * - Set it before the first discovery; the Application does that in its constructor.
+     *
+     * @param product_id Stable, lower-case, path-safe id ("vine", "vine-cli"); empty for shared only.
+     */
+    static void setProductId(const String& product_id);
+
+    /**
+     * @brief Returns the product id that names this product's plugin domain.
+     *
+     * @return The id, or an empty string when this process uses only the shared domain.
+     */
+    [[nodiscard]] static const String& productId();
+
+    /**
+     * @brief Returns this product's plugin directory, or an empty path when no product id is set.
+     *
+     * @details
+     * - One level below the shared root, so a product plugin is invisible to every other product by location alone; no
+     *   manifest names an app.
+     * - Computed, never created here. Discovery scans it in addition to the shared root.
+     *
+     * @return `<built-in plugin directory>/apps/<product_id>`, or an empty path.
+     */
+    [[nodiscard]] static std::filesystem::path productPluginDirectory();
+
+    /**
      * @brief Sets the host's skip list: plugin names that must not be loaded.
      *
      * The host's own, process-local switch: it is never persisted and takes
@@ -184,7 +286,7 @@ class VN_APPFW_API PluginManager {
      * user cannot disable.
      *
      * A skipped plugin is still discovered and listed by pluginEntries(), with
-     * PluginEntry::skipped set, so a UI can report "skipped by the host" instead
+     * PluginState::SkippedByHost, so a UI can report "skipped by the host" instead
      * of showing nothing. Skipping does not unload anything: an already-loaded
      * plugin keeps running until unloadAll().
      *
@@ -340,7 +442,7 @@ class VN_APPFW_API PluginManager {
      * what a UI needs after a registration file was added or removed - installing a plugin takes effect at the next
      * load, while the list a user looks at can be current right away.
      *
-     * The enabled/skipped/loaded flags of the resulting list are still resolved at query time (see pluginEntries()).
+     * The state of the resulting list is still resolved at query time (see pluginEntries()).
      * A plugin this manager already loaded keeps running; a scan never unloads anything.
      */
     void rescan();
@@ -447,15 +549,15 @@ class VN_APPFW_API PluginManager {
     /**
      * @brief Returns the metadata and runtime state of every discovered plugin.
      *
-     * Includes plugins that are disabled, plugins the host skips and plugins that
-     * failed to load, so a UI can list them without instantiating anything.
-     * Entries are ordered by plugin name; a plugin that was never seen by a
+     * Includes plugins that are disabled, plugins the host skips, plugins that lost the precedence rule and plugins
+     * that cannot be used at all, so a UI can list them without instantiating anything.
+     * Entries are ordered by plugin name, then by path; a plugin that was never seen by a
      * directory scan but loaded from an explicit path (load()) is included as
      * well.
      *
-     * The state flags are resolved here, at query time, so the list cannot go
-     * stale: PluginEntry::skipped reports the host's skip list and
-     * PluginEntry::enabled the user/policy preference.
+     * The state is resolved here, at query time, in the documented order (metadata/ABI, shadowing, skip, product
+     * policy, BuiltIn, registration policy, user preference, dependency resolution, load), so the list cannot go
+     * stale and no consumer has to re-combine flags.
      *
      * @return The plugin entries.
      */
@@ -500,12 +602,16 @@ class VN_APPFW_API PluginManager {
     /**
      * @brief Returns the effective enabled state of a plugin.
      *
-     * The state is the result of four inputs, in this order: a plugin on the
+     * The state is the result of the refusal layers, in order: a plugin on the
      * host's skip list (setSkipList) is refused, because the host's own switch
-     * wins over everything; an application-provided plugin (PluginScope::BuiltIn)
-     * is always enabled; a registration file that disables the plugin wins over
+     * wins over everything; the product's plugin policy (PluginPolicy::deny) is
+     * next; an application-provided plugin (PluginScope::BuiltIn) is always
+     * enabled from here on; a registration file that disables the plugin wins over
      * the user (administrator policy); otherwise the per-user preference from
-     * setPluginEnabled() applies.
+     * setPluginEnabled() applies. The allow list is not answered here: it selects
+     * roots for a whole load set, so pluginEntries() reports its effect as
+     * PluginState::DeniedByPolicy; PluginPolicy::load gates the boot's own load,
+     * not an explicit loadAll().
      *
      * A registration that disables a plugin for every user is matched by the name it records, and by the location it
      * points at when it records none (a directory registration says nothing about the plugins inside it). Pass
@@ -574,6 +680,11 @@ class VN_APPFW_API PluginManager {
      * should be offered the per-user scope instead). PluginScope::BuiltIn is
      * refused: what ships with the application is not installed by the user.
      *
+     * The domain selects the root the file is written into: PluginDomain::Shared
+     * installs it for every product, PluginDomain::Product for this product only
+     * (apps/<product_id>/installed.d). A product install is refused when no
+     * product id is set, because there would be no root to own it.
+     *
      * The location may be a plugin library file or a directory of libraries,
      * anywhere on disk. When it holds exactly one plugin, the file is named after
      * that plugin, otherwise after the location. Registering does not load
@@ -586,11 +697,12 @@ class VN_APPFW_API PluginManager {
      *
      * @param path Library file or directory to register.
      * @param scope Scope to register it in; defaults to the current user.
+     * @param domain Root to register it in; defaults to the shared domain.
      * @return The registration id, or an empty string when the path is empty or
-     *         missing, the scope is BuiltIn, the id is not usable as a file name,
-     *         or the file could not be written.
+     *         missing, the scope is BuiltIn, a product install has no product id,
+     *         the id is not usable as a file name, or the file could not be written.
      */
-    [[nodiscard]] String installPlugin(const String& path, PluginScope scope = PluginScope::User);
+    [[nodiscard]] String installPlugin(const String& path, PluginScope scope = PluginScope::User, PluginDomain domain = PluginDomain::Shared);
 
     /**
      * @brief Removes a registration, so its plugin is no longer found.
@@ -602,9 +714,10 @@ class VN_APPFW_API PluginManager {
      *
      * @param id Registration id as returned by installPlugin().
      * @param scope Scope the registration was written in.
+     * @param domain Root the registration was written in; defaults to the shared domain.
      * @return true if the registration existed and is now removed.
      */
-    [[nodiscard]] bool uninstallPlugin(const String& id, PluginScope scope);
+    [[nodiscard]] bool uninstallPlugin(const String& id, PluginScope scope, PluginDomain domain = PluginDomain::Shared);
 
     /**
      * @brief Returns every installed-plugin registration that is readable now.
