@@ -15,6 +15,24 @@ VN_APPFWGUI_NS_BEGIN
 namespace detail
 {
 
+namespace
+{
+
+/// Puts a refusal under the command's description, so a greyed item explains itself instead of only naming itself.
+///
+/// @param description The command's own description (may be empty).
+/// @param availability The answer the command gave for this context.
+/// @return The text the item should carry.
+String tooltipText(const String& description, const CommandAvailability& availability)
+{
+    if (availability.available || availability.detail.empty()) {
+        return description;
+    }
+    return description.empty() ? availability.detail : description + u8"\n" + availability.detail;
+}
+
+} // namespace
+
 struct CommandBinding::Lifetime {
 };
 
@@ -76,19 +94,14 @@ void CommandBinding::refresh()
         return;
     }
 
-    bool enabled = manager->isCommandEnabled(command_);
-
-    // The same evaluator the dispatcher runs: document, type, view kind, host capability and interactive input, read
-    // from the context this window resolves. A command refused here would be refused at dispatch with the same reason,
-    // which is what keeps the item's state and the command's answer one fact. This disables the ITEM only: the
-    // persisted enabled preference is a different thing and is never written from here.
-    if (enabled) {
-        const CommandContext context = makeCommandContext(Application::current(), resolveCommandTarget(MainWindow::current()));
-        enabled                       = manager->commandAvailability(command_, context).available;
-    }
+    // The same question the dispatcher asks, asked on a throwaway instance: the declared requirements AND the
+    // command's own judgement, so an item refused here would be refused at dispatch with the same reason. This
+    // disables the ITEM only: the persisted enabled preference is a different thing and is never written from here.
+    const CommandContext      context      = makeCommandContext(Application::current(), resolveCommandTarget(MainWindow::current()));
+    const CommandAvailability availability = manager->commandAvailability(command_, context);
 
     const String description = manager->commandDescription(command_).value_or(String());
-    apply_(enabled, tooltipFor(description), checkedNow());
+    apply_(availability.available, tooltipFor(tooltipText(description, availability)), checkedNow());
 }
 
 void CommandBinding::subscribeIfNeeded()
@@ -99,15 +112,18 @@ void CommandBinding::subscribeIfNeeded()
 
     if (manager != subscribed_manager_) {
         // A stale connection to a destroyed manager is inert (Connection holds the slot weakly, see Signal), so
-        // dropping the handles first is enough; the new manager answers the same two questions.
+        // dropping the handles first is enough; the new manager answers the same three questions.
         commands_changed_.disconnect();
         command_executed_.disconnect();
+        availability_changed_.disconnect();
         subscribed_manager_ = manager;
         if (manager != nullptr) {
             commands_changed_ = manager->commandsChanged.connect(
                 [this](CommandManager&, EventArgs&) { requestRefresh(); });
             command_executed_ = manager->executed.connect(
                 [this](CommandManager&, CommandExecutedEventArgs&) { requestRefresh(); });
+            availability_changed_ = manager->availabilityChanged.connect(
+                [this](CommandManager&, EventArgs&) { requestRefresh(); });
         }
     }
 
@@ -125,6 +141,7 @@ void CommandBinding::detachSubscriptions()
 {
     commands_changed_.disconnect();
     command_executed_.disconnect();
+    availability_changed_.disconnect();
     current_document_changed_.disconnect();
     subscribed_manager_   = nullptr;
     subscribed_documents_ = nullptr;
@@ -146,7 +163,7 @@ void CommandBinding::requestRefresh()
     });
 }
 
-String CommandBinding::tooltipFor(const String& description)
+String CommandBinding::tooltipFor(const String& text)
 {
     const String current = read_tooltip_ ? read_tooltip_() : String();
 
@@ -155,8 +172,8 @@ String CommandBinding::tooltipFor(const String& description)
         return current;
     }
 
-    last_tooltip_ = description;
-    return description;
+    last_tooltip_ = text;
+    return text;
 }
 
 std::optional<bool> CommandBinding::checkedNow()

@@ -1,7 +1,7 @@
 # The display state of a command item
 
 > **Status**: current
-> **Last verified**: 2026-11-29
+> **Last verified**: 2026-11-30
 > **Scope**: how a command item (a button, a drop-down or application-menu entry, a Backstage item) derives its enabled / tooltip / checked state from `CommandManager` and from this dispatch's target; not the identity and placement of ribbon tabs and groups (see `appfw-ribbon.md`).
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `gui/RibbonButton.hpp`, `gui/RibbonAction.hpp`, `src/fw/appfw/src/gui/CommandBinding.hpp`; the cases in `tests/test_gui`.
 > **Backlog**: `../backlog/appfw-ribbon.md`
@@ -10,7 +10,7 @@
 
 ### 1.1 Problem and background
 
-A command can be executed by name, but "can this button be clicked now, what does the tooltip say, is this the active mode" is a question about the command, not about the button — and when each host or plugin answers it for itself, the answers drift: a command the user disabled stays clickable, a `NeedsDocument` / `NeedsView` command is refused only after the click, a `CommandInfo::description` nobody shows as a tooltip, and five shading buttons with nothing to say which one is current.
+A command can be executed by name, but "can this button be clicked now, what does the tooltip say, is this the active mode" is a question about the command, not about the button — and when each host or plugin answers it for itself, the answers drift: a command the user disabled stays clickable, a `NeedsDocument` / `NeedsView` command is refused only after the click, a command whose own `availability()` refuses (nothing selected, the wrong edit mode) stays clickable until then too, a `CommandInfo::description` nobody shows as a tooltip, and five shading buttons with nothing to say which one is current.
 Writing `NotApplicable` into the disable preference is worse still: it turns a temporary context into a permanent setting.
 
 ### 1.2 Goals
@@ -18,6 +18,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - One rule: the item that called `setCommand(name)` is a **view** of the command, and its display state is derived in one place.
 - Every kind of command item is covered: ribbon buttons, drop-down items, application-menu items, Backstage items, quick-access items.
 - A command's declared availability (`CommandRequirements`: target, document types, host capabilities, interactive) is judged against **this dispatch's context**, and a missing fact only greys the item out without touching the preference.
+- A condition the declarations cannot express (a selection count, an edit mode) is asked of the command itself — `CommandManager::commandAvailability()` runs the declaration and then `Command::availability()` — and re-asked when the fact's owner announces it.
 - The tooltip follows the command's description; the checked state comes from an optional provider, with no "radio group" model introduced.
 
 ### 1.3 Non-goals
@@ -53,9 +54,9 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 2.4 Refreshes are driven by manager events, marshalled when they cross a thread (G11)
 
-- What: subscribe to `commandsChanged` (registration / preference / description), `executed` (the provider's answer may have changed) and `DocumentManager::currentChanged` (the target changed).
-- Why: the state has no polling point; missing one of those subscriptions is an "occasionally stale" bug.
-- Boundary: `executed` may fire on a worker thread (a command resuming on a timer or an IO thread), so the refresh goes back to the application thread through `MainThreadDispatcher` before touching a control; `setCommand()` evaluates once immediately so the first paint is not wrong.
+- What: subscribe to `commandsChanged` (registration / preference / description), `executed` (the provider's answer may have changed), `availabilityChanged` (a fact the command's own availability reads moved) and `DocumentManager::currentChanged` (the target changed).
+- Why: the state has no polling point; missing one of those subscriptions is an "occasionally stale" bug, and polling every item would pay the cost on every tick for an answer that is still a tick old (`G10`).
+- Boundary: `executed` may fire on a worker thread (a command resuming on a timer or an IO thread), so the refresh goes back to the application thread through `MainThreadDispatcher` before touching a control; `setCommand()` evaluates once immediately so the first paint is not wrong. `availabilityChanged` is priced once per bound item, so a producer announces once per change, not once per item.
 
 ### 2.5 The tooltip belongs to the binding until the caller takes over (G4)
 
@@ -86,6 +87,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | F3 | The description as the tooltip | the caller may take over | landed |
 | F4 | The checked-state provider | re-evaluated on every refresh | landed |
 | F5 | Every item kind covered | buttons, drop-down items, application menus, Backstage | landed |
+| F6 | A dynamic condition greys before the click | the command's own `availability()` is asked on every refresh, and one notification makes every item re-ask | landed |
 
 ### 3.1.1 F1 The enabled state follows the command
 
@@ -97,10 +99,10 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 3.1.2 F2 Declared requirements grey the item out
 
-- **Behaviour**: the effective `CommandRequirements` and the declared answer come from `CommandManager::commandRequirements()` / `commandAvailability()`; the target comes from `resolveCommandTarget(MainWindow::current())`, and the host capabilities and interactive answer from the application.
-- **Constraints** (C2): only the item's clickability is lowered; the command's state is unchanged and nothing is written to the configuration.
-- **Requirements** (R2): the binding calls `CommandRequirements::evaluate()`; `NeedsDocument` / `NeedsView` are merged into the effective value by the manager (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the refusal reason feeds the tooltip.
-- **Acceptance** (T2): `GuiTest.RibbonItemsFollowTheResolvedTarget`; `test_cli.ListCommandsReportsRequirementsAndAvailability` answers from the same evaluator.
+- **Behaviour**: the enabled state is the FULL answer `CommandManager::commandAvailability()`: the effective `CommandRequirements` evaluated against the target the window resolves (declared half), then the command's own `availability()` on a throwaway instance (dynamic half). The target comes from `resolveCommandTarget(MainWindow::current())`, and the host capabilities and interactive answer from the application.
+- **Constraints** (C2): only the item's clickability is lowered; the command's state is unchanged and nothing is written to the configuration. A refusal that carries a `detail` also puts it under the description in the tooltip, so a greyed item explains itself.
+- **Requirements** (R2): the binding calls `commandAvailability()` (never the declared half alone), so a command that overrides `availability()` is greyed exactly when it would refuse; `NeedsDocument` / `NeedsView` are merged into the effective value by the manager (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the refusal reason feeds the tooltip.
+- **Acceptance** (T2): `GuiTest.RibbonItemsFollowTheResolvedTarget`, `GuiTest.RibbonItemFollowsTheDynamicAvailability`; `test_cli.ListCommandsReportsRequirementsAndAvailability` answers from the same evaluator (declared half).
 - **Caveat** (N2): the current document with no view resolves to an empty target (`resolveCommandTarget` takes the document from the view).
 
 ### 3.1.3 F3 The description as the tooltip
@@ -127,6 +129,14 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Acceptance** (T5): `GuiTest.Backstage_PageItemsAreCommandBound` plus a review of `RibbonAction`'s binding.
 - **Caveat** (N5): two items for one command hold two subscriptions; the count is small and the price buys independence.
 
+### 3.1.6 F6 A dynamic condition greys before the click
+
+- **Behaviour**: `CommandManager::commandAvailability(name, context)` answers what the dispatch would answer: the declared requirements, then the command's own `availability()`. The binding asks it on every refresh and re-asks it whenever `CommandManager::availabilityChanged` fires, which any owner of the fact raises through `notifyAvailabilityChanged()`.
+- **Constraints** (C6): the answer is display state only; the query builds one instance and destroys it, and it answers `Unavailable` (with a `detail`) instead of throwing when the factory or `availability()` fails.
+- **Requirements** (R6): a change nobody announces is not polled - the item keeps its last answer, which is the same state as before F6 existed; a framework-owned fact stays in `requirements()` and needs no notification.
+- **Acceptance** (T8): `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable`.
+- **Caveat** (N6): the query's price is one command construction per refresh; a producer that notifies per frame therefore prices every bound item per frame, which is why a notification is documented as one per change.
+
 ## 4. Public Interface
 
 ### 4.1 CommandManager
@@ -136,6 +146,9 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | `commandFlags(name)` | the flags cached at registration; an alias resolves the same way | `nullopt` when unregistered |
 | `commandDescription(name)` | the description cached at registration | `nullopt` when unregistered |
 | `isCommandEnabled(name)` | whether it can be executed | false for both disabled and unregistered |
+| `commandAvailability(name, context)` | the declared answer and the command's own `availability()`, on a throwaway instance | the binding's only availability query; may build one instance |
+| `declaredCommandAvailability(name, context)` | the declared half only | what `--list-commands` uses; builds nothing |
+| `notifyAvailabilityChanged()` / `availabilityChanged` | announces that a fact the dynamic half reads moved | the owner of the fact calls it once per change |
 
 ### 4.2 RibbonButton / RibbonAction
 
@@ -166,7 +179,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 - N1: an item stores the command name only and caches no enabled / description / checked state.
 - N2: an unbound item holds no subscription.
-- N3: one refresh reads the command registry at most three times (enabled / flags / description) and instantiates no command.
+- N3: one refresh resolves the name twice (availability, description) and builds at most one command instance - the dynamic half cannot be answered without it; a disabled or unknown name builds nothing.
 - N4: the refresh happens on the application thread.
 
 ## 6. Caveats and Traps
@@ -201,6 +214,12 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - How to detect it: the log contains "checked-state provider threw".
 - How to prevent it: a provider reads state and does no IO; after an exception the item keeps its previous checked state.
 
+### 6.6 P6 A dynamic condition changed and nobody said so
+
+- How it fails: a document's selection empties, its owner never announces it, and a "delete" item stays clickable until the click is refused.
+- How to detect it: the item becomes correct again on the next `currentChanged` / `executed` (the other refresh triggers) but not on the change itself, and the log has nothing because nothing was announced.
+- How to prevent it: the owner of the fact calls `CommandManager::notifyAvailabilityChanged()` once per change. If a framework-owned fact covers the condition, declare it in `requirements()` instead: it needs no notification and no instance.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -208,6 +227,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | D1 | Every host or plugin subscribing and refreshing its own items | N implementations of one rule inevitably drift (G5, G6, G7) | §2.2 of this page |
 | D2 | `setCommandEnabled()` to express "not applicable right now" | It writes a temporary context into a persisted preference (G1, G4) | `appfw-command-manager.md` N3 |
 | D3 | A global "currently checked item" table or a radio-group model | The exclusion is a business fact and a general mechanism has no consumer (G8) | §2.6 of this page |
+| D4 | Polling the dynamic answer on a timer | The cost follows the clock for every bound item and the answer is still a tick old (G10); a notification is priced per change | `../decisions/ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md` |
+| D5 | A per-item availability provider next to the checked provider | A second implementation of the command's own answer: every consumer re-derives the condition and the copies drift (G1, G7) | `../decisions/ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md` |
 
 ## 8. Tests and Acceptance
 
@@ -220,12 +241,13 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T5 | a single read of flags and description, through aliases | `GuiTest.CommandManager_FlagsAndDescriptionResolveThroughAliases` |
 | T6 | a menu shows its items' tooltips | `GuiTest.RibbonMenusShowCommandTooltips` |
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
+| T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-F1–F5 are in place; `test_gui` is green; app_shell's five shading buttons use a provider.
+F1–F6 are in place; `test_gui` is green; app_shell's five shading buttons use a checked provider.
 
 ### 9.2 Known gaps / backlog
 
@@ -236,6 +258,7 @@ F1–F5 are in place; `test_gui` is green; app_shell's five shading buttons use 
 ### 9.3 Compatibility / migration
 
 - `CommandManager::commandFlags/commandDescription` and `setCheckedProvider` are non-virtual additions, so the plugin ABI is unchanged.
+- `CommandManager::commandAvailability()` now asks the command itself; `declaredCommandAvailability()` is the cheap half the listing uses. `CommandManager` gains one `Event` member (a layout change of a class plugins only reference by a pointer), while `Command`'s vtable, `CommandRequirements` and `CommandContext` are unchanged, so `VINE_PLUGIN_ABI_VERSION` stays 14u.
 - The click semantics of `setCommand()` are unchanged; once bound, enabled / tooltip / checked become derived display state.
 
 ## 10. References

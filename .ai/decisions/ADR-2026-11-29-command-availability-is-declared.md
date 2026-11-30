@@ -1,6 +1,6 @@
 # ADR-2026-11-29: command availability is declared requirements
 
-- Status: accepted (partly superseded: the `view_kinds` / `DocumentView::viewKind()` element is replaced by `ADR-2026-11-29-view-abilities-are-interfaces.md`; the declared-requirements decision stands)
+- Status: accepted (partly superseded: the `view_kinds` / `DocumentView::viewKind()` element is replaced by `ADR-2026-11-29-view-abilities-are-interfaces.md`; the dynamic-provider deferral is closed by `ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md`; the declared-requirements decision stands)
 - Date: 2026-11-29
 - Related: `../design/appfw-app-hosts.md`, `../design/appfw-command-binding.md`, `../design/appfw-command-manager.md`, `../design/appfw-plugin-system.md`
 
@@ -64,3 +64,8 @@ The command body still returns `NotApplicable` when the context changes between 
 The `view_kinds` element was reversed on the same day. `ViewKind` was a closed presentation taxonomy in the core SDK that duplicated the view's own `renderControl()` answer and had one test-only producer; `CommandRequirements` now carries `needs_view` (presence) and a target's abilities are asked of the object through an interface it derives (`ADR-2026-11-29-view-abilities-are-interfaces.md`). The rest of this decision - typed declared requirements, one evaluator for the manager / binding / CLI, and dynamic refusal by the command - is unchanged.
 - `AppShellPlugin::load()` returns when `MainWindow::current()` is null, while its commands are registered statically - the plugin already loads headless.
 - `Command.hpp`'s `NotApplicable` note is the prior decision this ADR replaces; git keeps the old wording.
+
+## Superseded in part (2026-11-30)
+
+The dynamic-provider deferral is closed. The trigger this ADR recorded - a command needs a condition that cannot be typed as target / document-type / host-capability / interactive - is the ordinary case for editor-like commands, and leaving it to the dispatch leaves every UI clickable until it is refused. `CommandManager::commandAvailability()` now asks the command's own `availability()` on a throwaway instance, `declaredCommandAvailability()` keeps the cheap listing answer, and `availabilityChanged` / `notifyAvailabilityChanged()` carry the refresh (see
+`ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md`). The declared-requirements decision itself - one typed value on the command, one evaluator for manager / binding / CLI, dynamic refusal by the command - is unchanged.

@@ -181,11 +181,11 @@ The name entry carries no caller data and the instance entry carries it in field
 
 ### 3.1.8 F8 Declared availability
 
-- **Behaviour**: `CommandRequirements::evaluate(context)` checks document presence, document type, view presence, host capability and interactive input, in that fixed order; the first failure answers `available = false` with a reason and a detail. `CommandManager` runs it before the take-over/admission step; `CommandBinding` and `--list-commands` read the cached effective requirements.
+- **Behaviour**: `CommandRequirements::evaluate(context)` checks document presence, document type, view presence, host capability and interactive input, in that fixed order; the first failure answers `available = false` with a reason and a detail. `CommandManager` runs it before the take-over/admission step; `CommandBinding` and `--list-commands` read the cached effective requirements. A command may override `availability()` for a dynamic condition: `CommandManager::commandAvailability()` then asks it on a throwaway instance, while `declaredCommandAvailability()` stays the cheap half the listing reads.
 - **Constraints** (C8): the declared facts are typed data; a static refusal returns `NotApplicable` before the body; a dynamic condition is the command's own and must carry a reason.
 - **Requirements** (R8): `NeedsDocument` / `NeedsView` remain valid spellings and merge into the effective value (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); the manager, binding and CLI use the same evaluator.
 - **Acceptance** (T8): `test_appfw` requirement/refusal cases, `test_gui` binding cases, `test_cli.ListCommandsReportsRequirementsAndAvailability`, `test_cli.GuiOnlyCommandIsNotApplicable`.
-- **Caveat** (N8): the binding answers the declared half only; a dynamic refusal still arrives as `NotApplicable` at dispatch (`appfw-app-hosts.md` §6.12).
+- **Caveat** (N8): a listing still reports the declared half and can differ from a dynamic refusal; the binding asks the full answer, and a change nobody announces through `notifyAvailabilityChanged()` leaves it stale (`appfw-app-hosts.md` §6.12).
 
 ## 4. Public Interface
 
@@ -203,7 +203,8 @@ The name entry carries no caller data and the instance entry carries it in field
 | `setCommandEnabled()` / `isCommandEnabled()` / `disabledCommands()` | disabling | persisted |
 | `names()` / `commandInfos()` / `isRegistered()` | enumeration / existence | disabled commands are still listed |
 | `commandFlags()` / `commandDescription()` | one entry's flags / description (cached at registration, aliases resolved) | the command UI is in `appfw-command-binding.md` |
-| `commandRequirements(name)` / `commandAvailability(name, context)` | the effective declared requirements and the declared answer | never instantiates the command; aliases resolve |
+| `commandRequirements(name)` / `declaredCommandAvailability(name, context)` | the effective declared requirements and the declared answer | never instantiates the command; aliases resolve |
+| `commandAvailability(name, context)` / `notifyAvailabilityChanged()` | the declared answer plus the command's own `availability()`, and the announcement that a fact it reads moved | builds one instance per query; the GUI binding's path |
 | `historyCount()` / `historyAt()` / `clearHistory()` | history | value snapshots |
 
 ### 4.2 `Command` / `CommandExecutionContext`
@@ -230,7 +231,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | C5 | History keeps value snapshots only, never a result payload. |
 | C6 | Disabling is a flag; both the by-name and the by-instance entries are gated. |
 | C7 | The dialog greys a disabled row out and never hides it. |
-| C8 | Declared availability is typed data, evaluated before the body; the manager, the GUI binding and the CLI listing call the same `CommandRequirements::evaluate()`. |
+| C8 | Declared availability is typed data, evaluated before the body; the manager, the GUI binding and the CLI listing call the same `CommandRequirements::evaluate()`, and the full answer adds the command's own `availability()` on a throwaway instance. |
 
 ### 5.2 Requirements (R#)
 

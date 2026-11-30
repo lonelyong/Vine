@@ -274,6 +274,21 @@ class VN_APPFW_API CommandManager {
      */
     Event<CommandManager, EventArgs> commandsChanged;
 
+    /**
+     * @brief Fired when a fact a command's dynamic availability depends on may have changed.
+     *
+     * @details
+     * - This is the refresh half of the dynamic availability channel; the query half is commandAvailability(). The
+     *   manager changes nothing when this fires: the owner of the fact (a document's selection, an edit mode, a device
+     *   state) announces through notifyAvailabilityChanged() that it moved, and every listener re-asks.
+     * - The subscription signal is separate from commandsChanged() on purpose: the registered set did not change, so a
+     *   listener that only caches the listing has nothing to re-read.
+     * - Fired synchronously on the caller's thread, outside every lock, so a handler may call back into the manager.
+     * - One notification is priced once per listener, and a window may hold dozens of command items: announce once per
+     *   change, not once per item.
+     */
+    Event<CommandManager, EventArgs> availabilityChanged;
+
   public:
     /**
      * @brief Returns the application this manager belongs to.
@@ -717,20 +732,51 @@ class VN_APPFW_API CommandManager {
     std::optional<CommandRequirements> commandRequirements(const String& name) const;
 
     /**
-     * @brief Answers whether a command would be admitted in a context, from the declared requirements.
+     * @brief Answers whether a command would be admitted in a context right now, its own judgement included.
      *
      * @details
-     * - This is the same evaluator the dispatch path runs (`CommandRequirements::evaluate()`), so the binding, the CLI
-     *   listing and the manager cannot disagree about a static refusal.
-     * - It answers the DECLARED half only: a command's dynamic `availability()` runs at dispatch, and a command that
-     *   overrides it may still refuse.
-     * - A name that is not registered, or a command the user disabled, is reported as such rather than as `available`.
+     * - This is the whole answer the dispatch path computes before it runs the body: the declared requirements first,
+     *   then the command's `availability()` on a throwaway instance destroyed before the call returns. A UI that greys
+     *   an item out with this agrees with the dispatch, which asks the same two facts.
+     * - It costs one command construction per call, which is why a listing walks declaredCommandAvailability()
+     *   instead: a listing visits every registered command and must not build them.
+     * - A name that is not registered, or a command the user disabled, is reported as such without building anything.
+     * - A factory that produces no instance, and a command whose `availability()` throws, are reported as `Unavailable`
+     *   with the diagnostic in `detail` and logged; a refresh is never made to propagate a command's exception.
      *
      * @param name    Command or alias name.
      * @param context The facts to evaluate against.
      * @return The answer with the reason and a detail text.
      */
     CommandAvailability commandAvailability(const String& name, const CommandContext& context) const;
+
+    /**
+     * @brief Answers whether a command would be admitted in a context, from the declared requirements only.
+     *
+     * @details
+     * - This is the same evaluator the dispatch path runs (`CommandRequirements::evaluate()`), so the binding, the CLI
+     *   listing and the manager cannot disagree about a static refusal.
+     * - It never instantiates the command, so it is the answer a listing uses for every registered name; the cost is
+     *   that a command overriding `availability()` may still refuse, which is what commandAvailability() adds.
+     * - A name that is not registered, or a command the user disabled, is reported as such rather than as `available`.
+     *
+     * @param name    Command or alias name.
+     * @param context The facts to evaluate against.
+     * @return The answer with the reason and a detail text.
+     */
+    CommandAvailability declaredCommandAvailability(const String& name, const CommandContext& context) const;
+
+    /**
+     * @brief Announces that a fact a command's dynamic availability depends on may have changed.
+     *
+     * @details
+     * - Changes nothing: the state belongs to the caller (a document's selection, an edit mode), and this only says it
+     *   moved. Every availabilityChanged() listener re-asks commandAvailability() in response.
+     * - The call itself is cheap; the price is paid by the listeners, so call it once per change rather than once per
+     *   bound item.
+     * - Fired synchronously on the calling thread, outside every lock, so a handler may call back into the manager.
+     */
+    void notifyAvailabilityChanged();
 
     /**
      * @brief Returns the description of a command, read from the registry.

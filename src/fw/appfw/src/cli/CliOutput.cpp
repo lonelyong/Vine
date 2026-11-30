@@ -124,6 +124,8 @@ std::string reasonName(CommandAvailabilityReason reason)
     case CommandAvailabilityReason::NeedsView: return "needs-view";
     case CommandAvailabilityReason::MissingHostCapability: return "missing-host-capability";
     case CommandAvailabilityReason::NotInteractive: return "not-interactive";
+    case CommandAvailabilityReason::NotApplicable: return "not-applicable";
+    case CommandAvailabilityReason::Unavailable: return "unavailable";
     }
     return {};
 }

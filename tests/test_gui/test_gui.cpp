@@ -480,6 +480,100 @@ class DocumentTypedCommand : public vn::appfw::Command {
 
 VN_OBJECT_META_IMPL(DocumentTypedCommand, vn::appfw::Command)
 
+// 动态可用性：命令自己在 availability() 里说“现在不行”，这是声明写不出来的事实。
+// 条目因此能在点击前灰显，并在事实的主人通知之后自己恢复（而不是靠轮询）。
+class DynamicAvailabilityCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    /// availability() 与命令体读的同一份事实：false 表示"现在没有可操作的东西"。
+    static inline bool s_has_target = false;
+    /// 活着（已构造、未析构）的实例数：钉住"一次查询造一个、用完即毁"。
+    static inline int s_live = 0;
+    /// 构造过的实例总数。
+    static inline int s_created = 0;
+
+    DynamicAvailabilityCommand()
+    {
+        ++s_live;
+        ++s_created;
+    }
+
+    ~DynamicAvailabilityCommand() override
+    {
+        --s_live;
+    }
+
+    vn::String name() const override
+    {
+        return u8"dynamic_availability";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"needs a selection";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandContext& context) const override
+    {
+        vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
+        if (answer.available && !s_has_target) {
+            return { false, vn::appfw::CommandAvailabilityReason::NotApplicable, vn::String(u8"nothing is selected") };
+        }
+        return answer;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(DynamicAvailabilityCommand, vn::appfw::Command)
+
+// availability() 抛异常的命令：查询把它变成"不可用"并记日志，异常不许穿进刷新的事件处理器。
+class ThrowingAvailabilityCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"throwing_availability";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandContext&) const override
+    {
+        throw std::runtime_error("availability exploded");
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(ThrowingAvailabilityCommand, vn::appfw::Command)
+
 // 嵌套子命令：LongRunning，复用父命令的取消/进度宿主。
 class NestedChildCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -1387,6 +1481,113 @@ TEST_F(GuiTest, RibbonItemStateFromAWorkerThreadIsMarshalled)
     EXPECT_TRUE(button->isChecked()) << "投递的刷新在应用线程上执行";
 
     cm->unregisterCommand(name);
+}
+
+// 完整答案 = 声明的一半 + 命令自己的判断；一次查询造一个实例、问一句、销毁，不留状态。
+TEST_F(GuiTest, CommandAvailabilityAsksTheCommandItself)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"dynamic_availability");
+    cm->unregisterCommand(name);
+    DynamicAvailabilityCommand::s_has_target = false;
+    DynamicAvailabilityCommand::s_live       = 0;
+    DynamicAvailabilityCommand::s_created    = 0;
+    ASSERT_TRUE(cm->registerCommand<DynamicAvailabilityCommand>(name));
+    EXPECT_EQ(DynamicAvailabilityCommand::s_live, 0) << "注册探测出来的实例已经销毁";
+    const int created_by_registration = DynamicAvailabilityCommand::s_created;
+
+    const vn::appfw::CommandContext context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget());
+
+    // 声明的一半满足；动态的一半由命令自己拒绝 —— 这正是"点击前灰显"要问的那个答案。
+    EXPECT_TRUE(cm->declaredCommandAvailability(name, context).available);
+    const vn::appfw::CommandAvailability refused = cm->commandAvailability(name, context);
+    EXPECT_FALSE(refused.available);
+    EXPECT_EQ(refused.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
+    EXPECT_EQ(refused.detail, vn::String(u8"nothing is selected"));
+    EXPECT_EQ(DynamicAvailabilityCommand::s_live, 0) << "查询用完即毁";
+    EXPECT_EQ(DynamicAvailabilityCommand::s_created, created_by_registration + 1) << "一次查询造一个实例";
+
+    // 事实翻转：同一问法给出新答案（查询不缓存）。
+    DynamicAvailabilityCommand::s_has_target = true;
+    EXPECT_TRUE(cm->commandAvailability(name, context).available);
+    EXPECT_EQ(DynamicAvailabilityCommand::s_live, 0);
+
+    // 未注册 / 被禁用各有理由，且都在造实例之前被拒绝。
+    EXPECT_EQ(cm->commandAvailability(u8"no_such_command_here", context).reason,
+              vn::appfw::CommandAvailabilityReason::NotRegistered);
+    const int before_disable = DynamicAvailabilityCommand::s_created;
+    cm->setCommandEnabled(name, false);
+    EXPECT_EQ(cm->commandAvailability(name, context).reason, vn::appfw::CommandAvailabilityReason::Disabled);
+    EXPECT_EQ(DynamicAvailabilityCommand::s_created, before_disable) << "被禁用的命令在造实例之前就被拒绝";
+    cm->setCommandEnabled(name, true);
+
+    DynamicAvailabilityCommand::s_has_target = false;
+    cm->unregisterCommand(name);
+}
+
+// 命令答不出可用性（availability() 抛）不是刷新的灾难：查询回答 Unavailable，带一句可显示的理由。
+TEST_F(GuiTest, CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"throwing_availability");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<ThrowingAvailabilityCommand>(name));
+
+    const vn::appfw::CommandContext      context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget());
+    const vn::appfw::CommandAvailability answer  = cm->commandAvailability(name, context);
+    EXPECT_FALSE(answer.available);
+    EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::Unavailable);
+    EXPECT_FALSE(answer.detail.empty()) << "拒绝要带一句可显示的理由";
+
+    cm->unregisterCommand(name);
+}
+
+// 动态条件在点击前就生效：条目跟着命令的 availability() 走，并在事实的主人通知之后恢复（事件驱动，不是轮询）。
+TEST_F(GuiTest, RibbonItemFollowsTheDynamicAvailability)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"dynamic_availability");
+    cm->unregisterCommand(name);
+    DynamicAvailabilityCommand::s_has_target = false;
+    ASSERT_TRUE(cm->registerCommand<DynamicAvailabilityCommand>(name));
+
+    auto* button = new guifw::RibbonButton();
+    button->setText(u8"Dynamic");
+    groupClip->addButton(button);
+    button->setCommand(name);
+
+    // 绑定那一刻就问过完整答案 ⇒ 灰显，并在 tooltip 里说明为什么。
+    EXPECT_FALSE(button->isEnabled());
+    EXPECT_NE(button->tooltip().find(u8"nothing is selected"), vn::String::npos) << "拒绝理由要出现在 tooltip 里";
+
+    // 事实变了但没人通知：条目保持原样。
+    DynamicAvailabilityCommand::s_has_target = true;
+    EXPECT_FALSE(button->isEnabled());
+
+    // 事实的主人开口 ⇒ 条目自己恢复。
+    cm->notifyAvailabilityChanged();
+    EXPECT_TRUE(button->isEnabled());
+    EXPECT_EQ(button->tooltip(), vn::String(u8"needs a selection")) << "可用时 tooltip 只剩描述";
+
+    // 反过来也成立：事实退回，一条通知就让条目再次灰掉。
+    DynamicAvailabilityCommand::s_has_target = false;
+    cm->notifyAvailabilityChanged();
+    EXPECT_FALSE(button->isEnabled());
+
+    cm->unregisterCommand(name);
+    DynamicAvailabilityCommand::s_has_target = false;
 }
 
 // 描述作为 tooltip 要真的能看见：QMenu 默认不显示条目 tooltip，框架创建的两处菜单都必须打开它。

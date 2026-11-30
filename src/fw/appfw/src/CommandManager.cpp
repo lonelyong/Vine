@@ -1625,6 +1625,43 @@ std::optional<CommandRequirements> CommandManager::commandRequirements(const Str
 
 CommandAvailability CommandManager::commandAvailability(const String& name, const CommandContext& context) const
 {
+    std::function<Command*()> factory;
+    {
+        std::lock_guard<std::mutex> lock(d->registry_mutex);
+        const auto                  it = d->registry.find(d->resolveName(name));
+        if (it == d->registry.end()) {
+            return { false, CommandAvailabilityReason::NotRegistered, translate("appfw", "No such command.") };
+        }
+        if (!it->second.enabled) {
+            return { false, CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
+        }
+        factory = it->second.factory;
+    }
+
+    // Outside the registry lock: the factory and availability() are user code, and a factory may register commands
+    // itself. The instance lives for this call only - asking "would this run now" must leave no state behind.
+    try {
+        const std::unique_ptr<Command> command(factory());
+        if (!command) {
+            VN_LOGW("Command '{}' produced no instance for an availability query", toUtf8View(name));
+            return { false, CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not be created.") };
+        }
+        return command->availability(context);
+    }
+    catch (const std::exception& e) {
+        // A refresh runs inside an event handler: a command that cannot answer loses its item, it does not take the
+        // process down. Dispatch reports the same defect as a failed run.
+        VN_LOGW("Command '{}' threw while answering its availability: {}", toUtf8View(name), e.what());
+        return { false, CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not answer.") };
+    }
+    catch (...) {
+        VN_LOGW("Command '{}' threw while answering its availability", toUtf8View(name));
+        return { false, CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not answer.") };
+    }
+}
+
+CommandAvailability CommandManager::declaredCommandAvailability(const String& name, const CommandContext& context) const
+{
     std::lock_guard<std::mutex> lock(d->registry_mutex);
     const auto                  it = d->registry.find(d->resolveName(name));
     if (it == d->registry.end()) {
@@ -1634,6 +1671,14 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
         return { false, CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
     }
     return it->second.requirements.evaluate(context);
+}
+
+void CommandManager::notifyAvailabilityChanged()
+{
+    // The announcement only: the fact moved elsewhere, and every listener re-asks the query. Fired with no lock held so
+    // a handler may call back into the manager.
+    EventArgs args;
+    fireEvent(availabilityChanged, *this, args);
 }
 
 std::optional<String> CommandManager::commandDescription(const String& name) const

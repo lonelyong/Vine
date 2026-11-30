@@ -232,8 +232,9 @@ class VN_APPFW_API CommandResult {
  * @details
  * - One reason per check, in the evaluator's fixed order (document, type, view, host capability, interactive), so the
  *   refusal text a user sees is deterministic rather than "whichever check happened to run first".
- * - `None` accompanies `available = true`; the remaining values are the only refusals the declared half can produce.
- *   A dynamic refusal stays a `NotApplicable` result from the command and is not one of these codes.
+ * - `None` accompanies `available = true`. The values up to `NotInteractive` are the refusals the DECLARED half can
+ *   produce; `NotApplicable` is the command's own dynamic judgement and `Unavailable` is the manager failing to obtain
+ *   an instance, so a listing (declared answers only) never reports either of those two.
  */
 enum class CommandAvailabilityReason : std::uint8_t
 {
@@ -245,6 +246,8 @@ enum class CommandAvailabilityReason : std::uint8_t
     NeedsView,
     MissingHostCapability,
     NotInteractive,
+    NotApplicable,
+    Unavailable,
 };
 
 /**
@@ -617,7 +620,10 @@ class VN_APPFW_API Command : public Object {
      * @details
      * - The default evaluates effectiveRequirements(), which is the same answer the listing shows.
      * - A command with a dynamic condition overrides this, typically calls the base first, then adds its own check and
-     *   returns a reason. A refusal here reaches the caller as `CommandStatus::NotApplicable`, not as a failure.
+     *   answers `CommandAvailabilityReason::NotApplicable` with a `detail` that names what the context is missing. A
+     *   refusal here reaches the caller as `CommandStatus::NotApplicable`, not as a failure.
+     * - The manager asks this on a throwaway instance before it runs the body, and so does the command UI before it
+     *   lets the user click: keep the answer cheap (count what is there, read a mode), and leave IO to execute().
      *
      * @param context The facts of the dispatch being admitted.
      * @return The answer; a refusal carries the reason and a detail text.

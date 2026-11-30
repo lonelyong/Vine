@@ -278,6 +278,16 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - Argument variants use an **explicit mode token** (`size` / `corners`, plus a unique unambiguous
   abbreviation), never inference from the argument count; the mode goes into `args_record` first, so replay
   does not drift.
+- Availability has two named answers: `CommandManager::commandAvailability(name, ctx)` is the **full** one
+  (cached declared requirements, then `Command::availability()` on a throwaway instance) and
+  `declaredCommandAvailability()` is the cheap half the CLI listing uses — a listing walks every command and
+  must not build them. A factory that returns nothing, or an `availability()` that throws, answers
+  `Unavailable` with a diagnostic `detail` and a log line instead of throwing out of a refresh.
+- A dynamic fact is announced, not polled: its owner calls `CommandManager::notifyAvailabilityChanged()`
+  once per change, and every `CommandBinding` re-asks through `availabilityChanged`. One notification is
+  priced per bound item, so a producer must not notify per frame.
+- `CommandAvailabilityReason` has two values beyond the declared checks: `NotApplicable` (the command's own
+  refuse) and `Unavailable` (it could not be asked); `CliOutput.cpp`'s `reasonName()` must spell both.
 
 ## Public surface
 

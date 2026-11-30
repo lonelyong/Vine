@@ -117,6 +117,7 @@ The resolved profiles today and next:
 - What a target can DO is not declared: `CommandTarget` carries the document and the view as references only. A command that needs an ability asks the object that owns it - `obj_cast<T>(target.document)` for a document ability, an interface implemented by `gui::targetView(target)` for a view ability (the 3D area is `gui::View3D`, whose `renderControl()` names the area) - and refuses with `NotApplicable` when the cast fails. The framework keeps no capability taxonomy (see `../decisions/ADR-2026-11-29-view-abilities-are-interfaces.md`).
 - Why: `show_commands` opens `CommandManagerDialog` and needs `Widgets`; `app_shell`'s shading commands need a presentation target and ask the view for a 3D area (ability), whatever document type it shows; `switch_document` needs `UserIO` but not widgets; `close_document` needs a document. Without a declared value, each body repeats the check, the UI cannot grey the item out, and the CLI cannot say why it will refuse. Without the interface rule, every new ability would become another enum value in the core SDK (G9) and still could not express per-instance state.
 - Boundary: the declared requirements cover the facts the framework can evaluate before the body. A dynamic condition (selection count, edit mode, backend state, an ability the target does not implement) stays in `availability()` or `execute()` and returns a `NotApplicable` with a detail; the command body remains the final authority.
+- Boundary (dynamic half): a condition the declarations cannot express stays in `availability()`, and the command UI asks it BEFORE the click: `CommandManager::commandAvailability()` evaluates the declaration and then the command's own `availability()` on a throwaway instance, and `CommandManager::availabilityChanged` - raised by `notifyAvailabilityChanged()` - makes every bound item re-ask (`../decisions/ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md`). A listing keeps reading the declared answer only (`declaredCommandAvailability()`), because it walks every registered command and must not build them.
 - Boundary (G8): an ability is a dispatch-time answer - the binding and `--list-commands` evaluate declared facts only. A declared capability set (an open id set, like `document_types`) is backlog until a command must be greyed out before dispatch on an ability; see `../backlog/appfw-cli.md` T12.
 - The evaluator checks in a fixed order: document presence, document type, view presence, host capability, interactive. The first failure wins, so the refusal message is deterministic.
 
@@ -302,7 +303,7 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 | `Command` | User operation | adds `requirements()` and `availability()` |
 | `CommandTarget` | What a dispatch acts on | carries the resolved document and view references only; no summary of what they can do |
 | `CommandInfo` | Listing row | adds cached `requirements` |
-| `CommandManager` | Command registry | adds `commandRequirements()` and `commandAvailability()` |
+| `CommandManager` | Command registry | adds `commandRequirements()`, `commandAvailability()` (declared + dynamic), `declaredCommandAvailability()` (declared only) and the `availabilityChanged` notification |
 | `DocumentView` | Document presentation | a subclass declares an ability by deriving the interface that names it; no kind label |
 | `vn_add_product` | CMake product target | `GUI` / `CONSOLE` selects the subsystem, `ID <id>` names the executable and the product plugin domain, the folder is `vine/apps`, and the install rule targets `CMAKE_INSTALL_BINDIR` |
 | `vn_add_plugin` | CMake plugin target | one entry point; optional `PRODUCT <id>` selects the product root, the install destination and the RUNPATH depth; `NO_INSTALL` writes no install rule for a fixture; output/install dir from the layout, not a target |
@@ -422,7 +423,9 @@ struct CommandInfo {
 class CommandManager {
   public:
     std::optional<CommandRequirements> commandRequirements(const String& name) const; // effective, cached
-    CommandAvailability commandAvailability(const String& name, const CommandContext& context) const; // declared answer
+    CommandAvailability commandAvailability(const String& name, const CommandContext& context) const;         // declared + dynamic
+    CommandAvailability declaredCommandAvailability(const String& name, const CommandContext& context) const; // declared only
+    void notifyAvailabilityChanged(); // announces that a fact the dynamic half reads moved
 };
 
 class PluginManager {
@@ -483,7 +486,7 @@ Placement: `HostKind` / `HostCapability` / `AppHost` in the new host-profile hea
 
 CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`; `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>])` installs into the shared root without the keyword and under `plugins/vine/<product_id>` with it, deriving the RUNPATH depth from the same choice. `VN_APP_TARGET` is removed. There is one plugin entry point; D22 records the rejected split.
 
-`CommandManager::commandAvailability()` answers from the cached declared requirements; it does not instantiate a command. The dynamic `availability()` is called on the instance the dispatcher creates, so the listing/binding answer is the declared half and may still differ from the dispatch-time answer (§6.12).
+`CommandManager::commandAvailability()` asks the WHOLE question: the cached declared requirements, then the command's own `availability()` on a throwaway instance destroyed before the call returns. The answer a command item shows is therefore the answer the dispatch computes. `declaredCommandAvailability()` is the cheap half a listing uses, because a listing walks every registered command and must not build them (§6.12).
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -529,6 +532,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **R21** Precedence for a plugin name is BuiltIn over User over AllUsers, then Product over Shared within the same install scope; a lower-precedence copy is `Shadowed` and is not loaded.
 - **R22** `installPlugin()` with `PluginDomain::Shared` writes a registration visible to every product; with `PluginDomain::Product` only to the product named by `product_id`, and a product install with an empty id is refused.
 - **R23** `--list-plugins` reports each candidate's domain, install scope, product and `shadowed_by` (when shadowed).
+- **R24** A command's dynamic availability is asked before the click: `CommandManager::commandAvailability()` evaluates the declaration and then the command's own `availability()`, and `CommandManager::availabilityChanged` (raised by `notifyAvailabilityChanged()`) makes every bound item re-ask it. A listing keeps using `declaredCommandAvailability()`.
 
 ### 5.3 Invariants (N#)
 
@@ -617,11 +621,11 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - How to prevent it: `NeedsView` declares presence only. The command checks the ability it needs at the start of its body - a capability interface it casts (`dynamic_cast<gui::View3D*>(gui::targetView(target))` for a 3D area) - and returns `NotApplicable` with a detail when the target does not implement it. The framework keeps no view taxonomy; the cast IS the answer.
 - A command that SWITCHES the presentation is the inverse case: it can run while the current view cannot present the target yet, and it declares the document type (or a future capability id) it can switch, not `NeedsView` alone.
 
-### 6.12 Dynamic availability is not shown by the binding
+### 6.12 A dynamic refusal is only as fresh as its notification
 
-- How it fails: a command's `availability()` checks a selection count or an edit mode; the binding evaluates only declared requirements, so the item stays enabled until the command returns `NotApplicable`.
-- How to detect it: the item is clickable and the command answers `NotApplicable` with a reason.
-- How to prevent it: move the condition into `requirements()` when it is a framework-owned fact (presence, document type, host capability, interactive input); an ability of the target cannot be declared there, so it is a dispatch-time refusal by design (§6.11). A dynamic provider for the binding is backlog.
+- How it fails: a command's `availability()` checks a selection count or an edit mode; the fact changes, nobody says so, and the item keeps the answer it got when it was bound.
+- How to detect it: the item shows a stale enabled state while `--list-commands` prints the declared answer (it never knew the dynamic half) and a click answers `NotApplicable` with the current reason.
+- How to prevent it: the owner of the fact calls `CommandManager::notifyAvailabilityChanged()` once per change - not once per item, because every bound item re-asks - and `CommandBinding` re-evaluates through `CommandManager::commandAvailability()`, which asks the command itself. A framework-owned fact (presence, document type, host capability, interactive input) belongs in `requirements()` instead and needs no notification.
 
 ### 6.13 JSON mixed with command output
 
@@ -767,7 +771,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `model-viewer`
 - Command-level JSON payloads, declarative command parameters/help/completion, external subcommand executables, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
 - The declared framework floor is no longer a gap: every plugin states `PluginInfo::min_framework_version` and the manager refuses a library this host cannot serve before it runs (`appfw-plugin-system.md` §2.9 / F11).
 - A plugin whose static initialization cannot be host-neutral *and* whose metadata has to be computed at run time still needs a per-host deployment (§6.1); that is a packaging choice, not framework work.
-- A hard load-time host gate (for a plugin whose `load()` cannot be made host-neutral) and a dynamic availability provider for the binding are deferred until a consumer exists.
+- A hard load-time host gate (for a plugin whose `load()` cannot be made host-neutral) is deferred until a consumer exists.
 - A declared capability set (`view_capabilities` / document capabilities, an open id set) for abilities that must grey out before dispatch, and document categories, are `T12` / `T13` in `../backlog/appfw-cli.md`.
 
 ### 9.3 Compatibility and Migration

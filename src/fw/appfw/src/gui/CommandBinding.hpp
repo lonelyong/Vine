@@ -24,9 +24,12 @@ namespace detail
  *   triggered right now is the command manager's answer, not the item's own. This binding is that one answer, shared
  *   by RibbonButton and RibbonAction so the two cannot drift.
  * - It follows `CommandManager::commandsChanged()` (registration, the enabled flag, the description),
- *   `CommandManager::executed()` (a checked provider may answer differently once the command ran) and
+ *   `CommandManager::executed()` (a checked provider may answer differently once the command ran),
+ *   `CommandManager::availabilityChanged()` (a fact the command's own availability reads moved) and
  *   `DocumentManager::currentChanged()` (a `NeedsDocument`/`NeedsView` item depends on the target the window
  *   resolves).
+ * - The enabled state asks the FULL answer, `CommandManager::commandAvailability()`: the declared requirements and the
+ *   command's own dynamic `availability()`, so an item greyed here is refused at dispatch with the same reason.
  * - Disabling here is a DISPLAY state derived from "can this run now"; it never calls setCommandEnabled(), because
  *   that flag is the user's persisted preference (see CommandStatus::NotApplicable).
  * - An item with an empty command is unbound: it keeps whatever enabled/tooltip/checkable state its owner set,
@@ -107,7 +110,7 @@ class CommandBinding {
     void subscribeIfNeeded();
     void detachSubscriptions();
     void requestRefresh();
-    String tooltipFor(const String& description);
+    String tooltipFor(const String& text);
     std::optional<bool> checkedNow();
 
   private:
@@ -119,6 +122,7 @@ class CommandBinding {
     std::shared_ptr<Lifetime> alive_;
     Connection                commands_changed_;
     Connection                command_executed_;
+    Connection                availability_changed_;
     Connection                current_document_changed_;
     CommandManager*           subscribed_manager_   = nullptr;
     DocumentManager*          subscribed_documents_ = nullptr;

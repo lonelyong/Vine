@@ -772,6 +772,14 @@
         <translation>该命令已被禁用。</translation>
     </message>
     <message>
+        <source>The command could not be created.</source>
+        <translation>无法创建该命令。</translation>
+    </message>
+    <message>
+        <source>The command could not answer.</source>
+        <translation>该命令无法给出可用性答复。</translation>
+    </message>
+    <message>
         <source>The current document has no page to show</source>
         <translation>当前文档没有可显示的页</translation>
     </message>

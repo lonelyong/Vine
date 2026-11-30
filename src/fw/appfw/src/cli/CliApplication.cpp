@@ -204,15 +204,18 @@ vn::async::Task<void> CliApplication::started()
         CommandTarget target;
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
 
-        const CommandContext             command_context = makeCommandContext(this, target);
-        const std::vector<CommandInfo>   infos           = commandManager()->commandInfos();
-        std::vector<CliCommandRow>       rows;
+        const CommandContext           command_context = makeCommandContext(this, target);
+        const std::vector<CommandInfo> infos           = commandManager()->commandInfos();
+        std::vector<CliCommandRow>     rows;
         rows.reserve(infos.size());
         for (const CommandInfo& info : infos) {
             const std::optional<CommandFlags> flags = commandManager()->commandFlags(info.name);
+            // The DECLARED answer: a listing walks every registered command, and building each one to ask its dynamic
+            // half would run N factories for a query. The row says so; the binding asks the full answer for the item
+            // the user is looking at.
             rows.push_back(CliCommandRow{ info,
                                           flags.value_or(CommandFlags::None),
-                                          commandManager()->commandAvailability(info.name, command_context) });
+                                          commandManager()->declaredCommandAvailability(info.name, command_context) });
         }
 
         const CliListingContext context = listingContext(*this);
