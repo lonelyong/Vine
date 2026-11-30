@@ -33,7 +33,7 @@ enum class PluginScope
  *
  * @details
  * - `Shared` is the root every product scans (`plugins/vine`, `installed.d`); `Product` is one product's own root
- *   (`plugins/vine/apps/<product_id>`, `apps/<product_id>/installed.d`).
+ *   (`plugins/vine/products/<product_id>`, `products/<product_id>/installed.d`).
  * - The domain is derived from the root, never declared by the plugin: `PluginInfo` carries no app list and no product
  *   id (C13). Moving the file changes visibility; it does not change compatibility.
  */
@@ -116,7 +116,7 @@ struct VN_APPFW_API PluginEntry {
  * a package manager or an administrator installs a plugin.
  *
  * The domain is the root the file was read from, not a key in the file: a product
- * registration lives under `apps/<product_id>/installed.d` and is invisible to
+ * registration lives under `products/<product_id>/installed.d` and is invisible to
  * every other product.
  */
 struct VN_APPFW_API PluginRegistration {
@@ -174,8 +174,8 @@ struct VN_APPFW_API PluginRegistration {
  * Discovery roots and precedence
  *
  * Two roots exist: the shared one (plugins/vine and installed.d), scanned by every
- * product, and this product's own (plugins/vine/apps/<product_id> and
- * apps/<product_id>/installed.d), scanned only by the product that names the id.
+ * product, and this product's own (plugins/vine/products/<product_id> and
+ * products/<product_id>/installed.d), scanned only by the product that names the id.
  * The install scope is compared first (BuiltIn > User > AllUsers), then the domain
  * (Product > Shared) within that scope; the first candidate for a plugin name wins
  * and a lower-precedence copy is reported as PluginState::Shadowed. A shared plugin
@@ -248,7 +248,7 @@ class VN_APPFW_API PluginManager {
      * @details
      * - The id is a process-wide fact applied by the Application constructor from `AppConfig::product_id`; a plugin
      *   cannot name apps itself, so the id is what separates "installed once and shared" from "owned by one product".
-     * - The product root is `builtInPluginDirectory()/apps/<product_id>`. An empty id means the shared domain only:
+     * - The product root is `builtInPluginDirectory()/products/<product_id>`. An empty id means the shared domain only:
      *   no product root is scanned and a product-scoped install is refused.
      * - Set it before the first discovery; the Application does that in its constructor.
      *
@@ -271,7 +271,7 @@ class VN_APPFW_API PluginManager {
      *   manifest names an app.
      * - Computed, never created here. Discovery scans it in addition to the shared root.
      *
-     * @return `<built-in plugin directory>/apps/<product_id>`, or an empty path.
+     * @return `<built-in plugin directory>/products/<product_id>`, or an empty path.
      */
     [[nodiscard]] static std::filesystem::path productPluginDirectory();
 
@@ -675,7 +675,7 @@ class VN_APPFW_API PluginManager {
      *
      * @details
      * - The bundle it creates is <install root>/<id>, where the install root is Application::pluginInstallDirectory()
-     *   (<data>/plugins) and, for a product install, <data>/apps/<product_id>/plugins. The module and the private
+     *   (<data>/plugins) and, for a product install, <data>/products/<product_id>/plugins. The module and the private
      *   directory beside it (a plugin's own files, appfw-plugin-system.md 2.6) are copied unchanged, so the layout the
      *   build produced is the layout that is installed.
      * - The call also writes <root>/installed.d/<id>.plugin, pointing at the bundle, so the plugin is found at the next

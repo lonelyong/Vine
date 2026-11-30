@@ -2,7 +2,7 @@
 """check_product_ids.py — a product's id is stated by the build, and the app reads it there.
 
 WHY THIS EXISTS. A product's id is one fact with three uses: the executable name, the product plugin root
-`plugins/vine/apps/<id>`, and `AppConfig::product_id`, which decides whether that root is scanned at all. The build
+`plugins/vine/products/<id>`, and `AppConfig::product_id`, which decides whether that root is scanned at all. The build
 states it once — `vn_add_product(<target> GUI|CONSOLE ID <id>)` writes the name, the root and the `VN_PRODUCT_ID`
 definition that `apps/BuildProductId.hpp` turns into `apps::kProductId`. Before this gate each main.cpp wrote the id
 again (the console front end wrote it four times), so the two could disagree, and the failure was silent: the manager

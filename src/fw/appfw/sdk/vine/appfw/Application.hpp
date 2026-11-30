@@ -430,7 +430,7 @@ class VN_APPFW_API Application : public Object {
      * configuration (defaultConfigFile()), logs/ for log files, plugin-data/ for
      * plugin-owned files, plugins/ for the plugin bundles installed for this user
      * and installed.d/ for their registrations. A product that installs plugins into
-     * its own domain adds apps/<product_id>/ holding the same last two directories,
+     * its own domain adds products/<product_id>/ holding the same last two directories,
      * so one product's plugins are invisible to every other one (see
      * pluginInstallDirectory()). The directory is only computed, never created here.
      *
@@ -481,7 +481,7 @@ class VN_APPFW_API Application : public Object {
      * (appfw-plugin-system.md 2.6). Nothing is discovered here directly: a bundle is found through
      * its installed.d/<id>.plugin registration, exactly like a plugin installed anywhere else.
      *
-     * A product's bundles live under <data directory>/apps/<product_id>/plugins, beside that
+     * A product's bundles live under <data directory>/products/<product_id>/plugins, beside that
      * product's installed.d; the manager derives that root (PluginManager::installPlugin() takes
      * the domain).
      *

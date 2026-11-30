@@ -12,7 +12,7 @@ namespace vn::apps {
  * @brief The product id this executable's build declared, as UTF-8.
  *
  * @details
- * - A product's id has three uses: the executable name, the product plugin root `plugins/vine/apps/<id>` and
+ * - A product's id has three uses: the executable name, the product plugin root `plugins/vine/products/<id>` and
  *   `AppConfig::product_id`, which decides whether that root is scanned. `vn_add_product(<target> GUI|CONSOLE
  *   [ID <id>])` states it once - it writes the name, the root and this definition - and the app reads it here
  *   (G1: one fact, one owner; the id selects a directory the build creates, so the build owns it).

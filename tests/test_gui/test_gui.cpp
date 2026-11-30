@@ -7467,8 +7467,8 @@ class SkipListScope {
     std::vector<vn::String> saved_;
 };
 
-/// 产品 id 作用域：它决定产品插件根 `plugins/vine/apps/<id>` 与产品注册根
-/// `apps/<id>/installed.d`，是进程级事实（Application 构造时设置）；用例临时改、退出时还原。
+/// 产品 id 作用域：它决定产品插件根 `plugins/vine/products/<id>` 与产品注册根
+/// `products/<id>/installed.d`，是进程级事实（Application 构造时设置）；用例临时改、退出时还原。
 class ProductIdScope {
   public:
     explicit ProductIdScope(const vn::String& product_id)
@@ -8420,7 +8420,7 @@ TEST(PluginLifecycleTest, InstalledLocationIsDiscoveredAndDeduplicated)
     std::filesystem::remove_all(second_dir, ec);
 }
 
-// 产品根是 <内置插件目录>/apps/<product_id>（T24/T29）：只有声明了该 product_id 的进程扫描它；
+// 产品根是 <内置插件目录>/products/<product_id>（T24/T29）：只有声明了该 product_id 的进程扫描它；
 // 没有 product_id 时共享插件照常可见，而依赖产品插件的共享插件变成 BlockedByDependency。
 TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
 {
@@ -8437,7 +8437,7 @@ TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
     const auto      root = std::filesystem::temp_directory_path() / "vn_plugin_product_root";
     std::filesystem::remove_all(root, ec);
     ASSERT_FALSE(copyPluginLibrary("test_plugin", root).empty()) << "共享根里的插件";
-    ASSERT_FALSE(copyPluginLibrary("app_shell", root / "apps" / "vine-cli").empty()) << "产品根里的插件";
+    ASSERT_FALSE(copyPluginLibrary("app_shell", root / "products" / "vine-cli").empty()) << "产品根里的插件";
     {
         BuiltInPluginDirectoryScope built_in(root);
         {
@@ -8472,7 +8472,7 @@ TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
 }
 
 // 同一个安装作用域内产品副本压过共享副本（T25/T28）：注册目录本身是 domain，
-// installPlugin() 写到 apps/<id>/installed.d，输的一方以 Shadowed 列出并指出赢家。
+// installPlugin() 写到 products/<id>/installed.d，输的一方以 Shadowed 列出并指出赢家。
 TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy)
 {
     auto* app = GuiEnv::app.get();
@@ -8503,7 +8503,7 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
         pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
     ASSERT_FALSE(product_id_value.empty());
 
-    // 注册报告 domain、product 与根：产品注册落在 apps/vine-cli/installed.d，且在同一作用域内先于共享根。
+    // 注册报告 domain、product 与根：产品注册落在 products/vine-cli/installed.d，且在同一作用域内先于共享根。
     const auto registrations = pm->pluginRegistrations();
     const auto product_reg   = std::find_if(registrations.begin(), registrations.end(), [](const vn::appfw::PluginRegistration& registration) {
         return registration.domain == vn::appfw::PluginDomain::Product;
@@ -8518,7 +8518,7 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
     EXPECT_EQ(product_reg->scope, vn::appfw::PluginScope::User);
     EXPECT_TRUE(product_reg->product_id == u8"vine-cli");
     const std::string product_file(reinterpret_cast<const char*>(product_reg->file.data()), product_reg->file.size());
-    EXPECT_NE(product_file.find("apps"), std::string::npos) << product_file;
+    EXPECT_NE(product_file.find("products"), std::string::npos) << product_file;
     EXPECT_NE(product_file.find("vine-cli"), std::string::npos) << product_file;
 
     pm->rescan();
@@ -8526,8 +8526,8 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
     const auto copies  = pluginEntriesNamed(entries, u8"app_shell");
     ASSERT_EQ(copies.size(), 2u) << "赢家与副本都要列出";
     EXPECT_EQ(copies[0]->domain, vn::appfw::PluginDomain::Product) << "同作用域内产品压过共享";
-    // 两个域各有一个 bundle：<数据>/plugins/app_shell 与 <数据>/apps/vine-cli/plugins/app_shell。
-    const auto product_bundle = app->dataDirectory() / "apps" / "vine-cli" / "plugins" / "app_shell" / product_source.filename();
+    // 两个域各有一个 bundle：<数据>/plugins/app_shell 与 <数据>/products/vine-cli/plugins/app_shell。
+    const auto product_bundle = app->dataDirectory() / "products" / "vine-cli" / "plugins" / "app_shell" / product_source.filename();
     EXPECT_TRUE(std::filesystem::is_regular_file(product_bundle));
     EXPECT_TRUE(copies[0]->path == product_bundle) << "赢家是安装出来的产品 bundle";
     EXPECT_EQ(copies[1]->state, vn::appfw::PluginState::Shadowed);

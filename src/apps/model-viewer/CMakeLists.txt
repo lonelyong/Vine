@@ -14,7 +14,7 @@ if(MSVC)
 endif()
 
 # The product contract - windowed subsystem, executable name, folder, install rule - is one statement
-# (see VineProductHelper.cmake). The id selects plugins/vine/apps/model-viewer and must match
+# (see VineProductHelper.cmake). The id selects plugins/vine/products/model-viewer and must match
 # AppConfig::product_id in main.cpp: a mismatch leaves the product root unscanned (N12), which is silent.
 vn_add_product(${APP_TARGET_NAME} GUI ID model-viewer)
 

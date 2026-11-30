@@ -340,10 +340,10 @@ const PluginEntry* findDiscovered(const std::vector<PluginEntry>& discovered, co
 /// Extension of a plugin registration file (installed.d/<id>.plugin).
 constexpr const char* kRegistrationExtension = ".plugin";
 
-/// Folder one product's own registration and bundle roots live under: <data>/apps/<product_id>/... .
+/// Folder each product's own registration and bundle roots live under: <data>/products/<product_id>/... .
 /// `vn_add_plugin(<target> <name> PRODUCT <id>)` writes the same segment on the build side, so the two are one layout
 /// stated twice by necessity (a build tree is configured before any product runs); `appfw-plugin-system.md` 2.7.
-constexpr const char* kProductAppsFolder = "apps";
+constexpr const char* kProductsFolder = "products";
 
 /// Names installPlugin() derives from a bundle while it works on it, and never leaves in place afterwards. They are
 /// RESERVED: an id ending with one of them would share a path with another plugin's bundle, so isUsableRegistrationId()
@@ -382,18 +382,18 @@ std::vector<RegistrationRoot> registrationDirectories()
     const String& product_id = PluginManager::productId();
 
     // installed.d and the bundle root it indexes are siblings: <data>/installed.d with <data>/plugins, and
-    // <data>/apps/<product_id>/installed.d with <data>/apps/<product_id>/plugins. The folder name comes from
-    // Application::pluginInstallDirectory(), so the layout is stated in one place.
+    // <data>/products/<product_id>/installed.d with <data>/products/<product_id>/plugins. The leaf folder name comes
+    // from Application::pluginInstallDirectory(), so the layout is stated in one place.
     const std::filesystem::path install_folder = app->pluginInstallDirectory().filename();
 
-    // The product root sits beside installed.d: <data>/apps/<product_id>/installed.d. It is the root, so a product
+    // The product root sits beside installed.d: <data>/products/<product_id>/installed.d. It is the root, so a product
     // registration is invisible to every other product without a manifest naming an app.
     const auto addScope = [&roots, &product_id, &install_folder](const std::filesystem::path& shared, PluginScope scope) {
         if (!product_id.empty()) {
-            // The product root repeats the shared layout with one more level: apps/<product_id>/installed.d and
-            // apps/<product_id>/plugins. Both leaf names come from the shared root, so neither is spelled twice.
+            // The product root repeats the shared layout with one more level: products/<product_id>/installed.d and
+            // products/<product_id>/plugins. Both leaf names come from the shared root, so neither is spelled twice.
             const std::filesystem::path product =
-                shared.parent_path() / kProductAppsFolder / std::filesystem::path(product_id.as_std_str());
+                shared.parent_path() / kProductsFolder / std::filesystem::path(product_id.as_std_str());
             roots.push_back(RegistrationRoot{ product / shared.filename(), product / install_folder, scope, PluginDomain::Product, product_id });
         }
         roots.push_back(RegistrationRoot{ shared, shared.parent_path() / install_folder, scope, PluginDomain::Shared, {} });
@@ -1250,7 +1250,7 @@ std::filesystem::path PluginManager::productPluginDirectory()
     }
     // One level below the shared root: the location IS the domain, so a product plugin needs no app list in its
     // metadata and cannot be discovered by another product.
-    return builtInPluginDirectory() / "apps" / std::filesystem::path(id.as_std_str());
+    return builtInPluginDirectory() / kProductsFolder / std::filesystem::path(id.as_std_str());
 }
 
 void PluginManager::setSkipList(const std::vector<String>& names)

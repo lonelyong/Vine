@@ -54,3 +54,12 @@ Adopt C.
 - `VinePluginHelper.cmake` uses `VN_APP_TARGET` to compute the output and install directory - the location is tied to one executable.
 - `app_shell`, `model_viewer`, `demo_plugin` and `gfx_backend_vk` are cross-app artefacts; `app_shell` in particular must load in the console product.
 - `PluginManagerDialog` already lists every candidate; the domain/scope columns are the reporting surface for the new rule.
+
+## Amendment 2026-11-30
+
+The layout segment below the framework root is `products`, not `apps`: `<prefix>/plugins/vine/products/<product_id>` and
+`products/<product_id>/installed.d`. The decision above stands unchanged - a plugin's domain is still its discovery root,
+and still one level below the shared root so the same one-level scan hides it. Only the spelling changed: `apps` named
+the source tree (`src/apps/<app>`), while every other term in the rule is "product" (`vn_add_product`,
+`AppConfig::product_id`, `PluginDomain::Product`, `ProductIdentity`), and one slot holding two vocabularies is what the
+rename removes (G6, G12). Git keeps the original text; the decision is not reversed.

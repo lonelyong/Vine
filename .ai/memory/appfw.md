@@ -117,10 +117,10 @@
   folder `vine/apps`, install to `CMAKE_INSTALL_BINDIR`, and `VN_PRODUCT_ID` in the caller's scope. `ID` must be
   path-safe (`[a-z0-9][a-z0-9_-]*`).
 - `vn_add_plugin(<target> <short_name> [PRODUCT <id>] [NO_INSTALL])`: shared root `plugins/vine`, product root
-  `plugins/vine/apps/<id>`. The build root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` (+ `$<CONFIG>` under a
+  `plugins/vine/products/<id>`. The build root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` (+ `$<CONFIG>` under a
   multi-config generator), never from an app target; `VN_APP_TARGET` is gone (a stale cache entry is ignored).
 - RUNPATH: shared root `$ORIGIN;$ORIGIN/<short_name>;$ORIGIN/../..;$ORIGIN/../../lib`; product root is **two** path
-  segments deeper (`apps/<id>`), so it is `$ORIGIN;$ORIGIN/<short_name>;$ORIGIN/../../../..;$ORIGIN/../../../../lib`.
+  segments deeper (`products/<id>`), so it is `$ORIGIN;$ORIGIN/<short_name>;$ORIGIN/../../../..;$ORIGIN/../../../../lib`.
 - **A plugin's private files** live in `<plugin root>/<short_name>/`; the module never moves (discovery stays one level
   deep, regular files only - a directory is never a plugin, `appfw-plugin-system.md` 2.6 / C12). `vn_add_plugin` copies
   there: SHARED/MODULE targets the plugin links that are built in this tree and are neither in the SDK export set
@@ -129,7 +129,7 @@
   Windows reaches the directory through `PluginManager`'s `addDependencyPath(<module dir>/<stem>)` (the loader's
   `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` alone covers only the module's own directory).
 - **Product id is a build fact**: `vn_add_product(<target> GUI|CONSOLE ID <id>)` states it once (executable name +
-  `plugins/vine/apps/<id>` + the `VN_PRODUCT_ID` definition); the app reads `apps::kProductId`
+  `plugins/vine/products/<id>` + the `VN_PRODUCT_ID` definition); the app reads `apps::kProductId`
   (`src/apps/common/vine/apps/BuildProductId.hpp`, `#error` when the helper was skipped) and never repeats the literal.
   Gate `check_product_ids` is two rules, both over a `src/apps/<app>` that calls `vn_add_product`: no declared id as a
   string literal (RULE 1), and every `.product_id` assignment must name `apps::kProductId` (RULE 2, because an app
@@ -138,7 +138,7 @@
 - Gates now read `cmake/**/*.cmake` and `scripts/**/*.py` for `x.md §N.M` references too (`check_cross_refs`); a
   sentence that must name a dead reference carries `<!-- drift-ok -->` on the same line.
 - **Installing a plugin is a bundle**: `PluginManager::installPlugin()` copies one plugin (the module and its
-  `<short_name>/` directory) into `<data>/plugins/<id>/` - `<data>/apps/<product_id>/plugins/<id>/` for the product
+  `<short_name>/` directory) into `<data>/plugins/<id>/` - `<data>/products/<product_id>/plugins/<id>/` for the product
   domain - and writes `installed.d/<id>.plugin` pointing at that directory; `uninstallPlugin()` deletes the
   registration and that bundle, never the plugin's data. `<id>` is the plugin name, or the module's stem when the
   name cannot be a file name (`isUsableRegistrationId()` also refuses a trailing '.' or space and the Windows device

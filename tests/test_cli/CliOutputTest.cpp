@@ -57,7 +57,7 @@ CliListingContext context()
     value.host_kind                = HostKind::Console;
     value.capabilities             = HostCapability::None;
     value.plugin_directory         = std::filesystem::path("/opt/vine/plugins/vine");
-    value.product_plugin_directory = std::filesystem::path("/opt/vine/plugins/vine/apps/vine-cli");
+    value.product_plugin_directory = std::filesystem::path("/opt/vine/plugins/vine/products/vine-cli");
     return value;
 }
 

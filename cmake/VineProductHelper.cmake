@@ -8,7 +8,7 @@
 # @param kind    GUI: a windowed product (WIN32_EXECUTABLE TRUE, a macOS bundle). CONSOLE: stdout/stderr stay attached on
 #                Windows (WIN32_EXECUTABLE FALSE), which is the whole reason a console product exists.
 # @param ID      Optional stable, lower-case, path-safe product id. It names the executable (OUTPUT_NAME), the product
-#                plugin domain `plugins/vine/apps/<product_id>` and the `AppConfig::product_id` the host must declare.
+#                plugin domain `plugins/vine/products/<product_id>` and the `AppConfig::product_id` the host must declare.
 #                The id is published to the target's C++ as the `VN_PRODUCT_ID` definition (empty when the product has
 #                none), which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the app reads its own id from
 #                the build instead of stating it a second time, so the two cannot disagree (appfw-app-hosts.md §2.10).
@@ -30,7 +30,7 @@ function(vn_add_product target kind)
     endif()
 
     if(DEFINED ARG_ID AND NOT "${ARG_ID}" STREQUAL "")
-        # The id is an executable name and a directory name (plugins/vine/apps/<id>): lower-case ASCII, digits, '-' and
+        # The id is an executable name and a directory name (plugins/vine/products/<id>): lower-case ASCII, digits, '-' and
         # '_'. Rejecting the rest here is cheaper than a runtime discovery that silently scans nothing (N12).
         if(NOT ARG_ID MATCHES "^[a-z0-9][a-z0-9_-]*$")
             message(FATAL_ERROR

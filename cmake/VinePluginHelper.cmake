@@ -15,10 +15,10 @@
 # @param PRIVATE_TARGETS  Same-tree libraries the plugin loads but does not link (a dlopen'd helper). Copied into the
 #                         plugin's private directory like the derived ones; an SDK-exported target is refused.
 # @param PRIVATE_FILES    Data the plugin owns (shaders, tables): copied into the plugin's private directory.
-# @param PRODUCT          Optional. Names the product plugin domain `plugins/vine/apps/<product_id>` instead of the
+# @param PRODUCT          Optional. Names the product plugin domain `plugins/vine/products/<product_id>` instead of the
 #                         shared root `plugins/vine`. One keyword decides three facts that must agree: the build-tree
-#                         directory, the install destination and the RUNPATH depth (`apps/<id>` adds two path segments,
-#                         so the root gains two `../`). The id must match the product's `AppConfig::product_id`; the
+#                         directory, the install destination and the RUNPATH depth (`products/<id>` adds two path
+#                         segments, so the root gains two `../`). The id must match the product's `AppConfig::product_id`; the
 #                         helper cannot compare them because a plugin directory is configured outside the product's
 #                         CMake scope, so a mismatch is what the manager listing shows (appfw-app-hosts.md §6.17).
 # @param NO_INSTALL       Writes no install rule. For test fixtures: they deploy into the same root, through the same
@@ -135,7 +135,7 @@ function(vn_add_plugin target_name_var short_name)
     if(DEFINED ARG_PRODUCT)
         if("${ARG_PRODUCT}" STREQUAL "")
             message(SEND_ERROR
-                "vn_add_plugin(${short_name}): PRODUCT needs a product id (plugins/vine/apps/<product_id>)")
+                "vn_add_plugin(${short_name}): PRODUCT needs a product id (plugins/vine/products/<product_id>)")
         elseif(NOT ARG_PRODUCT MATCHES "^[a-z0-9][a-z0-9_-]*$")
             message(SEND_ERROR
                 "vn_add_plugin(${short_name}): PRODUCT '${ARG_PRODUCT}' is not a path-safe product id "
@@ -192,9 +192,9 @@ function(vn_add_plugin target_name_var short_name)
     endif()
 
     if(has_product)
-        set(plugin_output_dir "${shared_plugin_dir}/apps/${ARG_PRODUCT}")
-        set(plugin_install_dir "plugins/vine/apps/${ARG_PRODUCT}")
-        # `apps/<id>` is two path segments below the shared root: reach the build/prefix root and its lib/ from two
+        set(plugin_output_dir "${shared_plugin_dir}/products/${ARG_PRODUCT}")
+        set(plugin_install_dir "plugins/vine/products/${ARG_PRODUCT}")
+        # `products/<id>` is two path segments below the shared root: reach the build/prefix root and its lib/ from two
         # directories deeper.
         set(plugin_rpath_depth "../../../..")
     else()
@@ -224,7 +224,7 @@ function(vn_add_plugin target_name_var short_name)
     # have loaded them already, so a plugin that links one more library than the app does (the
     # demo plugin's image codec was the first) fails at dlopen. The two levels up land on lib/
     # in both trees (build/plugins/vine -> build/lib, <prefix>/plugins/vine -> <prefix>/lib); a
-    # product root carries `apps/<id>`, two segments more, and gains exactly those two levels.
+    # product root carries `products/<id>`, two segments more, and gains exactly those two levels.
     # The plugin's own files live in <root>/<short_name>/: two plugins can then each bring a libfoo.so without
     # overwriting each other, while the module file stays exactly where discovery, path-keyed policy, shadowing and
     # uninstall already look (appfw-plugin-system.md 2.6 / C12). $ORIGIN comes first for the plugin's own directory.

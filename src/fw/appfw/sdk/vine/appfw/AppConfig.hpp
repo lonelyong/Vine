@@ -112,7 +112,7 @@ struct AppConfig {
     AppHost host;
 
     /// Stable, lower-case, path-safe product id ("vine", "vine-cli"): it names the product plugin domain
-    /// `plugins/vine/apps/<product_id>`. Empty uses the shared domain only.
+    /// `plugins/vine/products/<product_id>`. Empty uses the shared domain only.
     String product_id;
 
     /// Product-level plugin selection; see PluginPolicy. The framework loads the selected roots during the startup

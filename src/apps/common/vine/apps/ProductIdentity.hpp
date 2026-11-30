@@ -14,7 +14,7 @@ namespace vn::apps {
  *   configuration and the user's plugin preferences are shared. This struct carries only what differs: the name shown
  *   to the user and the product plugin domain.
  * - `product_id` is the same stable, path-safe id `vn_add_product(... ID <id>)` gives the target: it selects
- *   `plugins/vine/apps/<product_id>` and must match the build. Empty means "shared domain only" (the GUI).
+ *   `plugins/vine/products/<product_id>` and must match the build. Empty means "shared domain only" (the GUI).
  *
  * @note A product that needs isolation changes `AppConfig::name` in its own code; the framework does not special-case
  * a front end.
