@@ -13,8 +13,15 @@
  */
 #if defined(_WIN32) || defined(_WIN64)
 #    define VN_PLUGIN_EXPORT __declspec(dllexport)
+// The metadata blob is placed in its own read-only section: it is data, not code, and nothing references it (the host
+// reads it from the file). `allocate` is how MSVC keeps a definition in that section instead of dropping it.
+#    pragma section(".vninfo", read)
+#    define VN_PLUGIN_INFO_BLOB_ATTR __declspec(allocate(".vninfo"))
 #else
 #    define VN_PLUGIN_EXPORT __attribute__((visibility("default")))
+// `used` is what stops the compiler from discarding a constant nothing refers to; no `--gc-sections` is used by the
+// framework's build, and a plugin's own build that enables it must keep this section (see the blob note in Plugin.hpp).
+#    define VN_PLUGIN_INFO_BLOB_ATTR __attribute__((used))
 #endif
 
 extern "C"
@@ -66,7 +73,18 @@ extern "C"
 }
 
 /**
- * @brief Defines a plugin's entry points in a plugin DLL.
+ * @brief The metadata argument list, in the order the blob builder takes it.
+ *
+ * @details
+ * - One spelling of the order: the blob is sized and built from the same list, so a field inserted in one call cannot
+ *   be missing from the other. The arguments are passed through explicitly because a macro cannot read the parameters
+ *   of the macro that calls it.
+ */
+#define VN_PLUGIN_METADATA_ARGS(uuid, framework_version, plugin_name, display_name, version, description, vendor, email, repo, icon, dependencies)             \
+    uuid, framework_version, plugin_name, display_name, version, description, vendor, email, repo, icon, dependencies
+
+/**
+ * @brief Defines a plugin's entry points, and the metadata blob a host can read without loading it.
  *
  * Must be used exactly once per plugin library: besides the four entry points it
  * defines that library's command queue (VN_DEFINE_MODULE_COMMAND_QUEUE()), which is
@@ -77,6 +95,19 @@ extern "C"
  * entry and the command registration. Adding the handshake changed no macro
  * argument, but a library built before it is refused by a current host, so plugins
  * must be rebuilt.
+ *
+ * It also defines `vnPluginInfoBlob`: the same metadata, encoded so a host can read it
+ * from the module FILE without loading the module (see kPluginInfoBlobMagic in
+ * Plugin.hpp). That is what lets a host list a plugin whose static initialization
+ * assumes another host, instead of aborting on it during discovery. The blob is an
+ * index only - vinePluginAbi() and vinePluginQuery() stay the authority when the
+ * module is loaded, so no entry point is optional and no plugin has to be rebuilt for
+ * the blob to exist.
+ *
+ * The arguments are compiled into that blob, so they must be constant expressions:
+ * literals, not a String built at run time. A plugin whose metadata has to be computed
+ * uses VN_DECLARE_PLUGIN_DYNAMIC instead and is discovered by loading it, which is
+ * what every plugin did before the blob existed.
  *
  * Usage (PluginDependencies is a braced list, empty when the plugin has no
  * dependencies):
@@ -97,17 +128,70 @@ extern "C"
  * @param PluginIcon Inline SVG source used as the plugin icon; empty uses the host's default icon.
  * @param PluginDependencies Braced list of plugin names this plugin requires.
  */
-#define VN_DECLARE_PLUGIN(PluginClass,                                                                                                                         \
-                          PluginUuid,                                                                                                                          \
-                          PluginName,                                                                                                                          \
-                          PluginDisplayName,                                                                                                                   \
-                          PluginVersion,                                                                                                                       \
-                          PluginDescription,                                                                                                                   \
-                          PluginVendor,                                                                                                                        \
-                          PluginEmail,                                                                                                                         \
-                          PluginRepo,                                                                                                                          \
-                          PluginIcon,                                                                                                                          \
-                          PluginDependencies)                                                                                                                  \
+#define VN_DECLARE_PLUGIN(...)                                                                                                                                 \
+    VN_DETAIL_PLUGIN_METADATA_BLOB(__VA_ARGS__)                                                                                                                \
+    VN_DETAIL_PLUGIN_ENTRY_POINTS(__VA_ARGS__)
+
+/**
+ * @brief Defines a plugin's entry points only, for metadata that is computed rather than declared.
+ *
+ * @details
+ * - The arguments may be ordinary expressions, so a plugin can build its description from what it links (a fixture
+ *   proving its private dependency, a build-stamped string).
+ * - Such a plugin carries no metadata blob: a host discovers it by loading it, exactly as before the blob existed, so
+ *   its static initializers run during discovery. `VN_DECLARE_PLUGIN` is the spelling to prefer - it is what lets a
+ *   host list the plugin without running them.
+ *
+ * @param PluginClass The plugin class (default-constructible, derives Plugin).
+ * @param PluginUuid Stable plugin identity (see vn::Uuid::parse).
+ * @param PluginName Unique plugin name (identifier).
+ * @param PluginDisplayName Human-friendly name shown in the UI; may equal PluginName.
+ * @param PluginVersion Plugin version.
+ * @param PluginDescription Plugin description.
+ * @param PluginVendor Plugin vendor/author.
+ * @param PluginEmail Vendor contact address shown in the plugin manager; may be empty.
+ * @param PluginRepo Repository or issue tracker URL shown in the plugin manager; may be empty.
+ * @param PluginIcon Inline SVG source used as the plugin icon; empty uses the host's default icon.
+ * @param PluginDependencies Braced list of plugin names this plugin requires.
+ */
+#define VN_DECLARE_PLUGIN_DYNAMIC(...)                                                                                                                         \
+    VN_DETAIL_PLUGIN_ENTRY_POINTS(__VA_ARGS__)
+
+/// Emits the metadata blob. Internal to the two macros above; the arguments must be constant expressions.
+#define VN_DETAIL_PLUGIN_METADATA_BLOB(PluginClass,                                                                                                            \
+                                       PluginUuid,                                                                                                             \
+                                       PluginName,                                                                                                             \
+                                       PluginDisplayName,                                                                                                      \
+                                       PluginVersion,                                                                                                          \
+                                       PluginDescription,                                                                                                      \
+                                       PluginVendor,                                                                                                           \
+                                       PluginEmail,                                                                                                            \
+                                       PluginRepo,                                                                                                             \
+                                       PluginIcon,                                                                                                             \
+                                       PluginDependencies)                                                                                                     \
+    static constexpr auto vnPluginInfoFrameworkVersion =                                                                                                       \
+        ::vn::appfw::detail::pluginInfoBlobText<sizeof(VN_APPFW_VERSION)>(VN_APPFW_VERSION);                                                                   \
+    static constexpr auto vnPluginInfoFrameworkText =                                                                                                          \
+        std::u8string_view(vnPluginInfoFrameworkVersion.data(), vnPluginInfoFrameworkVersion.size());                                                          \
+    VN_PLUGIN_INFO_BLOB_ATTR static constexpr auto vnPluginInfoBlob =                                                                                          \
+        ::vn::appfw::detail::makePluginInfoBlob<::vn::appfw::detail::pluginInfoBlobSize(                                                                       \
+            VN_PLUGIN_METADATA_ARGS(PluginUuid, vnPluginInfoFrameworkText, PluginName, PluginDisplayName, PluginVersion, PluginDescription, PluginVendor,      \
+                                    PluginEmail, PluginRepo, PluginIcon, PluginDependencies))>(                                                              \
+            VN_PLUGIN_METADATA_ARGS(PluginUuid, vnPluginInfoFrameworkText, PluginName, PluginDisplayName, PluginVersion, PluginDescription, PluginVendor,      \
+                                    PluginEmail, PluginRepo, PluginIcon, PluginDependencies));
+
+/// Emits the four entry points. Internal to the two macros above.
+#define VN_DETAIL_PLUGIN_ENTRY_POINTS(PluginClass,                                                                                                             \
+                                      PluginUuid,                                                                                                              \
+                                      PluginName,                                                                                                              \
+                                      PluginDisplayName,                                                                                                       \
+                                      PluginVersion,                                                                                                           \
+                                      PluginDescription,                                                                                                       \
+                                      PluginVendor,                                                                                                            \
+                                      PluginEmail,                                                                                                             \
+                                      PluginRepo,                                                                                                              \
+                                      PluginIcon,                                                                                                              \
+                                      PluginDependencies)                                                                                                      \
     VN_DEFINE_MODULE_COMMAND_QUEUE()                                                                                                                           \
     extern "C" VN_PLUGIN_EXPORT const vn::appfw::PluginAbi* vinePluginAbi()                                                                                    \
     {                                                                                                                                                          \

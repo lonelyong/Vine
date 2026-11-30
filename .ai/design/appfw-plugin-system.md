@@ -99,6 +99,12 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - Boundary: installing is a **deployment** action and stays separate from discovery - nothing below the install root is scanned directly, and a bundle is found through its registration exactly like a plugin anywhere else (C12). One install carries exactly one plugin, so the id, the bundle and the registration are one-to-one; a registration written by hand may still point at a library file or at a directory of libraries. Plugin data (`Application::pluginDataDirectory()`, one directory per plugin name) is never part of the bundle and is never deleted by an uninstall (N9). A product root and a plugin's private directory share one slot - `<root>/<id>` versus `<root>/<short_name>/` - so the build refuses a product id that equals a plugin short name (`vn_begin_product` / `vn_add_plugin`; `appfw-app-hosts.md` §2.14).
 - Rejected: a manifest file inside the bundle that repeats name / uuid / capabilities - the library's `PluginInfo` is the identity (C6) and the registration is the index, so a third statement would only add a precedence rule (D10).
 
+### 2.8 Metadata has a reading that does not map the module
+
+- What: `VN_DECLARE_PLUGIN` writes the metadata a second time, as a pointer-free blob into the module's read-only data (`kPluginInfoBlobMagic` in `Plugin.hpp`): the UUID text, the framework version, `PluginInfo`'s strings in its own order, the dependencies, and a header carrying the plugin ABI revision, a blob-format version and a payload CRC-32. Discovery reads that blob out of the file (`findPluginInfoBlob()` scans for the magic, `parsePluginInfoBlob()` decodes it) and never maps the module; the module is loaded only when it is going to run. A module with no readable blob - an older build, a third-party build, a stripped or packed file - is discovered the way it always was, by loading it.
+- Why: discovering a plugin meant `dlopen`, so a plugin whose static initializer assumes another host aborted the whole process while a console host was merely listing it (§6.1), and an ABI-incompatible module ran its initializers before the handshake refused it. Reading facts from the file makes discovery safe *by construction* instead of by a discipline every plugin author has to keep, and it is one artefact: no second file to copy, to install or to go stale (G1, G10). The container format is deliberately not parsed - one bounded scan of the magic works on ELF, PE and Mach-O alike, and the format version plus the checksum turn a false hit into a rejection instead of a misread.
+- Boundary: the blob is an **index, never the authority**. `vinePluginAbi()` and `vinePluginQuery()` stay the entry points, no plugin is rebuilt for the blob to appear, and the ABI revision is unchanged. At load the manager asks the library again and reports a disagreement with the library winning, the rule an `installed.d` registration already follows (§2.7). Metadata that is computed rather than declared (a fixture proving its private dependency) uses `VN_DECLARE_PLUGIN_DYNAMIC` and keeps the old discovery path. The blob says nothing about hosts: it lists a plugin, it does not decide that a host may run it - a whole-plugin host gate stays rejected (2.4 / D11).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -118,11 +124,11 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 ### 3.1.1 F1 Discovery
 
-- **Behaviour**: scan the BuiltIn / User / AllUsers directories, load the library, take `PluginInfo` from `vinePluginQuery()`.
+- **Behaviour**: scan the BuiltIn / User / AllUsers directories. For each library, read its metadata blob from the file (2.8): that answers `PluginInfo` and the ABI revision without mapping the module. A library with no readable blob is discovered the older way, by loading it and taking `PluginInfo` from `vinePluginQuery()`.
 - **Constraints** (C1): discovery instantiates nothing; a library whose ABI does not match never has its metadata read, and is listed as `Unavailable` with the diagnostic (it claims no plugin name).
 - **Requirements** (R1): a name is discovered once, BuiltIn > User > AllUsers.
-- **Acceptance** (T1): `PluginLifecycleTest`'s discovery / dedup cases.
-- **Caveat** (N1): a library rejected by the ABI check is locatable only through the log.
+- **Acceptance** (T1, T13): `PluginLifecycleTest`'s discovery / dedup cases; `PluginMetadataBlobTest` for the blob path.
+- **Caveat** (N1, N15): a library rejected by the ABI check is locatable only through the log; the blob only *lists* a plugin, it never authorizes loading one.
 
 ### 3.1.2 F2 Loading
 
@@ -274,6 +280,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | N5 | A private shared library is duplicated per plugin: isolation wins over deduplication until a plugin's size proves otherwise. |
 | N8 | Uninstall deletes the registration and the bundle only; a registration that points outside the install root is removed on its own and its files are left where they are. |
 | N9 | A plugin's data directory outlives its bundle: user data is not removed when the plugin is uninstalled, disabled or rebuilt. |
+| N15 | The metadata blob never authorizes anything: it lists a plugin without loading it, and the library's own answer wins whenever the two disagree. |
 
 ## 6. Caveats and Traps
 
@@ -307,6 +314,12 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - How to detect it: the log line names the bundle and the reason; the previous install is still there and still registered, so the plugin keeps working with its old files.
 - How to prevent it: install from the restart path - an install takes effect at the next start anyway - or unload the plugin before installing over it. Do not retry in a loop: the mapping does not go away on its own.
 
+### 6.6 The metadata blob is stale, absent or damaged
+
+- How it fails: a module whose metadata blob disagrees with the library is listed with the blob's facts until it is loaded; a module with no readable blob (an older or third-party build, `strip`, a packer) runs its static initializers during discovery, which is the case 2.8 exists for; a damaged blob (a truncated copy, a foreign file claiming the magic) is ignored rather than decoded.
+- How to detect it: the listing shows the blob's values and the load log warns `its metadata blob disagrees with the library; the library wins`; a plugin that only appears after being loaded (or that aborts a console host during listing) carries no blob; `grep -c VINEPLUGINFO <module>` answers whether one was emitted at all.
+- How to prevent it: declare the metadata as literals and use `VN_DECLARE_PLUGIN` (which emits the blob); a plugin whose metadata must be computed uses `VN_DECLARE_PLUGIN_DYNAMIC` and is discovered the old way; do not strip or pack a module that is meant to be discoverable without loading it.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -322,6 +335,9 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | D9 | Discover recursively so a plugin can live in its own directory | Identity, shadowing, path-keyed policy and uninstall are all keyed on the library file; recursion would also turn a plugin's private `.so` into a plugin. The directory solves the collision without moving the identity. | — |
 | D10 | Put a manifest file inside the bundle that repeats name / uuid / flags | The identity is the library's `PluginInfo` (C6) and the registration is the index, so a third statement of the same facts adds a precedence rule between three copies and buys nothing - discovery reads the library anyway. Should a self-describing bundle be needed, it must reuse the registration's keys and parser, so the two cannot disagree. | — |
 | D11 | Keep a product's content plugins in `src/plugins/` and let each state `PRODUCT <id>` | The domain is then a string in a directory that does not own the plugin, and no build call can compare it with the product's own id; the source tree can say the ownership instead (`src/apps/<id>/plugins/`, `appfw-app-hosts.md` §2.16) (G1, G12). | `ADR-2026-11-30-a-products-plugins-live-in-its-directory.md` |
+| D12 | A sidecar metadata file (`<module>.json`) generated at build time | A second statement of the same identity beside the module: it has to be generated, copied by install, and it goes stale when the module is replaced - the rule "one fact, one home" (G1) that the product id was just made to obey. Generating it by `dlopen`ing the fresh module also breaks cross-compilation. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
+| D13 | Parse the container (ELF / PE / Mach-O) to find a named metadata section | Same result as the bounded magic scan, at the price of three container parsers and a section-name rule per format; `strip`/packers remain the same risk. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
+| D14 | Declare the metadata in CMake and generate both the header and the sidecar from it | One source, but it moves a plugin's identity out of its own code into a build script, adds build-order coupling for every plugin (including out-of-tree ones) and buys nothing the macro cannot do. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
@@ -338,6 +354,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T10 | product root / precedence / cross-domain dependencies | `ProductRootIsScannedOnlyByItsOwnProduct`, `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy`, `SharedPluginIsBlockedByAProductOnlyDependency`, `ProductPluginMayDependOnASharedPlugin` |
 | T11 | private dependency directory | `vntest_cli_product_plugin` (`ProductPluginDeploys.cmake`): the fixture stays unloadable without `vntest/cli_product_fixture/libcli_private_dep`, and that file exists nowhere else in the tree |
 | T12 | install bundle / uninstall boundary | `InstallWritesRegistrationFile` (the bundle is a copy, the source stays, a reinstall replaces the bundle whole and leaves no `.installing` / `.previous` directory behind, uninstall removes both, a location with no plugin or with two is refused), `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy` (one bundle per domain), `InstalledLocationIsDiscoveredAndDeduplicated` (a hand-written registration supplies the second copy) |
+| T13 | metadata is read from the module file, never by running it | `PluginMetadataBlobTest`: a fixture whose static initializer aborts is listed and the process stays alive (`DiscoveryNeverRunsAPluginsStaticInitializer`); a blob declaring ABI 999 is refused as `Unavailable` without mapping the module (`AnIncompatibleBlobIsRefusedWithoutLoadingTheModule`); the blob decodes the declared fields (`TheBlobDecodesTheDeclaredFields`); a module whose blob was damaged still gets discovered (`AModuleWithoutAReadableBlobIsDiscoveredByLoadingIt`) |
 
 ## 9. Status and Evolution
 
@@ -362,15 +379,17 @@ Installation is a bundle now: `<data>/plugins/<id>/` holds the module and the pr
 ### 10.1 Code
 
 - `src/fw/appfw/sdk/vine/appfw/Plugin.hpp`
+- `src/fw/appfw/sdk/vine/appfw/plugin_export.hpp`
 - `src/fw/appfw/sdk/vine/appfw/PluginManager.hpp`
 - `src/fw/appfw/src/PluginManager.cpp`
 - `src/fw/appfw/src/gui/PluginManagerDialog.cpp`
-- `tests/test_gui` (`PluginLifecycleTest`)
+- `tests/test_gui` (`PluginLifecycleTest`); `tests/test_appfw` (`PluginMetadataBlobTest`), whose `fixtures/PoisonedStaticInitPlugin.cpp` aborts when it is loaded
 
 ### 10.2 Documents and ADRs
 
 - `appfw-startup-phases.md`
 - `appfw-config.md`
+- `ADR-2026-11-30-metadata-is-read-from-the-module-file.md`
 - `../backlog/`
 
 ### 10.3 External material

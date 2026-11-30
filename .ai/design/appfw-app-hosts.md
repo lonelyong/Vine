@@ -554,7 +554,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 - How it fails: a plugin whose static initializer creates a `QWidget` or assumes `QApplication` aborts while the console host is only reading metadata. A plugin-level host requirement would not help: discovery has already `dlopen`ed the library.
 - How to detect it: the process dies before the plugin appears in `pluginEntries()`; the stack shows the plugin's static initialization.
-- How to prevent it: keep static initialization pure; a plugin whose static initialization cannot be host-neutral is a packaging case (per-host plugin directory or sidecar manifest, backlog), not a reason to add a whole-plugin gate.
+- How to prevent it: keep static initialization pure; a plugin that wants to be listed safely writes its metadata into the module's metadata blob (`VN_DECLARE_PLUGIN`, `appfw-plugin-system.md` 2.8), so discovery reads the file instead of running the module. A plugin whose static initialization cannot be host-neutral *and* whose metadata is computed at run time is a packaging case (per-host plugin directory, backlog), not a reason to add a whole-plugin gate.
 
 ### 6.2 Host kind and capabilities can disagree
 
@@ -764,7 +764,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `model-viewer`
 
 ### 9.2 Known Gaps and Backlog
 
-- Command-level JSON payloads, declarative command parameters/help/completion, external subcommand executables, per-host plugin directories or a sidecar manifest, a minimum framework version, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
+- Command-level JSON payloads, declarative command parameters/help/completion, external subcommand executables, per-host plugin deployment, a minimum framework version, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
 - A hard load-time host gate (for a plugin whose `load()` cannot be made host-neutral) and a dynamic availability provider for the binding are deferred until a consumer exists.
 - A declared capability set (`view_capabilities` / document capabilities, an open id set) for abilities that must grey out before dispatch, and document categories, are `T12` / `T13` in `../backlog/appfw-cli.md`.
 

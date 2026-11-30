@@ -81,4 +81,12 @@ if(TARGET Qt6::lrelease)
 endif()
 target_compile_definitions(${TEST_NAME} PRIVATE VN_I18N_OVERRIDE_QM="${VN_OVERRIDE_QM}")
 
+# Sixth fixture: a plugin whose static initializer aborts. Discovery must read its metadata blob from the file and never
+# map the module - if it ever dlopens the fixture, the suite dies here instead of degrading silently.
+add_library(vn_plugin_fixture_poisoned_init MODULE fixtures/PoisonedStaticInitPlugin.cpp)
+set_target_properties(vn_plugin_fixture_poisoned_init PROPERTIES PREFIX "" FOLDER test)
+target_link_libraries(vn_plugin_fixture_poisoned_init PRIVATE vn::Appfw)
+target_compile_definitions(${TEST_NAME} PRIVATE VN_POISONED_STATIC_INIT_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_poisoned_init>")
+add_dependencies(${TEST_NAME} vn_plugin_fixture_poisoned_init)
+
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})

@@ -1,9 +1,15 @@
 ﻿#pragma once
 #include "appfw_global.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <vine/Object.hpp>
@@ -105,6 +111,11 @@
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic only), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
+ *
+ * Not part of this revision: the metadata blob a plugin carries for discovery (see
+ * kPluginInfoBlobMagic below). It is additive - a module without one is discovered by
+ * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
+ * changed no entry point.
  */
 #define VN_APPFW_PLUGIN_ABI_VERSION 14u
 
@@ -170,6 +181,370 @@ struct VN_APPFW_API PluginInfo {
     String              icon;
     std::vector<String> dependencies; // Plugin names required before this one.
 };
+
+/**
+ * @brief Magic that opens a plugin's metadata blob inside its own module file.
+ *
+ * @details
+ * - The blob carries the same facts as PluginInfo in a pointer-free encoding, so a host can read them from the module
+ *   **file** without mapping it. Discovery then answers "what is this plugin" without running the plugin's static
+ *   initializers, which is what lets a console host list (and refuse, or disable) a plugin whose static initialization
+ *   assumes a GUI host instead of dying on it (`appfw-plugin-system.md` 2.8).
+ * - `VN_DECLARE_PLUGIN` writes it from the same macro arguments that build PluginInfo: one statement, two encodings.
+ * - The blob is an **index**, never the authority: `vinePluginQuery()` still answers at load, and a difference is
+ *   reported with the library winning, exactly like a stale `installed.d` registration.
+ */
+inline constexpr std::array<char, 12> kPluginInfoBlobMagic{ 'V', 'I', 'N', 'E', 'P', 'L', 'U', 'G', 'I', 'N', 'F', 'O' };
+
+/// Version of the blob encoding; a blob can gain a field without the plugin ABI moving, so this is its own axis.
+inline constexpr std::uint32_t kPluginInfoBlobVersion{ 1u };
+
+/// Bytes before the payload: magic (12), blob version (4), ABI revision (4), payload size (4), payload CRC-32 (4).
+inline constexpr std::size_t kPluginInfoBlobHeaderSize{ 28u };
+
+namespace detail
+{
+/**
+ * @brief CRC-32 (IEEE 802.3) of a byte range.
+ *
+ * @details
+ * - The blob is read from a file nobody vouched for, so a truncated or edited copy must be rejected rather than
+ *   decoded into nonsense; the checksum is what turns that into "no metadata, fall back to loading the module".
+ * - Evaluated at compile time for the writer, at run time for the reader: one implementation, so the two sides cannot
+ *   disagree about what they are summing.
+ *
+ * @param bytes Bytes to checksum.
+ * @return The CRC-32 of @p bytes.
+ */
+constexpr std::uint32_t pluginInfoBlobCrc32(std::span<const std::byte> bytes) noexcept
+{
+    std::uint32_t crc = 0xFFFFFFFFu;
+    for (const std::byte byte : bytes) {
+        crc ^= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(byte));
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1u) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    return ~crc;
+}
+
+/// Bytes one length-prefixed UTF-8 field occupies: a u32 length and the text itself.
+constexpr std::size_t pluginInfoBlobTextBytes(std::u8string_view text) noexcept
+{
+    return sizeof(std::uint32_t) + text.size();
+}
+
+/**
+ * @brief Returns the exact size of the blob @ref makePluginInfoBlob() produces for the same arguments.
+ *
+ * @details
+ * - The macro uses this as the array bound and the builder asserts it, so a field added on one side and not on the
+ *   other fails that build instead of writing a blob the reader decodes wrongly.
+ *
+ * @return The blob's size in bytes.
+ */
+consteval std::size_t pluginInfoBlobSize(std::u8string_view uuid,
+                                         std::u8string_view framework_version,
+                                         std::u8string_view name,
+                                         std::u8string_view display_name,
+                                         std::u8string_view version,
+                                         std::u8string_view description,
+                                         std::u8string_view vendor,
+                                         std::u8string_view email,
+                                         std::u8string_view repo,
+                                         std::u8string_view icon,
+                                         std::initializer_list<std::u8string_view> dependencies)
+{
+    std::size_t size = kPluginInfoBlobHeaderSize + pluginInfoBlobTextBytes(uuid) + pluginInfoBlobTextBytes(framework_version) +
+                       pluginInfoBlobTextBytes(name) + pluginInfoBlobTextBytes(display_name) + pluginInfoBlobTextBytes(version) +
+                       pluginInfoBlobTextBytes(description) + pluginInfoBlobTextBytes(vendor) + pluginInfoBlobTextBytes(email) +
+                       pluginInfoBlobTextBytes(repo) + pluginInfoBlobTextBytes(icon) + sizeof(std::uint32_t);
+    for (const std::u8string_view dependency : dependencies) {
+        size += pluginInfoBlobTextBytes(dependency);
+    }
+    return size;
+}
+
+/// Appends one little-endian u32 (the blob is defined in bytes, so its layout cannot depend on the machine).
+consteval void appendPluginInfoBlobU32(std::vector<std::byte>& out, std::uint32_t value)
+{
+    out.push_back(static_cast<std::byte>(value & 0xFFu));
+    out.push_back(static_cast<std::byte>((value >> 8u) & 0xFFu));
+    out.push_back(static_cast<std::byte>((value >> 16u) & 0xFFu));
+    out.push_back(static_cast<std::byte>((value >> 24u) & 0xFFu));
+}
+
+/// Appends one length-prefixed UTF-8 field.
+consteval void appendPluginInfoBlobText(std::vector<std::byte>& out, std::u8string_view text)
+{
+    appendPluginInfoBlobU32(out, static_cast<std::uint32_t>(text.size()));
+    for (const char8_t unit : text) {
+        out.push_back(static_cast<std::byte>(unit));
+    }
+}
+
+/**
+ * @brief Returns a narrow build-time literal as UTF-8 text of the unit type the u8 literals use.
+ *
+ * @details
+ * - `VN_APPFW_VERSION` reaches the build as a narrow literal, while every other metadata value is a `u8` literal; C++20
+ *   makes the two kinds distinct, and a cast inside a constant expression is not allowed. Converting the code units
+ *   here keeps the blob builder's parameter list uniform.
+ *
+ * @tparam N Size of @p text including its terminator, so the returned array drops the terminator.
+ * @param text Narrow UTF-8 literal.
+ * @return The same code units as `char8_t`.
+ */
+template <std::size_t N>
+consteval std::array<char8_t, N - 1> pluginInfoBlobText(std::string_view text)
+{
+    std::array<char8_t, N - 1> out{};
+    for (std::size_t index = 0; index + 1 < N; ++index) {
+        out[index] = static_cast<char8_t>(text[index]);
+    }
+    return out;
+}
+
+/**
+ * @brief Builds the metadata blob a plugin module carries.
+ *
+ * @details
+ * - Header: magic, blob version, the plugin ABI the module was built with, payload size, payload CRC-32.
+ * - Payload, in this order and all length-prefixed: the UUID text, the framework version, then PluginInfo's strings in
+ *   its own order (name, display_name, version, description, vendor, email, repo, icon), then the dependency count and
+ *   one entry per dependency.
+ * - `N` comes from @ref pluginInfoBlobSize() for the same arguments; the builder refuses to produce a different size.
+ *
+ * @tparam N Blob size in bytes, as computed by pluginInfoBlobSize().
+ * @return The blob, ending up in the module's read-only data as a retained constant.
+ */
+template <std::size_t N>
+consteval std::array<std::byte, N> makePluginInfoBlob(std::u8string_view uuid,
+                                                      std::u8string_view framework_version,
+                                                      std::u8string_view name,
+                                                      std::u8string_view display_name,
+                                                      std::u8string_view version,
+                                                      std::u8string_view description,
+                                                      std::u8string_view vendor,
+                                                      std::u8string_view email,
+                                                      std::u8string_view repo,
+                                                      std::u8string_view icon,
+                                                      std::initializer_list<std::u8string_view> dependencies)
+{
+    std::vector<std::byte> payload;
+    appendPluginInfoBlobText(payload, uuid);
+    appendPluginInfoBlobText(payload, framework_version);
+    appendPluginInfoBlobText(payload, name);
+    appendPluginInfoBlobText(payload, display_name);
+    appendPluginInfoBlobText(payload, version);
+    appendPluginInfoBlobText(payload, description);
+    appendPluginInfoBlobText(payload, vendor);
+    appendPluginInfoBlobText(payload, email);
+    appendPluginInfoBlobText(payload, repo);
+    appendPluginInfoBlobText(payload, icon);
+    appendPluginInfoBlobU32(payload, static_cast<std::uint32_t>(dependencies.size()));
+    for (const std::u8string_view dependency : dependencies) {
+        appendPluginInfoBlobText(payload, dependency);
+    }
+
+    std::vector<std::byte> blob;
+    for (const char unit : kPluginInfoBlobMagic) {
+        blob.push_back(static_cast<std::byte>(unit));
+    }
+    appendPluginInfoBlobU32(blob, kPluginInfoBlobVersion);
+    appendPluginInfoBlobU32(blob, VN_APPFW_PLUGIN_ABI_VERSION);
+    appendPluginInfoBlobU32(blob, static_cast<std::uint32_t>(payload.size()));
+    appendPluginInfoBlobU32(blob, pluginInfoBlobCrc32(payload));
+    blob.insert(blob.end(), payload.begin(), payload.end());
+
+    if (blob.size() != N) {
+        // pluginInfoBlobSize() and this builder describe one format; a difference is a compile error, not a short blob.
+        throw "pluginInfoBlobSize() and makePluginInfoBlob() disagree";
+    }
+    std::array<std::byte, N> out{};
+    for (std::size_t index = 0; index < N; ++index) {
+        out[index] = blob[index];
+    }
+    return out;
+}
+} // namespace detail
+
+/**
+ * @brief A plugin's metadata decoded from its module file.
+ *
+ * @details
+ * - @ref abi_version and @ref framework_version are the handshake answers `vinePluginAbi()` would give, so an
+ *   incompatible module can be refused from its bytes instead of after running its static initializers.
+ * - @ref info holds the same values `vinePluginQuery()` answers; the host treats the library as the authority when the
+ *   two disagree.
+ */
+struct PluginInfoBlob {
+    std::uint32_t abi_version{};      ///< VN_APPFW_PLUGIN_ABI_VERSION the module was built with.
+    String        framework_version;  ///< VN_APPFW_VERSION the module was built with.
+    PluginInfo    info;               ///< The plugin's metadata.
+};
+
+/**
+ * @brief Decodes one metadata blob.
+ *
+ * @details
+ * - The input starts at the magic and must be exactly the blob @ref detail::makePluginInfoBlob() produced: the size
+ *   the header declares, a recognised blob version and a matching CRC-32.
+ * - A UUID the blob cannot parse, a truncated field or an unknown blob version yields `std::nullopt`; the caller then
+ *   discovers the module the old way (by loading it).
+ *
+ * @param blob Bytes starting at kPluginInfoBlobMagic.
+ * @return The decoded metadata, or `std::nullopt` when @p blob is not a readable blob.
+ */
+[[nodiscard]] inline std::optional<PluginInfoBlob> parsePluginInfoBlob(std::span<const std::byte> blob)
+{
+    constexpr std::size_t kHeader = kPluginInfoBlobHeaderSize;
+
+    if (blob.size() < kHeader) {
+        return std::nullopt;
+    }
+    for (std::size_t index = 0; index < kPluginInfoBlobMagic.size(); ++index) {
+        if (std::to_integer<char>(blob[index]) != kPluginInfoBlobMagic[index]) {
+            return std::nullopt;
+        }
+    }
+    const auto read_u32 = [blob](std::size_t offset) noexcept {
+        std::uint32_t value = 0;
+        for (std::size_t byte = 0; byte < 4; ++byte) {
+            value |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(blob[offset + byte])) << (8u * byte);
+        }
+        return value;
+    };
+
+    const std::uint32_t blob_version = read_u32(kPluginInfoBlobMagic.size());
+    const std::uint32_t abi_version  = read_u32(kPluginInfoBlobMagic.size() + 4);
+    const std::uint32_t payload_size = read_u32(kPluginInfoBlobMagic.size() + 8);
+    const std::uint32_t payload_crc  = read_u32(kPluginInfoBlobMagic.size() + 12);
+    if (blob_version != kPluginInfoBlobVersion || payload_size > blob.size() - kHeader) {
+        return std::nullopt;
+    }
+
+    const std::span<const std::byte> payload = blob.subspan(kHeader, payload_size);
+    if (detail::pluginInfoBlobCrc32(payload) != payload_crc) {
+        return std::nullopt;
+    }
+
+    // Every field is a little-endian u32 length followed by that many UTF-8 code units; the cursor refuses to run past
+    // the payload, which is what keeps a corrupt length from reading a neighbouring object's bytes.
+    std::size_t cursor = 0;
+    const auto  read_text = [payload, &cursor](String& out) {
+        if (payload.size() - cursor < sizeof(std::uint32_t)) {
+            return false;
+        }
+        const std::uint32_t length = static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(payload[cursor])) |
+                                     (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(payload[cursor + 1])) << 8u) |
+                                     (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(payload[cursor + 2])) << 16u) |
+                                     (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(payload[cursor + 3])) << 24u);
+        cursor += sizeof(std::uint32_t);
+        if (payload.size() - cursor < length) {
+            return false;
+        }
+        out = String::fromUtf8(std::string_view(reinterpret_cast<const char*>(payload.data() + cursor), length));
+        cursor += length;
+        return true;
+    };
+
+    PluginInfoBlob decoded;
+    String         uuid_text;
+    if (!read_text(uuid_text) || !read_text(decoded.framework_version) || !read_text(decoded.info.name) ||
+        !read_text(decoded.info.display_name) || !read_text(decoded.info.version) || !read_text(decoded.info.description) ||
+        !read_text(decoded.info.vendor) || !read_text(decoded.info.email) || !read_text(decoded.info.repo) ||
+        !read_text(decoded.info.icon)) {
+        return std::nullopt;
+    }
+    if (!uuid_text.empty()) {
+        try {
+            decoded.info.uuid = Uuid::parse(uuid_text);
+        }
+        catch (...) {
+            return std::nullopt; // A blob whose UUID is not one: fall back to loading the module, which is authoritative.
+        }
+    }
+    decoded.abi_version = abi_version;
+
+    // The dependency count is a raw u32, read the same way the lengths are, then one text per dependency.
+    if (payload.size() - cursor < sizeof(std::uint32_t)) {
+        return std::nullopt;
+    }
+    std::uint32_t count = 0;
+    for (std::size_t byte = 0; byte < 4; ++byte) {
+        count |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(payload[cursor + byte])) << (8u * byte);
+    }
+    cursor += sizeof(std::uint32_t);
+    if (count > payload.size() / sizeof(std::uint32_t)) {
+        return std::nullopt; // A count the payload cannot hold: the bytes are not this blob.
+    }
+    decoded.info.dependencies.reserve(count);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        String dependency;
+        if (!read_text(dependency)) {
+            return std::nullopt;
+        }
+        decoded.info.dependencies.push_back(std::move(dependency));
+    }
+    return decoded;
+}
+
+/**
+ * @brief Finds the metadata blob in a module file's bytes.
+ *
+ * @details
+ * - Scans for the magic and accepts only a header that is self-consistent (recognised blob version, payload inside the
+ *   file, matching CRC-32). The container format is deliberately not parsed: one scan works on ELF, PE and Mach-O
+ *   alike, and the checksum plus the version make a false hit a rejection rather than a misread.
+ * - The returned span starts at the magic and reaches to the end of @p file; @ref parsePluginInfoBlob() reads exactly
+ *   the payload the header declares.
+ *
+ * @param file Whole file contents.
+ * @return The blob's bytes, or `std::nullopt` when @p file carries none.
+ */
+[[nodiscard]] inline std::optional<std::span<const std::byte>> findPluginInfoBlob(std::span<const std::byte> file) noexcept
+{
+    constexpr std::size_t kHeader = kPluginInfoBlobHeaderSize;
+
+    if (file.size() < kHeader) {
+        return std::nullopt;
+    }
+    for (std::size_t start = 0; start + kHeader <= file.size(); ++start) {
+        if (std::to_integer<char>(file[start]) != kPluginInfoBlobMagic[0]) {
+            continue;
+        }
+        if (file.size() - start < kHeader) {
+            break;
+        }
+        bool matches = true;
+        for (std::size_t index = 1; index < kPluginInfoBlobMagic.size() && matches; ++index) {
+            matches = std::to_integer<char>(file[start + index]) == kPluginInfoBlobMagic[index];
+        }
+        if (!matches) {
+            continue;
+        }
+        const auto read_u32 = [file, start](std::size_t offset) noexcept {
+            std::uint32_t value = 0;
+            for (std::size_t byte = 0; byte < 4; ++byte) {
+                value |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(file[start + offset + byte])) << (8u * byte);
+            }
+            return value;
+        };
+        const std::uint32_t blob_version = read_u32(kPluginInfoBlobMagic.size());
+        const std::uint32_t payload_size = read_u32(kPluginInfoBlobMagic.size() + 8);
+        const std::uint32_t payload_crc  = read_u32(kPluginInfoBlobMagic.size() + 12);
+        if (blob_version != kPluginInfoBlobVersion || payload_size > file.size() - start - kHeader) {
+            continue; // Another producer's bytes, or a damaged copy: keep looking rather than trust a guess.
+        }
+        const std::span<const std::byte> payload = file.subspan(start + kHeader, payload_size);
+        if (detail::pluginInfoBlobCrc32(payload) != payload_crc) {
+            continue;
+        }
+        return file.subspan(start);
+    }
+    return std::nullopt;
+}
 
 /**
  * @brief Base class of a loadable plugin.

@@ -946,6 +946,76 @@ std::filesystem::path pluginExtension()
 }
 
 /**
+ * @brief Builds the refusal text for a module that declares another ABI revision.
+ *
+ * @details
+ * - One wording for both readers of that fact: the mapped module (queryLibrary) and the module's metadata blob, which
+ *   is read without mapping it. A reader must not have to tell which path produced the line.
+ *
+ * @param library           Module file the revision came from.
+ * @param declared          ABI revision the module reports.
+ * @param framework_version Framework version the module was built with; may be empty.
+ * @return The refusal text, naming both sides and the fix.
+ */
+String pluginAbiMismatchText(const std::filesystem::path& library, std::uint32_t declared, const String& framework_version)
+{
+    const bool newer = declared > VN_APPFW_PLUGIN_ABI_VERSION;
+    return String::fromUtf8("Plugin library '" + toUtf8(library) + "' declares ABI revision " + std::to_string(declared) + " (built with framework " +
+                            (framework_version.empty() ? std::string("unknown") : toUtf8(framework_version)) + "), which is " +
+                            (newer ? "newer" : "older") + " than this host's " + std::to_string(VN_APPFW_PLUGIN_ABI_VERSION) + " (framework " VN_APPFW_VERSION
+                            "). Rebuild the plugin against this framework.");
+}
+
+/**
+ * @brief Bytes read from one module at most while looking for its metadata blob.
+ *
+ * A plugin module is a few hundred kilobytes; the limit is the difference between "read the file" and "read whatever
+ * somebody named as a plugin".
+ */
+constexpr std::uintmax_t kMaxPluginModuleBytes = 64u * 1024u * 1024u;
+
+/**
+ * @brief Reads a module's metadata blob without mapping the module.
+ *
+ * @details
+ * - This is the discovery-time counterpart of queryLibrary(): it answers the same facts (the ABI revision, the
+ *   framework version and PluginInfo) from the file, so no static initializer runs for a plugin that is only being
+ *   listed, disabled or refused.
+ * - `std::nullopt` means "this module carries no readable blob" - an older or third-party build, a stripped or packed
+ *   module, an unreadable file, or a file too large to be a plugin. The caller then discovers it by loading it, which
+ *   is what this code did before blobs existed.
+ * - A blob whose ABI revision differs is still returned: the caller reports the mismatch, which is exactly the case
+ *   that must not touch the module.
+ *
+ * @param library Module file.
+ * @return The decoded blob, or `std::nullopt` when the file has none.
+ */
+std::optional<PluginInfoBlob> readPluginInfoBlob(const std::filesystem::path& library)
+{
+    std::error_code       ec;
+    const std::uintmax_t size = std::filesystem::file_size(library, ec);
+    if (ec || size == 0 || size > kMaxPluginModuleBytes) {
+        return std::nullopt;
+    }
+
+    std::ifstream stream(library, std::ios::binary);
+    if (!stream) {
+        return std::nullopt;
+    }
+    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+    stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!stream) {
+        return std::nullopt;
+    }
+
+    const auto blob = findPluginInfoBlob(std::span<const std::byte>(bytes.data(), bytes.size()));
+    if (!blob.has_value()) {
+        return std::nullopt;
+    }
+    return parsePluginInfoBlob(*blob);
+}
+
+/**
  * @brief A plugin library that was loaded and vetted for this host.
  *
  * The library stays mapped for the process lifetime (see DynamicLibraryLoader), so
@@ -1009,11 +1079,9 @@ QueriedLibrary queryLibrary(const std::filesystem::path& library)
         return result;
     }
     if (!PluginManager::isPluginAbiCompatible(*declared)) {
-        const bool newer = declared->abi_version > VN_APPFW_PLUGIN_ABI_VERSION;
-        result.rejection = String::fromUtf8("Plugin library '" + toUtf8(library) + "' declares ABI revision " + std::to_string(declared->abi_version) +
-                                            " (built with framework " + (declared->framework_version != nullptr ? declared->framework_version : "unknown") +
-                                            "), which is " + (newer ? "newer" : "older") + " than this host's " + std::to_string(VN_APPFW_PLUGIN_ABI_VERSION) +
-                                            " (framework " VN_APPFW_VERSION + "). Rebuild the plugin against this framework.");
+        result.rejection = pluginAbiMismatchText(library,
+                                                 declared->abi_version,
+                                                 declared->framework_version != nullptr ? String::fromUtf8(declared->framework_version) : String{});
         return result;
     }
     result.framework_version = declared->framework_version != nullptr ? String::fromUtf8(declared->framework_version) : String{};
@@ -1138,12 +1206,19 @@ struct LoadedPlugin {
  */
 struct Candidate {
     std::filesystem::path        path;
-    vn::runtime::DynamicLibrary* lib;
-    const PluginInfo*            info;
-    PluginScope                  scope;             ///< Location class it was found in.
-    PluginDomain                 domain;            ///< Discovery root it was found under.
-    String                       product_id;        ///< Product owning the root; empty for Shared.
-    String                       framework_version; ///< Framework version the library was built with.
+    vn::runtime::DynamicLibrary* lib{};          ///< The module, once it is mapped; null while only its blob is known.
+    const PluginInfo*            library_info{}; ///< The module's own metadata; set together with `lib`.
+    std::optional<PluginInfo>    blob_info{};    ///< Metadata read from the module file, without mapping the module.
+    PluginScope                  scope;          ///< Location class it was found in.
+    PluginDomain                 domain;         ///< Discovery root it was found under.
+    String                       product_id;     ///< Product owning the root; empty for Shared.
+    String                       framework_version; ///< Framework version the library or its blob reports.
+
+    /// The metadata this candidate is known by: the module's once it is mapped, the blob's until then.
+    const PluginInfo& info() const noexcept
+    {
+        return library_info != nullptr ? *library_info : *blob_info;
+    }
 };
 
 /// Runs the unload lifecycle of one plugin, swallowing and logging exceptions.
@@ -1442,8 +1517,8 @@ namespace
 
 /// What one load pass may load, and whether the plan covers everything it found.
 struct LoadPlan {
-    std::vector<const Candidate*> planned;          // In dependency order; points into the pass's candidate list.
-    bool                          complete{ true }; // false: something was left out (its reason is already logged).
+    std::vector<Candidate*> planned;                // In dependency order; points into the pass's candidate list.
+    bool                    complete{ true };      // false: something was left out (its reason is already logged).
 };
 
 /**
@@ -1499,8 +1574,7 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
         sources.push_back(Source{ toPath(registration.path), registration.scope, registration.domain, registration.product_id, &registration });
     }
 
-    // Step 2: the metadata of every unfiltered, valid Vine plugin. No instance is created yet; only
-    // the library is loaded, so that vinePluginQuery() can be resolved.
+    // Step 2: the metadata of every unfiltered, valid Vine plugin. No instance is created yet.
     std::vector<Candidate> candidates;
     for (const auto& source : sources) {
         const auto found = pluginLibrariesIn(source.path);
@@ -1512,21 +1586,39 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
         }
 
         for (const auto& path : found) {
-            const QueriedLibrary queried = queryLibrary(path);
-            if (!queried.isUsable()) {
-                // N8: a library in a plugin location that cannot be used is reported with its diagnostic, not
-                // omitted. It claims no plugin name (see rememberUnavailable).
-                const String detail = !queried.rejection.empty()
-                                          ? queried.rejection
-                                          : String::fromUtf8("Library '" + toUtf8(path) + "' is not a usable Vine plugin (no vinePluginQuery entry point, or it could not be loaded).");
+            // The module's own metadata blob answers first: it carries the same facts as vinePluginQuery() without
+            // mapping the library, so a plugin whose static initialization assumes another host cannot abort a scan
+            // (appfw-plugin-system.md 2.8). A module without one - an older or third-party build - is discovered the
+            // way it always was, by loading it.
+            std::optional<PluginInfoBlob> blob = readPluginInfoBlob(path);
+            if (blob.has_value() && blob->abi_version != VN_APPFW_PLUGIN_ABI_VERSION) {
+                // Refused from its bytes: the module is never mapped, so a build this host will not load cannot run
+                // its initializers first (the handshake used to come after them).
+                const String detail = pluginAbiMismatchText(path, blob->abi_version, blob->framework_version);
                 rememberUnavailable(unavailable, path, source.scope, source.domain, source.product_id, detail);
-                if (!queried.rejection.empty()) {
-                    // The one case worth a warning per scan: the library is a plugin, but this host cannot read it.
-                    VN_LOGW("{}", toUtf8(queried.rejection));
-                }
+                VN_LOGW("{}", toUtf8(detail));
                 continue;
             }
-            const PluginInfo* info = queried.info;
+
+            QueriedLibrary queried;
+            if (!blob.has_value()) {
+                queried = queryLibrary(path);
+                if (!queried.isUsable()) {
+                    // N8: a library in a plugin location that cannot be used is reported with its diagnostic, not
+                    // omitted. It claims no plugin name (see rememberUnavailable).
+                    const String detail = !queried.rejection.empty()
+                                              ? queried.rejection
+                                              : String::fromUtf8("Library '" + toUtf8(path) + "' is not a usable Vine plugin (no vinePluginQuery entry point, or it could not be loaded).");
+                    rememberUnavailable(unavailable, path, source.scope, source.domain, source.product_id, detail);
+                    if (!queried.rejection.empty()) {
+                        // The one case worth a warning per scan: the library is a plugin, but this host cannot read it.
+                        VN_LOGW("{}", toUtf8(queried.rejection));
+                    }
+                    continue;
+                }
+            }
+            const PluginInfo* info              = blob.has_value() ? &blob->info : queried.info;
+            const String      framework_version = blob.has_value() ? blob->framework_version : queried.framework_version;
 
             // A registration that points at one library also records that plugin's name and identity.
             // The library is the authority (see the design doc), so a file that disagrees is reported
@@ -1556,7 +1648,7 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
             // lower-precedence copy of a name recorded above stays in the list as Shadowed and is never a load
             // candidate - not even when the winning copy is disabled (R21: the loser is not loaded).
             const bool shadowed = findDiscovered(discovered, info->name) != nullptr;
-            rememberDiscovered(discovered, *info, path, source.scope, source.domain, source.product_id, queried.framework_version, true);
+            rememberDiscovered(discovered, *info, path, source.scope, source.domain, source.product_id, framework_version, true);
             if (shadowed) {
                 continue;
             }
@@ -1569,7 +1661,7 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
             // The same plugin can be provided by several locations (the application's roots, a
             // per-user registration, a machine-wide registration): load it once, from the first one.
             const bool already_candidate =
-                std::any_of(candidates.begin(), candidates.end(), [&info](const Candidate& c) { return c.info->name == info->name; });
+                std::any_of(candidates.begin(), candidates.end(), [&info](const Candidate& c) { return c.info().name == info->name; });
             if (already_candidate) {
                 continue;
             }
@@ -1583,7 +1675,14 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
                 continue;
             }
 
-            candidates.push_back(Candidate{ path, queried.lib, info, source.scope, source.domain, source.product_id, queried.framework_version });
+            candidates.push_back(Candidate{ .path              = path,
+                                            .lib               = queried.lib,
+                                            .library_info      = queried.info,
+                                            .blob_info         = blob.has_value() ? std::optional<PluginInfo>(std::move(blob->info)) : std::nullopt,
+                                            .scope             = source.scope,
+                                            .domain            = source.domain,
+                                            .product_id        = source.product_id,
+                                            .framework_version = framework_version });
         }
     }
     return candidates;
@@ -1613,14 +1712,14 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
  * @param discovered Discovery list, to tell "missing" from "disabled" from "blocked".
  * @return The plan; the reason for everything left out is logged here.
  */
-LoadPlan resolveLoadPlan(const PolicySnapshot&              policy,
-                         const std::vector<Candidate>&    candidates,
+LoadPlan resolveLoadPlan(const PolicySnapshot&        policy,
+                         std::vector<Candidate>&      candidates,
                          const std::vector<LoadedPlugin>& loaded,
                          const std::vector<PluginEntry>&  discovered)
 {
-    const auto findCandidate = [&candidates](const String& name) -> const Candidate* {
-        for (const auto& c : candidates) {
-            if (c.info->name == name) {
+    const auto findCandidate = [&candidates](const String& name) -> Candidate* {
+        for (auto& c : candidates) {
+            if (c.info().name == name) {
                 return &c;
             }
         }
@@ -1628,9 +1727,9 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&              policy,
     };
 
     // The policy's roots and their dependency closure. Without an allow list every eligible candidate is a root.
-    std::vector<const Candidate*> selected;
+    std::vector<Candidate*> selected;
     if (policy.allow.empty()) {
-        for (const auto& c : candidates) {
+        for (auto& c : candidates) {
             selected.push_back(&c);
         }
     }
@@ -1650,17 +1749,17 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&              policy,
             addReachable(root);
         }
         for (std::size_t i = 0; i < reachable.size(); ++i) {
-            const Candidate* c = findCandidate(reachable[i]);
-            for (const auto& dep : c->info->dependencies) {
+            Candidate* c = findCandidate(reachable[i]);
+            for (const auto& dep : c->info().dependencies) {
                 addReachable(dep);
             }
         }
-        for (const auto& c : candidates) {
-            if (std::find(reachable.begin(), reachable.end(), c.info->name) != reachable.end()) {
+        for (auto& c : candidates) {
+            if (std::find(reachable.begin(), reachable.end(), c.info().name) != reachable.end()) {
                 selected.push_back(&c);
             }
             else {
-                VN_LOGI("Plugin '{}' is not selected by the product's plugin policy; not loading it", toUtf8(c.info->name));
+                VN_LOGI("Plugin '{}' is not selected by the product's plugin policy; not loading it", toUtf8(c.info().name));
             }
         }
     }
@@ -1693,20 +1792,20 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&              policy,
         return c.domain == PluginDomain::Product || provider->domain == PluginDomain::Shared;
     };
 
-    std::vector<const Candidate*> planned;
+    std::vector<Candidate*> planned;
     planned.reserve(selected.size());
     for (bool progressed = true; progressed;) {
         progressed = false;
-        for (const Candidate* c : selected) {
-            if (findSatisfied(c->info->name) != nullptr) {
+        for (Candidate* c : selected) {
+            if (findSatisfied(c->info().name) != nullptr) {
                 continue;
             }
-            const bool ready = std::all_of(c->info->dependencies.begin(), c->info->dependencies.end(), [&](const String& dep) {
+            const bool ready = std::all_of(c->info().dependencies.begin(), c->info().dependencies.end(), [&](const String& dep) {
                 return dependencySatisfied(*c, dep);
             });
             if (ready) {
                 planned.push_back(c); // its dependencies are in the set: it may join it
-                satisfied.push_back(Satisfied{ c->info->name, c->domain });
+                satisfied.push_back(Satisfied{ c->info().name, c->domain });
                 progressed = true;
             }
         }
@@ -1725,12 +1824,12 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&              policy,
     };
 
     std::vector<LoadProblem> problems;
-    for (const Candidate* c : selected) {
-        if (findSatisfied(c->info->name) != nullptr) {
+    for (Candidate* c : selected) {
+        if (findSatisfied(c->info().name) != nullptr) {
             continue; // planned
         }
-        LoadProblem problem{ c->info->name };
-        for (const auto& dep : c->info->dependencies) {
+        LoadProblem problem{ c->info().name };
+        for (const auto& dep : c->info().dependencies) {
             if (const Satisfied* provider = findSatisfied(dep); provider != nullptr) {
                 if (c->domain == PluginDomain::Shared && provider->domain != PluginDomain::Shared) {
                     problem.cross_domain.push_back(dep);
@@ -1828,8 +1927,31 @@ bool instantiatePlugins(const LoadPlan& plan, StartupProgress* startup, std::vec
         startup->stage(translate("appfw", "Loading plugins"), static_cast<double>(plan.planned.size()));
     }
 
-    for (const Candidate* candidate : plan.planned) {
-        const String& name = candidate->info->name;
+    for (Candidate* candidate : plan.planned) {
+        // A candidate discovered from its blob has not been mapped yet: the blob answered what the plugin is without
+        // loading it, and only now is the module asked to run. Mapping it here also re-reads the metadata through the
+        // entry points, so the library stays the authority - a blob that disagrees is reported, and the library wins
+        // (the rule an installed.d registration already follows).
+        if (candidate->lib == nullptr) {
+            const QueriedLibrary queried = queryLibrary(candidate->path);
+            if (!queried.isUsable()) {
+                VN_LOGE("Plugin '{}' could not be loaded from '{}': its metadata was read from the module, but the library is not usable now",
+                        toUtf8(candidate->info().name),
+                        toUtf8(candidate->path));
+                return false;
+            }
+            if (queried.info->name != candidate->info().name || queried.info->uuid != candidate->info().uuid ||
+                queried.info->version != candidate->info().version) {
+                VN_LOGW("Plugin '{}' at '{}': its metadata blob disagrees with the library; the library wins",
+                        toUtf8(queried.info->name),
+                        toUtf8(candidate->path));
+            }
+            candidate->lib          = queried.lib;
+            candidate->library_info = queried.info;
+            candidate->framework_version = queried.framework_version;
+        }
+
+        const String& name = candidate->info().name;
 
         // Cancellation: a boot that was asked to stop installs no further plugin (the caller decides what happens to
         // the ones already created: an application-level cancellation unloads them).
@@ -2008,8 +2130,8 @@ vn::async::Task<bool> PluginManager::loadAllAsync()
 
     // One policy snapshot for the whole pass: the same answer for the scan and for the dependency report.
     const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
-    const std::vector<Candidate> candidates = collectCandidates(policy, d->discovered, d->unavailable, d->plugins);
-    const LoadPlan               plan       = resolveLoadPlan(policy, candidates, d->plugins, d->discovered);
+    std::vector<Candidate> candidates = collectCandidates(policy, d->discovered, d->unavailable, d->plugins);
+    const LoadPlan         plan       = resolveLoadPlan(policy, candidates, d->plugins, d->discovered);
 
     // The language every catalog of this batch is installed in: one fact, read from the application that resolved it
     // instead of being kept a second time here.
@@ -2030,7 +2152,7 @@ vn::async::Task<bool> PluginManager::loadAllAsync()
             // the instance is the manager's own step (Plugin::setInfo() is private; the file-local
             // creation step above cannot reach it).
             for (std::size_t i = 0; i < created.size(); ++i) {
-                created[i].plugin->setInfo(*plan.planned[i]->info);
+                created[i].plugin->setInfo(plan.planned[i]->info());
             }
             batch_ready = co_await runLifecycle(created, startup);
         }

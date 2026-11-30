@@ -24,7 +24,10 @@ class CliProductFixture : public Plugin {
 
 VN_OBJECT_META_IMPL(CliProductFixture, Plugin)
 
-VN_DECLARE_PLUGIN(CliProductFixture,
+// Dynamic metadata: the description is built from what the plugin links (the private dependency this fixture proves),
+// which is not a constant expression - so this module carries no metadata blob and is discovered by loading it. That
+// is also the case that keeps the fallback path honest.
+VN_DECLARE_PLUGIN_DYNAMIC(CliProductFixture,
                   u8"7d2c9b61-4e8a-4f0b-9c35-1a6d5e8f2b47",
                   u8"cli_product_fixture",
                   u8"CLI product fixture",
