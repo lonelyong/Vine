@@ -14,14 +14,14 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # PreviewFit.hpp is a pure-arithmetic helper of the demo
                                              # (it lives in the plugin's src/, like the private appfw
                                              # header below) so its unit test can include it directly.
-                                             ${CMAKE_SOURCE_DIR}/src/plugins/demo_plugin/src
+                                             ${CMAKE_SOURCE_DIR}/src/apps/vntest/plugins/demo_plugin/src
                                              # ModelDocument.hpp / ModelInfoPanel.hpp / TestModelData.hpp /
                                              # MeshFileOpener.hpp of the model_viewer plugin: the info panel is a
                                              # header-only Control (no metadata, no signals) and the file opener is
                                              # a header-only function precisely so this test can drive them
                                              # without loading the plugin - the plugin's load() registers exactly
                                              # those functions.
-                                             ${CMAKE_SOURCE_DIR}/src/plugins/model_viewer/src
+                                             ${CMAKE_SOURCE_DIR}/src/apps/model-viewer/plugins/model_viewer/src
                                              # ShadingModeCommands.hpp of the shared shell: the display
                                              # commands live there, and the cases include the plugin's
                                              # own path.
@@ -39,7 +39,7 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
 # nothing here dlopens model_viewer (the sandbox cases load app_shell / test_plugin): if one ever
 # does, the payload metadata has to move out of this target again.
 target_sources(${TEST_NAME}
-    PRIVATE ${CMAKE_SOURCE_DIR}/src/plugins/model_viewer/src/ModelPayload.cpp
+    PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/model-viewer/plugins/model_viewer/src/ModelPayload.cpp
             # The shell's display commands: the cases register and run them through a REAL command manager
             # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is

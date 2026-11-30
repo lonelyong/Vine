@@ -18,9 +18,13 @@
 # @param PRODUCT          Optional. Names the product plugin domain `plugins/vine/<product_id>` instead of the
 #                         shared root `plugins/vine`. One keyword decides three facts that must agree: the build-tree
 #                         directory, the install destination and the RUNPATH depth (`<id>` adds one path segment,
-#                         so the root gains one `../`). The id must match the product's `AppConfig::product_id`; the
-#                         helper cannot compare them because a plugin directory is configured outside the product's
-#                         CMake scope, so a mismatch is what the manager listing shows (appfw-app-hosts.md §6.17).
+#                         so the root gains one `../`).
+#                         Inside a product root (`src/apps/<id>/plugins/`, opened by `vn_begin_product`) the keyword is
+#                         inherited from the directory and is never written: the ownership is the tree, so it cannot
+#                         drift from the product that owns it. The keyword stays for the two callers configured outside
+#                         such a root - a test fixture that models an installed plugin, and a plugin built for a host
+#                         that is not in this tree - and the id must then match the product's `AppConfig::product_id`
+#                         (a mismatch is what the manager listing shows, appfw-app-hosts.md §6.17).
 # @param NO_INSTALL       Writes no install rule. For test fixtures: they deploy into the same root, through the same
 #                         rule, but must never reach a distribution. It is not a deployment mode - a product plugin is
 #                         installed.
@@ -133,6 +137,17 @@ endfunction()
 
 function(vn_add_plugin target_name_var short_name)
     cmake_parse_arguments(ARG "NO_INSTALL" "PRODUCT" "PRIVATE_TARGETS;PRIVATE_FILES" ${ARGN})
+    # Inside a product root the domain is the directory's, so PRODUCT is inherited and never repeated (G1). The two
+    # directions are checked here rather than trusted: a plugin that names another product would install itself into
+    # that product's root while living in this one's tree.
+    if(DEFINED ARG_PRODUCT AND DEFINED VN_PRODUCT_ID AND NOT "${VN_PRODUCT_ID}" STREQUAL ""
+            AND NOT "${ARG_PRODUCT}" STREQUAL "${VN_PRODUCT_ID}")
+        message(SEND_ERROR
+            "vn_add_plugin(${short_name}): PRODUCT '${ARG_PRODUCT}' disagrees with the enclosing product root "
+            "'${VN_PRODUCT_ID}'; a plugin in a product's tree belongs to that product")
+    elseif(NOT DEFINED ARG_PRODUCT AND DEFINED VN_PRODUCT_ID AND NOT "${VN_PRODUCT_ID}" STREQUAL "")
+        set(ARG_PRODUCT "${VN_PRODUCT_ID}")
+    endif()
     set(has_product FALSE)
     if(DEFINED ARG_PRODUCT)
         if("${ARG_PRODUCT}" STREQUAL "")

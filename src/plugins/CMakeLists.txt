@@ -1,9 +1,9 @@
-# Plugin domains: `app_shell` and `gfx_backend_vk` are shared - every product loads one shell and one render backend,
-# so they install once into plugins/vine. A content plugin belongs to the product that gives it meaning: demo_plugin and
-# test_plugin are the vntest harness' own content, model_viewer is the model-viewer product's, and each installs under
-# plugins/vine/<product_id>, where no other product discovers it.
+# The shared plugin domain: a plugin here is one artefact every product discovers, and it installs once into
+# plugins/vine. That is the whole test for membership - a plugin that is only one product's content lives in that
+# product's own tree instead (src/apps/<product_id>/plugins/, where vn_begin_product states its domain), so nothing
+# here names a PRODUCT and no product's content appears here.
+#
+# app_shell: the GUI shell every windowed product loads, and the console product must be able to load too.
+# gfx_backend_vk / gfx_backend_d3d12: render backends, one per platform.
 add_subdirectory(app_shell)
-add_subdirectory(demo_plugin)
-add_subdirectory(model_viewer)
-add_subdirectory(test_plugin)
 add_subdirectory(gfx_backend_vk)

@@ -284,7 +284,7 @@ An unknown switch is ignored (the crashing process may be a newer build). Withou
 - `src/base/crash/sdk/vine/crash/CrashHandler.hpp` — the contract.
 - `src/base/crash/src/` — the library (`vn::Crash`): `CrashCaptureWindows.cpp` (SEH filter / minidump / starting the handler), `CrashCaptureLinux.cpp` (sigaction / report / starting the handler), `ImageTable.cpp` (`/proc/self/maps` → the image table), `ReportRender.cpp`, `ReportParse.cpp`, `CrashHandler.cpp` (platform-neutral `install`/`uninstall` dispatch).
 - `src/base/crash/handler/` — the window process: `mainWin.cpp`/`mainLinux.cpp` (entry points), `SymbolizeWin.cpp`/`SymbolizeLinux.cpp` (symbolization), `CrashWindowWin.cpp`/`CrashWindowX11.cpp` (the window), `ReportText.cpp` (the text layout shared by both platforms), `Text.cpp` (files and paths: wide / narrow overloads, UTF-16 on Windows and UTF-8 on POSIX).
-- `src/apps/vntest/src/main.cpp` — the only call site (installed first); `tests/test_crash/` — the cases.
+- `src/apps/vntest/gui/src/main.cpp` — the only call site (installed first); `tests/test_crash/` — the cases.
 
 ### 10.2 Documents and ADRs
 

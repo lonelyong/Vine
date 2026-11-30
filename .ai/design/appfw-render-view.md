@@ -290,4 +290,4 @@ New code uses the interface of §4 only.
 ### 10.3 External material
 
 - Host usage: `docs/guides/render-views.md`
-- The reference picking implementation: `src/plugins/model_viewer/src/ModelRenderView.hpp`
+- The reference picking implementation: `src/apps/model-viewer/plugins/model_viewer/src/ModelRenderView.hpp`

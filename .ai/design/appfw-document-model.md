@@ -283,4 +283,4 @@ The core document model, opening and saving, the type metadata, the view layer a
 ### 10.3 External material
 
 - `src/base/iobase`'s `Vfs` / `Result` / `IoError`.
-- The reference implementation in `src/plugins/model_viewer/`.
+- The reference implementation in `src/apps/model-viewer/plugins/model_viewer/`.

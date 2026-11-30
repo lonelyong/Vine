@@ -3,7 +3,7 @@
 > **Status**: draft
 > **Last verified**: 2026-11-30
 > **Scope**: `vntest-cli`, the console front end of the `vntest` test-harness product: console target, identity, invocation grammar, options, exit codes, command dispatch, REPL, configuration and output streams. The host contract it consumes is `appfw-app-hosts.md`.
-> **Sources**: `src/apps/vntest-cli/main.cpp`, `src/apps/vntest-cli/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `tests/test_appfw`.
+> **Sources**: `src/apps/vntest/cli/main.cpp`, `src/apps/vntest/cli/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `tests/test_appfw`.
 > **Backlog**: `../backlog/appfw-cli.md`
 
 ## 1. Overview
@@ -51,7 +51,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 2.1 A separate console front end (G1, G7)
 
-- What: `vntest-cli` is a target under `src/apps`, installed next to `vntest`, not a plugin inside it. It declares the same product id (`vn_add_product(... ID vntest NAME vntest-cli)`), so both front ends scan `plugins/vine/vntest` and one install of a content plugin serves both.
+- What: `vntest-cli` is a front end inside the harness product root (`src/apps/vntest/cli/`), installed next to `vntest`, not a plugin inside it. The root states the product id once (`vn_begin_product(vntest)`), so this front end passes only its own file name (`vn_add_product(... CONSOLE NAME vntest-cli)`); both front ends scan `plugins/vine/vntest` and one install of a content plugin serves both.
 - Why: a plugin cannot own `argv`, the exit code, the process identity or the decision not to create a `QApplication`. A `--headless` mode on `vntest` would still carry the GUI's identity, arguments and startup frame into every console run.
 - Boundary: the CLI shares libraries and plugins with the GUI; it does not share the GUI's process or its shell. The id is the product (one plugin domain), the name is the front end (one executable).
 
@@ -146,7 +146,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 3.1.1 F1 Console target
 
-- **Behaviour**: `vn_add_product(VnTestCli CONSOLE ID vntest NAME vntest-cli)` configures `OUTPUT_NAME vntest-cli`, `WIN32_EXECUTABLE FALSE`, `FOLDER vine/apps`, and installs to `${CMAKE_INSTALL_BINDIR}`. The id selects the product plugin root `plugins/vine/vntest`, shared with the GUI front end. The version `--version` prints is the project's (`PROJECT_VERSION`), applied once by the shared identity unit.
+- **Behaviour**: `vn_add_product(VnTestCli CONSOLE NAME vntest-cli)` configures `OUTPUT_NAME vntest-cli`, `WIN32_EXECUTABLE FALSE`, `FOLDER vine/apps`, and installs to `${CMAKE_INSTALL_BINDIR}`. The product id comes from the root one directory up (`vn_begin_product(vntest)`, inherited), and it selects the product plugin root `plugins/vine/vntest`, shared with the GUI front end. The version `--version` prints is the project's (`PROJECT_VERSION`), applied once by the shared identity unit.
 - **Constraints** (C1, C2): console subsystem; no `QApplication` in the process; `AppConfig::product_id = "vntest"`.
 - **Requirements** (R1): `vntest-cli --version` writes to stdout on Windows and Linux.
 - **Acceptance** (T1, T14): CTest smoke sees the version line.
@@ -454,10 +454,10 @@ Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, co
 
 ### 10.1 Code
 
-- `src/apps/vntest-cli/main.cpp`, `src/apps/vntest-cli/CMakeLists.txt`: the console product entry and target.
+- `src/apps/vntest/cli/main.cpp`, `src/apps/vntest/cli/CMakeLists.txt`: the console front end's entry and target; `src/apps/vntest/CMakeLists.txt`: the product root that states the shared product id (both front ends inherit it).
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the identity both front ends share; `src/apps/common/CMakeLists.txt`: its target.
 - `src/fw/appfw/src/cli/CliSigintWatcher.hpp`, `CliSigintWatcher.cpp`: the Ctrl-C watcher (self-pipe + `QSocketNotifier`, console control handler + `QWinEventNotifier`), owned by `CliApplication`.
-- `tests/test_cli/SigintCancels.cmake`: T11's POSIX-only signal harness; `src/plugins/test_plugin/src/commands/WaitCommand.hpp` (`test_wait`): the cancellation-aware fixture.
+- `tests/test_cli/SigintCancels.cmake`: T11's POSIX-only signal harness; `src/apps/vntest/plugins/test_plugin/src/commands/WaitCommand.hpp` (`test_wait`): the cancellation-aware fixture.
 - `tests/test_cli/product_plugin`: the T32 product-domain fixture (plugin plus the lib/ dependency that proves the RUNPATH depth).
 - `Application.hpp`, `Application.cpp`: boot, `run()`, `exit()`, `started()`, `productId()` and shutdown.
 - `PluginManager.hpp`, `PluginManager.cpp`: shared/product discovery and domain-aware install.
@@ -483,16 +483,16 @@ src/fw/appfw/src/cli/CliOutput.hpp
 src/fw/appfw/src/cli/CliOutput.cpp
 src/fw/appfw/src/cli/CliReplCommand.hpp
 src/fw/appfw/src/cli/CliReplCommand.cpp
-src/apps/vntest-cli/main.cpp
-src/apps/vntest-cli/CMakeLists.txt
+src/apps/vntest/cli/main.cpp
+src/apps/vntest/cli/CMakeLists.txt
 tests/test_cli/
 ```
 
-A shared product-identity unit under `src/apps/common` carries the facts both front ends share (`apps::productConfig()`, `apps::buildKind()`, `apps::crashIdentityLine()`); `src/apps/vntest-cli/main.cpp` supplies only the display name, product id and description. The T32 fixture for the product domain is `tests/test_cli/product_plugin` (built with `vn_add_plugin(... PRODUCT vntest NO_INSTALL)`).
+A shared product-identity unit under `src/apps/common` carries the facts both front ends share (`apps::productConfig()`, `apps::buildKind()`, `apps::crashIdentityLine()`); `src/apps/vntest/cli/main.cpp` supplies only the display name, product id and description. The T32 fixture for the product domain is `tests/test_cli/product_plugin` (built with `vn_add_plugin(... PRODUCT vntest NO_INSTALL)`, which names the domain explicitly because it is configured outside the product's tree).
 
 ### 10.2 Documents and ADRs
 
-- `appfw-app-hosts.md` §2.2, §2.3, §2.8, §2.9, §2.11, §2.14, §2.15, §5.1, §6.5, §6.7, §9.3: the host contract, persistence, plugin domains and migration.
+- `appfw-app-hosts.md` §2.2, §2.3, §2.8, §2.9, §2.11, §2.14, §2.15, §2.16, §5.1, §6.5, §6.7, §9.3: the host contract, persistence, plugin domains, the product root and migration.
 - `../decisions/ADR-2026-11-29-command-availability-is-declared.md`: why a command declares requirements and the body keeps the final check.
 - `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md`: why a shared plugin is installed once and a product plugin lives under `plugins/vine/<product_id>`.
 - `../decisions/ADR-2026-11-30-the-host-is-a-test-harness.md`: why the front ends are `vntest` / `vntest-cli`, why they share one product id, and why `demo_plugin` / `test_plugin` are that product's content.

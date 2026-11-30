@@ -5,9 +5,10 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-# PRODUCT vntest: the harness' own probe plugin. It provides the commands and the cancellable wait the vntest front ends
-# exercise (test_wait), so it installs under plugins/vine/vntest and stays out of every other product's tree.
-vn_add_plugin(TEST_PLUGIN_TARGET test_plugin PRODUCT vntest)
+# The harness' own probe plugin: it provides the commands and the cancellable wait the vntest front ends exercise
+# (test_wait). Its domain is the directory - src/apps/vntest/plugins/, opened by vn_begin_product(vntest) - so it passes
+# no PRODUCT and installs under plugins/vine/vntest, out of every other product's tree.
+vn_add_plugin(TEST_PLUGIN_TARGET test_plugin)
 
 set_target_properties(${TEST_PLUGIN_TARGET} PROPERTIES
     AUTOMOC ON

@@ -1,4 +1,75 @@
-# vn_add_product — one installed application: its subsystem, name, grouping and install rule.
+# vn_begin_product — a product root: the one directory that owns a product's front ends and its own plugins.
+#
+# Usage:
+#
+#     vn_begin_product(<product_id>)
+#
+# @param product_id  Stable, lower-case, path-safe product id; it must equal the name of the directory this is called
+#                    from (the directory states the domain - G12).
+#
+# A product is a composition, not a layer: it ships one or more front ends (a GUI, a console) and the content plugins
+# that give it meaning. Those plugins belong to the product and to nothing else, and the ownership has to be a fact the
+# build can check rather than a string each plugin repeats - which is what this root is for. From here on:
+#
+# - `vn_add_product(<target> GUI|CONSOLE [NAME <exe>])` in a subdirectory takes the id from this root, not an `ID`;
+# - `vn_add_plugin(<var> <short_name>)` in `plugins/` takes `PRODUCT` from this root the same way.
+#
+# Both literals therefore disappear from a product's own tree: one directory, one id, no second copy that can drift
+# (G1). A plugin that had to name its product could name one that does not exist, and no call could compare the two
+# because the two were configured in unrelated scopes; the directory makes that unexpressible instead of unverified
+# (Fixing a Finding, "the duplicated answer IS the finding").
+#
+# The id is handed down as the variable `VN_PRODUCT_ID` in this directory's scope: a subdirectory (and its
+# subdirectories) inherits it, a sibling does not. Nesting is refused - a product root inside another product root
+# would state two domains for the same plugins.
+function(vn_begin_product product_id)
+    if(DEFINED VN_PRODUCT_ID AND NOT "${VN_PRODUCT_ID}" STREQUAL "")
+        message(FATAL_ERROR
+            "vn_begin_product(${product_id}): already inside product root '${VN_PRODUCT_ID}'; a product's plugins have "
+            "one owner")
+    endif()
+    _vn_require_product_id(begin_product "${product_id}")
+    get_filename_component(_vn_product_dir "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
+    if(NOT "${_vn_product_dir}" STREQUAL "${product_id}")
+        message(FATAL_ERROR
+            "vn_begin_product(${product_id}): the directory is '${_vn_product_dir}'; the product root's name is its id "
+            "(src/apps/<product_id>/), so the tree and the plugin domain cannot disagree")
+    endif()
+    set(VN_PRODUCT_ID "${product_id}" PARENT_SCOPE)
+endfunction()
+
+# _vn_require_product_id — the one validation every product id passes, whoever declares it.
+#
+# A product id becomes a directory name (`plugins/vine/<id>`) and a plugin's product id becomes the same string, so it
+# has to be path-safe; it also shares one slot below the plugin root with a plugin's private directory
+# (`<root>/<id>` versus `<root>/<short_name>/`), so the two namespaces must not meet (appfw-plugin-system.md 2.7).
+# Recording the id here is what lets the reverse check in vn_add_plugin() see it.
+#
+# A macro, not a function: message(FATAL_ERROR) has to end the configure in the caller's file, and a function would
+# leave its `_vn_*` temporaries behind while the caller still needs the registered list.
+macro(_vn_require_product_id caller product_id)
+    if("${product_id}" STREQUAL "")
+        message(FATAL_ERROR "vn_${caller}(): a product needs an id")
+    endif()
+    if(NOT "${product_id}" MATCHES "^[a-z0-9][a-z0-9_-]*$")
+        message(FATAL_ERROR
+            "vn_${caller}(): ID '${product_id}' is not a path-safe product id (lower-case letters, digits, '-' and '_')")
+    endif()
+    get_property(_vn_plugin_names GLOBAL PROPERTY VN_PLUGIN_SHORT_NAMES)
+    if(DEFINED _vn_plugin_names AND "${product_id}" IN_LIST _vn_plugin_names)
+        message(FATAL_ERROR
+            "vn_${caller}(): ID '${product_id}' is also a plugin's short name; the product root plugins/vine/${product_id} "
+            "would be that plugin's private directory")
+    endif()
+    get_property(_vn_known_products GLOBAL PROPERTY VN_PRODUCT_IDS)
+    if(DEFINED _vn_known_products AND "${product_id}" IN_LIST _vn_known_products)
+        message(FATAL_ERROR
+            "vn_${caller}(): product id '${product_id}' is declared twice; one directory is a product's root")
+    endif()
+    set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_IDS "${product_id}")
+endmacro()
+
+# vn_add_product — one installed front end: its subsystem, name, grouping and install rule.
 #
 # Usage:
 #
@@ -7,14 +78,16 @@
 # @param target  The executable target, already created by add_executable() / qt_add_executable().
 # @param kind    GUI: a windowed product (WIN32_EXECUTABLE TRUE, a macOS bundle). CONSOLE: stdout/stderr stay attached on
 #                Windows (WIN32_EXECUTABLE FALSE), which is the whole reason a console product exists.
-# @param ID      Optional stable, lower-case, path-safe product id. It names the product plugin domain
-#                `plugins/vine/<product_id>` and the `AppConfig::product_id` the host must declare.
-#                The id is published to the target's C++ as the `VN_PRODUCT_ID` definition (empty when the product has
-#                none), which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the app reads its own id from
-#                the build instead of stating it a second time, so the two cannot disagree (appfw-app-hosts.md §2.10).
-#                It is also readable as the target property `VN_PRODUCT_ID`, so a consumer that has to model the
-#                product - a test host, a deploy script - names it once, here, instead of repeating the literal.
-#                Omitted: the product scans the shared plugin domain only.
+# @param ID      Optional product id, for a product whose root does not declare one (`vn_begin_product`): a single-file
+#                host, or an application built outside this tree. Inside a product root the id is inherited and this
+#                keyword is never written - a second spelling could only disagree with the directory it lives in.
+#                The id names the product plugin domain `plugins/vine/<product_id>` and the `AppConfig::product_id` the
+#                host must declare. It is published to the target's C++ as the `VN_PRODUCT_ID` definition (empty when
+#                the product has none), which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the app reads its
+#                own id from the build instead of stating it a second time, so the two cannot disagree
+#                (appfw-app-hosts.md §2.10). It is also readable as the target property `VN_PRODUCT_ID`, so a consumer
+#                that has to model the product - a test host, a deploy script - names it once, here, instead of
+#                repeating the literal. Omitted: the product scans the shared plugin domain only.
 # @param NAME    Optional executable file name (OUTPUT_NAME). Defaults to the id, then to the target's name. The id is
 #                a plugin domain and NAME is a file, so one product can ship two front ends - a GUI and a console -
 #                that share every product plugin while keeping their own executable name.
@@ -35,23 +108,23 @@ function(vn_add_product target kind)
     endif()
 
     if(DEFINED ARG_ID AND NOT "${ARG_ID}" STREQUAL "")
-        # The id is a directory name (plugins/vine/<id>): lower-case ASCII, digits, '-' and '_'. Rejecting the rest here
-        # is cheaper than a runtime discovery that silently scans nothing (N12).
-        if(NOT ARG_ID MATCHES "^[a-z0-9][a-z0-9_-]*$")
-            message(FATAL_ERROR
-                "vn_add_product(${target}): ID '${ARG_ID}' is not a path-safe product id "
-                "(lower-case letters, digits, '-' and '_')")
+        if(DEFINED VN_PRODUCT_ID AND NOT "${VN_PRODUCT_ID}" STREQUAL "")
+            # Inside a product root the id is already stated (and registered) one directory up. Repeating it is
+            # tolerated only when it agrees: a front end whose ID disagrees with its directory would publish
+            # `plugins/vine/<ID>` while being installed inside the root of `<VN_PRODUCT_ID>`.
+            if(NOT "${ARG_ID}" STREQUAL "${VN_PRODUCT_ID}")
+                message(FATAL_ERROR
+                    "vn_add_product(${target}): ID '${ARG_ID}' disagrees with the enclosing product root "
+                    "'${VN_PRODUCT_ID}'; the front end inside a root states no id")
+            endif()
+            set(product_id "${ARG_ID}")
+        else()
+            _vn_require_product_id(add_product "${ARG_ID}")
+            set(product_id "${ARG_ID}")
         endif()
-        # The product root and a plugin's private directory share one slot below the plugin root, so the id must not be
-        # a plugin's short name; vn_add_plugin() checks the other direction with the same list (appfw-plugin-system.md 2.7).
-        get_property(_vn_plugin_names GLOBAL PROPERTY VN_PLUGIN_SHORT_NAMES)
-        if(DEFINED _vn_plugin_names AND ARG_ID IN_LIST _vn_plugin_names)
-            message(FATAL_ERROR
-                "vn_add_product(${target}): ID '${ARG_ID}' is also a plugin's short name; the product root "
-                "plugins/vine/${ARG_ID} would be that plugin's private directory")
-        endif()
-        set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_IDS ${ARG_ID})
-        set(product_id "${ARG_ID}")
+    elseif(DEFINED VN_PRODUCT_ID AND NOT "${VN_PRODUCT_ID}" STREQUAL "")
+        # The ordinary in-tree case: the front end states nothing, the root states the id once (G1).
+        set(product_id "${VN_PRODUCT_ID}")
     else()
         set(product_id "")
     endif()
@@ -70,11 +143,6 @@ function(vn_add_product target kind)
     # Consumers that model the product (a test host that must declare the same AppConfig::product_id) read the id from
     # the target instead of restating it: one statement, one owner (G1).
     set_target_properties(${target} PROPERTIES VN_PRODUCT_ID "${product_id}")
-
-    # The caller still sees the id as VN_PRODUCT_ID (a plugin directory or a test may want it), and the target sees the
-    # same value as a definition. The local variable above is what both read: `set(... PARENT_SCOPE)` alone leaves this
-    # scope's variable untouched, so reading VN_PRODUCT_ID here would silently define an empty id.
-    set(VN_PRODUCT_ID "${product_id}" PARENT_SCOPE)
 
     # The build is the one statement of a product's id (G1): it names the product plugin root and, through this
     # definition, the value the app reads (apps/BuildProductId.hpp). The definition is always present - an empty string

@@ -87,9 +87,10 @@
 
 ## CLI (`vntest-cli`)
 
-- Target `src/apps/vntest-cli`, built with `vn_add_product(VnTestCli CONSOLE ID vntest NAME vntest-cli)` (output name `vntest-cli`, console
-  subsystem, install to `bin`); build tree `build/bin/vntest-cli`. Product identity:
-  `AppConfig::name = "Vine"` (shared data), `product_id = "vntest"` (the same id the GUI front end declares), `AppInfo::name = "Vine Test CLI"`.
+- Target `src/apps/vntest/cli`, built with `vn_add_product(VnTestCli CONSOLE NAME vntest-cli)` (output name `vntest-cli`, console
+  subsystem, install to `bin`); build tree `build/bin/vntest-cli`. The product id comes from the root one directory up
+  (`vn_begin_product(vntest)` in `src/apps/vntest/CMakeLists.txt`). Product identity:
+  `AppConfig::name = "Vine"` (shared data), `product_id = "vntest"` (the same id the GUI front end inherits), `AppInfo::name = "Vine Test CLI"`.
 - Shared identity lives in `src/apps/common` (`apps::productConfig()`, `apps::buildKind()`,
   `apps::crashIdentityLine()`); it links into both products and takes the version from `PROJECT_VERSION`.
   `main` supplies only display name, product id and description.
@@ -113,9 +114,18 @@
 
 ## Products and plugin deployment (CMake)
 
-- `vn_add_product(<target> GUI|CONSOLE [ID <id>])` is the one product statement: subsystem, `OUTPUT_NAME` (the id),
-  folder `vine/apps`, install to `CMAKE_INSTALL_BINDIR`, and `VN_PRODUCT_ID` in the caller's scope. `ID` must be
-  path-safe (`[a-z0-9][a-z0-9_-]*`).
+- **A product root is one source directory**: `src/apps/<id>/` holds that product's front ends (`gui/`, `cli/`) and its
+own content plugins (`plugins/<short_name>/`); plugins every product loads stay in `src/plugins/<short_name>`.
+  `vn_begin_product(<id>)` states the id there once (refuses nesting, a non-path-safe id, an id equal to a plugin short
+  name, a duplicate id, and a directory whose name differs from the id) and hands it down as `VN_PRODUCT_ID`.
+  `vn_add_product(<target> GUI|CONSOLE [NAME <exe>])` and `vn_add_plugin(<var> <short_name>)` inherit it, so a front end
+  passes no `ID` and a product plugin passes no `PRODUCT` (`appfw-app-hosts.md` 2.16 /
+  `ADR-2026-11-30-a-products-plugins-live-in-its-directory.md`). `PRODUCT` stays for callers outside a root: the
+  `tests/test_cli/product_plugin` fixture and a plugin built for a host not in this tree.
+- `vn_add_product(<target> GUI|CONSOLE [ID <id>] [NAME <exe>])` is one front end's statement: subsystem, `OUTPUT_NAME`
+  (`NAME`, else the id, else the target name), folder `vine/apps`, install to `CMAKE_INSTALL_BINDIR`, and
+  `VN_PRODUCT_ID` as a compile definition plus the same-named target property. `ID` must be path-safe
+  (`[a-z0-9][a-z0-9_-]*`) and is refused when it disagrees with an enclosing product root.
 - `vn_add_plugin(<target> <short_name> [PRODUCT <id>] [NO_INSTALL])`: shared root `plugins/vine`, product root
   `plugins/vine/<id>`. The build root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` (+ `$<CONFIG>` under a
   multi-config generator), never from an app target; `VN_APP_TARGET` is gone (a stale cache entry is ignored).
@@ -128,13 +138,14 @@
   `VN_HOST_SHIPPED`, plus `PRIVATE_TARGETS` / `PRIVATE_FILES`. An SDK target in `PRIVATE_TARGETS` is a configure error.
   Windows reaches the directory through `PluginManager`'s `addDependencyPath(<module dir>/<stem>)` (the loader's
   `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` alone covers only the module's own directory).
-- **Product id is a build fact**: `vn_add_product(<target> GUI|CONSOLE ID <id>)` states it once (executable name +
-  `plugins/vine/<id>` + the `VN_PRODUCT_ID` definition); the app reads `apps::kProductId`
-  (`src/apps/common/vine/apps/BuildProductId.hpp`, `#error` when the helper was skipped) and never repeats the literal.
-  Gate `check_product_ids` is two rules, both over a `src/apps/<app>` that calls `vn_add_product`: no declared id as a
-  string literal (RULE 1), and every `.product_id` assignment must name `apps::kProductId` (RULE 2, because an app
-  that declares no id but writes one scans a root the build never made). `CMAKE_DEBUG_POSTFIX d` is why deriving it
-  from the executable name is wrong (`appfw-app-hosts.md` 2.10 / N12 / D23).
+- **Product id is a build fact**: `vn_begin_product(<id>)` states it once at the product root, and `vn_add_product`
+  publishes it (executable name + `plugins/vine/<id>` + the `VN_PRODUCT_ID` definition); the app reads
+  `apps::kProductId` (`src/apps/common/vine/apps/BuildProductId.hpp`, `#error` when the helper was skipped) and never
+  repeats the literal. Gate `check_product_ids` is three rules over `src/apps/**`: no declared id as a string literal in
+  a front end's sources (RULE 1), every `.product_id` assignment must name `apps::kProductId` (RULE 2, because an app
+  that declares no id but writes one scans a root the build never made), and no CMakeLists under `src/` may hand
+  `PRODUCT <id>` for an id a product root declares (RULE 3 - the ownership is the directory). `CMAKE_DEBUG_POSTFIX d` is
+  why deriving it from the executable name is wrong (`appfw-app-hosts.md` 2.10 / N12 / D23).
 - Gates now read `cmake/**/*.cmake` and `scripts/**/*.py` for `x.md §N.M` references too (`check_cross_refs`); a
   sentence that must name a dead reference carries `<!-- drift-ok -->` on the same line.
 - **Installing a plugin is a bundle**: `PluginManager::installPlugin()` copies one plugin (the module and its

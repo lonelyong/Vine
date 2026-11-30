@@ -18,7 +18,7 @@ tag `retained/vsg-final`。
 
 ```mermaid
 graph TB
-    Host["宿主 / 应用<br/>（src/apps/vntest/src/main.cpp、app_shell 插件）"]
+    Host["宿主 / 应用<br/>（src/apps/vntest/gui/src/main.cpp、app_shell 插件）"]
     UI["应用框架<br/>（appfw RenderControl、graphics SceneView）"]
     Engine["RenderEngine<br/>pass · target · 接线校验 · 诊断"]
     Scene["场景模型<br/>Node / Group / MatrixTransform / PositionAttitudeTransform / AutoTransform / StateNode / Geometry"]
@@ -1221,7 +1221,7 @@ if (hit.hit) { /* hit.geometry / hit.distance / hit.normal */ }
 - **"选中"不在框架里**：没有选中集合、没有描边/高亮 pass、没有框选 —— picker / intersector 在行业里也是**库**而不是核心
   （VTK 的 `vtkCellPicker` 用的是同一套射线数学、OSG 的 intersector 住在 `osgUtil`、three.js 是 `Raycaster` + 用户代码）。
   "谁被选中、选中长什么样"是业务：参考实现见
-  [ModelRenderView.hpp](../../src/plugins/model_viewer/src/ModelRenderView.hpp)（点击选中 + 换高亮材质）。
+  [ModelRenderView.hpp](../../src/apps/model-viewer/plugins/model_viewer/src/ModelRenderView.hpp)（点击选中 + 换高亮材质）。
 - **落空是一个合法答案**：点空白 = 取消选择。用例若要量"点的是空白"，得先确认那条射线**真的落空**（相机站位留够余量），
   否则量到的是"点中了别的东西"。
 - **换材质不用通知谁**：后端每帧逐条命令重新读材质（比较出差异才重建那份状态），运行期换一次材质不需要 bump revision、
@@ -1595,7 +1595,7 @@ shader 本身是**真文件**（`src/viz/graphics/shaders/builtin_skybox.vert/.f
 | `ShadingPath::Deferred` | `PassStage::Geometry` 的 pass 把内容画进**规范 G-buffer**（4 张彩色：base colour RGBA16F、八面体法线+roughness+metallic RGBA16F、emissive+occlusion RGBA16F、view position RGBA16F，加 D24 深度；发布为 `"GBuffer"`），再用一个 `Shading` 阶段的全屏光照 `FullscreenPass` 作为窗口 pass。有叠加场景时，光照结果先与离屏 composite 合成再呈现（`Transparent` → `Present`）。 |
 
 **demo 的内容是一套词汇表、两条装配线。** 两个示例（forward / deferred）画同一批**切片**，各自只加自己确实画得对的
-那些（规则写在 `DemoScene::buildScene()` 一处，见 `src/plugins/demo_plugin/src/DemoScene.hpp`）：
+那些（规则写在 `DemoScene::buildScene()` 一处，见 `src/apps/vntest/plugins/demo_plugin/src/DemoScene.hpp`）：
 
 | 切片 | forward | deferred |
 | --- | --- | --- |

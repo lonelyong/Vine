@@ -3,7 +3,9 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(Qt6 CONFIG QUIET COMPONENTS LinguistTools)
 qt_standard_project_setup()
 
-vn_add_plugin(MODEL_VIEWER_TARGET model_viewer PRODUCT model-viewer)
+# The model-viewer product's own content plugin: the domain is the directory (src/apps/model-viewer/plugins/, opened by
+# vn_begin_product(model-viewer)), so it passes no PRODUCT and installs under plugins/vine/model-viewer.
+vn_add_plugin(MODEL_VIEWER_TARGET model_viewer)
 
 set_target_properties(${MODEL_VIEWER_TARGET} PROPERTIES
     AUTOMOC ON
