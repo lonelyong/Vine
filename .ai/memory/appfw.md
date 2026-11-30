@@ -128,6 +128,14 @@
   `VN_HOST_SHIPPED`, plus `PRIVATE_TARGETS` / `PRIVATE_FILES`. An SDK target in `PRIVATE_TARGETS` is a configure error.
   Windows reaches the directory through `PluginManager`'s `addDependencyPath(<module dir>/<stem>)` (the loader's
   `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` alone covers only the module's own directory).
+- **Installing a plugin is a bundle**: `PluginManager::installPlugin()` copies one plugin (the module and its
+  `<short_name>/` directory) into `<data>/plugins/<id>/` - `<data>/apps/<product_id>/plugins/<id>/` for the product
+  domain - and writes `installed.d/<id>.plugin` pointing at that directory; `uninstallPlugin()` deletes the
+  registration and that bundle, never the plugin's data. `<id>` is the plugin name, or the module's stem when the
+  name cannot be a file name; a location with no plugin or with more than one is refused. Plugin data moved to
+  `<data>/plugin-data/<name>` (it used to be `<data>/plugins/<name>`, which is now the install root);
+  `Application::pluginInstallDirectory()` answers the root. Nothing below the install root is scanned - a bundle is
+  found through its registration (`appfw-plugin-system.md` 2.7 / F6 / C12 / N8 / N9).
 - Trap: the derivation is deferred with `cmake_language(DEFER CALL)` because the caller links **after** `vn_add_plugin`.
   DEFER re-evaluates its arguments at execution time, where the function's parameters are gone - so the call is built
   through `cmake_language(EVAL CODE ...)` with the values inlined as literals, and empty lists passed as `__VN_NONE__`

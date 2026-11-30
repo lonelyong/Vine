@@ -426,10 +426,11 @@ class VN_APPFW_API Application : public Object {
      * application split Qt uses, for example ~/.local/share/Vine/Vine on Linux and
      * C:/Users/<user>/AppData/Local/Vine/Vine on Windows.
      *
-     * The framework reserves three subdirectories: config/ for the persisted
-     * configuration (defaultConfigFile()), logs/ for log files, plugins/ for
-     * plugin-owned files and installed.d/ for plugin registrations. The directory
-     * is only computed, never created here.
+     * The framework reserves five subdirectories: config/ for the persisted
+     * configuration (defaultConfigFile()), logs/ for log files, plugin-data/ for
+     * plugin-owned files, plugins/ for the plugin bundles installed for this user
+     * and installed.d/ for their registrations. The directory is only computed,
+     * never created here.
      *
      * @return The data directory.
      */
@@ -450,7 +451,7 @@ class VN_APPFW_API Application : public Object {
     /**
      * @brief Returns the root of the plugin-owned data files.
      *
-     * <data directory>/plugins. Each plugin owns the subdirectory named after its
+     * <data directory>/plugin-data. Each plugin owns the subdirectory named after its
      * PluginInfo::name (see PluginLoadContext::ensureDataDirectory()); the name is the
      * plugin identity, so the directory follows a plugin that is installed
      * elsewhere later.
@@ -459,9 +460,35 @@ class VN_APPFW_API Application : public Object {
      * ConfigManager, registered through PluginLoadContext::registerConfigItem().
      * The directory is only computed, never created here.
      *
+     * @note
+     * - Plugin data is separate from the installed plugin itself: uninstalling a plugin (see
+     *   PluginManager::uninstallPlugin()) deletes its bundle and never this directory.
+     * - The folder was named plugins/ before the bundle root took that name; the data written under the
+     *   old path is not migrated.
+     *
      * @return The plugin data root.
      */
     std::filesystem::path pluginDataDirectory() const;
+
+    /**
+     * @brief Returns the root the plugin bundles installed for this user live in.
+     *
+     * <data directory>/plugins, the sibling of the registration directory it is indexed by. Each
+     * PluginManager::installPlugin() call creates one bundle directory below it, named after the
+     * registration id, holding the plugin module and the module's private files
+     * (appfw-plugin-system.md 2.6). Nothing is discovered here directly: a bundle is found through
+     * its installed.d/<id>.plugin registration, exactly like a plugin installed anywhere else.
+     *
+     * A product's bundles live under <data directory>/apps/<product_id>/plugins, beside that
+     * product's installed.d; the manager derives that root (PluginManager::installPlugin() takes
+     * the domain).
+     *
+     * @note
+     * - The directory is only computed, never created here.
+     *
+     * @return The plugin install root.
+     */
+    std::filesystem::path pluginInstallDirectory() const;
 
     /**
      * @brief Returns the per-user plugin registration directory (installed.d).

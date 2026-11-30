@@ -671,46 +671,51 @@ class VN_APPFW_API PluginManager {
     [[nodiscard]] bool setPluginEnabled(const String& name, bool enabled);
 
     /**
-     * @brief Registers a plugin location, so it is found after a restart.
+     * @brief Installs one plugin: copies it into the application's own plugin root and registers the copy.
      *
-     * Writes an installed.d/<id>.plugin file into the registration directory of
-     * the given scope and returns its id: PluginScope::User writes into the
-     * per-user directory (no privileges needed), PluginScope::AllUsers into the
-     * system directory (needs write access, so a normal user gets false and
-     * should be offered the per-user scope instead). PluginScope::BuiltIn is
-     * refused: what ships with the application is not installed by the user.
+     * @details
+     * - The bundle it creates is <install root>/<id>, where the install root is Application::pluginInstallDirectory()
+     *   (<data>/plugins) and, for a product install, <data>/apps/<product_id>/plugins. The module and the private
+     *   directory beside it (a plugin's own files, appfw-plugin-system.md 2.6) are copied unchanged, so the layout the
+     *   build produced is the layout that is installed.
+     * - The call also writes <root>/installed.d/<id>.plugin, pointing at the bundle, so the plugin is found at the next
+     *   start. Nothing is loaded here: use load() to also run it immediately, like the plugin manager dialog does.
+     * - PluginScope::User writes into the per-user directory (no privileges needed), PluginScope::AllUsers into the
+     *   system directory (needs write access, so a normal user gets an empty result and should be offered the per-user
+     *   scope instead). PluginScope::BuiltIn is refused: what ships with the application is not installed by the user.
+     * - The domain selects the root: PluginDomain::Shared installs it for every product, PluginDomain::Product for this
+     *   product only. A product install is refused when no product id is set, because there would be no root to own it.
+     * - One install carries one plugin: a location holding no plugin library, or more than one, is refused. A
+     *   registration written by hand may still point at a whole directory of libraries.
      *
-     * The domain selects the root the file is written into: PluginDomain::Shared
-     * installs it for every product, PluginDomain::Product for this product only
-     * (apps/<product_id>/installed.d). A product install is refused when no
-     * product id is set, because there would be no root to own it.
+     * The id is the plugin name when it can be a file name and the module's stem otherwise; it names both the bundle and
+     * the registration file. It is only an identifier - the identity stays the name and uuid in the library's
+     * PluginInfo (C6) - but it makes a reinstall replace the existing bundle instead of adding a second copy.
      *
-     * The location may be a plugin library file or a directory of libraries,
-     * anywhere on disk. When it holds exactly one plugin, the file is named after
-     * that plugin, otherwise after the location. Registering does not load
-     * anything: the plugin takes part in the next loadAll(). Use load() to also
-     * run a plugin immediately, like the plugin manager dialog does for a trial.
+     * @note
+     * - The bundle is staged and renamed into place, so a failed copy leaves the previous install untouched.
+     * - Installing reads the library's metadata (that is the ABI handshake), so the library is mapped by this call.
      *
-     * The id doubles as the file name inside the registration directory, so it must
-     * be a plain file name: a name with a path separator, ":" or a control
-     * character is refused instead of producing a file outside the directory.
-     *
-     * @param path Library file or directory to register.
-     * @param scope Scope to register it in; defaults to the current user.
-     * @param domain Root to register it in; defaults to the shared domain.
-     * @return The registration id, or an empty string when the path is empty or
-     *         missing, the scope is BuiltIn, a product install has no product id,
-     *         the id is not usable as a file name, or the file could not be written.
+     * @param path Library file or directory holding exactly one plugin library.
+     * @param scope Scope to install it in; defaults to the current user.
+     * @param domain Root to install it in; defaults to the shared domain.
+     * @return The registration id, or an empty string when the path is empty or missing, it holds no plugin library or
+     *         more than one, the library is not a usable Vine plugin, the scope is BuiltIn, a product install has no
+     *         product id, the id is not usable as a file name, the root is not writable or the copy failed.
      */
     [[nodiscard]] String installPlugin(const String& path, PluginScope scope = PluginScope::User, PluginDomain domain = PluginDomain::Shared);
 
     /**
-     * @brief Removes a registration, so its plugin is no longer found.
+     * @brief Uninstalls a plugin: removes its registration and the bundle the install created.
      *
-     * Deletes the installed.d/<id>.plugin file written by installPlugin(). The
-     * counterpart of a registration: it takes effect at the next start, and a
-     * plugin that is currently loaded keeps running until then (see unloadAll()
-     * for the shutdown path).
+     * @details
+     * - The bundle is whatever the registration points at, and it is deleted only while that is a directory inside the
+     *   install root of the same scope and domain. A registration that points at a build tree or at a library the user
+     *   owns is removed on its own; those files are left where they are, because the application did not install them.
+     * - A plugin's data directory (Application::pluginDataDirectory(), one per plugin name) is never touched: user data
+     *   outlives the install.
+     * - It takes effect at the next start; a plugin that is currently loaded keeps running until then (see unloadAll()
+     *   for the shutdown path).
      *
      * @param id Registration id as returned by installPlugin().
      * @param scope Scope the registration was written in.

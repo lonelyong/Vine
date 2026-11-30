@@ -372,7 +372,7 @@ PluginManagerDialog::PluginManagerDialog(vn::appfw::PluginManager* manager)
     data->install_btn->setPopupMode(QToolButton::InstantPopup);
     data->install_btn->setToolButtonStyle(Qt::ToolButtonTextOnly);
     data->install_btn->setToolTip(
-        translate("appfw", "Register a plugin location (a library or a directory, possibly outside the application directory); it is loaded after a restart."));
+        translate("appfw", "Install a plugin (a library, or the directory that holds it); it is copied into your plugin directory and loaded after a restart."));
     auto*    install_menu      = new QMenu(data->install_btn);
     auto*    user_menu         = install_menu->addMenu(translate("appfw", "Current user only"));
     QAction* user_library      = user_menu->addAction(translate("appfw", "A plugin library…"));
@@ -490,7 +490,7 @@ PluginManagerDialog::PluginManagerDialog(vn::appfw::PluginManager* manager)
     data->uninstall_btn = new QPushButton(translate("appfw", "Uninstall plugin"), detail);
     data->toggle_btn->setToolTip(
         translate("appfw", "This only records a preference; it does not touch the running application and takes effect on the next start."));
-    data->uninstall_btn->setToolTip(translate("appfw", "Removes the registration file, so it is not loaded after a restart."));
+    data->uninstall_btn->setToolTip(translate("appfw", "Removes the plugin and its registration, so it is not loaded after a restart."));
 
     auto* action_row = new QHBoxLayout();
     action_row->setSpacing(6);
@@ -656,7 +656,7 @@ PluginManagerDialog::PluginManagerDialog(vn::appfw::PluginManager* manager)
         QAction* toggle_action = menu.addAction(!preference_disabled ? translate("appfw", "Disable the plugin (takes effect after a restart)")
                                                                      : translate("appfw", "Enable the plugin (takes effect after a restart)"));
         toggle_action->setVisible(toggleable);
-        QAction* uninstall_action = menu.addAction(translate("appfw", "Uninstall the plugin (removes the registration, effective after a restart)"));
+        QAction* uninstall_action = menu.addAction(translate("appfw", "Uninstall the plugin (removes it and its registration, effective after a restart)"));
         uninstall_action->setVisible(registration != nullptr);
         QAction* copy_path_action = menu.addAction(translate("appfw", "Copy the library path"));
         copy_path_action->setVisible(entry != nullptr && !entry->path.empty());
@@ -860,8 +860,9 @@ void PluginManagerDialog::installPlugin(vn::appfw::PluginScope scope, bool direc
         return;
     }
 
-    // The location may be a plugin library or a directory of them, anywhere on disk; one native picker cannot return
-    // both, so the caller chooses which one it is. It takes effect at the next start, so nothing is loaded here.
+    // The location may be a plugin library or the directory that holds one, anywhere on disk; one native picker
+    // cannot return both, so the caller chooses which one it is. The plugin is copied into the plugin root the
+    // scope names, so it takes effect at the next start and nothing is loaded here.
     const QString file = directory ? QFileDialog::getExistingDirectory(nullptr, translate("appfw", "Choose a plugin directory"))
                                    : QFileDialog::getOpenFileName(nullptr,
                                                                   translate("appfw", "Choose a plugin library"),
@@ -874,15 +875,15 @@ void PluginManagerDialog::installPlugin(vn::appfw::PluginScope scope, bool direc
     const String path = Convert::fromQString(file);
     const String id   = data->manager->installPlugin(path, scope);
     if (!id.empty()) {
-        data->message_label->setText(translate("appfw", "Registered (") + scopeLabel(scope) + translate("appfw", "); ") + file +
-                                     translate("appfw", ", it is loaded after a restart."));
+        data->message_label->setText(translate("appfw", "Installed (") + scopeLabel(scope) + translate("appfw", "); ") + file +
+                                     translate("appfw", ", it is copied into your plugin directory and loaded after a restart."));
     }
     else if (scope == vn::appfw::PluginScope::AllUsers) {
-        data->message_label->setText(translate("appfw", "Registering for all users failed (administrator rights are required, or the file does not exist): ") +
+        data->message_label->setText(translate("appfw", "Installing for all users failed (administrator rights are required, or the location does not hold a plugin): ") +
                                      file + translate("appfw", "; use \"current user only\" instead."));
     }
     else {
-        data->message_label->setText(translate("appfw", "Registration failed (the file does not exist or the registration directory is not writable): ") +
+        data->message_label->setText(translate("appfw", "Install failed (the location must hold exactly one plugin, and the plugin directory must be writable): ") +
                                      file);
     }
     rescanAndRefresh();
@@ -912,13 +913,13 @@ void PluginManagerDialog::uninstallSelectedPlugin()
         return;
     }
 
-    // Removing the registration takes effect at the next start; a running plugin
-    // keeps running until then (see PluginManager::uninstallPlugin). The domain comes
-    // from the registration: a product registration lives in its own root.
+    // Uninstalling takes effect at the next start; a running plugin keeps running until then (see
+    // PluginManager::uninstallPlugin). The domain comes from the registration: a product registration lives in its
+    // own root.
     const bool removed = data->manager->uninstallPlugin(registration->id, registration->scope, registration->domain);
-    data->message_label->setText(removed ? translate("appfw", "Registration removed (") + scopeLabel(registration->scope) +
+    data->message_label->setText(removed ? translate("appfw", "Uninstalled (") + scopeLabel(registration->scope) +
                                                translate("appfw", "); it is not loaded after a restart.")
-                                         : translate("appfw", "Removing the registration failed: the registration file does not exist or is not writable."));
+                                         : translate("appfw", "Uninstalling failed: the registration file does not exist or is not writable."));
     rescanAndRefresh();
 }
 

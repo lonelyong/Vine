@@ -78,8 +78,9 @@ add_library(vn_plugin_fixture_future MODULE fixtures/FuturePlugin.cpp)
 add_library(vn_plugin_fixture_chain MODULE fixtures/ChainPlugin.cpp)
 add_library(vn_plugin_fixture_loop_a MODULE fixtures/LoopAPlugin.cpp)
 add_library(vn_plugin_fixture_loop_b MODULE fixtures/LoopBPlugin.cpp)
+add_library(vn_plugin_fixture_colon MODULE fixtures/ColonNamePlugin.cpp)
 foreach(fixture vn_plugin_fixture_legacy vn_plugin_fixture_future vn_plugin_fixture_chain
-        vn_plugin_fixture_loop_a vn_plugin_fixture_loop_b)
+        vn_plugin_fixture_loop_a vn_plugin_fixture_loop_b vn_plugin_fixture_colon)
     set_target_properties(${fixture} PROPERTIES PREFIX "" FOLDER test)
     target_link_libraries(${fixture} PRIVATE vn::Appfw)
 endforeach()
@@ -89,9 +90,10 @@ target_compile_definitions(${TEST_NAME} PRIVATE
     VN_FUTURE_ABI_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_future>"
     VN_CHAIN_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_chain>"
     VN_LOOP_A_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_loop_a>"
-    VN_LOOP_B_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_loop_b>")
+    VN_LOOP_B_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_loop_b>"
+    VN_COLON_NAME_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_colon>")
 add_dependencies(${TEST_NAME} vn_plugin_fixture_legacy vn_plugin_fixture_future vn_plugin_fixture_chain
-                 vn_plugin_fixture_loop_a vn_plugin_fixture_loop_b)
+                 vn_plugin_fixture_loop_a vn_plugin_fixture_loop_b vn_plugin_fixture_colon)
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 

@@ -7319,13 +7319,17 @@ class BuiltInPluginDirectoryScope {
     bool                  restored_{ false };
 };
 
-/// 把插件库拷到程序目录之外、注册为"当前用户安装"，并把程序目录临时换成空目录。
+/// 把插件库拷到程序目录之外，再走真实的安装路径（拷进 <数据>/plugins/<id> 并注册为"当前用户安装"），
+/// 并把程序目录临时换成空目录。
 ///
-/// 用来自出一个真实的用户安装场景：沙箱里的插件都是 PluginScope::User，因此可以
-/// 禁用/卸载；析构时卸载并反注册、删目录、还原程序目录（断言失败也不漏）。
+/// 用来自出一个真实的用户安装场景：沙箱里的插件都是 PluginScope::User，因此可以禁用/卸载；析构时
+/// 卸载并反安装、删目录、还原程序目录（断言失败也不漏）。一份库 = 一次安装：安装是"装一个插件"，
+/// 所以这里逐个安装，而不是把一个目录整体注册。
 class UserPluginSandbox {
   public:
-    UserPluginSandbox(vn::appfw::PluginManager* manager, const std::vector<const char*>& stems)
+    /// @param stems     内置树里按文件名前缀找到的插件（Debug 构建的库名带 d 后缀）。
+    /// @param libraries 额外的库文件（依赖链/环等夹具），和 stems 一样先拷进源目录再安装。
+    UserPluginSandbox(vn::appfw::PluginManager* manager, const std::vector<const char*>& stems, const std::vector<std::filesystem::path>& libraries = {})
       : manager_(manager)
     {
         // Copy the libraries while the application directory is still the real
@@ -7334,16 +7338,36 @@ class UserPluginSandbox {
         std::filesystem::remove_all(directory(), ec);
         std::filesystem::create_directories(directory(), ec);
 
+        std::vector<std::filesystem::path> sources;
         for (const char* stem : stems) {
             const auto library = findPluginLibrary(stem);
-            if (library.empty()) {
-                continue;
+            if (!library.empty()) {
+                sources.push_back(library);
             }
-            std::filesystem::copy_file(library, directory() / library.filename(), std::filesystem::copy_options::overwrite_existing, ec);
+        }
+        for (const auto& library : libraries) {
+            if (!library.empty()) {
+                sources.push_back(library);
+            }
         }
 
-        if (manager_ != nullptr) {
-            registration_ = manager_->installPlugin(vn::String(directory().u8string()), vn::appfw::PluginScope::User);
+        for (const auto& library : sources) {
+            const std::filesystem::path staged = directory() / library.filename();
+            std::filesystem::copy_file(library, staged, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec || manager_ == nullptr) {
+                continue;
+            }
+
+            // 安装会拷一份进 <数据>/plugins/<id>：这里装的是"用户手里那份"，和真实安装完全同路。
+            const vn::String id = manager_->installPlugin(vn::String(staged.u8string()), vn::appfw::PluginScope::User);
+            if (id.empty()) {
+                continue;
+            }
+            registrations_.push_back(id);
+            const auto* app = vn::appfw::Application::current();
+            if (app != nullptr) {
+                installed_.emplace_back(staged, app->pluginInstallDirectory() / std::filesystem::path(id.as_std_str()) / library.filename());
+            }
         }
 
         // Only now hide the application directory, so the sandbox plugins are the
@@ -7364,10 +7388,10 @@ class UserPluginSandbox {
             // Ignored on purpose: the sandbox only wants the instances gone and
             // has already reported failures through the test that ran.
             static_cast<void>(manager_->unloadAll());
-            if (!registration_.empty()) {
+            for (const auto& registration : registrations_) {
                 // Ignored on purpose: the sandbox is gone either way and the next
                 // test installs its own registration.
-                static_cast<void>(manager_->uninstallPlugin(registration_, vn::appfw::PluginScope::User));
+                static_cast<void>(manager_->uninstallPlugin(registration, vn::appfw::PluginScope::User));
             }
         }
         std::filesystem::remove_all(directory(), ec);
@@ -7384,14 +7408,28 @@ class UserPluginSandbox {
     UserPluginSandbox(const UserPluginSandbox&)            = delete;
     UserPluginSandbox& operator=(const UserPluginSandbox&) = delete;
 
+    /// 沙箱的源目录（安装前的拷贝所在，等于"用户自己手里那份"）。
     const std::filesystem::path& directory() const
     {
         return directory_;
     }
 
+    /// 第一条安装的注册 id；没有安装成功时为空（用例用它确认安装这一半成功）。
     const vn::String& registration() const
     {
-        return registration_;
+        static const vn::String kNone;
+        return registrations_.empty() ? kNone : registrations_.front();
+    }
+
+    /// 已安装的插件模块（bundle 里那一份），按源库文件名前缀查找；未安装返回空。
+    std::filesystem::path installedLibrary(const char* stem) const
+    {
+        for (const auto& [source, installed] : installed_) {
+            if (source.filename().string().rfind(stem, 0) == 0) {
+                return installed;
+            }
+        }
+        return {};
     }
 
   private:
@@ -7400,10 +7438,11 @@ class UserPluginSandbox {
         return std::filesystem::temp_directory_path() / "vn_sandbox_empty_plugin_dir";
     }
 
-    vn::appfw::PluginManager*                    manager_;
-    std::unique_ptr<BuiltInPluginDirectoryScope> directory_scope_;
-    std::filesystem::path                        directory_{ std::filesystem::temp_directory_path() / "vn_test_plugins" };
-    vn::String                                   registration_;
+    vn::appfw::PluginManager*                                             manager_;
+    std::unique_ptr<BuiltInPluginDirectoryScope>                          directory_scope_;
+    std::filesystem::path                                                 directory_{ std::filesystem::temp_directory_path() / "vn_test_plugins" };
+    std::vector<vn::String>                                               registrations_;
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>>  installed_;
 };
 
 /// 进程内的宿主跳过列表作用域：构造时替换，析构时恢复，避免用例之间互相影响。
@@ -8067,8 +8106,9 @@ TEST(PluginLifecycleTest, UnloadOrderIsReverseDependencyOrder)
     EXPECT_NE(std::find(cycle_order.begin(), cycle_order.end(), u8"b"), cycle_order.end());
 }
 
-// 每个插件一个独立的数据目录：<数据>/<org>/<app>/plugins/<插件名>，
-// 首次调用才创建，键是插件名（插件被搬走/换位置也还是同一个目录）。
+// 每个插件一个独立的数据目录：<数据>/<org>/<app>/plugin-data/<插件名>，
+// 首次调用才创建，键是插件名（插件被搬走/换位置也还是同一个目录），并且和装的 bundle 根分开：
+// 卸载插件只删 bundle，用户的插件数据留下。
 TEST(PluginLifecycleTest, PluginDataDirectoryIsPerPlugin)
 {
     auto* app = GuiEnv::app.get();
@@ -8076,7 +8116,9 @@ TEST(PluginLifecycleTest, PluginDataDirectoryIsPerPlugin)
 
     const auto root = app->pluginDataDirectory();
     EXPECT_EQ(root.parent_path(), app->dataDirectory());
-    EXPECT_EQ(root.filename().string(), "plugins");
+    EXPECT_EQ(root.filename().string(), "plugin-data");
+    EXPECT_NE(root, app->pluginInstallDirectory()) << "插件数据与装的插件是两棵树";
+    EXPECT_EQ(app->pluginInstallDirectory(), app->dataDirectory() / "plugins");
 
     vn::appfw::PluginLoadContext ctx(app, u8"my_plugin");
     const auto                   dir = ctx.ensureDataDirectory();
@@ -8098,8 +8140,8 @@ TEST(PluginLifecycleTest, PluginDataDirectoryIsPerPlugin)
     std::filesystem::remove_all(root, ec);
 }
 
-// 安装 = 在 installed.d 里写一个注册文件：位置可以是程序目录之外的库文件或目录，
-// 没有 ConfigManager 之外的读-改-写，重复安装写同一个文件（幂等），卸载就是删文件。
+// 安装 = 把一个插件拷进 <数据>/plugins/<id> 并写一条注册：源可以在程序目录之外，装出来的 bundle 才是
+// 被扫描、被加载、被卸载的那一份。重复安装同一个插件替换同一份（幂等），卸载删注册和 bundle。
 TEST(PluginLifecycleTest, InstallWritesRegistrationFile)
 {
     auto* app = GuiEnv::app.get();
@@ -8110,60 +8152,92 @@ TEST(PluginLifecycleTest, InstallWritesRegistrationFile)
     if (!builtInPluginDirectoryReady()) {
         GTEST_SKIP() << "plugin directory not built";
     }
+    const auto source = findPluginLibrary("test_plugin");
+    if (source.empty()) {
+        GTEST_SKIP() << "test_plugin library not built";
+    }
 
     std::error_code ec;
     const auto      user_dir = std::filesystem::temp_directory_path() / "vn_user_plugins_test";
     std::filesystem::remove_all(user_dir, ec);
     ASSERT_TRUE(std::filesystem::create_directories(user_dir, ec));
+    const auto source_copy = user_dir / source.filename();
+    ASSERT_TRUE(std::filesystem::copy_file(source, source_copy, std::filesystem::copy_options::overwrite_existing, ec));
 
-    // 注册目录属于应用的数据目录，路径与配置/日志同级。
+    // 注册目录属于应用的数据目录，bundle 根是它的兄弟（installed.d 是索引，plugins 是被索引的东西）。
     const auto registry = app->pluginRegistrationDirectory();
     EXPECT_EQ(registry.parent_path(), app->dataDirectory());
     EXPECT_EQ(registry.filename().string(), "installed.d");
+    const auto install_root = app->pluginInstallDirectory();
+    EXPECT_EQ(install_root.parent_path(), app->dataDirectory());
+    EXPECT_EQ(install_root.filename().string(), "plugins");
 
-    const auto id = pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::User);
-    ASSERT_FALSE(id.empty()) << "注册成功应返回 id";
+    const auto id = pm->installPlugin(vn::String(source_copy.u8string()), vn::appfw::PluginScope::User);
+    ASSERT_FALSE(id.empty()) << "安装成功应返回 id";
     EXPECT_TRUE(std::filesystem::is_directory(registry)) << "注册目录按需创建";
 
     auto registrations = pm->pluginRegistrations();
     ASSERT_EQ(registrations.size(), 1u);
     EXPECT_TRUE(registrations[0].id == id);
-    EXPECT_TRUE(registrations[0].path == vn::String(user_dir.u8string()));
+    EXPECT_TRUE(registrations[0].name == u8"test_plugin") << "安装记录下插件名（id 也从名字来）";
     EXPECT_EQ(registrations[0].scope, vn::appfw::PluginScope::User);
     EXPECT_TRUE(registrations[0].enabled);
     const std::string file_text(reinterpret_cast<const char*>(registrations[0].file.data()), registrations[0].file.size());
     EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(std::u8string(file_text.begin(), file_text.end()))));
-    EXPECT_NE(std::string(reinterpret_cast<const char*>(registrations[0].file.data()), registrations[0].file.size()).find("installed.d"), std::string::npos);
+    EXPECT_NE(file_text.find("installed.d"), std::string::npos);
 
-    // 重复安装同一位置：写同一个文件，仍然只有一条注册。
-    EXPECT_TRUE(pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::User) == id);
+    // 装的是 bundle：注册指向它，模块在里面，源文件原封不动（安装是拷贝，不是搬运）。
+    const auto bundle = install_root / std::filesystem::path(id.as_std_str());
+    const std::filesystem::path registered(std::u8string_view(registrations[0].path.data(), registrations[0].path.size()));
+    EXPECT_EQ(registered, bundle);
+    EXPECT_TRUE(std::filesystem::is_directory(bundle));
+    EXPECT_TRUE(std::filesystem::is_regular_file(bundle / source.filename()));
+    EXPECT_TRUE(std::filesystem::is_regular_file(source_copy)) << "源文件保留";
+
+    // 重复安装同一个插件：同一个 id、同一条注册（替换而不是新增）。
+    EXPECT_TRUE(pm->installPlugin(vn::String(source_copy.u8string()), vn::appfw::PluginScope::User) == id);
     EXPECT_EQ(pm->pluginRegistrations().size(), 1u);
 
-    // 相对路径必须落盘成绝对路径：注册文件是下次启动读的，那时的工作目录未必定是同一个。
+    // 相对路径也接受；记录里永远是绝对路径，因为下次启动的工作目录未必定是同一个。
+    const auto shell_source = findPluginLibrary("app_shell");
+    ASSERT_FALSE(shell_source.empty());
     const auto relative_dir = std::filesystem::temp_directory_path() / "vn_relative_plugins_test";
     std::filesystem::remove_all(relative_dir, ec);
     ASSERT_TRUE(std::filesystem::create_directories(relative_dir, ec));
+    ASSERT_TRUE(std::filesystem::copy_file(shell_source, relative_dir / shell_source.filename(), std::filesystem::copy_options::overwrite_existing, ec));
     const auto previous_directory = std::filesystem::current_path();
     std::filesystem::current_path(std::filesystem::temp_directory_path(), ec);
-    const auto relative_id = pm->installPlugin(u8"vn_relative_plugins_test", vn::appfw::PluginScope::User);
+    const auto relative_id = pm->installPlugin(vn::String::fromUtf8("vn_relative_plugins_test/" + shell_source.filename().string()), vn::appfw::PluginScope::User);
     std::filesystem::current_path(previous_directory, ec);
-    ASSERT_FALSE(relative_id.empty()) << "相对路径也应能注册";
+    ASSERT_FALSE(relative_id.empty()) << "相对路径也应能安装";
     const auto  relative_entries = pm->pluginRegistrations();
     const auto* relative_entry   = findRegistration(relative_entries, relative_id);
     ASSERT_NE(relative_entry, nullptr);
     const std::filesystem::path stored(std::u8string_view(relative_entry->path.data(), relative_entry->path.size()));
     EXPECT_TRUE(stored.is_absolute()) << "注册文件里必须是绝对路径";
-    EXPECT_EQ(stored, std::filesystem::weakly_canonical(relative_dir, ec));
+    EXPECT_EQ(stored, install_root / std::filesystem::path(relative_id.as_std_str()));
     EXPECT_TRUE(pm->uninstallPlugin(relative_id, vn::appfw::PluginScope::User));
+    EXPECT_FALSE(std::filesystem::is_directory(install_root / std::filesystem::path(relative_id.as_std_str()))) << "卸载删掉装出来的 bundle";
     std::filesystem::remove_all(relative_dir, ec);
 
-    // 拒绝的输入：空路径、不存在的路径、BuiltIn 作用域。
+    // 拒绝的输入：空路径、不存在的路径、BuiltIn 作用域，以及"不是恰好一个插件"的位置。
     EXPECT_TRUE(pm->installPlugin({}, vn::appfw::PluginScope::User).empty());
     EXPECT_TRUE(pm->installPlugin(u8"/no/such/plugin/location.so", vn::appfw::PluginScope::User).empty());
     EXPECT_TRUE(pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::BuiltIn).empty());
+    const auto empty_dir = std::filesystem::temp_directory_path() / "vn_empty_plugin_dir";
+    std::filesystem::remove_all(empty_dir, ec);
+    ASSERT_TRUE(std::filesystem::create_directories(empty_dir, ec));
+    EXPECT_TRUE(pm->installPlugin(vn::String(empty_dir.u8string()), vn::appfw::PluginScope::User).empty()) << "没有插件库的位置不能安装";
+    std::filesystem::remove_all(empty_dir, ec);
+    EXPECT_TRUE(std::filesystem::copy_file(shell_source, user_dir / shell_source.filename(), std::filesystem::copy_options::overwrite_existing, ec));
+    EXPECT_TRUE(pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::User).empty())
+        << "一次安装只装一个插件：目录里有两个库时必须拒绝";
+    std::filesystem::remove(user_dir / shell_source.filename(), ec);
     EXPECT_EQ(pm->pluginRegistrations().size(), 1u);
 
     EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User));
+    EXPECT_FALSE(std::filesystem::is_directory(bundle)) << "卸载删掉安装出来的 bundle";
+    EXPECT_TRUE(std::filesystem::is_regular_file(source_copy)) << "源文件不在安装目录里，卸载不碰它";
     EXPECT_TRUE(pm->pluginRegistrations().empty());
     EXPECT_FALSE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User)) << "已删除的注册再删应返回 false";
 
@@ -8205,12 +8279,12 @@ TEST(PluginLifecycleTest, HandWrittenRegistrationCanDisableForAllUsers)
     }
 
     // 同一个插件库在一个进程里只能被加载一次（vine 类型注册是进程级且不可撤销），
-    // 所以这里复用沙箱目录里那一份拷贝，而不是再拷一份。
+    // 所以这里复用沙箱装出来的那一份，而不是再拷一份。
     UserPluginSandbox sandbox(pm, { "app_shell", "test_plugin" });
     ASSERT_FALSE(sandbox.registration().empty());
 
-    const auto copy = sandbox.directory() / source.filename();
-    ASSERT_TRUE(std::filesystem::exists(copy));
+    const auto copy = sandbox.installedLibrary("test_plugin");
+    ASSERT_TRUE(std::filesystem::is_regular_file(copy));
 
     std::error_code ec;
     const auto      registry = app->pluginRegistrationDirectory();
@@ -8258,8 +8332,9 @@ TEST(PluginLifecycleTest, HandWrittenRegistrationCanDisableForAllUsers)
     std::filesystem::remove(file, ec);
 }
 
-// 已注册的位置会参与发现，并且同一插件被多处提供时只出现一次（按插件名去重，
-// 只实例化先找到的那一份）。
+// 已安装的 bundle 会参与发现，并且同一插件被多处提供时只出现一次（按插件名去重，
+// 只实例化先找到的那一份）。第二份副本用一条手写注册接进来：安装是"一个 bundle 一个插件"，
+// 同一个插件再装一次只会替换同一份，所以"同一插件的两份"只能来自注册文件。
 TEST(PluginLifecycleTest, InstalledLocationIsDiscoveredAndDeduplicated)
 {
     auto* app = GuiEnv::app.get();
@@ -8276,20 +8351,27 @@ TEST(PluginLifecycleTest, InstalledLocationIsDiscoveredAndDeduplicated)
         GTEST_SKIP() << "test_plugin library not built";
     }
 
-    // 源 1：沙箱目录（同时把程序目录换成空目录，避免加载程序自带的同名插件）。
+    // 源 1：安装出来的 bundle（同时把程序目录换成空目录，避免加载程序自带的同名插件）。
     UserPluginSandbox sandbox(pm, { "app_shell", "test_plugin" });
     ASSERT_FALSE(sandbox.registration().empty());
-    const auto first_copy = sandbox.directory() / source.filename();
-    ASSERT_TRUE(std::filesystem::exists(first_copy));
+    const auto first_copy = sandbox.installedLibrary("test_plugin");
+    ASSERT_TRUE(std::filesystem::is_regular_file(first_copy));
 
-    // 源 2：另一个目录里的同一插件。它只会被发现，不会被实例化。
+    // 源 2：另一个目录里的同一插件，手写一条注册指向它。它只会被发现，不会被实例化。
     std::error_code ec;
     const auto      second_dir = std::filesystem::temp_directory_path() / "vn_test_plugins_second";
     std::filesystem::remove_all(second_dir, ec);
     ASSERT_TRUE(std::filesystem::create_directories(second_dir, ec));
-    ASSERT_TRUE(std::filesystem::copy_file(source, second_dir / source.filename(), std::filesystem::copy_options::overwrite_existing, ec));
-    const auto second_id = pm->installPlugin(vn::String(second_dir.u8string()), vn::appfw::PluginScope::User);
-    ASSERT_FALSE(second_id.empty());
+    const auto second_copy = second_dir / source.filename();
+    ASSERT_TRUE(std::filesystem::copy_file(source, second_copy, std::filesystem::copy_options::overwrite_existing, ec));
+    const auto registry  = app->pluginRegistrationDirectory();
+    std::filesystem::create_directories(registry, ec);
+    const auto manual = registry / "second_copy.plugin";
+    {
+        std::ofstream stream(manual);
+        ASSERT_TRUE(static_cast<bool>(stream));
+        stream << "path = " << second_copy.string() << "\n";
+    }
 
     // 只观察发现与去重，不加载：一个插件库在一个进程里只能创建一次实例（vine
     // 类型注册是进程级且不可撤销），前面的用例已经把这份拷贝创建过了，所以这里的
@@ -8313,14 +8395,14 @@ TEST(PluginLifecycleTest, InstalledLocationIsDiscoveredAndDeduplicated)
     EXPECT_NE(entry->state, vn::appfw::PluginState::Shadowed);
     EXPECT_TRUE(entry->shadowed_by.empty());
     // 注册按文件名的顺序读取，所以先发现哪一个位置由注册文件名决定。
-    EXPECT_TRUE(entry->path == first_copy || entry->path == second_dir / source.filename());
+    EXPECT_TRUE(entry->path == first_copy || entry->path == second_copy);
 
     const auto* shadowed = candidates[1];
     EXPECT_EQ(shadowed->state, vn::appfw::PluginState::Shadowed);
     EXPECT_FALSE(shadowed->shadowed_by.empty());
-    EXPECT_EQ(shadowed->path, entry->path == first_copy ? second_dir / source.filename() : first_copy);
+    EXPECT_EQ(shadowed->path, entry->path == first_copy ? second_copy : first_copy);
 
-    EXPECT_TRUE(pm->uninstallPlugin(second_id, vn::appfw::PluginScope::User));
+    std::filesystem::remove(manual, ec);
     std::filesystem::remove_all(second_dir, ec);
 }
 
@@ -8394,8 +8476,8 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
     std::filesystem::remove_all(shared_dir, ec);
     std::filesystem::remove_all(product_dir, ec);
     ASSERT_FALSE(copyPluginLibrary("app_shell", shared_dir).empty());
-    const auto product_copy = copyPluginLibrary("app_shell", product_dir);
-    ASSERT_FALSE(product_copy.empty());
+    const auto product_source = copyPluginLibrary("app_shell", product_dir);
+    ASSERT_FALSE(product_source.empty());
 
     BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_domain_empty");
 
@@ -8430,14 +8512,20 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
     const auto copies  = pluginEntriesNamed(entries, u8"app_shell");
     ASSERT_EQ(copies.size(), 2u) << "赢家与副本都要列出";
     EXPECT_EQ(copies[0]->domain, vn::appfw::PluginDomain::Product) << "同作用域内产品压过共享";
-    EXPECT_TRUE(copies[0]->path == product_copy);
+    // 两个域各有一个 bundle：<数据>/plugins/app_shell 与 <数据>/apps/vine-cli/plugins/app_shell。
+    const auto product_bundle = app->dataDirectory() / "apps" / "vine-cli" / "plugins" / "app_shell" / product_source.filename();
+    EXPECT_TRUE(std::filesystem::is_regular_file(product_bundle));
+    EXPECT_TRUE(copies[0]->path == product_bundle) << "赢家是安装出来的产品 bundle";
     EXPECT_EQ(copies[1]->state, vn::appfw::PluginState::Shadowed);
     EXPECT_EQ(copies[1]->domain, vn::appfw::PluginDomain::Shared);
+    EXPECT_TRUE(copies[1]->path == app->pluginInstallDirectory() / "app_shell" / product_source.filename());
     EXPECT_TRUE(copies[1]->shadowed_by == vn::String(copies[0]->path.u8string()));
 
-    // 卸载按 domain 找根：产品注册只能从产品根删。
+    // 卸载按 domain 找根：产品注册只能从产品根删，两边的 bundle 也各删各的。
     EXPECT_TRUE(pm->uninstallPlugin(product_id_value, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
+    EXPECT_FALSE(std::filesystem::is_directory(product_bundle.parent_path()));
     EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+    EXPECT_FALSE(std::filesystem::is_directory(app->pluginInstallDirectory() / "app_shell"));
 
     // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
     built_in.restore();
@@ -8464,15 +8552,18 @@ TEST(PluginLifecycleTest, SharedPluginIsBlockedByAProductOnlyDependency)
     const auto      product_dir = std::filesystem::temp_directory_path() / "vn_plugin_cross_product";
     std::filesystem::remove_all(shared_dir, ec);
     std::filesystem::remove_all(product_dir, ec);
-    ASSERT_FALSE(copyPluginLibrary("test_plugin", shared_dir).empty());
+    const auto shared_source = findPluginLibrary("test_plugin");
+    ASSERT_FALSE(shared_source.empty());
     const std::filesystem::path chain_lib(VN_CHAIN_PLUGIN);
-    ASSERT_TRUE(std::filesystem::copy_file(chain_lib, shared_dir / chain_lib.filename(), std::filesystem::copy_options::overwrite_existing, ec));
     ASSERT_FALSE(copyPluginLibrary("app_shell", product_dir).empty());
 
     BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_cross_empty");
 
-    const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
-    ASSERT_FALSE(shared_id.empty());
+    // 共享域的两个插件各装一次：一次安装只装一个插件，装出来的 bundle 才是被扫描的那一份。
+    const auto shared_registration = pm->installPlugin(vn::String(shared_source.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_FALSE(shared_registration.empty());
+    const auto chain_registration = pm->installPlugin(vn::String(chain_lib.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_FALSE(chain_registration.empty());
 
     ProductIdScope product_id(u8"vine-cli");
     const auto     product_registration =
@@ -8501,7 +8592,8 @@ TEST(PluginLifecycleTest, SharedPluginIsBlockedByAProductOnlyDependency)
     EXPECT_EQ(provider->state, vn::appfw::PluginState::Discovered);
 
     EXPECT_TRUE(pm->uninstallPlugin(product_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
-    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+    EXPECT_TRUE(pm->uninstallPlugin(chain_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+    EXPECT_TRUE(pm->uninstallPlugin(shared_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
 
     // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
     built_in.restore();
@@ -8642,9 +8734,10 @@ TEST(PluginLifecycleTest, LoadAllRollsBackWhenPluginThrows)
     cfg->remove(key);
 }
 
-// 注册 id 会变成 installed.d/<id>.plugin 的文件名，所以不能带路径分隔符或 "："，
-// 也不能为空：否则可能写到注册目录之外，或者写出一个永远不会被扫描的文件。
-TEST(PluginLifecycleTest, InstallRejectsUnusableRegistrationId)
+// 注册 id 会变成 installed.d/<id>.plugin 的文件名：优先用插件名；名字不能当文件名（含 ':'、
+// 路径分隔符）时退回模块的 stem，而不是拼出一个注册目录之外的名字，也不因此拒绝这个插件。
+// 卸载侧只接受文件名，带分隔符、"." 或空的一个都不许碰。
+TEST(PluginLifecycleTest, InstallIdFollowsTheNameOrTheStem)
 {
     auto* app = GuiEnv::app.get();
     ASSERT_NE(app, nullptr);
@@ -8661,25 +8754,31 @@ TEST(PluginLifecycleTest, InstallRejectsUnusableRegistrationId)
 
     std::error_code ec;
 
-    // 以分隔符结尾的目录：取目录名作为 id，而不是因为 filename() 为空
-    // （directory / ""）就拼出一个注册目录之外的文件。
+    // 名字里带 ':'（Windows 的盘符/数据流分隔符）：装得下，id 退回库名。
+    // 库名带构建后缀（Debug 是 …d.so），所以期望值从源文件名本身推出，而不是写死。
+    const std::filesystem::path colon_source(VN_COLON_NAME_PLUGIN);
+    const auto                  id = pm->installPlugin(vn::String(colon_source.u8string()), vn::appfw::PluginScope::User);
+    ASSERT_FALSE(id.empty());
+    EXPECT_TRUE(id == vn::String(colon_source.stem().u8string())) << "名字不能当文件名时退回模块的 stem";
+    const auto  registrations = pm->pluginRegistrations();
+    const auto* entry         = findRegistration(registrations, id);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_TRUE(entry->name == u8"vn:fixture:name") << "注册文件记录真实插件名，id 只是文件名";
+    EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User));
+    EXPECT_EQ(pm->pluginRegistrations().size(), baseline);
+
+    // 卸载侧：id 本身就是文件名，带分隔符 / "." / 空的都必须被拒绝。
+    EXPECT_FALSE(pm->uninstallPlugin(u8"bad/name", vn::appfw::PluginScope::User)) << "带分隔符的 id 必须被拒绝";
+    EXPECT_FALSE(pm->uninstallPlugin(u8"..", vn::appfw::PluginScope::User));
+    EXPECT_FALSE(pm->uninstallPlugin({}, vn::appfw::PluginScope::User));
+
+    // 以分隔符结尾、里面没有插件库的目录：拒绝，且不留注册文件。
     const std::filesystem::path trailing = std::filesystem::temp_directory_path() / "vn_plugins_trailing";
     std::filesystem::create_directories(trailing, ec);
-    const vn::String id = pm->installPlugin(vn::String((trailing / "").u8string()), vn::appfw::PluginScope::User);
-    EXPECT_TRUE(id == u8"vn_plugins_trailing") << "应当取目录名，而不是写出畸形文件名";
-    if (!id.empty()) {
-        EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User));
-    }
+    EXPECT_TRUE(pm->installPlugin(vn::String((trailing / "").u8string()), vn::appfw::PluginScope::User).empty())
+        << "没有插件库的位置不能安装";
     std::filesystem::remove_all(trailing, ec);
-    EXPECT_EQ(pm->pluginRegistrations().size(), baseline) << "临时注册应当被清掉";
-
-    // 名字含 ':'（Windows 上是盘符/数据流分隔符）：拒绝，且不留文件。
-    const std::filesystem::path bad = std::filesystem::temp_directory_path() / "vn_bad:name";
-    std::filesystem::create_directories(bad, ec);
-    EXPECT_TRUE(pm->installPlugin(vn::String(bad.u8string()), vn::appfw::PluginScope::User).empty()) << "含 ':' 的名字必须被拒绝";
-    EXPECT_FALSE(pm->uninstallPlugin(vn::String(u8"bad/name"), vn::appfw::PluginScope::User)) << "带分隔符的 id 也必须被拒绝";
-    EXPECT_EQ(pm->pluginRegistrations().size(), baseline) << "被拒绝的注册不应留下文件";
-    std::filesystem::remove_all(bad, ec);
+    EXPECT_EQ(pm->pluginRegistrations().size(), baseline) << "被拒绝的安装不应留下文件";
 }
 
 // 显式按路径加载的插件不属于任何"扫描会走的目录"：重扫会把发现列表重建一遍，找不到它，但实例还在跑。
@@ -8902,14 +9001,9 @@ TEST(PluginLifecycleTest, DisabledDependencyBlocksDependentsTransitively)
     const auto built_in_test = findPluginLibrary("test_plugin");
     ASSERT_FALSE(built_in_test.empty());
 
-    UserPluginSandbox sandbox(pm, { "app_shell", "test_plugin" });
+    // 第三个夹具（依赖 test_plugin）与其他插件一起安装，它才在扫描范围内。
+    UserPluginSandbox sandbox(pm, { "app_shell", "test_plugin" }, { std::filesystem::path(VN_CHAIN_PLUGIN) });
     ASSERT_FALSE(sandbox.registration().empty());
-
-    // 第三个夹具（依赖 test_plugin）摆进沙箱目录，它才在扫描范围内。
-    std::error_code             ec;
-    const std::filesystem::path chain_lib(VN_CHAIN_PLUGIN);
-    std::filesystem::copy_file(chain_lib, sandbox.directory() / chain_lib.filename(), std::filesystem::copy_options::overwrite_existing, ec);
-    ASSERT_TRUE(std::filesystem::exists(sandbox.directory() / chain_lib.filename()));
 
     ASSERT_TRUE(pm->setPluginEnabled(u8"app_shell", false));
     EXPECT_FALSE(pm->loadAll()) << "有未满足依赖时 loadAll() 必须报失败";
@@ -8933,8 +9027,8 @@ TEST(PluginLifecycleTest, DisabledDependencyBlocksDependentsTransitively)
     EXPECT_EQ(chain->info.dependencies.size(), 1u);
 
     // 显式 load() 不解析依赖：照常加载，只在日志里提醒依赖没在跑。
-    const auto test_lib = sandbox.directory() / built_in_test.filename();
-    ASSERT_TRUE(std::filesystem::exists(test_lib));
+    const auto test_lib = sandbox.installedLibrary("test_plugin");
+    ASSERT_TRUE(std::filesystem::is_regular_file(test_lib));
     EXPECT_NE(pm->load(vn::String(test_lib.u8string())), nullptr) << "显式 load() 不解析依赖";
     EXPECT_TRUE(pm->isLoaded(u8"test_plugin"));
 
@@ -8954,13 +9048,8 @@ TEST(PluginLifecycleTest, UnresolvablePluginsAreSkippedWhileTheRestLoads)
         GTEST_SKIP() << "plugin directory not built";
     }
 
-    UserPluginSandbox sandbox(pm, { "app_shell", "test_plugin" });
+    UserPluginSandbox sandbox(pm, { "app_shell", "test_plugin" }, { std::filesystem::path(VN_CHAIN_PLUGIN) });
     ASSERT_FALSE(sandbox.registration().empty());
-
-    std::error_code             ec;
-    const std::filesystem::path chain_lib(VN_CHAIN_PLUGIN);
-    std::filesystem::copy_file(chain_lib, sandbox.directory() / chain_lib.filename(), std::filesystem::copy_options::overwrite_existing, ec);
-    ASSERT_TRUE(std::filesystem::exists(sandbox.directory() / chain_lib.filename()));
 
     // 禁用的是链中段：app_shell 不受影响，只有依赖它的那一截被剪掉。
     ASSERT_TRUE(pm->setPluginEnabled(u8"test_plugin", false));
@@ -8990,15 +9079,8 @@ TEST(PluginLifecycleTest, DeclaredDependencyCycleIsPrunedNotFatal)
         GTEST_SKIP() << "plugin directory not built";
     }
 
-    UserPluginSandbox sandbox(pm, { "app_shell" });
+    UserPluginSandbox sandbox(pm, { "app_shell" }, { std::filesystem::path(VN_LOOP_A_PLUGIN), std::filesystem::path(VN_LOOP_B_PLUGIN) });
     ASSERT_FALSE(sandbox.registration().empty());
-
-    std::error_code ec;
-    for (const char* fixture : { VN_LOOP_A_PLUGIN, VN_LOOP_B_PLUGIN }) {
-        const std::filesystem::path library(fixture);
-        std::filesystem::copy_file(library, sandbox.directory() / library.filename(), std::filesystem::copy_options::overwrite_existing, ec);
-        ASSERT_TRUE(std::filesystem::exists(sandbox.directory() / library.filename()));
-    }
 
     EXPECT_FALSE(pm->loadAll()) << "环里的插件被剪掉，仍要报 false";
     EXPECT_TRUE(pm->isLoaded(u8"app_shell")) << "无关插件不受影响";

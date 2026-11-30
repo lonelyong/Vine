@@ -52,10 +52,6 @@
         <translation>);;所有文件 (*)</translation>
     </message>
     <message>
-        <source>, it is loaded after a restart.</source>
-        <translation>，重启后加载。</translation>
-    </message>
-    <message>
         <source>: </source>
         <translation>：</translation>
     </message>
@@ -268,6 +264,14 @@
         <translation>未知状态。</translation>
     </message>
     <message>
+        <source>Install a plugin (a library, or the directory that holds it); it is copied into your plugin directory and loaded after a restart.</source>
+        <translation>安装一个插件（库文件，或包含它的目录）；它会被拷进你的插件目录，重启后加载。</translation>
+    </message>
+    <message>
+        <source>Removes the plugin and its registration, so it is not loaded after a restart.</source>
+        <translation>删除插件及其注册，重启后不再加载。</translation>
+    </message>
+    <message>
         <source>Dependencies</source>
         <translation>依赖</translation>
     </message>
@@ -316,6 +320,10 @@
         <translation>插件目录…</translation>
     </message>
     <message>
+        <source>Uninstall the plugin (removes it and its registration, effective after a restart)</source>
+        <translation>卸载该插件（删除插件及其注册，重启后生效）</translation>
+    </message>
+    <message>
         <source> (product </source>
         <translation>（产品 </translation>
     </message>
@@ -326,6 +334,30 @@
     <message>
         <source>Choose a plugin directory</source>
         <translation>选择插件目录</translation>
+    </message>
+    <message>
+        <source>Installed (</source>
+        <translation>已安装（</translation>
+    </message>
+    <message>
+        <source>, it is copied into your plugin directory and loaded after a restart.</source>
+        <translation>，已拷进你的插件目录，重启后加载。</translation>
+    </message>
+    <message>
+        <source>Installing for all users failed (administrator rights are required, or the location does not hold a plugin): </source>
+        <translation>为所有用户安装失败（需要管理员权限，或该位置没有插件）：</translation>
+    </message>
+    <message>
+        <source>Install failed (the location must hold exactly one plugin, and the plugin directory must be writable): </source>
+        <translation>安装失败（该位置必须恰好包含一个插件，且插件目录可写）：</translation>
+    </message>
+    <message>
+        <source>Uninstalled (</source>
+        <translation>已卸载（</translation>
+    </message>
+    <message>
+        <source>Uninstalling failed: the registration file does not exist or is not writable.</source>
+        <translation>卸载失败：注册文件不存在或不可写。</translation>
     </message>
     <message>
         <source>Disabled; it takes effect after a restart.</source>
@@ -624,14 +656,6 @@
         <translation>刷新</translation>
     </message>
     <message>
-        <source>Register a plugin location (a library or a directory, possibly outside the application directory); it is loaded after a restart.</source>
-        <translation>注册一个插件位置（库文件或目录，可在程序目录之外）；重启后加载。</translation>
-    </message>
-    <message>
-        <source>Registered (</source>
-        <translation>已注册（</translation>
-    </message>
-    <message>
         <source>Registered types</source>
         <translation>已注册的类型</translation>
     </message>
@@ -642,26 +666,6 @@
     <message>
         <source>Registered types (0)</source>
         <translation>已注册的类型（0）</translation>
-    </message>
-    <message>
-        <source>Registering for all users failed (administrator rights are required, or the file does not exist): </source>
-        <translation>为所有用户注册失败（需要管理员权限，或文件不存在）：</translation>
-    </message>
-    <message>
-        <source>Registration failed (the file does not exist or the registration directory is not writable): </source>
-        <translation>注册失败（文件不存在或无法写入注册目录）：</translation>
-    </message>
-    <message>
-        <source>Registration removed (</source>
-        <translation>已移除注册（</translation>
-    </message>
-    <message>
-        <source>Removes the registration file, so it is not loaded after a restart.</source>
-        <translation>移除注册文件，重启后不再加载。</translation>
-    </message>
-    <message>
-        <source>Removing the registration failed: the registration file does not exist or is not writable.</source>
-        <translation>移除注册失败：注册文件不存在或不可写。</translation>
     </message>
     <message>
         <source>Rendering</source>
@@ -838,10 +842,6 @@
     <message>
         <source>Uninstall the plugin (</source>
         <translation>卸载插件（</translation>
-    </message>
-    <message>
-        <source>Uninstall the plugin (removes the registration, effective after a restart)</source>
-        <translation>卸载插件（移除注册，重启生效）</translation>
     </message>
     <message>
         <source>Unknown</source>

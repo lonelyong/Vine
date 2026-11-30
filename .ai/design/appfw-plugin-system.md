@@ -18,7 +18,7 @@ The metadata also has to be enough for a manager dialog: a contact address, a re
 
 - Discovery separate from loading: scanning and reading metadata instantiates nothing.
 - Three axes with clear semantics — disable, skip, unload — and unloading in reverse dependency order.
-- Configuration persistence, a per-plugin data directory, an installation registration file.
+- Configuration persistence, a per-plugin data directory, an installation registration file and one bundle directory per install.
 - `PluginInfo` carries email / repo / icon; an ABI handshake.
 
 ### 1.3 Non-goals
@@ -26,7 +26,6 @@ The metadata also has to be enough for a manager dialog: a contact address, a re
 - No run-time hot unload; disabling takes effect on the next start.
 - No `dlclose` of a plugin library; unloading is de-initialisation.
 - No host-side registration rollback (the manager is destroyed right after shutdown).
-- No per-plugin library subdirectory and no file copying at install time (see §9).
 
 ### 1.4 One-paragraph conclusion
 
@@ -93,6 +92,13 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - Why: "beside the plugin roots" means one directory shared by every plugin, where two plugins' `libfoo.so` overwrite each other; a directory named after the plugin gives each one its own, while the module file stays exactly where discovery, path-keyed policy, shadowing and uninstall already look (G1: one fact, one place; G5: no code outside the layout rule changes).
 - Boundary: the directory is a **deployment** spelling, not an identity - neither `PluginInfo` nor the registration file names it, and it is derived from the module path. Which files go in it is the **build's** answer, never a runtime guess: `vn_add_plugin` copies the SHARED/MODULE targets the plugin links that are built in the same tree and are neither in the SDK export set nor marked `VN_HOST_SHIPPED`, plus whatever `PRIVATE_TARGETS` / `PRIVATE_FILES` name. A framework library is refused at configure time: a second `vn::Appfw` beside a plugin would satisfy the plugin's imports from a second copy and fork the process's command registry and plugin manager (G10).
 
+### 2.7 An install is one bundle under the application's plugin root
+
+- What: `installPlugin()` copies one plugin - the module and the private directory beside it (§2.6) - into `<install root>/<id>/`, then writes `installed.d/<id>.plugin` with `path` pointing at that directory. The install root is `<data>/plugins`, and `<data>/apps/<product_id>/plugins` for a product install; `<id>` is the plugin name, or the module's stem when the name cannot be a file name. `uninstallPlugin()` removes the registration and, only while the registration points at a directory inside the same install root, that bundle.
+- Why: a plugin the user installs must not live in the application's own directory (which the application, or a package manager, owns and replaces), and "which files belong to this plugin" has to be answerable without a rule - a directory is the answer, so an uninstall cannot delete a neighbour's library or a file the user keeps elsewhere (G1: one fact, one place; G10: the deletion boundary and the lifetime are the same fact). The bundle is staged beside its destination and renamed into place, so a failed copy leaves the previous install untouched.
+- Boundary: installing is a **deployment** action and stays separate from discovery - nothing below the install root is scanned directly, and a bundle is found through its registration exactly like a plugin anywhere else (C12). One install carries exactly one plugin, so the id, the bundle and the registration are one-to-one; a registration written by hand may still point at a library file or at a directory of libraries. Plugin data (`Application::pluginDataDirectory()`, one directory per plugin name) is never part of the bundle and is never deleted by an uninstall (N9).
+- Rejected: a manifest file inside the bundle that repeats name / uuid / capabilities - the library's `PluginInfo` is the identity (C6) and the registration is the index, so a third statement would only add a precedence rule (D10).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -144,18 +150,18 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 ### 3.1.5 F5 Config / data directory
 
-- **Behaviour**: `Application` derives `<user data>/<org>/<app>/{config,logs,plugins,installed.d}`.
+- **Behaviour**: `Application` derives `<user data>/<org>/<app>/{config,logs,plugin-data,plugins,installed.d}`: `plugin-data` holds the files a plugin owns, `plugins` the bundles installed for this user, `installed.d` the registrations that index them.
 - **Constraints** (C5): platform differences are all handled by Qt; there is no intermediate `appdata` level.
 - **Requirements** (R5): persistence is on by default; `persist_config = false` reads and writes nothing; an explicit `config_file` wins.
 - **Acceptance** (T5): `DefaultDataDirectoryLayout`, `ConfigFileRoundTripPersistsDisabledPlugins`.
-- **Caveat** (N5): `ensureDataDirectory()` creates `<data>/plugins/<name>` lazily; unloading or disabling never deletes it.
+- **Caveat** (N5): `ensureDataDirectory()` creates `<data>/plugin-data/<name>` lazily; unloading, disabling or uninstalling never deletes it.
 
 ### 3.1.6 F6 Install / registration
 
-- **Behaviour**: install = write `installed.d/<id>.plugin`; uninstall = delete the file; `path` is required, `name` / `uuid` / `enabled` are optional. `installPlugin()` takes the domain: `Shared` writes the shared root, `Product` writes `apps/<product_id>/installed.d` and is refused without a product id.
-- **Constraints** (C6): identity is whatever the library's `PluginInfo` says; the file is written to a temporary name and renamed; the domain is the root, not a key in the file.
-- **Requirements** (R6): same name with a different uuid (the first one wins), different names with the same uuid (both stay) and a registration file that disagrees with the library (the library wins) all produce a warning only.
-- **Acceptance** (T6): `InstallWritesRegistrationFile`, `HandWrittenRegistrationCanDisableForAllUsers`.
+- **Behaviour**: install copies one plugin (the module and the private directory beside it) into the bundle `<install root>/<id>/` and writes `installed.d/<id>.plugin` pointing at that directory; uninstall removes the registration and, while it points at a directory inside the same install root, the bundle. `installPlugin()` takes the domain: `Shared` uses `<data>/plugins`, `Product` uses `<data>/apps/<product_id>/plugins` and is refused without a product id. A registration read from disk still accepts a library file or a directory of libraries, so an installer may hand-write one.
+- **Constraints** (C6, C12): identity is whatever the library's `PluginInfo` says and the id is only a file name; the registration is written after the bundle is in place, both written to a temporary name and renamed; the domain is the root, not a key in the file.
+- **Requirements** (R6, R11): one install carries one plugin - a location with no plugin library, or with more than one, is refused; reinstalling replaces the bundle under the same id; same name with a different uuid, different names with the same uuid, and a registration file that disagrees with the library are warnings only (the library wins); the plugin's data directory is never deleted.
+- **Acceptance** (T6): `InstallWritesRegistrationFile`, `InstallIdFollowsTheNameOrTheStem`, `HandWrittenRegistrationCanDisableForAllUsers`.
 - **Caveat** (N6): AllUsers needs a writable system directory; for an ordinary user the failure is reported with "current user only" as the suggested alternative.
 
 ### 3.1.7 F7 Metadata / icon
@@ -212,7 +218,15 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference | takes effect on the next start; the library argument lets a location-keyed policy apply |
 | `setSkipList()` / `isSkipped()` | in-process hard switch | wins over everything |
 | `setProductId()` / `productId()` / `productPluginDirectory()` | product domain | the id names the product root; empty scans only the shared domain |
-| `installPlugin(path, scope, domain)` / `uninstallPlugin(id, scope, domain)` | registration file | BuiltIn is refused; a product install needs a product id |
+| `installPlugin(path, scope, domain)` / `uninstallPlugin(id, scope, domain)` | one plugin per install: copies the module and its private directory into `<install root>/<id>/` and writes the registration; uninstall removes the registration and that bundle | BuiltIn is refused; a product install needs a product id; the plugin's data directory is never touched |
+
+### 4.3 `Application` (the plugin directories)
+
+| Interface | Contract | Note |
+| --- | --- | --- |
+| `pluginInstallDirectory()` | `<data>/plugins`, the bundle root of the shared domain | a bundle is reached through its registration, never by scanning here (C12) |
+| `pluginRegistrationDirectory()` / `allUsersPluginRegistrationDirectories()` | the roots that hold `<id>.plugin` | per-user first, then the system roots |
+| `pluginDataDirectory()` | `<data>/plugin-data`, one directory per plugin name | created lazily; survives uninstall (N9) |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -231,7 +245,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | C9 | A scan clears and refills the discovery list; the loaded list is untouched, so a scan never unloads. |
 | C10 | A command registered inside a lifecycle hook goes through `PluginLoadContext::registerCommand()`; the manager holds no owner tag across a suspension. |
 | C11 | One manager per process: the locations and the skip list are process-wide, the owned state is per instance. |
-| C12 | A plugin root is scanned one level deep, regular files with the plugin extension only; `<root>/<short_name>/` is that plugin's private area, never a discovery input. |
+| C12 | A plugin root is scanned one level deep, regular files with the plugin extension only; `<root>/<short_name>/` is that plugin's private area, never a discovery input; an installed bundle is reached through its `installed.d` registration, never by scanning the install root. |
 
 ### 5.2 Requirements (R#)
 
@@ -247,6 +261,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | R8 | The details show icon / email / repo / dependencies / state. |
 | R9 | A plugin installed or removed while the process runs is visible after one `rescan()`, still unloaded until the next `loadAll()`. |
 | R10 | A plugin's private files resolve through the module's own RPATH (ELF) or `AddDllDirectory` (Windows), never through the process's library search path. |
+| R11 | One install carries one plugin: the id, the bundle and the registration are one-to-one, and reinstalling replaces the bundle instead of adding a second copy. |
 
 ### 5.3 Invariants (N#)
 
@@ -257,6 +272,8 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | N3 | `loadAll()` refuses a cycle; an explicit `load()` can build one, and unloading then falls back to the caller's order. |
 | N4 | A plugin's data directory is keyed by plugin name, not by library path. |
 | N5 | A private shared library is duplicated per plugin: isolation wins over deduplication until a plugin's size proves otherwise. |
+| N8 | Uninstall deletes the registration and the bundle only; a registration that points outside the install root is removed on its own and its files are left where they are. |
+| N9 | A plugin's data directory outlives its bundle: user data is not removed when the plugin is uninstalled, disabled or rebuilt. |
 
 ## 6. Caveats and Traps
 
@@ -292,11 +309,12 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | D2 | `dlclose` the plugin library | Static factories, meta-objects and vtables are referenced by the host for the rest of the process. | — |
 | D3 | Host-side registration rollback | The manager is destroyed right after shutdown, so a rollback protects nothing. | — |
 | D4 | `QIcon` or a file path as the plugin icon | It would couple a Qt version into the ABI. | — |
-| D5 | Copy plugin files at install time | Registration is by path; a path that no longer resolves is a warning on the next start. | — |
+| D5 | Register the path and leave the files where the user put them | The source is the user's copy, so a moved, deleted or unplugged source breaks the install on the next start, and uninstall cannot delete what it does not own without a second rule about which files are the plugin's. The application's own directory is not where a third-party plugin belongs, either (2.7). | — |
 | D6 | Keep the command-registration owner set for the whole hook | A suspended hook is not a boundary the main thread respects: the synchronous door pumps, so a delivered callable's registration would inherit the paused plugin's name (G4 - the rule would depend on a timing convention nobody can see). | `ADR-2026-11-18-plugin-command-attribution.md` |
 | D7 | Pass the owner with every registration call | It changes the command-registration ABI and every call site to model a fact the context already knows; the context-level call stamps the same tag around one call (G8). | `ADR-2026-11-18-plugin-command-attribution.md` |
 | D8 | Let a plugin carry its own copy of the framework | A second `vn::Appfw` / `vn::Graphics` beside a plugin wins over the host's copy (Windows searches the module's directory first; ELF resolves against the loaded SONAME only while that one is loaded) and the process ends up with two command registries and two plugin managers. `vn_add_plugin` refuses SDK-exported targets for that reason. | — |
 | D9 | Discover recursively so a plugin can live in its own directory | Identity, shadowing, path-keyed policy and uninstall are all keyed on the library file; recursion would also turn a plugin's private `.so` into a plugin. The directory solves the collision without moving the identity. | — |
+| D10 | Put a manifest file inside the bundle that repeats name / uuid / flags | The identity is the library's `PluginInfo` (C6) and the registration is the index, so a third statement of the same facts adds a precedence rule between three copies and buys nothing - discovery reads the library anyway. Should a self-describing bundle be needed, it must reuse the registration's keys and parser, so the two cannot disagree. | — |
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
@@ -306,12 +324,13 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T3 | disable persistence / skip visibility | `DisableIsPersistedInConfig`, `SkippedPluginStaysVisibleAndIsNeverInstantiated` |
 | T4 | unload order / cycle | `UnloadOrderIsReverseDependencyOrder`, `UnloadOrderTerminatesOnACycle` |
 | T5 | directory layout / config round trip | `DefaultDataDirectoryLayout`, `ConfigFileRoundTripPersistsDisabledPlugins` |
-| T6 | install / registration | `InstallWritesRegistrationFile`, `HandWrittenRegistrationCanDisableForAllUsers` |
+| T6 | install / registration | `InstallWritesRegistrationFile`, `InstallIdFollowsTheNameOrTheStem`, `HandWrittenRegistrationCanDisableForAllUsers` |
 | T7 | metadata / icon / dialog | `ManagerDialogShowsMetadataAndIcons` |
 | T8 | command attribution from a hook | `DisabledPluginIsListedWithMetadataButNotLoaded` (the `test_runtime_hello` case) |
 | T9 | rescan / location-keyed policy | `RescanFindsANewRegistrationWithoutALoad`, `PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan`, `PathKeyedRegistrationBlocksAnExplicitLoad` |
 | T10 | product root / precedence / cross-domain dependencies | `ProductRootIsScannedOnlyByItsOwnProduct`, `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy`, `SharedPluginIsBlockedByAProductOnlyDependency`, `ProductPluginMayDependOnASharedPlugin` |
 | T11 | private dependency directory | `vine_cli_product_plugin` (`ProductPluginDeploys.cmake`): the fixture stays unloadable without `apps/vine-cli/cli_product_fixture/libcli_private_dep`, and that file exists nowhere else in the tree |
+| T12 | install bundle / uninstall boundary | `InstallWritesRegistrationFile` (the bundle is a copy, the source stays, uninstall removes both, a location with no plugin or with two is refused), `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy` (one bundle per domain), `InstalledLocationIsDiscoveredAndDeduplicated` (a hand-written registration supplies the second copy) |
 
 ## 9. Status and Evolution
 
@@ -323,9 +342,11 @@ A plugin's own vocabulary is namespaced by the plugin, never by the framework: `
 
 ### 9.2 Known gaps / backlog
 
-- Open items with their triggers: `../backlog/appfw-plugins.md` (install-time file copying for third-party plugins, and the product id agreed by build and app).
+- Open items with their triggers: `../backlog/appfw-plugins.md` (the product id agreed by build and app).
 
 ### 9.3 Compatibility / migration
+
+Installation is a bundle now: `<data>/plugins/<id>/` holds the module and the private directory beside it, `installed.d/<id>.plugin` names that directory, and the per-plugin data directory moved from `<data>/plugins/<name>` to `<data>/plugin-data/<name>`. The registration format did not change, so a registration written by an earlier version (pointing at a library file or at a directory of libraries) keeps working; the files a plugin had written under the old data path are not migrated, and the plugin's data directory is recreated lazily.
 
 `VN_APPFW_PLUGIN_ABI_VERSION` is **14u**. 14u moves the 3D-area ability out of `DocumentView`: the base class loses `renderControl()`, and a view that has a render area derives `gui::View3D`; a command casts the target view to that interface and refuses with `NotApplicable` when the cast fails. 13u removes the view taxonomy: `CommandRequirements` carries `needs_view` instead of `view_kinds`, `CommandTarget` drops `view_kind`, `DocumentView` drops `viewKind()` and `CommandAvailabilityReason` drops `WrongViewKind`; a target's abilities are interfaces it derives, checked by the command against the cast. 12u adds `Application::started()`, the boot's serving beat, appended after `startupEnd()` so earlier virtual slots keep their indices; a command-driven host (the CLI) serves there because the startup progress sink is a foreground `ProgressHost` and the command gate refuses ordinary commands while it is current. `PluginEntry`'s `enabled` / `loaded` / `skipped` are replaced by `state` plus `blocked_by` / `detail`; `PluginEntry` and `PluginRegistration` gain `domain` / `product_id`; `installPlugin()` / `uninstallPlugin()` gain a domain argument (defaulted to `Shared`); `unloadOrder()` reads `state == Loaded`. Every plugin and consumer is rebuilt after a change to `Plugin`, `Command`, `DocumentView` or `Application`'s virtual set; the handshake refuses an old binary.
 

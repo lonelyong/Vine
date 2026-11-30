@@ -47,7 +47,10 @@ constexpr char8_t kDefaultOrganization[] = u8"Vine";
 constexpr const char* kConfigFolder = "config";
 
 /// Folder inside the data directory that holds plugin-owned data files.
-constexpr const char* kPluginsFolder = "plugins";
+constexpr const char* kPluginDataFolder = "plugin-data";
+
+/// Folder inside the data directory that holds the installed plugin bundles.
+constexpr const char* kPluginInstallFolder = "plugins";
 
 /// Folder inside the data directory that holds installed-plugin registrations.
 constexpr const char* kRegistrationFolder = "installed.d";
@@ -668,7 +671,12 @@ std::filesystem::path Application::defaultConfigFile() const
 
 std::filesystem::path Application::pluginDataDirectory() const
 {
-    return dataDirectory() / kPluginsFolder;
+    return dataDirectory() / kPluginDataFolder;
+}
+
+std::filesystem::path Application::pluginInstallDirectory() const
+{
+    return dataDirectory() / kPluginInstallFolder;
 }
 
 std::filesystem::path Application::pluginRegistrationDirectory() const

@@ -343,7 +343,8 @@ constexpr const char* kRegistrationExtension = ".plugin";
  * @brief One registration root to scan, with the facts the directory itself carries.
  */
 struct RegistrationRoot {
-    std::filesystem::path path;
+    std::filesystem::path path;    ///< The installed.d directory itself.
+    std::filesystem::path install; ///< The bundle root beside it: <parent>/plugins.
     PluginScope           scope;
     PluginDomain          domain;
     String                product_id; ///< Non-empty only for PluginDomain::Product.
@@ -368,16 +369,21 @@ std::vector<RegistrationRoot> registrationDirectories()
 
     const String& product_id = PluginManager::productId();
 
+    // installed.d and the bundle root it indexes are siblings: <data>/installed.d with <data>/plugins, and
+    // <data>/apps/<product_id>/installed.d with <data>/apps/<product_id>/plugins. The folder name comes from
+    // Application::pluginInstallDirectory(), so the layout is stated in one place.
+    const std::filesystem::path install_folder = app->pluginInstallDirectory().filename();
+
     // The product root sits beside installed.d: <data>/apps/<product_id>/installed.d. It is the root, so a product
     // registration is invisible to every other product without a manifest naming an app.
-    const auto addScope = [&roots, &product_id](const std::filesystem::path& shared, PluginScope scope) {
+    const auto addScope = [&roots, &product_id, &install_folder](const std::filesystem::path& shared, PluginScope scope) {
         if (!product_id.empty()) {
-            roots.push_back(RegistrationRoot{ shared.parent_path() / "apps" / std::filesystem::path(product_id.as_std_str()) / "installed.d",
-                                              scope,
-                                              PluginDomain::Product,
-                                              product_id });
+            // The product root repeats the shared layout with one more level: apps/<product_id>/installed.d and
+            // apps/<product_id>/plugins. Both names come from the shared root, so neither is spelled twice.
+            const std::filesystem::path product = shared.parent_path() / "apps" / std::filesystem::path(product_id.as_std_str());
+            roots.push_back(RegistrationRoot{ product / shared.filename(), product / install_folder, scope, PluginDomain::Product, product_id });
         }
-        roots.push_back(RegistrationRoot{ shared, scope, PluginDomain::Shared, {} });
+        roots.push_back(RegistrationRoot{ shared, shared.parent_path() / install_folder, scope, PluginDomain::Shared, {} });
     };
 
     addScope(app->pluginRegistrationDirectory(), PluginScope::User);
@@ -521,6 +527,31 @@ std::filesystem::path normalizedPath(const std::filesystem::path& path)
 }
 
 /**
+ * @brief Returns whether a path lies inside a directory (the directory itself does not count).
+ *
+ * @details
+ * - Both sides are normalized first, so ".." and symlinked prefixes cannot move the comparison.
+ * - A relative path that escapes (starts with "..") is not inside, and neither is an empty one.
+ *
+ * @param directory Directory that must contain the path.
+ * @param path      Path to test.
+ * @return true when path is below directory.
+ */
+bool isWithin(const std::filesystem::path& directory, const std::filesystem::path& path)
+{
+    const std::filesystem::path dir  = normalizedPath(directory);
+    const std::filesystem::path file = normalizedPath(path);
+    if (dir.empty() || file.empty()) {
+        return false;
+    }
+    const auto relative = file.lexically_relative(dir);
+    if (relative.empty() || relative == std::filesystem::path(".")) {
+        return false;
+    }
+    return *relative.begin() != std::filesystem::path("..");
+}
+
+/**
  * @brief Returns whether a path is provided by the application itself.
  *
  * @param path Plugin library path.
@@ -528,16 +559,23 @@ std::filesystem::path normalizedPath(const std::filesystem::path& path)
  */
 bool isBuiltInPath(const std::filesystem::path& path)
 {
-    const std::filesystem::path dir  = normalizedPath(PluginManager::builtInPluginDirectory());
-    const std::filesystem::path file = normalizedPath(path);
-    if (dir.empty() || file.empty()) {
-        return false;
+    return isWithin(PluginManager::builtInPluginDirectory(), path);
+}
+
+/**
+ * @brief Returns whether a directory exists or could be created.
+ *
+ * @param directory Directory to ensure.
+ * @return true when the directory is there afterwards.
+ */
+bool ensureDirectory(const std::filesystem::path& directory)
+{
+    std::error_code ec;
+    if (std::filesystem::is_directory(directory, ec)) {
+        return true;
     }
-    const auto relative = file.lexically_relative(dir);
-    if (relative.empty()) {
-        return false;
-    }
-    return *relative.begin() != std::filesystem::path("..");
+    std::filesystem::create_directories(directory, ec);
+    return !ec && std::filesystem::is_directory(directory, ec);
 }
 
 /// Converts a UTF-8 String carrying a path to a filesystem path.
@@ -577,9 +615,9 @@ struct PolicySnapshot {
      * @brief Returns whether a registration disables the plugin for every user.
      *
      * @details
-     * - Matched by name when the file records one, and by the location it points at otherwise: a directory
-     *   registration (what installPlugin() writes for a plugin directory) records no name, and an explicit load()
-     *   must not resurrect a plugin an administrator disabled that way.
+     * - Matched by name when the file records one, and by the location it points at otherwise: a hand-written
+     *   registration that names a directory records no name, and an explicit load() must not resurrect a plugin an
+     *   administrator disabled that way.
      * - The location comparison accepts the library itself or the directory holding it.
      *
      * @param name    Plugin name.
@@ -2388,100 +2426,147 @@ std::vector<PluginRegistration> PluginManager::pluginRegistrations() const
 String PluginManager::installPlugin(const String& path, PluginScope scope, PluginDomain domain)
 {
     if (path.empty()) {
-        VN_LOGW("Cannot register an empty plugin location");
+        VN_LOGW("Cannot install a plugin from an empty location");
         return {};
     }
     if (scope == PluginScope::BuiltIn) {
-        VN_LOGW("Refusing to register '{}' as an application-provided plugin; what ships with the application is not installed by the user", toUtf8(path));
+        VN_LOGW("Refusing to install '{}' as an application-provided plugin; what ships with the application is not installed by the user", toUtf8(path));
         return {};
     }
     if (domain == PluginDomain::Product && PluginManager::productId().empty()) {
-        VN_LOGW("Cannot register plugin location '{}' as a product plugin: this application has no product id", toUtf8(path));
+        VN_LOGW("Cannot install plugin '{}' as a product plugin: this application has no product id", toUtf8(path));
         return {};
     }
 
-    // An absolute, lexically normal path is stored: the registration is read at the
-    // next start, from a different working directory, so a relative path would stop
-    // resolving even though it is valid right now. Symlinks are deliberately kept as
-    // given - the registration records where the user pointed, not what it resolves to.
+    // Relative paths are resolved here and now: the copy is made now, so what the user pointed at is what is
+    // installed, and the registration records the bundle this call created rather than the source.
     std::error_code             ec;
     const std::filesystem::path location = std::filesystem::absolute(toPath(path), ec).lexically_normal();
     if (!std::filesystem::exists(location, ec)) {
-        // The registration is a path, so registering a missing one would only
-        // produce a warning on every later start.
-        VN_LOGW("Cannot register plugin location '{}': it does not exist", toUtf8(location));
+        VN_LOGW("Cannot install plugin '{}': it does not exist", toUtf8(location));
         return {};
     }
 
-    // The registration root to write into: the one matching scope and domain. A per-user install needs no privilege;
-    // a system one needs write access, so a normal user fails and should be offered the per-user scope instead.
-    const auto                roots = registrationDirectories();
-    std::filesystem::path     directory;
-    for (const auto& root : roots) {
+    // One install carries exactly one plugin: the bundle and the registration are named after it, so "uninstall"
+    // means "delete this one bundle". A folder holding several plugins is installed one at a time; a hand-written
+    // registration may still point at a whole directory of libraries (C12).
+    const auto libraries = pluginLibrariesIn(location);
+    if (libraries.empty()) {
+        VN_LOGW("Cannot install '{}': it holds no plugin library", toUtf8(location));
+        return {};
+    }
+    if (libraries.size() > 1) {
+        VN_LOGW("Cannot install '{}': it holds {} plugin libraries. Install them one at a time; a registration "
+                "written by hand may point at the whole directory.",
+                toUtf8(location),
+                libraries.size());
+        return {};
+    }
+    const std::filesystem::path module = libraries.front();
+
+    // Reading the metadata is also the ABI handshake: installing a library this host cannot load would only
+    // produce the same warning on every later start.
+    const QueriedLibrary queried = queryLibrary(module);
+    if (!queried.rejection.empty()) {
+        VN_LOGW("{}", toUtf8(queried.rejection));
+        return {};
+    }
+    if (queried.info == nullptr) {
+        VN_LOGW("Cannot install '{}': it is not a Vine plugin (the library declares no plugin metadata)", toUtf8(module));
+        return {};
+    }
+
+    // The bundle and the registration share the id: the plugin name when it can be a file name, the module's stem
+    // otherwise. The id is only an identifier - the identity stays the library's PluginInfo (C6) - but naming the
+    // bundle after the plugin makes a reinstall replace it instead of adding a second copy.
+    String id = queried.info->name;
+    if (!isUsableRegistrationId(id)) {
+        id = String(module.stem().u8string());
+    }
+    if (!isUsableRegistrationId(id)) {
+        VN_LOGW("Cannot install plugin '{}': '{}' cannot be used as a file name", toUtf8(module), toUtf8(id));
+        return {};
+    }
+
+    // The root to install into: the one matching scope and domain, plus the bundle root beside it. A per-user
+    // install needs no privilege; a system one needs write access, so a normal user has none and is offered the
+    // per-user scope instead.
+    std::filesystem::path directory;
+    std::filesystem::path install_root;
+    for (const auto& root : registrationDirectories()) {
         if (root.scope != scope || root.domain != domain) {
             continue;
         }
-        if (scope == PluginScope::User) {
-            directory = root.path;
-            break;
+        if (!ensureDirectory(root.path) || !ensureDirectory(root.install)) {
+            continue;
         }
-        // The first system directory that can be written to wins; a normal user has none.
-        if (std::filesystem::is_directory(root.path, ec) || std::filesystem::create_directories(root.path, ec)) {
-            directory = root.path;
-            break;
-        }
+        directory    = root.path;
+        install_root = root.install;
+        break;
     }
     if (directory.empty()) {
-        VN_LOGW("Cannot register plugin location '{}': the application has no {} registration directory for the {} domain",
+        VN_LOGW("Cannot install plugin '{}': the application has no writable {} plugin directory for the {} domain",
                 toUtf8(location),
                 scope == PluginScope::User ? "per-user" : "system",
                 domain == PluginDomain::Product ? "product" : "shared");
         return {};
     }
 
-    // Name the file after the plugin when the location holds exactly one, so the
-    // registration is readable; otherwise after the location. The id is only an
-    // identifier: the plugin's identity is the UUID and name in its library.
-    PluginRegistration registration;
-    registration.path    = String(location.u8string());
-    registration.enabled = true;
-
-    auto libraries = pluginLibrariesIn(location);
-    if (libraries.size() == 1) {
-        const QueriedLibrary queried = queryLibrary(*libraries.begin());
-        if (!queried.rejection.empty()) {
-            // Registering it would only produce that warning on every later start.
-            VN_LOGW("{}", toUtf8(queried.rejection));
-            return {};
-        }
-        if (queried.info != nullptr) {
-            registration.name = queried.info->name;
-            registration.uuid = queried.info->uuid;
-        }
-    }
-
-    // The id doubles as the file name inside the registration directory, so it has
-    // to be a plain file name: a library file contributes its stem, a directory its
-    // own name, and a path that ends with a separator is reduced to its parent.
-    std::filesystem::path named = location;
-    if (named.filename().empty()) {
-        named = named.parent_path();
-    }
-    const std::filesystem::path base = named.extension() == pluginExtension() ? named.stem() : named.filename();
-    const String                id   = !registration.name.empty() ? registration.name : String(base.u8string());
-    if (!isUsableRegistrationId(id)) {
-        VN_LOGW("Cannot register plugin location '{}': '{}' cannot be used as a registration file name", toUtf8(location), toUtf8(id));
+    // The bundle is staged beside its destination and renamed over it: a reinstall never leaves a half-copied
+    // bundle behind, and repairing an install from the bundle that is being replaced still works.
+    const std::filesystem::path bundle = install_root / toPath(id);
+    std::filesystem::path       staging = bundle;
+    staging += ".installing";
+    std::filesystem::remove_all(staging, ec);
+    if (!ensureDirectory(staging)) {
+        VN_LOGW("Cannot install plugin '{}': '{}' cannot be created", toUtf8(module), toUtf8(staging));
         return {};
     }
+
+    // The module and the private directory beside it (2.6): the layout the build produced is the layout that is
+    // installed, so nothing is renamed and the module's own RPATH / AddDllDirectory entry keeps resolving.
+    // Each step owns its error_code: probing for the (usually absent) private directory is not a failure, and
+    // is_directory() sets one for a path that does not exist.
+    std::error_code             copy_ec;
+    const std::filesystem::path private_dir = module.parent_path() / module.stem();
+    std::filesystem::copy_file(module, staging / module.filename(), std::filesystem::copy_options::overwrite_existing, copy_ec);
+    if (!copy_ec) {
+        std::error_code probe_ec;
+        if (std::filesystem::is_directory(private_dir, probe_ec)) {
+            std::filesystem::copy(private_dir,
+                                  staging / private_dir.filename(),
+                                  std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
+                                  copy_ec);
+        }
+    }
+    if (copy_ec) {
+        VN_LOGW("Cannot install plugin '{}': it could not be copied to '{}' ({})", toUtf8(module), toUtf8(staging), copy_ec.message());
+        std::filesystem::remove_all(staging, ec);
+        return {};
+    }
+    std::filesystem::remove_all(bundle, ec);
+    std::filesystem::rename(staging, bundle, ec);
+    if (ec) {
+        VN_LOGW("Cannot install plugin '{}': '{}' could not be put in place ({})", toUtf8(module), toUtf8(bundle), ec.message());
+        std::filesystem::remove_all(staging, ec);
+        return {};
+    }
+
+    PluginRegistration registration;
+    registration.path    = String(bundle.u8string());
+    registration.name    = queried.info->name;
+    registration.uuid    = queried.info->uuid;
+    registration.enabled = true;
 
     std::filesystem::path target = directory / toPath(id);
     target += kRegistrationExtension;
 
+    // Last, so that a failure above leaves no registration pointing at a bundle that is not there.
     if (!writeRegistrationFile(target, registration)) {
         return {};
     }
 
-    VN_LOGI("Plugin location '{}' registered as '{}' in '{}'; it is scanned at the next start", toUtf8(location), toUtf8(id), toUtf8(directory));
+    VN_LOGI("Plugin '{}' installed as '{}' in '{}'; it is loaded at the next start", toUtf8(module), toUtf8(id), toUtf8(bundle));
     return id;
 }
 
@@ -2504,10 +2589,34 @@ bool PluginManager::uninstallPlugin(const String& id, PluginScope scope, PluginD
         file += kRegistrationExtension;
 
         std::error_code ec;
-        if (std::filesystem::remove(file, ec)) {
-            VN_LOGI("Plugin registration '{}' removed; it is no longer scanned at the next start", toUtf8(file));
-            return true;
+        if (!std::filesystem::is_regular_file(file, ec)) {
+            continue;
         }
+
+        // Read before deleting: the payload to remove is whatever the registration points at, and only while that is
+        // a bundle inside this root's install directory. A registration may point at a build tree or at a library the
+        // user owns; uninstalling then removes the registration and leaves those files alone (G10).
+        const std::optional<PluginRegistration> registration = parseRegistration(file, root.scope, root.domain, root.product_id, id);
+        if (!std::filesystem::remove(file, ec)) {
+            VN_LOGW("Cannot remove plugin registration '{}': {}", toUtf8(file), ec.message());
+            return false;
+        }
+
+        const std::filesystem::path registered = registration.has_value() ? toPath(registration->path) : std::filesystem::path{};
+        if (!registered.empty() && isWithin(root.install, registered) && std::filesystem::is_directory(registered, ec)) {
+            std::filesystem::remove_all(registered, ec);
+            if (ec) {
+                // The registration is gone, so the plugin no longer loads; what is left is a stray directory, not a
+                // registration, and reporting a failed uninstall would be wrong.
+                VN_LOGW("Plugin '{}' is no longer registered, but '{}' could not be removed: {}", toUtf8(id), toUtf8(registered), ec.message());
+                return true;
+            }
+            VN_LOGI("Plugin '{}' uninstalled: '{}' and its registration were removed", toUtf8(id), toUtf8(registered));
+        }
+        else {
+            VN_LOGI("Plugin registration '{}' removed; the files it points at were left in place", toUtf8(file));
+        }
+        return true;
     }
     return false;
 }
