@@ -346,14 +346,35 @@ class VN_APPFW_API PluginManager {
     [[nodiscard]] static bool isSkipped(const String& name);
 
     /**
-     * @brief Returns the ConfigManager key holding the disabled plugin names.
+     * @brief Returns the ConfigManager key holding the plugin names the user disabled for EVERY product.
      *
-     * The value is a string array; the key is a dotted path so it is written to
-     * the nested "plugins" object of the configuration JSON.
+     * @details
+     * - The value is a string array; the key is a dotted path so it is written to
+     *   the nested "plugins" object of the configuration JSON.
+     * - The array records DISABLED names. Absence is "no opinion", which resolves to enabled - never an enabled-list,
+     *   because a discovered plugin loads unless something says no. productDisabledConfigKey() is the same record with a
+     *   narrower scope, and the effective answer is the union of the two.
      *
      * @return The config key.
      */
     static const String& disabledConfigKey();
+
+    /**
+     * @brief Returns the ConfigManager key holding the plugin names the user disabled FOR ONE PRODUCT.
+     *
+     * @details
+     * - `plugins.disabled.<product_id>`: the same string array and the same polarity as disabledConfigKey(), so the two
+     *   keys are one preference with two scopes rather than two mechanisms.
+     * - The effective answer is the union: this product can disable a shared plugin the other products still load, and a
+     *   plugin disabled for every product cannot be re-enabled for one of them. That direction would need an
+     *   enabled-override list, and no consumer asks for it (see `appfw-plugin-system.md` 2.6).
+     * - The key exists only while it has entries; a product that never narrowed anything contributes nothing.
+     *
+     * @param product_id Product the preference applies to (AppConfig::product_id). An empty id names no product and
+     *        therefore has no key.
+     * @return The key, or an empty string when @p product_id is empty.
+     */
+    static String productDisabledConfigKey(const String& product_id);
 
     /**
      * @brief Reports whether a plugin's declared ABI revision fits this host.
@@ -690,6 +711,28 @@ class VN_APPFW_API PluginManager {
      *         ConfigManager::setStringArray() reports none.
      */
     [[nodiscard]] bool setPluginEnabled(const String& name, bool enabled);
+
+    /**
+     * @brief Enables or disables a plugin for THIS product, leaving every other product's answer alone.
+     *
+     * @details
+     * - The preference is written to productDisabledConfigKey(PluginManager::productId()) - the same kind of record as
+     *   setPluginEnabled(), narrowed to one product. A discovered plugin loads unless a record says no, so this
+     *   product's list can be empty while the plugin still loads here.
+     * - No product argument: a process runs one product (the id in AppConfig::product_id), and it cannot know whether
+     *   another product is installed, so writing another product's preference would be a side channel with no reader.
+     * - Refused when this process has no product id (there is no scope to write), and for a plugin the application
+     *   ships (PluginScope::BuiltIn), exactly like the every-product door.
+     * - Enabling a plugin the every-product key disables returns false: the union keeps it off here, and pretending the
+     *   preference took effect would leave a checkbox that snaps back.
+     * - The running state is untouched, like setPluginEnabled(): the change applies at the next loadAll().
+     *
+     * @param name Plugin name.
+     * @param enabled true to load it in this product, false to leave it out.
+     * @return true if the preference was recorded, false when it was refused (no product id, a BuiltIn plugin, or an
+     *         enable the every-product preference overrides).
+     */
+    [[nodiscard]] bool setPluginEnabledForProduct(const String& name, bool enabled);
 
     /**
      * @brief Installs one plugin: copies it into the application's own plugin root and registers the copy.

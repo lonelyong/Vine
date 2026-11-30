@@ -94,6 +94,13 @@
 - `Application::shutdown()` is protected: only `run()`'s teardown path calls it; the host, commands and
   plugins stop the process with `exit()`. Calling `shutdown()` while the loop still runs or from a
   non-application thread only warns; it is not refused.
+- The user's plugin preference has **two scopes**, both recording disabled names: `plugins.disabled` (every
+  product) and `plugins.disabled.<product_id>`; the decision step unions them, so a product narrows and never
+  widens. `setPluginEnabledForProduct()` writes the narrow key for `PluginManager::productId()` and answers
+  false when there is no product id, the plugin is BuiltIn, or the wide key already disables it (that direction
+  would need an enabled-override record). `PluginEntry::detail` says which scope decided.
+- The manager dialog toggles the **product** preference, so a shared plugin disabled there still loads in the
+  other product; its label starts with 禁用插件 / 启用插件 (one test finds the button by that prefix).
 
 ## CLI (`vntest-cli`)
 

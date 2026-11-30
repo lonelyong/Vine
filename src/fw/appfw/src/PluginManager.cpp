@@ -177,6 +177,28 @@ std::vector<String> disabledNames(const std::vector<String>& fallback)
 }
 
 /**
+ * @brief Reads the names the user disabled for THIS product.
+ *
+ * @details
+ * - One preference with two scopes: this is the narrow one (PluginManager::productDisabledConfigKey()), and refusal()
+ *   takes the union of the two. A process that names no product has no narrow scope and contributes nothing.
+ *
+ * @param fallback Process-local per-product preference of the manager; used without a config.
+ * @return The names this product leaves out.
+ */
+std::vector<String> productDisabledNames(const std::vector<String>& fallback)
+{
+    const String& product_id = PluginManager::productId();
+    if (product_id.empty()) {
+        return {};
+    }
+    if (ConfigManager* cfg = hostConfigManager(); cfg != nullptr) {
+        return cfg->getStringArray(PluginManager::productDisabledConfigKey(product_id));
+    }
+    return fallback;
+}
+
+/**
  * @brief The first reason a plugin will not load, in the documented decision order.
  */
 enum class PluginRefusal : std::uint8_t
@@ -646,6 +668,9 @@ struct PolicySnapshot {
     /// Per-user preference, or the manager's process-local list when there is no ConfigManager.
     std::vector<String> user_disabled;
 
+    /// The same preference narrowed to this process's product; empty when the process names no product.
+    std::vector<String> user_disabled_for_product;
+
     /// Plugin names the product denies; deny wins over every other selection.
     std::vector<String> deny;
 
@@ -788,10 +813,38 @@ struct PolicySnapshot {
         if (isPolicyDisabled(name, library)) {
             return PluginRefusal::DisabledByPolicy;
         }
-        if (std::find(user_disabled.begin(), user_disabled.end(), name) != user_disabled.end()) {
+        if (isDisabledByUser(name)) {
             return PluginRefusal::DisabledByUser;
         }
         return PluginRefusal::None;
+    }
+
+    /**
+     * @brief Returns whether the user's preference disables the plugin for THIS product.
+     *
+     * @param name Plugin name.
+     * @return true when the narrow scope names it.
+     */
+    [[nodiscard]] bool isDisabledForThisProduct(const String& name) const
+    {
+        return std::find(user_disabled_for_product.begin(), user_disabled_for_product.end(), name) != user_disabled_for_product.end();
+    }
+
+    /**
+     * @brief Returns whether the user's preference disables the plugin in this process at all.
+     *
+     * @details
+     * - The union of the two scopes: "not for this product" and "not for any product" both mean "do not load it here".
+     * - The union only narrows. A plugin the every-product key names cannot be re-enabled for one product, because that
+     *   would need an enabled-override record and a precedence rule between the two keys; no consumer asks for it
+     *   (`appfw-plugin-system.md` 2.6).
+     *
+     * @param name Plugin name.
+     * @return true when either scope names it.
+     */
+    [[nodiscard]] bool isDisabledByUser(const String& name) const
+    {
+        return std::find(user_disabled.begin(), user_disabled.end(), name) != user_disabled.end() || isDisabledForThisProduct(name);
     }
 
     /**
@@ -811,11 +864,14 @@ struct PolicySnapshot {
 /**
  * @brief Reads the policy snapshot for one question.
  *
- * @param registrations installed.d registrations, in precedence order.
- * @param fallback      Process-local preference, used when no host ConfigManager exists.
+ * @param registrations    installed.d registrations, in precedence order.
+ * @param fallback         Process-local preference for every product, used when no host ConfigManager exists.
+ * @param product_fallback Process-local preference for this product, same condition.
  * @return The snapshot.
  */
-PolicySnapshot readPolicy(const std::vector<PluginRegistration>& registrations, const std::vector<String>& fallback)
+PolicySnapshot readPolicy(const std::vector<PluginRegistration>& registrations,
+                          const std::vector<String>&             fallback,
+                          const std::vector<String>&             product_fallback)
 {
     PolicySnapshot policy;
     policy.registrations.reserve(registrations.size());
@@ -826,6 +882,7 @@ PolicySnapshot readPolicy(const std::vector<PluginRegistration>& registrations, 
             PolicyRegistration{ registration, registration.path.empty() ? std::filesystem::path{} : normalizedPath(toPath(registration.path)) });
     }
     policy.user_disabled = disabledNames(fallback);
+    policy.user_disabled_for_product = productDisabledNames(product_fallback);
 
     // The product's selection is a layer of its own (AppConfig::plugins): deny always wins, and allow names the roots
     // whose dependencies are pulled in. PluginPolicy::load is not read here - it tells the boot not to load plugins at
@@ -1376,6 +1433,9 @@ struct PluginManager::Impl {
     /// Disabled plugin names, used only when no host config manager exists.
     std::vector<String> disabled_fallback;
 
+    /// Disabled plugin names for this product, same condition.
+    std::vector<String> product_disabled_fallback;
+
     /// Set while loadAll() runs, so a nested call from a plugin lifecycle callback
     /// is refused instead of interleaving with the batch being created.
     bool loading{ false };
@@ -1451,6 +1511,14 @@ const String& PluginManager::disabledConfigKey()
     return kKey;
 }
 
+String PluginManager::productDisabledConfigKey(const String& product_id)
+{
+    if (product_id.empty()) {
+        return {};
+    }
+    return String(u8"plugins.disabled.") + product_id;
+}
+
 bool PluginManager::isPluginAbiCompatible(const PluginAbi& abi) noexcept
 {
     // One rule, one place: anything else would let a path read a layout it was not told it may read. The framework
@@ -1493,7 +1561,7 @@ raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
 
     // One policy snapshot per load: it answers both questions - which location the library belongs to, and whether
     // this host may run it at all.
-    const PolicySnapshot policy   = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PolicySnapshot policy   = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
     const PathLocation  location = policy.locationOf(path);
 
     // The metadata of a plugin that is not loaded is still reported, so a
@@ -2202,7 +2270,7 @@ std::filesystem::path PluginManager::discoverLibrary(const String& name)
     // Ask discovery the same question a load pass asks, without disturbing the cached listing (a load by name must not
     // rewrite what a UI is showing). collectCandidates() applies the one source order and records the name's winner
     // first; a library that is present but unusable claims no name and lands in `unavailable` instead.
-    const PolicySnapshot     policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PolicySnapshot     policy = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
     std::vector<PluginEntry> discovered;
     std::vector<PluginEntry> unavailable;
     static_cast<void>(collectCandidates(policy, discovered, unavailable, d->plugins));
@@ -2221,7 +2289,7 @@ void PluginManager::rescan()
     // Discovery only: every location is walked and every plugin's metadata is read, but no instance is created and no
     // lifecycle runs (see the class comment on what discovery means). This is what a UI needs after a registration
     // file was added or removed by hand.
-    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
     static_cast<void>(collectCandidates(policy, d->discovered, d->unavailable, d->plugins));
     VN_LOGI("Plugin locations rescanned: {} plugin(s) discovered, {} unusable", d->discovered.size(), d->unavailable.size());
 }
@@ -2258,7 +2326,7 @@ vn::async::Task<bool> PluginManager::loadAllAsync()
     }
 
     // One policy snapshot for the whole pass: the same answer for the scan and for the dependency report.
-    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
     std::vector<Candidate> candidates = collectCandidates(policy, d->discovered, d->unavailable, d->plugins);
     const LoadPlan         plan       = resolveLoadPlan(policy, candidates, d->plugins, d->discovered);
 
@@ -2469,7 +2537,7 @@ std::vector<PluginEntry> PluginManager::pluginEntries() const
     // One snapshot for the whole list: a UI rebuilds it on every refresh and every selection change, so the
     // registration files and the preference are read once, not once per plugin - and every row is answered by the same
     // policy the next load will apply.
-    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
 
     std::vector<PluginEntry> entries = d->discovered;
     entries.insert(entries.end(), d->unavailable.begin(), d->unavailable.end());
@@ -2542,8 +2610,11 @@ std::vector<PluginEntry> PluginManager::pluginEntries() const
             entry.detail = String::fromUtf8("A registration file disables it for every user.");
             break;
         case PluginRefusal::DisabledByUser:
-            entry.state  = PluginState::DisabledByUser;
-            entry.detail = String::fromUtf8("The user's preference disables it.");
+            entry.state = PluginState::DisabledByUser;
+            // One state, and the detail says which scope decided it: a user who disabled a shared plugin for this
+            // product must not read "disabled" and look for the switch in another product.
+            entry.detail = policy.isDisabledForThisProduct(name) ? String::fromUtf8("The user's preference disables it for this product.")
+                                                                : String::fromUtf8("The user's preference disables it for every product.");
             break;
         }
     }
@@ -2649,7 +2720,7 @@ bool PluginManager::isPluginEnabled(const String& name, const std::filesystem::p
 {
     // The same policy pluginEntries() snapshots for a whole list; here it answers one name, so the answer is always
     // current.
-    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
     const PluginEntry*   entry  = findDiscovered(d->discovered, name);
 
     // The location matters: a directory registration disables its plugins without naming them, and a caller that knows
@@ -2672,7 +2743,7 @@ bool PluginManager::setPluginEnabled(const String& name, bool enabled)
         return false;
     }
 
-    const PolicySnapshot policy   = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PolicySnapshot policy   = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
     const auto         location = entry != nullptr ? entry->path : std::filesystem::path{};
     if (policy.isPolicyDisabled(name, location) && enabled) {
         // Storing the preference is fine, but the policy keeps winning; saying so
@@ -2715,6 +2786,81 @@ bool PluginManager::setPluginEnabled(const String& name, bool enabled)
     }
     else if (it == d->disabled_fallback.end()) {
         d->disabled_fallback.push_back(name);
+    }
+    return true;
+}
+
+bool PluginManager::setPluginEnabledForProduct(const String& name, bool enabled)
+{
+    if (name.empty()) {
+        VN_LOGW("Cannot enable or disable a plugin without a name");
+        return false;
+    }
+
+    const String& product_id = productId();
+    if (product_id.empty()) {
+        // No product domain means no scope to write: the preference would name nobody.
+        VN_LOGW("Plugin '{}': this process names no product, so there is no per-product preference to record", toUtf8(name));
+        return false;
+    }
+
+    const PluginEntry* entry = findDiscovered(d->discovered, name);
+    if (entry != nullptr && entry->scope == PluginScope::BuiltIn) {
+        VN_LOGW("Plugin '{}' is provided by the application and cannot be disabled; ask the application to stop shipping it", toUtf8(name));
+        return false;
+    }
+
+    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
+    const auto         location = entry != nullptr ? entry->path : std::filesystem::path{};
+
+    // The union only narrows: when the every-product key already names it, nothing this door records would load it.
+    if (enabled && policy.isDisabledByUser(name) && !policy.isDisabledForThisProduct(name)) {
+        VN_LOGW("Plugin '{}' is disabled for every product; enabling it for '{}' alone would need a per-product override, which is not supported",
+                toUtf8(name),
+                toUtf8(product_id));
+        return false;
+    }
+    if (policy.isPolicyDisabled(name, location) && enabled) {
+        VN_LOGW("Plugin '{}' is disabled for all users by its registration file; enabling it here has no effect", toUtf8(name));
+    }
+    if (isSkipped(name) && enabled) {
+        VN_LOGW("Plugin '{}' is skipped by the host; enabling it here has no effect until the host stops skipping it", toUtf8(name));
+    }
+
+    const String key = productDisabledConfigKey(product_id);
+
+    if (ConfigManager* cfg = hostConfigManager(); cfg != nullptr) {
+        std::vector<String> disabled = cfg->getStringArray(key);
+        const auto          it       = std::find(disabled.begin(), disabled.end(), name);
+        if (enabled) {
+            if (it == disabled.end()) {
+                return true; // Nothing narrower than "load it here" was recorded.
+            }
+            disabled.erase(it);
+        }
+        else {
+            if (it != disabled.end()) {
+                return true; // Already disabled for this product.
+            }
+            disabled.push_back(name);
+        }
+        cfg->setStringArray(key, disabled);
+        VN_LOGI("Plugin '{}' is now {} for product '{}'; the change takes effect at the next start",
+                toUtf8(name),
+                enabled ? "enabled" : "disabled",
+                toUtf8(product_id));
+        return true;
+    }
+
+    // No config manager: the per-product preference only lives for this process.
+    const auto it = std::find(d->product_disabled_fallback.begin(), d->product_disabled_fallback.end(), name);
+    if (enabled) {
+        if (it != d->product_disabled_fallback.end()) {
+            d->product_disabled_fallback.erase(it);
+        }
+    }
+    else if (it == d->product_disabled_fallback.end()) {
+        d->product_disabled_fallback.push_back(name);
     }
     return true;
 }

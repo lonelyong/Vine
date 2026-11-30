@@ -8094,6 +8094,103 @@ TEST(PluginLifecycleTest, DisableIsPersistedInConfig)
     cfg->remove(key); // 清理：不留空数组
 }
 
+// 每产品偏好记录的是**禁用**，与全局键同一个极性；两个键是同一个偏好的两种作用域，生效答案是并集。
+// 并集只收窄：本产品可以少加载一个共享插件，而全局禁用不能被单个产品抵消。
+TEST(PluginLifecycleTest, ProductDisableIsPersistedApartFromTheSharedPreference)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm  = app->pluginManager();
+    auto* cfg = app->configManager();
+    ASSERT_NE(pm, nullptr);
+    ASSERT_NE(cfg, nullptr);
+
+    // 键的名字：带产品 id 的是产品作用域；没有产品就没有作用域，也就没有键。
+    EXPECT_TRUE(vn::appfw::PluginManager::productDisabledConfigKey(vn::String()).empty());
+    EXPECT_TRUE(vn::appfw::PluginManager::productDisabledConfigKey(u8"model-viewer") == u8"plugins.disabled.model-viewer");
+
+    const vn::String& product_id = vn::appfw::PluginManager::productId();
+    ASSERT_FALSE(product_id.empty()) << "测试产品声明了 product_id，才有产品作用域可写";
+
+    const vn::String name(u8"no_such_plugin");
+    const auto&     shared  = vn::appfw::PluginManager::disabledConfigKey();
+    const vn::String product = vn::appfw::PluginManager::productDisabledConfigKey(product_id);
+    const vn::String foreign = vn::appfw::PluginManager::productDisabledConfigKey(u8"another-product");
+    cfg->remove(shared);
+    cfg->remove(product);
+    cfg->remove(foreign);
+
+    // 另一个产品的条目对本进程无效：它认的是自己作用域的键。
+    cfg->setStringArray(foreign, { name });
+    EXPECT_TRUE(pm->isPluginEnabled(name)) << "别的产品的偏好不是本产品的答案";
+
+    // 本产品禁用：只写产品键，全局键保持为空（另一个产品照常加载它）。
+    EXPECT_TRUE(pm->setPluginEnabledForProduct(name, false));
+    EXPECT_TRUE(cfg->getStringArray(shared).empty()) << "全局键不该被本产品的动作改写";
+    auto disabled = cfg->getStringArray(product);
+    ASSERT_EQ(disabled.size(), 1u);
+    EXPECT_TRUE(disabled[0] == name);
+    EXPECT_FALSE(pm->isPluginEnabled(name));
+    EXPECT_TRUE(pm->setPluginEnabledForProduct(name, false)); // 重复禁用不产生第二项
+    EXPECT_EQ(cfg->getStringArray(product).size(), 1u);
+
+    // 反向：在本产品里重新启用只清产品键。
+    EXPECT_TRUE(pm->setPluginEnabledForProduct(name, true));
+    EXPECT_TRUE(cfg->getStringArray(product).empty());
+    EXPECT_TRUE(pm->isPluginEnabled(name));
+
+    // 全局禁用之后，本产品的"启用"不会生效——并集只收窄，单产品不抵消全局。
+    EXPECT_TRUE(pm->setPluginEnabled(name, false));
+    EXPECT_FALSE(pm->setPluginEnabledForProduct(name, true)) << "单产品的启用不能抵消全局禁用";
+    EXPECT_FALSE(pm->isPluginEnabled(name));
+
+    EXPECT_TRUE(pm->setPluginEnabled(name, true));
+    cfg->remove(shared);
+    cfg->remove(product);
+    cfg->remove(foreign);
+}
+
+// 列表要说清是哪一种作用域决定的：用户在本产品里点掉，不该去别的产品里找开关。
+TEST(PluginLifecycleTest, ProductDisableNamesItsScopeInTheListing)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm  = app->pluginManager();
+    auto* cfg = app->configManager();
+    ASSERT_NE(pm, nullptr);
+    ASSERT_NE(cfg, nullptr);
+    if (!builtInPluginDirectoryReady()) {
+        GTEST_SKIP() << "plugin directory not built";
+    }
+
+    const vn::String& product_id = vn::appfw::PluginManager::productId();
+    const vn::String  product    = vn::appfw::PluginManager::productDisabledConfigKey(product_id);
+    cfg->remove(product);
+
+    // 用户作用域的副本（内置目录换成沙箱），偏好才作用得上。
+    UserPluginSandbox sandbox(pm, { "app_shell" });
+    ASSERT_FALSE(sandbox.registration().empty());
+
+    ASSERT_TRUE(pm->setPluginEnabledForProduct(u8"app_shell", false));
+    auto        entries = pm->pluginEntries();
+    const auto* shell   = findPluginEntry(entries, u8"app_shell");
+    ASSERT_NE(shell, nullptr);
+    EXPECT_EQ(shell->state, vn::appfw::PluginState::DisabledByUser);
+    EXPECT_NE(toUtf8(shell->detail).find("for this product"), std::string::npos) << "detail 要说出作用域: " << toUtf8(shell->detail);
+
+    // 只有全局键命中时，detail 说的是"每个产品"。
+    EXPECT_TRUE(pm->setPluginEnabledForProduct(u8"app_shell", true));
+    ASSERT_TRUE(pm->setPluginEnabled(u8"app_shell", false));
+    entries     = pm->pluginEntries();
+    shell       = findPluginEntry(entries, u8"app_shell");
+    ASSERT_NE(shell, nullptr);
+    EXPECT_EQ(shell->state, vn::appfw::PluginState::DisabledByUser);
+    EXPECT_NE(toUtf8(shell->detail).find("every product"), std::string::npos) << "detail 要说出作用域: " << toUtf8(shell->detail);
+
+    EXPECT_TRUE(pm->setPluginEnabled(u8"app_shell", true));
+    cfg->remove(product);
+}
+
 // 目录布局：builder 默认把配置打开在 <用户数据>/<org>/<app>/config/<app>.json
 // （日志同级在 logs/）；Application 构造时保证 org 非空。
 TEST(PluginLifecycleTest, DefaultDataDirectoryLayout)

@@ -107,9 +107,9 @@ The resolved profiles today and next:
 
 ### 2.6 Product policy, user preference and run override are three layers (G4, G6)
 
-- What: `PluginPolicy` (`load`, `allow`, `deny`) belongs to the product. `plugins.disabled` in the configuration is the user's preference. `setSkipList()` is the run override. `allow` selects roots; dependencies are pulled in transitively; `deny` always wins. `app_shell` is a normal plugin in all three layers.
-- Why: "the product does not ship this", "the user does not want this" and "this run must not load this" are three different facts with three different lifetimes. Merging them makes a test fixture indistinguishable from a product decision.
-- Boundary: `allow` is a root set, not a closed set; a dependency of an allowed root loads even when it is not listed, unless it is denied or unavailable.
+- What: `PluginPolicy` (`load`, `allow`, `deny`) belongs to the product. `plugins.disabled` in the configuration is the user's preference, and it has two scopes: `plugins.disabled` (every product) and `plugins.disabled.<product_id>` (this one); both record disabled names and the layer answers their union. `setSkipList()` is the run override. `allow` selects roots; dependencies are pulled in transitively; `deny` always wins. `app_shell` is a normal plugin in all three layers.
+- Why: "the product does not ship this", "the user does not want this" and "this run must not load this" are three different facts with three different lifetimes. Merging them makes a test fixture indistinguishable from a product decision. The scope is the fourth fact: the product data directory is shared by every front end, so an unscoped user preference answered one product's question for all of them (R25).
+- Boundary: `allow` is a root set, not a closed set; a dependency of an allowed root loads even when it is not listed, unless it is denied or unavailable. The narrow scope only narrows: a plugin the every-product key names cannot be re-enabled for one product, because that needs an enabled-override record and a precedence rule no consumer has asked for.
 
 ### 2.7 Command availability is declared, and target abilities are asked of the target (G1, G4, G11)
 
@@ -533,6 +533,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **R22** `installPlugin()` with `PluginDomain::Shared` writes a registration visible to every product; with `PluginDomain::Product` only to the product named by `product_id`, and a product install with an empty id is refused.
 - **R23** `--list-plugins` reports each candidate's domain, install scope, product and `shadowed_by` (when shadowed).
 - **R24** A command's dynamic availability is asked before the click: `CommandManager::commandAvailability()` evaluates the declaration and then the command's own `availability()`, and `CommandManager::availabilityChanged` (raised by `notifyAvailabilityChanged()`) makes every bound item re-ask it. A listing keeps using `declaredCommandAvailability()`.
+- **R25** The user's plugin preference has two scopes that both record DISABLED names: `plugins.disabled` and `plugins.disabled.<product_id>`, answered as a union. `setPluginEnabledForProduct()` writes the narrow one and is refused without a product id, for a BuiltIn plugin, and for an enable the wide key overrides.
 
 ### 5.3 Invariants (N#)
 
@@ -663,11 +664,11 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - How to detect it: the shared plugin's source names a product id or a product-only type.
 - How to prevent it: use host capabilities and command requirements; move the product-specific part to a product plugin.
 
-### 6.19 Disabling a shared plugin affects every product
+### 6.19 A plugin preference is written for the product you are in
 
-- How it fails: the user disables a shared plugin in the CLI and the GUI loses it too, because the preference lives in the shared product data.
-- How to detect it: the same `plugins.disabled` entry is visible from both products.
-- How to prevent it: document the shared preference; a per-product preference is backlog if a consumer needs it.
+- How it fails: a product-scoped question is answered with the every-product key (`plugins.disabled`), so a shared plugin the user disables in the CLI disappears from the GUI too.
+- How to detect it: the same entry is visible from both products, and the listing's `detail` does not say which scope decided.
+- How to prevent it: the manager dialog calls `setPluginEnabledForProduct()` - `plugins.disabled.<product_id>` - and the decision step unions the two scopes, so disabling here narrows this product only. Read `entry.detail` before assuming why a plugin is off: "for this product" and "for every product" are different switches, and only the first one can be undone from here.
 
 ### 6.20 Moving a plugin changes visibility, not compatibility
 

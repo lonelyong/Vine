@@ -360,10 +360,6 @@
         <translation>卸载失败：注册文件不存在或不可写。</translation>
     </message>
     <message>
-        <source>Disabled; it takes effect after a restart.</source>
-        <translation>已禁用，重启后生效。</translation>
-    </message>
-    <message>
         <source>Display name</source>
         <translation>显示名</translation>
     </message>
@@ -846,6 +842,18 @@
     <message>
         <source>Uninstall plugin</source>
         <translation>卸载插件</translation>
+    </message>
+    <message>
+        <source>Disabled for this product; it takes effect after a restart.</source>
+        <translation>已在本产品中禁用，重启后生效。</translation>
+    </message>
+    <message>
+        <source>This plugin is disabled for every product; it cannot be enabled for this product alone.</source>
+        <translation>该插件已在所有产品中禁用，无法只在本产品中启用。</translation>
+    </message>
+    <message>
+        <source>Disable the plugin for this product (takes effect after a restart)</source>
+        <translation>禁用插件（仅本产品，重启后生效）</translation>
     </message>
     <message>
         <source>Uninstall the plugin (</source>

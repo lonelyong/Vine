@@ -941,17 +941,20 @@ void PluginManagerDialog::togglePluginEnabled()
     }
 
     // Enabling and disabling are persisted preferences, not runtime loads: the
-    // running state is untouched and the change applies at the next start. An
-    // application-provided plugin is refused (see PluginManager::setPluginEnabled).
+    // running state is untouched and the change applies at the next start. The dialog
+    // speaks for THIS product: a shared plugin disabled here still loads in the other
+    // one (see PluginManager::setPluginEnabledForProduct).
     const bool preference_disabled =
         entry->state == vn::appfw::PluginState::DisabledByUser || entry->state == vn::appfw::PluginState::DisabledByPolicy;
-    if (data->manager->setPluginEnabled(entry->info.name, preference_disabled)) {
+    if (data->manager->setPluginEnabledForProduct(entry->info.name, preference_disabled)) {
         data->message_label->setText(preference_disabled ? translate("appfw", "Enabled; it takes effect after a restart.")
-                                                         : translate("appfw", "Disabled; it takes effect after a restart."));
+                                                         : translate("appfw", "Disabled for this product; it takes effect after a restart."));
     }
     else {
         data->message_label->setText(
-            translate("appfw", "A plugin that ships with the application cannot be disabled; whether it is shipped is up to the application."));
+            entry->scope == vn::appfw::PluginScope::BuiltIn
+                ? translate("appfw", "A plugin that ships with the application cannot be disabled; whether it is shipped is up to the application.")
+                : translate("appfw", "This plugin is disabled for every product; it cannot be enabled for this product alone."));
     }
     refresh();
     showDetail(name);
@@ -1026,7 +1029,7 @@ void PluginManagerDialog::showDetail(const vn::String& name)
         const bool preference_disabled =
             entry->state == vn::appfw::PluginState::DisabledByUser || entry->state == vn::appfw::PluginState::DisabledByPolicy;
         data->toggle_btn->setText(preference_disabled ? translate("appfw", "Enable the plugin (takes effect after a restart)")
-                                                      : translate("appfw", "Disable the plugin (takes effect after a restart)"));
+                                                      : translate("appfw", "Disable the plugin for this product (takes effect after a restart)"));
     }
 
     data->uninstall_btn->setVisible(registration != nullptr);

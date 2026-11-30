@@ -52,6 +52,7 @@ One `PluginState` reports the result (`PluginEntry::state`); `blocked_by` and `d
 "Where did this library come from" has one answer (`PolicySnapshot::locationOf()`): a library inside the application's own roots is `BuiltIn` whatever registration also indexes it - the own roots are scanned before any registration - and only a library found elsewhere takes its scope and domain from the registration that points at it.
 An explicit `load()`, a load pass and `isPluginEnabled(name, library)` all ask that one function, so none of them can classify one file differently from another; the snapshot also canonicalizes each registration path once, so a list question does not walk the filesystem per entry and per registration.
 "Which file does this NAME select" has one answer too: a bare name is resolved by discovery - the locations are walked into a local list (the cached listing a UI shows is untouched) and the first entry for the name, the winner, is the copy a load pass would run. A path argument is taken as given. Probing one directory from the name made an explicit load disagree with the batch door whenever the name lived in the product root or came from a registration (`F2`, T16).
+"Disabled for me" and "disabled for everyone" are one preference with two scopes: `plugins.disabled` (every product) and `plugins.disabled.<product_id>` (this one). Both are string arrays of DISABLED names - absence means "no opinion", which resolves to enabled - and the user-preference step takes their union, so a product can narrow what it loads while a plugin disabled everywhere cannot be re-enabled for one product (that would need an enabled-override record; no consumer asks for it). `detail` says which scope decided, because the switch a user has to undo lives in another product in the narrow case (`F3`, T17).
 A lower-precedence copy of a name is `Shadowed`; a shared plugin resolves dependencies only among shared plugins (cross-domain ⇒ `BlockedByDependency`).
 The roots and the precedence rule are owned by `appfw-app-hosts.md` §2.14/§2.15; this page uses them.
 Neither a skipped nor a disabled plugin is a satisfiable dependency, and the log distinguishes `skipped by the host` / `disabled dependency` / `missing dependency`.
@@ -153,11 +154,11 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 ### 3.1.3 F3 Disable / skip
 
-- **Behaviour**: `setPluginEnabled()` only writes the `plugins.disabled` preference; `setSkipList()` is the in-process hard switch.
-- **Constraints** (C3): disabling takes effect on the next start; skipping is not persisted and disappears with the process.
-- **Requirements** (R3): a skipped or disabled plugin still appears in `pluginEntries()`, carrying `state` (`SkippedByHost` / `DisabledByUser` / `DisabledByPolicy`) and its reason in `detail`.
-- **Acceptance** (T3): `DisableIsPersistedInConfig`, `SkippedPluginStaysVisibleAndIsNeverInstantiated`.
-- **Caveat** (N3): a BuiltIn plugin cannot be disabled or uninstalled; the dialog does not show a button it cannot honour.
+- **Behaviour**: `setPluginEnabled()` writes the every-product `plugins.disabled` preference and `setPluginEnabledForProduct()` the `plugins.disabled.<product_id>` one; `setSkipList()` is the in-process hard switch. Both preferences record DISABLED names and the decision step takes their union, so a shared plugin can be left out of one product while the others keep loading it.
+- **Constraints** (C3): disabling takes effect on the next start; skipping is not persisted and disappears with the process; the product-scoped door is refused without a product id, for a BuiltIn plugin, and for an enable the every-product key overrides.
+- **Requirements** (R3): a skipped or disabled plugin still appears in `pluginEntries()`, carrying `state` (`SkippedByHost` / `DisabledByUser` / `DisabledByPolicy`) and its reason in `detail`, naming the scope for `DisabledByUser`.
+- **Acceptance** (T3): `DisableIsPersistedInConfig`, `SkippedPluginStaysVisibleAndIsNeverInstantiated`, `ProductDisableIsPersistedApartFromTheSharedPreference`, `ProductDisableNamesItsScopeInTheListing`.
+- **Caveat** (N3): a BuiltIn plugin cannot be disabled or uninstalled; the dialog does not show a button it cannot honour, and the button it does show writes this product's preference.
 
 ### 3.1.4 F4 Unloading
 
@@ -242,7 +243,8 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | `rescan()` / `pluginEntries()` | scan / list | instantiates nothing; the list also reports a loaded plugin no location provides; each row carries one `PluginState` |
 | `load(name)` / `loadAll()` / `loadAllAsync()` | loading | dependency resolution / classification; returns a borrowed `raw_ptr<Plugin>` |
 | `unloadAll()` | unload in reverse dependency order | idempotent |
-| `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference | takes effect on the next start; the library argument lets a location-keyed policy apply, and the location is decided by that file (2.1), so the answer is the one `load()` takes for it |
+| `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference for every product | takes effect on the next start; the library argument lets a location-keyed policy apply, and the location is decided by that file (2.1), so the answer is the one `load()` takes for it |
+| `setPluginEnabledForProduct()` / `productDisabledConfigKey(product_id)` | the same preference narrowed to this process's product | writes `plugins.disabled.<product_id>`; refused without a product id, for a BuiltIn plugin, and for an enable the every-product key overrides |
 | `setSkipList()` / `isSkipped()` | in-process hard switch | wins over everything |
 | `setProductId()` / `productId()` / `productPluginDirectory()` | product domain | the id names the product root; empty scans only the shared domain |
 | `installPlugin(path, scope, domain)` / `uninstallPlugin(id, scope, domain)` | one plugin per install: copies the module and its private directory into `<install root>/<id>/` and writes the registration; uninstall removes the registration and that bundle | BuiltIn is refused; a product install needs a product id; the plugin's data directory is never touched |
@@ -291,6 +293,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | R10 | A plugin's private files resolve through the module's own RPATH (ELF) or `AddDllDirectory` (Windows), never through the process's library search path. |
 | R11 | One install carries one plugin: the id, the bundle and the registration are one-to-one, and reinstalling replaces the bundle instead of adding a second copy. |
 | R12 | The blob path and the mapped path give one answer: a plugin whose declared floor this host does not meet is `Unavailable` with a detail naming both versions, whether or not the module carries a blob. |
+| R13 | The user's preference has two scopes and both record disabled names: the effective answer is `plugins.disabled` ∪ `plugins.disabled.<product_id>`, so a product narrows what it loads and never widens it. |
 
 ### 5.3 Invariants (N#)
 
@@ -392,6 +395,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T14 | a library's location is decided by the file, and every question about it agrees | `ABuiltInCopyCannotBeDisabledByARegistration`: a registration naming a library inside the built-in root reports `enabled = false`, `isPluginEnabled(name, library)` still answers true and `load()` still returns the instance, as `loadAll()` would; `PathKeyedRegistrationBlocksAnExplicitLoad` keeps a location-keyed registration outside the own roots blocking an explicit `load()` |
 | T15 | the declared floor is refused from the blob without mapping, and from the mapped library before instantiation | `PluginMetadataBlobTest.AFutureFrameworkBlobIsRefusedWithoutLoadingTheModule` (its fixture aborts when mapped, so mapping would fail the suite), `AModuleWithoutABlobIsRefusedByItsFrameworkFloor`; `PluginFrameworkVersionTest` pins the grammar and the SemVer precedence chain |
 | T16 | a bare name loads the copy discovery picked | `PluginLifecycleTest.ExplicitLoadByNameUsesTheDiscoveryWinner`: `test_plugin` lives only in the product root, so `load("test_plugin")` returns the instance and the listing still reports the winner's path; an unknown name answers `nullptr` |
+| T17 | the per-product preference is a second scope of one record, and only narrows | `PluginLifecycleTest.ProductDisableIsPersistedApartFromTheSharedPreference`: the product key changes and `plugins.disabled` does not, another product's key is ignored here, enabling returns false once the every-product key names it; `ProductDisableNamesItsScopeInTheListing` pins the `detail` wording for each scope |
 
 ## 9. Status and Evolution
 
