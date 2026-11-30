@@ -236,8 +236,8 @@
         <translation>被依赖阻塞</translation>
     </message>
     <message>
-        <source>Unusable: the library is there but cannot be read as a Vine plugin of this framework revision.</source>
-        <translation>不可用：库文件存在，但无法按本框架修订版读取为 Vine 插件。</translation>
+        <source>Unusable: the library is there, but this framework refuses it - it is not a Vine plugin, or its ABI revision or minimum framework version does not match.</source>
+        <translation>不可用：库文件存在，但本框架拒绝它——它不是 Vine 插件，或其 ABI 修订版、最小框架版本不符。</translation>
     </message>
     <message>
         <source>Shadowed: a same-name copy from a higher-precedence location is the one that loads.</source>

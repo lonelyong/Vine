@@ -43,7 +43,7 @@ Industry practice converges on three layers: a host descriptor (VS Code `engines
 
 ### 1.3 Non-goals
 
-- No plugin-level host-requirement gate and no `Incompatible` plugin state. A plugin's `load()` must be host-neutral; a plugin that truly cannot load without a capability is a packaging problem (per-host directory or sidecar manifest) for the backlog, not a reason to hide the plugin.
+- No plugin-level host-requirement gate and no `Incompatible` plugin state. A plugin's `load()` must be host-neutral; a plugin that truly cannot load without a capability is a packaging problem (per-host directory or sidecar manifest), not a reason to hide the plugin.
 - No string `when` expression language; typed `CommandRequirements` first. A DSL reopens name resolution, evaluation order and diagnostics that the typed value already answers.
 - No document-type category in this revision. A command lists the type ids it accepts; a category is added when a second consumer needs one.
 - No dynamic availability in the UI binding. The binding evaluates declared requirements; a dynamic condition belongs in `Command::availability()` or the command body and may still refuse at dispatch.
@@ -97,7 +97,7 @@ The resolved profiles today and next:
 
 - What: `app_shell` loads in every host. Its `load()` checks `hasCapability(Widgets)` before building the ribbon, the dock and the console-log routing; its commands are registered statically by the plugin manager and remain available. `postLoad()` opens a command-line document only when a window exists. `demo_plugin` registers its document type, openers and commands unconditionally and creates its view only when `Widgets` / `Render` is present; `model_viewer` does the same inside its own product. `gfx_backend_vk` registers its backend factory; it creates no device during `load()`.
 - Why: one plugin can carry headless and GUI contributions. A whole-plugin gate loses the headless half and makes `test_plugin -> app_shell` unloadable in a console host, although neither plugin's `load()` needs a widget.
-- Boundary: a plugin whose `load()` truly cannot run without a capability is a plugin bug or a packaging case (per-host directory / sidecar manifest, backlog). This design adds no `PluginInfo::host_requirements` field: there is no in-tree plugin whose `load()` needs one, and `G8` rejects a gate with no consumer.
+- Boundary: a plugin whose `load()` truly cannot run without a capability is a plugin bug or a packaging case (per-host directory / sidecar manifest). This design adds no `PluginInfo::host_requirements` field: there is no in-tree plugin whose `load()` needs one, and `G8` rejects a gate with no consumer.
 
 ### 2.5 One plugin state and one decision order (G1, G11)
 
@@ -554,7 +554,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 - How it fails: a plugin whose static initializer creates a `QWidget` or assumes `QApplication` aborts while the console host is only reading metadata. A plugin-level host requirement would not help: discovery has already `dlopen`ed the library.
 - How to detect it: the process dies before the plugin appears in `pluginEntries()`; the stack shows the plugin's static initialization.
-- How to prevent it: keep static initialization pure; a plugin that wants to be listed safely writes its metadata into the module's metadata blob (`VN_DECLARE_PLUGIN`, `appfw-plugin-system.md` 2.8), so discovery reads the file instead of running the module. A plugin whose static initialization cannot be host-neutral *and* whose metadata is computed at run time is a packaging case (per-host plugin directory, backlog), not a reason to add a whole-plugin gate.
+- How to prevent it: keep static initialization pure; a plugin that wants to be listed safely writes its metadata into the module's metadata blob (`VN_DECLARE_PLUGIN`, `appfw-plugin-system.md` 2.8), so discovery reads the file instead of running the module. A plugin whose static initialization cannot be host-neutral *and* whose metadata is computed at run time is a packaging case (per-host plugin directory), not a reason to add a whole-plugin gate.
 
 ### 6.2 Host kind and capabilities can disagree
 
@@ -764,14 +764,16 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `model-viewer`
 
 ### 9.2 Known Gaps and Backlog
 
-- Command-level JSON payloads, declarative command parameters/help/completion, external subcommand executables, per-host plugin deployment, a minimum framework version, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
+- Command-level JSON payloads, declarative command parameters/help/completion, external subcommand executables, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
+- The declared framework floor is no longer a gap: every plugin states `PluginInfo::min_framework_version` and the manager refuses a library this host cannot serve before it runs (`appfw-plugin-system.md` §2.9 / F11).
+- A plugin whose static initialization cannot be host-neutral *and* whose metadata has to be computed at run time still needs a per-host deployment (§6.1); that is a packaging choice, not framework work.
 - A hard load-time host gate (for a plugin whose `load()` cannot be made host-neutral) and a dynamic availability provider for the binding are deferred until a consumer exists.
 - A declared capability set (`view_capabilities` / document capabilities, an open id set) for abilities that must grey out before dispatch, and document categories, are `T12` / `T13` in `../backlog/appfw-cli.md`.
 
 ### 9.3 Compatibility and Migration
 
-- `VN_APPFW_PLUGIN_ABI_VERSION` 10u → 14u. 11u: `Command` gains `requirements()` / `availability()`, `CommandExecutionContext` gains `context()`, `CommandTarget` gains `view_kind`, `CommandInfo` gains `requirements`, and `DocumentView` gains `viewKind()`. 12u: the boot gains `Application::started()`, the serving beat a command-driven host uses because the startup progress sink is a foreground ProgressHost. 13u: `CommandRequirements` loses `view_kinds` and gains `needs_view`; `CommandTarget` loses `view_kind`; `DocumentView` loses `viewKind()`; `CommandAvailabilityReason` loses `WrongViewKind`. A target's abilities are interfaces it derives, checked by the command at the start of its body. 14u: `DocumentView` loses `renderControl()`; the 3D-area ability is `gui::View3D`, derived by a view that has a render area, and a command casts the target view to it. Every plugin and GUI consumer is rebuilt; an old binary is refused by the handshake.
-- There is **no** `PluginInfo::host_requirements` field and **no** `VN_DECLARE_PLUGIN` argument change; `app_shell`, `model_viewer`, `demo_plugin`, `gfx_backend_vk` and `test_plugin` keep their metadata.
+- `VN_APPFW_PLUGIN_ABI_VERSION` 10u → 15u. 11u: `Command` gains `requirements()` / `availability()`, `CommandExecutionContext` gains `context()`, `CommandTarget` gains `view_kind`, `CommandInfo` gains `requirements`, and `DocumentView` gains `viewKind()`. 12u: the boot gains `Application::started()`, the serving beat a command-driven host uses because the startup progress sink is a foreground ProgressHost. 13u: `CommandRequirements` loses `view_kinds` and gains `needs_view`; `CommandTarget` loses `view_kind`; `DocumentView` loses `viewKind()`; `CommandAvailabilityReason` loses `WrongViewKind`. A target's abilities are interfaces it derives, checked by the command at the start of its body. 14u: `DocumentView` loses `renderControl()`; the 3D-area ability is `gui::View3D`, derived by a view that has a render area, and a command casts the target view to it. Every plugin and GUI consumer is rebuilt; an old binary is refused by the handshake.
+- There is **no** `PluginInfo::host_requirements` field and **no** `VN_DECLARE_PLUGIN` argument change; 15u does: `PluginInfo::min_framework_version` is one declared floor per plugin and every declaration passes it (the `PluginInfo` layout is part of the plugin ABI, so all plugins are rebuilt; see `appfw-plugin-system.md` §2.9 / §9.3).
 - `AppConfig` gains `product_id`; `Application` gains `productId()`. `vn_add_product(<target> GUI|CONSOLE [ID <id>])` sets `VN_PRODUCT_ID` (the caller's scope), the executable name (the id), the subsystem, the folder and the install rule; `vn_add_plugin(<target> <short_name> [PRODUCT <id>] [NO_INSTALL])` derives the plugin root and RUNPATH depth; `VN_APP_TARGET` is removed.
 - `PluginEntry` gains `domain`, `product_id`, `shadowed_by`, `blocked_by` and `detail`; `enabled` / `loaded` / `skipped` are replaced by one `state`; `PluginRegistration` gains the same domain/product fields; `PluginManager` gains a domain parameter on install/uninstall. `setProductId()` / `productId()` / `productPluginDirectory()` already exist and now drive discovery.
 - `PluginPolicy` is applied by the manager: `deny` refuses a name at every load, `allow` selects roots for a load set and pulls their dependencies, and `load = false` tells the boot not to run `loadAllAsync()` at all (an explicit `loadAll()` by a tool or a test is still allowed).

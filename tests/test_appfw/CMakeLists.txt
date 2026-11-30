@@ -89,4 +89,20 @@ target_link_libraries(vn_plugin_fixture_poisoned_init PRIVATE vn::Appfw)
 target_compile_definitions(${TEST_NAME} PRIVATE VN_POISONED_STATIC_INIT_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_poisoned_init>")
 add_dependencies(${TEST_NAME} vn_plugin_fixture_poisoned_init)
 
+# Seventh fixture: a plugin that declares a framework floor no host provides, carries a metadata blob and aborts when
+# mapped - discovery must refuse it from the file alone, exactly like an incompatible ABI revision.
+add_library(vn_plugin_fixture_future_framework MODULE fixtures/FutureFrameworkPlugin.cpp)
+set_target_properties(vn_plugin_fixture_future_framework PROPERTIES PREFIX "" FOLDER test)
+target_link_libraries(vn_plugin_fixture_future_framework PRIVATE vn::Appfw)
+target_compile_definitions(${TEST_NAME} PRIVATE VN_FUTURE_FRAMEWORK_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_future_framework>")
+add_dependencies(${TEST_NAME} vn_plugin_fixture_future_framework)
+
+# Eighth fixture: the same floor without a metadata blob, so the mapped path (queryLibrary) has to answer it before
+# the instance is created.
+add_library(vn_plugin_fixture_future_framework_dynamic MODULE fixtures/FutureFrameworkDynamicPlugin.cpp)
+set_target_properties(vn_plugin_fixture_future_framework_dynamic PROPERTIES PREFIX "" FOLDER test)
+target_link_libraries(vn_plugin_fixture_future_framework_dynamic PRIVATE vn::Appfw)
+target_compile_definitions(${TEST_NAME} PRIVATE VN_FUTURE_FRAMEWORK_DYNAMIC_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_future_framework_dynamic>")
+add_dependencies(${TEST_NAME} vn_plugin_fixture_future_framework_dynamic)
+
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})

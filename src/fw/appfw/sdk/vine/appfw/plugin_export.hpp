@@ -80,8 +80,9 @@ extern "C"
  *   be missing from the other. The arguments are passed through explicitly because a macro cannot read the parameters
  *   of the macro that calls it.
  */
-#define VN_PLUGIN_METADATA_ARGS(uuid, framework_version, plugin_name, display_name, version, description, vendor, email, repo, icon, dependencies)             \
-    uuid, framework_version, plugin_name, display_name, version, description, vendor, email, repo, icon, dependencies
+#define VN_PLUGIN_METADATA_ARGS(uuid, framework_version, plugin_name, display_name, version, min_framework_version, description, vendor, email,                \
+                                repo, icon, dependencies)                                                                                                      \
+    uuid, framework_version, plugin_name, display_name, version, min_framework_version, description, vendor, email, repo, icon, dependencies
 
 /**
  * @brief Defines a plugin's entry points, and the metadata blob a host can read without loading it.
@@ -104,6 +105,13 @@ extern "C"
  * module is loaded, so no entry point is optional and no plugin has to be rebuilt for
  * the blob to exist.
  *
+ * PluginMinFrameworkVersion is the framework release the plugin needs, checked against
+ * the host's VN_APPFW_VERSION before the library is loaded. It is what lets a plugin
+ * require behaviour an ABI revision cannot express - a new API or a fixed behaviour
+ * under an unchanged ABI - and it must be a literal: a value that is not a
+ * MAJOR.MINOR.PATCH[-PRERELEASE] version is a compile error here and a refusal at load
+ * when it comes from VN_DECLARE_PLUGIN_DYNAMIC.
+ *
  * The arguments are compiled into that blob, so they must be constant expressions:
  * literals, not a String built at run time. A plugin whose metadata has to be computed
  * uses VN_DECLARE_PLUGIN_DYNAMIC instead and is discovered by loading it, which is
@@ -112,8 +120,9 @@ extern "C"
  * Usage (PluginDependencies is a braced list, empty when the plugin has no
  * dependencies):
  * @code
- * VN_DECLARE_PLUGIN(MyPlugin, u8"myPlugin", u8"My Plugin", u8"1.0.0", u8"Demo plugin", u8"Vine",
- *                  u8"dev@example.com", u8"https://example.com/myplugin", u8"<svg .../>", { u8"base_plugin" })
+ * VN_DECLARE_PLUGIN(MyPlugin, u8"0b6f4f0e-2f4e-4a1e-9c6b-2f7a1d3c5e90", u8"myPlugin", u8"My Plugin", u8"1.0.0", u8"1.0.0",
+ *                  u8"Demo plugin", u8"Vine", u8"dev@example.com", u8"https://example.com/myplugin", u8"<svg .../>",
+ *                  { u8"base_plugin" })
  * @endcode
  *
  * @param PluginClass The plugin class (default-constructible, derives Plugin).
@@ -121,6 +130,7 @@ extern "C"
  * @param PluginName Unique plugin name (identifier).
  * @param PluginDisplayName Human-friendly name shown in the UI; may equal PluginName.
  * @param PluginVersion Plugin version.
+ * @param PluginMinFrameworkVersion Minimum framework release version the plugin needs (MAJOR.MINOR.PATCH[-PRERELEASE]).
  * @param PluginDescription Plugin description.
  * @param PluginVendor Plugin vendor/author.
  * @param PluginEmail Vendor contact address shown in the plugin manager; may be empty.
@@ -147,6 +157,8 @@ extern "C"
  * @param PluginName Unique plugin name (identifier).
  * @param PluginDisplayName Human-friendly name shown in the UI; may equal PluginName.
  * @param PluginVersion Plugin version.
+ * @param PluginMinFrameworkVersion Minimum framework release version the plugin needs; checked when the library is
+ *        loaded, because these arguments need not be constant expressions.
  * @param PluginDescription Plugin description.
  * @param PluginVendor Plugin vendor/author.
  * @param PluginEmail Vendor contact address shown in the plugin manager; may be empty.
@@ -163,22 +175,25 @@ extern "C"
                                        PluginName,                                                                                                             \
                                        PluginDisplayName,                                                                                                      \
                                        PluginVersion,                                                                                                          \
+                                       PluginMinFrameworkVersion,                                                                                              \
                                        PluginDescription,                                                                                                      \
                                        PluginVendor,                                                                                                           \
                                        PluginEmail,                                                                                                            \
                                        PluginRepo,                                                                                                             \
                                        PluginIcon,                                                                                                             \
                                        PluginDependencies)                                                                                                     \
+    static_assert(::vn::appfw::detail::isFrameworkVersion(PluginMinFrameworkVersion),                                                                          \
+                  "VN_DECLARE_PLUGIN: PluginMinFrameworkVersion must be a MAJOR.MINOR.PATCH[-PRERELEASE] version");                                            \
     static constexpr auto vnPluginInfoFrameworkVersion =                                                                                                       \
         ::vn::appfw::detail::pluginInfoBlobText<sizeof(VN_APPFW_VERSION)>(VN_APPFW_VERSION);                                                                   \
     static constexpr auto vnPluginInfoFrameworkText =                                                                                                          \
         std::u8string_view(vnPluginInfoFrameworkVersion.data(), vnPluginInfoFrameworkVersion.size());                                                          \
     VN_PLUGIN_INFO_BLOB_ATTR static constexpr auto vnPluginInfoBlob =                                                                                          \
         ::vn::appfw::detail::makePluginInfoBlob<::vn::appfw::detail::pluginInfoBlobSize(                                                                       \
-            VN_PLUGIN_METADATA_ARGS(PluginUuid, vnPluginInfoFrameworkText, PluginName, PluginDisplayName, PluginVersion, PluginDescription, PluginVendor,      \
-                                    PluginEmail, PluginRepo, PluginIcon, PluginDependencies))>(                                                              \
-            VN_PLUGIN_METADATA_ARGS(PluginUuid, vnPluginInfoFrameworkText, PluginName, PluginDisplayName, PluginVersion, PluginDescription, PluginVendor,      \
-                                    PluginEmail, PluginRepo, PluginIcon, PluginDependencies));
+            VN_PLUGIN_METADATA_ARGS(PluginUuid, vnPluginInfoFrameworkText, PluginName, PluginDisplayName, PluginVersion, PluginMinFrameworkVersion,           \
+                                    PluginDescription, PluginVendor, PluginEmail, PluginRepo, PluginIcon, PluginDependencies))>(                           \
+            VN_PLUGIN_METADATA_ARGS(PluginUuid, vnPluginInfoFrameworkText, PluginName, PluginDisplayName, PluginVersion, PluginMinFrameworkVersion,           \
+                                    PluginDescription, PluginVendor, PluginEmail, PluginRepo, PluginIcon, PluginDependencies));
 
 /// Emits the four entry points. Internal to the two macros above.
 #define VN_DETAIL_PLUGIN_ENTRY_POINTS(PluginClass,                                                                                                             \
@@ -186,6 +201,7 @@ extern "C"
                                       PluginName,                                                                                                              \
                                       PluginDisplayName,                                                                                                       \
                                       PluginVersion,                                                                                                           \
+                                      PluginMinFrameworkVersion,                                                                                               \
                                       PluginDescription,                                                                                                       \
                                       PluginVendor,                                                                                                            \
                                       PluginEmail,                                                                                                             \
@@ -201,8 +217,8 @@ extern "C"
     extern "C" VN_PLUGIN_EXPORT const vn::appfw::PluginInfo* vinePluginQuery()                                                                                 \
     {                                                                                                                                                          \
         static const vn::appfw::PluginInfo s_info{                                                                                                             \
-            vn::Uuid::parse(PluginUuid), PluginName, PluginDisplayName, PluginVersion, PluginDescription, PluginVendor, PluginEmail, PluginRepo, PluginIcon,   \
-            PluginDependencies                                                                                                                                 \
+            vn::Uuid::parse(PluginUuid), PluginName, PluginDisplayName, PluginVersion, PluginMinFrameworkVersion, PluginDescription, PluginVendor,            \
+            PluginEmail, PluginRepo, PluginIcon, PluginDependencies                                                                                            \
         };                                                                                                                                                     \
         return &s_info;                                                                                                                                        \
     }                                                                                                                                                          \

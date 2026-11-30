@@ -20,16 +20,18 @@ The metadata also has to be enough for a manager dialog: a contact address, a re
 - Three axes with clear semantics — disable, skip, unload — and unloading in reverse dependency order.
 - Configuration persistence, a per-plugin data directory, an installation registration file and one bundle directory per install.
 - `PluginInfo` carries email / repo / icon; an ABI handshake.
+- A plugin states the framework release it needs; the host answers it before the module runs.
 
 ### 1.3 Non-goals
 
 - No run-time hot unload; disabling takes effect on the next start.
 - No `dlclose` of a plugin library; unloading is de-initialisation.
 - No host-side registration rollback (the manager is destroyed right after shutdown).
+- No upper bound and no per-host floor: `min_framework_version` states a minimum only.
 
 ### 1.4 One-paragraph conclusion
 
-Discovery only reads metadata, loading is what instantiates; the decision order is skip > product policy > BuiltIn > registration policy > user preference, applied after domain precedence; unloading walks the dependency graph in reverse and never calls `dlclose`; disabling only writes a preference and takes effect on the next start.
+Discovery only reads metadata, loading is what instantiates; the decision order is skip > product policy > BuiltIn > registration policy > user preference, applied after domain precedence; unloading walks the dependency graph in reverse and never calls `dlclose`; disabling only writes a preference and takes effect on the next start; and a plugin declares the framework release it needs, so a host that cannot provide it refuses the library before the module runs.
 
 ## 2. Design Points
 
@@ -43,6 +45,7 @@ Discovery only reads metadata, loading is what instantiates; the decision order 
 | Skipping | A hard switch inside the host process (`setSkipList()`, not persisted); it wins over everything and the plugin is still listed. |
 | Unloading | Call `unload()` in reverse dependency order at shutdown; the DLL mapping is left alone. |
 | Domain | Shared root (`plugins/vine`, `installed.d`) or this product's root (`plugins/vine/<product_id>`, `products/<product_id>/installed.d`); the root decides visibility. |
+| Compatibility | The ABI revision decides whether the metadata may be read at all; `PluginInfo::min_framework_version` decides whether the release this host provides may run the plugin. Both refusals are `Unavailable` with the reason in `detail` (§2.8, §2.9). |
 
 Decision order: **skip ⇒ product policy ⇒ BuiltIn ⇒ registration policy ⇒ user preference**, with domain precedence applied first.
 One `PluginState` reports the result (`PluginEntry::state`); `blocked_by` and `detail` explain it.
@@ -107,6 +110,12 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - Why: discovering a plugin meant `dlopen`, so a plugin whose static initializer assumes another host aborted the whole process while a console host was merely listing it (§6.1), and an ABI-incompatible module ran its initializers before the handshake refused it. Reading facts from the file makes discovery safe *by construction* instead of by a discipline every plugin author has to keep, and it is one artefact: no second file to copy, to install or to go stale (G1, G10). The container format is deliberately not parsed - one bounded scan of the magic works on ELF, PE and Mach-O alike, and the format version plus the checksum turn a false hit into a rejection instead of a misread.
 - Boundary: the blob is an **index, never the authority**. `vinePluginAbi()` and `vinePluginQuery()` stay the entry points, no plugin is rebuilt for the blob to appear, and the ABI revision is unchanged. At load the manager asks the library again and reports a disagreement with the library winning, the rule an `installed.d` registration already follows (§2.7). Metadata that is computed rather than declared (a fixture proving its private dependency) uses `VN_DECLARE_PLUGIN_DYNAMIC` and keeps the old discovery path. The blob says nothing about hosts: it lists a plugin, it does not decide that a host may run it - a whole-plugin host gate stays rejected (2.4 / D11).
 
+### 2.9 A plugin states the framework release it needs
+
+- What: `PluginInfo::min_framework_version` is a release version (`MAJOR.MINOR.PATCH[-PRERELEASE]`, the `VN_APPFW_VERSION` axis), written by the plugin and carried by the metadata blob. Before a library is loaded the manager compares it with the host's own `VN_APPFW_VERSION`; a host that is older, a floor that is empty, and a floor that is not a version are all refused as `Unavailable` with the reason in `PluginEntry::detail`. `VN_DECLARE_PLUGIN` validates the literal at compile time, so an in-tree plugin cannot ship an unreadable floor.
+- Why: the ABI revision only moves on an incompatible change, so an additive API or a fixed behaviour leaves it unchanged. A plugin that needs either then fails at `dlopen` with an unresolved symbol - late, and only after discovery called it fine - or, for a behaviour fix with no new symbol, misbehaves silently. `PluginAbi::framework_version` is the release the plugin was *built against* (a fact, not a requirement) and `PluginInfo::version` is the plugin's own version; neither answers "may this host run it" (G1: one concept, one home; G4: the answer does not depend on an unwritten convention; G11: the failure is reported before the plugin runs).
+- Boundary: the floor is a **release** gate, not an ABI gate - an ABI bump does not satisfy it and a new floor does not move the ABI; both are asked, in that order. It is decided from the blob whenever one is readable (no mapping, §2.8) and from the mapped library otherwise, and the library wins when the two disagree. The refusal is the same `Unavailable` row the ABI check produces: the file is listed under its stem, claims no plugin name, and therefore cannot shadow a working copy in a lower-precedence root. A host whose own version is not a version (`VN_APPFW_VERSION` undefined, the value "unknown") cannot judge: it warns once and admits the plugin, because refusing every plugin would be the worse failure. The floor is declared, not derived (`D16` / `ADR-2026-11-30-a-plugin-states-the-framework-release-it-needs.md`).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -123,6 +132,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | F8 | Manager dialog | list / details / disable / install | landed |
 | F9 | Rescan | walk the locations again without creating an instance | landed |
 | F10 | Private dependency directory | a plugin's own files live in `<root>/<short_name>/`, reached without the process search path | landed |
+| F11 | Framework floor | the plugin states the framework release it needs; the host refuses it before loading | landed |
 
 ### 3.1.1 F1 Discovery
 
@@ -204,6 +214,14 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - **Acceptance** (T11): `vntest_cli_product_plugin` (the fixture loads only when `libcli_private_dep` resolves from `plugins/vine/vntest/cli_product_fixture/`, and that library exists nowhere else in the tree).
 - **Caveat** (N5): a shared private library is duplicated per plugin on purpose (two plugins may need different versions); the cost is its size per plugin, paid for isolation.
 
+### 3.1.11 F11 Framework floor
+
+- **Behaviour**: `PluginInfo::min_framework_version` is a release version; before a library is loaded the manager compares it with the host's `VN_APPFW_VERSION` and reports `Unavailable` with the reason when the host is older.
+- **Constraints** (C13): every plugin declares it; the literal is validated at compile time; an empty or unreadable value is refused.
+- **Requirements** (R12): the blob path and the mapped path give the same answer, and the decision happens before the instance exists.
+- **Acceptance** (T15): `PluginMetadataBlobTest.AFutureFrameworkBlobIsRefusedWithoutLoadingTheModule` (the fixture aborts when mapped), `AModuleWithoutABlobIsRefusedByItsFrameworkFloor`, and `PluginFrameworkVersionTest` for the grammar and SemVer precedence.
+- **Caveats** (N17, 6.7): a release gate, not an ABI gate.
+
 ## 4. Public Interface
 
 ### 4.1 `Plugin` / `PluginInfo`
@@ -211,8 +229,8 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `preLoad()` / `load()` / `postLoad()` / `unload()` | `Task<void>` lifecycle hooks | every exit says `co_return;` |
-| `PluginInfo` | uuid / name / display_name / version / description / vendor / email / repo / icon / dependencies | Qt-free |
-| `VN_DECLARE_PLUGIN` | declares the metadata | an argument-count change needs a recompile |
+| `PluginInfo` | uuid / name / display_name / version / min_framework_version / description / vendor / email / repo / icon / dependencies | Qt-free |
+| `VN_DECLARE_PLUGIN` | declares the metadata and the framework floor | an argument-count change needs a recompile (15u added the floor) |
 | `PluginLoadContext::registerConfigItem()` | a config item owned by the plugin | the owner is an argument, not a tag |
 | `PluginLoadContext::registerCommand()` | a command owned by the plugin | sets the owner tag around that one call (§2.5) |
 
@@ -254,6 +272,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | C10 | A command registered inside a lifecycle hook goes through `PluginLoadContext::registerCommand()`; the manager holds no owner tag across a suspension. |
 | C11 | One manager per process: the locations and the skip list are process-wide, the owned state is per instance. |
 | C12 | A plugin root is scanned one level deep, regular files with the plugin extension only; `<root>/<short_name>/` is that plugin's private area, never a discovery input; an installed bundle is reached through its `installed.d` registration, never by scanning the install root. |
+| C13 | Every plugin declares `PluginInfo::min_framework_version`; `VN_DECLARE_PLUGIN` checks the literal at compile time, and an empty or unreadable value is refused at load. |
 
 ### 5.2 Requirements (R#)
 
@@ -270,6 +289,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | R9 | A plugin installed or removed while the process runs is visible after one `rescan()`, still unloaded until the next `loadAll()`. |
 | R10 | A plugin's private files resolve through the module's own RPATH (ELF) or `AddDllDirectory` (Windows), never through the process's library search path. |
 | R11 | One install carries one plugin: the id, the bundle and the registration are one-to-one, and reinstalling replaces the bundle instead of adding a second copy. |
+| R12 | The blob path and the mapped path give one answer: a plugin whose declared floor this host does not meet is `Unavailable` with a detail naming both versions, whether or not the module carries a blob. |
 
 ### 5.3 Invariants (N#)
 
@@ -284,6 +304,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | N9 | A plugin's data directory outlives its bundle: user data is not removed when the plugin is uninstalled, disabled or rebuilt. |
 | N15 | The metadata blob never authorizes anything: it lists a plugin without loading it, and the library's own answer wins whenever the two disagree. |
 | N16 | A rescan reads each module file to find its metadata blob and maps only the modules without one: discovery is not free, and it never runs during a load pass. |
+| N17 | The floor is a release gate, not an ABI gate: the ABI revision is still the only thing that decides whether `PluginInfo` may be read. |
 
 ## 6. Caveats and Traps
 
@@ -323,6 +344,12 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - How to detect it: the listing shows the blob's values and the load log warns `its metadata blob disagrees with the library; the library wins`; a plugin that only appears after being loaded (or that aborts a console host during listing) carries no blob; `grep -c VINEPLUGINFO <module>` answers whether one was emitted at all.
 - How to prevent it: declare the metadata as literals and use `VN_DECLARE_PLUGIN` (which emits the blob); a plugin whose metadata must be computed uses `VN_DECLARE_PLUGIN_DYNAMIC` and is discovered the old way; do not strip or pack a module that is meant to be discoverable without loading it.
 
+### 6.7 A plugin that reads a newer header but declares an old floor
+
+- How it fails: the plugin links a symbol the host does not export, so discovery (from the blob) says it is fine and the failure surfaces at `dlopen` as an unresolved symbol; a plugin that relies only on newer *behaviour*, with no new symbol, runs and misbehaves.
+- How to detect it: the load log reports the unresolved symbol and the plugin stays `Discovered` instead of becoming `Loaded`; the manager lists the floor that was declared.
+- How to prevent it: declare the release that introduced what the plugin uses - not the plugin's own version, and not the release it was built with when that is newer than what it needs. Bumping `VN_APPFW_PLUGIN_ABI_VERSION` is not a substitute; it only moves on an incompatible change.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -342,6 +369,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | D13 | Parse the container (ELF / PE / Mach-O) to find a named metadata section | Same result as the bounded magic scan, at the price of three container parsers and a section-name rule per format; `strip`/packers remain the same risk. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
 | D14 | Declare the metadata in CMake and generate both the header and the sidecar from it | One source, but it moves a plugin's identity out of its own code into a build script, adds build-order coupling for every plugin (including out-of-tree ones) and buys nothing the macro cannot do. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
 | D15 | Let a registration decide a library's location, so `load()` would obey an `enabled = false` file that indexes a shipped plugin | It contradicts the documented order (BuiltIn before registration policy) and makes one file's treatment depend on the call that reaches it: a registration would silently remove a shipped plugin's protection while `loadAll()` still loads it (2.1). | `ADR-2026-11-30-a-plugins-location-is-decided-by-the-file.md` |
+| D16 | Derive the floor from `PluginAbi::framework_version` (require host >= the release the plugin was built with) | It forbids a 1.2-built plugin that uses only 1.0 APIs from running on 1.0, and it states the build fact instead of the need - two different questions; a declared floor can be lower and is the author's answer (G1, G4). | `ADR-2026-11-30-a-plugin-states-the-framework-release-it-needs.md` |
 
 ## 8. Tests and Acceptance
 
@@ -361,12 +389,15 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T12 | install bundle / uninstall boundary | `InstallWritesRegistrationFile` (the bundle is a copy, the source stays, a reinstall replaces the bundle whole and leaves no `.installing` / `.previous` directory behind, uninstall removes both, a location with no plugin or with two is refused), `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy` (one bundle per domain), `InstalledLocationIsDiscoveredAndDeduplicated` (a hand-written registration supplies the second copy) |
 | T13 | metadata is read from the module file, never by running it | `PluginMetadataBlobTest`: a fixture whose static initializer aborts is listed and the process stays alive (`DiscoveryNeverRunsAPluginsStaticInitializer`); a blob declaring ABI 999 is refused as `Unavailable` without mapping the module (`AnIncompatibleBlobIsRefusedWithoutLoadingTheModule`); the blob decodes the declared fields (`TheBlobDecodesTheDeclaredFields`); a module whose blob was damaged still gets discovered (`AModuleWithoutAReadableBlobIsDiscoveredByLoadingIt`) |
 | T14 | a library's location is decided by the file, and every question about it agrees | `ABuiltInCopyCannotBeDisabledByARegistration`: a registration naming a library inside the built-in root reports `enabled = false`, `isPluginEnabled(name, library)` still answers true and `load()` still returns the instance, as `loadAll()` would; `PathKeyedRegistrationBlocksAnExplicitLoad` keeps a location-keyed registration outside the own roots blocking an explicit `load()` |
+| T15 | the declared floor is refused from the blob without mapping, and from the mapped library before instantiation | `PluginMetadataBlobTest.AFutureFrameworkBlobIsRefusedWithoutLoadingTheModule` (its fixture aborts when mapped, so mapping would fail the suite), `AModuleWithoutABlobIsRefusedByItsFrameworkFloor`; `PluginFrameworkVersionTest` pins the grammar and the SemVer precedence chain |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
 Discovery, loading, disabling, skipping and unloading, the configuration and data directories, installation registration, metadata and icons, and the manager dialog are all in place.
+
+Compatibility is answered in two steps: the ABI handshake decides whether this host may read the plugin's metadata, and the plugin's declared framework release (`PluginInfo::min_framework_version`) decides whether this host may run it. Both refusals are `Unavailable` with the reason, and both are decided from the metadata blob without mapping the module (§2.8, §2.9).
 
 A plugin's own vocabulary is namespaced by the plugin, never by the framework: `app_shell` declares `vn::app_shell`, `test_plugin` `vn::test_plugin`, and the content plugins follow the same rule (`vn::demo`, `vn::model_viewer`). `vn::appfw` holds only the SDK vocabulary a plugin derives from (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`), so a reader can tell the plugin's classes from the framework's by the namespace alone (`G1`). The entry points `VN_DECLARE_PLUGIN` defines stay at **global scope** with the class named in full, because the macro also defines the module's command queue inside `vn::appfw::detail` and a namespace can only be reopened from an enclosing one.
 
@@ -378,7 +409,9 @@ A plugin's own vocabulary is namespaced by the plugin, never by the framework: `
 
 Installation is a bundle now: `<data>/plugins/<id>/` holds the module and the private directory beside it, `installed.d/<id>.plugin` names that directory, and the per-plugin data directory moved from `<data>/plugins/<name>` to `<data>/plugin-data/<name>`. The registration format did not change, so a registration written by an earlier version (pointing at a library file or at a directory of libraries) keeps working; the files a plugin had written under the old data path are not migrated, and the plugin's data directory is recreated lazily.
 
-`VN_APPFW_PLUGIN_ABI_VERSION` is **14u**. 14u moves the 3D-area ability out of `DocumentView`: the base class loses `renderControl()`, and a view that has a render area derives `gui::View3D`; a command casts the target view to that interface and refuses with `NotApplicable` when the cast fails. 13u removes the view taxonomy: `CommandRequirements` carries `needs_view` instead of `view_kinds`, `CommandTarget` drops `view_kind`, `DocumentView` drops `viewKind()` and `CommandAvailabilityReason` drops `WrongViewKind`; a target's abilities are interfaces it derives, checked by the command against the cast. 12u adds `Application::started()`, the boot's serving beat, appended after `startupEnd()` so earlier virtual slots keep their indices; a command-driven host (the CLI) serves there because the startup progress sink is a foreground `ProgressHost` and the command gate refuses ordinary commands while it is current. `PluginEntry`'s `enabled` / `loaded` / `skipped` are replaced by `state` plus `blocked_by` / `detail`; `PluginEntry` and `PluginRegistration` gain `domain` / `product_id`; `installPlugin()` / `uninstallPlugin()` gain a domain argument (defaulted to `Shared`); `unloadOrder()` reads `state == Loaded`. Every plugin and consumer is rebuilt after a change to `Plugin`, `Command`, `DocumentView` or `Application`'s virtual set; the handshake refuses an old binary.
+`VN_APPFW_PLUGIN_ABI_VERSION` is **15u**. 15u adds `PluginInfo::min_framework_version` and one `VN_DECLARE_PLUGIN` argument (the floor, after the plugin version): the struct's layout is part of the plugin ABI, so every plugin is rebuilt and declares the release it needs (§2.9 / F11). The metadata blob moves to format **2u** because its payload gains the field; the ABI revision inside the blob still decides whether a host reads it at all, and a module without a readable blob is discovered the old way. A plugin declared with `VN_DECLARE_PLUGIN_DYNAMIC` has its floor checked at load instead (its arguments need not be constant expressions).
+
+14u moves the 3D-area ability out of `DocumentView`: the base class loses `renderControl()`, and a view that has a render area derives `gui::View3D`; a command casts the target view to that interface and refuses with `NotApplicable` when the cast fails. 13u removes the view taxonomy: `CommandRequirements` carries `needs_view` instead of `view_kinds`, `CommandTarget` drops `view_kind`, `DocumentView` drops `viewKind()` and `CommandAvailabilityReason` drops `WrongViewKind`; a target's abilities are interfaces it derives, checked by the command against the cast. 12u adds `Application::started()`, the boot's serving beat, appended after `startupEnd()` so earlier virtual slots keep their indices; a command-driven host (the CLI) serves there because the startup progress sink is a foreground `ProgressHost` and the command gate refuses ordinary commands while it is current. `PluginEntry`'s `enabled` / `loaded` / `skipped` are replaced by `state` plus `blocked_by` / `detail`; `PluginEntry` and `PluginRegistration` gain `domain` / `product_id`; `installPlugin()` / `uninstallPlugin()` gain a domain argument (defaulted to `Shared`); `unloadOrder()` reads `state == Loaded`. Every plugin and consumer is rebuilt after a change to `Plugin`, `Command`, `DocumentView` or `Application`'s virtual set; the handshake refuses an old binary.
 
 ## 10. References
 
@@ -390,12 +423,14 @@ Installation is a bundle now: `<data>/plugins/<id>/` holds the module and the pr
 - `src/fw/appfw/src/PluginManager.cpp`
 - `src/fw/appfw/src/gui/PluginManagerDialog.cpp`
 - `tests/test_gui` (`PluginLifecycleTest`); `tests/test_appfw` (`PluginMetadataBlobTest`), whose `fixtures/PoisonedStaticInitPlugin.cpp` aborts when it is loaded
+- `tests/test_appfw` (`PluginFrameworkVersionTest`) for the floor's grammar and SemVer precedence, and the `fixtures/FutureFrameworkPlugin.cpp` / `fixtures/FutureFrameworkDynamicPlugin.cpp` pair that pins both readers of the floor
 
 ### 10.2 Documents and ADRs
 
 - `appfw-startup-phases.md`
 - `appfw-config.md`
 - `ADR-2026-11-30-metadata-is-read-from-the-module-file.md`
+- `ADR-2026-11-30-a-plugin-states-the-framework-release-it-needs.md`
 - `ADR-2026-11-30-a-plugins-location-is-decided-by-the-file.md`
 - `../backlog/`
 

@@ -1,9 +1,10 @@
 // 元数据块（模块文件里、不映射模块就能读的那份元数据）的用例。
 //
-// 三件事要钉住：
+// 四件事要钉住：
 //   1. 发现只读块，不跑插件的静态初始化（净化夹具：被加载就 abort）；
 //   2. 块与库说的是同一份元数据（写入器与读取器同一个头，谁也不许漂）；
-//   3. 块里写的 ABI 与宿主不符时，模块**在未被映射**的情况下被拒绝。
+//   3. 块里写的 ABI 与宿主不符时，模块**在未被映射**的情况下被拒绝；
+//   4. 插件声明的最小框架版本更高时，无论读块还是不读块，都在创建实例之前被拒。
 // 另有兜底：没有块（或块损坏）的模块仍按老办法被发现。
 #include <vine/appfw/Plugin.hpp>
 #include <vine/appfw/PluginManager.hpp>
@@ -136,6 +137,7 @@ TEST(PluginMetadataBlobTest, TheBlobDecodesTheDeclaredFields)
     EXPECT_EQ(decoded->info.name, vn::String::fromUtf8("poisoned_static_init"));
     EXPECT_EQ(decoded->info.display_name, vn::String::fromUtf8("Poisoned static initializer"));
     EXPECT_EQ(decoded->info.version, vn::String::fromUtf8("0.1.0"));
+    EXPECT_EQ(decoded->info.min_framework_version, vn::String::fromUtf8("1.0.0"));
     EXPECT_EQ(decoded->info.description,
               vn::String::fromUtf8("Test fixture whose static initializer aborts: discovery must read its metadata blob instead"));
     EXPECT_EQ(decoded->info.vendor, vn::String::fromUtf8("Vine"));
@@ -182,4 +184,37 @@ TEST(PluginMetadataBlobTest, AModuleWithoutAReadableBlobIsDiscoveredByLoadingIt)
     const auto entries = scan(dir);
     ASSERT_EQ(entries.size(), 1u);
     EXPECT_EQ(entries.front().state, vn::appfw::PluginState::Discovered);
+}
+
+/**
+ * @brief 块声明的最小框架版本高于宿主时，模块在**未被映射**的情况下被拒绝。
+ *
+ * 夹具的静态初始化会 abort，所以这条用例同时证明：框架版本不够的模块连静态初始化都不会
+跑。
+ */
+TEST(PluginMetadataBlobTest, AFutureFrameworkBlobIsRefusedWithoutLoadingTheModule)
+{
+    const auto entries = scan(directoryWith(VN_FUTURE_FRAMEWORK_PLUGIN));
+
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().state, vn::appfw::PluginState::Unavailable);
+    EXPECT_NE(entries.front().detail.find(vn::String::fromUtf8("999.0.0")), vn::String::npos)
+        << "拒绝理由要点名插件要求的框架版本";
+}
+
+/**
+ * @brief 没有块、只能加载后问元数据的模块，同样按最小框架版本拒绝。
+ *
+ * 这是同一条规则的另一个读者：queryLibrary() 在 ABI 握手之后、创建实例之前回答
+它。夹具是安全的，
+ * 所以这条路径能真正走到 dlopen。
+ */
+TEST(PluginMetadataBlobTest, AModuleWithoutABlobIsRefusedByItsFrameworkFloor)
+{
+    const auto entries = scan(directoryWith(VN_FUTURE_FRAMEWORK_DYNAMIC_PLUGIN));
+
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().state, vn::appfw::PluginState::Unavailable);
+    EXPECT_NE(entries.front().detail.find(vn::String::fromUtf8("999.0.0")), vn::String::npos)
+        << "拒绝理由要点名插件要求的框架版本";
 }

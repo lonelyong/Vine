@@ -1,10 +1,10 @@
 # appfw notes (`src/fw/appfw`)
 
-> **Last verified**: 2026-11-29.
+> **Last verified**: 2026-11-30.
 > The current design is split by module across the appfw pages under `.ai/design/`; this file holds only
 > the cross-module rules a working session must recall immediately.
 > History, rejected options and round-by-round review records are in git; open items are in
-> `.ai/backlog/appfw-startup.md`.
+> `.ai/backlog/`.
 
 ## Startup
 
@@ -66,8 +66,14 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **14u** (14u moved the 3D-area ability to `gui::View3D`; 13u removed the view-kind taxonomy: `needs_view` presence + ability interfaces;
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **15u** (15u added `PluginInfo::min_framework_version` and the `VN_DECLARE_PLUGIN` floor argument;
+  14u moved the 3D-area ability to `gui::View3D`; 13u removed the view-kind taxonomy: `needs_view` presence + ability interfaces;
   12u added `Application::started()`; 11u added command requirements, one plugin state and the shared/product domains).
+- **Minimum framework version**: `PluginInfo::min_framework_version` (`MAJOR.MINOR.PATCH[-PRERELEASE]`) is compared with the
+  host's `VN_APPFW_VERSION` before loading; an older host, an empty value and an unreadable value are `Unavailable` with the
+  reason in `detail`. `VN_DECLARE_PLUGIN` static_asserts the literal; `VN_DECLARE_PLUGIN_DYNAMIC` is checked at load. The
+  metadata blob format is **2u** (payload gained the field), and the blob stays an index: the library wins.
+  A host whose own `VN_APPFW_VERSION` is not a version warns once and admits the plugin.
 - `VN_DECLARE_COMMAND` queues a registrar in the module-local queue; `vinePluginRegisterCommands` COPIES the queue
   into the current manager (it no longer consumes it), so a second `Application` in the same process still gets the
   plugin's commands. A duplicate registration into the same manager is refused by name and ignored.

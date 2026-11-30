@@ -191,7 +191,10 @@ QString stateExplanation(const vn::appfw::PluginEntry* entry)
     const QString detail = entry->detail.empty() ? QString() : QStringLiteral(" ") + Convert::toQString(entry->detail);
     switch (entry->state) {
     case vn::appfw::PluginState::Unavailable:
-        return translate("appfw", "Unusable: the library is there but cannot be read as a Vine plugin of this framework revision.") + detail;
+        return translate("appfw",
+                         "Unusable: the library is there, but this framework refuses it - it is not a Vine plugin, or its ABI revision or "
+                         "minimum framework version does not match.") +
+               detail;
     case vn::appfw::PluginState::Shadowed:
         return translate("appfw", "Shadowed: a same-name copy from a higher-precedence location is the one that loads.") +
                (entry->shadowed_by.empty() ? QString() : translate("appfw", " The winner is ") + Convert::toQString(entry->shadowed_by));

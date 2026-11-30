@@ -995,6 +995,65 @@ String pluginAbiMismatchText(const std::filesystem::path& library, std::uint32_t
 }
 
 /**
+ * @brief Returns this host's release version as UTF-8 text.
+ *
+ * @details
+ * - VN_APPFW_VERSION reaches the build as a narrow literal (PROJECT_VERSION) while every metadata value is UTF-8 code
+ *   units; the bytes are handed over unchanged, which is safe because the literal is ASCII by construction.
+ *
+ * @return VN_APPFW_VERSION.
+ */
+std::u8string_view hostFrameworkVersion() noexcept
+{
+    return std::u8string_view(reinterpret_cast<const char8_t*>(VN_APPFW_VERSION), sizeof(VN_APPFW_VERSION) - 1);
+}
+
+/**
+ * @brief Returns why this host cannot run a plugin that declares @p required_text as its minimum framework version.
+ *
+ * @details
+ * - One wording for both readers of the fact: the mapped module (queryLibrary) and the module's metadata blob, which
+ *   is read without mapping it. A listing must not have to tell which path produced the line.
+ * - An empty or unreadable floor is refused: the plugin states nothing this host can honour, and running it anyway is
+ *   exactly the silent mismatch the field exists to prevent.
+ * - The host's answer is VN_APPFW_VERSION. A build that never defined it (an include without the target, value
+ *   "unknown") cannot compare; that is warned about once and the plugin is admitted, because refusing every plugin
+ *   would be the worse failure.
+ *
+ * @param library       Module file the floor came from, named in the refusal.
+ * @param required_text Framework floor the plugin declares (PluginInfo::min_framework_version).
+ * @return The refusal text, or an empty string when the plugin may run on this host.
+ */
+String pluginFrameworkRefusal(const std::filesystem::path& library, const String& required_text)
+{
+    const std::optional<detail::FrameworkVersion> required = detail::parseFrameworkVersion(required_text.std_u8str_view());
+    if (!required.has_value()) {
+        return String::fromUtf8("Plugin library '" + toUtf8(library) + "' declares no readable minimum framework version ('" + toUtf8(required_text) +
+                                "'); a plugin must state the framework release it needs (MAJOR.MINOR.PATCH).");
+    }
+
+    const std::optional<detail::FrameworkVersion> available = detail::parseFrameworkVersion(hostFrameworkVersion());
+    if (!available.has_value()) {
+        // A header used without the target's compile definition leaves VN_APPFW_VERSION as "unknown"; the floor
+        // cannot be compared then, and admitting the plugin is the lesser failure. Say it once, not per plugin.
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            VN_LOGW("Cannot enforce plugin minimum framework versions: this host's VN_APPFW_VERSION ('" VN_APPFW_VERSION
+                    "') is not a MAJOR.MINOR.PATCH version");
+        }
+        return {};
+    }
+
+    if (!std::is_lt(detail::compareFrameworkVersions(*available, *required))) {
+        return {};
+    }
+    return String::fromUtf8("Plugin library '" + toUtf8(library) + "' requires framework " + toUtf8(required_text) +
+                            " or newer, but this host provides " VN_APPFW_VERSION
+                            ". Upgrade the host, or rebuild the plugin with the older floor it can actually run on.");
+}
+
+/**
  * @brief Bytes read from one module at most while looking for its metadata blob.
  *
  * A plugin module is a few hundred kilobytes; the limit is the difference between "read the file" and "read whatever
@@ -1125,6 +1184,12 @@ QueriedLibrary queryLibrary(const std::filesystem::path& library)
         result.rejection =
             String::fromUtf8("Plugin library '" + toUtf8(library) + "' uses the reserved translation context 'appfw'. Choose a unique plugin id.");
         result.info = nullptr;
+    }
+    if (result.info != nullptr) {
+        result.rejection = pluginFrameworkRefusal(library, result.info->min_framework_version);
+        if (!result.rejection.empty()) {
+            result.info = nullptr; // The metadata is readable; this host just does not provide the release it needs.
+        }
     }
     return result;
 }
@@ -1394,9 +1459,10 @@ const String& PluginManager::disabledConfigKey()
 
 bool PluginManager::isPluginAbiCompatible(const PluginAbi& abi) noexcept
 {
-    // One rule, one place: anything else would let a path read a layout it was not
-    // told it may read. The framework version is diagnostic and deliberately not
-    // compared - two builds of the same revision are compatible by construction.
+    // One rule, one place: anything else would let a path read a layout it was not told it may read. The framework
+    // version reported by the library is the one it was BUILT with, not the one it NEEDS - that floor is
+    // PluginInfo::min_framework_version, asked where the metadata is read (queryLibrary() and the blob path), because
+    // two builds of one revision are layout-compatible while one can still require a newer release.
     return abi.abi_version == VN_APPFW_PLUGIN_ABI_VERSION;
 }
 
@@ -1627,6 +1693,17 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
                 rememberUnavailable(unavailable, path, location.scope, location.domain, location.product_id, detail);
                 VN_LOGW("{}", toUtf8(detail));
                 continue;
+            }
+            if (blob.has_value()) {
+                // The blob states the same release floor the library would report, so a plugin that needs a newer
+                // framework is refused from its bytes - with a reason a user can act on, and without running its
+                // static initializers.
+                const String framework_refusal = pluginFrameworkRefusal(path, blob->info.min_framework_version);
+                if (!framework_refusal.empty()) {
+                    rememberUnavailable(unavailable, path, location.scope, location.domain, location.product_id, framework_refusal);
+                    VN_LOGW("{}", toUtf8(framework_refusal));
+                    continue;
+                }
             }
 
             QueriedLibrary queried;
@@ -1963,9 +2040,11 @@ bool instantiatePlugins(const LoadPlan& plan, StartupProgress* startup, std::vec
         if (candidate->lib == nullptr) {
             const QueriedLibrary queried = queryLibrary(candidate->path);
             if (!queried.isUsable()) {
-                VN_LOGE("Plugin '{}' could not be loaded from '{}': its metadata was read from the module, but the library is not usable now",
+                VN_LOGE("Plugin '{}' could not be loaded from '{}': {}",
                         toUtf8(candidate->info().name),
-                        toUtf8(candidate->path));
+                        toUtf8(candidate->path),
+                        !queried.rejection.empty() ? toUtf8(queried.rejection)
+                                                   : std::string("its metadata was read from the module, but the library is not usable now"));
                 return false;
             }
             if (queried.info->name != candidate->info().name || queried.info->uuid != candidate->info().uuid ||

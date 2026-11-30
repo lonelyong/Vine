@@ -2,9 +2,11 @@
 #include "appfw_global.hpp"
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -108,8 +110,13 @@
  * target view to `View3D` and refuses with `NotApplicable` when the cast fails. The `DocumentView` vtable shrank, so a
  * plugin built against 13u must be rebuilt; the handshake refuses it.
  *
+ * 15u: a plugin states the framework release version it needs. `PluginInfo` gained `min_framework_version` (the
+ * plugin's own version and the framework it was built with answer different questions), and the metadata blob carries
+ * it so discovery can refuse a plugin that needs a newer framework without mapping the module. `PluginInfo`'s layout
+ * changed, so every plugin must be rebuilt; the handshake refuses a binary built against 14u.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
- * VN_APPFW_VERSION in appfw_global.hpp, diagnostic only), and it says nothing about
+ * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
  *
  * Not part of this revision: the metadata blob a plugin carries for discovery (see
@@ -117,7 +124,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 14u
+#define VN_APPFW_PLUGIN_ABI_VERSION 15u
 
 VN_APPFW_NS_BEGIN
 
@@ -168,6 +175,11 @@ struct VN_APPFW_API PluginInfo {
     String name;         // Unique plugin name and translation context; "appfw" is reserved for the framework.
     String display_name; // Human-friendly name shown in UI; falls back to name when empty.
     String version;      // Plugin version, e.g. "1.2.0".
+    ///
+    /// Minimum framework release version the plugin needs, `MAJOR.MINOR.PATCH[-PRERELEASE]` (e.g. `u8"1.2.0"`).
+    /// The manager refuses the library when the host's VN_APPFW_VERSION is lower, so a plugin can require behaviour
+    /// that an ABI revision cannot express; a value that is empty or not a version is refused as well.
+    String min_framework_version;
     String description;  // Human-readable description.
     String vendor;       // Author or vendor.
     String email;        // Contact address of the vendor; optional.
@@ -196,8 +208,11 @@ struct VN_APPFW_API PluginInfo {
  */
 inline constexpr std::array<char, 12> kPluginInfoBlobMagic{ 'V', 'I', 'N', 'E', 'P', 'L', 'U', 'G', 'I', 'N', 'F', 'O' };
 
+///
 /// Version of the blob encoding; a blob can gain a field without the plugin ABI moving, so this is its own axis.
-inline constexpr std::uint32_t kPluginInfoBlobVersion{ 1u };
+/// 2u adds the minimum framework version to the payload; a host reads only the version it knows and otherwise falls
+/// back to loading the module, which is authoritative.
+inline constexpr std::uint32_t kPluginInfoBlobVersion{ 2u };
 
 /// Bytes before the payload: magic (12), blob version (4), ABI revision (4), payload size (4), payload CRC-32 (4).
 inline constexpr std::size_t kPluginInfoBlobHeaderSize{ 28u };
@@ -248,6 +263,7 @@ consteval std::size_t pluginInfoBlobSize(std::u8string_view uuid,
                                          std::u8string_view name,
                                          std::u8string_view display_name,
                                          std::u8string_view version,
+                                         std::u8string_view min_framework_version,
                                          std::u8string_view description,
                                          std::u8string_view vendor,
                                          std::u8string_view email,
@@ -257,8 +273,8 @@ consteval std::size_t pluginInfoBlobSize(std::u8string_view uuid,
 {
     std::size_t size = kPluginInfoBlobHeaderSize + pluginInfoBlobTextBytes(uuid) + pluginInfoBlobTextBytes(framework_version) +
                        pluginInfoBlobTextBytes(name) + pluginInfoBlobTextBytes(display_name) + pluginInfoBlobTextBytes(version) +
-                       pluginInfoBlobTextBytes(description) + pluginInfoBlobTextBytes(vendor) + pluginInfoBlobTextBytes(email) +
-                       pluginInfoBlobTextBytes(repo) + pluginInfoBlobTextBytes(icon) + sizeof(std::uint32_t);
+                       pluginInfoBlobTextBytes(min_framework_version) + pluginInfoBlobTextBytes(description) + pluginInfoBlobTextBytes(vendor) +
+                       pluginInfoBlobTextBytes(email) + pluginInfoBlobTextBytes(repo) + pluginInfoBlobTextBytes(icon) + sizeof(std::uint32_t);
     for (const std::u8string_view dependency : dependencies) {
         size += pluginInfoBlobTextBytes(dependency);
     }
@@ -311,8 +327,8 @@ consteval std::array<char8_t, N - 1> pluginInfoBlobText(std::string_view text)
  * @details
  * - Header: magic, blob version, the plugin ABI the module was built with, payload size, payload CRC-32.
  * - Payload, in this order and all length-prefixed: the UUID text, the framework version, then PluginInfo's strings in
- *   its own order (name, display_name, version, description, vendor, email, repo, icon), then the dependency count and
- *   one entry per dependency.
+ *   its own order (name, display_name, version, min_framework_version, description, vendor, email, repo, icon), then the
+ *   dependency count and one entry per dependency.
  * - `N` comes from @ref pluginInfoBlobSize() for the same arguments; the builder refuses to produce a different size.
  *
  * @tparam N Blob size in bytes, as computed by pluginInfoBlobSize().
@@ -324,6 +340,7 @@ consteval std::array<std::byte, N> makePluginInfoBlob(std::u8string_view uuid,
                                                       std::u8string_view name,
                                                       std::u8string_view display_name,
                                                       std::u8string_view version,
+                                                      std::u8string_view min_framework_version,
                                                       std::u8string_view description,
                                                       std::u8string_view vendor,
                                                       std::u8string_view email,
@@ -337,6 +354,7 @@ consteval std::array<std::byte, N> makePluginInfoBlob(std::u8string_view uuid,
     appendPluginInfoBlobText(payload, name);
     appendPluginInfoBlobText(payload, display_name);
     appendPluginInfoBlobText(payload, version);
+    appendPluginInfoBlobText(payload, min_framework_version);
     appendPluginInfoBlobText(payload, description);
     appendPluginInfoBlobText(payload, vendor);
     appendPluginInfoBlobText(payload, email);
@@ -366,6 +384,314 @@ consteval std::array<std::byte, N> makePluginInfoBlob(std::u8string_view uuid,
         out[index] = blob[index];
     }
     return out;
+}
+
+/**
+ * @brief A framework release version: `MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`.
+ *
+ * @details
+ * - This is a RELEASE version (VN_APPFW_VERSION), not the plugin ABI revision: it answers "does this host provide the
+ *   behaviour the plugin needs", while the ABI revision only moves when the binary layout does.
+ * - Precedence follows SemVer 2.0: the numeric core compares first, a prerelease sorts before the release it precedes,
+ *   identifiers compare numerically when both are numeric and lexically otherwise, and build metadata is ignored.
+ * - VN_DECLARE_PLUGIN validates the declared floor as a constant expression, and PluginManager compares it with the
+ *   host's version before loading the library.
+ *
+ * @note @ref prerelease borrows the text the version was parsed from; it is not a copy.
+ */
+struct FrameworkVersion
+{
+    std::uint32_t      major{};             ///< Major version.
+    std::uint32_t      minor{};             ///< Minor version.
+    std::uint32_t      patch{};             ///< Patch version.
+    bool               has_prerelease{};    ///< true when the text carried a `-PRERELEASE` part.
+    std::u8string_view prerelease{};        ///< Prerelease identifiers without the leading '-'; borrowed.
+};
+
+/// Returns whether @p unit is an ASCII decimal digit.
+constexpr bool isVersionDigit(char8_t unit) noexcept
+{
+    return unit >= u8'0' && unit <= u8'9';
+}
+
+/// Returns whether @p unit may appear in a prerelease or build identifier (`[0-9A-Za-z-]`).
+constexpr bool isVersionIdentifierCharacter(char8_t unit) noexcept
+{
+    return isVersionDigit(unit) || (unit >= u8'A' && unit <= u8'Z') || (unit >= u8'a' && unit <= u8'z') || unit == u8'-';
+}
+
+/**
+ * @brief Reads one dotted numeric component of the version core.
+ *
+ * @details
+ * - The component must start with a digit, must not carry a leading zero ("01" is not a SemVer number) and must fit a
+ *   `std::uint32_t`; the caller reads the separating '.' itself.
+ *
+ * @param text   Version text.
+ * @param cursor Read position; advanced past the number.
+ * @return The number, or `std::nullopt` when there is none or it is malformed.
+ */
+constexpr std::optional<std::uint32_t> parseVersionNumber(std::u8string_view text, std::size_t& cursor) noexcept
+{
+    if (cursor >= text.size() || !isVersionDigit(text[cursor])) {
+        return std::nullopt;
+    }
+    if (text[cursor] == u8'0' && cursor + 1 < text.size() && isVersionDigit(text[cursor + 1])) {
+        return std::nullopt;
+    }
+    std::uint32_t value = 0;
+    while (cursor < text.size() && isVersionDigit(text[cursor])) {
+        const std::uint32_t digit = static_cast<std::uint32_t>(text[cursor] - u8'0');
+        if (value > (std::numeric_limits<std::uint32_t>::max() - digit) / 10u) {
+            return std::nullopt;
+        }
+        value = value * 10u + digit;
+        ++cursor;
+    }
+    return value;
+}
+
+/**
+ * @brief Validates a dot-separated identifier list (prerelease or build metadata).
+ *
+ * @param identifiers                  Identifiers, without a leading '-' or '+'.
+ * @param reject_numeric_leading_zero  true for prerelease identifiers, where a numeric one must not start with '0';
+ *                                     build identifiers allow it.
+ * @return true when the list is `IDENT('.'IDENT)*` with every identifier non-empty and `[0-9A-Za-z-]+`.
+ */
+constexpr bool isValidVersionIdentifiers(std::u8string_view identifiers, bool reject_numeric_leading_zero) noexcept
+{
+    if (identifiers.empty()) {
+        return false;
+    }
+    std::size_t cursor = 0;
+    for (;;) {
+        const std::size_t begin = cursor;
+        while (cursor < identifiers.size() && identifiers[cursor] != u8'.') {
+            if (!isVersionIdentifierCharacter(identifiers[cursor])) {
+                return false;
+            }
+            ++cursor;
+        }
+        const std::u8string_view identifier = identifiers.substr(begin, cursor - begin);
+        if (identifier.empty()) {
+            return false;
+        }
+        if (reject_numeric_leading_zero && identifier.size() > 1 && identifier[0] == u8'0') {
+            bool numeric = true;
+            for (const char8_t unit : identifier) {
+                if (!isVersionDigit(unit)) {
+                    numeric = false;
+                    break;
+                }
+            }
+            if (numeric) {
+                return false;
+            }
+        }
+        if (cursor >= identifiers.size()) {
+            return true;
+        }
+        ++cursor; // Skip the '.'.
+    }
+}
+
+/**
+ * @brief Parses a release version.
+ *
+ * @details
+ * - Grammar: `MAJOR.MINOR.PATCH` followed by an optional `-PRERELEASE` and an optional `+BUILD`. The core numbers have
+ *   no leading zeros, prerelease identifiers are `[0-9A-Za-z-]+` separated by '.', and a numeric prerelease identifier
+ *   has no leading zeros either. Build identifiers allow leading zeros and take no part in precedence.
+ *
+ * @param text Version text, UTF-8.
+ * @return The parsed version, or `std::nullopt` when @p text is not one.
+ */
+[[nodiscard]] constexpr std::optional<FrameworkVersion> parseFrameworkVersion(std::u8string_view text) noexcept
+{
+    FrameworkVersion version;
+    std::size_t      cursor = 0;
+
+    const std::optional<std::uint32_t> major = parseVersionNumber(text, cursor);
+    if (!major.has_value()) {
+        return std::nullopt;
+    }
+    version.major = *major;
+    if (cursor >= text.size() || text[cursor] != u8'.') {
+        return std::nullopt;
+    }
+    ++cursor;
+
+    const std::optional<std::uint32_t> minor = parseVersionNumber(text, cursor);
+    if (!minor.has_value()) {
+        return std::nullopt;
+    }
+    version.minor = *minor;
+    if (cursor >= text.size() || text[cursor] != u8'.') {
+        return std::nullopt;
+    }
+    ++cursor;
+
+    const std::optional<std::uint32_t> patch = parseVersionNumber(text, cursor);
+    if (!patch.has_value()) {
+        return std::nullopt;
+    }
+    version.patch = *patch;
+
+    if (cursor < text.size() && text[cursor] == u8'-') {
+        ++cursor;
+        const std::size_t begin = cursor;
+        while (cursor < text.size() && text[cursor] != u8'+') {
+            ++cursor;
+        }
+        const std::u8string_view prerelease = text.substr(begin, cursor - begin);
+        if (!isValidVersionIdentifiers(prerelease, true)) {
+            return std::nullopt;
+        }
+        version.has_prerelease = true;
+        version.prerelease     = prerelease;
+    }
+    if (cursor < text.size()) {
+        if (text[cursor] != u8'+' || !isValidVersionIdentifiers(text.substr(cursor + 1), false)) {
+            return std::nullopt;
+        }
+        cursor = text.size();
+    }
+    return std::optional<FrameworkVersion>(version);
+}
+
+/// Returns whether @p identifier is non-empty and all digits (a numeric prerelease identifier).
+constexpr bool isNumericVersionIdentifier(std::u8string_view identifier) noexcept
+{
+    if (identifier.empty()) {
+        return false;
+    }
+    for (const char8_t unit : identifier) {
+        if (!isVersionDigit(unit)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Returns the next dot-separated identifier of @p text and advances @p cursor past it.
+constexpr std::u8string_view nextVersionIdentifier(std::u8string_view text, std::size_t& cursor) noexcept
+{
+    const std::size_t begin = cursor;
+    while (cursor < text.size() && text[cursor] != u8'.') {
+        ++cursor;
+    }
+    const std::u8string_view identifier = text.substr(begin, cursor - begin);
+    if (cursor < text.size()) {
+        ++cursor; // Skip the '.'.
+    }
+    return identifier;
+}
+
+/**
+ * @brief Compares two prerelease identifiers by SemVer precedence.
+ *
+ * @details
+ * - Numeric identifiers compare as numbers and sort before alphanumeric ones; two numeric identifiers here have no
+ *   leading zeros, so the longer text is the larger number.
+ * - Identifiers of the same kind compare lexically by code unit.
+ *
+ * @param lhs Left-hand identifier.
+ * @param rhs Right-hand identifier.
+ * @return A negative value when @p lhs sorts lower, a positive value when it sorts higher, 0 when equal.
+ */
+constexpr int compareVersionIdentifier(std::u8string_view lhs, std::u8string_view rhs) noexcept
+{
+    const bool lhs_numeric = isNumericVersionIdentifier(lhs);
+    const bool rhs_numeric = isNumericVersionIdentifier(rhs);
+    if (lhs_numeric != rhs_numeric) {
+        return lhs_numeric ? -1 : 1;
+    }
+    if (lhs_numeric && lhs.size() != rhs.size()) {
+        return lhs.size() < rhs.size() ? -1 : 1;
+    }
+    const std::size_t length = lhs.size() < rhs.size() ? lhs.size() : rhs.size();
+    for (std::size_t index = 0; index < length; ++index) {
+        if (lhs[index] != rhs[index]) {
+            return lhs[index] < rhs[index] ? -1 : 1;
+        }
+    }
+    if (lhs.size() == rhs.size()) {
+        return 0;
+    }
+    return lhs.size() < rhs.size() ? -1 : 1;
+}
+
+/**
+ * @brief Compares two prerelease strings identifier by identifier.
+ *
+ * @param lhs Left-hand prerelease text.
+ * @param rhs Right-hand prerelease text.
+ * @return A negative value when @p lhs sorts lower, a positive value when it sorts higher, 0 when equal.
+ */
+constexpr int comparePrerelease(std::u8string_view lhs, std::u8string_view rhs) noexcept
+{
+    std::size_t lhs_cursor = 0;
+    std::size_t rhs_cursor = 0;
+    while (lhs_cursor < lhs.size() && rhs_cursor < rhs.size()) {
+        const int comparison = compareVersionIdentifier(nextVersionIdentifier(lhs, lhs_cursor), nextVersionIdentifier(rhs, rhs_cursor));
+        if (comparison != 0) {
+            return comparison;
+        }
+    }
+    if (lhs_cursor >= lhs.size() && rhs_cursor >= rhs.size()) {
+        return 0;
+    }
+    return lhs_cursor >= lhs.size() ? -1 : 1; // A shorter set of identifiers sorts lower.
+}
+
+/// Maps a three-way comparison sign to std::strong_ordering.
+constexpr std::strong_ordering versionOrdering(int sign) noexcept
+{
+    return sign < 0 ? std::strong_ordering::less : (sign > 0 ? std::strong_ordering::greater : std::strong_ordering::equal);
+}
+
+/**
+ * @brief Compares two release versions by SemVer precedence.
+ *
+ * @param lhs Left-hand version.
+ * @param rhs Right-hand version.
+ * @return `less` when @p lhs is older, `greater` when newer, `equal` when they have the same precedence (build metadata
+ *         is ignored).
+ */
+[[nodiscard]] constexpr std::strong_ordering compareFrameworkVersions(const FrameworkVersion& lhs, const FrameworkVersion& rhs) noexcept
+{
+    if (lhs.major != rhs.major) {
+        return lhs.major < rhs.major ? std::strong_ordering::less : std::strong_ordering::greater;
+    }
+    if (lhs.minor != rhs.minor) {
+        return lhs.minor < rhs.minor ? std::strong_ordering::less : std::strong_ordering::greater;
+    }
+    if (lhs.patch != rhs.patch) {
+        return lhs.patch < rhs.patch ? std::strong_ordering::less : std::strong_ordering::greater;
+    }
+    if (lhs.has_prerelease != rhs.has_prerelease) {
+        return lhs.has_prerelease ? std::strong_ordering::less : std::strong_ordering::greater;
+    }
+    if (!lhs.has_prerelease) {
+        return std::strong_ordering::equal;
+    }
+    return versionOrdering(comparePrerelease(lhs.prerelease, rhs.prerelease));
+}
+
+/**
+ * @brief Returns whether @p text is a release version.
+ *
+ * @details
+ * - This is the compile-time check VN_DECLARE_PLUGIN applies to its floor argument: a literal that is not a version is
+ *   a build error, not a plugin the host has to refuse at run time.
+ *
+ * @param text Version text, UTF-8.
+ * @return true when @p text parses as a release version.
+ */
+[[nodiscard]] constexpr bool isFrameworkVersion(std::u8string_view text) noexcept
+{
+    return parseFrameworkVersion(text).has_value();
 }
 } // namespace detail
 
@@ -452,9 +778,9 @@ struct PluginInfoBlob {
     PluginInfoBlob decoded;
     String         uuid_text;
     if (!read_text(uuid_text) || !read_text(decoded.framework_version) || !read_text(decoded.info.name) ||
-        !read_text(decoded.info.display_name) || !read_text(decoded.info.version) || !read_text(decoded.info.description) ||
-        !read_text(decoded.info.vendor) || !read_text(decoded.info.email) || !read_text(decoded.info.repo) ||
-        !read_text(decoded.info.icon)) {
+        !read_text(decoded.info.display_name) || !read_text(decoded.info.version) ||
+        !read_text(decoded.info.min_framework_version) || !read_text(decoded.info.description) || !read_text(decoded.info.vendor) ||
+        !read_text(decoded.info.email) || !read_text(decoded.info.repo) || !read_text(decoded.info.icon)) {
         return std::nullopt;
     }
     if (!uuid_text.empty()) {

@@ -55,7 +55,8 @@ enum class PluginDomain : std::uint8_t
  */
 enum class PluginState : std::uint8_t
 {
-    Unavailable,        // The library is there but cannot be used: it is not a Vine plugin, or its ABI is incompatible.
+    Unavailable,        // The library is there but cannot be used: it is not a Vine plugin, or its ABI revision or
+                        // minimum framework version is incompatible with this host.
     Shadowed,           // A same-name copy lost the precedence rule; shadowed_by names the winner.
     Discovered,         // Eligible, not loaded (yet, or a load failed - see the log).
     Loaded,             // The instance exists.
@@ -188,6 +189,13 @@ struct VN_APPFW_API PluginRegistration {
  * elsewhere takes its scope and domain from the registration that points at it. That
  * is the order a scan applies, so an explicit load(), a load pass and isPluginEnabled()
  * cannot classify one file differently.
+ *
+ * Compatibility has two questions with one answer each. The ABI handshake (PluginAbi)
+ * decides whether this host may read the plugin's metadata at all; PluginInfo::
+ * min_framework_version decides whether the release this host provides (VN_APPFW_VERSION)
+ * is new enough to run it. Both refusals are reported as PluginState::Unavailable with the
+ * reason in PluginEntry::detail, and both are decided from the module's metadata blob -
+ * without mapping it - whenever the module carries one.
  *
  * Composition and identity
  *
