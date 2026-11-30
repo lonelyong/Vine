@@ -136,11 +136,11 @@ The resolved profiles today and next:
 
 - What: compute the build and install roots from the runtime/install layout, not from `$<TARGET_FILE_DIR:Vine>`. Shared root `plugins/vine`; product root `plugins/vine/apps/<product_id>`; `VN_APP_TARGET` is removed. One build entry point writes that fact: `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>] [NO_INSTALL])` installs into the shared root without the keyword and into the product root with it, and the same keyword selects the install destination and the RUNPATH depth (`apps/<id>` adds two path segments, so the root gains two `../`; the build-tree root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` plus `$<CONFIG>` under a multi-config generator). `NO_INSTALL` writes no install rule for a test fixture; it changes nothing else.
 - Why: a plugin is a distribution artefact; where it is installed decides who sees it. A target-relative directory ties the location to one executable and cannot express shared vs product. Only the root differs: compile options, source grouping, the RUNPATH repair and the install rules are one body, so a second function (`vn_add_app_plugin`) would copy it and the next fix would land in one copy only (G1, G5).
-- Boundary: shared root plus product root; within each, the existing BuiltIn/User/AllUsers scopes. The product root exists only when `AppConfig::product_id` is set. The domain is written once, as the helper's argument, and is not copied into a target property, for the same reason `PluginInfo` carries no domain (§2.14): a second copy can disagree with the root. The helper checks that the id is path-safe; it does not compare it with `VN_PRODUCT_ID`, because a plugin directory is configured outside the product's CMake scope, and a mismatch is what T29/T32 catch.
+- Boundary: shared root plus product root; within each, the existing BuiltIn/User/AllUsers scopes. The product root exists only when `AppConfig::product_id` is set. The domain is written once, as the helper's argument, and is not copied into a target property, for the same reason `PluginInfo` carries no domain (§2.14): a second copy can disagree with the root. The helper checks that the id is path-safe and publishes the same id to the app's C++ as `VN_PRODUCT_ID`, which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the host reads the id instead of writing it again (§2.11 / N12, gate `check_product_ids`). A plugin directory configured outside the product's CMake scope cannot be compared with it; that mismatch is what T29/T32 catch.
 
 ### 2.11 Shared product identity, distinct executable identity (G1, G6)
 
-- What: `vine-cli` uses `AppConfig::name = "Vine"` (process identity and data directory) and `AppInfo::name = "Vine CLI"` (display name and `--version`); `model-viewer` uses the same process identity and names its own display. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links and credits; `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. Each front end supplies only its display name, product id and description.
+- What: `vine-cli` uses `AppConfig::name = "Vine"` (process identity and data directory) and `AppInfo::name = "Vine CLI"` (display name and `--version`); `model-viewer` uses the same process identity and names its own display. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links and credits; `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
 - Why: a plugin installed once should be visible to every compatible front end, and a user who disables a plugin in the GUI should not have to disable it again in the CLI. The executable still has to say which front end it is. Two mains setting the same version and links is two answers to one question (G1).
 - Boundary: an OEM or isolated product changes `AppConfig::name`; the framework does not special-case the CLI.
 
@@ -243,7 +243,7 @@ The resolved profiles today and next:
 
 ### 3.1.8 F8 Product/build contract
 
-- **Behaviour**: `vn_add_product(<target> GUI|CONSOLE [ID <product_id>])` sets the subsystem, solution folder, executable name and install destination, and validates the id (path-safe); `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>] [NO_INSTALL])` derives the plugin root, install destination and RUNPATH depth from the domain; the product-identity unit under `src/apps/common` (`apps::productConfig()`, `buildKind()`, `crashIdentityLine()`) carries the process name, the build's version, links and credits for both products.
+- **Behaviour**: `vn_add_product(<target> GUI|CONSOLE [ID <product_id>])` sets the subsystem, solution folder, executable name and install destination, validates the id (path-safe) and publishes it to the target's C++ as `VN_PRODUCT_ID` (`apps/BuildProductId.hpp` turns it into `apps::kProductId`, the value the host hands to `AppConfig::product_id`); `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>] [NO_INSTALL])` derives the plugin root, install destination and RUNPATH depth from the domain; the product-identity unit under `src/apps/common` (`apps::productConfig()`, `buildKind()`, `crashIdentityLine()`) carries the process name, the build's version, links and credits for both products.
 - **Constraints** (C6, C7): console subsystem for the CLI; no target-relative plugin directory.
 - **Requirements** (R10): one plugin root for every product.
 - **Acceptance** (T11, T12, T14, T32).
@@ -537,7 +537,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **N9** `CommandFlags::NeedsView` is a presentation-presence requirement; a view ability (a 3D area, a render mode) is checked by the command against the view.
 - **N10** A dynamic condition not declared in `requirements()` must be answered by `availability()` or the command body with a reason; it is not silently ignored.
 - **N11** No plugin-level `host_requirements` field exists in this revision; a plugin that cannot load headless is a packaging case (per-host directory or sidecar manifest).
-- **N12** `AppConfig::product_id` is stable, lower-case and path-safe; an empty id scans only the shared domain.
+- **N12** `AppConfig::product_id` is stable, lower-case and path-safe; an empty id scans only the shared domain, and the host reads it from the build (`apps::kProductId`) instead of writing it again.
 - **N13** `PluginEntry.domain` is derived from the root, never declared by the plugin.
 - **N14** A `Shadowed` copy is listed but never loaded; a shared plugin blocked by a product-only dependency reports `BlockedByDependency` with a cross-domain detail.
 - **N15** Moving a plugin between domains does not delete the old artefact; an existing build or install tree keeps discovering the old copy until it is removed (see §6.20).
@@ -645,7 +645,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 - How it fails: `AppConfig::product_id` is empty or misspelled, so the manager scans no product root and the product's own plugins are invisible.
 - How to detect it: `--list-plugins` shows the shared root but not `plugins/vine/apps/<expected-id>`; the product plugin is absent.
-- How to prevent it: `vn_add_product(... ID <id>)` and `AppConfig::product_id` use the same stable, path-safe id; a test asserts the root exists.
+- How to prevent it: the host takes the id from the build (`apps/BuildProductId.hpp`, `apps::kProductId`), so there is no second statement to misspell; `vn_add_product(... ID <id>)` stays the one place the id is written, and `check_product_ids` refuses a literal that repeats it.
 
 ### 6.18 A shared plugin carries product-specific behaviour
 
@@ -704,6 +704,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | D20 | Put product plugins in the flat shared root | Leaks a product plugin to every app and makes "invisible" depend on policy, not location (G1, G10) | `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md` |
 | D21 | Let a shared plugin depend on a product plugin | Breaks every other product; the shared domain must be closed under its dependencies (G10) | `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md` |
 | D22 | Two CMake entry points (`vn_add_plugin` for shared, `vn_add_app_plugin` for a product) or a separate `DOMAIN` flag | Only the root differs; two entry points copy the build body and a separate flag can contradict `PRODUCT`; the optional keyword already carries the one fact (G1, G4, G8) | `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md` |
+| D23 | Derive the product id from the executable's file name | `CMAKE_DEBUG_POSTFIX` already makes the Debug binary `vine-clid`, and a renamed or copied executable would silently change the domain; the build states the id and publishes it, so nothing depends on what the file is called (G1, G10) | — |
 
 ## 8. Tests and Acceptance
 
@@ -742,6 +743,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T31 | A product plugin with a product-only dependency copied to the shared root is `BlockedByDependency` | fixture product `A` -> product-only `B`, both moved shared |
 | T32 | A `PRODUCT` plugin target deploys under `plugins/vine/apps/<id>` in the build tree and still resolves `lib/`; a shared target keeps its root | CTest `vine_cli_product_plugin`: builds `tests/test_cli/product_plugin`, then asserts `--list-plugins --json` reports the fixture as `product` / `vine-cli` / `loaded` |
 | T33 | `model_viewer` deploys under `plugins/vine/apps/model-viewer`, the product executable is named `model-viewer`, and `app_shell` stays in the shared root | CTest `model_viewer_product_layout`: asserts the build-tree paths of `model_viewer`, `ModelViewer` and `app_shell` |
+| T34 | A product's id is stated by the build only | CTest `check_product_ids`: the id `vn_add_product(... ID <id>)` declares must not appear as a literal under `src/apps/<app>`; the app reads `apps::kProductId` |
 
 ## 9. Status and Evolution
 
@@ -814,6 +816,7 @@ src/fw/appfw/src/gui/View3D.cpp
 tests/test_cli/
 tests/test_cli/product_plugin/
 cmake/VineProductHelper.cmake
+src/apps/common/vine/apps/BuildProductId.hpp
 src/apps/common/vine/apps/ProductIdentity.hpp
 src/apps/common/src/ProductIdentity.cpp
 src/apps/common/CMakeLists.txt

@@ -128,6 +128,11 @@
   `VN_HOST_SHIPPED`, plus `PRIVATE_TARGETS` / `PRIVATE_FILES`. An SDK target in `PRIVATE_TARGETS` is a configure error.
   Windows reaches the directory through `PluginManager`'s `addDependencyPath(<module dir>/<stem>)` (the loader's
   `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` alone covers only the module's own directory).
+- **Product id is a build fact**: `vn_add_product(<target> GUI|CONSOLE ID <id>)` states it once (executable name +
+  `plugins/vine/apps/<id>` + the `VN_PRODUCT_ID` definition); the app reads `apps::kProductId`
+  (`src/apps/common/vine/apps/BuildProductId.hpp`, `#error` when the helper was skipped) and never repeats the literal.
+  Gate `check_product_ids` refuses a repeat; `CMAKE_DEBUG_POSTFIX d` is why deriving it from the executable name is
+  wrong (`appfw-app-hosts.md` 2.10 / N12 / D23).
 - **Installing a plugin is a bundle**: `PluginManager::installPlugin()` copies one plugin (the module and its
   `<short_name>/` directory) into `<data>/plugins/<id>/` - `<data>/apps/<product_id>/plugins/<id>/` for the product
   domain - and writes `installed.d/<id>.plugin` pointing at that directory; `uninstallPlugin()` deletes the

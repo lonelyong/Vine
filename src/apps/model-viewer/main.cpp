@@ -9,6 +9,7 @@
 
 #include <vine/crash/CrashHandler.hpp>
 
+#include <vine/apps/BuildProductId.hpp>
 #include <vine/apps/ProductIdentity.hpp>
 #include <vine/appfw/gui/GuiAppBuilder.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
@@ -45,11 +46,12 @@ String compilerInfo()
 int main(int argc, char** argv)
 {
     // 模型查看器是一个**独立产品**：身份、数据目录与用户偏好仍与其它前端共享（apps::productConfig），只有产品 id
-    // 不同 —— 它选中 plugins/vine/apps/model-viewer，共享域里的外壳与渲染后端照常加载。界面、关于与崩溃身份由本
-    // 翻译单元声明；启动、插件加载与命令派发仍归框架（见 appfw-app-hosts.md §2.1）。
+    // 不同 —— 它选中 plugins/vine/apps/<id>，共享域里的外壳与渲染后端照常加载。id 由构建给出
+    // （vn_add_product(... ID model-viewer) -> apps::kProductId），前端不重复写一遍。
+    // 界面、关于与崩溃身份由本翻译单元声明；启动、插件加载与命令派发仍归框架（见 appfw-app-hosts.md §2.1）。
     fw::AppConfig config = apps::productConfig(apps::ProductIdentity{
         .display_name = u8"Vine Model Viewer",
-        .product_id   = u8"model-viewer",
+        .product_id   = String::fromUtf8(apps::kProductId),
         .description  = u8"Vine 3D model viewer",
     });
     // 启动框：显示到 startupEnd() 为止，期间报告正在启动/正在加载哪个插件。
@@ -67,7 +69,7 @@ int main(int argc, char** argv)
     // 启动阶段还是渲染循环里，留下的都是同一份报告。文件名列产品，多个前端共用 bin/ 时不互相覆盖。
     {
         vn::crash::Config crash_config;
-        crash_config.app_name = u8"model-viewer";
+        crash_config.app_name = String::fromUtf8(apps::kProductId);
         crash_config.context  = { apps::crashIdentityLine(config.info) };
         vn::crash::install(crash_config);
     }

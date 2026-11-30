@@ -9,6 +9,9 @@
 #                Windows (WIN32_EXECUTABLE FALSE), which is the whole reason a console product exists.
 # @param ID      Optional stable, lower-case, path-safe product id. It names the executable (OUTPUT_NAME), the product
 #                plugin domain `plugins/vine/apps/<product_id>` and the `AppConfig::product_id` the host must declare.
+#                The id is published to the target's C++ as the `VN_PRODUCT_ID` definition (empty when the product has
+#                none), which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the app reads its own id from
+#                the build instead of stating it a second time, so the two cannot disagree (appfw-app-hosts.md 2.15).
 #                Omitted: the executable keeps the target's name and the product scans the shared plugin domain only.
 #
 # This helper writes the PRODUCT side of the distribution layout; the plugin side is vn_add_plugin() in
@@ -35,11 +38,21 @@ function(vn_add_product target kind)
                 "(lower-case letters, digits, '-' and '_')")
         endif()
         set_target_properties(${target} PROPERTIES OUTPUT_NAME ${ARG_ID})
-        set(VN_PRODUCT_ID "${ARG_ID}" PARENT_SCOPE)
+        set(product_id "${ARG_ID}")
     else()
-        set(VN_PRODUCT_ID "" PARENT_SCOPE)
+        set(product_id "")
     endif()
 
+    # The caller still sees the id as VN_PRODUCT_ID (a plugin directory or a test may want it), and the target sees the
+    # same value as a definition. The local variable above is what both read: `set(... PARENT_SCOPE)` alone leaves this
+    # scope's variable untouched, so reading VN_PRODUCT_ID here would silently define an empty id.
+    set(VN_PRODUCT_ID "${product_id}" PARENT_SCOPE)
+
+    # The build is the one statement of a product's id (G1): it names the executable, the product plugin root and, through
+    # this definition, the value the app reads (apps/BuildProductId.hpp). The definition is always present - an empty
+    # string when the product declared no id - so "shared domain only" is the build's answer too, and a host that reads
+    # it cannot disagree with the layout it was installed into (N12).
+    target_compile_definitions(${target} PRIVATE "VN_PRODUCT_ID=\"${product_id}\"")
     if(kind STREQUAL "GUI")
         set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
         if(APPLE)

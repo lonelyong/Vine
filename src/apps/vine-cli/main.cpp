@@ -5,6 +5,7 @@
 
 #include <vine/String.hpp>
 
+#include <vine/apps/BuildProductId.hpp>
 #include <vine/apps/ProductIdentity.hpp>
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/StartupProgress.hpp>
@@ -29,16 +30,16 @@ namespace
  * @brief Returns the executable name shown in usage and error messages.
  *
  * @param argv Argument vector, as main() received it.
- * @return The file name of argv[0], or "vine-cli" when it is absent.
+ * @return The file name of argv[0], or the product id when it is absent (the build names the executable after the id).
  */
 String programName(char** argv)
 {
     if (argv == nullptr || argv[0] == nullptr) {
-        return u8"vine-cli";
+        return String::fromUtf8(apps::kProductId);
     }
     const std::filesystem::path path(String::fromUtf8(argv[0]).as_std_u8str());
     const String                name(path.filename().u8string());
-    return name.empty() ? String(u8"vine-cli") : name;
+    return name.empty() ? String::fromUtf8(apps::kProductId) : name;
 }
 
 } // namespace
@@ -46,12 +47,12 @@ String programName(char** argv)
 int main(int argc, char** argv)
 {
     // Identity: the shared product facts (process name "Vine", version, links, credits) come from src/apps/common; the
-    // console front end contributes its display name, its description and the product id that selects
-    // plugins/vine/apps/vine-cli. `AppConfig::name` stays "Vine" on purpose: both front ends share the data directory,
-    // the plugin registrations and the user's preferences.
+    // console front end contributes its display name, its description and, from the build, the product id that selects
+    // plugins/vine/apps/<id> (`vn_add_product(... ID vine-cli)`). `AppConfig::name` stays "Vine" on purpose: both front
+    // ends share the data directory, the plugin registrations and the user's preferences.
     const fw::AppConfig     config = apps::productConfig(apps::ProductIdentity{
         .display_name = u8"Vine CLI",
-        .product_id   = u8"vine-cli",
+        .product_id   = String::fromUtf8(apps::kProductId),
         .description  = u8"Vine 3D modeling console front end",
     });
     const String            program = programName(argv);
@@ -77,7 +78,7 @@ int main(int argc, char** argv)
     // plugin load or a command leaves one report with the same identity line.
     {
         vn::crash::Config crash_config;
-        crash_config.app_name = u8"vine-cli";
+        crash_config.app_name = String::fromUtf8(apps::kProductId);
         crash_config.context  = { apps::crashIdentityLine(config.info) };
         vn::crash::install(crash_config);
     }

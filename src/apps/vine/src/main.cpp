@@ -12,6 +12,7 @@
 
 #include <vine/crash/CrashHandler.hpp>
 
+#include <vine/apps/BuildProductId.hpp>
 #include <vine/apps/ProductIdentity.hpp>
 #include <vine/appfw/AppBuilder.hpp>
 #include <vine/appfw/gui/GuiAppBuilder.hpp>
@@ -55,7 +56,7 @@ int main(int argc, char** argv)
     // 这里只声明 GUI 自己的显示名/说明，并补上启动框、logo 与构建事实。
     fw::AppConfig config = apps::productConfig(apps::ProductIdentity{
         .display_name = u8"Vine",
-        .product_id   = String(), // 不设产品 id：GUI 只扫描共享插件域
+        .product_id   = String::fromUtf8(apps::kProductId), // 构建没给 ID（vn_add_product 无 ID）：只扫描共享插件域
         .description  = u8"基于 Qt 与 C++20 的模块化应用框架",
     });
     // config.organization 留空以使用框架默认组织名。

@@ -75,6 +75,13 @@ add_test(
     NAME check_translations
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_translations.py --require-lupdate)
 
+# A product's id is one fact. vn_add_product() states it (executable name, product plugin root, VN_PRODUCT_ID) and the
+# app reads it as apps::kProductId; a literal written a second time can disagree and the failure is silent - no product
+# root scanned, the product's plugins absent (appfw-app-hosts.md 2.15 / N12). The build cannot catch it, so it is a gate.
+add_test(
+    NAME check_product_ids
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_product_ids.py)
+
 # THE BACKEND CONTRACT IS FROZEN AT ITS REVISION (.ai/design/graphics-architecture.md 2.16): a backend module is
 # compiled against VN_RENDER_BACKEND_ABI_VERSION, and a value type or virtual set that crosses the boundary moves the
 # revision with it. The registry already refuses a module that states another revision; this gate covers the other

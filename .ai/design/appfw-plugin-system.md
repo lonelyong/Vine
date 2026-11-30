@@ -342,7 +342,7 @@ A plugin's own vocabulary is namespaced by the plugin, never by the framework: `
 
 ### 9.2 Known gaps / backlog
 
-- Open items with their triggers: `../backlog/appfw-plugins.md` (the product id agreed by build and app).
+- Open items with their triggers: `../backlog/appfw-plugins.md` (none today).
 
 ### 9.3 Compatibility / migration
 
