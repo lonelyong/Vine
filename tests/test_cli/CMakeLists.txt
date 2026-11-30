@@ -30,7 +30,7 @@ add_dependencies(${TEST_NAME}
 # T32 fixture: a plugin built for the CLI product domain, deployed by vn_add_plugin(... PRODUCT vine-cli NO_INSTALL).
 # Built before the suite so the in-process host tests see a deterministic plugin tree.
 add_subdirectory(product_plugin)
-add_dependencies(${TEST_NAME} cli_product_fixture CliFixtureDep)
+add_dependencies(${TEST_NAME} cli_product_fixture CliFixtureDep CliPrivateDep)
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
@@ -47,6 +47,8 @@ set_tests_properties(vine_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "
 add_test(NAME vine_cli_product_plugin
     COMMAND ${CMAKE_COMMAND}
         -DCLI=$<TARGET_FILE:VineCli>
+        -DPLUGIN_ROOT=$<TARGET_FILE_DIR:cli_product_fixture>
+        -DLIB_DIR=$<TARGET_FILE_DIR:CliFixtureDep>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductPluginDeploys.cmake)
 
 # T11 (app-vine-cli.md F8): Ctrl-C cancels the live chain through test_plugin's test_wait and the process exits 130.

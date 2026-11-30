@@ -6,11 +6,14 @@
 // the product root is scanned, and its RUNPATH reaches the same lib/ the shared root reaches.
 //
 // This fixture is built only by tests/test_cli and carries NO_INSTALL: it must never reach a distribution.
+#include <string>
+
 #include <vine/String.hpp>
 #include <vine/appfw/Plugin.hpp>
 #include <vine/appfw/plugin_export.hpp>
 
 #include "FixtureDep.hpp"
+#include "PrivateDep.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -26,7 +29,7 @@ VN_DECLARE_PLUGIN(CliProductFixture,
                   u8"cli_product_fixture",
                   u8"CLI product fixture",
                   u8"1.0.0",
-                  String::fromUtf8(vn::cli_fixture::dependencyGreeting()),
+                  String::fromUtf8(std::string(vn::cli_fixture::dependencyGreeting()) + " | " + vn::cli_fixture::privateGreeting()),
                   u8"Vine tests",
                   u8"",
                   u8"",

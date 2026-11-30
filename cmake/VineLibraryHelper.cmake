@@ -193,6 +193,11 @@ function(vn_add_library target_name_var short_name)
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # for shared libraries(.so for Linux)
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}) # for static libraries(.a .lib)(including dll import library)
 
+    # The export set is the one answer to "will every host built against this SDK already have this file?".
+    # vn_add_plugin reads it to decide what it must NOT copy beside a plugin: a second copy of a framework
+    # library would satisfy the plugin's imports from that copy and fork the process's registries.
+    set_property(GLOBAL APPEND PROPERTY VN_SDK_EXPORTED_TARGETS ${shared_target})
+
 
 
     message(--------AddLib:${target_alias})

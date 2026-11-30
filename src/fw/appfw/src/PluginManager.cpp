@@ -885,6 +885,19 @@ struct QueriedLibrary {
 QueriedLibrary queryLibrary(const std::filesystem::path& library)
 {
     QueriedLibrary result;
+
+    // The plugin's own files live in <module dir>/<stem>/ (appfw-plugin-system.md 2.6 / F10): ELF reaches them through
+    // the module's RPATH ($ORIGIN/<stem>, written by vn_add_plugin), Windows through the directory registered here,
+    // because LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR only covers the module's own directory. Registering it is cheap and
+    // idempotent on POSIX (the loader only records it); the private directory may not exist at all.
+    {
+        const std::filesystem::path private_dir = library.parent_path() / library.stem();
+        std::error_code             exists_ec;
+        if (std::filesystem::is_directory(private_dir, exists_ec)) {
+            vn::runtime::DynamicLibraryLoader::instance().addDependencyPath(String(private_dir.u8string()));
+        }
+    }
+
     result.lib = vn::runtime::DynamicLibraryLoader::instance().load(String(library.u8string()));
     if (result.lib == nullptr) {
         return result; // not loadable at all: not a plugin location the host can use

@@ -87,6 +87,12 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - Why: a hook is a coroutine. While it is suspended the main thread may deliver other work (the synchronous door `load()` actively pumps), and every registration made there would inherit the paused plugin's name. Keeping no tag across a hook makes the attribution independent of suspension points (G4: the rule does not depend on an unwritten timing convention; G10: no lifetime is held longer than the work it describes).
 - Boundary: statically declared commands (`VN_DECLARE_COMMAND`) are unaffected — the manager flushes their module queue inside its own scope. The flush COPIES the queue instead of consuming it, so a second `CommandManager` in the same process (a test that runs several `Application`s one after another, an embedding tool) still receives the plugin's commands; a duplicate registration into the SAME manager is refused by name and ignored. A plugin that registers "by hand" from a hook and bypasses the context gets an unattributed command (owner empty), never another plugin's name. See `../decisions/ADR-2026-11-18-plugin-command-attribution.md`.
 
+### 2.6 A plugin's private files live in a directory of its own
+
+- What: a plugin module keeps its file at the root (`plugins/vine/<name>.so`, `plugins/vine/apps/<id>/<name>.so`); the files that belong to that plugin alone - a vendored shared library, its data - sit in `<root>/<short_name>/`, and the module reaches them through `$ORIGIN/<short_name>` (ELF, written by `vn_add_plugin`) or through `AddDllDirectory` (Windows, called by `PluginManager` while it loads that module).
+- Why: "beside the plugin roots" means one directory shared by every plugin, where two plugins' `libfoo.so` overwrite each other; a directory named after the plugin gives each one its own, while the module file stays exactly where discovery, path-keyed policy, shadowing and uninstall already look (G1: one fact, one place; G5: no code outside the layout rule changes).
+- Boundary: the directory is a **deployment** spelling, not an identity - neither `PluginInfo` nor the registration file names it, and it is derived from the module path. Which files go in it is the **build's** answer, never a runtime guess: `vn_add_plugin` copies the SHARED/MODULE targets the plugin links that are built in the same tree and are neither in the SDK export set nor marked `VN_HOST_SHIPPED`, plus whatever `PRIVATE_TARGETS` / `PRIVATE_FILES` name. A framework library is refused at configure time: a second `vn::Appfw` beside a plugin would satisfy the plugin's imports from a second copy and fork the process's command registry and plugin manager (G10).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -102,6 +108,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | F7 | Metadata / icon | email / repo / icon (inline SVG) | landed |
 | F8 | Manager dialog | list / details / disable / install | landed |
 | F9 | Rescan | walk the locations again without creating an instance | landed |
+| F10 | Private dependency directory | a plugin's own files live in `<root>/<short_name>/`, reached without the process search path | landed |
 
 ### 3.1.1 F1 Discovery
 
@@ -175,6 +182,14 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - **Acceptance** (T9): `RescanFindsANewRegistrationWithoutALoad`, `PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan`.
 - **Caveat** (N9): a rescan loads libraries to read their metadata (that is what discovery is), so it is not free; it must not run while a load pass owns the batch (it refuses and logs, like a nested `loadAll()`).
 
+### 3.1.10 F10 Private dependency directory
+
+- **Behaviour**: `vn_add_plugin` owns the rule. It derives the plugin's private libraries from the link closure (SHARED/MODULE targets built in this tree, not in the SDK export set, not marked `VN_HOST_SHIPPED`), adds the ones named by `PRIVATE_TARGETS` and the data files named by `PRIVATE_FILES`, copies them into `<plugin root>/<short_name>/` in the build tree (`POST_BUILD`) and installs them into the same relative path. The module's RPATH gains `$ORIGIN/<short_name>`.
+- **Constraints** (C12): a plugin root is scanned one level deep and only regular files with the plugin extension are plugins; `<root>/<short_name>/` is that plugin's private area and is never a discovery input. The module never moves into it.
+- **Requirements** (R10): a private file resolves without the process's library search path - ELF through the module's own RPATH, Windows through `AddDllDirectory` on `<module dir>/<stem>` - so an installed plugin works from a directory no other library knows about.
+- **Acceptance** (T11): `vine_cli_product_plugin` (the fixture loads only when `libcli_private_dep` resolves from `plugins/vine/apps/vine-cli/cli_product_fixture/`, and that library exists nowhere else in the tree).
+- **Caveat** (N5): a shared private library is duplicated per plugin on purpose (two plugins may need different versions); the cost is its size per plugin, paid for isolation.
+
 ## 4. Public Interface
 
 ### 4.1 `Plugin` / `PluginInfo`
@@ -216,6 +231,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | C9 | A scan clears and refills the discovery list; the loaded list is untouched, so a scan never unloads. |
 | C10 | A command registered inside a lifecycle hook goes through `PluginLoadContext::registerCommand()`; the manager holds no owner tag across a suspension. |
 | C11 | One manager per process: the locations and the skip list are process-wide, the owned state is per instance. |
+| C12 | A plugin root is scanned one level deep, regular files with the plugin extension only; `<root>/<short_name>/` is that plugin's private area, never a discovery input. |
 
 ### 5.2 Requirements (R#)
 
@@ -230,6 +246,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | R7 | An invalid SVG falls back to the default icon. |
 | R8 | The details show icon / email / repo / dependencies / state. |
 | R9 | A plugin installed or removed while the process runs is visible after one `rescan()`, still unloaded until the next `loadAll()`. |
+| R10 | A plugin's private files resolve through the module's own RPATH (ELF) or `AddDllDirectory` (Windows), never through the process's library search path. |
 
 ### 5.3 Invariants (N#)
 
@@ -239,6 +256,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | N2 | A disabled plugin is not a satisfiable dependency; neither is a skipped one, and a shared plugin cannot depend on a product-domain provider. |
 | N3 | `loadAll()` refuses a cycle; an explicit `load()` can build one, and unloading then falls back to the caller's order. |
 | N4 | A plugin's data directory is keyed by plugin name, not by library path. |
+| N5 | A private shared library is duplicated per plugin: isolation wins over deduplication until a plugin's size proves otherwise. |
 
 ## 6. Caveats and Traps
 
@@ -260,6 +278,12 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - How to detect it: `PluginManager::commandInfosForPlugin()` does not list it, or lists it under the wrong plugin; the plugin manager dialog's Commands tab shows the same answer.
 - How to prevent it: register through `PluginLoadContext::registerCommand()`; never call `CommandManager::registerCommand()` directly from a lifecycle hook.
 
+### 6.4 A private dependency that is only present on the build machine
+
+- How it fails: the plugin works from the build tree, where the library still sits in `lib/`, and stops loading once it is packaged or installed elsewhere; its metadata cannot even be read, so the listing shows it unavailable.
+- How to detect it: `vine-cli --list-plugins` shows the fixture not `loaded`; `ldd <module>` on ELF reports "not found"; the plugin's own `PluginInfo` never reaches the host.
+- How to prevent it: link a private library from the plugin's own build and let `vn_add_plugin` deploy it (`PRIVATE_TARGETS` / `PRIVATE_FILES` for what the link closure cannot name), and mark a product-shipped library `VN_HOST_SHIPPED` so it is not copied. Never deploy a framework library: the helper refuses SDK-exported targets.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -271,6 +295,8 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | D5 | Copy plugin files at install time | Registration is by path; a path that no longer resolves is a warning on the next start. | — |
 | D6 | Keep the command-registration owner set for the whole hook | A suspended hook is not a boundary the main thread respects: the synchronous door pumps, so a delivered callable's registration would inherit the paused plugin's name (G4 - the rule would depend on a timing convention nobody can see). | `ADR-2026-11-18-plugin-command-attribution.md` |
 | D7 | Pass the owner with every registration call | It changes the command-registration ABI and every call site to model a fact the context already knows; the context-level call stamps the same tag around one call (G8). | `ADR-2026-11-18-plugin-command-attribution.md` |
+| D8 | Let a plugin carry its own copy of the framework | A second `vn::Appfw` / `vn::Graphics` beside a plugin wins over the host's copy (Windows searches the module's directory first; ELF resolves against the loaded SONAME only while that one is loaded) and the process ends up with two command registries and two plugin managers. `vn_add_plugin` refuses SDK-exported targets for that reason. | — |
+| D9 | Discover recursively so a plugin can live in its own directory | Identity, shadowing, path-keyed policy and uninstall are all keyed on the library file; recursion would also turn a plugin's private `.so` into a plugin. The directory solves the collision without moving the identity. | — |
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
@@ -285,6 +311,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T8 | command attribution from a hook | `DisabledPluginIsListedWithMetadataButNotLoaded` (the `test_runtime_hello` case) |
 | T9 | rescan / location-keyed policy | `RescanFindsANewRegistrationWithoutALoad`, `PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan`, `PathKeyedRegistrationBlocksAnExplicitLoad` |
 | T10 | product root / precedence / cross-domain dependencies | `ProductRootIsScannedOnlyByItsOwnProduct`, `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy`, `SharedPluginIsBlockedByAProductOnlyDependency`, `ProductPluginMayDependOnASharedPlugin` |
+| T11 | private dependency directory | `vine_cli_product_plugin` (`ProductPluginDeploys.cmake`): the fixture stays unloadable without `apps/vine-cli/cli_product_fixture/libcli_private_dep`, and that file exists nowhere else in the tree |
 
 ## 9. Status and Evolution
 
@@ -292,9 +319,11 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 Discovery, loading, disabling, skipping and unloading, the configuration and data directories, installation registration, metadata and icons, and the manager dialog are all in place.
 
+A plugin's own vocabulary is namespaced by the plugin, never by the framework: `app_shell` declares `vn::app_shell`, `test_plugin` `vn::test_plugin`, and the content plugins follow the same rule (`vn::demo`, `vn::model_viewer`). `vn::appfw` holds only the SDK vocabulary a plugin derives from (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`), so a reader can tell the plugin's classes from the framework's by the namespace alone (`G1`). The entry points `VN_DECLARE_PLUGIN` defines stay at **global scope** with the class named in full, because the macro also defines the module's command queue inside `vn::appfw::detail` and a namespace can only be reopened from an enclosing one.
+
 ### 9.2 Known gaps / backlog
 
-- Open items with their triggers: `../backlog/appfw-plugins.md` (plugin classes in the framework namespace, a per-plugin library directory, install-time file copying, and the product id agreed by build and app).
+- Open items with their triggers: `../backlog/appfw-plugins.md` (install-time file copying for third-party plugins, and the product id agreed by build and app).
 
 ### 9.3 Compatibility / migration
 

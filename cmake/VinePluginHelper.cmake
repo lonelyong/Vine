@@ -7,10 +7,14 @@
 #
 # Usage:
 #
-#     vn_add_plugin(<target_name_var> <short_name> [PRODUCT <product_id>] [NO_INSTALL])
+#     vn_add_plugin(<target_name_var> <short_name> [PRODUCT <product_id>] [NO_INSTALL]
+#                   [PRIVATE_TARGETS <target>...] [PRIVATE_FILES <file>...])
 #
 # @param target_name_var  Name of the variable that receives the plugin target's name; may be "".
 # @param short_name       The plugin's name: the target name and the module file's base name.
+# @param PRIVATE_TARGETS  Same-tree libraries the plugin loads but does not link (a dlopen'd helper). Copied into the
+#                         plugin's private directory like the derived ones; an SDK-exported target is refused.
+# @param PRIVATE_FILES    Data the plugin owns (shaders, tables): copied into the plugin's private directory.
 # @param PRODUCT          Optional. Names the product plugin domain `plugins/vine/apps/<product_id>` instead of the
 #                         shared root `plugins/vine`. One keyword decides three facts that must agree: the build-tree
 #                         directory, the install destination and the RUNPATH depth (`apps/<id>` adds two path segments,
@@ -26,8 +30,107 @@
 # shared root must serve every product. The installed layout follows
 # PluginManager::defaultBuiltInPluginDirectory(): Windows/macOS keep plugins beside the executable (bin/plugins/vine),
 # Linux installs them at the prefix root (plugins/vine, sibling of bin/).
+# _vn_deploy_private_files(<target> <short_name> <build dir> <install dir> <no_install> <targets> <files>)
+#
+# Deploys the files a plugin owns into its private directory, in the build tree and (unless NO_INSTALL) on install.
+# Deferred from vn_add_plugin to the end of the caller's directory, because a plugin's LINK_LIBRARIES is only complete
+# after the caller's target_link_libraries() call.
+#
+# What counts as private: a SHARED/MODULE target linked by the plugin that is built in this tree and that the host does
+# not ship. "The host ships it" is the SDK export set (VN_SDK_EXPORTED_TARGETS, filled by vn_add_library) plus a target
+# marked VN_HOST_SHIPPED (a product library installed into lib/). Every other same-tree library would otherwise resolve
+# only on the machine that built it - exactly the case of a plugin installed on someone else's machine.
+#
+# A framework library is refused: a second copy beside the plugin would satisfy the plugin's imports from that copy and
+# fork the process's registries (appfw-plugin-system.md D8).
+function(_vn_deploy_private_files target_name short_name private_dir install_dir no_install private_targets private_files)
+    if(private_targets STREQUAL "__VN_NONE__")
+        set(private_targets "")
+    endif()
+    if(private_files STREQUAL "__VN_NONE__")
+        set(private_files "")
+    endif()
+    if(NOT TARGET ${target_name})
+        return()
+    endif()
+
+    get_property(vn_sdk_targets GLOBAL PROPERTY VN_SDK_EXPORTED_TARGETS)
+    set(deploy_targets "")
+
+    get_target_property(vn_linked ${target_name} LINK_LIBRARIES)
+    if(vn_linked)
+        foreach(dep IN LISTS vn_linked)
+            if(NOT TARGET "${dep}")
+                continue()
+            endif()
+            get_target_property(dep_imported "${dep}" IMPORTED)
+            get_target_property(dep_type "${dep}" TYPE)
+            get_target_property(dep_host_shipped "${dep}" VN_HOST_SHIPPED)
+            # An SDK target is linked through its alias (vn::Appfw); the export set records the real target name.
+            get_target_property(dep_aliased "${dep}" ALIASED_TARGET)
+            set(dep_real "${dep}")
+            if(dep_aliased)
+                set(dep_real "${dep_aliased}")
+            endif()
+            if(dep_imported OR dep_host_shipped OR NOT dep_type MATCHES "^(SHARED|MODULE)_LIBRARY$")
+                continue()
+            endif()
+            if(dep_real IN_LIST vn_sdk_targets)
+                continue()
+            endif()
+            list(APPEND deploy_targets "${dep_real}")
+        endforeach()
+    endif()
+
+    foreach(dep IN LISTS private_targets)
+        if(dep IN_LIST vn_sdk_targets)
+            message(FATAL_ERROR
+                "vn_add_plugin(${short_name}): '${dep}' is part of the SDK export set; a plugin uses the host's copy "
+                "and never deploys its own (a second vn::Appfw would fork the process's command registry and plugin "
+                "manager)")
+        endif()
+        if(NOT TARGET "${dep}")
+            message(FATAL_ERROR "vn_add_plugin(${short_name}): PRIVATE_TARGETS names '${dep}', which is not a target")
+        endif()
+        list(APPEND deploy_targets "${dep}")
+    endforeach()
+    list(REMOVE_DUPLICATES deploy_targets)
+
+    # The runtime files: the real file plus the SONAME link the loader asks for (libfoo.so.1, not libfoo.so.1.2.3).
+    set(deploy_files "")
+    foreach(dep IN LISTS deploy_targets)
+        list(APPEND deploy_files "$<TARGET_FILE:${dep}>")
+        get_target_property(dep_type "${dep}" TYPE)
+        if(dep_type STREQUAL "SHARED_LIBRARY")
+            list(APPEND deploy_files "$<TARGET_SONAME_FILE:${dep}>")
+        endif()
+    endforeach()
+    list(APPEND deploy_files ${private_files})
+
+    if(NOT deploy_files)
+        return()
+    endif()
+
+    add_custom_command(TARGET ${target_name} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${private_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${deploy_files} "${private_dir}"
+        COMMENT "Deploying ${short_name}'s private files"
+        VERBATIM)
+
+    if(NOT no_install)
+        if(deploy_targets)
+            install(TARGETS ${deploy_targets}
+                LIBRARY DESTINATION ${install_dir}
+                RUNTIME DESTINATION ${install_dir})
+        endif()
+        if(private_files)
+            install(FILES ${private_files} DESTINATION ${install_dir})
+        endif()
+    endif()
+endfunction()
+
 function(vn_add_plugin target_name_var short_name)
-    cmake_parse_arguments(ARG "NO_INSTALL" "PRODUCT" "" ${ARGN})
+    cmake_parse_arguments(ARG "NO_INSTALL" "PRODUCT" "PRIVATE_TARGETS;PRIVATE_FILES" ${ARGN})
     set(has_product FALSE)
     if(DEFINED ARG_PRODUCT)
         if("${ARG_PRODUCT}" STREQUAL "")
@@ -122,8 +225,27 @@ function(vn_add_plugin target_name_var short_name)
     # demo plugin's image codec was the first) fails at dlopen. The two levels up land on lib/
     # in both trees (build/plugins/vine -> build/lib, <prefix>/plugins/vine -> <prefix>/lib); a
     # product root carries `apps/<id>`, two segments more, and gains exactly those two levels.
+    # The plugin's own files live in <root>/<short_name>/: two plugins can then each bring a libfoo.so without
+    # overwriting each other, while the module file stays exactly where discovery, path-keyed policy, shadowing and
+    # uninstall already look (appfw-plugin-system.md 2.6 / C12). $ORIGIN comes first for the plugin's own directory.
+    set(plugin_private_dir "${plugin_output_dir}/${short_name}")
     set_target_properties(${target_name} PROPERTIES
-        INSTALL_RPATH "$ORIGIN;$ORIGIN/${plugin_rpath_depth};$ORIGIN/${plugin_rpath_depth}/lib")
+        INSTALL_RPATH "$ORIGIN;$ORIGIN/${short_name};$ORIGIN/${plugin_rpath_depth};$ORIGIN/${plugin_rpath_depth}/lib")
+
+    # Which files are private CANNOT be decided here: the caller adds target_link_libraries() AFTER this call (the usage
+    # above says so), so LINK_LIBRARIES is still empty. Defer to the end of the caller's directory, where the link
+    # closure is complete. The values are inlined as literals because cmake_language(DEFER) re-evaluates its arguments
+    # when it runs - by then this function's parameters no longer exist - and an empty list is written as a sentinel,
+    # since an empty argument would be dropped and shift the parameters.
+    set(_vn_priv_targets "${ARG_PRIVATE_TARGETS}")
+    set(_vn_priv_files "${ARG_PRIVATE_FILES}")
+    if(NOT _vn_priv_targets)
+        set(_vn_priv_targets "__VN_NONE__")
+    endif()
+    if(NOT _vn_priv_files)
+        set(_vn_priv_files "__VN_NONE__")
+    endif()
+    cmake_language(EVAL CODE "cmake_language(DEFER CALL _vn_deploy_private_files\n        \"${target_name}\"\n        \"${short_name}\"\n        \"${plugin_output_dir}/${short_name}\"\n        \"${plugin_install_dir}/${short_name}\"\n        \"${ARG_NO_INSTALL}\"\n        \"${_vn_priv_targets}\"\n        \"${_vn_priv_files}\")")
 
     source_group(TREE ${sdk_dir} PREFIX sdk FILES ${sdk_file_list})
     source_group(TREE ${inc_dir} PREFIX headers FILES ${header_file_list})
@@ -149,6 +271,7 @@ function(vn_add_plugin target_name_var short_name)
             install(TARGETS ${target_name}
                 LIBRARY DESTINATION ${plugin_install_dir})
         endif()
+        # the plugin's private files are installed by _vn_deploy_private_files(), same relative path as in the build tree
     endif()
 
     message(--------AddPlugin:${target_name})

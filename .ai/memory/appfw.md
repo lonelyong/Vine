@@ -71,6 +71,13 @@
 - `VN_DECLARE_COMMAND` queues a registrar in the module-local queue; `vinePluginRegisterCommands` COPIES the queue
   into the current manager (it no longer consumes it), so a second `Application` in the same process still gets the
   plugin's commands. A duplicate registration into the same manager is refused by name and ignored.
+- A plugin's own classes live in the plugin's namespace (`vn::app_shell`, `vn::test_plugin`, `vn::demo`,
+  `vn::model_viewer`); `vn::appfw` holds only the SDK vocabulary (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`),
+  written fully qualified inside a plugin.
+- `VN_DECLARE_PLUGIN` must expand at **global scope** with the class named in full
+  (`VN_DECLARE_PLUGIN(vn::app_shell::AppShellPlugin, …)`): it also defines `vn::appfw::detail::moduleCommandQueue()`,
+  and a namespace can only be reopened from one that encloses it. Inside the plugin's own namespace clang reports
+  "namespace 'app_shell' does not enclose namespace 'detail'".
 - `uuid` is the identity: same name with a different uuid (first position wins), different names with the
   same uuid (both stay), and a registration file that disagrees with the library (the library wins) are all
   only warnings.
@@ -112,9 +119,19 @@
 - `vn_add_plugin(<target> <short_name> [PRODUCT <id>] [NO_INSTALL])`: shared root `plugins/vine`, product root
   `plugins/vine/apps/<id>`. The build root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` (+ `$<CONFIG>` under a
   multi-config generator), never from an app target; `VN_APP_TARGET` is gone (a stale cache entry is ignored).
-- RUNPATH: shared root `$ORIGIN;$ORIGIN/../..;$ORIGIN/../../lib`; product root is **two** path segments deeper
-  (`apps/<id>`), so it is `$ORIGIN;$ORIGIN/../../../..;$ORIGIN/../../../../lib`. `NO_INSTALL` writes no install rule
-  (test fixtures).
+- RUNPATH: shared root `$ORIGIN;$ORIGIN/<short_name>;$ORIGIN/../..;$ORIGIN/../../lib`; product root is **two** path
+  segments deeper (`apps/<id>`), so it is `$ORIGIN;$ORIGIN/<short_name>;$ORIGIN/../../../..;$ORIGIN/../../../../lib`.
+- **A plugin's private files** live in `<plugin root>/<short_name>/`; the module never moves (discovery stays one level
+  deep, regular files only - a directory is never a plugin, `appfw-plugin-system.md` 2.6 / C12). `vn_add_plugin` copies
+  there: SHARED/MODULE targets the plugin links that are built in this tree and are neither in the SDK export set
+  (`VN_SDK_EXPORTED_TARGETS`, filled by `vn_add_library`; aliases resolved through `ALIASED_TARGET`) nor marked
+  `VN_HOST_SHIPPED`, plus `PRIVATE_TARGETS` / `PRIVATE_FILES`. An SDK target in `PRIVATE_TARGETS` is a configure error.
+  Windows reaches the directory through `PluginManager`'s `addDependencyPath(<module dir>/<stem>)` (the loader's
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` alone covers only the module's own directory).
+- Trap: the derivation is deferred with `cmake_language(DEFER CALL)` because the caller links **after** `vn_add_plugin`.
+  DEFER re-evaluates its arguments at execution time, where the function's parameters are gone - so the call is built
+  through `cmake_language(EVAL CODE ...)` with the values inlined as literals, and empty lists passed as `__VN_NONE__`
+  (an empty argument would be dropped and shift the parameters).
 - T32 fixture: `tests/test_cli/product_plugin` builds `cli_product_fixture` with `PRODUCT vine-cli NO_INSTALL`; it links
   `libcli_fixture_dep` from `build/lib`, which no other module loads, so `state=loaded` proves the RUNPATH depth. The
   CTest is `vine_cli_product_plugin` (`ProductPluginDeploys.cmake`).
