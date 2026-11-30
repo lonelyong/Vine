@@ -8,7 +8,7 @@
 # @param kind    GUI: a windowed product (WIN32_EXECUTABLE TRUE, a macOS bundle). CONSOLE: stdout/stderr stay attached on
 #                Windows (WIN32_EXECUTABLE FALSE), which is the whole reason a console product exists.
 # @param ID      Optional stable, lower-case, path-safe product id. It names the executable (OUTPUT_NAME), the product
-#                plugin domain `plugins/vine/products/<product_id>` and the `AppConfig::product_id` the host must declare.
+#                plugin domain `plugins/vine/<product_id>` and the `AppConfig::product_id` the host must declare.
 #                The id is published to the target's C++ as the `VN_PRODUCT_ID` definition (empty when the product has
 #                none), which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the app reads its own id from
 #                the build instead of stating it a second time, so the two cannot disagree (appfw-app-hosts.md §2.10).
@@ -30,13 +30,22 @@ function(vn_add_product target kind)
     endif()
 
     if(DEFINED ARG_ID AND NOT "${ARG_ID}" STREQUAL "")
-        # The id is an executable name and a directory name (plugins/vine/products/<id>): lower-case ASCII, digits, '-' and
+        # The id is an executable name and a directory name (plugins/vine/<id>): lower-case ASCII, digits, '-' and
         # '_'. Rejecting the rest here is cheaper than a runtime discovery that silently scans nothing (N12).
         if(NOT ARG_ID MATCHES "^[a-z0-9][a-z0-9_-]*$")
             message(FATAL_ERROR
                 "vn_add_product(${target}): ID '${ARG_ID}' is not a path-safe product id "
                 "(lower-case letters, digits, '-' and '_')")
         endif()
+        # The product root and a plugin's private directory share one slot below the plugin root, so the id must not be
+        # a plugin's short name; vn_add_plugin() checks the other direction with the same list (appfw-plugin-system.md 2.7).
+        get_property(_vn_plugin_names GLOBAL PROPERTY VN_PLUGIN_SHORT_NAMES)
+        if(DEFINED _vn_plugin_names AND ARG_ID IN_LIST _vn_plugin_names)
+            message(FATAL_ERROR
+                "vn_add_product(${target}): ID '${ARG_ID}' is also a plugin's short name; the product root "
+                "plugins/vine/${ARG_ID} would be that plugin's private directory")
+        endif()
+        set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_IDS ${ARG_ID})
         set_target_properties(${target} PROPERTIES OUTPUT_NAME ${ARG_ID})
         set(product_id "${ARG_ID}")
     else()

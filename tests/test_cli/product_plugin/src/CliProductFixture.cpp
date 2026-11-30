@@ -1,7 +1,7 @@
 // T32 fixture: a plugin built for the CLI's product domain, not for the shared root.
 //
 // It is discovered only by a product whose AppConfig::product_id is "vine-cli" (the fixture's directory is
-// plugins/vine/products/vine-cli), and it links libcli_fixture_dep from <build>/lib - a library no other module in the
+// plugins/vine/vine-cli), and it links libcli_fixture_dep from <build>/lib - a library no other module in the
 // process has loaded. A plugin shown as "loaded" in `vine-cli --list-plugins` therefore proved two independent facts:
 // the product root is scanned, and its RUNPATH reaches the same lib/ the shared root reaches.
 //

@@ -1,4 +1,4 @@
-# The model-viewer product: the plugin deploys under plugins/vine/products/model-viewer in the build tree, the executable
+# The model-viewer product: the plugin deploys under plugins/vine/model-viewer in the build tree, the executable
 # carries the product id as its name, and the shell stays in the shared root. A mismatch between vn_add_plugin(PRODUCT)
 # and vn_add_product(ID) leaves the product root unscanned and is silent at run time (appfw-app-hosts.md §9 N12), so
 # this pins both sides of the declaration.
@@ -7,7 +7,7 @@ if(NOT DEFINED PLUGIN OR NOT DEFINED APP OR NOT DEFINED SHARED)
 endif()
 
 get_filename_component(plugin_dir "${PLUGIN}" DIRECTORY)
-if(NOT plugin_dir MATCHES "plugins[/\\\\]vine[/\\\\]products[/\\\\]model-viewer$")
+if(NOT plugin_dir MATCHES "plugins[/\\\\]vine[/\\\\]model-viewer$")
     message(FATAL_ERROR "model_viewer is not under the model-viewer product root: ${PLUGIN}")
 endif()
 
@@ -21,4 +21,4 @@ if(NOT shared_dir MATCHES "plugins[/\\\\]vine$")
     message(FATAL_ERROR "app_shell is not in the shared root: ${SHARED}")
 endif()
 
-message(STATUS "model-viewer product layout: plugin under products/model-viewer, executable named model-viewer, shell shared")
+message(STATUS "model-viewer product layout: plugin under plugins/vine/model-viewer, executable named model-viewer, shell shared")

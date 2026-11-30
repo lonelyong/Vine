@@ -100,8 +100,10 @@ std::filesystem::path executableDir()
 /**
  * @brief Returns the platform-specific default plugin directory.
  *
- * Windows: <exe>/plugins/vine. Linux: <appdir>/plugins/vine where appdir is
- * the directory containing the bin/ directory (the executable lives in bin).
+ * Windows: <exe>/plugins/vine. Linux: <appdir>/plugins/vine where appdir is the directory containing the bin/
+ * directory (the executable lives in bin). The framework claims one subdirectory of the application's plugin
+ * container, not the container itself: on Windows `windeployqt` deploys Qt's own plugins into
+ * `<exe>/plugins/<category>`, so that directory already has other tenants.
  */
 std::filesystem::path defaultBuiltInPluginDirectory()
 {
@@ -340,10 +342,11 @@ const PluginEntry* findDiscovered(const std::vector<PluginEntry>& discovered, co
 /// Extension of a plugin registration file (installed.d/<id>.plugin).
 constexpr const char* kRegistrationExtension = ".plugin";
 
-/// Folder each product's own registration and bundle roots live under: <data>/products/<product_id>/... .
-/// `vn_add_plugin(<target> <name> PRODUCT <id>)` writes the same segment on the build side, so the two are one layout
-/// stated twice by necessity (a build tree is configured before any product runs); `appfw-plugin-system.md` 2.7.
-constexpr const char* kProductsFolder = "products";
+/// The data directory's per-product folder: <data>/products/<product_id>/ holds that product's own `plugins/` and
+/// `installed.d/`. The distribution tree needs no such level - one plugin root serves the application, so a product
+/// root is simply `<plugin root>/<product_id>` - but the data root already holds `config/`, `logs/`, `plugin-data/`,
+/// `plugins/` and `installed.d/`, and a product id must not be able to collide with those names (`appfw-plugin-system.md` 2.7).
+constexpr const char* kDataProductsFolder = "products";
 
 /// Names installPlugin() derives from a bundle while it works on it, and never leaves in place afterwards. They are
 /// RESERVED: an id ending with one of them would share a path with another plugin's bundle, so isUsableRegistrationId()
@@ -393,7 +396,7 @@ std::vector<RegistrationRoot> registrationDirectories()
             // The product root repeats the shared layout with one more level: products/<product_id>/installed.d and
             // products/<product_id>/plugins. Both leaf names come from the shared root, so neither is spelled twice.
             const std::filesystem::path product =
-                shared.parent_path() / kProductsFolder / std::filesystem::path(product_id.as_std_str());
+                shared.parent_path() / kDataProductsFolder / std::filesystem::path(product_id.as_std_str());
             roots.push_back(RegistrationRoot{ product / shared.filename(), product / install_folder, scope, PluginDomain::Product, product_id });
         }
         roots.push_back(RegistrationRoot{ shared, shared.parent_path() / install_folder, scope, PluginDomain::Shared, {} });
@@ -1250,7 +1253,7 @@ std::filesystem::path PluginManager::productPluginDirectory()
     }
     // One level below the shared root: the location IS the domain, so a product plugin needs no app list in its
     // metadata and cannot be discovered by another product.
-    return builtInPluginDirectory() / kProductsFolder / std::filesystem::path(id.as_std_str());
+    return builtInPluginDirectory() / std::filesystem::path(id.as_std_str());
 }
 
 void PluginManager::setSkipList(const std::vector<String>& names)

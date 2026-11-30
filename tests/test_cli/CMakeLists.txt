@@ -42,7 +42,7 @@ set_tests_properties(vine_cli_version PROPERTIES PASS_REGULAR_EXPRESSION "Vine C
 add_test(NAME vine_cli_list_commands COMMAND $<TARGET_FILE:VineCli> --list-commands)
 set_tests_properties(vine_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "list_commands")
 
-# T32: the PRODUCT plugin target deploys under plugins/vine/products/vine-cli, a shared target keeps its root, and the
+# T32: the PRODUCT plugin target deploys under plugins/vine/vine-cli, a shared target keeps its root, and the
 # product root resolves lib/ (the fixture links a library nothing else loads).
 add_test(NAME vine_cli_product_plugin
     COMMAND ${CMAKE_COMMAND}

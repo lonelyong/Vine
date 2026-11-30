@@ -46,7 +46,7 @@ String compilerInfo()
 int main(int argc, char** argv)
 {
     // 模型查看器是一个**独立产品**：身份、数据目录与用户偏好仍与其它前端共享（apps::productConfig），只有产品 id
-    // 不同 —— 它选中 plugins/vine/products/<id>，共享域里的外壳与渲染后端照常加载。id 由构建给出
+    // 不同 —— 它选中 plugins/vine/<id>，共享域里的外壳与渲染后端照常加载。id 由构建给出
     // （vn_add_product(... ID model-viewer) -> apps::kProductId），前端不重复写一遍。
     // 界面、关于与崩溃身份由本翻译单元声明；启动、插件加载与命令派发仍归框架（见 appfw-app-hosts.md §2.1）。
     fw::AppConfig config = apps::productConfig(apps::ProductIdentity{

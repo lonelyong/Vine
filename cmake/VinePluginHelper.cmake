@@ -15,10 +15,10 @@
 # @param PRIVATE_TARGETS  Same-tree libraries the plugin loads but does not link (a dlopen'd helper). Copied into the
 #                         plugin's private directory like the derived ones; an SDK-exported target is refused.
 # @param PRIVATE_FILES    Data the plugin owns (shaders, tables): copied into the plugin's private directory.
-# @param PRODUCT          Optional. Names the product plugin domain `plugins/vine/products/<product_id>` instead of the
+# @param PRODUCT          Optional. Names the product plugin domain `plugins/vine/<product_id>` instead of the
 #                         shared root `plugins/vine`. One keyword decides three facts that must agree: the build-tree
-#                         directory, the install destination and the RUNPATH depth (`products/<id>` adds two path
-#                         segments, so the root gains two `../`). The id must match the product's `AppConfig::product_id`; the
+#                         directory, the install destination and the RUNPATH depth (`<id>` adds one path segment,
+#                         so the root gains one `../`). The id must match the product's `AppConfig::product_id`; the
 #                         helper cannot compare them because a plugin directory is configured outside the product's
 #                         CMake scope, so a mismatch is what the manager listing shows (appfw-app-hosts.md §6.17).
 # @param NO_INSTALL       Writes no install rule. For test fixtures: they deploy into the same root, through the same
@@ -29,7 +29,9 @@
 # NOT from an application target (appfw-app-hosts.md §2.10): a plugin target can be built without any product, and one
 # shared root must serve every product. The installed layout follows
 # PluginManager::defaultBuiltInPluginDirectory(): Windows/macOS keep plugins beside the executable (bin/plugins/vine),
-# Linux installs them at the prefix root (plugins/vine, sibling of bin/).
+# Linux installs them at the prefix root (plugins/vine, sibling of bin/). The `vine` level is the framework's own
+# subdirectory of the plugin container: on Windows `windeployqt` deploys Qt's plugins into <exe>/plugins/<category>,
+# so the container is shared. A product root is the subdirectory named after its id below that framework root.
 # _vn_deploy_private_files(<target> <short_name> <build dir> <install dir> <no_install> <targets> <files>)
 #
 # Deploys the files a plugin owns into its private directory, in the build tree and (unless NO_INSTALL) on install.
@@ -135,7 +137,7 @@ function(vn_add_plugin target_name_var short_name)
     if(DEFINED ARG_PRODUCT)
         if("${ARG_PRODUCT}" STREQUAL "")
             message(SEND_ERROR
-                "vn_add_plugin(${short_name}): PRODUCT needs a product id (plugins/vine/products/<product_id>)")
+                "vn_add_plugin(${short_name}): PRODUCT needs a product id (plugins/vine/<product_id>)")
         elseif(NOT ARG_PRODUCT MATCHES "^[a-z0-9][a-z0-9_-]*$")
             message(SEND_ERROR
                 "vn_add_plugin(${short_name}): PRODUCT '${ARG_PRODUCT}' is not a path-safe product id "
@@ -143,6 +145,23 @@ function(vn_add_plugin target_name_var short_name)
         endif()
         set(has_product TRUE)
     endif()
+
+    # A product root and a plugin's private directory share one spelling in the flat layout: <root>/<product_id> versus
+    # <root>/<short_name>. The two are configured in different directories, so no single call can see the other's name -
+    # the overlap is recorded here and refused, which is what makes "plugins/<id>/" safe as the product root
+    # (appfw-plugin-system.md 2.7). Without this rule a product root could silently be a plugin's private directory.
+    get_property(_vn_product_ids GLOBAL PROPERTY VN_PRODUCT_IDS)
+    get_property(_vn_plugin_names GLOBAL PROPERTY VN_PLUGIN_SHORT_NAMES)
+    if(has_product AND DEFINED _vn_plugin_names AND ARG_PRODUCT IN_LIST _vn_plugin_names)
+        message(SEND_ERROR
+            "vn_add_plugin(${short_name}): PRODUCT '${ARG_PRODUCT}' is also a plugin's short name; the product root "
+            "plugins/vine/${ARG_PRODUCT} would be that plugin's private directory")
+    elseif(NOT has_product AND DEFINED _vn_product_ids AND short_name IN_LIST _vn_product_ids)
+        message(SEND_ERROR
+            "vn_add_plugin(${short_name}): '${short_name}' is also a product id; the product root plugins/vine/${short_name} "
+            "would be this plugin's private directory")
+    endif()
+    set_property(GLOBAL APPEND PROPERTY VN_PLUGIN_SHORT_NAMES ${short_name})
 
     set(sdk_dir "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
     set(inc_dir "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -192,11 +211,11 @@ function(vn_add_plugin target_name_var short_name)
     endif()
 
     if(has_product)
-        set(plugin_output_dir "${shared_plugin_dir}/products/${ARG_PRODUCT}")
-        set(plugin_install_dir "plugins/vine/products/${ARG_PRODUCT}")
-        # `products/<id>` is two path segments below the shared root: reach the build/prefix root and its lib/ from two
-        # directories deeper.
-        set(plugin_rpath_depth "../../../..")
+        set(plugin_output_dir "${shared_plugin_dir}/${ARG_PRODUCT}")
+        set(plugin_install_dir "plugins/vine/${ARG_PRODUCT}")
+        # `<id>` is one path segment below the shared root: reach the build/prefix root and its lib/ from one directory
+        # deeper.
+        set(plugin_rpath_depth "../../..")
     else()
         set(plugin_output_dir "${shared_plugin_dir}")
         set(plugin_install_dir "plugins/vine")
@@ -217,14 +236,13 @@ function(vn_add_plugin target_name_var short_name)
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-    # A plugin lives one level DEEPER than the app (<exe>/plugins/vine on Windows,
-    # <prefix>/plugins/vine on Linux), so the project-wide RPATH ($ORIGIN;$ORIGIN/../lib)
-    # names a directory that does not exist from there. The consequence is not a warning but a
-    # plugin that quietly fails to load: its dependencies are only found when the HOST happens to
-    # have loaded them already, so a plugin that links one more library than the app does (the
-    # demo plugin's image codec was the first) fails at dlopen. The two levels up land on lib/
-    # in both trees (build/plugins/vine -> build/lib, <prefix>/plugins/vine -> <prefix>/lib); a
-    # product root carries `products/<id>`, two segments more, and gains exactly those two levels.
+    # A plugin lives one level DEEPER than the app's plugin container root: (<exe>/plugins/vine on Windows,
+    # <prefix>/plugins/vine on Linux), so the project-wide RPATH ($ORIGIN;$ORIGIN/../lib) names a directory that does not
+    # exist from there. The consequence is not a warning but a plugin that quietly fails to load: its dependencies are
+    # only found when the HOST happens to have loaded them already, so a plugin that links one more library than the app
+    # does (the demo plugin's image codec was the first) fails at dlopen. Two levels up land on lib/ (or on bin/, which
+    # holds the DLLs on Windows) in both trees - build/plugins/vine -> build/, <prefix>/plugins/vine -> <prefix>/ - and a
+    # product root carries `<id>`, one segment more, so it gains exactly that level.
     # The plugin's own files live in <root>/<short_name>/: two plugins can then each bring a libfoo.so without
     # overwriting each other, while the module file stays exactly where discovery, path-keyed policy, shadowing and
     # uninstall already look (appfw-plugin-system.md 2.6 / C12). $ORIGIN comes first for the plugin's own directory.

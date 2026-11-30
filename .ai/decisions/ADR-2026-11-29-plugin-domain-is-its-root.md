@@ -57,9 +57,22 @@ Adopt C.
 
 ## Amendment 2026-11-30
 
-The layout segment below the framework root is `products`, not `apps`: `<prefix>/plugins/vine/products/<product_id>` and
-`products/<product_id>/installed.d`. The decision above stands unchanged - a plugin's domain is still its discovery root,
-and still one level below the shared root so the same one-level scan hides it. Only the spelling changed: `apps` named
-the source tree (`src/apps/<app>`), while every other term in the rule is "product" (`vn_add_product`,
-`AppConfig::product_id`, `PluginDomain::Product`, `ProductIdentity`), and one slot holding two vocabularies is what the
-rename removes (G6, G12). Git keeps the original text; the decision is not reversed.
+The layout is flat below the framework root, and the decision above is unchanged in substance: a plugin's domain is still
+its discovery root and still one directory level, so the same one-level scan keeps a product root out of the shared
+discovery.
+
+- Roots: the shared root stays `<prefix>/plugins/vine` (`<exe>/plugins/vine` on Windows/macOS), and a product root is
+  `plugins/vine/<product_id>`. The `products` segment the first version added is gone: one application ships one plugin
+  tree, so it named something the parent directory already said, and it pushed every versioned path one segment deeper.
+- `vine` stays, and for a concrete reason rather than symmetry: on Windows `windeployqt` deploys Qt's own plugins into
+  `<exe>/plugins/<category>`, so the plugin container has a second tenant and the framework must keep its own
+  subdirectory.
+- The product root now shares its directory with plugin modules and with the private directories `<root>/<short_name>/`
+  (`appfw-plugin-system.md` 2.6), so the two namespaces can meet. The build refuses a product id that equals a plugin's
+  short name (`vn_add_product()` / `vn_add_plugin()`), which is what makes the flat product root safe - an extra
+  directory is no longer what keeps them apart.
+- The data directory keeps a per-product folder, `<data>/products/<product_id>/{plugins,installed.d}`: there the id
+  would otherwise compete with `config/`, `logs/`, `plugin-data/`, `plugins/` and `installed.d/`, and that folder holds
+  a pair of roots rather than a subdirectory of one.
+
+Git keeps the original text; the decision is not reversed.

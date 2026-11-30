@@ -7467,7 +7467,7 @@ class SkipListScope {
     std::vector<vn::String> saved_;
 };
 
-/// 产品 id 作用域：它决定产品插件根 `plugins/vine/products/<id>` 与产品注册根
+/// 产品 id 作用域：它决定产品插件根 `plugins/vine/<id>` 与产品注册根
 /// `products/<id>/installed.d`，是进程级事实（Application 构造时设置）；用例临时改、退出时还原。
 class ProductIdScope {
   public:
@@ -8420,7 +8420,7 @@ TEST(PluginLifecycleTest, InstalledLocationIsDiscoveredAndDeduplicated)
     std::filesystem::remove_all(second_dir, ec);
 }
 
-// 产品根是 <内置插件目录>/products/<product_id>（T24/T29）：只有声明了该 product_id 的进程扫描它；
+// 产品根是 <内置插件目录>/<product_id>（T24/T29）：只有声明了该 product_id 的进程扫描它；
 // 没有 product_id 时共享插件照常可见，而依赖产品插件的共享插件变成 BlockedByDependency。
 TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
 {
@@ -8437,7 +8437,7 @@ TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
     const auto      root = std::filesystem::temp_directory_path() / "vn_plugin_product_root";
     std::filesystem::remove_all(root, ec);
     ASSERT_FALSE(copyPluginLibrary("test_plugin", root).empty()) << "共享根里的插件";
-    ASSERT_FALSE(copyPluginLibrary("app_shell", root / "products" / "vine-cli").empty()) << "产品根里的插件";
+    ASSERT_FALSE(copyPluginLibrary("app_shell", root / "vine-cli").empty()) << "产品根里的插件";
     {
         BuiltInPluginDirectoryScope built_in(root);
         {

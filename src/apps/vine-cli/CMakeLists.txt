@@ -12,7 +12,7 @@ if(MSVC)
 endif()
 
 # A console product: WIN32_EXECUTABLE FALSE is the contract that keeps stdout/stderr attached on Windows (C6). The id is
-# also the product plugin domain (plugins/vine/products/vine-cli) and the executable name (vine-cli).
+# also the product plugin domain (plugins/vine/vine-cli) and the executable name (vine-cli).
 vn_add_product(${APP_TARGET_NAME} CONSOLE ID vine-cli)
 
 # vn::Appfw brings the framework (and its Qt Widgets dependency, unused here) and the managers; the CLI itself needs

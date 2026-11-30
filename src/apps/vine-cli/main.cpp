@@ -48,7 +48,7 @@ int main(int argc, char** argv)
 {
     // Identity: the shared product facts (process name "Vine", version, links, credits) come from src/apps/common; the
     // console front end contributes its display name, its description and, from the build, the product id that selects
-    // plugins/vine/products/<id> (`vn_add_product(... ID vine-cli)`). `AppConfig::name` stays "Vine" on purpose: both front
+    // plugins/vine/<id> (`vn_add_product(... ID vine-cli)`). `AppConfig::name` stays "Vine" on purpose: both front
     // ends share the data directory, the plugin registrations and the user's preferences.
     const fw::AppConfig     config = apps::productConfig(apps::ProductIdentity{
         .display_name = u8"Vine CLI",

@@ -33,7 +33,7 @@ enum class PluginScope
  *
  * @details
  * - `Shared` is the root every product scans (`plugins/vine`, `installed.d`); `Product` is one product's own root
- *   (`plugins/vine/products/<product_id>`, `products/<product_id>/installed.d`).
+ *   (`plugins/vine/<product_id>`, `products/<product_id>/installed.d`).
  * - The domain is derived from the root, never declared by the plugin: `PluginInfo` carries no app list and no product
  *   id (C13). Moving the file changes visibility; it does not change compatibility.
  */
@@ -174,7 +174,7 @@ struct VN_APPFW_API PluginRegistration {
  * Discovery roots and precedence
  *
  * Two roots exist: the shared one (plugins/vine and installed.d), scanned by every
- * product, and this product's own (plugins/vine/products/<product_id> and
+ * product, and this product's own (plugins/vine/<product_id> and
  * products/<product_id>/installed.d), scanned only by the product that names the id.
  * The install scope is compared first (BuiltIn > User > AllUsers), then the domain
  * (Product > Shared) within that scope; the first candidate for a plugin name wins
@@ -248,7 +248,7 @@ class VN_APPFW_API PluginManager {
      * @details
      * - The id is a process-wide fact applied by the Application constructor from `AppConfig::product_id`; a plugin
      *   cannot name apps itself, so the id is what separates "installed once and shared" from "owned by one product".
-     * - The product root is `builtInPluginDirectory()/products/<product_id>`. An empty id means the shared domain only:
+     * - The product root is `builtInPluginDirectory()/<product_id>`. An empty id means the shared domain only:
      *   no product root is scanned and a product-scoped install is refused.
      * - Set it before the first discovery; the Application does that in its constructor.
      *
@@ -271,7 +271,7 @@ class VN_APPFW_API PluginManager {
      *   manifest names an app.
      * - Computed, never created here. Discovery scans it in addition to the shared root.
      *
-     * @return `<built-in plugin directory>/products/<product_id>`, or an empty path.
+     * @return `<built-in plugin directory>/<product_id>`, or an empty path.
      */
     [[nodiscard]] static std::filesystem::path productPluginDirectory();
 

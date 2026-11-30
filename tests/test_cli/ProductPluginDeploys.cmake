@@ -1,10 +1,10 @@
-# T32: a PRODUCT plugin target deploys under plugins/vine/products/<id> in the build tree, keeps its shared-root sibling in
+# T32: a PRODUCT plugin target deploys under plugins/vine/<id> in the build tree, keeps its shared-root sibling in
 # place, and still resolves <build>/lib; a shared target keeps its own root.
 #
 # The fixture (tests/test_cli/product_plugin) links two libraries no other module in the process loads:
 #   * libcli_fixture_dep in <build>/lib, marked VN_HOST_SHIPPED - reached through the product root's RUNPATH depth;
 #   * libcli_private_dep, built OUTSIDE every RUNPATH directory - reached only through the copy vn_add_plugin deploys
-#     into plugins/vine/products/vine-cli/cli_product_fixture/ (appfw-plugin-system.md 2.6 / F10 / T11).
+#     into plugins/vine/vine-cli/cli_product_fixture/ (appfw-plugin-system.md 2.6 / F10 / T11).
 # "loaded" therefore proves both rules in one observation; the metadata carries both markers.
 if(NOT DEFINED CLI)
     message(FATAL_ERROR "ProductPluginDeploys.cmake: CLI is not set")
@@ -82,4 +82,4 @@ if(NOT fixture_description MATCHES "resolved from the plugin's own directory")
         "imports did not resolve through its own directory.\n${output}")
 endif()
 
-message(STATUS "T32: product plugin deployed under products/vine-cli, loaded with its lib/ and private dependencies")
+message(STATUS "T32: product plugin deployed under plugins/vine/vine-cli, loaded with its lib/ and private dependencies")

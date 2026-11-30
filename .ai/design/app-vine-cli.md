@@ -117,7 +117,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 ### 2.12 The CLI loads plugins, not a pre-filtered subset (G5, G7)
 
-- What: every plugin in the shared domain loads, plus every plugin in the CLI product domain `plugins/vine/products/vine-cli`; the CLI declares `HostKind::Console` and no `Widgets` / `Render`. A command's requirements decide whether it runs. `app_shell` loads and its text/document commands run; `show_commands` declares `Widgets` and refuses with `NotApplicable`.
+- What: every plugin in the shared domain loads, plus every plugin in the CLI product domain `plugins/vine/vine-cli`; the CLI declares `HostKind::Console` and no `Widgets` / `Render`. A command's requirements decide whether it runs. `app_shell` loads and its text/document commands run; `show_commands` declares `Widgets` and refuses with `NotApplicable`.
 - Why: filtering plugins by capability loses the headless half of `app_shell` and `demo_plugin`; the command is the unit of applicability, not the plugin. The product domain keeps a CLI-private plugin invisible to `Vine`.
 - Boundary: the plugin manager still applies ABI, dependency and product policy; the CLI does not add a second capability filter.
 
@@ -146,7 +146,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 ### 3.1.1 F1 Console target
 
-- **Behaviour**: `vn_add_product(VineCli CONSOLE ID vine-cli)` configures `OUTPUT_NAME vine-cli`, `WIN32_EXECUTABLE FALSE`, `FOLDER vine/apps`, and installs to `${CMAKE_INSTALL_BINDIR}`. The same id selects the product plugin root `plugins/vine/products/vine-cli`. The version `--version` prints is the project's (`PROJECT_VERSION`), applied once by the shared identity unit.
+- **Behaviour**: `vn_add_product(VineCli CONSOLE ID vine-cli)` configures `OUTPUT_NAME vine-cli`, `WIN32_EXECUTABLE FALSE`, `FOLDER vine/apps`, and installs to `${CMAKE_INSTALL_BINDIR}`. The same id selects the product plugin root `plugins/vine/vine-cli`. The version `--version` prints is the project's (`PROJECT_VERSION`), applied once by the shared identity unit.
 - **Constraints** (C1, C2): console subsystem; no `QApplication` in the process; `AppConfig::product_id = "vine-cli"`.
 - **Requirements** (R1): `vine-cli --version` writes to stdout on Windows and Linux.
 - **Acceptance** (T1, T14): CTest smoke sees the version line.
@@ -237,7 +237,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 ### 3.1.10 F10 Shell and content plugins
 
-- **Behaviour**: the CLI loads the shared plugins (`app_shell`, `demo_plugin`, `gfx_backend_vk`, `test_plugin`) plus any plugin in `plugins/vine/products/vine-cli`. `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `model_viewer` lives in the `model-viewer` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
+- **Behaviour**: the CLI loads the shared plugins (`app_shell`, `demo_plugin`, `gfx_backend_vk`, `test_plugin`) plus any plugin in `plugins/vine/vine-cli`. `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `model_viewer` lives in the `model-viewer` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
 - **Constraints** (C10): the CLI declares no widget or render capability; its product id is `vine-cli`.
 - **Requirements** (R3, R12, R15, R19, R20): the shell and content plugins are listed as loaded; text commands run; GUI-only commands are `NotApplicable` with a reason; a product plugin is visible only in this product; the listing reports the domain.
 - **Acceptance** (T2, T6, T17, T20, T21, T22, T23, T24).
@@ -260,7 +260,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `CliInvocation`, `CliExitCode`, `CliApplication` and `createCliApplication`. This product fixes the values:
 
 - `HostKind::Console`, `HostCapability::None`.
-- `AppConfig::product_id = "vine-cli"`; plugins for this product live in `plugins/vine/products/vine-cli`.
+- `AppConfig::product_id = "vine-cli"`; plugins for this product live in `plugins/vine/vine-cli`.
 - `ConfigPersistence::ReadOnly` by default; `--save-config` selects `ReadWrite`.
 - the option names in §3.1.2 and the result mapping in §2.6.
 
@@ -277,7 +277,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **C7** `--` ends global option parsing; the next token is the command.
 - **C8** The REPL is a host command registered by the CLI host; it is not a second command type.
 - **C9** `--list-plugins --json` emits one JSON document on stdout; logs and progress stay on stderr.
-- **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vine-cli`, and the product plugin root is `plugins/vine/products/vine-cli`.
+- **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vine-cli`, and the product plugin root is `plugins/vine/vine-cli`.
 
 ### 5.2 Requirements (R#)
 
@@ -299,7 +299,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **R16** A command with `document_types` runs only when the current document's `typeId()` is in the set.
 - **R17** A command with `needs_view` runs only when the target has a view (`CommandFlags::NeedsView` declares that presence); an ability of the view is the command's own interface check.
 - **R18** The CLI uses the same `CommandRequirements::evaluate` as the manager and the GUI binding.
-- **R19** Shared-domain plugins are discovered by the CLI; product-domain plugins under `products/vine-cli` are discovered only by the CLI.
+- **R19** Shared-domain plugins are discovered by the CLI; product-domain plugins under `plugins/vine/vine-cli` are discovered only by the CLI.
 - **R20** `--list-plugins` prints the domain, install scope, product and `shadowed_by` for every candidate.
 
 ### 5.3 Invariants (N#)
@@ -313,7 +313,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **N7** `vine-cli` is not named `vine`; the names differ beyond case on every filesystem.
 - **N8** No `model_core` / `demo_core` split is required; the content plugins load and register their document types and commands.
 - **N9** A static requirement failure returns `NotApplicable` before the command body, with the reason in the message.
-- **N10** The CLI's product id is `vine-cli`; a plugin in `products/vine-cli` is invisible to `Vine`.
+- **N10** The CLI's product id is `vine-cli`; a plugin in `plugins/vine/vine-cli` is invisible to `Vine`.
 - **N11** A shared plugin is visible to the CLI and the GUI; disabling it through the shared preference affects both.
 
 ## 6. Caveats and Traps
@@ -382,7 +382,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 - How it fails: a plugin meant only for `vine-cli` is installed in `plugins/vine`; `Vine` discovers it too and may load it.
 - How to detect it: `--list-plugins` reports `domain = Shared` for a plugin expected to be product-only.
-- How to prevent it: `vn_add_plugin(... PRODUCT vine-cli)` and `PluginDomain::Product`; the product id selects `plugins/vine/products/vine-cli`.
+- How to prevent it: `vn_add_plugin(... PRODUCT vine-cli)` and `PluginDomain::Product`; the product id selects `plugins/vine/vine-cli`.
 - Moving a product plugin into the shared root does not make it portable: it may depend on product-only libraries or services, and the dependency check refuses it.
 
 ## 7. Rejected Options
@@ -427,7 +427,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document` |
 | T22 | GUI-only shell commands are `NotApplicable` with the Widgets reason | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` |
 | T23 | A shared plugin is visible in the CLI and the GUI | fixture shared plugin; `--list-plugins` in both |
-| T24 | A CLI product plugin is invisible to `Vine` | fixture plugin under `products/vine-cli`; absent from `Vine` |
+| T24 | A CLI product plugin is invisible to `Vine` | fixture plugin under `plugins/vine/vine-cli`; absent from `Vine` |
 | T25 | `--list-plugins` shows domain/scope/product and shadowed_by | `vine-cli --list-plugins --json` |
 
 ## 9. Status and Evolution
@@ -441,7 +441,7 @@ Draft. The `vine-cli` target, invocation parser, pre-boot answers, queries, comm
 - Command-level JSON, declarative command parameters/help/completion, external subcommands, shell completion, `--log-file` / `--no-color` / `--timeout`, and a config file lock: see `../backlog/appfw-cli.md`.
 - The REPL command dispatches each line as a top-level command, as designed. A plugin command marked `CommandFlags::Exclusive` typed there takes the foreground by cancelling every live chain, the REPL's own chain included, so that line ends the shell. No in-tree command is Exclusive; a nested `executeChild(name, args)` entry is the fix when a consumer needs a shell to survive an exclusive line.
 - The content plugins load and register their document types and commands; a view is not built in the CLI. No `model_core` / `demo_core` split is required for content (`appfw-app-hosts.md` §3.1.9).
-- A CLI-private plugin installs under `plugins/vine/products/vine-cli`; a cross-app plugin stays in the shared root `plugins/vine`.
+- A CLI-private plugin installs under `plugins/vine/vine-cli`; a cross-app plugin stays in the shared root `plugins/vine`.
 
 ### 9.3 Compatibility and Migration
 
@@ -494,7 +494,7 @@ A shared product-identity unit under `src/apps/common` carries the facts both fr
 
 - `appfw-app-hosts.md` §2.2, §2.3, §2.8, §2.9, §2.11, §2.14, §2.15, §5.1, §6.5, §6.7, §9.3: the host contract, persistence, plugin domains and migration.
 - `../decisions/ADR-2026-11-29-command-availability-is-declared.md`: why a command declares requirements and the body keeps the final check.
-- `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md`: why a shared plugin is installed once and a CLI-private plugin lives under `products/vine-cli`.
+- `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md`: why a shared plugin is installed once and a CLI-private plugin lives under `plugins/vine/vine-cli`.
 - `appfw-command-binding.md`: the current display rule the binding replaces.
 - `appfw-command-manager.md` §2.0, §4.1: the declared availability and the pre-dispatch check.
 - `appfw-command-arguments.md` §2.1, §2.3, §2.5: tokenising, dispatch and the interactive fallback.

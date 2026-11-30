@@ -1,4 +1,4 @@
-# T32 fixture: a plugin built for the CLI's product domain (plugins/vine/products/vine-cli). See src/CliProductFixture.cpp.
+# T32 fixture: a plugin built for the CLI's product domain (plugins/vine/vine-cli). See src/CliProductFixture.cpp.
 #
 # The plugin links a library in <build>/lib that no other module in the test process loads, so "loaded" in
 # `vine-cli --list-plugins` is the proof that the product root is scanned AND that its RUNPATH reaches lib/ - the one
