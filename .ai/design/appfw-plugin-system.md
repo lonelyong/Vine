@@ -1,9 +1,9 @@
 # appfw's plugin system
 
 > **Status**: current
-> **Last verified**: 2026-11-29
+> **Last verified**: 2026-11-30
 > **Scope**: plugin discovery / loading / unloading, dependencies, configuration persistence, metadata and the ABI handshake.
-> **Sources**: `Plugin.hpp`, `PluginManager.hpp`, `tests/test_appfw`.
+> **Sources**: `Plugin.hpp`, `PluginManager.hpp`, `tests/test_appfw`, `tests/test_gui` (`PluginLifecycleTest`).
 > **Backlog**: none (open items are in `../backlog/`)
 
 ## 1. Overview
@@ -37,7 +37,7 @@ Discovery only reads metadata, loading is what instantiates; the decision order 
 
 | Concept | Behaviour |
 | --- | --- |
-| Discovery | Scan the directories, load the dynamic library, ask `vinePluginQuery()` for the metadata. **No instance is created.** |
+| Discovery | Scan the directories, read each module's metadata blob from the file (§2.8); only a module without a readable one is loaded and asked `vinePluginQuery()`. **No instance is created.** |
 | Loading | `vinePluginCreate()`, run `preLoad` / `load` / `postLoad`, register commands. |
 | Disabling | Persist a user preference; the plugin is still discovered and listed, but is never instantiated, never run through its lifecycle and never registers commands. |
 | Skipping | A hard switch inside the host process (`setSkipList()`, not persisted); it wins over everything and the plugin is still listed. |
@@ -46,6 +46,8 @@ Discovery only reads metadata, loading is what instantiates; the decision order 
 
 Decision order: **skip ⇒ product policy ⇒ BuiltIn ⇒ registration policy ⇒ user preference**, with domain precedence applied first.
 One `PluginState` reports the result (`PluginEntry::state`); `blocked_by` and `detail` explain it.
+"Where did this library come from" has one answer (`PolicySnapshot::locationOf()`): a library inside the application's own roots is `BuiltIn` whatever registration also indexes it - the own roots are scanned before any registration - and only a library found elsewhere takes its scope and domain from the registration that points at it.
+An explicit `load()`, a load pass and `isPluginEnabled(name, library)` all ask that one function, so none of them can classify one file differently from another; the snapshot also canonicalizes each registration path once, so a list question does not walk the filesystem per entry and per registration.
 A lower-precedence copy of a name is `Shadowed`; a shared plugin resolves dependencies only among shared plugins (cross-domain ⇒ `BlockedByDependency`).
 The roots and the precedence rule are owned by `appfw-app-hosts.md` §2.14/§2.15; this page uses them.
 Neither a skipped nor a disabled plugin is a satisfiable dependency, and the log distinguishes `skipped by the host` / `disabled dependency` / `missing dependency`.
@@ -192,7 +194,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - **Constraints** (C9): a scan clears and refills the discovery list; the loaded list is untouched, so a scan never unloads anything.
 - **Requirements** (R9): a plugin installed or removed while the process runs is visible after one rescan, still unloaded (`state` is not `Loaded`) until the next `loadAll()`.
 - **Acceptance** (T9): `RescanFindsANewRegistrationWithoutALoad`, `PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan`.
-- **Caveat** (N9): a rescan loads libraries to read their metadata (that is what discovery is), so it is not free; it must not run while a load pass owns the batch (it refuses and logs, like a nested `loadAll()`).
+- **Caveat** (N16): a rescan reads every module file in the plugin locations to find its metadata blob (bounded at 64 MiB per file, §2.8) and maps only the modules that carry none, so it is not free; it must not run while a load pass owns the batch (it refuses and logs, like a nested `loadAll()`).
 
 ### 3.1.10 F10 Private dependency directory
 
@@ -221,7 +223,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | `rescan()` / `pluginEntries()` | scan / list | instantiates nothing; the list also reports a loaded plugin no location provides; each row carries one `PluginState` |
 | `load(name)` / `loadAll()` / `loadAllAsync()` | loading | dependency resolution / classification; returns a borrowed `raw_ptr<Plugin>` |
 | `unloadAll()` | unload in reverse dependency order | idempotent |
-| `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference | takes effect on the next start; the library argument lets a location-keyed policy apply |
+| `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference | takes effect on the next start; the library argument lets a location-keyed policy apply, and the location is decided by that file (2.1), so the answer is the one `load()` takes for it |
 | `setSkipList()` / `isSkipped()` | in-process hard switch | wins over everything |
 | `setProductId()` / `productId()` / `productPluginDirectory()` | product domain | the id names the product root; empty scans only the shared domain |
 | `installPlugin(path, scope, domain)` / `uninstallPlugin(id, scope, domain)` | one plugin per install: copies the module and its private directory into `<install root>/<id>/` and writes the registration; uninstall removes the registration and that bundle | BuiltIn is refused; a product install needs a product id; the plugin's data directory is never touched |
@@ -281,6 +283,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | N8 | Uninstall deletes the registration and the bundle only; a registration that points outside the install root is removed on its own and its files are left where they are. |
 | N9 | A plugin's data directory outlives its bundle: user data is not removed when the plugin is uninstalled, disabled or rebuilt. |
 | N15 | The metadata blob never authorizes anything: it lists a plugin without loading it, and the library's own answer wins whenever the two disagree. |
+| N16 | A rescan reads each module file to find its metadata blob and maps only the modules without one: discovery is not free, and it never runs during a load pass. |
 
 ## 6. Caveats and Traps
 
@@ -338,6 +341,8 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | D12 | A sidecar metadata file (`<module>.json`) generated at build time | A second statement of the same identity beside the module: it has to be generated, copied by install, and it goes stale when the module is replaced - the rule "one fact, one home" (G1) that the product id was just made to obey. Generating it by `dlopen`ing the fresh module also breaks cross-compilation. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
 | D13 | Parse the container (ELF / PE / Mach-O) to find a named metadata section | Same result as the bounded magic scan, at the price of three container parsers and a section-name rule per format; `strip`/packers remain the same risk. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
 | D14 | Declare the metadata in CMake and generate both the header and the sidecar from it | One source, but it moves a plugin's identity out of its own code into a build script, adds build-order coupling for every plugin (including out-of-tree ones) and buys nothing the macro cannot do. | `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` |
+| D15 | Let a registration decide a library's location, so `load()` would obey an `enabled = false` file that indexes a shipped plugin | It contradicts the documented order (BuiltIn before registration policy) and makes one file's treatment depend on the call that reaches it: a registration would silently remove a shipped plugin's protection while `loadAll()` still loads it (2.1). | `ADR-2026-11-30-a-plugins-location-is-decided-by-the-file.md` |
+
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
@@ -355,6 +360,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T11 | private dependency directory | `vntest_cli_product_plugin` (`ProductPluginDeploys.cmake`): the fixture stays unloadable without `vntest/cli_product_fixture/libcli_private_dep`, and that file exists nowhere else in the tree |
 | T12 | install bundle / uninstall boundary | `InstallWritesRegistrationFile` (the bundle is a copy, the source stays, a reinstall replaces the bundle whole and leaves no `.installing` / `.previous` directory behind, uninstall removes both, a location with no plugin or with two is refused), `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy` (one bundle per domain), `InstalledLocationIsDiscoveredAndDeduplicated` (a hand-written registration supplies the second copy) |
 | T13 | metadata is read from the module file, never by running it | `PluginMetadataBlobTest`: a fixture whose static initializer aborts is listed and the process stays alive (`DiscoveryNeverRunsAPluginsStaticInitializer`); a blob declaring ABI 999 is refused as `Unavailable` without mapping the module (`AnIncompatibleBlobIsRefusedWithoutLoadingTheModule`); the blob decodes the declared fields (`TheBlobDecodesTheDeclaredFields`); a module whose blob was damaged still gets discovered (`AModuleWithoutAReadableBlobIsDiscoveredByLoadingIt`) |
+| T14 | a library's location is decided by the file, and every question about it agrees | `ABuiltInCopyCannotBeDisabledByARegistration`: a registration naming a library inside the built-in root reports `enabled = false`, `isPluginEnabled(name, library)` still answers true and `load()` still returns the instance, as `loadAll()` would; `PathKeyedRegistrationBlocksAnExplicitLoad` keeps a location-keyed registration outside the own roots blocking an explicit `load()` |
 
 ## 9. Status and Evolution
 
@@ -390,6 +396,7 @@ Installation is a bundle now: `<data>/plugins/<id>/` holds the module and the pr
 - `appfw-startup-phases.md`
 - `appfw-config.md`
 - `ADR-2026-11-30-metadata-is-read-from-the-module-file.md`
+- `ADR-2026-11-30-a-plugins-location-is-decided-by-the-file.md`
 - `../backlog/`
 
 ### 10.3 External material

@@ -71,9 +71,10 @@ enum class PluginState : std::uint8_t
  *
  * Discovery is independent of loading: a plugin that the user disabled, that the host
  * skips, that lost a precedence rule or that cannot be used at all is still discovered
- * and reported here (its metadata comes from the library's query entry point, or from
- * the file name when the library cannot be read). The state is resolved by
- * pluginEntries() at query time.
+ * and reported here (its metadata comes from the blob the module carries, so listing a
+ * plugin does not run it; only a module without a readable blob is loaded to ask it, and
+ * a library that cannot be read reports the file stem as its name). The state is
+ * resolved by pluginEntries() at query time.
  */
 struct VN_APPFW_API PluginEntry {
     /// Metadata declared by the plugin; for an Unavailable library, only name (the file stem) is meaningful.
@@ -181,6 +182,12 @@ struct VN_APPFW_API PluginRegistration {
  * and a lower-precedence copy is reported as PluginState::Shadowed. A shared plugin
  * may depend only on shared plugins, while a product plugin resolves product first,
  * then shared (C14).
+ *
+ * Where a library came from is decided by the file: one inside the application's own
+ * roots is BuiltIn whatever registration also indexes it, and only a library found
+ * elsewhere takes its scope and domain from the registration that points at it. That
+ * is the order a scan applies, so an explicit load(), a load pass and isPluginEnabled()
+ * cannot classify one file differently.
  *
  * Composition and identity
  *

@@ -601,6 +601,29 @@ std::filesystem::path toPath(const String& text)
 }
 
 /**
+ * @brief The location a library was found in: install scope, domain and owning product.
+ */
+struct PathLocation {
+    PluginScope  scope{ PluginScope::User };
+    PluginDomain domain{ PluginDomain::Shared };
+    String       product_id;
+};
+
+/**
+ * @brief One registration plus the canonical form of the path it points at.
+ *
+ * @details
+ * - A policy decision asks "does this registration name the library?" once per plugin it is told about, and a list
+ *   question (pluginEntries()) asks it for every entry: computing the canonical form here, once per snapshot, keeps
+ *   that comparison from walking the filesystem per plugin per registration.
+ * - The registration and its path travel in one object, so the two cannot drift out of step.
+ */
+struct PolicyRegistration {
+    PluginRegistration    registration;
+    std::filesystem::path normalized_path; ///< registration.path canonicalized once; empty when the file records none.
+};
+
+/**
  * @brief The inputs that decide whether a plugin may be loaded, read once per question.
  *
  * @details
@@ -609,17 +632,19 @@ std::filesystem::path toPath(const String& text)
  *   collectCandidates()).
  * - refusal() applies the documented order (skip, product policy, BuiltIn, registration policy, user preference)
  *   through one function, so the list a UI shows and the decision a load takes cannot disagree.
+ * - locationOf() is the one answer to "where did this library come from". The application's own roots decide first and a
+ *   registration only indexes a library found elsewhere - the order a scan applies, because the own roots are scanned
+ *   before any registration - so a load(), a scan and a host's isPluginEnabled(name, library) cannot classify one file
+ *   differently.
  * - The allow list is not part of refusal(): "allow selects roots and pulls dependencies" is a property of the whole
  *   set, so the dependency closure applies it (see resolveLoadPlan() and the state resolver in pluginEntries()).
  */
 struct PolicySnapshot {
-    /// installed.d registrations, in precedence order (scope first, then product over shared).
-    std::vector<PluginRegistration> registrations;
+    /// installed.d registrations, in precedence order (scope first, then product over shared), with their canonical paths.
+    std::vector<PolicyRegistration> registrations;
 
     /// Per-user preference, or the manager's process-local list when there is no ConfigManager.
     std::vector<String> user_disabled;
-
-    /// Plugin names the product denies; deny wins over every other selection.
 
     /// Plugin names the product denies; deny wins over every other selection.
     std::vector<String> deny;
@@ -643,18 +668,18 @@ struct PolicySnapshot {
     [[nodiscard]] bool isPolicyDisabled(const String& name, const std::filesystem::path& library) const
     {
         const std::filesystem::path loaded = library.empty() ? std::filesystem::path{} : normalizedPath(library);
-        for (const auto& registration : registrations) {
+        for (const auto& entry : registrations) {
+            const PluginRegistration& registration = entry.registration;
             if (registration.enabled) {
                 continue;
             }
             if (!registration.name.empty() && registration.name == name) {
                 return true;
             }
-            if (loaded.empty() || registration.path.empty()) {
+            if (loaded.empty() || entry.normalized_path.empty()) {
                 continue;
             }
-            const std::filesystem::path registered = normalizedPath(toPath(registration.path));
-            if (registered == loaded || registered == loaded.parent_path()) {
+            if (entry.normalized_path == loaded || entry.normalized_path == loaded.parent_path()) {
                 return true;
             }
         }
@@ -691,15 +716,59 @@ struct PolicySnapshot {
     }
 
     /**
+     * @brief Returns the location of a library: the application's own roots first, a registration second.
+     *
+     * @details
+     * - A library inside the application's own roots ships with the application, whatever registration also indexes it:
+     *   the own roots are scanned before any registration, so this is the order a scan applies, and an explicit load()
+     *   of the same file cannot reach a different answer.
+     * - This product's root is a product-domain location, the shared root a shared one.
+     * - A registration matches the library itself or the directory holding it, and is the authority for what the
+     *   application did not ship.
+     * - Anything else was named explicitly by a caller and is reported as a shared per-user plugin.
+     *
+     * @param library Plugin library.
+     * @return The location.
+     */
+    [[nodiscard]] PathLocation locationOf(const std::filesystem::path& library) const
+    {
+        const std::filesystem::path loaded = normalizedPath(library);
+        if (isBuiltInPath(library)) {
+            const std::filesystem::path product_root = normalizedPath(PluginManager::productPluginDirectory());
+            if (!product_root.empty()) {
+                const auto relative = loaded.lexically_relative(product_root);
+                if (!relative.empty() && *relative.begin() != std::filesystem::path("..")) {
+                    return PathLocation{ PluginScope::BuiltIn, PluginDomain::Product, PluginManager::productId() };
+                }
+            }
+            return PathLocation{ PluginScope::BuiltIn, PluginDomain::Shared, {} };
+        }
+
+        for (const auto& entry : registrations) {
+            if (entry.normalized_path.empty()) {
+                continue;
+            }
+            if (entry.normalized_path == loaded || entry.normalized_path == loaded.parent_path()) {
+                return PathLocation{ entry.registration.scope, entry.registration.domain, entry.registration.product_id };
+            }
+        }
+        return PathLocation{ PluginScope::User, PluginDomain::Shared, {} };
+    }
+
+    /**
      * @brief Returns the first refusal, in the documented order, or None.
      *
-     * @param name     Plugin name.
-     * @param built_in Whether the plugin ships with the application.
-     * @param skipped  Whether the host's skip list refuses it.
-     * @param library  Library the plugin is loaded from; empty when only the name is known.
+     * @details
+     * - "Ships with the application" is asked of the library itself (see locationOf()), not of the caller: each caller
+     *   used to derive that flag from its own view - a scan root, the discovered entry, a registration - and those
+     *   views could disagree about one file.
+     *
+     * @param name    Plugin name.
+     * @param library Library the plugin is loaded from; empty when only the name is known.
+     * @param skipped Whether the host's skip list refuses it.
      * @return The refusal; PluginRefusal::None when the plugin may be loaded.
      */
-    [[nodiscard]] PluginRefusal refusal(const String& name, bool built_in, bool skipped, const std::filesystem::path& library) const
+    [[nodiscard]] PluginRefusal refusal(const String& name, const std::filesystem::path& library, bool skipped) const
     {
         // The host's own switch wins over everything, including what ships with the application: that is how a single
         // run (headless, safe mode) keeps a plugin out without touching the user's stored preference.
@@ -712,7 +781,7 @@ struct PolicySnapshot {
         }
         // What ships with the application is not the user's to disable, and neither is it subject to a registration
         // policy (the application itself decided to ship it).
-        if (built_in) {
+        if (locationOf(library).scope == PluginScope::BuiltIn) {
             return PluginRefusal::None;
         }
         // An administrator policy is not user-togglable either.
@@ -728,63 +797,16 @@ struct PolicySnapshot {
     /**
      * @brief Applies the decision order to one name.
      *
-     * @param name     Plugin name.
-     * @param built_in Whether the plugin ships with the application.
-     * @param skipped  Whether the host's skip list refuses it.
-     * @param library  Library the plugin is loaded from; empty when only the name is known.
+     * @param name    Plugin name.
+     * @param library Library the plugin is loaded from; empty when only the name is known.
+     * @param skipped Whether the host's skip list refuses it.
      * @return true if the plugin may be loaded.
      */
-    [[nodiscard]] bool allows(const String& name, bool built_in, bool skipped, const std::filesystem::path& library) const
+    [[nodiscard]] bool allows(const String& name, const std::filesystem::path& library, bool skipped) const
     {
-        return refusal(name, built_in, skipped, library) == PluginRefusal::None;
+        return refusal(name, library, skipped) == PluginRefusal::None;
     }
 };
-
-/**
- * @brief The location a library was found in: install scope, domain and owning product.
- */
-struct PathLocation {
-    PluginScope  scope{ PluginScope::User };
-    PluginDomain domain{ PluginDomain::Shared };
-    String       product_id;
-};
-
-/**
- * @brief Returns the location of a library.
- *
- * @details
- * - A registration is the authority when its path matches the library or its directory; the application's own roots
- *   are next (this product's root is a product-domain location, the shared root a shared one); anything else was named
- *   explicitly by a caller and is reported as a shared per-user plugin.
- *
- * @param policy  Policy snapshot (its registration list is read).
- * @param library Plugin library.
- * @return The location.
- */
-PathLocation locationOfPath(const PolicySnapshot& policy, const std::filesystem::path& library)
-{
-    const std::filesystem::path loaded = normalizedPath(library);
-    for (const auto& registration : policy.registrations) {
-        if (registration.path.empty()) {
-            continue;
-        }
-        const std::filesystem::path registered = normalizedPath(toPath(registration.path));
-        if (registered == loaded || registered == loaded.parent_path()) {
-            return PathLocation{ registration.scope, registration.domain, registration.product_id };
-        }
-    }
-    if (isBuiltInPath(library)) {
-        const std::filesystem::path product_root = normalizedPath(PluginManager::productPluginDirectory());
-        if (!product_root.empty()) {
-            const auto relative = loaded.lexically_relative(product_root);
-            if (!relative.empty() && *relative.begin() != std::filesystem::path("..")) {
-                return PathLocation{ PluginScope::BuiltIn, PluginDomain::Product, PluginManager::productId() };
-            }
-        }
-        return PathLocation{ PluginScope::BuiltIn, PluginDomain::Shared, {} };
-    }
-    return PathLocation{ PluginScope::User, PluginDomain::Shared, {} };
-}
 
 /**
  * @brief Reads the policy snapshot for one question.
@@ -796,7 +818,13 @@ PathLocation locationOfPath(const PolicySnapshot& policy, const std::filesystem:
 PolicySnapshot readPolicy(const std::vector<PluginRegistration>& registrations, const std::vector<String>& fallback)
 {
     PolicySnapshot policy;
-    policy.registrations = registrations;
+    policy.registrations.reserve(registrations.size());
+    for (const auto& registration : registrations) {
+        // Canonicalized where the snapshot is taken: the comparison below is asked once per plugin, and a list question
+        // asks it for every entry (see PluginManager::pluginEntries()).
+        policy.registrations.push_back(
+            PolicyRegistration{ registration, registration.path.empty() ? std::filesystem::path{} : normalizedPath(toPath(registration.path)) });
+    }
     policy.user_disabled = disabledNames(fallback);
 
     // The product's selection is a layer of its own (AppConfig::plugins): deny always wins, and allow names the roots
@@ -1391,7 +1419,7 @@ raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
     // One policy snapshot per load: it answers both questions - which location the library belongs to, and whether
     // this host may run it at all.
     const PolicySnapshot policy   = readPolicy(pluginRegistrations(), d->disabled_fallback);
-    const PathLocation  location = locationOfPath(policy, path);
+    const PathLocation  location = policy.locationOf(path);
 
     // The metadata of a plugin that is not loaded is still reported, so a
     // disabled or skipped plugin stays visible in the plugin list.
@@ -1409,8 +1437,8 @@ raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
     // discovery above happened first, so the plugin stays visible in
     // pluginEntries() together with the reason it was refused. The path travels with the question, because a
     // directory registration disables a plugin without naming it.
-    const bool         skipped = isSkipped(info->name);
-    const PluginRefusal refusal = policy.refusal(info->name, location.scope == PluginScope::BuiltIn, skipped, path);
+    const bool          skipped = isSkipped(info->name);
+    const PluginRefusal refusal = policy.refusal(info->name, path, skipped);
     if (refusal != PluginRefusal::None) {
         logRefusal(info->name, refusal);
         return nullptr;
@@ -1549,9 +1577,6 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
     // Step 1: the library files of every configured location.
     struct Source {
         std::filesystem::path     path;
-        PluginScope               scope;
-        PluginDomain              domain;
-        String                    product_id;
         const PluginRegistration* registration{}; ///< the file this source came from; null for the application's roots.
     };
 
@@ -1560,18 +1585,18 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
     // The application's own roots: this product's first, then the shared one. The same order the registration roots
     // use - install scope first, domain second - so "product over shared within a scope" holds for BuiltIn too.
     if (!PluginManager::productId().empty()) {
-        sources.push_back(Source{ PluginManager::productPluginDirectory(), PluginScope::BuiltIn, PluginDomain::Product, PluginManager::productId(), nullptr });
+        sources.push_back(Source{ PluginManager::productPluginDirectory(), nullptr });
     }
-    sources.push_back(Source{ PluginManager::builtInPluginDirectory(), PluginScope::BuiltIn, PluginDomain::Shared, {}, nullptr });
+    sources.push_back(Source{ PluginManager::builtInPluginDirectory(), nullptr });
 
     // Registrations are read on every scan, so installing or removing a plugin (or editing a
     // registration file by hand) only needs a restart - or a PluginManager::rescan().
-    const std::vector<PluginRegistration>& registrations = policy.registrations;
-    for (const auto& registration : registrations) {
+    for (const auto& entry : policy.registrations) {
+        const PluginRegistration& registration = entry.registration;
         if (!registration.enabled) {
             VN_LOGI("Plugin registration '{}' disables its plugin for all users", toUtf8(registration.id));
         }
-        sources.push_back(Source{ toPath(registration.path), registration.scope, registration.domain, registration.product_id, &registration });
+        sources.push_back(Source{ toPath(registration.path), &registration });
     }
 
     // Step 2: the metadata of every unfiltered, valid Vine plugin. No instance is created yet.
@@ -1579,13 +1604,17 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
     for (const auto& source : sources) {
         const auto found = pluginLibrariesIn(source.path);
         if (found.empty()) {
-            if (source.scope != PluginScope::BuiltIn) {
-                VN_LOGW("Registered plugin location '{}' does not exist or holds no plugin library", source.path.string());
+            if (source.registration != nullptr) {
+                VN_LOGW("Registered plugin location '{}' does not exist or holds no plugin library", toUtf8(source.path));
             }
             continue;
         }
 
         for (const auto& path : found) {
+            // Where the library is decides its scope and domain, never which root happened to list it: a file inside
+            // the application's own roots ships with the application even when a registration also names it, and the
+            // rule is asked here so a scan, a load and isPluginEnabled() cannot report one file differently.
+            const PathLocation location = policy.locationOf(path);
             // The module's own metadata blob answers first: it carries the same facts as vinePluginQuery() without
             // mapping the library, so a plugin whose static initialization assumes another host cannot abort a scan
             // (appfw-plugin-system.md 2.8). A module without one - an older or third-party build - is discovered the
@@ -1595,7 +1624,7 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
                 // Refused from its bytes: the module is never mapped, so a build this host will not load cannot run
                 // its initializers first (the handshake used to come after them).
                 const String detail = pluginAbiMismatchText(path, blob->abi_version, blob->framework_version);
-                rememberUnavailable(unavailable, path, source.scope, source.domain, source.product_id, detail);
+                rememberUnavailable(unavailable, path, location.scope, location.domain, location.product_id, detail);
                 VN_LOGW("{}", toUtf8(detail));
                 continue;
             }
@@ -1609,7 +1638,7 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
                     const String detail = !queried.rejection.empty()
                                               ? queried.rejection
                                               : String::fromUtf8("Library '" + toUtf8(path) + "' is not a usable Vine plugin (no vinePluginQuery entry point, or it could not be loaded).");
-                    rememberUnavailable(unavailable, path, source.scope, source.domain, source.product_id, detail);
+                    rememberUnavailable(unavailable, path, location.scope, location.domain, location.product_id, detail);
                     if (!queried.rejection.empty()) {
                         // The one case worth a warning per scan: the library is a plugin, but this host cannot read it.
                         VN_LOGW("{}", toUtf8(queried.rejection));
@@ -1648,7 +1677,7 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
             // lower-precedence copy of a name recorded above stays in the list as Shadowed and is never a load
             // candidate - not even when the winning copy is disabled (R21: the loser is not loaded).
             const bool shadowed = findDiscovered(discovered, info->name) != nullptr;
-            rememberDiscovered(discovered, *info, path, source.scope, source.domain, source.product_id, framework_version, true);
+            rememberDiscovered(discovered, *info, path, location.scope, location.domain, location.product_id, framework_version, true);
             if (shadowed) {
                 continue;
             }
@@ -1669,7 +1698,7 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
             // Disabled plugins (by the user, by a registration, by the product's policy or by the host's skip
             // list) are not instantiated and do not take part in dependency resolution; a dependent is therefore
             // reported as unresolved instead of being loaded with a missing dependency.
-            const PluginRefusal refusal = policy.refusal(info->name, source.scope == PluginScope::BuiltIn, PluginManager::isSkipped(info->name), path);
+            const PluginRefusal refusal = policy.refusal(info->name, path, PluginManager::isSkipped(info->name));
             if (refusal != PluginRefusal::None) {
                 logRefusal(info->name, refusal);
                 continue;
@@ -1679,9 +1708,9 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
                                             .lib               = queried.lib,
                                             .library_info      = queried.info,
                                             .blob_info         = blob.has_value() ? std::optional<PluginInfo>(std::move(blob->info)) : std::nullopt,
-                                            .scope             = source.scope,
-                                            .domain            = source.domain,
-                                            .product_id        = source.product_id,
+                                            .scope             = location.scope,
+                                            .domain            = location.domain,
+                                            .product_id        = location.product_id,
                                             .framework_version = framework_version });
         }
     }
@@ -1839,8 +1868,7 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&        policy,
             if (PluginManager::isSkipped(dep)) {
                 problem.skipped.push_back(dep);
             }
-            else if (const PluginEntry* entry = findDiscovered(discovered, dep);
-                     entry != nullptr && !policy.allows(dep, entry->scope == PluginScope::BuiltIn, false, entry->path)) {
+            else if (const PluginEntry* entry = findDiscovered(discovered, dep); entry != nullptr && !policy.allows(dep, entry->path, false)) {
                 problem.disabled.push_back(dep);
             }
             else if (findDiscovered(discovered, dep) != nullptr) {
@@ -2397,7 +2425,7 @@ std::vector<PluginEntry> PluginManager::pluginEntries() const
             continue;
         }
         const String&       name    = entry.info.name;
-        const PluginRefusal refusal = policy.refusal(name, entry.scope == PluginScope::BuiltIn, isSkipped(name), entry.path);
+        const PluginRefusal refusal = policy.refusal(name, entry.path, isSkipped(name));
         switch (refusal) {
         case PluginRefusal::None: entry.state = isLoadedPath(entry.path) ? PluginState::Loaded : PluginState::Discovered; break;
         case PluginRefusal::SkippedByHost:
@@ -2520,15 +2548,14 @@ bool PluginManager::isPluginEnabled(const String& name, const std::filesystem::p
 {
     // The same policy pluginEntries() snapshots for a whole list; here it answers one name, so the answer is always
     // current.
-    const PolicySnapshot policy   = readPolicy(pluginRegistrations(), d->disabled_fallback);
-    const PluginEntry* entry    = findDiscovered(d->discovered, name);
-    const bool         built_in = entry != nullptr && entry->scope == PluginScope::BuiltIn;
-    const bool         skipped  = isSkipped(name);
+    const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    const PluginEntry*   entry  = findDiscovered(d->discovered, name);
 
     // The location matters: a directory registration disables its plugins without naming them, and a caller that knows
-    // the library (an explicit load) can answer even when the discovery list has never seen it.
+    // the library (an explicit load) can answer even when the discovery list has never seen it. "Ships with the
+    // application" is asked about that same file (PolicySnapshot::locationOf()), so this answer is the one load() takes.
     const std::filesystem::path location = !library.empty() ? library : (entry != nullptr ? entry->path : std::filesystem::path{});
-    return policy.allows(name, built_in, skipped, location);
+    return policy.allows(name, location, isSkipped(name));
 }
 
 bool PluginManager::setPluginEnabled(const String& name, bool enabled)

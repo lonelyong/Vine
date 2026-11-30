@@ -8903,6 +8903,65 @@ TEST(PluginLifecycleTest, PathKeyedRegistrationBlocksAnExplicitLoad)
     EXPECT_FALSE(pm->isPluginEnabled(u8"app_shell")) << "单参数查询用发现到的库路径，不能只看名字";
 }
 
+// 位置由"文件在哪"决定，不由"谁登记了它"决定：程序自带根里的库就是 BuiltIn，哪怕有人为它写了一条
+// enabled = false 的注册。扫描本来就是这个顺序（自带根先扫、注册后扫），所以显式 load() 与 loadAll() 必须同意；
+// 旧实现让注册先说话，于是同一次运行里 load() 拒绕、loadAll() 加载。
+TEST(PluginLifecycleTest, ABuiltInCopyCannotBeDisabledByARegistration)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm = app->pluginManager();
+    ASSERT_NE(pm, nullptr);
+
+    if (!builtInPluginDirectoryReady()) {
+        GTEST_SKIP() << "plugin directory not built";
+    }
+
+    static_cast<void>(pm->unloadAll());
+
+    std::error_code ec;
+    const auto      root = std::filesystem::temp_directory_path() / "vn_plugin_builtin_policy_root";
+    std::filesystem::remove_all(root, ec);
+    // 一旦程序目录指向这里，这份拷贝就是"程序自带的插件"。
+    const auto built_in_copy = copyPluginLibrary("app_shell", root);
+    ASSERT_FALSE(built_in_copy.empty());
+
+    const auto registration_dir = app->pluginRegistrationDirectory();
+    std::filesystem::create_directories(registration_dir, ec);
+    const auto registration_file = registration_dir / "built_in_copy.plugin";
+
+    struct Cleanup {
+        std::filesystem::path file;
+        std::filesystem::path root;
+        ~Cleanup()
+        {
+            std::error_code ec;
+            std::filesystem::remove(file, ec);
+            std::filesystem::remove_all(root, ec);
+        }
+    } cleanup{ registration_file, root };
+
+    {
+        std::ofstream stream(registration_file, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(static_cast<bool>(stream));
+        stream << "path = " << built_in_copy.string() << "\nenabled = false\n";
+    }
+
+    BuiltInPluginDirectoryScope built_in(root);
+
+    EXPECT_TRUE(pm->isPluginEnabled(u8"app_shell", built_in_copy)) << "程序自带的插件不是用户能停用的：为它写的注册也一样";
+
+    pm->rescan();
+    EXPECT_TRUE(pm->isPluginEnabled(u8"app_shell")) << "只给名字那一问必须落到同一个答案";
+
+    EXPECT_NE(pm->load(vn::String(built_in_copy.u8string())), nullptr) << "显式加载必须与 loadAll() 同意";
+    EXPECT_TRUE(pm->isLoaded(u8"app_shell"));
+
+    static_cast<void>(pm->unloadAll());
+    built_in.restore();
+    pm->rescan();
+}
+
 // 重扫是"Refresh"按钮的全部含义：登记一个新位置后，一次 rescan() 就该看到它，而 loadAll() 才会加载它。
 TEST(PluginLifecycleTest, RescanFindsANewRegistrationWithoutALoad)
 {
