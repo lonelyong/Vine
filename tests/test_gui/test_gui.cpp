@@ -7737,6 +7737,45 @@ TEST(PluginLifecycleTest, SkippedPluginStaysVisibleAndIsNeverInstantiated)
     EXPECT_TRUE(pm->isLoaded(u8"test_plugin"));
 }
 
+// 显式按名加载必须走发现：一个名字只有一套答案（本产品根先于共享根、自带根先于注册），
+// 否则 load(name) 与 loadAll() 会跑不同的副本——产品插件在共享根里根本没有同名文件。
+TEST(PluginLifecycleTest, ExplicitLoadByNameUsesTheDiscoveryWinner)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* pm = app->pluginManager();
+    ASSERT_NE(pm, nullptr);
+
+    if (!builtInPluginDirectoryReady()) {
+        GTEST_SKIP() << "plugin directory not built";
+    }
+
+    pm->rescan();
+    const auto  entries = pm->pluginEntries();
+    const auto* entry   = findPluginEntry(entries, u8"test_plugin");
+    ASSERT_NE(entry, nullptr) << "test_plugin 必须在发现列表里";
+    const std::filesystem::path winner = entry->path;
+    ASSERT_FALSE(winner.empty());
+    EXPECT_EQ(winner.parent_path().filename().string(), std::string(VN_TEST_PRODUCT_ID))
+        << "产品插件的赢家必须来自产品根: " << winner.string();
+
+    // 旧实现只在共享根拼名字，这里会返回 nullptr；名字现在由发现回答。
+    EXPECT_NE(pm->load(u8"test_plugin"), nullptr) << "按名加载必须解析到发现挑出的副本";
+    EXPECT_TRUE(pm->isLoaded(u8"test_plugin"));
+
+    const auto  after_entries = pm->pluginEntries();
+    const auto* after         = findPluginEntry(after_entries, u8"test_plugin");
+    ASSERT_NE(after, nullptr);
+    EXPECT_TRUE(after->path == winner) << "加载后报告的文件仍是发现挑出的那一个";
+
+    // 谁都不提供的名字：扫描一遍之后如实返回 nullptr，并留一条日志。
+    EXPECT_EQ(pm->load(u8"no_such_plugin_at_all"), nullptr);
+
+    // 本用例真的把插件跑起来了：把管理器恢复成"什么都没在跑"，后续用例才从干净状态开始。
+    EXPECT_TRUE(pm->unloadAll());
+    EXPECT_EQ(pm->count(), 0u);
+}
+
 // 依赖被宿主跳过的插件：与 "依赖被禁用" 同样处理——整体报错且不加载，
 // 被跳过的一方仍在发现列表里（可被 UI 解释为什么没运行）。
 TEST(PluginLifecycleTest, SkippedDependencyBlocksDependents)

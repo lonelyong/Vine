@@ -374,9 +374,15 @@ class VN_APPFW_API PluginManager {
     /**
      * @brief Loads a plugin by name or library path.
      *
-     * A name is resolved against builtInPluginDirectory() with the platform library
-     * extension. The library is queried for the Vine plugin entry points and
-     * the DLL-global plugin instance is created (two-step load).
+     * A path (a file that exists and carries the platform plugin extension) is taken as given. A name is resolved
+     * through discovery - the same locations and precedence a load pass applies (this product's root before the
+     * shared one, the application's own roots before any registration) - and the locations are walked first into a
+     * local list (the cached listing a UI shows is untouched), so the name runs the copy loadAll() would run and the
+     * answer does not depend on an earlier call. An unknown name is logged and returns `nullptr`; a library that is
+     * present but unusable reports why in `pluginEntries()`.
+     *
+     * The library is queried for the Vine plugin entry points and the DLL-global plugin instance is created
+     * (two-step load).
      *
      * A disabled plugin (see setPluginEnabled) and a plugin the host skips (see
      * setSkipList) are refused: neither is instantiated even when its library is
@@ -756,6 +762,21 @@ class VN_APPFW_API PluginManager {
     [[nodiscard]] std::vector<PluginRegistration> pluginRegistrations() const;
 
   private:
+    /**
+     * @brief Returns the library file discovery provides for @p name.
+     *
+     * @details
+     * - The locations are walked first (into a local list, so the cached listing a UI shows is untouched), so the
+     *   answer is the copy a load pass would run and does not depend on an earlier call; the first discovery entry for
+     *   a name is the winner (a losing copy is appended after it).
+     * - An empty path means no location provides the name - a library that is there but unusable claims no name, and
+     *   reports why through pluginEntries() and the log instead.
+     *
+     * @param name Plugin name.
+     * @return The library file, or an empty path.
+     */
+    [[nodiscard]] std::filesystem::path discoverLibrary(const String& name);
+
     struct Impl;
     std::unique_ptr<Impl> d;
 };

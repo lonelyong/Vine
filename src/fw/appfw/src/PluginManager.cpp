@@ -1229,17 +1229,11 @@ std::vector<std::filesystem::path> pluginLibrariesIn(const std::filesystem::path
     return libraries;
 }
 
-/// Resolves a plugin name or library path to a library file.
-std::filesystem::path resolvePluginPath(const String& name_or_path)
+/// Returns whether @p given names a file the caller pointed at, rather than a plugin name.
+bool isLibraryPath(const std::filesystem::path& given)
 {
-    const std::filesystem::path given = toPath(name_or_path);
-    std::error_code             ec;
-    if (given.has_extension() && std::filesystem::exists(given, ec)) {
-        return given;
-    }
-    std::filesystem::path file = given;
-    file += pluginExtension();
-    return PluginManager::builtInPluginDirectory() / file;
+    std::error_code ec;
+    return given.has_extension() && std::filesystem::exists(given, ec);
 }
 
 /**
@@ -1468,7 +1462,22 @@ bool PluginManager::isPluginAbiCompatible(const PluginAbi& abi) noexcept
 
 raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
 {
-    const std::filesystem::path path = resolvePluginPath(name_or_path);
+    // A path names a file and is taken as given. A name is answered by discovery - the sources and precedence a load
+    // pass applies (this product's root before the shared one, the application's own roots before any registration) -
+    // so load("x") runs the copy loadAll() would run. Probing one directory made the explicit door disagree with the
+    // batch door whenever the name lived in the product root or came from a registration.
+    std::filesystem::path path;
+    const std::filesystem::path given = toPath(name_or_path);
+    if (isLibraryPath(given)) {
+        path = given;
+    }
+    else {
+        path = discoverLibrary(name_or_path);
+        if (path.empty()) {
+            VN_LOGW("No plugin location provides a usable plugin named '{}'", toUtf8(name_or_path));
+            return nullptr;
+        }
+    }
 
     // Step 1 and 2: load the plugin library (cached by the shared loader), check its
     // ABI handshake and ask it for its metadata.
@@ -2186,6 +2195,19 @@ bool PluginManager::loadAll()
     // MainThreadDispatcher::runToCompletion()) because a plugin that hops to the pool comes back through the application
     // thread, which is the thread this call is holding.
     return MainThreadDispatcher::runToCompletion(loadAllAsync());
+}
+
+std::filesystem::path PluginManager::discoverLibrary(const String& name)
+{
+    // Ask discovery the same question a load pass asks, without disturbing the cached listing (a load by name must not
+    // rewrite what a UI is showing). collectCandidates() applies the one source order and records the name's winner
+    // first; a library that is present but unusable claims no name and lands in `unavailable` instead.
+    const PolicySnapshot     policy = readPolicy(pluginRegistrations(), d->disabled_fallback);
+    std::vector<PluginEntry> discovered;
+    std::vector<PluginEntry> unavailable;
+    static_cast<void>(collectCandidates(policy, discovered, unavailable, d->plugins));
+    const PluginEntry* entry = findDiscovered(discovered, name);
+    return entry != nullptr ? entry->path : std::filesystem::path{};
 }
 
 void PluginManager::rescan()

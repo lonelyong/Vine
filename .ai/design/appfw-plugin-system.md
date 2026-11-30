@@ -51,6 +51,7 @@ Decision order: **skip ⇒ product policy ⇒ BuiltIn ⇒ registration policy �
 One `PluginState` reports the result (`PluginEntry::state`); `blocked_by` and `detail` explain it.
 "Where did this library come from" has one answer (`PolicySnapshot::locationOf()`): a library inside the application's own roots is `BuiltIn` whatever registration also indexes it - the own roots are scanned before any registration - and only a library found elsewhere takes its scope and domain from the registration that points at it.
 An explicit `load()`, a load pass and `isPluginEnabled(name, library)` all ask that one function, so none of them can classify one file differently from another; the snapshot also canonicalizes each registration path once, so a list question does not walk the filesystem per entry and per registration.
+"Which file does this NAME select" has one answer too: a bare name is resolved by discovery - the locations are walked into a local list (the cached listing a UI shows is untouched) and the first entry for the name, the winner, is the copy a load pass would run. A path argument is taken as given. Probing one directory from the name made an explicit load disagree with the batch door whenever the name lived in the product root or came from a registration (`F2`, T16).
 A lower-precedence copy of a name is `Shadowed`; a shared plugin resolves dependencies only among shared plugins (cross-domain ⇒ `BlockedByDependency`).
 The roots and the precedence rule are owned by `appfw-app-hosts.md` §2.14/§2.15; this page uses them.
 Neither a skipped nor a disabled plugin is a satisfiable dependency, and the log distinguishes `skipped by the host` / `disabled dependency` / `missing dependency`.
@@ -144,7 +145,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 ### 3.1.2 F2 Loading
 
-- **Behaviour**: `loadAll()` resolves dependencies; `load(name)` loads explicitly, does not hold a dependency back and logs a warning.
+- **Behaviour**: `loadAll()` resolves dependencies; `load(name)` loads explicitly, does not hold a dependency back and logs a warning. A bare name is answered by discovery - the locations are walked into a local list (so the cached listing is untouched) and the name's winner is loaded, so an explicit load runs the copy `loadAll()` would run; a path argument is taken as given. An unknown name is logged and answers `nullptr`.
 - **Constraints** (C2): the hooks are `Task<void>` and every exit says `co_return;`; `load()` creates widgets, views and native windows and must run on the application thread.
 - **Requirements** (R2): a disabled or skipped plugin is never instantiated; a load failure is classified as `disabled dependency` / `skipped by the host` / `missing dependency`.
 - **Acceptance** (T2): `PluginLifecycleTest.DisabledDependencyBlocksDependents` and friends.
@@ -390,6 +391,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T13 | metadata is read from the module file, never by running it | `PluginMetadataBlobTest`: a fixture whose static initializer aborts is listed and the process stays alive (`DiscoveryNeverRunsAPluginsStaticInitializer`); a blob declaring ABI 999 is refused as `Unavailable` without mapping the module (`AnIncompatibleBlobIsRefusedWithoutLoadingTheModule`); the blob decodes the declared fields (`TheBlobDecodesTheDeclaredFields`); a module whose blob was damaged still gets discovered (`AModuleWithoutAReadableBlobIsDiscoveredByLoadingIt`) |
 | T14 | a library's location is decided by the file, and every question about it agrees | `ABuiltInCopyCannotBeDisabledByARegistration`: a registration naming a library inside the built-in root reports `enabled = false`, `isPluginEnabled(name, library)` still answers true and `load()` still returns the instance, as `loadAll()` would; `PathKeyedRegistrationBlocksAnExplicitLoad` keeps a location-keyed registration outside the own roots blocking an explicit `load()` |
 | T15 | the declared floor is refused from the blob without mapping, and from the mapped library before instantiation | `PluginMetadataBlobTest.AFutureFrameworkBlobIsRefusedWithoutLoadingTheModule` (its fixture aborts when mapped, so mapping would fail the suite), `AModuleWithoutABlobIsRefusedByItsFrameworkFloor`; `PluginFrameworkVersionTest` pins the grammar and the SemVer precedence chain |
+| T16 | a bare name loads the copy discovery picked | `PluginLifecycleTest.ExplicitLoadByNameUsesTheDiscoveryWinner`: `test_plugin` lives only in the product root, so `load("test_plugin")` returns the instance and the listing still reports the winner's path; an unknown name answers `nullptr` |
 
 ## 9. Status and Evolution
 

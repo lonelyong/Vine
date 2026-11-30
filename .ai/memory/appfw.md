@@ -61,6 +61,10 @@
   declared dependency only orders the `load` pass.
 - `loadAllAsync()` is the startup gate (a coroutine; the manager does not pump the loop itself); `loadAll()`
   is the synchronous gate for tools, tests and self-driven hosts that do not run a loop.
+- `load(name)` resolves a BARE name through discovery: `collectCandidates()` runs into a local list (the cached
+  listing a UI shows is untouched) and the name's first entry - the winner - is loaded, so an explicit load runs
+  the copy `loadAll()` would run (product root before shared, own roots before registrations). A path (an existing
+  file with the plugin extension) is taken as given; an unknown name is logged and returns `nullptr`.
 - The synchronous gate = `MainThreadDispatcher::runToCompletion()` (the pump only dispatches
   `deliverPostedCalls()`); **do not use `Task::result()`**, which blocks without dispatching, so the hook's
   "back to the application thread" step deadlocks.
