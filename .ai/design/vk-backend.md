@@ -1567,7 +1567,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
 | T5 | validation is silent | in those runs `diagnosticCount(InitFailed)` is 0, and with the layer installed the whole suite produces **0** driver messages (warning or error) - measured 2026-11-27, `VK_LAYER_KHRONOS_validation` 1.4.341 |
-| T6 | a real host | `VN_BENCH_WARMUP=1 VN_BENCH_FRAMES=48 ./Vine --open demo`: median ≈ 8.2 ms, 11 passes / 10 draws, no `vk:` diagnostic |
+| T6 | a real host | `VN_BENCH_WARMUP=1 VN_BENCH_FRAMES=48 ./vntest --open demo`: median ≈ 8.2 ms, 11 passes / 10 draws, no `vk:` diagnostic |
 | T7 | documentation and gates | `python3 scripts/check_ai_docs.py --strict` + §5.2 R5's scripts |
 | T8 | mutations are load-bearing | recorded in `../memory/graphics.md`: the ring / set, pool and cache-file mutations each turn only their own cases red |
 | T9 | readback | `OffscreenClearTest`, `ContentTargetTest`, `VkMemoryPoolTest.AReadbackGivesItsStagingBytesBack` |

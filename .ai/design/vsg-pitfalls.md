@@ -217,7 +217,7 @@ to this one, and neither is copied into the other.
 | P57 | changing the frame graph every frame tears down in-flight fences / semaphores / command buffers | measured 12 VUIDs; do not `assignFrameGraphs` every frame in a steady frame |
 | P58 | the session must survive a dropped frame on its own | an acquired but unpresented image leaves the WSI one short; the session gives the image back |
 | P59 | the startup size is not fixed | the window grows with the log dock; a gate drags the window to a fixed size before judging |
-| P60 | starting the application needs `exec` and a kill by name | `pkill -x Vine`; a leftover window covers the test window |
+| P60 | starting the application needs `exec` and a kill by name | `pkill -x vntest`; a leftover window covers the test window |
 | P87 | a Win32 pixel read is a COMPOSITOR read, and the compositor lags the present | a read right after a present answers the previous picture (the window's own black background for the first content); the fixture waits for a DWM composition pass (`DwmFlush`) and a case that asserts a specific colour waits for THAT colour (`waitForPixel`), not for "some picture arrived" |
 | P88 | a Win32 test window's thread must pump its messages | a window created late in a long run never receives new content (the compositor stops serving a thread that never pumps); the fixture pumps the thread's queue inside every read |
 | P89 | the Win32 read hands back the surface's BYTE ORDER, and a GDI-painted window's order is not a Vulkan one's | a three-channel assertion fails by a swap (blue where red was expected); assert a single channel, or accept both orders - `isColour` / `isRed` do |
@@ -234,7 +234,7 @@ to this one, and neither is copied into the other.
 | P65 | a mutation proof must be verified itself first | a mutation where two frames share an identity, or a field is always zero, does not go red |
 | P66 | three picture criteria for the application stage | not-near-black ≥30%, the preview's max channel ≥64, a flat background ≤5%; the VUID whitelist is empty |
 | P67 | the plugin's source list is a GLOB | a new `.cpp` needs a re-configure; add it explicitly in two places in `tests/test_vsg/CMakeLists.txt` |
-| P68 | the demo host is a plugin | `ninja -C build Vine` does not rebuild it; after changing the demo run `ninja -C build demo_plugin` |
+| P68 | the demo host is a plugin | `ninja -C build VnTest` does not rebuild it; after changing the demo run `ninja -C build demo_plugin` |
 | P69 | `VSG_MAX_DEVICES` = 4 | `<1` / `>4` are broken in 1.1.16; a fifth surface must be refused by us (no guard today) |
 | P70 | `vn::String` is `std::u8string` | literals are `u8"..."`; a default `Mat4d` is the identity; `vsg::Image::vk(deviceID)` needs the subscript; `vsg::Exception` is not a `std::exception` |
 | P71 | three living documents are governed by `check_doc_symbols.py` | a named unit must exist; a section headed "historical register" is exempt as a whole |

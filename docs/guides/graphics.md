@@ -18,7 +18,7 @@ tag `retained/vsg-final`。
 
 ```mermaid
 graph TB
-    Host["宿主 / 应用<br/>（src/apps/vine/src/main.cpp、app_shell 插件）"]
+    Host["宿主 / 应用<br/>（src/apps/vntest/src/main.cpp、app_shell 插件）"]
     UI["应用框架<br/>（appfw RenderControl、graphics SceneView）"]
     Engine["RenderEngine<br/>pass · target · 接线校验 · 诊断"]
     Scene["场景模型<br/>Node / Group / MatrixTransform / PositionAttitudeTransform / AutoTransform / StateNode / Geometry"]
@@ -1508,7 +1508,7 @@ root->addChild(label);
 ```bash
 cmake -S . -B build -G Ninja            # 第三方依赖走 FetchContent（VN_USE_FETCHCONTENT=ON，默认）
 cmake --build build                     # 性能跑用 -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target Vine       # 只建 demo 应用
+cmake --build build --target VnTest       # 只建 demo 应用
 ```
 
 要求：C++20 编译器（本仓库用 `clang++-22` 开发）、CMake ≥ 3.21、Qt 6（应用与 appfw），运行需要
@@ -1517,8 +1517,8 @@ Vulkan loader + ICD。`scripts/gfx_lavapipe_check.sh` 可以无头跑在 **lavap
 
 ### 4.2 demo 应用的开关
 
-`./build/bin/Vine` 启动应用；`app_shell` 插件搭外壳（窗口、停靠布局、控制台），`demo_plugin` 插件负责注册 demo 场景与管线。
-**demo 是启动后打开的一份文档**：`Vine --open demo` 在启动时打开它，或者启动后在控制台跑 `open_demo` 命令
+`./build/bin/vntest` 启动应用；`app_shell` 插件搭外壳（窗口、停靠布局、控制台），`demo_plugin` 插件负责注册 demo 场景与管线。
+**demo 是启动后打开的一份文档**：`vntest --open demo` 在启动时打开它，或者启动后在控制台跑 `open_demo` 命令
 （`app_shell` 的唯一命令行参数就是 `--open <文档类型>`）—— 不打开就只有一个空外壳：没有场景、没有管线，也就没有画面。
 下面每个开关都是**环境变量**（除 `--open` 外应用不接受其它命令行参数）：
 
@@ -1620,12 +1620,12 @@ shader 本身是**真文件**（`src/viz/graphics/shaders/builtin_skybox.vert/.f
 **没有保留项**：程序就是唯一入口（见 §3），未实现的着色需要宿主自己写一个 `ShaderProgram`。
 
 ```bash
-./build/bin/Vine --open demo                                # deferred（默认）
-VN_PIPELINE=forward  ./build/bin/Vine --open demo         # forward
-VN_VSG_GBUFFER=1     ./build/bin/Vine --open demo         # + G-buffer 预览
-VN_VSG_DEFERRED=1    ./build/bin/Vine --open demo         # + 独立延迟光照 pass
-VN_VSG_OFFSCREEN_MULTISLOT=1 ./build/bin/Vine --open demo # 离屏 + PiP
-VN_PIPELINE=forward_shadowed ./build/bin/Vine --open demo # 接受；与 forward 完全相同（阴影已是默认）
+./build/bin/vntest --open demo                                # deferred（默认）
+VN_PIPELINE=forward  ./build/bin/vntest --open demo         # forward
+VN_VSG_GBUFFER=1     ./build/bin/vntest --open demo         # + G-buffer 预览
+VN_VSG_DEFERRED=1    ./build/bin/vntest --open demo         # + 独立延迟光照 pass
+VN_VSG_OFFSCREEN_MULTISLOT=1 ./build/bin/vntest --open demo # 离屏 + PiP
+VN_PIPELINE=forward_shadowed ./build/bin/vntest --open demo # 接受；与 forward 完全相同（阴影已是默认）
 ```
 
 ### 4.4 无头验证（仓库门禁跑的就是这些）

@@ -51,16 +51,16 @@ VN_OBJECT_META_IMPL(CliApplication, Application)
 namespace
 {
 
-/// Returns the executable name for usage messages; a fixture without argv[0] falls back to the product's usual name.
-String programName(const ApplicationData& data)
+/// Returns the executable name for usage messages; a fixture without argv[0] falls back to the product's display name.
+String programName(const ApplicationData& data, const String& fallback)
 {
     if (data.argc <= 0 || data.argv == nullptr || data.argv[0] == nullptr) {
-        return String(u8"vine-cli");
+        return fallback;
     }
 
     const std::filesystem::path path(String::fromUtf8(data.argv[0]).as_std_u8str());
     const String                name(path.filename().u8string());
-    return name.empty() ? String(u8"vine-cli") : name;
+    return name.empty() ? fallback : name;
 }
 
 /// Writes one result text to stdout, adding the newline the caller may have omitted.
@@ -176,7 +176,7 @@ vn::async::Task<void> CliApplication::started()
     // admitted, because the startup progress sink (a foreground ProgressHost) was closed before it.
     auto* const          data       = static_cast<CliApplicationData*>(dptr());
     const CliInvocation& invocation = data->invocation;
-    const String         program    = programName(*dptr());
+    const String         program    = programName(*dptr(), appInfo().name);
 
     switch (invocation.intent) {
     case CliIntent::Help:

@@ -111,7 +111,7 @@ struct AppConfig {
     /// structurally guarantees (a GUI leaf adds Widgets); a product declares Render itself.
     AppHost host;
 
-    /// Stable, lower-case, path-safe product id ("vine", "vine-cli"): it names the product plugin domain
+    /// Stable, lower-case, path-safe product id ("vntest", "model-viewer"): it names the product plugin domain
     /// `plugins/vine/<product_id>`. Empty uses the shared domain only.
     String product_id;
 

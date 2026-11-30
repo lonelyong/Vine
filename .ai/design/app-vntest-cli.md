@@ -1,16 +1,16 @@
-# vine-cli
+# vntest-cli
 
 > **Status**: draft
-> **Last verified**: 2026-11-29
-> **Scope**: the `vine-cli` product: console target, identity, invocation grammar, options, exit codes, command dispatch, REPL, configuration and output streams. The host contract it consumes is `appfw-app-hosts.md`.
-> **Sources**: `src/apps/vine/src/main.cpp`, `src/apps/vine/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `tests/test_appfw`.
+> **Last verified**: 2026-11-30
+> **Scope**: `vntest-cli`, the console front end of the `vntest` test-harness product: console target, identity, invocation grammar, options, exit codes, command dispatch, REPL, configuration and output streams. The host contract it consumes is `appfw-app-hosts.md`.
+> **Sources**: `src/apps/vntest-cli/main.cpp`, `src/apps/vntest-cli/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `tests/test_appfw`.
 > **Backlog**: `../backlog/appfw-cli.md`
 
 ## 1. Overview
 
 ### 1.1 Problem and background
 
-`Vine` is the only installed product, and it is a windowed one: it needs a display to start, even when the work is "open this model and print what is inside it". `tools/urdf2vine` is a non-installed developer tool with its own hard-coded argument handling, not a product surface.
+`vntest`, the framework's GUI test harness, is windowed: it needs a display to start, even when the work is "open this model and print what is inside it". `tools/urdf2vine` is a non-installed developer tool with its own hard-coded argument handling, not a product surface.
 
 A console product has to answer questions a plugin cannot:
 
@@ -20,11 +20,11 @@ A console product has to answer questions a plugin cannot:
 - Where do results, logs and progress go?
 - What happens on SIGINT, on a pipe, or with no command at all?
 
-Answering them inside `Vine` would mean a GUI process pretending to be a console, and answering them inside a plugin would mean a plugin owning the process.
+Answering them inside `vntest` would mean a GUI process pretending to be a console, and answering them inside a plugin would mean a plugin owning the process.
 
 ### 1.2 Goals
 
-- An installed `vine-cli` console executable that runs on a machine with no display.
+- An installed `vntest-cli` console executable that runs on a machine with no display.
 - The same commands, arguments, history, cancellation and command requirements (target presence, document type, host capability) as the GUI.
 - A command-availability answer with a reason, shared by the GUI binding and `--list-commands`.
 - A declared invocation grammar and a stable exit-code contract.
@@ -37,23 +37,23 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 - No rendering and no windows; the CLI declares neither `Widgets` nor `Render`.
 - No command-level JSON payloads; `--json` covers framework queries only.
-- No external subcommand executables (`vine-cli-<name>`) in this revision.
+- No external subcommand executables (`vntest-cli-<name>`) in this revision.
 - No shell completion scripts.
 - No new command hierarchy or a second argument parser.
-- No GUI fallback or a `--headless` mode on `Vine`.
+- No GUI fallback or a `--headless` mode on `vntest`.
 - No separate user configuration directory by default.
 
 ### 1.4 One-paragraph conclusion
 
-`vine-cli` is a separate console product that declares `HostKind::Console`, loads every plugin, and dispatches `argv` through the existing `CommandManager` from the boot's `started()` beat. A command declares its requirements; GUI-only commands declare `host_capabilities = Widgets` and refuse with `NotApplicable` and a reason, while text and document commands run. Its `main` parses an intent, prints version/help without constructing an application, otherwise boots the headless host, runs one command or the REPL, maps the result to an explicit exit code, and exits.
+`vntest-cli` is a separate console product that declares `HostKind::Console`, loads every plugin, and dispatches `argv` through the existing `CommandManager` from the boot's `started()` beat. A command declares its requirements; GUI-only commands declare `host_capabilities = Widgets` and refuse with `NotApplicable` and a reason, while text and document commands run. Its `main` parses an intent, prints version/help without constructing an application, otherwise boots the headless host, runs one command or the REPL, maps the result to an explicit exit code, and exits.
 
 ## 2. Design Points
 
-### 2.1 A separate console product (G1, G7)
+### 2.1 A separate console front end (G1, G7)
 
-- What: `vine-cli` is a new target under `src/apps`, installed next to `Vine`, not a plugin inside it.
-- Why: a plugin cannot own `argv`, the exit code, the process identity or the decision not to create a `QApplication`. A `--headless` mode on `Vine` would still carry the GUI's identity, arguments and startup frame into every console run.
-- Boundary: the CLI shares libraries and plugins with the GUI; it does not share the GUI's process or its shell.
+- What: `vntest-cli` is a target under `src/apps`, installed next to `vntest`, not a plugin inside it. It declares the same product id (`vn_add_product(... ID vntest NAME vntest-cli)`), so both front ends scan `plugins/vine/vntest` and one install of a content plugin serves both.
+- Why: a plugin cannot own `argv`, the exit code, the process identity or the decision not to create a `QApplication`. A `--headless` mode on `vntest` would still carry the GUI's identity, arguments and startup frame into every console run.
+- Boundary: the CLI shares libraries and plugins with the GUI; it does not share the GUI's process or its shell. The id is the product (one plugin domain), the name is the front end (one executable).
 
 ### 2.2 A thin main: parse, declare, run (G3, G7)
 
@@ -61,11 +61,11 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 - Why: the boot sequence already exists; a second copy in an app is where the next product diverges.
 - Boundary: process identity and product policy are declarations in `main`; dispatch, boot and teardown belong to the host leaf.
 
-### 2.3 Shared product identity, distinct display name (G1, G6)
+### 2.3 One product identity, two display names (G1, G6)
 
-- What: `AppConfig::name` stays `"Vine"` so the data directory and preferences are shared; `AppConfig::product_id` is `"vine-cli"` so the product plugin root is `plugins/vine/apps/vine-cli`; `AppInfo::name` is `"Vine CLI"` so `--version` and the about text name the front end. The shared facts (process name, the build's version, copyright, licence, links, credits, the crash identity line) live in `src/apps/common` (`apps::productConfig()`); `main` supplies only the display name, the product id and the description.
-- Why: a shared plugin is installed once and visible to both products; a CLI-private plugin must be invisible to `Vine`. The product id is the one fact that separates the two, and two mains setting the same version and links is two answers to one question (G1).
-- Boundary: a product that must be isolated sets a different `AppConfig::name`; the framework does not special-case the CLI.
+- What: `AppConfig::name` stays `"Vine"` so the data directory and preferences are shared; `AppConfig::product_id` is `"vntest"` - the same id the GUI front end declares - so both scan the product plugin root `plugins/vine/vntest`; `AppInfo::name` is `"Vine Test CLI"` so `--version` and the about text name the front end. The shared facts (process name, the build's version, copyright, licence, links, credits, the crash identity line) live in `src/apps/common` (`apps::productConfig()`); `main` supplies only the display name, the product id and the description.
+- Why: a plugin installed once has to reach both front ends of the product, so the id cannot be per-executable; the display name is what distinguishes them to a user, and two mains setting the same version and links is two answers to one question (G1).
+- Boundary: another product (for example `model-viewer`) is isolated by a different id; the framework does not special-case the CLI.
 
 ### 2.4 One command system, two front ends (G1, G5)
 
@@ -117,8 +117,8 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 ### 2.12 The CLI loads plugins, not a pre-filtered subset (G5, G7)
 
-- What: every plugin in the shared domain loads, plus every plugin in the CLI product domain `plugins/vine/vine-cli`; the CLI declares `HostKind::Console` and no `Widgets` / `Render`. A command's requirements decide whether it runs. `app_shell` loads and its text/document commands run; `show_commands` declares `Widgets` and refuses with `NotApplicable`.
-- Why: filtering plugins by capability loses the headless half of `app_shell` and `demo_plugin`; the command is the unit of applicability, not the plugin. The product domain keeps a CLI-private plugin invisible to `Vine`.
+- What: every plugin in the shared domain loads, plus every plugin in its product domain `plugins/vine/vntest`; the CLI declares `HostKind::Console` and no `Widgets` / `Render`. A command's requirements decide whether it runs. `app_shell` loads and its text/document commands run; `show_commands` declares `Widgets` and refuses with `NotApplicable`.
+- Why: filtering plugins by capability loses the headless half of `app_shell` and `demo_plugin`; the command is the unit of applicability, not the plugin. The product domain keeps the product's own content (`demo_plugin`, `test_plugin`) invisible to every other product.
 - Boundary: the plugin manager still applies ABI, dependency and product policy; the CLI does not add a second capability filter.
 
 ### 2.13 Command names express operations, not UI (G1, G12)
@@ -133,7 +133,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
-| F1 | Console target | `VineCli` target, `vine-cli` output name, console subsystem, install to `bin` | implemented |
+| F1 | Console target | `VnTestCli` target, `vntest-cli` output name, console subsystem, install to `bin` | implemented |
 | F2 | Invocation parsing | Global options, command, `--`, token list, usage errors | implemented |
 | F3 | Pre-boot version/help | Print and return without constructing an application | implemented |
 | F4 | Plugin and command listing | `--list-plugins`, `--list-commands` with requirements and availability, table and JSON | implemented |
@@ -141,16 +141,16 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 | F6 | REPL | Host command, line tokenising, `quit` / EOF | implemented |
 | F7 | Configuration persistence | ReadOnly default, `--save-config`, `--no-config` | implemented |
 | F8 | Signals and prompts | SIGINT → cancel / 130; non-interactive reads fail | implemented |
-| F9 | Logging and crash identity | stderr logging, `vine-cli` crash name, shared product data | implemented |
+| F9 | Logging and crash identity | stderr logging, `vntest-cli` crash name, shared product data | implemented |
 | F10 | Shell and content plugins | Load `app_shell` / `demo_plugin`; text commands run, GUI commands refuse by requirement; `model_viewer` belongs to the model-viewer product | implemented |
 
 ### 3.1.1 F1 Console target
 
-- **Behaviour**: `vn_add_product(VineCli CONSOLE ID vine-cli)` configures `OUTPUT_NAME vine-cli`, `WIN32_EXECUTABLE FALSE`, `FOLDER vine/apps`, and installs to `${CMAKE_INSTALL_BINDIR}`. The same id selects the product plugin root `plugins/vine/vine-cli`. The version `--version` prints is the project's (`PROJECT_VERSION`), applied once by the shared identity unit.
-- **Constraints** (C1, C2): console subsystem; no `QApplication` in the process; `AppConfig::product_id = "vine-cli"`.
-- **Requirements** (R1): `vine-cli --version` writes to stdout on Windows and Linux.
+- **Behaviour**: `vn_add_product(VnTestCli CONSOLE ID vntest NAME vntest-cli)` configures `OUTPUT_NAME vntest-cli`, `WIN32_EXECUTABLE FALSE`, `FOLDER vine/apps`, and installs to `${CMAKE_INSTALL_BINDIR}`. The id selects the product plugin root `plugins/vine/vntest`, shared with the GUI front end. The version `--version` prints is the project's (`PROJECT_VERSION`), applied once by the shared identity unit.
+- **Constraints** (C1, C2): console subsystem; no `QApplication` in the process; `AppConfig::product_id = "vntest"`.
+- **Requirements** (R1): `vntest-cli --version` writes to stdout on Windows and Linux.
 - **Acceptance** (T1, T14): CTest smoke sees the version line.
-- **Caveats** (N7): the name avoids a case-only collision with `Vine`.
+- **Caveats** (N7): the id is the product's, so it is not this front end's name.
 
 ### 3.1.2 F2 Invocation parsing
 
@@ -181,7 +181,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 ### 3.1.3 F3 Pre-boot version/help
 
-- **Behaviour**: `--version` prints `Vine CLI <product version> (framework <framework version>, plugin ABI <n>)`; `--help` prints the grammar and global options; both return before `Application` exists.
+- **Behaviour**: `--version` prints `Vine Test CLI <product version> (framework <framework version>, plugin ABI <n>)`; `--help` prints the grammar and global options; both return before `Application` exists.
 - **Constraints** (C2, C4): no Qt application, no config read, no plugin load.
 - **Requirements** (R1, R2): no data directory is created.
 - **Acceptance** (T1, T2, T8).
@@ -229,7 +229,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 ### 3.1.9 F9 Logging and crash identity
 
-- **Behaviour**: console logging to stderr; `--verbose` raises the level, `--quiet` lowers it; the crash handler uses `vine-cli` as the file stem and the display identity in the context line.
+- **Behaviour**: console logging to stderr; `--verbose` raises the level, `--quiet` lowers it; the crash handler uses `vntest-cli` as the file stem and the display identity in the context line.
 - **Constraints** (C2): `--version` / `--help` install no logging and create no directory.
 - **Requirements** (R2): stdout stays clean for `--json`.
 - **Acceptance** (T8, T15).
@@ -237,8 +237,8 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 
 ### 3.1.10 F10 Shell and content plugins
 
-- **Behaviour**: the CLI loads the shared plugins (`app_shell`, `demo_plugin`, `gfx_backend_vk`, `test_plugin`) plus any plugin in `plugins/vine/vine-cli`. `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `model_viewer` lives in the `model-viewer` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
-- **Constraints** (C10): the CLI declares no widget or render capability; its product id is `vine-cli`.
+- **Behaviour**: the CLI loads the shared plugins (`app_shell`, `gfx_backend_vk`) plus the product's plugins (`demo_plugin`, `test_plugin`, installed under `plugins/vine/vntest`). `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `model_viewer` lives in the `model-viewer` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
+- **Constraints** (C10): the CLI declares no widget or render capability; its product id is `vntest`.
 - **Requirements** (R3, R12, R15, R19, R20): the shell and content plugins are listed as loaded; text commands run; GUI-only commands are `NotApplicable` with a reason; a product plugin is visible only in this product; the listing reports the domain.
 - **Acceptance** (T2, T6, T17, T20, T21, T22, T23, T24).
 - **Caveats** (N6, N8, N11).
@@ -260,7 +260,7 @@ Answering them inside `Vine` would mean a GUI process pretending to be a console
 The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `CliInvocation`, `CliExitCode`, `CliApplication` and `createCliApplication`. This product fixes the values:
 
 - `HostKind::Console`, `HostCapability::None`.
-- `AppConfig::product_id = "vine-cli"`; plugins for this product live in `plugins/vine/vine-cli`.
+- `AppConfig::product_id = "vntest"`; plugins this product owns live in `plugins/vine/vntest`, next to the GUI front end's.
 - `ConfigPersistence::ReadOnly` by default; `--save-config` selects `ReadWrite`.
 - the option names in §3.1.2 and the result mapping in §2.6.
 
@@ -277,11 +277,11 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **C7** `--` ends global option parsing; the next token is the command.
 - **C8** The REPL is a host command registered by the CLI host; it is not a second command type.
 - **C9** `--list-plugins --json` emits one JSON document on stdout; logs and progress stay on stderr.
-- **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vine-cli`, and the product plugin root is `plugins/vine/vine-cli`.
+- **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vntest-cli`, and the product plugin root is `plugins/vine/vntest`.
 
 ### 5.2 Requirements (R#)
 
-- **R1** `vine-cli --version` prints the display name and product version and exits 0.
+- **R1** `vntest-cli --version` prints the display name and product version and exits 0.
 - **R2** `--version` and `--help` create no user data directory and touch no configuration file.
 - **R3** `--list-plugins` includes every discovered plugin with its state, blocked-by and diagnostic; no plugin is labelled "incompatible".
 - **R4** `--list-commands` includes every registered command with its flags, owner, effective requirements and declared availability.
@@ -299,7 +299,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **R16** A command with `document_types` runs only when the current document's `typeId()` is in the set.
 - **R17** A command with `needs_view` runs only when the target has a view (`CommandFlags::NeedsView` declares that presence); an ability of the view is the command's own interface check.
 - **R18** The CLI uses the same `CommandRequirements::evaluate` as the manager and the GUI binding.
-- **R19** Shared-domain plugins are discovered by the CLI; product-domain plugins under `plugins/vine/vine-cli` are discovered only by the CLI.
+- **R19** Shared-domain plugins are discovered by the CLI; product-domain plugins under `plugins/vine/vntest` are discovered only by the CLI.
 - **R20** `--list-plugins` prints the domain, install scope, product and `shadowed_by` for every candidate.
 
 ### 5.3 Invariants (N#)
@@ -310,10 +310,10 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **N4** CLI and GUI may write the same configuration file; ReadOnly is the default to avoid it.
 - **N5** The CLI loads every plugin but builds no GUI contribution and runs no command whose requirements include `Widgets` or `Render`.
 - **N6** A cancelled REPL line unblocks its pending read before the process exits.
-- **N7** `vine-cli` is not named `vine`; the names differ beyond case on every filesystem.
+- **N7** `vntest-cli` is not named `vine`; the names differ beyond case on every filesystem.
 - **N8** No `model_core` / `demo_core` split is required; the content plugins load and register their document types and commands.
 - **N9** A static requirement failure returns `NotApplicable` before the command body, with the reason in the message.
-- **N10** The CLI's product id is `vine-cli`; a plugin in `plugins/vine/vine-cli` is invisible to `Vine`.
+- **N10** The product id is `vntest`; a plugin in `plugins/vine/vntest` is visible to both `vntest` front ends and to no other product.
 - **N11** A shared plugin is visible to the CLI and the GUI; disabling it through the shared preference affects both.
 
 ## 6. Caveats and Traps
@@ -321,7 +321,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 ### 6.1 `--version` creates a data directory
 
 - How it fails: `--version` constructs an `Application` to read `AppInfo`; the constructor computes and logging creates the user data directory, so a read-only query leaves a trace.
-- How to detect it: `~/.local/share/Vine` appears after `vine-cli --version`.
+- How to detect it: `~/.local/share/Vine` appears after `vntest-cli --version`.
 - How to prevent it: parse first; keep a product identity constant usable without an application; test with a temporary `HOME`.
 
 ### 6.2 A prompt on a pipe
@@ -351,8 +351,8 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 ### 6.6 The CLI has no stdout on Windows
 
 - How it fails: the target is linked as a GUI executable, so `stdout` is detached.
-- How to detect it: `vine-cli --version | more` prints nothing; the process exits 0.
-- How to prevent it: `WIN32_EXECUTABLE FALSE` in `vn_add_product(VineCli CONSOLE)`; a CTest smoke test.
+- How to detect it: `vntest-cli --version | more` prints nothing; the process exits 0.
+- How to prevent it: `WIN32_EXECUTABLE FALSE` in `vn_add_product(VnTestCli CONSOLE)`; a CTest smoke test.
 
 ### 6.7 REPL cancellation leaves a pending read
 
@@ -380,22 +380,22 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 ### 6.11 A CLI plugin installed in the shared root
 
-- How it fails: a plugin meant only for `vine-cli` is installed in `plugins/vine`; `Vine` discovers it too and may load it.
+- How it fails: a plugin meant only for the `vntest` product is installed in `plugins/vine`; `model-viewer` discovers it too and may load it.
 - How to detect it: `--list-plugins` reports `domain = Shared` for a plugin expected to be product-only.
-- How to prevent it: `vn_add_plugin(... PRODUCT vine-cli)` and `PluginDomain::Product`; the product id selects `plugins/vine/vine-cli`.
+- How to prevent it: `vn_add_plugin(... PRODUCT vntest)` and `PluginDomain::Product`; the product id selects `plugins/vine/vntest`.
 - Moving a product plugin into the shared root does not make it portable: it may depend on product-only libraries or services, and the dependency check refuses it.
 
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
 | --- | --- | --- | --- |
-| D1 | Name the executable `vine` | Collides with `Vine` on case-insensitive filesystems (G10) | none |
-| D2 | Add `--headless` to `Vine` | Keeps the GUI process identity, startup frame and window dependencies; a console run still pays for them (G1, G7) | none |
+| D1 | Give the console front end its own product id (`vntest-cli`) | Every product plugin would need a second install for the console half, and the content plugins (`demo_plugin`, `test_plugin`) would be absent from it; the id means the product and `NAME` means the front end (G1, G5) | none |
+| D2 | Add `--headless` to `vntest` | Keeps the GUI process identity, startup frame and window dependencies; a console run still pays for them (G1, G7) | none |
 | D3 | Write the CLI in Python or a shell script | A second runtime and a second command implementation; the C++ modules and plugins are already the product (G1, G5) | none |
 | D4 | Use a separate configuration directory by default | Loses shared plugin preferences and registrations (G6) | none |
 | D5 | Support `--json` for every command | `CommandResult::data()` is `std::any`; there is no serialisation contract (G8, G4) | none |
 | D6 | Add a second command system | Duplicates names, tokens, history, cancellation and events (G1, G6) | none |
-| D7 | Make the CLI a plugin in `Vine` | A plugin cannot own argv, exit code or the process identity (G1, G7) | none |
+| D7 | Make the CLI a plugin in `vntest` | A plugin cannot own argv, exit code or the process identity (G1, G7) | none |
 | D8 | Link the CLI as a `WIN32_EXECUTABLE` | No stdout/stderr on Windows (G10) | none |
 | D9 | Treat `argv` as one command line string | Re-tokenisation loses quoting and reinterprets literals (G4) | none |
 | D10 | Load every plugin and build every contribution, then disable the incompatible ones | Builds GUI/view objects in a host without the capability and still risks a static initializer; requirements refuse the command, not the contribution (G10) | none |
@@ -404,57 +404,57 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 | # | Criterion | Test case / command |
 | --- | --- | --- |
-| T1 | `--version` prints the display name and exits 0 | `vine-cli --version` |
-| T2 | `--help` prints the grammar and exits 0 | `vine-cli --help` |
-| T3 | `--list-plugins` shows `app_shell` as loaded | `vine-cli --list-plugins` |
-| T4 | `--list-commands` shows requirements and declared availability | `vine-cli --list-commands` |
-| T5 | Unknown option/command exits 2 | `vine-cli --nope`, `vine-cli nosuchcommand` |
+| T1 | `--version` prints the display name and exits 0 | `vntest-cli --version` |
+| T2 | `--help` prints the grammar and exits 0 | `vntest-cli --help` |
+| T3 | `--list-plugins` shows `app_shell` as loaded | `vntest-cli --list-plugins` |
+| T4 | `--list-commands` shows requirements and declared availability | `vntest-cli --list-commands` |
+| T5 | Unknown option/command exits 2 | `vntest-cli --nope`, `vntest-cli nosuchcommand` |
 | T6 | Command results map to 0/1/3 | fixture commands in `test_cli` |
 | T7 | `argv` is not re-tokenised; `--` ends options | `test_cli` parser cases |
 | T8 | ReadOnly leaves the config unchanged; `--version` creates no data directory | temporary `HOME` |
 | T9 | A non-interactive read does not block | fixture command with a missing argument |
 | T10 | The REPL dispatches a line and exits on EOF | `test_cli` REPL case |
-| T11 | SIGINT cancels and exits 130 | CTest `vine_cli_sigint`: `test_wait` observes the stop token and the process exits 130 |
+| T11 | SIGINT cancels and exits 130 | CTest `vntest_cli_sigint`: `test_wait` observes the stop token and the process exits 130 |
 | T12 | `quit` / `exit` / EOF end the REPL with 0 | `test_cli` REPL case |
 | T13 | `--list-plugins --json` is one valid document with requirements | `test_cli` JSON case |
 | T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
 | T15 | `--json` plus a command exits 2 | `test_cli` usage case |
-| T16 | `--no-plugins` lists only host commands | `vine-cli --no-plugins --list-commands` |
+| T16 | `--no-plugins` lists only host commands | `vntest-cli --no-plugins --list-commands` |
 | T17 | `app_shell` shading is available on any document whose view has a 3D area and `NotApplicable` on a view without one (the command's own check, a failed `gui::View3D` cast) | `AppShellDisplayTest` + `DocumentViewTest` |
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
-| T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `vine-cli --list-commands` |
+| T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `vntest-cli --list-commands` |
 | T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document` |
 | T22 | GUI-only shell commands are `NotApplicable` with the Widgets reason | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` |
 | T23 | A shared plugin is visible in the CLI and the GUI | fixture shared plugin; `--list-plugins` in both |
-| T24 | A CLI product plugin is invisible to `Vine` | fixture plugin under `plugins/vine/vine-cli`; absent from `Vine` |
-| T25 | `--list-plugins` shows domain/scope/product and shadowed_by | `vine-cli --list-plugins --json` |
+| T24 | A product plugin is invisible to another product | fixture plugin under `plugins/vine/vntest`; `model_viewer` absent from `vntest-cli --list-plugins` |
+| T25 | `--list-plugins` shows domain/scope/product and shadowed_by | `vntest-cli --list-plugins --json` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-Draft. The `vine-cli` target, invocation parser, pre-boot answers, queries, command dispatch, REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented; `test_cli` and the `vine_cli_version` / `vine_cli_list_commands` / `vine_cli_product_plugin` / `vine_cli_sigint` CTest smokes pass. The product id is `vine-cli`; the GUI product still sets none, so the two front ends share the installed plugin tree while the CLI also scans its product root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VineCli CONSOLE ID vine-cli)` writes the executable contract, `vn_add_plugin(... PRODUCT vine-cli)` writes the product domain, and the shared identity unit under `src/apps/common` carries the version, links and credits.
+Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, command dispatch, REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented; `test_cli` and the `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` / `vntest_cli_sigint` CTest smokes pass. The product id is `vntest` and both front ends declare it, so the console half loads the GUI's product tree plus the shared root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VnTestCli CONSOLE ID vntest NAME vntest-cli)` writes the executable contract, `vn_add_plugin(... PRODUCT vntest)` writes the product domain for `demo_plugin` and `test_plugin`, and the shared identity unit under `src/apps/common` carries the version, links and credits.
 
 ### 9.2 Known Gaps and Backlog
 
 - Command-level JSON, declarative command parameters/help/completion, external subcommands, shell completion, `--log-file` / `--no-color` / `--timeout`, and a config file lock: see `../backlog/appfw-cli.md`.
 - The REPL command dispatches each line as a top-level command, as designed. A plugin command marked `CommandFlags::Exclusive` typed there takes the foreground by cancelling every live chain, the REPL's own chain included, so that line ends the shell. No in-tree command is Exclusive; a nested `executeChild(name, args)` entry is the fix when a consumer needs a shell to survive an exclusive line.
 - The content plugins load and register their document types and commands; a view is not built in the CLI. No `model_core` / `demo_core` split is required for content (`appfw-app-hosts.md` §3.1.9).
-- A CLI-private plugin installs under `plugins/vine/vine-cli`; a cross-app plugin stays in the shared root `plugins/vine`.
+- A product plugin installs under `plugins/vine/vntest`; a plugin every product loads stays in the shared root `plugins/vine`.
 
 ### 9.3 Compatibility and Migration
 
-- The new target adds `VineCli` / `vine-cli`; `Vine` is unchanged.
+- The console front end is `VnTestCli` / `vntest-cli` and the GUI is `VnTest` / `vntest`; both declare `ID vntest` and share `plugins/vine/vntest`, so a product plugin installed once serves both.
 - The CLI depends on plugin ABI 14u and the `AppConfig` changes in `appfw-app-hosts.md` §9.3; it lands after those, not before.
-- `AppInfo::name = "Vine CLI"` while `AppConfig::name = "Vine"` keeps the data directory shared; `AppConfig::product_id = "vine-cli"` selects the product plugin root, and a product that needs isolation changes the config name. The shared identity unit links both products; the version is `PROJECT_VERSION`, so a release bump does not edit a source file.
+- `AppInfo::name = "Vine Test CLI"` while `AppConfig::name = "Vine"` keeps the data directory shared; `AppConfig::product_id = "vntest"` selects the product plugin root, and a product that needs isolation declares a different id. The shared identity unit links both front ends; the version is `PROJECT_VERSION`, so a release bump does not edit a source file.
 - If `tools/urdf2vine` is later promoted, its argument handling becomes a command, not a second CLI.
 
 ## 10. References
 
 ### 10.1 Code
 
-- `src/apps/vine-cli/main.cpp`, `src/apps/vine-cli/CMakeLists.txt`: the console product entry and target.
+- `src/apps/vntest-cli/main.cpp`, `src/apps/vntest-cli/CMakeLists.txt`: the console product entry and target.
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the identity both front ends share; `src/apps/common/CMakeLists.txt`: its target.
 - `src/fw/appfw/src/cli/CliSigintWatcher.hpp`, `CliSigintWatcher.cpp`: the Ctrl-C watcher (self-pipe + `QSocketNotifier`, console control handler + `QWinEventNotifier`), owned by `CliApplication`.
 - `tests/test_cli/SigintCancels.cmake`: T11's POSIX-only signal harness; `src/plugins/test_plugin/src/commands/WaitCommand.hpp` (`test_wait`): the cancellation-aware fixture.
@@ -483,18 +483,19 @@ src/fw/appfw/src/cli/CliOutput.hpp
 src/fw/appfw/src/cli/CliOutput.cpp
 src/fw/appfw/src/cli/CliReplCommand.hpp
 src/fw/appfw/src/cli/CliReplCommand.cpp
-src/apps/vine-cli/main.cpp
-src/apps/vine-cli/CMakeLists.txt
+src/apps/vntest-cli/main.cpp
+src/apps/vntest-cli/CMakeLists.txt
 tests/test_cli/
 ```
 
-A shared product-identity unit under `src/apps/common` carries the facts both front ends share (`apps::productConfig()`, `apps::buildKind()`, `apps::crashIdentityLine()`); `src/apps/vine-cli/main.cpp` supplies only the display name, product id and description. The T32 fixture for the product domain is `tests/test_cli/product_plugin` (built with `vn_add_plugin(... PRODUCT vine-cli NO_INSTALL)`).
+A shared product-identity unit under `src/apps/common` carries the facts both front ends share (`apps::productConfig()`, `apps::buildKind()`, `apps::crashIdentityLine()`); `src/apps/vntest-cli/main.cpp` supplies only the display name, product id and description. The T32 fixture for the product domain is `tests/test_cli/product_plugin` (built with `vn_add_plugin(... PRODUCT vntest NO_INSTALL)`).
 
 ### 10.2 Documents and ADRs
 
 - `appfw-app-hosts.md` §2.2, §2.3, §2.8, §2.9, §2.11, §2.14, §2.15, §5.1, §6.5, §6.7, §9.3: the host contract, persistence, plugin domains and migration.
 - `../decisions/ADR-2026-11-29-command-availability-is-declared.md`: why a command declares requirements and the body keeps the final check.
-- `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md`: why a shared plugin is installed once and a CLI-private plugin lives under `plugins/vine/vine-cli`.
+- `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md`: why a shared plugin is installed once and a product plugin lives under `plugins/vine/<product_id>`.
+- `../decisions/ADR-2026-11-30-the-host-is-a-test-harness.md`: why the front ends are `vntest` / `vntest-cli`, why they share one product id, and why `demo_plugin` / `test_plugin` are that product's content.
 - `appfw-command-binding.md`: the current display rule the binding replaces.
 - `appfw-command-manager.md` §2.0, §4.1: the declared availability and the pre-dispatch check.
 - `appfw-command-arguments.md` §2.1, §2.3, §2.5: tokenising, dispatch and the interactive fallback.

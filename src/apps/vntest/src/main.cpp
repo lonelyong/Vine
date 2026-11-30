@@ -55,9 +55,11 @@ int main(int argc, char** argv)
     // 前端之间共享的身份（进程名 "Vine"、版本、版权、链接、致谢、崩溃身份行）在 src/apps/common 里只写一处；
     // 这里只声明 GUI 自己的显示名/说明，并补上启动框、logo 与构建事实。
     fw::AppConfig config = apps::productConfig(apps::ProductIdentity{
-        .display_name = u8"Vine",
-        .product_id   = String::fromUtf8(apps::kProductId), // 构建没给 ID（vn_add_product 无 ID）：只扫描共享插件域
-        .description  = u8"基于 Qt 与 C++20 的模块化应用框架",
+        .display_name = u8"Vine Test",
+        // 构建给出产品 id（vn_add_product(... ID vntest)）：它同时选中产品插件根 plugins/vine/vntest，本宿主的
+        // 内容插件 demo_plugin / test_plugin 就装在那里；前端不重复写一遍这个 id。
+        .product_id   = String::fromUtf8(apps::kProductId),
+        .description  = u8"Vine framework GUI test harness",
     });
     // config.organization 留空以使用框架默认组织名。
     // config.built_in_plugin_dir 留空以使用默认的自带插件目录；config.plugins.load 默认开，
@@ -93,7 +95,7 @@ int main(int argc, char** argv)
         .level = ::vn::logging::LogLevel::Info,
         .sinks = {
             ::vn::logging::LogSink::console(),
-            ::vn::logging::LogSink::dailyFile(app->dataDirectory() / "logs" / "vine.log"),
+            ::vn::logging::LogSink::dailyFile(app->dataDirectory() / "logs" / "vntest.log"),
         },
     });
 

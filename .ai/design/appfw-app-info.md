@@ -177,7 +177,7 @@ See `../backlog/appfw-app-info.md`: the version and build facts generated from `
 
 ### 10.1 Code
 
-- `src/fw/appfw/sdk/vine/appfw/AppInfo.hpp`, `src/fw/appfw/sdk/vine/appfw/gui/AboutPanel.hpp`, `src/fw/appfw/src/gui/AboutDialog.cpp`, `src/apps/vine/src/main.cpp`
+- `src/fw/appfw/sdk/vine/appfw/AppInfo.hpp`, `src/fw/appfw/sdk/vine/appfw/gui/AboutPanel.hpp`, `src/fw/appfw/src/gui/AboutDialog.cpp`, `src/apps/vntest/src/main.cpp`
   (where the application is declared).
 
 ### 10.2 Documents and ADRs

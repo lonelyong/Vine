@@ -5,7 +5,9 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-vn_add_plugin(DEMO_PLUGIN_TARGET demo_plugin)
+# PRODUCT vntest: this is content of the test harness, not a capability of the framework or of any product. It installs
+# under plugins/vine/vntest, so the model-viewer product never discovers it (appfw-plugin-system.md 2.6).
+vn_add_plugin(DEMO_PLUGIN_TARGET demo_plugin PRODUCT vntest)
 
 set_target_properties(${DEMO_PLUGIN_TARGET} PROPERTIES
     AUTOMOC ON

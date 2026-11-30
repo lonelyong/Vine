@@ -1,4 +1,4 @@
-# Proves the pre-boot answers leave no trace: `vine-cli --version` and `--help` must not construct an Application, so
+# Proves the pre-boot answers leave no trace: `vntest-cli --version` and `--help` must not construct an Application, so
 # they must not create the user data directory (or a log/config directory under it). The environment is redirected into
 # one throw-away root; any directory the process creates appears below it.
 if(NOT DEFINED CLI)
@@ -26,7 +26,7 @@ foreach(_option IN ITEMS --version --help)
     if(NOT _result EQUAL 0)
         message(FATAL_ERROR "${_option} exited ${_result}: ${_err}")
     endif()
-    if(NOT _out MATCHES "vine-cli|Vine CLI")
+    if(NOT _out MATCHES "vntest-cli|Vine Test CLI")
         message(FATAL_ERROR "${_option} printed nothing recognisable: ${_out}")
     endif()
     if(_option STREQUAL "--version" AND NOT _out MATCHES "plugin ABI")

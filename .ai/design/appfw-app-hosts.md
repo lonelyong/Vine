@@ -10,7 +10,7 @@
 
 ### 1.1 Problem and background
 
-The tree started with one product, `Vine`, and two application leaves: the headless `Application` and the windowed `GuiApplication`. The plugin system already carries ABI, dependencies, scope, a skip list and a per-user disable preference, and the command system already carries arguments, history, cancellation and the distinction between `NeedsDocument` and `NeedsView`.
+The tree started with one product, `vntest`, and two application leaves: the headless `Application` and the windowed `GuiApplication`. The plugin system already carries ABI, dependencies, scope, a skip list and a per-user disable preference, and the command system already carries arguments, history, cancellation and the distinction between `NeedsDocument` and `NeedsView`.
 
 A second product exposes seven gaps:
 
@@ -19,7 +19,7 @@ A second product exposes seven gaps:
 - **Command availability is only a target bit.** `NeedsDocument` / `NeedsView` are the only context a command can declare. A command that needs a specific document type checks `typeId()` inside its body; a command that opens a dialog does not declare that it needs widgets; a command that needs a 2D view has no spelling at all. The UI greys out only the two target bits, the CLI cannot list why a command will refuse, and every new condition is one more hand-written check (`ShadingModeCommands` already has both `NeedsView` and a manual `typeId()` guard).
 - **No product policy.** `AppConfig::load_plugins` is one boolean. A product cannot say "only these plugins", "never that one", or "these are the roots and their dependencies come with them".
 - **No CLI front end.** There is no `argv` to command mapping, no exit-code contract, no `--list-*`, no REPL and no signal handling. `tools/urdf2vine` is a non-installed developer tool, not a product.
-- **The plugin directory is anchored to one executable.** `VN_APP_TARGET` (default `Vine`) decides where `vn_add_plugin` writes and installs. Plugins are distribution artefacts that several products can use, not files owned by one GUI binary.
+- **The plugin directory is anchored to one executable.** `VN_APP_TARGET` (named after the one product the tree started with) decides where `vn_add_plugin` writes and installs. Plugins are distribution artefacts that several products can use, not files owned by one GUI binary.
 - **No plugin domain.** There is one built-in root and one registration set, so every plugin is visible to every app. There is no way to ship a product-private plugin, and no way to install a cross-app plugin once and have every app use it.
 
 Configuration persistence is binary: `persist_config` means read and write, or neither. A query must be able to read the user's preferences without writing them.
@@ -87,8 +87,8 @@ The resolved profiles today and next:
 
 | Product | HostKind | Capabilities |
 | --- | --- | --- |
-| `Vine` | `Desktop` | `Widgets \| Render` |
-| `vine-cli` | `Console` | `None` |
+| `vntest` | `Desktop` | `Widgets \| Render` |
+| `vntest-cli` | `Console` | `None` |
 | `model-viewer` | `Desktop` | `Widgets \| Render` |
 | a future server | `Server` | `None` (declares `Render` only if it owns a device) |
 | tests | `Test` | `None` |
@@ -134,15 +134,15 @@ The resolved profiles today and next:
 
 ### 2.10 The plugin directory is a distribution fact (G1, G10)
 
-- What: compute the build and install roots from the runtime/install layout, not from `$<TARGET_FILE_DIR:Vine>`. Shared root `plugins/vine`; product root `plugins/vine/<product_id>`; `VN_APP_TARGET` is removed. One build entry point writes that fact: `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>] [NO_INSTALL])` installs into the shared root without the keyword and into the product root with it, and the same keyword selects the install destination and the RUNPATH depth (`<id>` adds one path segment, so the root gains one `../`; the build-tree root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` plus `$<CONFIG>` under a multi-config generator). `NO_INSTALL` writes no install rule for a test fixture; it changes nothing else.
+- What: compute the build and install roots from the runtime/install layout, not from `$<TARGET_FILE_DIR:vntest>`. Shared root `plugins/vine`; product root `plugins/vine/<product_id>`; `VN_APP_TARGET` is removed. One build entry point writes that fact: `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>] [NO_INSTALL])` installs into the shared root without the keyword and into the product root with it, and the same keyword selects the install destination and the RUNPATH depth (`<id>` adds one path segment, so the root gains one `../`; the build-tree root comes from `CMAKE_RUNTIME_OUTPUT_DIRECTORY` plus `$<CONFIG>` under a multi-config generator). `NO_INSTALL` writes no install rule for a test fixture; it changes nothing else.
 - Why: a plugin is a distribution artefact; where it is installed decides who sees it. A target-relative directory ties the location to one executable and cannot express shared vs product. Only the root differs: compile options, source grouping, the RUNPATH repair and the install rules are one body, so a second function (`vn_add_app_plugin`) would copy it and the next fix would land in one copy only (G1, G5).
-- Boundary: shared root plus product root; within each, the existing BuiltIn/User/AllUsers scopes. The product root exists only when `AppConfig::product_id` is set. The domain is written once, as the helper's argument, and is not copied into a target property, for the same reason `PluginInfo` carries no domain (§2.14): a second copy can disagree with the root. The helper checks that the id is path-safe and publishes the same id to the app's C++ as `VN_PRODUCT_ID`, which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the host reads the id instead of writing it again (§2.11 / N12, gate `check_product_ids`). A plugin directory configured outside the product's CMake scope cannot be compared with it; that mismatch is what T29/T32 catch.
+- Boundary: shared root plus product root; within each, the existing BuiltIn/User/AllUsers scopes. The product root exists only when `AppConfig::product_id` is set. The domain is *derived* from the root and is stored nowhere, for the same reason `PluginInfo` carries no domain (§2.14): a second copy can disagree with the root. What the helper does publish is the id it *declared* - as the `VN_PRODUCT_ID` definition the app reads and as the same-named target property - and both are written from one local variable in one function, so a consumer that has to model the product reads the build's answer instead of repeating the literal (the two test suites do exactly that). The helper checks that the id is path-safe and publishes it to the app's C++ as `VN_PRODUCT_ID`, which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the host reads the id instead of writing it again (§2.11 / N12, gate `check_product_ids`). A plugin directory configured outside the product's CMake scope cannot be compared with it; that mismatch is what T29/T32 catch.
 
-### 2.11 Shared product identity, distinct executable identity (G1, G6)
+### 2.11 One product identity, a name per front end (G1, G6)
 
-- What: `vine-cli` uses `AppConfig::name = "Vine"` (process identity and data directory) and `AppInfo::name = "Vine CLI"` (display name and `--version`); `model-viewer` uses the same process identity and names its own display. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links and credits; `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
-- Why: a plugin installed once should be visible to every compatible front end, and a user who disables a plugin in the GUI should not have to disable it again in the CLI. The executable still has to say which front end it is. Two mains setting the same version and links is two answers to one question (G1).
-- Boundary: an OEM or isolated product changes `AppConfig::name`; the framework does not special-case the CLI.
+- What: `vntest` and `vntest-cli` are one product. Both use `AppConfig::name = "Vine"` (process identity and data directory) and both declare `AppConfig::product_id = "vntest"` (one product plugin root); they differ only in `AppInfo::name` - `"Vine Test"` and `"Vine Test CLI"` - which is the display name and the `--version` line. `model-viewer` uses the same process identity and declares its own id. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links and credits; `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
+- Why: a plugin installed once should be visible to every front end of its product, so the id cannot be per-executable; a user who disables a plugin in the GUI should not have to disable it again in the CLI. The executable still has to say which front end it is, and that is a display name, not an id. Two mains setting the same version and links is two answers to one question (G1).
+- Boundary: another product (an OEM build, `model-viewer`) declares a different id and changes `AppConfig::name` if it needs its own data; the framework does not special-case the CLI.
 
 ### 2.12 Conditional contributions first, split only when a contribution cannot be optional (G5, G8, G9)
 
@@ -223,7 +223,7 @@ The resolved profiles today and next:
 - **Constraints** (C5, C6, C8, C9): console subsystem; `argv` not re-tokenised; `--json` for framework queries only; no separate command hierarchy.
 - **Requirements** (R6, R8, R9): pre-boot version/help; explicit exit codes; `--` ends options.
 - **Acceptance** (T7, T8, T10, T13): command dispatch, exit codes, argv separation, SIGINT.
-- **Caveats** (N4, N5): one app per process; default ReadOnly config. SIGINT cancellation is `app-vine-cli.md` F8 and is implemented by the CLI's own watcher (the framework keeps no signal handling).
+- **Caveats** (N4, N5): one app per process; default ReadOnly config. SIGINT cancellation is `app-vntest-cli.md` F8 and is implemented by the CLI's own watcher (the framework keeps no signal handling).
 
 ### 3.1.6 F6 Config persistence
 
@@ -354,7 +354,7 @@ struct PluginRegistration {
 };
 
 // AppConfig gains:
-String product_id; // "vine" / "vine-cli"; stable, path-safe; empty = shared only
+String product_id; // "vine" / "vntest-cli"; stable, path-safe; empty = shared only
 
 enum class CommandAvailabilityReason : std::uint8_t {
     None,
@@ -564,7 +564,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 ### 6.4 The CLI writes the GUI's configuration
 
-- How it fails: `vine-cli --list-plugins` rewrites `plugins.disabled` or another key because shutdown always saves.
+- How it fails: `vntest-cli --list-plugins` rewrites `plugins.disabled` or another key because shutdown always saves.
 - How to detect it: the config file's modification time changes after a read-only query.
 - How to prevent it: `ConfigPersistence::ReadOnly`; `--save-config` is the only opt-in.
 
@@ -667,7 +667,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | Product root -> shared root | every product | no product-only dependency or service, host-neutral static initialization/load, guarded GUI, command requirements |
 | Same domain, another prefix | unchanged | target ABI, dependencies, policy |
 
-- How it fails: an operator copies a product plugin from `plugins/vine/vine-cli/` to `plugins/vine/`, expecting the CLI to load it. The file is discovered, but the binary still links the GUI product's libraries, assumes its services, or declares a dependency that exists only in that product; discovery reports `BlockedByDependency` / `Unavailable`, or `load()` fails.
+- How it fails: an operator copies a product plugin from `plugins/vine/vntest/` to `plugins/vine/`, expecting every product to load it. The file is discovered, but the binary still links its own product's libraries, assumes its services, or declares a dependency that exists only in that product; discovery reports `BlockedByDependency` / `Unavailable`, or `load()` fails.
 - How to detect it: `--list-plugins` shows the new domain but the dependency/ABI state unchanged; the log names the missing dependency or the ABI handshake.
 - How to prevent it: treat relocation as a visibility change only. A shared plugin is built for sharing: same ABI, host-neutral `load()`, shared dependencies, guarded contributions and declared requirements. A product plugin is not portable by moving the file; rebuild/adapt it as shared or keep it product-scoped.
 - **A move leaves the old copy behind**: `vn_add_plugin(... PRODUCT ...)` writes the new module but deletes nothing, and CMake's install rule removes nothing either. In an existing build tree the previous shared copy stays visible to every product (the CLI keeps loading the old `model_viewer` until it is deleted), and an installed tree behaves the same until the package manager removes the file. The root is still the domain - discovery cannot tell a stale copy from a deliberate one. Detect it by comparing `--list-plugins` with the source tree's declared domain, and remove the stale artefact when moving one.
@@ -682,7 +682,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 | # | Option | Why not | ADR |
 | --- | --- | --- | --- |
-| D1 | Make `vine-cli` a plugin inside `Vine` | A plugin cannot own process identity, argv, exit code or avoid the GUI; the complexity moves into the plugin (G1, G7) | none |
+| D1 | Make `vntest-cli` a plugin inside `vntest` | A plugin cannot own process identity, argv, exit code or avoid the GUI; the complexity moves into the plugin (G1, G7) | none |
 | D2 | Add a `CliCommand` hierarchy | Duplicates names, tokens, history, cancellation and events; diverges at the first new flag (G1, G6) | none |
 | D3 | Use `HostKind` as the loadability or availability criterion | Forces a new branch per product kind; capabilities are the fact (G1) | none |
 | D4 | Give every app its own plugin directory as the contract | Splits one distribution artefact; capability metadata is the truth, directories are packaging (G8) | none |
@@ -704,25 +704,25 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | D20 | Put product plugins in the flat shared root | Leaks a product plugin to every app and makes "invisible" depend on policy, not location (G1, G10) | `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md` |
 | D21 | Let a shared plugin depend on a product plugin | Breaks every other product; the shared domain must be closed under its dependencies (G10) | `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md` |
 | D22 | Two CMake entry points (`vn_add_plugin` for shared, `vn_add_app_plugin` for a product) or a separate `DOMAIN` flag | Only the root differs; two entry points copy the build body and a separate flag can contradict `PRODUCT`; the optional keyword already carries the one fact (G1, G4, G8) | `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md` |
-| D23 | Derive the product id from the executable's file name | `CMAKE_DEBUG_POSTFIX` already makes the Debug binary `vine-clid`, and a renamed or copied executable would silently change the domain; the build states the id and publishes it, so nothing depends on what the file is called (G1, G10) | — |
+| D23 | Derive the product id from the executable's file name | `CMAKE_DEBUG_POSTFIX` already makes the Debug binary `vntest-clid`, and a renamed or copied executable would silently change the domain; the build states the id and publishes it, so nothing depends on what the file is called (G1, G10) | — |
 
 ## 8. Tests and Acceptance
 
 | # | Criterion | Test case / command |
 | --- | --- | --- |
 | T1 | A GUI host provides `Widgets`; a CLI host does not | `test_appfw` host-profile case |
-| T2 | `app_shell` loads in the CLI and `show_commands` is `NotApplicable` with the Widgets reason | `vine-cli --list-commands`, then `vine-cli show_commands` (exit 3, no dialog) |
+| T2 | `app_shell` loads in the CLI and `show_commands` is `NotApplicable` with the Widgets reason | `vntest-cli --list-commands`, then `vntest-cli show_commands` (exit 3, no dialog) |
 | T3 | Every state in §2.5 is reported; no `Incompatible` state exists | `test_appfw` fixture matrix |
 | T4 | A blocked dependency names the dependency and its state | fixture `A` → `B` with `B` denied |
 | T5 | Product allow/deny selects roots and pulls dependencies | `test_appfw` policy case |
-| T6 | `app_shell` is loaded in the CLI, not incompatible | `vine-cli --list-plugins` |
+| T6 | `app_shell` is loaded in the CLI, not incompatible | `vntest-cli --list-plugins` |
 | T7 | `NeedsView` returns 3; `show_help`, `list_commands`, `show_render_backends` run in the CLI | `test_cli` command cases |
 | T8 | `--version` constructs no application and creates no data directory | `test_cli` with a temporary `HOME` |
 | T9 | `ReadOnly` leaves the file unchanged; `ReadWrite` writes | `test_appfw` config case |
 | T10 | `argv` is not re-tokenised; `--` ends global options | `test_cli` parser case |
-| T11 | The CLI is a console executable on Windows | CTest smoke `vine-cli --version` with `PASS_REGULAR_EXPRESSION` |
+| T11 | The CLI is a console executable on Windows | CTest smoke `vntest-cli --version` with `PASS_REGULAR_EXPRESSION` |
 | T12 | Plugins deploy without an app target | a scratch project with no product target configures and builds a `PRODUCT` plugin (`vn_add_plugin` probe) |
-| T13 | SIGINT cancels and exits 130 | CTest `vine_cli_sigint`: `test_plugin`'s `test_wait` observes the cancellation, the process exits 130 (POSIX only) |
+| T13 | SIGINT cancels and exits 130 | CTest `vntest_cli_sigint`: `test_plugin`'s `test_wait` observes the cancellation, the process exits 130 (POSIX only) |
 | T14 | The GUI still loads the shell and content plugins and builds views | `test_gui` regression |
 | T15 | `--list-plugins --json` is one valid JSON document | `test_cli` JSON case |
 | T16 | All in-tree plugins load after the ABI bump | `test_appfw` + `test_vsg` |
@@ -730,18 +730,18 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
 | T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `test_cli --list-commands` |
-| T21 | Text/document shell commands run headless | `vine-cli list_commands`, `show_help`, `show_render_backends`, `clear` |
+| T21 | Text/document shell commands run headless | `vntest-cli list_commands`, `show_help`, `show_render_backends`, `clear` |
 | T22 | GUI-only shell commands are `NotApplicable` with the Widgets reason | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` |
-| T23 | A shared plugin is visible in both products | fixture shared plugin; `--list-plugins` in `Vine` and `vine-cli` |
-| T24 | A product plugin is visible only in its product | fixture product plugin under `plugins/vine/vine-cli`; absent from `Vine` |
+| T23 | A shared plugin is visible in both products | fixture shared plugin; `--list-plugins` in `vntest` and `vntest-cli` |
+| T24 | A product plugin is visible only in its product | fixture product plugin under `plugins/vine/vntest`; absent from `model-viewer` |
 | T25 | BuiltIn > User > AllUsers first, then Product over Shared at the same scope; the loser is `Shadowed` | fixture copies in shared/product and built-in/user roots |
 | T26 | A shared plugin depending on a product-only plugin is blocked with a cross-domain detail | fixture shared `A` -> product `B` |
 | T27 | A product plugin may depend on a shared plugin | fixture product `A` -> shared `B` |
 | T28 | `--list-plugins` reports domain, scope, product and `shadowed_by`; install honors the domain | `test_cli` + `test_appfw` |
 | T29 | An empty `product_id` scans only the shared domain; a mismatched id leaves the product plugin absent | `test_appfw` product-id case |
-| T30 | A shared plugin copied to a product root is visible only there and still loads | fixture shared `A` in `plugins/vine/vine-cli` |
+| T30 | A shared plugin copied to a product root is visible only there and still loads | fixture shared `A` in `plugins/vine/vntest` |
 | T31 | A product plugin with a product-only dependency copied to the shared root is `BlockedByDependency` | fixture product `A` -> product-only `B`, both moved shared |
-| T32 | A `PRODUCT` plugin target deploys under `plugins/vine/<id>` in the build tree and still resolves `lib/`; a shared target keeps its root | CTest `vine_cli_product_plugin`: builds `tests/test_cli/product_plugin`, then asserts `--list-plugins --json` reports the fixture as `product` / `vine-cli` / `loaded` |
+| T32 | A `PRODUCT` plugin target deploys under `plugins/vine/<id>` in the build tree and still resolves `lib/`; a shared target keeps its root | CTest `vntest_cli_product_plugin`: builds `tests/test_cli/product_plugin`, then asserts `--list-plugins --json` reports the fixture as `product` / `vntest` / `loaded` |
 | T33 | `model_viewer` deploys under `plugins/vine/model-viewer`, the product executable is named `model-viewer`, and `app_shell` stays in the shared root | CTest `model_viewer_product_layout`: asserts the build-tree paths of `model_viewer`, `ModelViewer` and `app_shell` |
 | T34 | A product's id is stated by the build only | CTest `check_product_ids`: the id `vn_add_product(... ID <id>)` declares must not appear as a literal under `src/apps/<app>`, and every `.product_id` assignment there must name `apps::kProductId`; the app reads it from the build |
 
@@ -751,7 +751,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9) and the shared/product domains (F10) are implemented, with the plugin ABI at 14u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `model_viewer`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
 
-The prefix installs three front ends - `Vine`, `vine-cli` and `model-viewer` - sharing `AppConfig::name = "Vine"` (data directory, registrations, user preference) and differing in `product_id` and display name. `Vine` sets no product id and scans the shared domain only; `vine-cli` scans the shared domain plus `plugins/vine/apps/vine-cli`; `model-viewer` scans the shared domain plus `plugins/vine/apps/model-viewer`, which is where its `model_viewer` plugin lives. `vn_add_product` writes each executable's subsystem, name, folder and install rule; `vn_add_plugin` derives the plugin roots from the runtime/install layout, and the shared identity unit under `src/apps/common` carries the facts every front end shares. The CLI's SIGINT cancellation (`app-vine-cli.md` F8) is implemented by the CLI's own watcher, not by the framework: the handler only wakes the application thread, which cancels the live chains, unblocks a pending read and exits 130.
+The prefix installs three front ends - `vntest`, `vntest-cli` and `model-viewer` - sharing `AppConfig::name = "Vine"` (data directory, registrations, user preference). The two `vntest` front ends declare `product_id = "vntest"` and scan the shared domain plus `plugins/vine/vntest`, which is where the product's own content (`demo_plugin`, `test_plugin`) lives; `model-viewer` declares `model-viewer` and scans the shared domain plus `plugins/vine/model-viewer`, which is where its `model_viewer` plugin lives. `vn_add_product` writes each executable's subsystem, name, folder and install rule; `vn_add_plugin` derives the plugin roots from the runtime/install layout, and the shared identity unit under `src/apps/common` carries the facts every front end shares. The CLI's SIGINT cancellation (`app-vntest-cli.md` F8) is implemented by the CLI's own watcher, not by the framework: the handler only wakes the application thread, which cancels the live chains, unblocks a pending read and exits 130.
 
 ### 9.2 Known Gaps and Backlog
 
@@ -790,7 +790,7 @@ The prefix installs three front ends - `Vine`, `vine-cli` and `model-viewer` - s
 - `app_shell/src/commands/ShadingModeCommands.cpp`: the five display-mode commands; `NeedsView` only, with a `gui::View3D` cast as the ability check.
 - `VineProductHelper.cmake`: `vn_add_product` (subsystem, name, folder, install rule). `VinePluginHelper.cmake`: `vn_add_plugin` and the root/RUNPATH rule.
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the facts every front end shares.
-- `src/apps/vine-cli`: the console product (`main.cpp`, CMake target); `src/apps/vine`: the GUI product; `src/apps/model-viewer`: the model-viewer product (`model-viewer` executable, product id `model-viewer`).
+- `src/apps/vntest-cli`: the console front end (`main.cpp`, CMake target); `src/apps/vntest`: the GUI front end of the same product; `src/apps/model-viewer`: the model-viewer product (`model-viewer` executable, product id `model-viewer`).
 - `sdk/vine/appfw/cli/CliOptions.hpp`, `CliApplication.hpp`, `CliAppBuilder.hpp`: the CLI surface; `src/cli/CliApplication.cpp`, `CliOptions.cpp`, `CliAppBuilder.cpp`, `CliOutput.cpp`, `CliReplCommand.cpp`: its implementation.
 - `command_export.hpp`: the module command queue behind `VN_DECLARE_COMMAND`, copied into each `CommandManager`.
 - Tests: `tests/test_appfw`, `tests/test_cli`, `tests/test_gui`.
@@ -807,8 +807,8 @@ src/fw/appfw/src/cli/CliOptions.cpp
 src/fw/appfw/src/cli/CliAppBuilder.cpp
 src/fw/appfw/src/cli/CliOutput.cpp
 src/fw/appfw/src/cli/CliReplCommand.cpp
-src/apps/vine-cli/main.cpp
-src/apps/vine-cli/CMakeLists.txt
+src/apps/vntest-cli/main.cpp
+src/apps/vntest-cli/CMakeLists.txt
 src/apps/model-viewer/main.cpp
 src/apps/model-viewer/CMakeLists.txt
 src/fw/appfw/sdk/vine/appfw/gui/View3D.hpp
@@ -834,7 +834,7 @@ The product-identity unit is `src/apps/common` (`apps::productConfig()`, `apps::
 - `appfw-app-info.md` §2.2: the display-name fallback.
 - `appfw-command-arguments.md` §2.1, §2.3, §2.5: tokenising, dispatch and the interactive fallback.
 - `appfw-startup-phases.md` §2.1, §3.1.3: the beats and plugin loading.
-- `app-vine-cli.md`: the product design.
+- `app-vntest-cli.md`: the product design.
 - `../backlog/appfw-cli.md`: open items.
 - `.github/copilot-instructions.md`: G1–G13.
 

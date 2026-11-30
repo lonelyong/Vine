@@ -86,6 +86,9 @@ foreach(fixture vn_plugin_fixture_legacy vn_plugin_fixture_future vn_plugin_fixt
 endforeach()
 
 target_compile_definitions(${TEST_NAME} PRIVATE
+    # The suite models the installed host, so it declares the same product id - read from the product target instead of
+    # repeated here, or the two would drift apart silently (appfw-app-hosts.md N12).
+    VN_TEST_PRODUCT_ID="$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>"
     VN_LEGACY_ABI_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_legacy>"
     VN_FUTURE_ABI_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_future>"
     VN_CHAIN_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_chain>"
@@ -97,15 +100,28 @@ add_dependencies(${TEST_NAME} vn_plugin_fixture_legacy vn_plugin_fixture_future 
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
-# The model-viewer product is a declaration (vn_add_product ID + vn_add_plugin PRODUCT): pin the layout in the build
-# tree so a mistyped or missing id fails here instead of at run time (an unscanned product root is silent - N12).
+# A product's layout is a declaration (vn_add_product ID/NAME + vn_add_plugin PRODUCT): pin each one in the build tree
+# so a mistyped or missing id fails here instead of at run time (an unscanned product root is silent - N12).
 add_test(NAME model_viewer_product_layout
     COMMAND ${CMAKE_COMMAND}
         -DPLUGIN=$<TARGET_FILE:model_viewer>
+        -DPRODUCT=model-viewer
         -DAPP=$<TARGET_FILE:ModelViewer>
+        -DAPP_NAME=model-viewer
         -DSHARED=$<TARGET_FILE:app_shell>
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/ModelViewerProductLayout.cmake)
-add_dependencies(${TEST_NAME} ModelViewer model_viewer app_shell)
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
+
+# The test harness' own product: demo_plugin is installed into plugins/vine/<id>, the GUI front end is named after the
+# id, and the shell every product loads stays shared.
+add_test(NAME vntest_product_layout
+    COMMAND ${CMAKE_COMMAND}
+        -DPLUGIN=$<TARGET_FILE:demo_plugin>
+        -DPRODUCT=$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>
+        -DAPP=$<TARGET_FILE:VnTest>
+        -DAPP_NAME=vntest
+        -DSHARED=$<TARGET_FILE:app_shell>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
+add_dependencies(${TEST_NAME} ModelViewer model_viewer VnTest demo_plugin app_shell)
 
 # 这个用例会创建真实的 QWidget：在 ctest 下强制用 offscreen 平台，
 # 否则 WSLg / 远程桌面里会弹出一堆窗口（被中断时会留下卡死的窗口）。

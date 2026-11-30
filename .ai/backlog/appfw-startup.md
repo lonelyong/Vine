@@ -100,7 +100,7 @@ The shape:
   `VsgBackendPluginTest.TheConstructorBuildsTheApplicationFromItsConfig` in `test_vsg` (`persist_config=false` ⇒
   `configFile()` is empty).
 - Verified this round: `ninja` green in both the Debug and Release trees; `test_gui` 219 (217+2), `test_vsg` 452 (451+1)
-  and `test_asyncqt` 2 all green; the startup log of the real `bin/Vine` identical to before the change
+  and `test_asyncqt` 2 all green; the startup log of the real `bin/vntest` identical to before the change
   (`startup work starting 10 ms …`, `Pending -> Attached -> Presenting`).
 
 ## Item 2: startup phases advanced by "a startup event + virtual functions" - **landed (2026-09-26)**

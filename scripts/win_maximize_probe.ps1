@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Maximize a running Vine window, so the resize path can be observed on Windows.
+    Maximize a running vntest window, so the resize path can be observed on Windows.
 
 .DESCRIPTION
     The Windows counterpart of the X11 pixel probe (scripts/xwin2ppm.py): it gives a repeatable way to
@@ -20,13 +20,13 @@
 
 .EXAMPLE
     cd build/bin/Debug
-    cmd /c "Vine.exe > trace.txt 2>&1"      # in another shell, or with Start-Process
+    cmd /c "vntest.exe > trace.txt 2>&1"      # in another shell, or with Start-Process
     pwsh scripts/win_maximize_probe.ps1 -WaitSeconds 8
     pwsh scripts/win_maximize_probe.ps1 -ShowCommand 9      # back to the restored size
     pwsh scripts/win_maximize_probe.ps1 -ShotPath shot.png  # and capture the client area
 #>
 param(
-    [string]$ProcessName = 'Vine',
+    [string]$ProcessName = 'vntest',
     # How long to wait for the application to start (and build its first frames) before maximizing.
     [int]$WaitSeconds = 8,
     # 3 = SW_MAXIMIZE, 9 = SW_RESTORE (the two directions a resize is measured in).

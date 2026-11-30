@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-29
-- Related: `../design/appfw-app-hosts.md`, `../design/appfw-command-manager.md`, `../design/appfw-command-binding.md`, `../design/app-vine-cli.md`, `ADR-2026-11-29-command-availability-is-declared.md` (partly superseded), `ADR-2026-10-24-command-target.md`
+- Related: `../design/appfw-app-hosts.md`, `../design/appfw-command-manager.md`, `../design/appfw-command-binding.md`, `../design/app-vntest-cli.md`, `ADR-2026-11-29-command-availability-is-declared.md` (partly superseded), `ADR-2026-10-24-command-target.md`
 
 ## Background
 

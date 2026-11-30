@@ -4,13 +4,13 @@
 # The fixture (tests/test_cli/product_plugin) links two libraries no other module in the process loads:
 #   * libcli_fixture_dep in <build>/lib, marked VN_HOST_SHIPPED - reached through the product root's RUNPATH depth;
 #   * libcli_private_dep, built OUTSIDE every RUNPATH directory - reached only through the copy vn_add_plugin deploys
-#     into plugins/vine/vine-cli/cli_product_fixture/ (appfw-plugin-system.md 2.6 / F10 / T11).
+#     into plugins/vine/<id>/cli_product_fixture/ (appfw-plugin-system.md 2.6 / F10 / T11).
 # "loaded" therefore proves both rules in one observation; the metadata carries both markers.
 if(NOT DEFINED CLI)
     message(FATAL_ERROR "ProductPluginDeploys.cmake: CLI is not set")
 endif()
-if(NOT DEFINED PLUGIN_ROOT OR NOT DEFINED LIB_DIR)
-    message(FATAL_ERROR "ProductPluginDeploys.cmake: PLUGIN_ROOT / LIB_DIR are not set")
+if(NOT DEFINED PLUGIN_ROOT OR NOT DEFINED LIB_DIR OR NOT DEFINED PRODUCT_ID)
+    message(FATAL_ERROR "ProductPluginDeploys.cmake: PLUGIN_ROOT / LIB_DIR / PRODUCT_ID are not set")
 endif()
 
 execute_process(COMMAND "${CLI}" --no-config --list-plugins --json
@@ -18,7 +18,7 @@ execute_process(COMMAND "${CLI}" --no-config --list-plugins --json
     OUTPUT_VARIABLE output
     ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
-    message(FATAL_ERROR "vine-cli --list-plugins failed (${result}):\n${errors}")
+    message(FATAL_ERROR "${CLI} --list-plugins failed (${result}):\n${errors}")
 endif()
 
 string(JSON plugin_count ERROR_VARIABLE json_error LENGTH "${output}" plugins)
@@ -49,8 +49,8 @@ if(NOT fixture_domain STREQUAL "product")
         "cli_product_fixture is not in the product domain (got '${fixture_domain}'); the PRODUCT keyword did not move "
         "the output directory.\n${output}")
 endif()
-if(NOT fixture_product STREQUAL "vine-cli")
-    message(FATAL_ERROR "cli_product_fixture names product '${fixture_product}', expected 'vine-cli'.\n${output}")
+if(NOT fixture_product STREQUAL PRODUCT_ID)
+    message(FATAL_ERROR "cli_product_fixture names product '${fixture_product}', expected '${PRODUCT_ID}'.\n${output}")
 endif()
 # "loaded" means dlopen() succeeded; the fixture's dependency lives in <build>/lib and nothing else loaded it, so this
 # also proves the product root RUNPATH reached lib/.
@@ -82,4 +82,4 @@ if(NOT fixture_description MATCHES "resolved from the plugin's own directory")
         "imports did not resolve through its own directory.\n${output}")
 endif()
 
-message(STATUS "T32: product plugin deployed under plugins/vine/vine-cli, loaded with its lib/ and private dependencies")
+message(STATUS "T32: product plugin deployed under plugins/vine/${PRODUCT_ID}, loaded with its lib/ and private dependencies")

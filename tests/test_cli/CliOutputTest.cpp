@@ -52,12 +52,12 @@ PluginEntry pluginEntry()
 CliListingContext context()
 {
     CliListingContext value;
-    value.product                  = u8"Vine CLI";
-    value.product_id               = u8"vine-cli";
+    value.product                  = u8"Vine Test CLI";
+    value.product_id               = String::fromUtf8(VN_TEST_PRODUCT_ID);
     value.host_kind                = HostKind::Console;
     value.capabilities             = HostCapability::None;
     value.plugin_directory         = std::filesystem::path("/opt/vine/plugins/vine");
-    value.product_plugin_directory = std::filesystem::path("/opt/vine/plugins/vine/vine-cli");
+    value.product_plugin_directory = std::filesystem::path("/opt/vine/plugins/vine/vntest");
     return value;
 }
 
@@ -81,7 +81,7 @@ TEST(CliOutputTest, PluginTextNamesTheStateDomainScopeAndPath)
     EXPECT_NE(text.find("builtin"), std::string::npos);
     EXPECT_NE(text.find("loaded"), std::string::npos);
     EXPECT_NE(text.find("/opt/vine/plugins/vine/app_shell.so"), std::string::npos);
-    EXPECT_NE(text.find("vine-cli"), std::string::npos);
+    EXPECT_NE(text.find("vntest"), std::string::npos);
 }
 
 TEST(CliOutputTest, PluginJsonCarriesEveryListingFact)
@@ -89,8 +89,8 @@ TEST(CliOutputTest, PluginJsonCarriesEveryListingFact)
     const PluginEntry entry = pluginEntry();
     const QJsonObject root  = parseObject(vn::appfw::cliPluginListJson(context(), std::span<const PluginEntry>(&entry, 1)));
 
-    EXPECT_EQ(root.value("product").toString(), QStringLiteral("Vine CLI"));
-    EXPECT_EQ(root.value("product_id").toString(), QStringLiteral("vine-cli"));
+    EXPECT_EQ(root.value("product").toString(), QStringLiteral("Vine Test CLI"));
+    EXPECT_EQ(root.value("product_id").toString(), QString::fromUtf8(VN_TEST_PRODUCT_ID));
 
     const QJsonArray plugins = root.value("plugins").toArray();
     ASSERT_EQ(plugins.size(), 1);

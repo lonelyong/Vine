@@ -182,7 +182,10 @@ class GuiEnv : public ::testing::Environment {
         // 用测试子类是为了拿到受保护的启动收尾钩子（见 fixtures/TestGuiApplication.hpp）。
         vn::appfw::AppConfig config;
         config.name = u8"test_gui";
-        app         = std::make_unique<TestGuiApplication>(config, 1, argv);
+        // The suite exercises the installed host, so it declares the host's product id: demo_plugin and test_plugin
+        // are installed under plugins/vine/<id>, and a process without an id discovers neither (N12).
+        config.product_id = vn::String::fromUtf8(VN_TEST_PRODUCT_ID);
+        app               = std::make_unique<TestGuiApplication>(config, 1, argv);
 
         std::filesystem::remove(config_file, ec);
     }
@@ -7275,14 +7278,31 @@ const vn::appfw::PluginRegistration* findRegistration(const std::vector<vn::appf
     return nullptr;
 }
 
-/// 找到一个插件库文件（用于"安装到别处"的测试），找不到返回空路径。
+/// Finds a plugin library in the tree the host scans: the shared root, then the product roots one level below it.
+/// A plugin's root is the build's fact (vn_add_plugin PRODUCT), so the lookup follows the tree instead of naming a
+/// product in the test - and a plugin that moved roots is still found, which keeps the skip guard honest (N12).
 std::filesystem::path findPluginLibrary(const char* stem)
 {
+    const auto matches = [stem](const std::filesystem::path& path) {
+        return path.stem().string().rfind(stem, 0) == 0;
+    };
+
     std::error_code ec;
-    const auto      dir = vn::appfw::PluginManager::builtInPluginDirectory();
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (entry.is_regular_file() && entry.path().stem().string().rfind(stem, 0) == 0) {
+    const auto      root = vn::appfw::PluginManager::builtInPluginDirectory();
+
+    for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+        if (entry.is_regular_file() && matches(entry.path())) {
             return entry.path();
+        }
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+        if (!entry.is_directory(ec)) {
+            continue;
+        }
+        for (const auto& nested : std::filesystem::directory_iterator(entry.path(), ec)) {
+            if (nested.is_regular_file() && matches(nested.path())) {
+                return nested.path();
+            }
         }
     }
     return {};
@@ -7522,25 +7542,9 @@ constexpr char8_t s_dependent_plugin[] = u8"test_plugin"; // 依赖 app_shell �
 /// 没有构建插件时跳过，而不是失败或空跑。
 bool builtInPluginDirectoryReady()
 {
-    std::error_code ec;
-    const auto      dir = vn::appfw::PluginManager::builtInPluginDirectory();
-    if (!std::filesystem::is_directory(dir, ec)) {
-        return false;
-    }
-
-    const auto hasLibrary = [&dir, &ec](const char* stem) {
-        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-            if (!entry.is_regular_file()) {
-                continue;
-            }
-            if (entry.path().stem().string().rfind(stem, 0) == 0) {
-                return true;
-            }
-        }
-        return false;
-    };
-
-    return hasLibrary("app_shell") && hasLibrary("test_plugin");
+    // The same lookup the sandbox uses, so a plugin that lives in the product root still counts as built instead of
+    // skipping the whole plugin suite silently.
+    return !findPluginLibrary("app_shell").empty() && !findPluginLibrary("test_plugin").empty();
 }
 
 } // namespace
@@ -8437,17 +8441,17 @@ TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
     const auto      root = std::filesystem::temp_directory_path() / "vn_plugin_product_root";
     std::filesystem::remove_all(root, ec);
     ASSERT_FALSE(copyPluginLibrary("test_plugin", root).empty()) << "共享根里的插件";
-    ASSERT_FALSE(copyPluginLibrary("app_shell", root / "vine-cli").empty()) << "产品根里的插件";
+    ASSERT_FALSE(copyPluginLibrary("app_shell", root / VN_TEST_PRODUCT_ID).empty()) << "产品根里的插件";
     {
         BuiltInPluginDirectoryScope built_in(root);
         {
-            ProductIdScope product_id(u8"vine-cli");
+            ProductIdScope product_id(vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
             pm->rescan();
             const auto  entries = pm->pluginEntries();
             const auto* product = findPluginEntry(entries, u8"app_shell");
             ASSERT_NE(product, nullptr) << "产品根必须被本产品扫描";
             EXPECT_EQ(product->domain, vn::appfw::PluginDomain::Product);
-            EXPECT_TRUE(product->product_id == u8"vine-cli");
+            EXPECT_TRUE(product->product_id == vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
             EXPECT_EQ(product->state, vn::appfw::PluginState::Discovered);
 
             const auto* shared = findPluginEntry(entries, u8"test_plugin");
@@ -8457,6 +8461,10 @@ TEST(PluginLifecycleTest, ProductRootIsScannedOnlyByItsOwnProduct)
         }
 
         // 没有产品 id：产品根整棵不被扫描；共享插件仍在，但它的依赖不可用。
+        // The test process now declares the host's id (GuiEnv), so "no product id" is a scope of its own rather than
+        // whatever the previous scope left behind. Braces, not parentheses: `ProductIdScope x(vn::String());` would
+        // declare a function instead of a scope object.
+        ProductIdScope no_product{ vn::String() };
         pm->rescan();
         const auto  entries = pm->pluginEntries();
         EXPECT_EQ(findPluginEntry(entries, u8"app_shell"), nullptr) << "没有 product_id 时不得扫描产品根";
@@ -8498,12 +8506,12 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
     const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
     ASSERT_FALSE(shared_id.empty());
 
-    ProductIdScope product_id(u8"vine-cli");
+    ProductIdScope product_id(vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
     const auto     product_id_value =
         pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
     ASSERT_FALSE(product_id_value.empty());
 
-    // 注册报告 domain、product 与根：产品注册落在 products/vine-cli/installed.d，且在同一作用域内先于共享根。
+    // 注册报告 domain、product 与根：产品注册落在 products/<product_id>/installed.d，且在同一作用域内先于共享根。
     const auto registrations = pm->pluginRegistrations();
     const auto product_reg   = std::find_if(registrations.begin(), registrations.end(), [](const vn::appfw::PluginRegistration& registration) {
         return registration.domain == vn::appfw::PluginDomain::Product;
@@ -8516,18 +8524,18 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
     EXPECT_LT(std::distance(registrations.begin(), product_reg), std::distance(registrations.begin(), shared_reg))
         << "同一作用域内产品根先于共享根";
     EXPECT_EQ(product_reg->scope, vn::appfw::PluginScope::User);
-    EXPECT_TRUE(product_reg->product_id == u8"vine-cli");
+    EXPECT_TRUE(product_reg->product_id == vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
     const std::string product_file(reinterpret_cast<const char*>(product_reg->file.data()), product_reg->file.size());
     EXPECT_NE(product_file.find("products"), std::string::npos) << product_file;
-    EXPECT_NE(product_file.find("vine-cli"), std::string::npos) << product_file;
+    EXPECT_NE(product_file.find(VN_TEST_PRODUCT_ID), std::string::npos) << product_file;
 
     pm->rescan();
     const auto entries = pm->pluginEntries();
     const auto copies  = pluginEntriesNamed(entries, u8"app_shell");
     ASSERT_EQ(copies.size(), 2u) << "赢家与副本都要列出";
     EXPECT_EQ(copies[0]->domain, vn::appfw::PluginDomain::Product) << "同作用域内产品压过共享";
-    // 两个域各有一个 bundle：<数据>/plugins/app_shell 与 <数据>/products/vine-cli/plugins/app_shell。
-    const auto product_bundle = app->dataDirectory() / "products" / "vine-cli" / "plugins" / "app_shell" / product_source.filename();
+    // 两个域各有一个 bundle：<数据>/plugins/app_shell 与 <数据>/products/<product_id>/plugins/app_shell。
+    const auto product_bundle = app->dataDirectory() / "products" / VN_TEST_PRODUCT_ID / "plugins" / "app_shell" / product_source.filename();
     EXPECT_TRUE(std::filesystem::is_regular_file(product_bundle));
     EXPECT_TRUE(copies[0]->path == product_bundle) << "赢家是安装出来的产品 bundle";
     EXPECT_EQ(copies[1]->state, vn::appfw::PluginState::Shadowed);
@@ -8579,7 +8587,7 @@ TEST(PluginLifecycleTest, SharedPluginIsBlockedByAProductOnlyDependency)
     const auto chain_registration = pm->installPlugin(vn::String(chain_lib.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
     ASSERT_FALSE(chain_registration.empty());
 
-    ProductIdScope product_id(u8"vine-cli");
+    ProductIdScope product_id(vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
     const auto     product_registration =
         pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
     ASSERT_FALSE(product_registration.empty());
@@ -8642,7 +8650,7 @@ TEST(PluginLifecycleTest, ProductPluginMayDependOnASharedPlugin)
     const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
     ASSERT_FALSE(shared_id.empty());
 
-    ProductIdScope product_id(u8"vine-cli");
+    ProductIdScope product_id(vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
     const auto     product_registration =
         pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
     ASSERT_FALSE(product_registration.empty());

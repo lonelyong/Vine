@@ -1,4 +1,4 @@
-﻿set(APP_TARGET_NAME Vine)
+﻿set(APP_TARGET_NAME VnTest)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 qt_standard_project_setup()
@@ -13,9 +13,11 @@ if(MSVC)
     target_compile_options(${APP_TARGET_NAME} PRIVATE /utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus)
 endif()
 
-# The product contract - windowed subsystem, folder, install rule - is one statement (see VineProductHelper.cmake).
-# This product sets no id: it scans the shared plugin domain only and keeps the executable name Vine.
-vn_add_product(${APP_TARGET_NAME} GUI)
+# The product contract - windowed subsystem, executable name, folder, install rule - is one statement (see
+# VineProductHelper.cmake). The id names the product plugin root plugins/vine/vntest, which is where this harness' own
+# content plugins (demo_plugin, test_plugin) are installed; app_shell and the render backend stay in the shared root
+# because every product loads them.
+vn_add_product(${APP_TARGET_NAME} GUI ID vntest)
 
 target_link_libraries(${APP_TARGET_NAME} PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets

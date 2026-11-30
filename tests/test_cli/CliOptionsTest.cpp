@@ -190,26 +190,36 @@ TEST(CliOptionsTest, ApplyToSelectsReadWriteOnRequest)
 TEST(CliOptionsTest, VersionTextCarriesProductFrameworkAndAbi)
 {
     AppInfo info;
-    info.name    = u8"Vine CLI";
+    info.name    = u8"Vine Test CLI";
     info.version = u8"2.3.4";
 
     const std::string version = text(vn::appfw::cliVersionText(info));
-    EXPECT_NE(version.find("Vine CLI 2.3.4"), std::string::npos);
+    EXPECT_NE(version.find("Vine Test CLI 2.3.4"), std::string::npos);
     EXPECT_NE(version.find("framework"), std::string::npos);
     EXPECT_NE(version.find("plugin ABI"), std::string::npos);
+}
+
+TEST(CliOptionsTest, VersionTextWithoutAProductNameStartsAtTheVersion)
+{
+    // The framework names no product: an unnamed host must not borrow one (G1 - the name has one owner, the host).
+    AppInfo info;
+    info.version = u8"2.3.4";
+
+    const std::string version = text(vn::appfw::cliVersionText(info));
+    EXPECT_EQ(version.rfind("2.3.4", 0), 0u) << version;
 }
 
 TEST(CliOptionsTest, VersionJsonIsOneObject)
 {
     AppInfo info;
-    info.name    = u8"Vine CLI";
+    info.name    = u8"Vine Test CLI";
     info.version = u8"2.3.4";
 
     const QJsonDocument document =
         QJsonDocument::fromJson(QByteArray::fromStdString(vn::appfw::cliVersionJson(info).as_std_str()));
     ASSERT_TRUE(document.isObject());
     const QJsonObject root = document.object();
-    EXPECT_EQ(root.value("name").toString(), QStringLiteral("Vine CLI"));
+    EXPECT_EQ(root.value("name").toString(), QStringLiteral("Vine Test CLI"));
     EXPECT_EQ(root.value("version").toString(), QStringLiteral("2.3.4"));
     EXPECT_FALSE(root.value("framework").toString().isEmpty());
     EXPECT_GT(root.value("plugin_abi").toInt(), 0);
@@ -217,8 +227,8 @@ TEST(CliOptionsTest, VersionJsonIsOneObject)
 
 TEST(CliOptionsTest, HelpTextNamesTheProgramAndTheOptions)
 {
-    const std::string help = text(vn::appfw::cliHelpText(String(u8"vine-cli")));
-    EXPECT_NE(help.find("Usage: vine-cli"), std::string::npos);
+    const std::string help = text(vn::appfw::cliHelpText(String(u8"vntest-cli")));
+    EXPECT_NE(help.find("Usage: vntest-cli"), std::string::npos);
     EXPECT_NE(help.find("--list-plugins"), std::string::npos);
     EXPECT_NE(help.find("--no-plugins"), std::string::npos);
     EXPECT_NE(help.find("--save-config"), std::string::npos);

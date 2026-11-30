@@ -73,9 +73,9 @@ fw::AppConfig testConfig()
 {
     fw::AppConfig config;
     config.name                 = u8"test_cli";
-    config.product_id           = u8"vine-cli";
+    config.product_id           = String::fromUtf8(VN_TEST_PRODUCT_ID);
     config.built_in_plugin_dir  = std::filesystem::path(VN_CLI_PLUGIN_DIR);
-    config.info.name            = u8"Vine CLI";
+    config.info.name            = u8"Vine Test CLI";
     config.info.version         = u8"1.0.0";
     return config;
 }
@@ -92,7 +92,7 @@ RunOutcome runCli(std::vector<String> tokens)
         return outcome;
     }
 
-    static char arg0[]  = "vine-cli";
+    static char arg0[]  = "vntest-cli";
     static char* argv[] = { arg0, nullptr };
 
     StreamCapture capture;
@@ -222,7 +222,7 @@ TEST(CliApplicationTest, ListPluginsReportsLoadedSharedPlugins)
     const QJsonObject root    = parseJson(outcome.out);
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
-    EXPECT_EQ(root.value("product_id").toString(), QStringLiteral("vine-cli"));
+    EXPECT_EQ(root.value("product_id").toString(), QString::fromUtf8(VN_TEST_PRODUCT_ID));
 
     const QJsonObject shell = pluginRow(root, QStringLiteral("app_shell"));
     EXPECT_EQ(shell.value("state").toString(), QStringLiteral("loaded"));

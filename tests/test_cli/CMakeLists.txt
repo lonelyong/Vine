@@ -17,17 +17,20 @@ target_link_libraries(${TEST_NAME}
 # must stay headless-safe. model_viewer is built here for compile coverage, but it is deployed under the
 # model-viewer product root, so the CLI does not discover it (appfw-app-hosts.md §2.14).
 target_compile_definitions(${TEST_NAME} PRIVATE
-    VN_CLI_PLUGIN_DIR="$<TARGET_FILE_DIR:app_shell>")
+    VN_CLI_PLUGIN_DIR="$<TARGET_FILE_DIR:app_shell>"
+    # The id the host under test declares, read from the product target: the fixture and the suite must model the same
+    # product, and restating the literal would let the two drift apart silently (appfw-app-hosts.md N12).
+    VN_TEST_PRODUCT_ID="$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>")
 
 add_dependencies(${TEST_NAME}
-    VineCli
+    VnTestCli
     app_shell
     demo_plugin
     model_viewer
     gfx_backend_vk
     test_plugin)
 
-# T32 fixture: a plugin built for the CLI product domain, deployed by vn_add_plugin(... PRODUCT vine-cli NO_INSTALL).
+# T32 fixture: a plugin built for the product domain, deployed by vn_add_plugin(... PRODUCT <id> NO_INSTALL).
 # Built before the suite so the in-process host tests see a deterministic plugin tree.
 add_subdirectory(product_plugin)
 add_dependencies(${TEST_NAME} cli_product_fixture CliFixtureDep CliPrivateDep)
@@ -35,35 +38,36 @@ add_dependencies(${TEST_NAME} cli_product_fixture CliFixtureDep CliPrivateDep)
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
 # Process-level smoke tests: the console subsystem and the pre-boot answers, exercised through the installed contract.
-# The version line also pins the shared product identity: "Vine CLI <project version>" comes from src/apps/common.
-add_test(NAME vine_cli_version COMMAND $<TARGET_FILE:VineCli> --version)
-set_tests_properties(vine_cli_version PROPERTIES PASS_REGULAR_EXPRESSION "Vine CLI [0-9]+\\.[0-9]+\\.[0-9]+")
+# The version line also pins the shared product identity: "Vine Test CLI <project version>" comes from src/apps/common.
+add_test(NAME vntest_cli_version COMMAND $<TARGET_FILE:VnTestCli> --version)
+set_tests_properties(vntest_cli_version PROPERTIES PASS_REGULAR_EXPRESSION "Vine Test CLI [0-9]+\\.[0-9]+\\.[0-9]+")
 
-add_test(NAME vine_cli_list_commands COMMAND $<TARGET_FILE:VineCli> --list-commands)
-set_tests_properties(vine_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "list_commands")
+add_test(NAME vntest_cli_list_commands COMMAND $<TARGET_FILE:VnTestCli> --list-commands)
+set_tests_properties(vntest_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "list_commands")
 
-# T32: the PRODUCT plugin target deploys under plugins/vine/vine-cli, a shared target keeps its root, and the
-# product root resolves lib/ (the fixture links a library nothing else loads).
-add_test(NAME vine_cli_product_plugin
+# T32: the PRODUCT plugin target deploys under plugins/vine/<id>, a shared target keeps its root, and the product root
+# resolves lib/ (the fixture links a library nothing else loads).
+add_test(NAME vntest_cli_product_plugin
     COMMAND ${CMAKE_COMMAND}
-        -DCLI=$<TARGET_FILE:VineCli>
+        -DCLI=$<TARGET_FILE:VnTestCli>
         -DPLUGIN_ROOT=$<TARGET_FILE_DIR:cli_product_fixture>
         -DLIB_DIR=$<TARGET_FILE_DIR:CliFixtureDep>
+        -DPRODUCT_ID=$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductPluginDeploys.cmake)
 
-# T11 (app-vine-cli.md F8): Ctrl-C cancels the live chain through test_plugin's test_wait and the process exits 130.
+# T11 (app-vntest-cli.md F8): Ctrl-C cancels the live chain through test_plugin's test_wait and the process exits 130.
 # The script needs a POSIX shell to deliver the signal to a child, so the test exists only on POSIX.
 if(NOT WIN32)
-    add_test(NAME vine_cli_sigint
+    add_test(NAME vntest_cli_sigint
         COMMAND ${CMAKE_COMMAND}
-            -DCLI=$<TARGET_FILE:VineCli>
+            -DCLI=$<TARGET_FILE:VnTestCli>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/SigintCancels.cmake)
 endif()
 
 # T8: the pre-boot answers create no data directory. The script redirects HOME/XDG/APPDATA into one temp root and
 # fails if anything appears below it.
-add_test(NAME vine_cli_preboot_creates_no_data
+add_test(NAME vntest_cli_preboot_creates_no_data
     COMMAND ${CMAKE_COMMAND}
-        -DCLI=$<TARGET_FILE:VineCli>
+        -DCLI=$<TARGET_FILE:VnTestCli>
         -DROOT=${CMAKE_CURRENT_BINARY_DIR}/preboot-home
         -P ${CMAKE_CURRENT_SOURCE_DIR}/VersionCreatesNoData.cmake)

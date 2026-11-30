@@ -15,7 +15,7 @@ Supporting another language otherwise means editing the source.
 
 ### 1.2 Goals
 
-- Translate **interface text** only: appfw (command results, `UserIO` prompts, startup and progress lines) and its UI plugins (app_shell included); the current Vine executable has no translatable text of its own.
+- Translate **interface text** only: appfw (command results, `UserIO` prompts, startup and progress lines) and its UI plugins (app_shell included); the current `vntest` executable has no translatable text of its own.
 - The language is the configuration item `general.language` (follow the system / Chinese / English), following the system when unset; with no translation available the source string is shown.
 - There are exactly two languages: the source strings are English, so there is one **Chinese** catalogue only (C7).
 - The catalogue (`.ts`) is source: diffable and reviewable; the build product (`.qm`) is generated with the build, embedded into the module it belongs to, and may be overridden by a file of the same name (§2.10).

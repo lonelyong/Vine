@@ -14,17 +14,19 @@ namespace vn::apps {
  *   configuration and the user's plugin preferences are shared. This struct carries only what differs: the name shown
  *   to the user and the product plugin domain.
  * - `product_id` is the same stable, path-safe id `vn_add_product(... ID <id>)` gives the target: it selects
- *   `plugins/vine/<product_id>` and must match the build. Empty means "shared domain only" (the GUI).
+ *   `plugins/vine/<product_id>` and must match the build. Empty means "shared domain only". A product's two front ends
+ *   - the GUI `vntest` and the console `vntest-cli` - declare the same id and differ only in their display names, so a
+ *   content plugin installed once is visible to both.
  *
  * @note A product that needs isolation changes `AppConfig::name` in its own code; the framework does not special-case
  * a front end.
  */
 struct ProductIdentity {
-    /// Display name (`AppInfo::name`): "Vine" for the GUI, "Vine CLI" for the console front end, "Vine Model Viewer"
-    /// for the model-viewer product.
+    /// Display name (`AppInfo::name`): "Vine Test" for the GUI, "Vine Test CLI" for the console front end, "Vine Model
+    /// Viewer" for the model-viewer product.
     String display_name;
 
-    /// Product plugin domain id ("vine-cli", "model-viewer"); empty selects the shared plugin domain only.
+    /// Product plugin domain id ("vntest", "model-viewer"); empty selects the shared plugin domain only.
     String product_id;
 
     /// One-line description shown by the about surfaces; empty leaves the description unset.
@@ -59,7 +61,7 @@ String buildKind();
  *   product-agnostic (it knows nothing about Vine).
  *
  * @param info Application identity the host declared in its AppConfig.
- * @return "Vine CLI 1.0.0 (Debug)", or just the name when no version was declared.
+ * @return "Vine Test CLI 1.0.0 (Debug)", or just the name when no version was declared.
  */
 String crashIdentityLine(const appfw::AppInfo& info);
 

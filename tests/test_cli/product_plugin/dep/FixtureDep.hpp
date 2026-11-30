@@ -1,5 +1,5 @@
 // T32 fixture, first half: a library the product-domain plugin links and that no other module in the test process
-// loads. It exists only to make the RUNPATH check meaningful: the plugin is dlopen()ed by `vine-cli`, and the loader
+// loads. It exists only to make the RUNPATH check meaningful: the plugin is dlopen()ed by `vntest-cli`, and the loader
 // must find this file in <build>/lib - which a product root reaches only through the extra `../` its RUNPATH gains.
 #pragma once
 

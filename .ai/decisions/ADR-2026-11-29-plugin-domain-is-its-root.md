@@ -2,7 +2,7 @@
 
 - Status: proposed (accepted when `appfw-app-hosts.md` leaves draft)
 - Date: 2026-11-29
-- Related: `../design/appfw-app-hosts.md`, `../design/appfw-plugin-system.md`, `../design/app-vine-cli.md`
+- Related: `../design/appfw-app-hosts.md`, `../design/appfw-plugin-system.md`, `../design/app-vntest-cli.md`
 
 ## Background
 
@@ -74,5 +74,8 @@ discovery.
 - The data directory keeps a per-product folder, `<data>/products/<product_id>/{plugins,installed.d}`: there the id
   would otherwise compete with `config/`, `logs/`, `plugin-data/`, `plugins/` and `installed.d/`, and that folder holds
   a pair of roots rather than a subdirectory of one.
+- Names: the examples in the decision above (`vine`, `vine-cli`) are the ids of the time. The tree now ships `vntest`
+  (GUI) and `vntest-cli` (console) as one product with one id, and `model-viewer` as a second; the rule is unchanged.
+  Why, and what happens to the executable name, is `ADR-2026-11-30-the-host-is-a-test-harness.md`.
 
 Git keeps the original text; the decision is not reversed.

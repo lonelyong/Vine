@@ -30,16 +30,18 @@ namespace
  * @brief Returns the executable name shown in usage and error messages.
  *
  * @param argv Argument vector, as main() received it.
- * @return The file name of argv[0], or the product id when it is absent (the build names the executable after the id).
+ * @param fallback Name to print when argv carries none: the product's display name, because the executable's file name is
+ *                 the build's fact (vn_add_product(... NAME)) and is not repeated here.
+ * @return The file name of argv[0], or `fallback` when it is absent.
  */
-String programName(char** argv)
+String programName(char** argv, const String& fallback)
 {
     if (argv == nullptr || argv[0] == nullptr) {
-        return String::fromUtf8(apps::kProductId);
+        return fallback;
     }
     const std::filesystem::path path(String::fromUtf8(argv[0]).as_std_u8str());
     const String                name(path.filename().u8string());
-    return name.empty() ? String::fromUtf8(apps::kProductId) : name;
+    return name.empty() ? fallback : name;
 }
 
 } // namespace
@@ -48,14 +50,14 @@ int main(int argc, char** argv)
 {
     // Identity: the shared product facts (process name "Vine", version, links, credits) come from src/apps/common; the
     // console front end contributes its display name, its description and, from the build, the product id that selects
-    // plugins/vine/<id> (`vn_add_product(... ID vine-cli)`). `AppConfig::name` stays "Vine" on purpose: both front
-    // ends share the data directory, the plugin registrations and the user's preferences.
+    // plugins/vine/<id> (`vn_add_product(... ID vntest NAME vntest-cli)`). `AppConfig::name` stays "Vine" on purpose:
+    // every front end shares the data directory, the plugin registrations and the user's preferences.
     const fw::AppConfig     config = apps::productConfig(apps::ProductIdentity{
-        .display_name = u8"Vine CLI",
+        .display_name = u8"Vine Test CLI",
         .product_id   = String::fromUtf8(apps::kProductId),
-        .description  = u8"Vine 3D modeling console front end",
+        .description  = u8"Vine framework console test harness",
     });
-    const String            program = programName(argv);
+    const String            program = programName(argv, config.info.name);
     const fw::CliParseResult parsed = fw::parseCliInvocation(argc, argv);
 
     // The pre-boot answers come first: no QCoreApplication, no configuration read, no data directory, no crash handler.

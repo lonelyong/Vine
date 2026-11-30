@@ -19,7 +19,7 @@
 * 它实现 `vn::graphics::RenderBackend`，宿主经 `RenderBackendRegistry::create(name, desc)` 按名创建，
   编译期不依赖后端。
 * **哪个后端跑由应用点名，不由名字序**：宿主启动时点名（`RenderControl::setDefaultBackendName`，Vine 写的是
-  `vk`），`VN_RENDER_BACKEND=<name> ./Vine --open demo` 覆盖。应用没点名时只接受**唯一注册**的那一个；
+  `vk`），`VN_RENDER_BACKEND=<name> ./vntest --open demo` 覆盖。应用没点名时只接受**唯一注册**的那一个；
   多个已注册又没点名，attach 直接失败并在理由里列出全部注册名——**绝不按名字序取第一个**（那是名字的偶然，不是决定）。
   这是宿主加载了别的后端插件时的回退行为，不是选择逻辑。
 * 注册表**后注册者胜且不报告**：加载一个同名插件会把内建条目换成插件自己的工厂。这条规则最终要变成宿主声明的**配置项**，
@@ -149,7 +149,7 @@
 cmake --build build --target gfx_backend_vk test_vk
 ./build/bin/test_vk        # 真设备：Windows 上整跑（186 例，无 SKIP）；Linux 上要 X11 + xcb 开发包 + 一个 Vulkan 设备
 ctest --test-dir build -R vk_exposure                       # 暴露面门禁（V2 / V4 / V5 / E1 / E2）
-cd build/bin && ./Vine --open demo                          # 自检：session up + Pending -> Presenting + 0 [error]
+cd build/bin && ./vntest --open demo                          # 自检：session up + Pending -> Presenting + 0 [error]
 ```
 
 * 插件是 MODULE 库，测试**直接编实现源文件**（`tests/test_vk/CMakeLists.txt` 手工列源文件：新增

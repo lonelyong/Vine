@@ -79,7 +79,7 @@ The handler is a separate healthy process: read the report → symbolize with th
 
 ### 2.8 One handler per `bin/` (G10)
 
-- What it is: the handler ships in the same directory as `Vine.exe` and is started by **absolute path**, never through `PATH`.
+- What it is: the handler ships in the same directory as `vntest.exe` and is started by **absolute path**, never through `PATH`.
 - Why: one build ⇒ no version drift between writing and reading the report; only a machine-wide shared copy would have that problem.
 - Boundary: with the handler missing only the report and the dump are written (a degradation that does not affect the exit).
 
@@ -262,7 +262,7 @@ An unknown switch is ignored (the crashing process may be a newer build). Withou
 
 ### 9.1 Current Status
 
-- Windows: the library, the handler, the window and symbolization are all in place; `Vine.exe` installs before `createGuiApplication()` and the report's first line carries `Vine <version> (Debug|Release)`.
+- Windows: the library, the handler, the window and symbolization are all in place; `vntest.exe` installs before `createGuiApplication()` and the report's first line carries `Vine <version> (Debug|Release)`.
 - Linux: `install` goes through `sigaction`; the report + image table (`/proc/self/maps`) + `addr2line` symbolization + the Xlib/Xft window all work.
 - `test_crash` has 18 cases (including 6 in `ImageTableTest`); a real crash is exercised by T6 on Windows and T8 on Linux.
 
@@ -284,7 +284,7 @@ An unknown switch is ignored (the crashing process may be a newer build). Withou
 - `src/base/crash/sdk/vine/crash/CrashHandler.hpp` — the contract.
 - `src/base/crash/src/` — the library (`vn::Crash`): `CrashCaptureWindows.cpp` (SEH filter / minidump / starting the handler), `CrashCaptureLinux.cpp` (sigaction / report / starting the handler), `ImageTable.cpp` (`/proc/self/maps` → the image table), `ReportRender.cpp`, `ReportParse.cpp`, `CrashHandler.cpp` (platform-neutral `install`/`uninstall` dispatch).
 - `src/base/crash/handler/` — the window process: `mainWin.cpp`/`mainLinux.cpp` (entry points), `SymbolizeWin.cpp`/`SymbolizeLinux.cpp` (symbolization), `CrashWindowWin.cpp`/`CrashWindowX11.cpp` (the window), `ReportText.cpp` (the text layout shared by both platforms), `Text.cpp` (files and paths: wide / narrow overloads, UTF-16 on Windows and UTF-8 on POSIX).
-- `src/apps/vine/src/main.cpp` — the only call site (installed first); `tests/test_crash/` — the cases.
+- `src/apps/vntest/src/main.cpp` — the only call site (installed first); `tests/test_crash/` — the cases.
 
 ### 10.2 Documents and ADRs
 

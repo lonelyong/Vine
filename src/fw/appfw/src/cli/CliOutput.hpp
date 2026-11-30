@@ -24,10 +24,10 @@ VN_APPFW_NS_BEGIN
  */
 struct CliListingContext
 {
-    /// Product display name ("Vine CLI").
+    /// Product display name ("Vine Test CLI").
     String product;
 
-    /// Product plugin id ("vine-cli"); empty when the process uses the shared domain only.
+    /// Product plugin id ("vntest"); empty when the process uses the shared domain only.
     String product_id;
 
     /// Host kind this process resolved.

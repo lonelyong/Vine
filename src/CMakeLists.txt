@@ -27,7 +27,7 @@ add_subdirectory(viz)
 add_subdirectory(fw)
 add_subdirectory(robotics)
 add_subdirectory(plugins)
-# Products come last: every app links the libraries above (Vine.exe links Appfw, Di, Logging, Crash).
+# Products come last: every app links the libraries above (the GUI product links Appfw, Di, Logging, Crash).
 add_subdirectory(apps)
 
 file(GLOB VN_GLOBAL_HEADER_FILES LIST_DIRECTORIES false ${CMAKE_SOURCE_DIR}/include/vine/*.h)

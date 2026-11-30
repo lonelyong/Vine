@@ -335,9 +335,13 @@ void CliInvocation::applyTo(AppConfig& config) const
 
 String cliVersionText(const AppInfo& info)
 {
-    String text = info.name.empty() ? String(u8"Vine CLI") : info.name;
+    // The product name is the host's to declare; the framework names no product, so an unnamed host starts the line at
+    // the version rather than borrowing a name that is not its own (G1 / G13).
+    String text = info.name;
     if (!info.version.empty()) {
-        text += String(u8" ");
+        if (!text.empty()) {
+            text += String(u8" ");
+        }
         text += info.version;
     }
     text += String(u8" (framework ");

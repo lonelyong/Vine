@@ -1,4 +1,4 @@
-# T11: SIGINT cancels the live command chain and the process exits 130 (app-vine-cli.md F8).
+# T11: SIGINT cancels the live command chain and the process exits 130 (app-vntest-cli.md F8).
 #
 # The fixture is test_plugin's `test_wait`, which sleeps with its execution stop token and prints
 # "test_wait: started" / "test_wait: cancelled". The markers are what separate the watcher's path from the default

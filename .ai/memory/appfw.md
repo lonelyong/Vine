@@ -85,11 +85,11 @@
   plugins stop the process with `exit()`. Calling `shutdown()` while the loop still runs or from a
   non-application thread only warns; it is not refused.
 
-## CLI (`vine-cli`)
+## CLI (`vntest-cli`)
 
-- Target `src/apps/vine-cli`, built with `vn_add_product(VineCli CONSOLE ID vine-cli)` (output name `vine-cli`, console
-  subsystem, install to `bin`); build tree `build/bin/vine-cli`. Product identity:
-  `AppConfig::name = "Vine"` (shared data), `product_id = "vine-cli"`, `AppInfo::name = "Vine CLI"`.
+- Target `src/apps/vntest-cli`, built with `vn_add_product(VnTestCli CONSOLE ID vntest NAME vntest-cli)` (output name `vntest-cli`, console
+  subsystem, install to `bin`); build tree `build/bin/vntest-cli`. Product identity:
+  `AppConfig::name = "Vine"` (shared data), `product_id = "vntest"` (the same id the GUI front end declares), `AppInfo::name = "Vine Test CLI"`.
 - Shared identity lives in `src/apps/common` (`apps::productConfig()`, `apps::buildKind()`,
   `apps::crashIdentityLine()`); it links into both products and takes the version from `PROJECT_VERSION`.
   `main` supplies only display name, product id and description.
@@ -101,14 +101,14 @@
   `--save-config` is the only opt-in; `--json` is refused for command execution and for `--help`.
 - `--no-plugins` conflicts with `--plugins` / `--plugin-dir`; a list query rejects `--save-config`.
 - Tests: `tests/test_cli` (parser, formatting, in-process host against the real plugin tree) plus the
-  `vine_cli_version` / `vine_cli_list_commands` / `vine_cli_product_plugin` CTest smokes.
+  `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` CTest smokes.
 - Trap: a command dispatched from `startup()` is refused by the serialization gate (exit 2 if the host maps it to
   usage, no output); serve from `started()`. See `appfw-startup-phases.md` §6.4 / `appfw-app-hosts.md` §6.21.
 - SIGINT (F8, implemented): `CliSigintWatcher` (private `src/cli`) installs a POSIX handler that writes one byte to a
   process-wide self-pipe, or a Windows console-control handler that sets an event; a `QSocketNotifier` /
   `QWinEventNotifier` on the application thread runs the callback once: `commandManager()->cancelAll()`,
   `userIO()->cancelPendingInput()` (a REPL read holds no token), then `exit(130)`. The handler does nothing else; the
-  watcher restores the previous disposition on destruction. `vine_cli_sigint` (POSIX only) runs `test_wait` from
+  watcher restores the previous disposition on destruction. `vntest_cli_sigint` (POSIX only) runs `test_wait` from
   `test_plugin`, which sleeps with its stop token and prints started/cancelled.
 
 ## Products and plugin deployment (CMake)
@@ -153,9 +153,9 @@
   DEFER re-evaluates its arguments at execution time, where the function's parameters are gone - so the call is built
   through `cmake_language(EVAL CODE ...)` with the values inlined as literals, and empty lists passed as `__VN_NONE__`
   (an empty argument would be dropped and shift the parameters).
-- T32 fixture: `tests/test_cli/product_plugin` builds `cli_product_fixture` with `PRODUCT vine-cli NO_INSTALL`; it links
+- T32 fixture: `tests/test_cli/product_plugin` builds `cli_product_fixture` with `PRODUCT vntest NO_INSTALL`; it links
   `libcli_fixture_dep` from `build/lib`, which no other module loads, so `state=loaded` proves the RUNPATH depth. The
-  CTest is `vine_cli_product_plugin` (`ProductPluginDeploys.cmake`).
+  CTest is `vntest_cli_product_plugin` (`ProductPluginDeploys.cmake`).
 
 ## Document model
 

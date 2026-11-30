@@ -1,6 +1,6 @@
 # The product identity every installed front end shares (version, process name, links, credits, crash identity line).
-# It is an application-support unit, not a framework module: not installed, not exported, and only the two products link
-# it. Keeping it here is what makes "both front ends are one product" true in the build as well as at run time.
+# It is an application-support unit, not a framework module: not installed, not exported, and only the front ends link
+# it. Keeping it here is what makes "every front end is one product" true in the build as well as at run time.
 add_library(ProductIdentity STATIC
     vine/apps/ProductIdentity.hpp
     src/ProductIdentity.cpp)

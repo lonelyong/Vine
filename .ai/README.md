@@ -15,7 +15,8 @@ immutable dates); `backlog/` holds **what is not done and what would trigger it*
 short facts; `bugs/` is one file per incident. History belongs to git; it does not go into `design/`.
 
 **Directory split**: `src/<layer>` holds **libraries**; `src/apps/<product>` holds **installable
-applications** (`src/apps/vine` → `Vine.exe`); `tools/<name>` holds **non-installed developer tools**
+applications** (`src/apps/vntest` → `vntest`, `src/apps/model-viewer` → `model-viewer`);
+`tools/<name>` holds **non-installed developer tools**
 (`tools/urdf2vine`); `tests/` holds the suites. An executable is not automatically a product: a
 module's own process half (e.g. `src/base/crash/handler`'s `CrashHandler.exe`) stays in the module and
 does not move into `src/apps/`.
@@ -60,7 +61,7 @@ related documents**.
 - `appfw-backstage.md` — the application-button event, menu versus Backstage, the top-level overlay window and page navigation.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
 - `appfw-app-hosts.md` — host profiles (kind + capabilities), plugin state/order, shared vs product plugin domains, command requirements and availability, product plugin policy, the CLI host leaf, and the product/app-target contract.
-- `app-vine-cli.md` — the `vine-cli` product: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
+- `app-vntest-cli.md` — the `vntest-cli` front end: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.
 
 **base and the rest (29)**
@@ -94,13 +95,14 @@ related documents**.
 - `robotics-proximity-design.md` — Robotics proximity (interfaces, the VMR comparison, the FCL integration point).
 - `window-design.md` — the window module's cross-platform window context.
 
-## decisions/ — decision records (ADRs) (114)
+## decisions/ — decision records (ADRs) (115)
 
 One ADR records one decision: background, options, decision, consequences, evidence. Status is
 `accepted` (or partly superseded, when a live half remains); the date is immutable; when a later ADR
 replaces one whole, the replaced file is deleted and its successor states what it replaced - git
 keeps the old argument.
 
+- `ADR-2026-11-30-the-host-is-a-test-harness.md` — **the installed host is a test harness, and its content plugins belong to it**: the GUI front end is `vntest` and the console one `vntest-cli`, both declaring `ID vntest` so one product plugin install serves both (`vn_add_product` gained `NAME` for the executable name); `demo_plugin` and `test_plugin` are `PRODUCT vntest`, while `app_shell` and `gfx_backend_vk` stay shared because every product loads them. The framework stops naming a product in its CLI fallbacks (the host's `AppInfo::name` answers instead), and the test suites read the product id from the target property `VN_PRODUCT_ID` instead of restating it. Rejects keeping the framework's own name on an application, deleting the harness, and renaming the shared process identity (`AppConfig::name`), which would move every user's data directory.
 - `ADR-2026-11-29-command-availability-is-declared.md` — **a command declares its availability, and one evaluator answers the manager, the binding and the CLI**: `CommandRequirements` (target presence, document type, host capability, interactive) is typed data on the command; `Command::availability()` defaults to evaluating it and a command overrides only for dynamic state. This replaces the old "the command alone checks `NotApplicable`" note, and rejects a plugin-level `host_requirements` gate (it would hide `app_shell`'s text commands), a string `when` DSL, context-id sets as the general model and registration-time external metadata; its `view_kinds` element is superseded by the next ADR.
 - `ADR-2026-11-29-view-abilities-are-interfaces.md` — **a target's abilities are interfaces it derives, not a taxonomy the framework keeps**: `CommandTarget` carries references only; a command casts the document (`obj_cast<T>`) or the view (`gui::targetView` then `dynamic_cast`) and refuses with `NotApplicable` when the cast fails; `NeedsView` means presence, documents keep `document_types` as identity, the 3D area is `gui::View3D`, and the plugin ABI becomes 14u. Rejects `ViewKind` (a closed taxonomy that duplicated the 3D-area answer and had one test-only producer), and defers a declared capability id set until a command must grey out before dispatch.
 - `ADR-2026-11-29-plugin-domain-is-its-root.md` — **a plugin's domain is its discovery root**: shared `<prefix>/plugins/vine` for cross-app plugins, product `<prefix>/plugins/vine/<product_id>` for one app; `PluginDomain` is separate from `PluginScope`, `PluginInfo` names no app, install scope is compared first (built-in > user > all-users) with product over shared only as a tie-breaker, and a lower-precedence copy is `Shadowed`. CMake gains `vn_add_product(... ID <product_id>)` and `vn_add_plugin(... [PRODUCT <product_id>])` (one entry point; the keyword selects the root, the destination and the RUNPATH depth), and `VN_APP_TARGET` is removed.

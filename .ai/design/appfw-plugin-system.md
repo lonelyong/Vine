@@ -193,7 +193,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 - **Behaviour**: `vn_add_plugin` owns the rule. It derives the plugin's private libraries from the link closure (SHARED/MODULE targets built in this tree, not in the SDK export set, not marked `VN_HOST_SHIPPED`), adds the ones named by `PRIVATE_TARGETS` and the data files named by `PRIVATE_FILES`, copies them into `<plugin root>/<short_name>/` in the build tree (`POST_BUILD`) and installs them into the same relative path. The module's RPATH gains `$ORIGIN/<short_name>`.
 - **Constraints** (C12): a plugin root is scanned one level deep and only regular files with the plugin extension are plugins; `<root>/<short_name>/` is that plugin's private area and is never a discovery input. The module never moves into it.
 - **Requirements** (R10): a private file resolves without the process's library search path - ELF through the module's own RPATH, Windows through `AddDllDirectory` on `<module dir>/<stem>` - so an installed plugin works from a directory no other library knows about.
-- **Acceptance** (T11): `vine_cli_product_plugin` (the fixture loads only when `libcli_private_dep` resolves from `plugins/vine/vine-cli/cli_product_fixture/`, and that library exists nowhere else in the tree).
+- **Acceptance** (T11): `vntest_cli_product_plugin` (the fixture loads only when `libcli_private_dep` resolves from `plugins/vine/vntest/cli_product_fixture/`, and that library exists nowhere else in the tree).
 - **Caveat** (N5): a shared private library is duplicated per plugin on purpose (two plugins may need different versions); the cost is its size per plugin, paid for isolation.
 
 ## 4. Public Interface
@@ -298,7 +298,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 ### 6.4 A private dependency that is only present on the build machine
 
 - How it fails: the plugin works from the build tree, where the library still sits in `lib/`, and stops loading once it is packaged or installed elsewhere; its metadata cannot even be read, so the listing shows it unavailable.
-- How to detect it: `vine-cli --list-plugins` shows the fixture not `loaded`; `ldd <module>` on ELF reports "not found"; the plugin's own `PluginInfo` never reaches the host.
+- How to detect it: `vntest-cli --list-plugins` shows the fixture not `loaded`; `ldd <module>` on ELF reports "not found"; the plugin's own `PluginInfo` never reaches the host.
 - How to prevent it: link a private library from the plugin's own build and let `vn_add_plugin` deploy it (`PRIVATE_TARGETS` / `PRIVATE_FILES` for what the link closure cannot name), and mark a product-shipped library `VN_HOST_SHIPPED` so it is not copied. Never deploy a framework library: the helper refuses SDK-exported targets.
 
 ### 6.5 Reinstalling a plugin whose module is still mapped
@@ -335,7 +335,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | T8 | command attribution from a hook | `DisabledPluginIsListedWithMetadataButNotLoaded` (the `test_runtime_hello` case) |
 | T9 | rescan / location-keyed policy | `RescanFindsANewRegistrationWithoutALoad`, `PluginEntriesKeepAnExplicitlyLoadedPluginAfterARescan`, `PathKeyedRegistrationBlocksAnExplicitLoad` |
 | T10 | product root / precedence / cross-domain dependencies | `ProductRootIsScannedOnlyByItsOwnProduct`, `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy`, `SharedPluginIsBlockedByAProductOnlyDependency`, `ProductPluginMayDependOnASharedPlugin` |
-| T11 | private dependency directory | `vine_cli_product_plugin` (`ProductPluginDeploys.cmake`): the fixture stays unloadable without `vine-cli/cli_product_fixture/libcli_private_dep`, and that file exists nowhere else in the tree |
+| T11 | private dependency directory | `vntest_cli_product_plugin` (`ProductPluginDeploys.cmake`): the fixture stays unloadable without `vntest/cli_product_fixture/libcli_private_dep`, and that file exists nowhere else in the tree |
 | T12 | install bundle / uninstall boundary | `InstallWritesRegistrationFile` (the bundle is a copy, the source stays, a reinstall replaces the bundle whole and leaves no `.installing` / `.previous` directory behind, uninstall removes both, a location with no plugin or with two is refused), `ProductRegistrationLivesInItsOwnRootAndShadowsTheSharedCopy` (one bundle per domain), `InstalledLocationIsDiscoveredAndDeduplicated` (a hand-written registration supplies the second copy) |
 
 ## 9. Status and Evolution
