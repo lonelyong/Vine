@@ -743,7 +743,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T31 | A product plugin with a product-only dependency copied to the shared root is `BlockedByDependency` | fixture product `A` -> product-only `B`, both moved shared |
 | T32 | A `PRODUCT` plugin target deploys under `plugins/vine/apps/<id>` in the build tree and still resolves `lib/`; a shared target keeps its root | CTest `vine_cli_product_plugin`: builds `tests/test_cli/product_plugin`, then asserts `--list-plugins --json` reports the fixture as `product` / `vine-cli` / `loaded` |
 | T33 | `model_viewer` deploys under `plugins/vine/apps/model-viewer`, the product executable is named `model-viewer`, and `app_shell` stays in the shared root | CTest `model_viewer_product_layout`: asserts the build-tree paths of `model_viewer`, `ModelViewer` and `app_shell` |
-| T34 | A product's id is stated by the build only | CTest `check_product_ids`: the id `vn_add_product(... ID <id>)` declares must not appear as a literal under `src/apps/<app>`; the app reads `apps::kProductId` |
+| T34 | A product's id is stated by the build only | CTest `check_product_ids`: the id `vn_add_product(... ID <id>)` declares must not appear as a literal under `src/apps/<app>`, and every `.product_id` assignment there must name `apps::kProductId`; the app reads it from the build |
 
 ## 9. Status and Evolution
 

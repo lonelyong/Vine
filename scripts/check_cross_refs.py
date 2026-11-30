@@ -4,8 +4,10 @@
 A page says "see `graphics-threading.md` §2.5", a section is renumbered or a chapter is folded away,
 and the pointer leads nowhere. Nothing compiles a `§` reference, and a reader following one has no
 way to tell a live pointer from a dead one, so the drift only surfaces when someone is looking for
-an answer and finds a hole (the review that added this gate found four: `async-design.md` §4.4,
-`base-crash.md` §2.10, `graphics-threading.md` §3.1.6 and `graphics-architecture.md` §8.2).
+an answer and finds a hole (the review that added this gate found four: `async-design.md` §4.4, <!-- drift-ok -->
+`base-crash.md` §2.10, `graphics-threading.md` §3.1.6 and `graphics-architecture.md` §8.2). <!-- drift-ok -->
+The four are named as the holes this gate found and they have been repaired since, so they no longer resolve on
+purpose - which is what the drift-ok marker is for, and this page is scanned like any other now.
 
 What is decided exactly, and therefore gated:
 
@@ -48,10 +50,12 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# Where references may APPEAR. The whole AI corpus, the user guides and the SOURCE COMMENTS, because
-# all three are read by people who follow pointers - a header that says "see x.md 2.7" is followed the
-# same way a page's is, and until 2026-11-18 it was the one place nobody checked (35 stale section
-# numbers had accumulated there).
+# Where references may APPEAR. The whole AI corpus, the user guides, the SOURCE COMMENTS and the BUILD
+# HELPERS + GATE SCRIPTS, because all four are read by people who follow pointers - a header that says "see x.md 2.7"
+# is followed the same way a page's or a CMake helper's is, and until 2026-11-18 the source comments were the one place
+# nobody checked (35 stale section numbers had accumulated there). The build helpers and the scripts joined on
+# 2026-11-30 for the same reason: `VineProductHelper.cmake` and `check_product_ids.py` both cited
+# `appfw-app-hosts.md 2.15`, which is a different design point, and nothing looked.
 SOURCE_GLOBS = (
     ".ai/**/*.md",
     "docs/guides/**/*.md",
@@ -59,6 +63,8 @@ SOURCE_GLOBS = (
     "src/**/*.cpp",
     "tests/**/*.hpp",
     "tests/**/*.cpp",
+    "cmake/**/*.cmake",
+    "scripts/**/*.py",
 )
 # Pages that may be the TARGET of a reference: the pages that have a section numbering. A `.md` name
 # that resolves to none of these is prose, not a reference (see the module note).

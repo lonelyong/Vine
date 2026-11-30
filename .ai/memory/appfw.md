@@ -131,16 +131,24 @@
 - **Product id is a build fact**: `vn_add_product(<target> GUI|CONSOLE ID <id>)` states it once (executable name +
   `plugins/vine/apps/<id>` + the `VN_PRODUCT_ID` definition); the app reads `apps::kProductId`
   (`src/apps/common/vine/apps/BuildProductId.hpp`, `#error` when the helper was skipped) and never repeats the literal.
-  Gate `check_product_ids` refuses a repeat; `CMAKE_DEBUG_POSTFIX d` is why deriving it from the executable name is
-  wrong (`appfw-app-hosts.md` 2.10 / N12 / D23).
+  Gate `check_product_ids` is two rules, both over a `src/apps/<app>` that calls `vn_add_product`: no declared id as a
+  string literal (RULE 1), and every `.product_id` assignment must name `apps::kProductId` (RULE 2, because an app
+  that declares no id but writes one scans a root the build never made). `CMAKE_DEBUG_POSTFIX d` is why deriving it
+  from the executable name is wrong (`appfw-app-hosts.md` 2.10 / N12 / D23).
+- Gates now read `cmake/**/*.cmake` and `scripts/**/*.py` for `x.md §N.M` references too (`check_cross_refs`); a
+  sentence that must name a dead reference carries `<!-- drift-ok -->` on the same line.
 - **Installing a plugin is a bundle**: `PluginManager::installPlugin()` copies one plugin (the module and its
   `<short_name>/` directory) into `<data>/plugins/<id>/` - `<data>/apps/<product_id>/plugins/<id>/` for the product
   domain - and writes `installed.d/<id>.plugin` pointing at that directory; `uninstallPlugin()` deletes the
   registration and that bundle, never the plugin's data. `<id>` is the plugin name, or the module's stem when the
-  name cannot be a file name; a location with no plugin or with more than one is refused. Plugin data moved to
-  `<data>/plugin-data/<name>` (it used to be `<data>/plugins/<name>`, which is now the install root);
-  `Application::pluginInstallDirectory()` answers the root. Nothing below the install root is scanned - a bundle is
-  found through its registration (`appfw-plugin-system.md` 2.7 / F6 / C12 / N8 / N9).
+  name cannot be a file name (`isUsableRegistrationId()` also refuses a trailing '.' or space and the Windows device
+  names CON/PRN/AUX/NUL/COM1-9/LPT1-9, because `<id>` is a directory name on both platforms); a location with no
+  plugin or with more than one is refused. A reinstall **swaps**: `<id>` is renamed to `<id>.previous`, the staged
+  `<id>.installing` takes its place, and only then is the old one deleted - so a failed copy *or* a failed swap leaves
+  the previous install in place (a loaded module makes the first rename fail on Windows, which is reported, not
+  papered over). Plugin data moved to `<data>/plugin-data/<name>` (it used to be `<data>/plugins/<name>`, which is now
+  the install root); `Application::pluginInstallDirectory()` answers the root. Nothing below the install root is
+  scanned - a bundle is found through its registration (`appfw-plugin-system.md` 2.7 / F6 / C12 / N8 / N9, trap 6.5).
 - Trap: the derivation is deferred with `cmake_language(DEFER CALL)` because the caller links **after** `vn_add_plugin`.
   DEFER re-evaluates its arguments at execution time, where the function's parameters are gone - so the call is built
   through `cmake_language(EVAL CODE ...)` with the values inlined as literals, and empty lists passed as `__VN_NONE__`

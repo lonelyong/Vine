@@ -429,8 +429,10 @@ class VN_APPFW_API Application : public Object {
      * The framework reserves five subdirectories: config/ for the persisted
      * configuration (defaultConfigFile()), logs/ for log files, plugin-data/ for
      * plugin-owned files, plugins/ for the plugin bundles installed for this user
-     * and installed.d/ for their registrations. The directory is only computed,
-     * never created here.
+     * and installed.d/ for their registrations. A product that installs plugins into
+     * its own domain adds apps/<product_id>/ holding the same last two directories,
+     * so one product's plugins are invisible to every other one (see
+     * pluginInstallDirectory()). The directory is only computed, never created here.
      *
      * @return The data directory.
      */

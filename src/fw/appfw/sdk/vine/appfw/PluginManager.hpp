@@ -693,7 +693,12 @@ class VN_APPFW_API PluginManager {
      * PluginInfo (C6) - but it makes a reinstall replace the existing bundle instead of adding a second copy.
      *
      * @note
-     * - The bundle is staged and renamed into place, so a failed copy leaves the previous install untouched.
+     * - The bundle is staged and swapped in: a bundle already installed under the same id is moved aside, the staged
+     *   one takes its place, and only then is the previous one deleted - a failed copy or a failed swap leaves the
+     *   previous install in place.
+     * - A reinstall cannot move aside a bundle whose module is still mapped (Windows locks a loaded DLL and the
+     *   directory holding it). The call then fails, logs why and leaves the existing install untouched; installing
+     *   takes effect at the next start, so a host offers it there rather than mid-session.
      * - Installing reads the library's metadata (that is the ABI handshake), so the library is mapped by this call.
      *
      * @param path Library file or directory holding exactly one plugin library.

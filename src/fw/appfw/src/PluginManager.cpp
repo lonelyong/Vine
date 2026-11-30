@@ -8,6 +8,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -339,6 +340,17 @@ const PluginEntry* findDiscovered(const std::vector<PluginEntry>& discovered, co
 /// Extension of a plugin registration file (installed.d/<id>.plugin).
 constexpr const char* kRegistrationExtension = ".plugin";
 
+/// Folder one product's own registration and bundle roots live under: <data>/apps/<product_id>/... .
+/// `vn_add_plugin(<target> <name> PRODUCT <id>)` writes the same segment on the build side, so the two are one layout
+/// stated twice by necessity (a build tree is configured before any product runs); `appfw-plugin-system.md` 2.7.
+constexpr const char* kProductAppsFolder = "apps";
+
+/// Names installPlugin() derives from a bundle while it works on it, and never leaves in place afterwards. They are
+/// RESERVED: an id ending with one of them would share a path with another plugin's bundle, so isUsableRegistrationId()
+/// refuses it - the derived name is not allowed to collide with a primary one.
+constexpr const char* kInstallingSuffix = ".installing";
+constexpr const char* kPreviousSuffix   = ".previous";
+
 /**
  * @brief One registration root to scan, with the facts the directory itself carries.
  */
@@ -379,8 +391,9 @@ std::vector<RegistrationRoot> registrationDirectories()
     const auto addScope = [&roots, &product_id, &install_folder](const std::filesystem::path& shared, PluginScope scope) {
         if (!product_id.empty()) {
             // The product root repeats the shared layout with one more level: apps/<product_id>/installed.d and
-            // apps/<product_id>/plugins. Both names come from the shared root, so neither is spelled twice.
-            const std::filesystem::path product = shared.parent_path() / "apps" / std::filesystem::path(product_id.as_std_str());
+            // apps/<product_id>/plugins. Both leaf names come from the shared root, so neither is spelled twice.
+            const std::filesystem::path product =
+                shared.parent_path() / kProductAppsFolder / std::filesystem::path(product_id.as_std_str());
             roots.push_back(RegistrationRoot{ product / shared.filename(), product / install_folder, scope, PluginDomain::Product, product_id });
         }
         roots.push_back(RegistrationRoot{ shared, shared.parent_path() / install_folder, scope, PluginDomain::Shared, {} });
@@ -841,29 +854,71 @@ bool writeRegistrationFile(const std::filesystem::path& target, const PluginRegi
 }
 
 /**
- * @brief Returns whether a registration id can be used as a file name.
+ * @brief Returns whether a platform would read a name as a legacy device instead of a file.
  *
- * The id becomes installed.d/<id>.plugin, so it must not be able to leave that
- * directory: path separators, the reserved names "." and ".." and control
- * characters are rejected. Everything else is kept, UTF-8 included, because the
- * file is opened through the wide-character API on Windows.
+ * @details
+ * - Windows reserves CON, PRN, AUX, NUL, COM1-COM9 and LPT1-LPT9 with every extension, so "CON.plugin" cannot be
+ *   created either: one id would name the bundle directory and the registration file, and both would fail on one
+ *   platform while working on the other.
+ * - Only the part before the first '.' is compared, case-insensitively, because that is what Windows reads as the
+ *   device name.
  *
  * @param id Registration id candidate.
- * @return true if the id is usable as a file name.
+ * @return true when a platform would read the id as a device.
+ */
+bool isReservedFileName(const String& id)
+{
+    std::string base;
+    for (auto it = id.cbegin(); it != id.cend() && base.size() < 16; ++it) {
+        const auto c = static_cast<unsigned>(*it);
+        if (c == u8'.') {
+            break;
+        }
+        base.push_back(static_cast<char>(c >= u8'A' && c <= u8'Z' ? c - u8'A' + u8'a' : c));
+    }
+    static constexpr std::string_view kDeviceNames[] = { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5",
+                                                         "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5",
+                                                         "lpt6", "lpt7", "lpt8", "lpt9" };
+    return std::find(std::begin(kDeviceNames), std::end(kDeviceNames), base) != std::end(kDeviceNames);
+}
+
+/**
+ * @brief Returns whether a registration id can be used as a file and directory name on every supported platform.
+ *
+ * The id becomes installed.d/<id>.plugin and the bundle directory <id>, so it must not be able to leave the registration
+ * directory: path separators, the reserved names "." and ".." and control characters are rejected. ':' is rejected
+ * because Windows reads it as a drive or stream separator, a trailing '.' or space because Windows strips it (so the id
+ * would name a different bundle than the one written), and a device name through isReservedFileName(). Everything else
+ * is kept, UTF-8 included, because the file is opened through the wide-character API on Windows. An id that fails here
+ * is not an error the user has to see: installPlugin() falls back to the module's stem.
+ *
+ * @param id Registration id candidate.
+ * @return true if the id is usable as a file and directory name.
  */
 bool isUsableRegistrationId(const String& id)
 {
     if (id.empty() || id == u8"." || id == u8"..") {
         return false;
     }
+    unsigned last = 0;
     for (auto it = id.cbegin(); it != id.cend(); ++it) {
         const auto c = static_cast<unsigned>(*it);
-        // ':' is rejected as well: Windows reads it as a drive or stream separator.
         if (c == '/' || c == '\\' || c == ':' || c < 0x20) {
             return false;
         }
+        last = c;
     }
-    return true;
+    // Windows strips a trailing '.' or space, so "name." would name a different bundle than the one written.
+    if (last == u8'.' || last == u8' ') {
+        return false;
+    }
+    // An install derives <id>.installing and <id>.previous beside the bundle; an id that ends with such a suffix would
+    // share a path with another plugin's bundle (see kInstallingSuffix).
+    const std::string name = id.as_std_str();
+    if (name.ends_with(kInstallingSuffix) || name.ends_with(kPreviousSuffix)) {
+        return false;
+    }
+    return !isReservedFileName(id);
 }
 
 /**
@@ -2516,7 +2571,7 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
     // bundle behind, and repairing an install from the bundle that is being replaced still works.
     const std::filesystem::path bundle = install_root / toPath(id);
     std::filesystem::path       staging = bundle;
-    staging += ".installing";
+    staging += kInstallingSuffix;
     std::filesystem::remove_all(staging, ec);
     if (!ensureDirectory(staging)) {
         VN_LOGW("Cannot install plugin '{}': '{}' cannot be created", toUtf8(module), toUtf8(staging));
@@ -2544,13 +2599,42 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
         std::filesystem::remove_all(staging, ec);
         return {};
     }
-    std::filesystem::remove_all(bundle, ec);
-    std::filesystem::rename(staging, bundle, ec);
-    if (ec) {
-        VN_LOGW("Cannot install plugin '{}': '{}' could not be put in place ({})", toUtf8(module), toUtf8(bundle), ec.message());
-        std::filesystem::remove_all(staging, ec);
+
+    // The swap: the bundle that is already there is moved aside, the staged one takes its place, and only then is the
+    // previous one deleted. Deleting it first would lose the previous install when the rename then fails, which is not
+    // what the header promises (@note in PluginManager.hpp); moving it aside also turns "the module is still mapped"
+    // into one clear message instead of a rename over an occupied path. Each step owns its error_code, so a probe never
+    // reads as a failure of the step before it.
+    std::filesystem::path previous = bundle;
+    previous += kPreviousSuffix;
+
+    std::error_code swap_ec;
+    const bool      had_previous = std::filesystem::exists(bundle, swap_ec);
+    if (had_previous) {
+        std::filesystem::remove_all(previous, swap_ec); // A leftover from an interrupted run.
+        std::filesystem::rename(bundle, previous, swap_ec);
+        if (swap_ec) {
+            // Windows locks a mapped DLL and the directory that holds it, so a reinstall of a loaded plugin fails here.
+            VN_LOGW("Cannot install plugin '{}': the bundle already installed, '{}', cannot be moved aside ({}); is the "
+                    "plugin still loaded? The existing install was left in place",
+                    toUtf8(module),
+                    toUtf8(bundle),
+                    swap_ec.message());
+            std::filesystem::remove_all(staging, swap_ec);
+            return {};
+        }
+    }
+    std::filesystem::rename(staging, bundle, swap_ec);
+    if (swap_ec) {
+        VN_LOGW("Cannot install plugin '{}': '{}' could not be put in place ({})", toUtf8(module), toUtf8(bundle), swap_ec.message());
+        if (had_previous) {
+            std::error_code restore_ec;
+            std::filesystem::rename(previous, bundle, restore_ec);
+        }
+        std::filesystem::remove_all(staging, swap_ec);
         return {};
     }
+    std::filesystem::remove_all(previous, swap_ec);
 
     PluginRegistration registration;
     registration.path    = String(bundle.u8string());

@@ -11,7 +11,7 @@
 #                plugin domain `plugins/vine/apps/<product_id>` and the `AppConfig::product_id` the host must declare.
 #                The id is published to the target's C++ as the `VN_PRODUCT_ID` definition (empty when the product has
 #                none), which `apps/BuildProductId.hpp` turns into `apps::kProductId`: the app reads its own id from
-#                the build instead of stating it a second time, so the two cannot disagree (appfw-app-hosts.md 2.15).
+#                the build instead of stating it a second time, so the two cannot disagree (appfw-app-hosts.md §2.10).
 #                Omitted: the executable keeps the target's name and the product scans the shared plugin domain only.
 #
 # This helper writes the PRODUCT side of the distribution layout; the plugin side is vn_add_plugin() in

@@ -8195,8 +8195,22 @@ TEST(PluginLifecycleTest, InstallWritesRegistrationFile)
     EXPECT_TRUE(std::filesystem::is_regular_file(source_copy)) << "源文件保留";
 
     // 重复安装同一个插件：同一个 id、同一条注册（替换而不是新增）。
+    // 重装是"新 bundle 到位后才删旧的"：新内容整个替换旧 bundle（旧文件不残留），也不留 staging / 备份目录。
+    {
+        std::ofstream stale(bundle / "stale_from_previous_install");
+        ASSERT_TRUE(static_cast<bool>(stale));
+        stale << "old";
+    }
+    std::filesystem::path staging_dir = bundle;
+    staging_dir += ".installing";
+    std::filesystem::path previous_dir = bundle;
+    previous_dir += ".previous";
     EXPECT_TRUE(pm->installPlugin(vn::String(source_copy.u8string()), vn::appfw::PluginScope::User) == id);
     EXPECT_EQ(pm->pluginRegistrations().size(), 1u);
+    EXPECT_FALSE(std::filesystem::exists(bundle / "stale_from_previous_install")) << "重装换掉整个 bundle，不是覆盖合并";
+    EXPECT_FALSE(std::filesystem::exists(staging_dir)) << "装完不留暂存目录";
+    EXPECT_FALSE(std::filesystem::exists(previous_dir)) << "装完不留被换下来的旧 bundle";
+    EXPECT_TRUE(std::filesystem::is_regular_file(bundle / source.filename())) << "换上去的是新 bundle 里的模块";
 
     // 相对路径也接受；记录里永远是绝对路径，因为下次启动的工作目录未必定是同一个。
     const auto shell_source = findPluginLibrary("app_shell");
