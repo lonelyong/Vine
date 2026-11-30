@@ -4,12 +4,13 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Shows a short help text through the application UserIO.
  */
-class ShowHelpCommand : public Command {
+class ShowHelpCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(ShowHelpCommand, u8"show_help")
 
@@ -24,12 +25,12 @@ class ShowHelpCommand : public Command {
         return vn::appfw::translate("app_shell", "Show this help");
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::None;
+        return vn::appfw::CommandFlags::None;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

@@ -28,7 +28,8 @@
 
 #include "commands/ShadingModeCommands.hpp"
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 namespace
 {
@@ -43,13 +44,13 @@ namespace
  * @param checked Optional "is this mode on now" provider; empty leaves the toggle to the caller.
  * @return The created button (owned by the group).
  */
-gui::RibbonButton* addCommandButton(gui::RibbonGroup* group, const String& text, const String& icon, const String& command,
-                                    std::function<bool()> checked = {})
+vn::appfw::gui::RibbonButton* addCommandButton(vn::appfw::gui::RibbonGroup* group, const String& text, const String& icon,
+                                               const String& command, std::function<bool()> checked = {})
 {
-    auto* button = new gui::RibbonButton();
+    auto* button = new vn::appfw::gui::RibbonButton();
     button->setText(text);
-    button->setIcon(gui::Icon(icon));
-    button->setButtonSize(gui::RibbonItemSize::Large);
+    button->setIcon(vn::appfw::gui::Icon(icon));
+    button->setButtonSize(vn::appfw::gui::RibbonItemSize::Large);
     button->setCommand(command);
     if (checked) {
         button->setCheckedProvider(std::move(checked));
@@ -66,52 +67,52 @@ gui::RibbonButton* addCommandButton(gui::RibbonGroup* group, const String& text,
  * @param icon Entry icon resource path.
  * @param command Registered command name.
  */
-void addBackstageCommand(gui::BackstagePage* page, const String& text, const String& icon, const String& command)
+void addBackstageCommand(vn::appfw::gui::BackstagePage* page, const String& text, const String& icon, const String& command)
 {
-    auto* item = new gui::RibbonAction();
+    auto* item = new vn::appfw::gui::RibbonAction();
     item->setText(text);
-    item->setIcon(gui::Icon(icon));
+    item->setIcon(vn::appfw::gui::Icon(icon));
     item->setCommand(command);
     page->addItem(item);
 }
 
 } // namespace
 
-void buildAppShellRibbon(gui::MainWindow* wnd)
+void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd)
 {
     auto* bar = wnd->ribbonBar();
 
     // The View tab is the shell's display half. A shading mode is a base capability of any presentation with a 3D
     // area (gui::View3D), not a document type's feature: the commands live in this shared plugin, and a target without
     // an area refuses at dispatch (with no view shown, NeedsView greys the buttons out).
-    auto* view_tab = new gui::RibbonTab();
+    auto* view_tab = new vn::appfw::gui::RibbonTab();
     view_tab->setId(u8"vine.tab.view");
-    view_tab->setRole(gui::RibbonTabRole::View);
+    view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
     view_tab->setTitle(vn::appfw::translate("app_shell", "View"));
     bar->addTab(view_tab);
-    auto* display_group = new gui::RibbonGroup();
+    auto* display_group = new vn::appfw::gui::RibbonGroup();
     display_group->setId(u8"view.display");
     display_group->setTitle(vn::appfw::translate("app_shell", "Display"));
     view_tab->addGroup(display_group);
 
-    auto* plugin_tab = new gui::RibbonTab();
+    auto* plugin_tab = new vn::appfw::gui::RibbonTab();
     plugin_tab->setId(u8"vine.tab.plugins");
-    plugin_tab->setRole(gui::RibbonTabRole::Plugins);
+    plugin_tab->setRole(vn::appfw::gui::RibbonTabRole::Plugins);
     plugin_tab->setTitle(vn::appfw::translate("app_shell", "Plugins"));
     bar->addTab(plugin_tab);
-    auto* plugin_group = new gui::RibbonGroup();
+    auto* plugin_group = new vn::appfw::gui::RibbonGroup();
     plugin_group->setId(u8"plugins.manage");
     plugin_group->setTitle(vn::appfw::translate("app_shell", "Plugin management"));
     plugin_tab->addGroup(plugin_group);
 
-    auto* help_tab = new gui::RibbonTab();
+    auto* help_tab = new vn::appfw::gui::RibbonTab();
     help_tab->setId(u8"vine.tab.help");
-    help_tab->setRole(gui::RibbonTabRole::Help);
+    help_tab->setRole(vn::appfw::gui::RibbonTabRole::Help);
     // 帮助是终止 tab：任何插件 tab 都不能排到它后面（解析器会把越界请求夹回前面）。
-    help_tab->setPolicy(gui::RibbonTabPolicy::Terminal);
+    help_tab->setPolicy(vn::appfw::gui::RibbonTabPolicy::Terminal);
     help_tab->setTitle(vn::appfw::translate("app_shell", "Help"));
     bar->addTab(help_tab);
-    auto* help_group = new gui::RibbonGroup();
+    auto* help_group = new vn::appfw::gui::RibbonGroup();
     help_group->setId(u8"help.commands");
     help_group->setTitle(vn::appfw::translate("app_shell", "Help"));
     help_tab->addGroup(help_group);
@@ -120,16 +121,16 @@ void buildAppShellRibbon(gui::MainWindow* wnd)
     // dispatch target (isCurrentShadingMode), so switching documents or running a command moves the highlight instead
     // of the button remembering a mode that may be stale. The icons are this plugin's own resources (res/res.qrc,
     // prefix /icons); they moved here with the commands.
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Lit"), u8":/icons/shading_lit.svg", vn::appfw::kShadingModeLitCommand,
-                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Lit); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Flat"), u8":/icons/shading_flat.svg", vn::appfw::kShadingModeFlatCommand,
-                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Flat); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Unlit"), u8":/icons/shading_unlit.svg", vn::appfw::kShadingModeUnlitCommand,
-                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Unlit); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Normals"), u8":/icons/shading_normals.svg", vn::appfw::kShadingModeNormalsCommand,
-                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Normals); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", vn::appfw::kShadingModeWireframeCommand,
-                     [] { return vn::appfw::isCurrentShadingMode(vn::graphics::ShadingMode::Wireframe); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Lit"), u8":/icons/shading_lit.svg", kShadingModeLitCommand,
+                     [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Lit); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Flat"), u8":/icons/shading_flat.svg", kShadingModeFlatCommand,
+                     [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Flat); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Unlit"), u8":/icons/shading_unlit.svg", kShadingModeUnlitCommand,
+                     [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Unlit); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Normals"), u8":/icons/shading_normals.svg", kShadingModeNormalsCommand,
+                     [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Normals); });
+    addCommandButton(display_group, vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", kShadingModeWireframeCommand,
+                     [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Wireframe); });
 
     addCommandButton(plugin_group, vn::appfw::translate("app_shell", "Plugin information"), u8":/icons/show_plugins.svg", u8"show_plugins");
     addCommandButton(plugin_group, vn::appfw::translate("app_shell", "Render backends"), u8":/icons/show_plugins.svg", u8"show_render_backends");
@@ -140,30 +141,30 @@ void buildAppShellRibbon(gui::MainWindow* wnd)
     addCommandButton(help_group, vn::appfw::translate("app_shell", "About"), u8":/icons/about.svg", u8"about");
 }
 
-void buildAppShellBackstage(gui::MainWindow* wnd)
+void buildAppShellBackstage(vn::appfw::gui::MainWindow* wnd)
 {
     // 应用按钮打开 Backstage：页面只是导航，条目仍是命令（命令名就是身份）。
-    auto* backstage = new gui::Backstage(wnd);
+    auto* backstage = new vn::appfw::gui::Backstage(wnd);
 
-    auto* plugins_page = new gui::BackstagePage();
+    auto* plugins_page = new vn::appfw::gui::BackstagePage();
     plugins_page->setId(u8"vine.backstage.plugins");
     plugins_page->setTitle(vn::appfw::translate("app_shell", "Plugins"));
-    plugins_page->setRole(gui::BackstagePageRole::Plugins);
+    plugins_page->setRole(vn::appfw::gui::BackstagePageRole::Plugins);
     plugins_page->setProvider(u8"app_shell");
-    plugins_page->setIcon(gui::Icon(u8":/icons/show_plugins.svg"));
+    plugins_page->setIcon(vn::appfw::gui::Icon(u8":/icons/show_plugins.svg"));
     addBackstageCommand(plugins_page, vn::appfw::translate("app_shell", "Plugin information"), u8":/icons/show_plugins.svg", u8"show_plugins");
     addBackstageCommand(plugins_page, vn::appfw::translate("app_shell", "Render backends"), u8":/icons/show_plugins.svg", u8"show_render_backends");
     addBackstageCommand(plugins_page, vn::appfw::translate("app_shell", "Configuration"), u8":/icons/show_config.svg", u8"show_config");
     backstage->addPage(plugins_page);
 
-    auto* help_page = new gui::BackstagePage();
+    auto* help_page = new vn::appfw::gui::BackstagePage();
     help_page->setId(u8"vine.backstage.help");
     help_page->setTitle(vn::appfw::translate("app_shell", "Help"));
-    help_page->setRole(gui::BackstagePageRole::Help);
+    help_page->setRole(vn::appfw::gui::BackstagePageRole::Help);
     // 帮助页是终止页：插件页可以按 role 排在它前面，但排不到它后面（与 Ribbon 的帮助 tab 同一条规则）。
-    help_page->setPolicy(gui::BackstagePagePolicy::Terminal);
+    help_page->setPolicy(vn::appfw::gui::BackstagePagePolicy::Terminal);
     help_page->setProvider(u8"app_shell");
-    help_page->setIcon(gui::Icon(u8":/icons/show_help.svg"));
+    help_page->setIcon(vn::appfw::gui::Icon(u8":/icons/show_help.svg"));
     addBackstageCommand(help_page, vn::appfw::translate("app_shell", "Help"), u8":/icons/show_help.svg", u8"show_help");
     addBackstageCommand(help_page, vn::appfw::translate("app_shell", "Command manager"), u8":/icons/show_commands.svg", u8"show_commands");
     addBackstageCommand(help_page, vn::appfw::translate("app_shell", "Document manager"), u8":/icons/show_documents.svg", u8"show_document_types");
@@ -171,40 +172,41 @@ void buildAppShellBackstage(gui::MainWindow* wnd)
     backstage->addPage(help_page);
 
     // “关于”是一块内容页（body）：内容属于应用（AppConfig::info），面板只负责排版。
-    auto* about_page = new gui::BackstagePage();
+    auto* about_page = new vn::appfw::gui::BackstagePage();
     about_page->setId(u8"vine.backstage.about");
     about_page->setTitle(vn::appfw::translate("app_shell", "About"));
-    about_page->setRole(gui::BackstagePageRole::About);
+    about_page->setRole(vn::appfw::gui::BackstagePageRole::About);
     about_page->setProvider(u8"app_shell");
     backstage->addPage(about_page);
 
     // 面板由页的 widget 持有，包装对象要活得比它久：外壳把它的生命期交给进程（与上面那些 RibbonAction 一致）。
-    about_page->setBody(new gui::AboutPanel());
+    about_page->setBody(new vn::appfw::gui::AboutPanel());
 
     wnd->setBackstage(backstage);
 }
 
-gui::ConsolePanel* buildAppShellDock(gui::MainWindow* wnd)
+vn::appfw::gui::ConsolePanel* buildAppShellDock(vn::appfw::gui::MainWindow* wnd)
 {
     auto* manager = wnd->dockPanelManager();
 
-    auto* left_panel = manager->createDockPanel(vn::appfw::translate("app_shell", "Project"), gui::DockAreas::Left);
+    auto* left_panel = manager->createDockPanel(vn::appfw::translate("app_shell", "Project"), vn::appfw::gui::DockAreas::Left);
     left_panel->setId(u8"dock_project");
 
     // 中央客户区**空着**：3D 内容现在是文档（一份文档一个视图、一块自己的渲染面），宿主的文档容器会在有当前文档时
     // 接管这一格，没文档时它就是窗口自己的背景。外壳不再在这里建 RenderControl / 发布它 —— 那是视图自己的事
     // （见 DemoView / appfw-document-model.md §7/§9）。
 
-    auto* right_panel = manager->createDockPanel(vn::appfw::translate("app_shell", "Properties"), gui::DockAreas::Right);
+    auto* right_panel = manager->createDockPanel(vn::appfw::translate("app_shell", "Properties"), vn::appfw::gui::DockAreas::Right);
     right_panel->setId(u8"dock_properties");
 
-    auto* console_panel = new gui::ConsolePanel();
-    auto* console_dock  = manager->createDockPanel(vn::appfw::translate("app_shell", "Console"), console_panel, gui::DockAreas::Bottom);
+    auto* console_panel = new vn::appfw::gui::ConsolePanel();
+    auto* console_dock  = manager->createDockPanel(vn::appfw::translate("app_shell", "Console"), console_panel, vn::appfw::gui::DockAreas::Bottom);
     console_dock->setId(u8"dock_console");
 
     // The panel is bound on the visual user I/O itself: that is where the output and the prompts go, and it is the panel
     // that decides whether the interactive console exists at all (a host whose UserIO does not take one has no console).
-    if (auto* io = ::vn::obj_cast<gui::VisualUserIO>(Application::current() ? Application::current()->userIO() : nullptr)) {
+    auto* app = vn::appfw::Application::current();
+    if (auto* io = app != nullptr ? ::vn::obj_cast<vn::appfw::gui::VisualUserIO>(app->userIO()) : nullptr) {
         io->setConsolePanel(console_panel);
     }
     else {
@@ -214,4 +216,4 @@ gui::ConsolePanel* buildAppShellDock(gui::MainWindow* wnd)
     return console_panel;
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

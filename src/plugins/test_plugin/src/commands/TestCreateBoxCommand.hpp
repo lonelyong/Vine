@@ -3,7 +3,8 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 /**
  * @brief Coroutine test command with two parameter variants: box by dimensions, or box by two opposite corners.
@@ -19,7 +20,7 @@ VN_APPFW_NS_BEGIN
  *   never replaced by a prompt, because asking again would hide the mistake.
  * - Both variants converge on the same box: nothing downstream can tell which one was used.
  */
-class TestCreateBoxCommand : public Command {
+class TestCreateBoxCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(TestCreateBoxCommand, u8"test_createbox")
 
@@ -34,12 +35,12 @@ class TestCreateBoxCommand : public Command {
         return u8"测试协程命令：按长宽高或两个对角点建盒子，缺的再询问";
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::None;
+        return vn::appfw::CommandFlags::None;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

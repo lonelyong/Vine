@@ -2,15 +2,16 @@
 
 #include <QMessageBox>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
-VN_OBJECT_META_IMPL(HelloCommand, Command)
+VN_OBJECT_META_IMPL(HelloCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> HelloCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> HelloCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     (void)context;
     QMessageBox::information(nullptr, QStringLiteral("测试插件"), QStringLiteral("Hello from test_plugin!"));
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

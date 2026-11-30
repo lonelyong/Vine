@@ -7,16 +7,22 @@
 
 #include <vine/String.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::appfw
+{
 
 class PluginLoadContext;
 
-namespace gui
+} // namespace vn::appfw
+
+namespace vn::appfw::gui
 {
 
 class ConsolePanel;
 
-}
+} // namespace vn::appfw::gui
+
+namespace vn::app_shell
+{
 
 /**
  * @brief Shared state controlling whether default-logger records are routed
@@ -48,7 +54,7 @@ const String& consoleLogConfigKey();
  * @param panel Console panel receiving the records; kept non-owning.
  * @param context Load context used to register the config item; may be null.
  */
-void installConsoleLogSink(gui::ConsolePanel* panel, PluginLoadContext* context);
+void installConsoleLogSink(vn::appfw::gui::ConsolePanel* panel, vn::appfw::PluginLoadContext* context);
 
 /**
  * @brief Undoes the config sync installed by installConsoleLogSink() and turns
@@ -56,4 +62,4 @@ void installConsoleLogSink(gui::ConsolePanel* panel, PluginLoadContext* context)
  */
 void uninstallConsoleLogSink();
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

@@ -2,15 +2,16 @@
 
 #include <vine/appfw/appfw_global.hpp>
 
-VN_APPFW_NS_BEGIN
-
-namespace gui
+namespace vn::appfw::gui
 {
 
 class MainWindow;
 class ConsolePanel;
 
-} // namespace gui
+} // namespace vn::appfw::gui
+
+namespace vn::app_shell
+{
 
 /**
  * @brief Builds the shell's standard Ribbon catalogue: View (the base display group), Plugins and Help (terminal).
@@ -22,7 +23,7 @@ class ConsolePanel;
  *
  * @param wnd Target main window; its RibbonBar receives the tabs.
  */
-void buildAppShellRibbon(gui::MainWindow* wnd);
+void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd);
 
 /**
  * @brief Builds the shell's Backstage: the Plugins and Help navigation pages and the About content page.
@@ -33,7 +34,7 @@ void buildAppShellRibbon(gui::MainWindow* wnd);
  *
  * @param wnd Target main window; it receives the Backstage.
  */
-void buildAppShellBackstage(gui::MainWindow* wnd);
+void buildAppShellBackstage(vn::appfw::gui::MainWindow* wnd);
 
 /**
  * @brief Builds the app shell dock layout (left / right / bottom, plus the console).
@@ -48,6 +49,6 @@ void buildAppShellBackstage(gui::MainWindow* wnd);
  * @param wnd Target main window.
  * @return The console panel (owned by the dock manager): the one piece of the layout the console-log routing binds to.
  */
-gui::ConsolePanel* buildAppShellDock(gui::MainWindow* wnd);
+vn::appfw::gui::ConsolePanel* buildAppShellDock(vn::appfw::gui::MainWindow* wnd);
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

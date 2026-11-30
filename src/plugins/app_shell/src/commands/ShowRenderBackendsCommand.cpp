@@ -6,11 +6,12 @@
 
 #include <vine/graphics/RenderBackendRegistry.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(ShowRenderBackendsCommand, Command)
+VN_OBJECT_META_IMPL(ShowRenderBackendsCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> ShowRenderBackendsCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ShowRenderBackendsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* io  = app ? app->userIO() : nullptr;
@@ -50,7 +51,7 @@ vn::async::Task<CommandResult> ShowRenderBackendsCommand::execute(CommandExecuti
             io->putString(line);
         }
     }
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

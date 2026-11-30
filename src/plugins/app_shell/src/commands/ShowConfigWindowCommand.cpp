@@ -5,22 +5,23 @@
 
 #include <vine/appfw/Application.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(ShowConfigWindowCommand, Command)
+VN_OBJECT_META_IMPL(ShowConfigWindowCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> ShowConfigWindowCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ShowConfigWindowCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     if (!app) {
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "The application is not ready"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The application is not ready"));
     }
-    auto* win = new gui::ConfigWindow(app->configRegistry(), app->configManager());
+    auto* win = new vn::appfw::gui::ConfigWindow(app->configRegistry(), app->configManager());
     win->setWindowTitle(vn::appfw::translate("app_shell", "Settings"));
     win->resize(480, 360);
     win->exec();
     delete win;
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

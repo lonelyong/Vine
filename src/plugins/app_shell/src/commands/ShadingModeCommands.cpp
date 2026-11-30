@@ -5,42 +5,43 @@
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/View3D.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(SetShadingLitCommand, Command)
-VN_OBJECT_META_IMPL(SetShadingFlatCommand, Command)
-VN_OBJECT_META_IMPL(SetShadingUnlitCommand, Command)
-VN_OBJECT_META_IMPL(SetShadingNormalsCommand, Command)
-VN_OBJECT_META_IMPL(SetShadingWireframeCommand, Command)
+VN_OBJECT_META_IMPL(SetShadingLitCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(SetShadingFlatCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(SetShadingUnlitCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(SetShadingNormalsCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(SetShadingWireframeCommand, vn::appfw::Command)
 
 bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
 {
-    auto* window  = gui::MainWindow::current();
-    auto* view    = gui::targetView(gui::resolveCommandTarget(window));
-    auto* area    = dynamic_cast<gui::View3D*>(view);
+    auto* window  = vn::appfw::gui::MainWindow::current();
+    auto* view    = vn::appfw::gui::targetView(vn::appfw::gui::resolveCommandTarget(window));
+    auto* area    = dynamic_cast<vn::appfw::gui::View3D*>(view);
     auto* control = area != nullptr ? area->renderControl() : nullptr;
     // The REQUEST, not the built chain: it is the area's own record of what it was asked to show, it survives a
     // surface that has not attached yet, and Viewer::setShadingMode() only changes it when the request succeeded.
     return control != nullptr && control->viewerOptions().mode == mode;
 }
 
-vn::async::Task<CommandResult> ShadingModeCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ShadingModeCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     if (context == nullptr) {
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "There is no execution context"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "There is no execution context"));
     }
 
     // The target is the area the dispatch resolved: a document and its view. The framework has already refused
     // "there is no view" (`NeedsView`); what is left is the view's ability - does it have a 3D area at all - and the
     // interface cast is the answer. No document type is consulted: a demo view with a 3D area is a valid target, and
     // a model view without one is not.
-    const CommandTarget& target = context->target();
-    auto*                view   = gui::targetView(target);
-    auto*                area   = dynamic_cast<gui::View3D*>(view);
-    auto*                control = area != nullptr ? area->renderControl() : nullptr;
+    const vn::appfw::CommandTarget& target = context->target();
+    auto*                           view   = vn::appfw::gui::targetView(target);
+    auto*                           area   = dynamic_cast<vn::appfw::gui::View3D*>(view);
+    auto*                           control = area != nullptr ? area->renderControl() : nullptr;
     if (control == nullptr) {
-        co_return CommandResult(
-            CommandStatus::NotApplicable,
+        co_return vn::appfw::CommandResult(
+            vn::appfw::CommandStatus::NotApplicable,
             vn::appfw::translate("app_shell", "The target view has no 3D area: show a 3D view, then try again"));
     }
 
@@ -49,8 +50,8 @@ vn::async::Task<CommandResult> ShadingModeCommand::execute(CommandExecutionConte
     // is rebuilt once with it (a deferred chain has no geometric pass to change; the rebuild follows the solid path's
     // precondition chain, see PassChain::effectivePath()). "How to rebuild" is the area owner's call.
     if (!control->setShadingMode(mode())) {
-        co_return CommandResult(
-            CommandStatus::Failed,
+        co_return vn::appfw::CommandResult(
+            vn::appfw::CommandStatus::Failed,
             vn::appfw::translate("app_shell", "This mode did not take effect: the graphics layer refused the rebuild (see the diagnostics)"));
     }
 
@@ -60,7 +61,7 @@ vn::async::Task<CommandResult> ShadingModeCommand::execute(CommandExecutionConte
     // time. Before attach the request draws nothing; the attach frame shows the new mode anyway.
     control->requestFrame();
 
-    co_return CommandResult(CommandStatus::Success, description());
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, description());
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

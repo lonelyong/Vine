@@ -4,11 +4,12 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(ShowHelpCommand, Command)
+VN_OBJECT_META_IMPL(ShowHelpCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> ShowHelpCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ShowHelpCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* io  = app ? app->userIO() : nullptr;
@@ -19,7 +20,7 @@ vn::async::Task<CommandResult> ShowHelpCommand::execute(CommandExecutionContext*
         io->putString(vn::appfw::translate("app_shell", "  Type clear to clear the console"));
         io->putString(vn::appfw::translate("app_shell", "  Type a command name in the console and press Enter to run it"));
     }
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

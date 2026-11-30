@@ -7,18 +7,19 @@
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
-VN_OBJECT_META_IMPL(TestNestedProgressCommand, Command)
+VN_OBJECT_META_IMPL(TestNestedProgressCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> TestNestedProgressCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> TestNestedProgressCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* host = vn::appfw::ProgressHost::current();
     if (!host) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"无进度宿主"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"无进度宿主"));
     }
     if (!context) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"无执行上下文"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"无执行上下文"));
     }
 
     // 父命令驱动整体进度（0→40% → 子命令顶替 → 40→100%）。
@@ -28,7 +29,7 @@ vn::async::Task<CommandResult> TestNestedProgressCommand::execute(CommandExecuti
     vn::progress::ProgressScope root = host->scope(u8"父:导出", 100);
     for (int i = 0; i < 40; ++i) {
         if (root.isCancelled()) {
-            co_return CommandResult(CommandStatus::Cancelled);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
         }
         root.next(1);
         co_await vn::async::sleepFor(std::chrono::milliseconds(50));
@@ -43,13 +44,13 @@ vn::async::Task<CommandResult> TestNestedProgressCommand::execute(CommandExecuti
 
     for (int i = 0; i < 60; ++i) {
         if (root.isCancelled()) {
-            co_return CommandResult(CommandStatus::Cancelled);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
         }
         root.next(1);
         co_await vn::async::sleepFor(std::chrono::milliseconds(50));
     }
 
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

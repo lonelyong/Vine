@@ -14,7 +14,8 @@
 #include <vine/logging/Log.hpp>
 #include <vine/logging/LogSink.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 namespace
 {
@@ -55,13 +56,13 @@ vn::Connection& installedConfigHandler()
  * @param level Log level.
  * @return The corresponding console message type.
  */
-gui::ConsoleMessageType toConsoleType(logging::LogLevel level)
+vn::appfw::gui::ConsoleMessageType toConsoleType(logging::LogLevel level)
 {
     switch (level) {
-    case logging::LogLevel::Warn: return gui::ConsoleMessageType::Warning;
+    case logging::LogLevel::Warn: return vn::appfw::gui::ConsoleMessageType::Warning;
     case logging::LogLevel::Error:
-    case logging::LogLevel::Critical: return gui::ConsoleMessageType::Error;
-    default: return gui::ConsoleMessageType::Normal;
+    case logging::LogLevel::Critical: return vn::appfw::gui::ConsoleMessageType::Error;
+    default: return vn::appfw::gui::ConsoleMessageType::Normal;
     }
 }
 
@@ -78,7 +79,7 @@ const String& consoleLogConfigKey()
     return s_key;
 }
 
-void installConsoleLogSink(gui::ConsolePanel* panel, PluginLoadContext* context)
+void installConsoleLogSink(vn::appfw::gui::ConsolePanel* panel, vn::appfw::PluginLoadContext* context)
 {
     if (panel == nullptr) {
         return;
@@ -87,15 +88,16 @@ void installConsoleLogSink(gui::ConsolePanel* panel, PluginLoadContext* context)
     // Register the routing toggle so it appears in the configuration window
     // (standard "logging" category -> "console" group).
     if (context != nullptr) {
-        ConfigItem item(consoleLogConfigKey(), vn::appfw::translate("app_shell", "Logging to the console"), ConfigItemType::Bool);
+        vn::appfw::ConfigItem item(consoleLogConfigKey(), vn::appfw::translate("app_shell", "Logging to the console"),
+                                   vn::appfw::ConfigItemType::Bool);
         item.description(vn::appfw::translate("app_shell", "When on, the default log output goes to the console panel")).defaultValue(true);
-        context->registerConfigItem(StandardCategory::Logging, StandardGroup::Console, item);
+        context->registerConfigItem(vn::appfw::StandardCategory::Logging, vn::appfw::StandardGroup::Console, item);
     }
 
     // The toggle's "source of truth" is the ConfigManager (the configuration
     // window edits it); the atomic is only the sink's lock-free cache. Initialize
     // it from config and keep it in sync on every change.
-    auto* app = Application::current();
+    auto* app = vn::appfw::Application::current();
     if (app != nullptr && app->configManager() != nullptr) {
         auto*        cfg = app->configManager();
         const String key = consoleLogConfigKey();
@@ -103,11 +105,12 @@ void installConsoleLogSink(gui::ConsolePanel* panel, PluginLoadContext* context)
             cfg->setBool(key, true);
         }
         consoleLogEnabledState()->store(cfg->getBool(key, true), std::memory_order_relaxed);
-        installedConfigHandler() = cfg->changed.connect([alive = consoleLogEnabledState(), key](ConfigManager& mgr, ConfigChangedEventArgs& args) {
-            if (args.key() == key) {
-                alive->store(mgr.getBool(key, true), std::memory_order_relaxed);
-            }
-        });
+        installedConfigHandler() =
+            cfg->changed.connect([alive = consoleLogEnabledState(), key](vn::appfw::ConfigManager& mgr, vn::appfw::ConfigChangedEventArgs& args) {
+                if (args.key() == key) {
+                    alive->store(mgr.getBool(key, true), std::memory_order_relaxed);
+                }
+            });
     }
 
     // Records may arrive from any thread; the callback only touches the lock-free
@@ -120,10 +123,10 @@ void installConsoleLogSink(gui::ConsolePanel* panel, PluginLoadContext* context)
             }
             String     text(message.begin(), message.end());
             const auto type = toConsoleType(level);
-            if (Application::current() == nullptr) {
+            if (vn::appfw::Application::current() == nullptr) {
                 return; // the panel belongs to the application: without one there is nothing to append to
             }
-            if (MainThreadDispatcher::isMainThread() || !MainThreadDispatcher::hasEventLoop()) {
+            if (vn::appfw::MainThreadDispatcher::isMainThread() || !vn::appfw::MainThreadDispatcher::hasEventLoop()) {
                 // Main-thread record, or no event loop to marshal onto:
                 // append synchronously so it stays in order relative to
                 // command output (e.g. "Executing ..." appears before the
@@ -131,7 +134,8 @@ void installConsoleLogSink(gui::ConsolePanel* panel, PluginLoadContext* context)
                 panel->append(type, text);
             }
             else {
-                static_cast<void>(MainThreadDispatcher::postToMainThread([panel, type, text = std::move(text)]() mutable { panel->append(type, text); }));
+                static_cast<void>(
+                    vn::appfw::MainThreadDispatcher::postToMainThread([panel, type, text = std::move(text)]() mutable { panel->append(type, text); }));
             }
         }));
         installedConsoleSink() = sink;
@@ -147,4 +151,4 @@ void uninstallConsoleLogSink()
     consoleLogEnabledState()->store(false, std::memory_order_relaxed);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

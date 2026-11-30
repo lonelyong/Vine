@@ -4,12 +4,13 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Clears the application console (visual console panel or terminal).
  */
-class ClearCommand : public Command {
+class ClearCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(ClearCommand, u8"clear")
 
@@ -24,12 +25,12 @@ class ClearCommand : public Command {
         return vn::appfw::translate("app_shell", "Clear the console");
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::None;
+        return vn::appfw::CommandFlags::None;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

@@ -5,17 +5,18 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(ListCommandsCommand, Command)
+VN_OBJECT_META_IMPL(ListCommandsCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> ListCommandsCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* cm  = app ? app->commandManager() : nullptr;
     auto* io  = app ? app->userIO() : nullptr;
     if (!cm) {
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "The command manager is not ready"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The command manager is not ready"));
     }
 
     if (io) {
@@ -49,7 +50,7 @@ vn::async::Task<CommandResult> ListCommandsCommand::execute(CommandExecutionCont
             io->putString(line);
         }
     }
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

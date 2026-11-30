@@ -4,7 +4,8 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Lists every registered command (command name: list_commands, alias gcm).
@@ -12,7 +13,7 @@ VN_APPFW_NS_BEGIN
  * Outputs the command names through the application UserIO (console in GUI,
  * stdout headless).
  */
-class ListCommandsCommand : public Command {
+class ListCommandsCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(ListCommandsCommand, u8"list_commands")
     VN_DECLARE_COMMAND_ALIAS(u8"gcm", u8"list_commands")
@@ -28,12 +29,12 @@ class ListCommandsCommand : public Command {
         return vn::appfw::translate("app_shell", "List every command and its alias");
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::None;
+        return vn::appfw::CommandFlags::None;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

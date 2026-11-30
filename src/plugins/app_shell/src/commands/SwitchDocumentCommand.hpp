@@ -4,7 +4,8 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Switches the current document to the one the user names by title or by type id.
@@ -17,7 +18,7 @@ VN_APPFW_NS_BEGIN
  * - The command only REQUESTS the switch: DocumentManager::setCurrent() decides, and every surface (tab strip,
  *   floating window, command target) follows the same event - there is no second owner of "which document".
  */
-class SwitchDocumentCommand : public Command {
+class SwitchDocumentCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(SwitchDocumentCommand, u8"switch_document")
 
@@ -32,9 +33,9 @@ class SwitchDocumentCommand : public Command {
         return vn::appfw::translate("app_shell", "Switch the current document by title or type id");
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::None;
+        return vn::appfw::CommandFlags::None;
     }
 
     /**
@@ -44,7 +45,7 @@ class SwitchDocumentCommand : public Command {
      * @return Success when the document is current, Cancelled when the prompt was cancelled, NotApplicable when the
      *         name matches nothing or several documents, Failed when the application has no manager or user I/O.
      */
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

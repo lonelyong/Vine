@@ -4,7 +4,8 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Lists every registered render backend and its metadata.
@@ -14,7 +15,7 @@ VN_APPFW_NS_BEGIN
  * UserIO (console in GUI, stdout headless). One plugin may register several
  * backends, so each entry is listed individually.
  */
-class ShowRenderBackendsCommand : public Command {
+class ShowRenderBackendsCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(ShowRenderBackendsCommand, u8"show_render_backends")
 
@@ -29,12 +30,12 @@ class ShowRenderBackendsCommand : public Command {
         return vn::appfw::translate("app_shell", "Show the registered render backends");
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::None;
+        return vn::appfw::CommandFlags::None;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

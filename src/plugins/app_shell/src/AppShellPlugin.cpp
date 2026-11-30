@@ -92,23 +92,24 @@ void openDocumentFromCommandLine()
 
 } // namespace
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(AppShellPlugin, Plugin)
+VN_OBJECT_META_IMPL(AppShellPlugin, vn::appfw::Plugin)
 
 AppShellPlugin::AppShellPlugin() = default;
 
-vn::async::Task<void> AppShellPlugin::load(PluginLoadContext* context)
+vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context)
 {
     // This plugin loads in EVERY host: its text and document commands are registered statically by the plugin manager
     // and stay available. Only the widget-building half needs `Widgets`, and the capability - not "is there a window
     // right now" - is the fact that says so. A console host therefore gets the shell's commands and none of its windows.
     static_cast<void>(context);
-    const auto* app = Application::current();
-    if (app == nullptr || !app->hasCapability(HostCapability::Widgets)) {
+    const auto* app = vn::appfw::Application::current();
+    if (app == nullptr || !app->hasCapability(vn::appfw::HostCapability::Widgets)) {
         co_return;
     }
-    auto* wnd = gui::MainWindow::current();
+    auto* wnd = vn::appfw::gui::MainWindow::current();
     if (!wnd) {
         co_return;
     }
@@ -132,11 +133,11 @@ vn::async::Task<void> AppShellPlugin::load(PluginLoadContext* context)
     co_return;
 }
 
-vn::async::Task<void> AppShellPlugin::postLoad(PluginLoadContext* context)
+vn::async::Task<void> AppShellPlugin::postLoad(vn::appfw::PluginLoadContext* context)
 {
     (void)context;
 
-    auto* wnd = gui::MainWindow::current();
+    auto* wnd = vn::appfw::gui::MainWindow::current();
     if (!wnd) {
         co_return;
     }
@@ -148,26 +149,30 @@ vn::async::Task<void> AppShellPlugin::postLoad(PluginLoadContext* context)
     co_return;
 }
 
-void AppShellPlugin::unload(PluginLoadContext* context)
+void AppShellPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     (void)context;
     uninstallConsoleLogSink();
 
     // The Backstage pages hold this plugin's ribbon actions: withdraw them with the plugin, so a reload adds
     // its own instead of finding pages that point at actions it no longer owns.
-    if (auto* wnd = gui::MainWindow::current(); wnd != nullptr) {
+    if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
         if (auto* backstage = wnd->backstage(); backstage != nullptr) {
             backstage->removePages(u8"app_shell");
         }
     }
 }
 
+} // namespace vn::app_shell
+
 /// 插件图标（内联 SVG）。含逗号的 SVG 要放在命名常量里：VN_DECLARE_PLUGIN 是宏，
 /// 圆括号外层的逗号会把参数切开。
 constexpr const char8_t* kPluginIcon =
     u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#4c9a2a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9h18"/><path d="M7.5 12.5h4.5"/><path d="M7.5 16h7" stroke-dasharray="3,2"/></g></svg>)SVG";
 
-VN_DECLARE_PLUGIN(AppShellPlugin,
+// 宏在**全局命名空间**展开（VN_DEFINE_MODULE_COMMAND_QUEUE() 在 vn::appfw::detail 里定义函数，
+// 要求展开位置必须包着那个命名空间），所以类名写成全限定名 —— 同 demo_plugin 与 model_viewer。
+VN_DECLARE_PLUGIN(vn::app_shell::AppShellPlugin,
                   u8"759ff6a5-21b2-43a3-bf0d-67b215e4a8f8",
                   u8"app_shell",
                   u8"AppShell",
@@ -178,5 +183,3 @@ VN_DECLARE_PLUGIN(AppShellPlugin,
                   u8"https://github.com/vine/app_shell",
                   kPluginIcon,
                   {})
-
-VN_APPFW_NS_END

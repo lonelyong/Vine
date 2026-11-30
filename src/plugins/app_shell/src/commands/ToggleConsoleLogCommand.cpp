@@ -7,11 +7,12 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(ToggleConsoleLogCommand, Command)
+VN_OBJECT_META_IMPL(ToggleConsoleLogCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> ToggleConsoleLogCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ToggleConsoleLogCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* io  = app ? app->userIO() : nullptr;
@@ -21,7 +22,7 @@ vn::async::Task<CommandResult> ToggleConsoleLogCommand::execute(CommandExecution
         if (io) {
             io->putString(vn::appfw::translate("app_shell", "The configuration manager is unavailable"));
         }
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "The configuration manager is unavailable"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The configuration manager is unavailable"));
     }
 
     const String key     = consoleLogConfigKey();
@@ -33,7 +34,7 @@ vn::async::Task<CommandResult> ToggleConsoleLogCommand::execute(CommandExecution
                               : vn::appfw::translate("app_shell", "Logging to the console: off"));
     }
 
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

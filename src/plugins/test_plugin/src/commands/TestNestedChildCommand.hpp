@@ -3,7 +3,8 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 /**
  * @brief Simulates a long-running child command, run nested via executeChild().
@@ -11,7 +12,7 @@ VN_APPFW_NS_BEGIN
  * It shares the parent chain's cancellation token and progress host and does
  * not report its own progress (the parent drives the shared bar).
  */
-class TestNestedChildCommand : public Command {
+class TestNestedChildCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(TestNestedChildCommand, u8"test_nested_child")
 
@@ -26,12 +27,12 @@ class TestNestedChildCommand : public Command {
         return u8"模拟耗时子命令（嵌套）";
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::LongRunning;
+        return vn::appfw::CommandFlags::LongRunning;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

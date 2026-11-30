@@ -3,12 +3,13 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 /**
  * @brief A trivial command contributed by the test plugin.
  */
-class HelloCommand : public Command {
+class HelloCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(HelloCommand, u8"test_hello")
 
@@ -23,9 +24,9 @@ class HelloCommand : public Command {
         return u8"测试命令";
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::None;
+        return vn::appfw::CommandFlags::None;
     }
 
     /**
@@ -37,14 +38,14 @@ class HelloCommand : public Command {
      *
      * @return Requirements carrying the Widgets capability.
      */
-    CommandRequirements requirements() const override
+    vn::appfw::CommandRequirements requirements() const override
     {
-        CommandRequirements value;
-        value.host_capabilities = HostCapability::Widgets;
+        vn::appfw::CommandRequirements value;
+        value.host_capabilities = vn::appfw::HostCapability::Widgets;
         return value;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

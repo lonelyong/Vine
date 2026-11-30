@@ -4,7 +4,8 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Closes the document the execution was dispatched to act on.
@@ -18,7 +19,7 @@ VN_APPFW_NS_BEGIN
  * - This is the same path as the tab's close button and the floating window's close button: on `closed` the host
  *   removes the tab, destroys the view and closes the floating window (see CentralDocumentHost).
  */
-class CloseDocumentCommand : public Command {
+class CloseDocumentCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(CloseDocumentCommand, u8"close_document")
 
@@ -33,9 +34,9 @@ class CloseDocumentCommand : public Command {
         return vn::appfw::translate("app_shell", "Close the current document");
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::NeedsDocument;
     }
 
     /**
@@ -45,7 +46,7 @@ class CloseDocumentCommand : public Command {
      * @return Success when the document was closed, NotApplicable when it refused (canClose()) or there is no target,
      *         Failed when the application has no document manager.
      */
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

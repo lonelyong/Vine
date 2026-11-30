@@ -127,7 +127,7 @@ TEST(AppShellDisplayTest, AShadingCommandDeclaresPresenceOnly)
 {
     // The declaration the manager evaluates and the CLI prints: a presentation target, and nothing about the
     // document. The type guard model_viewer had is gone with the move - shading belongs to the view.
-    const vn::appfw::CommandRequirements requirements = vn::appfw::SetShadingWireframeCommand().effectiveRequirements();
+    const vn::appfw::CommandRequirements requirements = vn::app_shell::SetShadingWireframeCommand().effectiveRequirements();
     EXPECT_TRUE(requirements.needs_view);
     EXPECT_FALSE(requirements.needs_document);
     EXPECT_TRUE(requirements.document_types.empty()) << "shading is not tied to a document type";
@@ -165,11 +165,11 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
 
     // A manager of this case's own: the command's contract must not depend on what the process loaded.
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<vn::appfw::SetShadingLitCommand>(vn::String(vn::appfw::kShadingModeLitCommand)));
-    ASSERT_TRUE(commands.registerCommand<vn::appfw::SetShadingFlatCommand>(vn::String(vn::appfw::kShadingModeFlatCommand)));
-    ASSERT_TRUE(commands.registerCommand<vn::appfw::SetShadingUnlitCommand>(vn::String(vn::appfw::kShadingModeUnlitCommand)));
-    ASSERT_TRUE(commands.registerCommand<vn::appfw::SetShadingNormalsCommand>(vn::String(vn::appfw::kShadingModeNormalsCommand)));
-    ASSERT_TRUE(commands.registerCommand<vn::appfw::SetShadingWireframeCommand>(vn::String(vn::appfw::kShadingModeWireframeCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingLitCommand>(vn::String(vn::app_shell::kShadingModeLitCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingFlatCommand>(vn::String(vn::app_shell::kShadingModeFlatCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingUnlitCommand>(vn::String(vn::app_shell::kShadingModeUnlitCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingNormalsCommand>(vn::String(vn::app_shell::kShadingModeNormalsCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingWireframeCommand>(vn::String(vn::app_shell::kShadingModeWireframeCommand)));
 
     // Every mode must really change the view's chain, and must keep the other settings (the stats readout is the
     // view's; the command changes the chain's mode, not its switches).
@@ -180,17 +180,17 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     };
 
     const Case cases[] = {
-        { vn::appfw::kShadingModeLitCommand,       vn::graphics::ShadingMode::Lit,       false },
-        { vn::appfw::kShadingModeFlatCommand,      vn::graphics::ShadingMode::Flat,      false },
-        { vn::appfw::kShadingModeUnlitCommand,     vn::graphics::ShadingMode::Unlit,     false },
-        { vn::appfw::kShadingModeNormalsCommand,   vn::graphics::ShadingMode::Normals,   false },
-        { vn::appfw::kShadingModeWireframeCommand, vn::graphics::ShadingMode::Wireframe, true  },
+        { vn::app_shell::kShadingModeLitCommand,       vn::graphics::ShadingMode::Lit,       false },
+        { vn::app_shell::kShadingModeFlatCommand,      vn::graphics::ShadingMode::Flat,      false },
+        { vn::app_shell::kShadingModeUnlitCommand,     vn::graphics::ShadingMode::Unlit,     false },
+        { vn::app_shell::kShadingModeNormalsCommand,   vn::graphics::ShadingMode::Normals,   false },
+        { vn::app_shell::kShadingModeWireframeCommand, vn::graphics::ShadingMode::Wireframe, true  },
     };
     for (const Case& item : cases) {
         const auto result = commands.executeCommandAndWait(vn::String(item.command), vn::appfw::gui::resolveCommandTarget(&window));
         EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success) << "the command should succeed: " << result.message().as_std_str();
         EXPECT_EQ(scene_view->chain()->shadingMode(), item.mode);
-        EXPECT_TRUE(vn::appfw::isCurrentShadingMode(item.mode)) << "the button provider reads the same 3D area";
+        EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(item.mode)) << "the button provider reads the same 3D area";
         EXPECT_TRUE(scene_view->chain()->isStatsVisible()) << "the command must not switch the stats readout off";
         // Wireframe is "program + rasterizer" overrides; the other modes must leave no rasterizer override behind.
         const auto polygon = scene_view->chain()->presentingPass() != nullptr ? scene_view->chain()->presentingPass()->polygonModeOverride()
@@ -218,7 +218,7 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     }
     ASSERT_NE(scene_view->chain(), nullptr);
     const auto host_chain_run =
-        commands.executeCommandAndWait(vn::String(vn::appfw::kShadingModeUnlitCommand), vn::appfw::gui::resolveCommandTarget(&window));
+        commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeUnlitCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(host_chain_run.status(), vn::appfw::CommandStatus::Success);
     EXPECT_EQ(scene_view->chain()->shadingMode(), vn::graphics::ShadingMode::Unlit) << "a host-built chain changes mode too";
 
@@ -226,7 +226,7 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     // framework refuses with NeedsView before the body runs.
     ASSERT_TRUE(documents.setCurrent(nullptr));
     const auto refused =
-        commands.executeCommandAndWait(vn::String(vn::appfw::kShadingModeWireframeCommand), vn::appfw::gui::resolveCommandTarget(&window));
+        commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeWireframeCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_FALSE(refused.message().empty()) << "the refusal says what is missing";
     EXPECT_TRUE(vn::appfw::gui::resolveCommandTarget(&window).isEmpty()) << "nothing is shown, so there is no target";
@@ -235,7 +235,7 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
 TEST(AppShellDisplayTest, AViewWithoutA3DAreaIsRefused)
 {
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<vn::appfw::SetShadingLitCommand>(vn::String(vn::appfw::kShadingModeLitCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingLitCommand>(vn::String(vn::app_shell::kShadingModeLitCommand)));
 
     // A target that HAS a presentation (`NeedsView` is satisfied) whose view derives no `gui::View3D`: the cast is the
     // ability answer, and the command refuses with a detail instead of dereferencing a null control.
@@ -245,7 +245,7 @@ TEST(AppShellDisplayTest, AViewWithoutA3DAreaIsRefused)
     target.document = &document;
     target.view     = &view;
 
-    const auto result = commands.executeCommandAndWait(vn::String(vn::appfw::kShadingModeLitCommand), target);
+    const auto result = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeLitCommand), target);
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_FALSE(result.message().empty());
     EXPECT_NE(result.message().as_std_str().find("3D"), std::string::npos) << "the refusal names the missing 3D area";

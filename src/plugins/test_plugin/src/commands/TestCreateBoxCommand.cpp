@@ -11,7 +11,8 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/UserIO.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 namespace
 {
@@ -98,7 +99,8 @@ bool parsePoint(const String& token, math::Point3d& point)
 /// @param index      Index of the first token this mode owns.
 /// @param dimensions Receives the three dimensions.
 /// @return The result to report when the input is wrong or cancelled, or nothing on success.
-vn::async::Task<std::optional<CommandResult>> readSize(UserIO& io, std::span<const String> tokens, std::size_t index, double (&dimensions)[3])
+vn::async::Task<std::optional<vn::appfw::CommandResult>> readSize(vn::appfw::UserIO& io, std::span<const String> tokens, std::size_t index,
+                                                                double (&dimensions)[3])
 {
     static constexpr const char8_t* kPrompts[3] = { u8"长度: ", u8"宽度: ", u8"高度: " };
     const String                    usage       = String(u8"用法: test_createbox [size] <长> <宽> <高>");
@@ -106,22 +108,22 @@ vn::async::Task<std::optional<CommandResult>> readSize(UserIO& io, std::span<con
     std::size_t taken = 0;
     for (; index < tokens.size(); ++index, ++taken) {
         if (taken == 3) {
-            co_return CommandResult(CommandStatus::Failed, usage);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, usage);
         }
         if (!parseDimension(tokens[index], dimensions[taken])) {
-            co_return CommandResult(CommandStatus::Failed, vn::format(u8"第 {} 个参数不是数值: {}", taken + 1, tokens[index]));
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::format(u8"第 {} 个参数不是数值: {}", taken + 1, tokens[index]));
         }
     }
     for (; taken < 3; ++taken) {
         const auto answer = co_await io.getDoubleAsync(kPrompts[taken]);
         if (!answer) {
-            co_return CommandResult(CommandStatus::Cancelled);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
         }
         dimensions[taken] = *answer;
     }
     for (const double dimension : dimensions) {
         if (dimension <= 0.0) {
-            co_return CommandResult(CommandStatus::Failed, String(u8"长宽高必须为正"));
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"长宽高必须为正"));
         }
     }
     co_return std::nullopt;
@@ -134,7 +136,8 @@ vn::async::Task<std::optional<CommandResult>> readSize(UserIO& io, std::span<con
 /// @param index  Index of the first token this mode owns.
 /// @param points Receives the two opposite corners.
 /// @return The result to report when the input is wrong or cancelled, or nothing on success.
-vn::async::Task<std::optional<CommandResult>> readCorners(UserIO& io, std::span<const String> tokens, std::size_t index, math::Point3d (&points)[2])
+vn::async::Task<std::optional<vn::appfw::CommandResult>> readCorners(vn::appfw::UserIO& io, std::span<const String> tokens, std::size_t index,
+                                                                   math::Point3d (&points)[2])
 {
     static constexpr const char8_t* kPrompts[2] = { u8"第一个对角点 (x,y,z): ", u8"第二个对角点 (x,y,z): " };
     const String                    usage       = String(u8"用法: test_createbox corners <x1,y1,z1> <x2,y2,z2>");
@@ -142,16 +145,16 @@ vn::async::Task<std::optional<CommandResult>> readCorners(UserIO& io, std::span<
     std::size_t taken = 0;
     for (; index < tokens.size(); ++index, ++taken) {
         if (taken == 2) {
-            co_return CommandResult(CommandStatus::Failed, usage);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, usage);
         }
         if (!parsePoint(tokens[index], points[taken])) {
-            co_return CommandResult(CommandStatus::Failed, vn::format(u8"第 {} 个对角点不是坐标: {}", taken + 1, tokens[index]));
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::format(u8"第 {} 个对角点不是坐标: {}", taken + 1, tokens[index]));
         }
     }
     for (; taken < 2; ++taken) {
         const auto answer = co_await io.getPoint3dAsync(kPrompts[taken]);
         if (!answer) {
-            co_return CommandResult(CommandStatus::Cancelled);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
         }
         points[taken] = *answer;
     }
@@ -159,21 +162,21 @@ vn::async::Task<std::optional<CommandResult>> readCorners(UserIO& io, std::span<
     // Two corners that share a coordinate on an axis describe a flat box: refuse instead of
     // producing a degenerate one, which is the same rule the size mode applies to its numbers.
     if (std::abs(points[1].x - points[0].x) <= 0.0 || std::abs(points[1].y - points[0].y) <= 0.0 || std::abs(points[1].z - points[0].z) <= 0.0) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"两个对角点不能在任何一轴上重合"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"两个对角点不能在任何一轴上重合"));
     }
     co_return std::nullopt;
 }
 
 } // namespace
 
-VN_OBJECT_META_IMPL(TestCreateBoxCommand, Command)
+VN_OBJECT_META_IMPL(TestCreateBoxCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> TestCreateBoxCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> TestCreateBoxCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* io  = app ? app->userIO() : nullptr;
     if (!io) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"用户 I/O 未就绪"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"用户 I/O 未就绪"));
     }
 
     // The mode is data, never inferred from how many values happen to be there: an explicit
@@ -187,11 +190,12 @@ vn::async::Task<CommandResult> TestCreateBoxCommand::execute(CommandExecutionCon
     if (tokens.empty()) {
         const auto answer = co_await io->getStringAsync(u8"指定方式（size 长宽高 / corners 对角点）: ");
         if (!answer) {
-            co_return CommandResult(CommandStatus::Cancelled);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
         }
         const auto parsed = parseMode(*answer);
         if (!parsed) {
-            co_return CommandResult(CommandStatus::Failed, vn::format(u8"未知的指定方式: {}（可用: size, corners）", *answer));
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                               vn::format(u8"未知的指定方式: {}（可用: size, corners）", *answer));
         }
         mode = *parsed;
     }
@@ -202,7 +206,8 @@ vn::async::Task<CommandResult> TestCreateBoxCommand::execute(CommandExecutionCon
     else {
         double first = 0.0;
         if (!parseDimension(tokens[0], first)) {
-            co_return CommandResult(CommandStatus::Failed, vn::format(u8"未知的指定方式: {}（可用: size, corners）", tokens[0]));
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                               vn::format(u8"未知的指定方式: {}（可用: size, corners）", tokens[0]));
         }
         mode = BoxMode::Size;
     }
@@ -211,7 +216,7 @@ vn::async::Task<CommandResult> TestCreateBoxCommand::execute(CommandExecutionCon
     // discriminator first, this is the only way both can appear.
     for (std::size_t i = index; i < tokens.size(); ++i) {
         if (parseMode(tokens[i])) {
-            co_return CommandResult(CommandStatus::Failed, String(u8"两种指定方式不能同时使用"));
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"两种指定方式不能同时使用"));
         }
     }
 
@@ -238,7 +243,7 @@ vn::async::Task<CommandResult> TestCreateBoxCommand::execute(CommandExecutionCon
 
     io->putString(vn::format(u8"长: {} 宽: {} 高: {}", std::abs(second.x - first.x), std::abs(second.y - first.y), std::abs(second.z - first.z)));
 
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

@@ -6,23 +6,24 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandManager.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(ShowCommandsCommand, Command)
+VN_OBJECT_META_IMPL(ShowCommandsCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> ShowCommandsCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ShowCommandsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* cm  = app ? app->commandManager() : nullptr;
     if (!cm) {
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "The command manager is not ready"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The command manager is not ready"));
     }
 
-    auto* dlg = new gui::CommandManagerDialog(cm);
+    auto* dlg = new vn::appfw::gui::CommandManagerDialog(cm);
     dlg->resize(640, 420);
     dlg->exec();
     delete dlg;
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

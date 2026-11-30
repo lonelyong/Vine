@@ -3,7 +3,8 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 /**
  * @brief Live-render demo command.
@@ -12,7 +13,7 @@ VN_APPFW_NS_BEGIN
  * cycles node/drawable opacity & visibility, node transform, and material
  * colour — validating the real-time update path of the graphics backend.
  */
-class TestRenderLiveCommand : public Command {
+class TestRenderLiveCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(TestRenderLiveCommand, u8"test_render_live")
 
@@ -27,12 +28,12 @@ class TestRenderLiveCommand : public Command {
         return u8"实时渲染演示：循环透明度/可见性/颜色/位移";
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::NeedsView;
+        return vn::appfw::CommandFlags::NeedsView;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

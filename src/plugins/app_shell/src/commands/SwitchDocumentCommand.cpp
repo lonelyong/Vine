@@ -9,9 +9,10 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-VN_OBJECT_META_IMPL(SwitchDocumentCommand, Command)
+VN_OBJECT_META_IMPL(SwitchDocumentCommand, vn::appfw::Command)
 
 namespace
 {
@@ -37,7 +38,7 @@ String trimmed(const String& text)
 ///
 /// @param open The open set, in open order.
 /// @return One sentence naming every open document as "title (type id)".
-String availableDocuments(const std::vector<Document*>& open)
+String availableDocuments(const std::vector<vn::appfw::Document*>& open)
 {
     if (open.empty()) {
         return vn::appfw::translate("app_shell", "No document is open");
@@ -60,7 +61,7 @@ String availableDocuments(const std::vector<Document*>& open)
 ///
 /// @param matches Documents that answered to the name.
 /// @return One sentence naming the candidates.
-String ambiguousDocuments(const std::vector<Document*>& matches)
+String ambiguousDocuments(const std::vector<vn::appfw::Document*>& matches)
 {
     String text(vn::appfw::translate("app_shell", "More than one document has this name: "));
     for (std::size_t i = 0; i < matches.size(); ++i) {
@@ -78,49 +79,50 @@ String ambiguousDocuments(const std::vector<Document*>& matches)
 
 } // namespace
 
-vn::async::Task<CommandResult> SwitchDocumentCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> SwitchDocumentCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app       = context != nullptr ? context->application() : nullptr;
     auto* documents = app != nullptr ? app->documentManager() : nullptr;
     auto* io        = app != nullptr ? app->userIO() : nullptr;
     if (documents == nullptr) {
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "The application is not ready"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The application is not ready"));
     }
     if (io == nullptr) {
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "User I/O is not ready"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "User I/O is not ready"));
     }
 
     const auto answer = co_await io->getStringAsync(vn::appfw::translate("app_shell", "Document title or type id (leave empty to cancel): "));
     if (!answer.has_value()) {
-        co_return CommandResult(CommandStatus::Cancelled);
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
     }
 
     const String query = trimmed(*answer);
     if (query.empty()) {
-        co_return CommandResult(CommandStatus::Cancelled);
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
     }
 
-    const std::vector<Document*> matches = documents->findByTitleOrTypeId(query);
+    const std::vector<vn::appfw::Document*> matches = documents->findByTitleOrTypeId(query);
     if (matches.empty()) {
         String message(vn::appfw::translate("app_shell", "No document has the title or type id “"));
         message.append(query);
         message.append(vn::appfw::translate("app_shell", "”."));
         message.append(availableDocuments(documents->documents()));
-        co_return CommandResult(CommandStatus::NotApplicable, message);
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, message);
     }
     if (matches.size() > 1) {
-        co_return CommandResult(CommandStatus::NotApplicable, ambiguousDocuments(matches));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, ambiguousDocuments(matches));
     }
 
-    Document* const target = matches.front();
+    vn::appfw::Document* const target = matches.front();
     if (documents->current() == target) {
-        co_return CommandResult(CommandStatus::Success);
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
     }
     if (!documents->setCurrent(target)) {
         // The lookup only returns documents of this manager, so this cannot happen - refuse rather than pretend.
-        co_return CommandResult(CommandStatus::Failed, vn::appfw::translate("app_shell", "Switch failed: the document is no longer open"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                           vn::appfw::translate("app_shell", "Switch failed: the document is no longer open"));
     }
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

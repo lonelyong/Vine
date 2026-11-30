@@ -6,7 +6,8 @@
 #include <vine/appfw/command_export.hpp>
 #include <vine/graphics/ShadingMode.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /// Names of the five display-mode commands.
 ///
@@ -75,7 +76,7 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode);
  * shows the default (Lit) again. Letting it follow the document would store it in the document - an editor-level
  * concern (a document carries data only, see `ModelDocument`).
  */
-class ShadingModeCommand : public Command
+class ShadingModeCommand : public vn::appfw::Command
 {
   public:
     String group() const override
@@ -83,13 +84,13 @@ class ShadingModeCommand : public Command
         return vn::appfw::translate("app_shell", "Display");
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::NeedsView;
+        return vn::appfw::CommandFlags::NeedsView;
     }
 
     /// Runs the change: sets the target view's chain to the mode (see the class note for the guards and the chain).
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 
   protected:
     /// The mode this command sets.
@@ -191,4 +192,4 @@ class SetShadingWireframeCommand : public ShadingModeCommand
     }
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

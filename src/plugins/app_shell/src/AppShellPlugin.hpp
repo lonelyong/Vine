@@ -2,7 +2,8 @@
 
 #include <vine/appfw/Plugin.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief App shell plugin: the product's standard UI and its base display commands.
@@ -18,7 +19,7 @@ VN_APPFW_NS_BEGIN
  * what it draws. The display commands are no exception: they own no view either, they drive whatever 3D area the
  * dispatch target answers through `gui::View3D`.
  */
-class AppShellPlugin : public Plugin {
+class AppShellPlugin : public vn::appfw::Plugin {
     VN_OBJECT_META_DECL;
 
   public:
@@ -35,7 +36,7 @@ class AppShellPlugin : public Plugin {
      * @param context Load context exposing host capabilities.
      * @return A task that completes when the shell's interface is up.
      */
-    vn::async::Task<void> load(PluginLoadContext* context) override;
+    vn::async::Task<void> load(vn::appfw::PluginLoadContext* context) override;
 
     /**
      * @brief Opens the document named on the command line, once every plugin has loaded.
@@ -48,9 +49,9 @@ class AppShellPlugin : public Plugin {
      * @param context Load context (the open goes through the application's document manager).
      * @return A task that completes when the document (if one was named) is shown.
      */
-    vn::async::Task<void> postLoad(PluginLoadContext* context) override;
+    vn::async::Task<void> postLoad(vn::appfw::PluginLoadContext* context) override;
 
-    void unload(PluginLoadContext* context) override;
+    void unload(vn::appfw::PluginLoadContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::app_shell

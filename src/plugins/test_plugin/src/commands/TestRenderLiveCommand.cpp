@@ -20,7 +20,8 @@
 #include <vine/graphics/SceneView.hpp>
 #include <vine/math/Transform3.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 namespace
 {
@@ -71,22 +72,22 @@ intrusive_ptr<vn::graphics::MatrixTransform> addDemoTriangle(vn::graphics::Scene
 
 } // namespace
 
-VN_OBJECT_META_IMPL(TestRenderLiveCommand, Command)
+VN_OBJECT_META_IMPL(TestRenderLiveCommand, vn::appfw::Command)
 
-vn::async::Task<CommandResult> TestRenderLiveCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> TestRenderLiveCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     // 目标就是派发解析出的那块 3D 区（`NeedsView` 已在命令体之前拒绝了没有它的情形）。
     auto* view = context != nullptr ? vn::appfw::gui::targetView(context->target()) : nullptr;
     auto* area = dynamic_cast<vn::appfw::gui::View3D*>(view);
     auto* rc   = area != nullptr ? area->renderControl() : nullptr;
     if (rc == nullptr) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"未找到主渲染视图"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"未找到主渲染视图"));
     }
 
     // Single running demo per process.
     static QTimer* s_timer = nullptr;
     if (s_timer != nullptr && s_timer->isActive()) {
-        co_return CommandResult(CommandStatus::Success, String(u8"演示已在运行"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, String(u8"演示已在运行"));
     }
 
     // Keep an owning reference so the content outlives the passes binding it.
@@ -122,7 +123,7 @@ vn::async::Task<CommandResult> TestRenderLiveCommand::execute(CommandExecutionCo
     });
     s_timer->start(33);
 
-    co_return CommandResult(CommandStatus::Success, String(u8"实时渲染演示已启动"));
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, String(u8"实时渲染演示已启动"));
 }
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

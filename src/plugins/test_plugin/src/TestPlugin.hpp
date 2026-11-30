@@ -2,12 +2,13 @@
 
 #include <vine/appfw/Plugin.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 /**
  * @brief Test plugin that depends on the plugin_manager plugin.
  */
-class TestPlugin : public Plugin {
+class TestPlugin : public vn::appfw::Plugin {
     VN_OBJECT_META_DECL;
 
   public:
@@ -41,4 +42,4 @@ class TestPlugin : public Plugin {
     vn::async::Task<void> postLoad(vn::appfw::PluginLoadContext* context) override;
 };
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin

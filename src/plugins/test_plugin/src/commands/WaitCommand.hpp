@@ -10,7 +10,8 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/command_export.hpp>
 
-VN_APPFW_NS_BEGIN
+namespace vn::test_plugin
+{
 
 /**
  * @brief Long-running fixture command: waits 30 s and reports whether a cancellation reached it.
@@ -22,7 +23,7 @@ VN_APPFW_NS_BEGIN
  *   is what lets the test script tell the two exit paths apart.
  * - Test only: it ships in `test_plugin`, never in a product plugin.
  */
-class WaitCommand : public Command {
+class WaitCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
     VN_DECLARE_COMMAND(WaitCommand, u8"test_wait")
 
@@ -37,12 +38,12 @@ class WaitCommand : public Command {
         return u8"等待 30 秒；用于 SIGINT 取消用例";
     }
 
-    CommandFlags flags() const override
+    vn::appfw::CommandFlags flags() const override
     {
-        return CommandFlags::LongRunning;
+        return vn::appfw::CommandFlags::LongRunning;
     }
 
-    vn::async::Task<CommandResult> execute(CommandExecutionContext* context) override
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
     {
         std::cout << "test_wait: started" << std::endl;
         try {
@@ -51,10 +52,10 @@ class WaitCommand : public Command {
         }
         catch (const vn::async::TaskCancelledException&) {
             std::cout << "test_wait: cancelled" << std::endl;
-            co_return CommandResult(CommandStatus::Cancelled);
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
         }
-        co_return CommandResult(CommandStatus::Success);
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
     }
 };
 
-VN_APPFW_NS_END
+} // namespace vn::test_plugin
