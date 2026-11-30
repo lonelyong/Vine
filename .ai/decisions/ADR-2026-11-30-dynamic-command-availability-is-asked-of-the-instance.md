@@ -80,6 +80,7 @@ greyed item explains itself.
 - `tests/test_gui/test_gui.cpp`: `CommandAvailabilityAsksTheCommandItself` (one instance per query, destroyed; declared
   and dynamic halves answer differently), `CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable`,
   `RibbonItemFollowsTheDynamicAvailability` (grey at bind time, stale until notified, correct after one notification,
-  tooltip carries the detail).
+  tooltip carries the detail), `CurrentDocumentChangeReasksTheDynamicAvailability` (a document switch already re-asks
+  through `DocumentManager::currentChanged`, so no notification is needed for it).
 - `tests/test_cli` keeps `ListCommandsReportsRequirementsAndAvailability` on the declared answer; the reason spelling
   test covers the two new values.

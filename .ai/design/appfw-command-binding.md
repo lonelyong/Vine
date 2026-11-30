@@ -134,7 +134,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Behaviour**: `CommandManager::commandAvailability(name, context)` answers what the dispatch would answer: the declared requirements, then the command's own `availability()`. The binding asks it on every refresh and re-asks it whenever `CommandManager::availabilityChanged` fires, which any owner of the fact raises through `notifyAvailabilityChanged()`.
 - **Constraints** (C6): the answer is display state only; the query builds one instance and destroys it, and it answers `Unavailable` (with a `detail`) instead of throwing when the factory or `availability()` fails.
 - **Requirements** (R6): a change nobody announces is not polled - the item keeps its last answer, which is the same state as before F6 existed; a framework-owned fact stays in `requirements()` and needs no notification.
-- **Acceptance** (T8): `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable`.
+- **Acceptance** (T8): `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable`.
 - **Caveat** (N6): the query's price is one command construction per refresh; a producer that notifies per frame therefore prices every bound item per frame, which is why a notification is documented as one per change.
 
 ## 4. Public Interface
@@ -241,7 +241,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T5 | a single read of flags and description, through aliases | `GuiTest.CommandManager_FlagsAndDescriptionResolveThroughAliases` |
 | T6 | a menu shows its items' tooltips | `GuiTest.RibbonMenusShowCommandTooltips` |
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
-| T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
+| T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
 
 ## 9. Status and Evolution
 

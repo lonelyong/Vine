@@ -1590,6 +1590,54 @@ TEST_F(GuiTest, RibbonItemFollowsTheDynamicAvailability)
     DynamicAvailabilityCommand::s_has_target = false;
 }
 
+// 切换当前文档本身就是一次重新求值：currentChanged 是刷新的触发之一，答案按新目标重算（不是缓存的声明，也不是
+// 上一次的目标）。这里用"一次查询造一个实例"的计数证明它真的重问了。
+TEST_F(GuiTest, CurrentDocumentChangeReasksTheDynamicAvailability)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm        = app->commandManager();
+    auto* documents = app->documentManager();
+    ASSERT_NE(cm, nullptr);
+    ASSERT_NE(documents, nullptr);
+
+    // 先让管理器回到"没有打开文档"：共享的管理器里可能留着别的用例的文档，这样才说得清哪一次事件是自己造成的。
+    for (auto* open : documents->documents()) {
+        documents->close(open);
+    }
+
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kRibbonStateTypeBlind;
+    registration.create  = [] { return new RibbonStateDocument(kRibbonStateTypeBlind); };
+    documents->registerType(registration); // 重复登记不是错误：共享的管理器不注销类型
+
+    const vn::String name(u8"dynamic_availability");
+    cm->unregisterCommand(name);
+    DynamicAvailabilityCommand::s_has_target = false;
+    ASSERT_TRUE(cm->registerCommand<DynamicAvailabilityCommand>(name));
+
+    auto* button = new guifw::RibbonButton();
+    button->setText(u8"Dynamic");
+    groupClip->addButton(button);
+    button->setCommand(name);
+
+    const int after_bind = DynamicAvailabilityCommand::s_created;
+
+    // 一份文档成为当前文档 ⇒ currentChanged ⇒ 一次完整答案的查询。
+    auto* document = documents->create(kRibbonStateTypeBlind);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents->setCurrent(document));
+    EXPECT_GT(DynamicAvailabilityCommand::s_created, after_bind) << "切换当前文档要按新目标重新问一次";
+
+    // 关掉当前文档（没有接替者）⇒ 又是一次目标变化。
+    const int after_switch = DynamicAvailabilityCommand::s_created;
+    ASSERT_TRUE(documents->close(document));
+    EXPECT_GT(DynamicAvailabilityCommand::s_created, after_switch) << "没有当前文档也是一次目标变化";
+
+    cm->unregisterCommand(name);
+    DynamicAvailabilityCommand::s_has_target = false;
+}
+
 // 描述作为 tooltip 要真的能看见：QMenu 默认不显示条目 tooltip，框架创建的两处菜单都必须打开它。
 TEST_F(GuiTest, RibbonMenusShowCommandTooltips)
 {
