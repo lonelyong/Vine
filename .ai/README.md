@@ -758,15 +758,16 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   their state, both `whenAny` spellings refuse an empty list, `retry` stops retrying a cancellation, and the registration-failure
   plumbing is deleted with its false premise.
 
-## backlog/ — open work (17)
+## backlog/ — open work (19)
 
 Only items that are **not done and have a trigger**; delete them when done, and delete them when the
 decision is not to do them (the reason goes into an ADR).
 
 - `graphics.md` — graphics / vsg open items (content, backend resources, platforms, object model).
 - `appfw-startup.md` — what is left of the startup flow (the Windows half).
-- `appfw-cli.md` — CLI open items (command-level JSON, declarative command help, external subcommands, per-host plugin deployment, core/gui split, plugin install domain, per-product preference).
-- `appfw-ribbon.md` — Ribbon open items (order, item id, custom layouts, contextual tabs, manifest).
+- `appfw-cli.md` — CLI open items (command-level JSON, declarative command help, external subcommands, per-host plugin deployment, core/gui split, plugin install domain, per-product preference, an automated `--open` case).
+- `appfw-ribbon.md` — Ribbon open items (order, item id, custom layouts, contextual tabs, manifest, per-window state, one shell catalogue list, withdrawing the shell's tabs on unload).
+- `appfw-plugins.md` — plugin-system open items (plugin classes in the framework namespace, a per-plugin library directory, install-time file copying, the product id agreed by build and app).
 - `appfw-command-arguments.md` — what is left of command arguments (declarative arguments, help/completion, asking for a missing argument, object arguments, length limits).
 - `appfw-eventbus.md` — EventBus open items (the O(N²) drain on a large pending set, and the enum width that belongs to the next plugin-ABI batch).
 - `appfw-app-info.md` — app-info open items (build-time version, manifest and third-party acknowledgements).
