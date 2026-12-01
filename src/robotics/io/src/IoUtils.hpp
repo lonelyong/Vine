@@ -153,8 +153,11 @@ inline void appendWarning(std::string& msgs, const char* fmt, ...)
     const int length = std::vsnprintf(nullptr, 0, fmt, args_copy);
     va_end(args_copy);
     if (length > 0) {
-        std::string buffer(static_cast<std::size_t>(length), '\0');
-        std::vsnprintf(buffer.data(), static_cast<std::size_t>(length) + 1, fmt, args);
+        // vsnprintf counts the characters WITHOUT the terminating NUL, so the buffer has to be one byte longer than the
+        // text and the second call has to be told that real capacity; otherwise the terminator is written past size().
+        std::string buffer(static_cast<std::size_t>(length) + 1, '\0');
+        std::vsnprintf(buffer.data(), buffer.size(), fmt, args);
+        buffer.resize(static_cast<std::size_t>(length));
         if (!msgs.empty()) {
             msgs += '\n';
         }

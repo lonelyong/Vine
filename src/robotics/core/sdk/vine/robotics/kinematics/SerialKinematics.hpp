@@ -33,13 +33,19 @@ class VN_ROBOTICS_CORE_API SerialKinematics : public KinematicsBase {
     ~SerialKinematics() override;
 
   public:
+    /// Keeps the explicit end/base overload of the base class visible next to the virtual override.
+    using KinematicsBase::solveIK;
+
     /**
      * @brief Solves IK for a target pose expressed in the chain base.
      *
+     * The target is the END frame's pose: the fixed frames between the last joint and the end frame are compensated
+     * here, so a chain with a fixed tool frame solves for the tool, not for the last joint.
+     *
      * @param pose The target pose of the end frame in the chain base frame.
-     * @param guess The initial joint-state guess (unused by the current
-     *              solvers, kept for API compatibility).
-     * @return All feasible joint-state solutions.
+     * @param guess The initial configuration: the first seed of the iterative solver, or the ordering reference of
+     *              the analytic one. Empty means the solver's default.
+     * @return Zero, one or more feasible joint-state solutions (see KinematicsBase::solveIK).
      */
     std::vector<Q> solveIK(const math::Isometry3d& pose, const Q& guess = {}) const override;
 
@@ -61,6 +67,8 @@ class VN_ROBOTICS_CORE_API SerialKinematics : public KinematicsBase {
 
   private:
     std::vector<DofInfo> ik_dofs_;
+    /// Transform from the last joint's output frame to the chain end frame (identity when the last frame is a joint).
+    math::Isometry3d end_tf_;
 };
 
 VN_ROBOTICS_KINEMATICS_NS_END

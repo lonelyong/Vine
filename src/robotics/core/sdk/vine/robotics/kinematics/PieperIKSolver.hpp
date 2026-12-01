@@ -17,7 +17,7 @@ VN_ROBOTICS_KINEMATICS_NS_BEGIN
  *
  * Supported class - every requirement is validated in the constructor:
  *
- * - exactly 6 joints, each one MDH-representable;
+ * - exactly 6 joints, every one revolute and MDH-representable (a prismatic joint cannot be read as a rotation angle);
  * - spherical wrist: a₃ = a₄ = a₅ = 0 and d₅ = 0, so that the axes of joints 4, 5 and 6
  *   meet at a single point;
  * - arm geometry: |sin α₁| = 1, sin α₂ = 0 (α₂ = 0 or π), a₂ ≠ 0, sin α₃ ≠ 0 and d₄ ≠ 0,
@@ -63,7 +63,7 @@ class VN_ROBOTICS_CORE_API PieperIKSolver : public ClosedFormIKSolver {
      * @param seed Reference joint configuration; joints are compared with 2π-periodic wrapping.
      * @return true if at least one solution was found, false otherwise.
      */
-    bool solve(const math::Isometry3d& target, std::vector<Q>& solutions, const Q& seed) const;
+    bool solve(const math::Isometry3d& target, std::vector<Q>& solutions, const Q& seed) const override;
 
   private:
     /** @brief MDH parameters extracted once in the constructor. */

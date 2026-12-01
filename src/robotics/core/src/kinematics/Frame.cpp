@@ -53,6 +53,13 @@ void Frame::addChild(raw_ptr<Frame> child)
     if (child->parent_) {
         throw std::invalid_argument("Frame::addChild, child already has a parent");
     }
+    // An ancestor is the general case of "self": attaching it would close a cycle, and every walk up the parent chain
+    // (rootOf, frameInWorld, frameInFrame, QState::setup) would never reach a root again.
+    for (raw_ptr<const Frame> ancestor = this; ancestor; ancestor = ancestor->parent()) {
+        if (ancestor == child) {
+            throw std::invalid_argument("Frame::addChild, cannot add an ancestor as a child");
+        }
+    }
     child->parent_ = this;
     children_.push_back(child);
 }

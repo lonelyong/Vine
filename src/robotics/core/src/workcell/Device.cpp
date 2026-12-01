@@ -1,9 +1,12 @@
 ﻿#include <vine/robotics/workcell/Device.hpp>
 
+#include <algorithm>
 #include <queue>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+
+#include <vine/robotics/workcell/Workcell.hpp>
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
 
@@ -26,9 +29,137 @@ void Device::init(std::unique_ptr<DeviceData> data)
 
 void Device::initDevice(std::unique_ptr<DeviceData> data)
 {
-    // 释放旧设备对 link 的归属(重新初始化时)
+    // 先只读地校验新定义: 被拒时设备保持原状, 子类缓存的坐标系(kinematics_、
+    // cameras_)也不会指向被释放的关节帧。
+    std::vector<raw_ptr<Link>>  new_links;
+    std::vector<raw_ptr<Joint>> new_joints;
+    std::vector<raw_ptr<Link>>  new_end_links;
+    raw_ptr<Link>               new_base_link{ nullptr };
+
+    if (data) {
+        // 每个连杆都是图中的节点: incoming_count 用于找基座并拒绝多父,
+        // outgoing_joints 记录它指向的关节。
+        std::unordered_map<Link*, std::size_t>         incoming_count;
+        std::unordered_map<Link*, std::vector<Joint*>> outgoing_joints;
+
+        for (const auto& link : data->links) {
+            incoming_count[link.get()] = 0;
+        }
+
+        for (const auto& joint : data->joints) {
+            // 关节帧必须尚未挂入坐标系树, 提交阶段的 addChild 才不会中途抛出。
+            if (joint->parent()) {
+                throw std::logic_error("Device::initDevice, a joint definition is already attached to a frame.");
+            }
+            Link* const parent_link = joint->parentLink();
+            Link* const child_link  = joint->childLink();
+            if (!parent_link || !child_link) {
+                throw std::logic_error("Device::initDevice, a joint references a null link.");
+            }
+            if (!incoming_count.contains(parent_link) || !incoming_count.contains(child_link)) {
+                throw std::logic_error("Device::initDevice, a joint references an undeclared link.");
+            }
+            ++incoming_count[child_link];
+            outgoing_joints[parent_link].push_back(joint.get());
+        }
+
+        for (const auto& [link, count] : incoming_count) {
+            if (count == 0) {
+                if (new_base_link) {
+                    throw std::logic_error("Device::initDevice, multiple base links found.");
+                }
+                new_base_link = link;
+            }
+            else if (count > 1) {
+                throw std::logic_error("Device::initDevice, a link has multiple parent joints.");
+            }
+        }
+        if (!new_base_link) {
+            throw std::logic_error("Device::initDevice, no base link found.");
+        }
+
+        new_links.reserve(data->links.size());
+        new_joints.reserve(data->joints.size());
+
+        // 无关节定义没有链: 全部连杆直接挂到 base_frame, 也没有末端。
+        if (data->joints.empty()) {
+            for (const auto& link : data->links) {
+                new_links.push_back(link.get());
+            }
+        }
+        else {
+            // BFS 从基座连杆出发, 得到链序并拒绝环/不连通。
+            std::queue<Link*>         queue;
+            std::unordered_set<Link*> visited;
+            queue.push(new_base_link);
+            visited.insert(new_base_link);
+
+            while (!queue.empty()) {
+                Link* const link = queue.front();
+                queue.pop();
+                new_links.push_back(link);
+
+                for (Joint* const joint : outgoing_joints[link]) {
+                    Link* const child_link = joint->childLink();
+                    if (!visited.insert(child_link).second) {
+                        throw std::logic_error("Device::initDevice, cycle detected in the kinematic chain.");
+                    }
+                    new_joints.push_back(joint);
+                    queue.push(child_link);
+                }
+            }
+
+            if (visited.size() != incoming_count.size()) {
+                throw std::logic_error("Device::initDevice, the kinematic chain is not connected.");
+            }
+
+            for (auto* const link : new_links) {
+                if (outgoing_joints[link].empty()) {
+                    new_end_links.push_back(link);
+                }
+            }
+        }
+    }
+
+    // 提交: 旧定义即将释放, 先处理所有借用了它坐标系的指针。
+    // 直接挂在旧关节帧上的场景对象移到底座; 底座由 SceneObject 持有, 活过本次重配置。
+    if (workcell_) {
+        for (auto* const object : workcell_->objects()) {
+            if (object == this) {
+                continue;
+            }
+            auto* const parent = object->baseFrame()->parent();
+            if (!parent || std::find(frames_.begin(), frames_.end(), parent) == frames_.end()) {
+                continue;
+            }
+            if (!workcell_->changeObjectParent(object, base_frame_.get())) {
+                throw std::logic_error("Device::initDevice, a mounted object cannot be re-parented onto the base frame.");
+            }
+        }
+    }
+
+    // Frame 析构不会把自己从父坐标系摘除, 所以旧关节要先摘下来, 存活的底座才不残留死指针。
+    for (auto* const joint : joints_) {
+        if (auto* const parent = joint->parent()) {
+            parent->removeChild(joint);
+        }
+    }
     for (auto* const link : links_) {
         link->setDevice(nullptr);
+    }
+
+    // 新链挂入坐标系树: 基座连杆接底座, 关节接父连杆的基坐标系。
+    if (new_base_link) {
+        new_base_link->setParentFrame(base_frame_.get());
+        for (auto* const joint : new_joints) {
+            joint->childLink()->setParentFrame(joint);
+        }
+        for (auto* const joint : new_joints) {
+            joint->parentLink()->baseFrame()->addChild(joint);
+        }
+        for (auto* const link : new_links) {
+            link->setDevice(this);
+        }
     }
 
     owned_data_ = std::move(data);
@@ -38,133 +169,23 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
         device_kind_ = owned_data_->kind;
     }
 
-    links_.clear();
-    joints_.clear();
+    links_  = std::move(new_links);
+    joints_ = std::move(new_joints);
+
     ends_.clear();
-    is_valid_ = false;
+    ends_.reserve(new_end_links.size());
+    for (auto* const link : new_end_links) {
+        ends_.push_back(link->baseFrame());
+    }
 
-    // 清空所有关节/末端帧，保留 base_frame
     frames_.clear();
+    frames_.reserve(1 + joints_.size());
     frames_.push_back(base_frame_.get());
-
-    if (!owned_data_) {
-        return;
-    }
-
-    const auto& def_links  = owned_data_->links;
-    const auto& def_joints = owned_data_->joints;
-
-    // ---- 构建连杆图：每个连杆记录入边(指向它的关节)与出边(它指向的关节) ----
-    struct Node {
-        Link*               link{ nullptr };
-        std::vector<Joint*> incoming;
-    };
-
-    std::unordered_map<Link*, Node>                nodes;
-    std::unordered_map<Link*, std::vector<Joint*>> outgoing;
-
-    for (const auto& link : def_links) {
-        nodes[link.get()].link = link.get();
-    }
-
-    for (const auto& joint : def_joints) {
-        Link* const plink = joint->parentLink();
-        Link* const clink = joint->childLink();
-        if (!plink || !clink) {
-            throw std::logic_error("Device::initDevice, a joint references a null link.");
-        }
-        if (!nodes.contains(plink) || !nodes.contains(clink)) {
-            throw std::logic_error("Device::initDevice, a joint references an undeclared link.");
-        }
-        nodes[clink].incoming.push_back(joint.get());
-        outgoing[plink].push_back(joint.get());
-    }
-
-    // ---- 查找基座连杆：没有被任何关节指向的连杆 ----
-    Link* base_link = nullptr;
-    for (const auto& [link, node] : nodes) {
-        if (node.incoming.empty()) {
-            if (base_link) {
-                throw std::logic_error("Device::initDevice, multiple base links found.");
-            }
-            base_link = link;
-        }
-        else if (node.incoming.size() > 1) {
-            throw std::logic_error("Device::initDevice, a link has multiple parent joints.");
-        }
-    }
-    if (!base_link) {
-        throw std::logic_error("Device::initDevice, no base link found.");
-    }
-
-    // 空设备(无关节): 全部连杆直接挂到 base_frame
-    if (def_joints.empty()) {
-        for (const auto& link : def_links) {
-            link->setDevice(this);
-            link->setParentFrame(base_frame_.get());
-            links_.push_back(link.get());
-        }
-        is_valid_ = true;
-        return;
-    }
-
-    // ---- BFS 构建设备的连杆/关节链 ----
-    std::queue<Link*> link_queue;
-    link_queue.push(base_link);
-
-    std::unordered_set<Link*> visited;
-    visited.insert(base_link);
-
-    std::vector<Link*>  ordered_links;
-    std::vector<Joint*> ordered_joints;
-
-    while (!link_queue.empty()) {
-        Link* const link = link_queue.front();
-        link_queue.pop();
-
-        ordered_links.push_back(link);
-        link->setDevice(this);
-
-        for (Joint* const joint : outgoing[link]) {
-            Link* const clink = joint->childLink();
-            if (visited.contains(clink)) {
-                throw std::logic_error("Device::initDevice, cycle detected in the kinematic chain.");
-            }
-            visited.insert(clink);
-            // 关节坐标系即子连杆的基坐标系
-            clink->setParentFrame(joint);
-            ordered_joints.push_back(joint);
-            link_queue.push(clink);
-        }
-    }
-
-    if (visited.size() != nodes.size()) {
-        throw std::logic_error("Device::initDevice, the kinematic chain is not connected.");
-    }
-
-    // ---- 构建坐标系树：关节挂到父连杆的基坐标系下 ----
-    base_link->setParentFrame(base_frame_.get());
-    for (Joint* const joint : ordered_joints) {
-        auto* const parent_link_frame = joint->parentLink()->baseFrame();
-        parent_link_frame->addChild(joint);
-    }
-
-    // ---- 末端：没有出边(子连杆)的连杆的基坐标系 ----
-    for (Link* const link : ordered_links) {
-        if (outgoing[link].empty()) {
-            ends_.push_back(link->baseFrame());
-        }
-    }
-
-    // ---- 注册坐标系：base + 关节 ----
-    frames_.reserve(frames_.size() + ordered_joints.size());
-    for (Joint* const joint : ordered_joints) {
+    for (auto* const joint : joints_) {
         frames_.push_back(joint);
     }
 
-    links_    = std::move(ordered_links);
-    joints_   = std::move(ordered_joints);
-    is_valid_ = true;
+    is_valid_ = owned_data_ != nullptr;
 }
 
 kinematics::Q Device::getQ(const kinematics::State& state) const
@@ -179,19 +200,21 @@ kinematics::Q Device::getQ(const kinematics::State& state) const
 void Device::setQ(const kinematics::Q& q, kinematics::State& state)
 {
     if (!is_valid_) {
-        throw std::runtime_error("Device::setQ, the device is invalid.");
+        throw std::logic_error("Device::setQ, the device is invalid.");
+    }
+    // The whole size is checked before the first joint is written: a rejected vector must not leave a half-written state.
+    std::size_t expected = 0;
+    for (const auto* const joint : joints_) {
+        expected += joint->dofInfos().size();
+    }
+    if (q.size() != expected) {
+        throw std::invalid_argument("Device::setQ, q.size() does not match the device dof.");
     }
     std::size_t offset = 0;
     for (auto* const joint : joints_) {
         const std::size_t dof = joint->dofInfos().size();
-        if (offset + dof > q.size()) {
-            throw std::invalid_argument("Device::setQ, q.size() does not match the device dof.");
-        }
         state.qstate(base_frame_.get()).setQ(joint, q.subQ(offset, dof));
         offset += dof;
-    }
-    if (offset != q.size()) {
-        throw std::invalid_argument("Device::setQ, q.size() does not match the device dof.");
     }
 }
 

@@ -257,6 +257,83 @@ const char* const kRobotVdevMaterials = R"(<device name="UR" kind="Manipulator" 
 </device>
 )";
 
+/**
+ * @brief A one-joint device whose lengths are stated in metres.
+ */
+const char* const kMetreVdev = R"(<device name="M" kind="Manipulator" version="1.0">
+  <metadata name="M" length_unit="m"/>
+  <link name="base_link">
+    <visual>
+      <origin xyz="0.001 0 0" quat="0 0 0 1"/>
+      <geometry><box size="0.2 0.3 0.4"/></geometry>
+    </visual>
+  </link>
+  <link name="link1"/>
+  <joint name="joint1" type="revolute" parent="base_link" child="link1">
+    <origin xyz="0.1 0.2 0.3" quat="0 0 0 1"/>
+    <dof type="revolute" axis="0 0 1" xyz="0.01 0 0" quat="0 0 0 1" lower="-3.14" upper="3.14"/>
+  </joint>
+</device>
+)";
+
+/**
+ * @brief A one-joint device whose mesh file is stated in metres.
+ */
+const char* const kMetreMeshVdev = R"(<device name="M" kind="Manipulator" version="1.0">
+  <metadata name="M" length_unit="m"/>
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0" quat="0 0 0 1"/>
+      <geometry>
+        <triangle_mesh triangle_count="1" geometry="geoms/mesh0.stl"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="link1"/>
+  <joint name="joint1" type="revolute" parent="base_link" child="link1">
+    <origin xyz="0 0 0" quat="0 0 0 1"/>
+    <dof type="revolute" axis="0 0 1" xyz="0 0 0" quat="0 0 0 1" lower="-3.14" upper="3.14"/>
+  </joint>
+</device>
+)";
+
+/**
+ * @brief A two-joint device in metres: a revolute joint whose limits are angles and a prismatic joint whose limits are
+ *        lengths (and lengths per second / per second squared).
+ */
+const char* const kMetrePrismaticVdev = R"(<device name="PM" kind="Manipulator" version="1.0">
+  <metadata name="PM" length_unit="m"/>
+  <link name="base_link"/>
+  <link name="link1"/>
+  <link name="link2"/>
+  <joint name="joint1" type="revolute" parent="base_link" child="link1">
+    <origin xyz="0 0 0" quat="0 0 0 1"/>
+    <dof type="revolute" axis="0 0 1" xyz="0 0 0" quat="0 0 0 1" lower="-1.5" upper="1.5" velocity="2" acceleration="3"/>
+  </joint>
+  <joint name="joint2" type="prismatic" parent="link1" child="link2">
+    <origin xyz="0 0 0" quat="0 0 0 1"/>
+    <dof type="prismatic" axis="1 0 0" xyz="0 0 0" quat="0 0 0 1" lower="0.1" upper="0.5" velocity="0.2" acceleration="0.4"/>
+  </joint>
+</device>
+)";
+
+/**
+ * @brief Reads a virtual text entry.
+ *
+ * @param vfs The VFS to read from.
+ * @param path The virtual path.
+ * @return The text, empty when the entry is missing.
+ */
+std::string readEntry(vn::io::Vfs& vfs, const std::filesystem::path& path)
+{
+    const auto bytes = vfs.read(path);
+    if (!bytes) {
+        return {};
+    }
+    const auto& data = bytes.value();
+    return std::string(reinterpret_cast<const char*>(data.data()), data.size());
+}
+
 } // namespace
 
 TEST(DeviceIOTest, LoadXmlFromFolder)
@@ -507,4 +584,148 @@ TEST(DeviceIOTest, ResavingTheCommittedPackageMatchesItByteForByte)
     ASSERT_TRUE(before.ok());
     ASSERT_TRUE(after.ok());
     EXPECT_EQ(*after, *before);
+}
+
+TEST(DeviceIOTest, MetreFileLoadsInMillimetresAndWritesTheUnitItStates)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "robot.vdev";
+    writeText(file, kMetreVdev);
+
+    DeviceIO io;
+    auto     loaded = io.loadXml(file);
+    ASSERT_NE(loaded, nullptr);
+    auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
+    ASSERT_NE(r, nullptr);
+
+    // In memory every length is millimetres, and the metadata states the unit the numbers are in.
+    EXPECT_EQ(r->metadata().length_unit, LengthUnit::Millimeter);
+    ASSERT_EQ(r->joints().size(), 1u);
+    const auto joint_tf = r->joints()[0]->fixedTransform();
+    EXPECT_DOUBLE_EQ(joint_tf.translation.x, 100.0);
+    EXPECT_DOUBLE_EQ(joint_tf.translation.y, 200.0);
+    EXPECT_DOUBLE_EQ(joint_tf.translation.z, 300.0);
+    const auto dof_origin = r->joints()[0]->dofInfos()[0].origin;
+    EXPECT_DOUBLE_EQ(dof_origin.translation.x, 10.0);
+    ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
+    const auto& visual = r->baseLink()->body().visuals()[0];
+    EXPECT_DOUBLE_EQ(visual.tf().translation.x, 1.0);
+    const auto* const box = vn::obj_cast<vn::models::Box>(visual.shape().get());
+    ASSERT_NE(box, nullptr);
+    EXPECT_FLOAT_EQ(box->width(), 200.0f);
+    EXPECT_FLOAT_EQ(box->height(), 300.0f);
+    EXPECT_FLOAT_EQ(box->depth(), 400.0f);
+
+    // A default save writes millimetres and says so; a reload reproduces the in-memory values.
+    vn::io::ZipArchive millimetres;
+    io.savePkg(*loaded, millimetres);
+    EXPECT_NE(readEntry(millimetres, std::filesystem::path(u8"device.xml")).find("length_unit=\"mm\""), std::string::npos);
+    auto reloaded = io.loadPkg(millimetres);
+    ASSERT_NE(reloaded, nullptr);
+    EXPECT_DOUBLE_EQ(reloaded->joints()[0]->fixedTransform().translation.y, 200.0);
+
+    // A metre target writes the numbers in metres AND says metres; loading it scales them back to the same millimetres.
+    DeviceIO::SaveOptions metres;
+    metres.target_len_unit = LengthUnit::Meter;
+    vn::io::ZipArchive metre_package;
+    io.savePkg(*loaded, metre_package, metres);
+    const std::string metre_xml = readEntry(metre_package, std::filesystem::path(u8"device.xml"));
+    EXPECT_NE(metre_xml.find("length_unit=\"m\""), std::string::npos);
+    EXPECT_NE(metre_xml.find("xyz=\"0.1 0.2 0.3\""), std::string::npos); // joint pose back in metres
+    EXPECT_NE(metre_xml.find("xyz=\"0.01 0 0\""), std::string::npos);   // dof origin back in metres
+    EXPECT_NE(metre_xml.find("size=\"0.2 0.3 0.4\""), std::string::npos);
+    auto from_metres = io.loadPkg(metre_package);
+    ASSERT_NE(from_metres, nullptr);
+    EXPECT_DOUBLE_EQ(from_metres->joints()[0]->fixedTransform().translation.x, 100.0);
+    EXPECT_DOUBLE_EQ(from_metres->joints()[0]->fixedTransform().translation.z, 300.0);
+    const auto* const reloaded_box = vn::obj_cast<vn::models::Box>(from_metres->baseLink()->body().visuals()[0].shape().get());
+    ASSERT_NE(reloaded_box, nullptr);
+    EXPECT_FLOAT_EQ(reloaded_box->width(), 200.0f);
+}
+
+TEST(DeviceIOTest, MetreMeshFollowsTheUnitOnLoadAndExport)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "robot.vdev";
+    writeText(file, kMetreMeshVdev);
+    std::filesystem::create_directories(temp.path() / "geoms");
+    // A triangle one or two metres across: in memory it has to be a thousand times that, in millimetres.
+    writeBinaryStl(temp.path() / "geoms" / "mesh0.stl", { 0.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 2.0f, 0.0f }, { 0.0f, 0.0f, 3.0f });
+
+    DeviceIO io;
+    auto     loaded = io.loadXml(file);
+    ASSERT_NE(loaded, nullptr);
+    const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(loaded->baseLink()->body().visuals()[0].shape().get());
+    ASSERT_NE(mesh, nullptr);
+    ASSERT_EQ(mesh->positions().size(), 3u);
+    EXPECT_FLOAT_EQ(mesh->positions()[0].x, 1000.0f);
+    EXPECT_FLOAT_EQ(mesh->positions()[1].y, 2000.0f);
+    EXPECT_FLOAT_EQ(mesh->positions()[2].z, 3000.0f);
+
+    // Writing metres scales the vertices back; the file's unit tag describes the mesh file as well.
+    DeviceIO::SaveOptions metres;
+    metres.target_len_unit = LengthUnit::Meter;
+    vn::io::ZipArchive package;
+    io.savePkg(*loaded, package, metres);
+    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"geoms/mesh0.stl")));
+    EXPECT_NE(readEntry(package, std::filesystem::path(u8"device.xml")).find("length_unit=\"m\""), std::string::npos);
+
+    auto back = io.loadPkg(package);
+    ASSERT_NE(back, nullptr);
+    const auto* const round_tripped = dynamic_cast<const vn::models::TriangleMesh*>(back->baseLink()->body().visuals()[0].shape().get());
+    ASSERT_NE(round_tripped, nullptr);
+    ASSERT_EQ(round_tripped->positions().size(), 3u);
+    EXPECT_NEAR(round_tripped->positions()[0].x, 1000.0f, 1e-2f);
+    EXPECT_NEAR(round_tripped->positions()[1].y, 2000.0f, 1e-2f);
+    EXPECT_NEAR(round_tripped->positions()[2].z, 3000.0f, 1e-2f);
+}
+
+TEST(DeviceIOTest, PrismaticLimitsFollowTheFileUnit)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "slider.vdev";
+    writeText(file, kMetrePrismaticVdev);
+
+    DeviceIO io;
+    auto     loaded = io.loadXml(file);
+    ASSERT_NE(loaded, nullptr);
+    ASSERT_EQ(loaded->joints().size(), 2u);
+
+    // A revolute limit is an angle, not a length: the metre file's numbers stay radians.
+    const auto& revolute = loaded->joints()[0]->dofInfos()[0];
+    EXPECT_DOUBLE_EQ(revolute.lower, -1.5);
+    EXPECT_DOUBLE_EQ(revolute.upper, 1.5);
+    EXPECT_DOUBLE_EQ(revolute.velocity_limit, 2.0);
+    EXPECT_DOUBLE_EQ(revolute.acceleration_limit, 3.0);
+
+    // A prismatic limit is a length (velocity: length/second, acceleration: length/second^2), so in memory it is in
+    // millimetres like every other length.
+    const auto& prismatic = loaded->joints()[1]->dofInfos()[0];
+    EXPECT_DOUBLE_EQ(prismatic.lower, 100.0);
+    EXPECT_DOUBLE_EQ(prismatic.upper, 500.0);
+    EXPECT_DOUBLE_EQ(prismatic.velocity_limit, 200.0);
+    EXPECT_DOUBLE_EQ(prismatic.acceleration_limit, 400.0);
+
+    // Writing metres restores the file's numbers, with the same type-dependent split.
+    DeviceIO::SaveOptions metres;
+    metres.target_len_unit = LengthUnit::Meter;
+    vn::io::ZipArchive package;
+    io.savePkg(*loaded, package, metres);
+    const std::string xml = readEntry(package, std::filesystem::path(u8"device.xml"));
+    EXPECT_NE(xml.find("lower=\"-1.5\""), std::string::npos);
+    EXPECT_NE(xml.find("upper=\"1.5\""), std::string::npos);
+    EXPECT_NE(xml.find("velocity=\"2\""), std::string::npos);
+    EXPECT_NE(xml.find("lower=\"0.1\""), std::string::npos);
+    EXPECT_NE(xml.find("upper=\"0.5\""), std::string::npos);
+    EXPECT_NE(xml.find("velocity=\"0.2\""), std::string::npos);
+    EXPECT_NE(xml.find("acceleration=\"0.4\""), std::string::npos);
+
+    // A reload of the metre file reproduces the millimetre limits.
+    auto reloaded = io.loadPkg(package);
+    ASSERT_NE(reloaded, nullptr);
+    const auto& round_tripped = reloaded->joints()[1]->dofInfos()[0];
+    EXPECT_DOUBLE_EQ(round_tripped.lower, 100.0);
+    EXPECT_DOUBLE_EQ(round_tripped.upper, 500.0);
+    EXPECT_DOUBLE_EQ(round_tripped.velocity_limit, 200.0);
+    EXPECT_DOUBLE_EQ(round_tripped.acceleration_limit, 400.0);
 }

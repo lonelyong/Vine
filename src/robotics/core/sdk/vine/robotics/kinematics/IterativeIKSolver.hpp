@@ -23,7 +23,8 @@ class VN_ROBOTICS_CORE_API IterativeIKSolver : public IKSolver {
     /**
      * @brief Returns the convergence tolerance applied to every enabled task component.
      *
-     * @return Position tolerance in metres / orientation tolerance in radians.
+     * @return Position tolerance in the target pose's length unit (millimetres in memory) / orientation tolerance in
+     *         radians.
      */
     double maxError() const
     {
@@ -33,7 +34,8 @@ class VN_ROBOTICS_CORE_API IterativeIKSolver : public IKSolver {
     /**
      * @brief Sets the convergence tolerance applied to every enabled task component.
      *
-     * @param error Position tolerance in metres / orientation tolerance in radians.
+     * @param error Position tolerance in the target pose's length unit (millimetres in memory) / orientation
+     *              tolerance in radians.
      */
     void setMaxError(double error)
     {
@@ -63,7 +65,7 @@ class VN_ROBOTICS_CORE_API IterativeIKSolver : public IKSolver {
     /**
      * @brief Returns how many seed configurations the solver may try.
      *
-     * @return Number of seeds, including the deterministic zero seed.
+     * @return Number of seeds, including the first (seed 0) one.
      */
     int maxSeeds() const
     {
@@ -73,11 +75,13 @@ class VN_ROBOTICS_CORE_API IterativeIKSolver : public IKSolver {
     /**
      * @brief Sets how many seed configurations the solver may try.
      *
-     * @param seeds Number of seeds, including the deterministic zero seed.
+     * A value of 0 disables solving: solve() attempts no seed and returns false. A negative value has the same meaning.
+     *
+     * @param seeds Number of seeds, including the first (seed 0) one.
      */
     void setMaxSeeds(int seeds)
     {
-        max_seeds_ = seeds;
+        max_seeds_ = seeds < 0 ? 0 : seeds;
     }
 
     /**

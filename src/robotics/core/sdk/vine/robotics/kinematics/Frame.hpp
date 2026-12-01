@@ -150,8 +150,9 @@ class VN_ROBOTICS_CORE_API Frame : public vn::Object, public vn::INameable, publ
     /**
      * @brief Appends a child frame.
      *
-     * The child must be non-null, must not be this frame and must not
-     * already have a parent.
+     * The tree stays acyclic: the child must be non-null, must not already have a parent, and must not be this frame
+     * or any of its ancestors - otherwise rootOf(), frameInWorld(), frameInFrame() and QState::setup() would walk
+     * forever.
      *
      * @param child The child frame to append.
      * @throws std::invalid_argument on invalid input.

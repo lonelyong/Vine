@@ -17,12 +17,12 @@ namespace
 
 constexpr double kPosWeight      = 1.0;  // task weight: position error
 constexpr double kRotWeight      = 1.0;  // task weight: orientation error
-constexpr double kMinLambda      = 1e-4; // min DLS damping
-constexpr double kInitLambda     = 0.1;  // initial DLS damping
-constexpr double kMaxAngularStep = 0.5;  // max revolute step per iteration  (rad)
-constexpr double kMaxLinearStep  = 0.1;  // max prismatic step per iteration  (m)
-constexpr double kMaxLambda      = 10.0; // damping ceiling
-constexpr double kJointLimitTol  = 1e-6; // joint-bound check tolerance (rad / m)
+constexpr double kMinLambda      = 1e-4;   // min DLS damping
+constexpr double kInitLambda     = 0.1;    // initial DLS damping
+constexpr double kMaxAngularStep = 0.5;    // max revolute step per iteration  (rad)
+constexpr double kMaxLinearStep  = 100.0;  // max prismatic step per iteration  (mm - the in-memory length unit)
+constexpr double kMaxLambda      = 10.0;   // damping ceiling
+constexpr double kJointLimitTol  = 1e-6;   // joint-bound check tolerance (rad / mm)
 
 /*
  * Orientation error — exact SO(3) logarithmic map.
@@ -95,11 +95,11 @@ bool solve6x6(double A[6][6], double b[6], double x[6])
     return true;
 }
 
-/* True when every joint with a non-empty range lies inside its bounds. */
+/* True when every bounded joint lies inside its bounds. */
 bool withinBounds(std::span<const DofInfo> dofs, std::span<const double> q)
 {
     for (size_t i = 0; i < dofs.size(); ++i) {
-        if (!(dofs[i].lower < dofs[i].upper))
+        if (!dofs[i].isBounded())
             continue;
         if (q[i] < dofs[i].lower - kJointLimitTol || q[i] > dofs[i].upper + kJointLimitTol)
             return false;
@@ -177,7 +177,8 @@ bool solveFromSeed(std::span<const DofInfo>    dofs,
 
             if (dofs[i].type == DofType::PrismaticJoint) {
                 const double d = q[i];
-                T              = T * math::Isometry3d(math::Point3d(dofs[i].axis.x * d, dofs[i].axis.y * d, dofs[i].axis.z * d), math::Quatd(1, 0, 0, 0));
+                // A prismatic joint only translates: its rotation is the identity quaternion (0, 0, 0, 1).
+                T = T * math::Isometry3d(math::Point3d(dofs[i].axis.x * d, dofs[i].axis.y * d, dofs[i].axis.z * d), math::Quatd{});
             }
             else {
                 T = T * math::Isometry3d(math::Point3d(0, 0, 0), math::Quatd(q[i], dofs[i].axis));
@@ -283,7 +284,7 @@ bool solveFromSeed(std::span<const DofInfo>    dofs,
 
         for (size_t i = 0; i < n; ++i) {
             q[i] += step * dq[i];
-            if (settings.isClampToBounds() && dofs[i].lower < dofs[i].upper)
+            if (settings.isClampToBounds() && dofs[i].isBounded())
                 q[i] = std::clamp(q[i], dofs[i].lower, dofs[i].upper);
         }
 
@@ -303,21 +304,24 @@ bool solveFromSeed(std::span<const DofInfo>    dofs,
 } // anonymous namespace
 
 /*
- * Public entry point.
+ * Public entry points.
  *
- * Tries up to maxSeeds() random-restart configurations.  Returns as soon
- * as the first valid IK solution is found — this is the preferred
- * behaviour for real-time control loops where a single feasible
- * configuration is sufficient.  The `solutions` vector receives at most
+ * Tries up to maxSeeds() configurations, the first of which is `seed` (the clamped zero configuration when the caller
+ * did not give one), and returns as soon as the first valid IK solution is found - the preferred behaviour for
+ * real-time control loops where a single feasible configuration is sufficient. The `solutions` vector receives at most
  * one entry.
  *
- * All working buffers are allocated once here and reused across seeds
- * and iterations.
+ * All working buffers are allocated once here and reused across seeds and iterations.
  */
 bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solutions) const
 {
+    return solve(target, solutions, Q{});
+}
+
+bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solutions, const Q& seed) const
+{
     const size_t n = dofs_.size();
-    if (n == 0)
+    if (n == 0 || maxSeeds() <= 0)
         return false;
 
     // -------- pre-allocated buffers (reused across all seeds) --------
@@ -331,21 +335,20 @@ bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& sol
     std::mt19937                           rng(42);
     std::uniform_real_distribution<double> dist(-math::PI, math::PI);
 
-    // -------- Seed 0: zero (clamped to limits) --------
+    // -------- Seed 0: the caller's configuration, or zero when none was given; clamped to the bounds --------
+    const bool seed_usable = seed.size() == n;
     for (size_t i = 0; i < n; ++i) {
-        if (dofs_[i].lower < dofs_[i].upper)
-            q[i] = std::clamp(0.0, dofs_[i].lower, dofs_[i].upper);
-        else
-            q[i] = 0.0;
+        const double value = seed_usable ? seed[i] : 0.0;
+        q[i]               = dofs_[i].isBounded() ? std::clamp(value, dofs_[i].lower, dofs_[i].upper) : value;
     }
     if (solveFromSeed(dofs_, target, *this, solutions, T_chain, p_world, z_world, Jc, q, dq))
         return true;
 
     // -------- Seeds 1..maxSeeds()-1: uniform random within limits --------
-    for (int seed = 1; seed < maxSeeds(); ++seed) {
+    for (int seed_index = 1; seed_index < maxSeeds(); ++seed_index) {
         for (size_t i = 0; i < n; ++i) {
             const double lo = dofs_[i].lower, hi = dofs_[i].upper;
-            if (lo < hi) {
+            if (dofs_[i].isBounded()) {
                 std::uniform_real_distribution<double> jdist(lo, hi);
                 q[i] = jdist(rng);
             }

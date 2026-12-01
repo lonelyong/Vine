@@ -4,9 +4,11 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include <vine/io/ZipArchive.hpp>
 #include <vine/models/Primitive.hpp>
 #include <vine/robotics/io/DeviceIO.hpp>
 #include <vine/robotics/io/WorkcellIO.hpp>
@@ -165,6 +167,39 @@ std::unique_ptr<MotionDevice> makeRobot()
     return robot;
 }
 
+/**
+ * @brief Reads a virtual text entry from a package.
+ *
+ * @param vfs The VFS to read from.
+ * @param path The virtual path.
+ * @return The text, empty when the entry is missing.
+ */
+std::string readEntry(vn::io::Vfs& vfs, const std::filesystem::path& path)
+{
+    const auto bytes = vfs.read(path);
+    if (!bytes) {
+        return {};
+    }
+    const auto& data = bytes.value();
+    return std::string(reinterpret_cast<const char*>(data.data()), data.size());
+}
+
+/**
+ * @brief Counts non-overlapping occurrences of one text in another.
+ *
+ * @param text The text to search.
+ * @param needle The text to count.
+ * @return The occurrence count.
+ */
+std::size_t countText(const std::string& text, const std::string& needle)
+{
+    std::size_t count = 0;
+    for (std::size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + needle.size())) {
+        ++count;
+    }
+    return count;
+}
+
 } // namespace
 
 TEST(WorkcellIOTest, LoadXmlFromFolder)
@@ -181,7 +216,7 @@ TEST(WorkcellIOTest, LoadXmlFromFolder)
     ASSERT_NE(loaded, nullptr);
     EXPECT_EQ(loaded->name(), u8"demo");
 
-    auto* const r = dynamic_cast<MotionDevice*>(loaded->findSceneObject(u8"robot1"));
+    auto* const r = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot1"));
     ASSERT_NE(r, nullptr);
     EXPECT_TRUE(r->isValid());
     EXPECT_EQ(r->joints().size(), 2u);
@@ -190,19 +225,19 @@ TEST(WorkcellIOTest, LoadXmlFromFolder)
     EXPECT_DOUBLE_EQ(r->homeQ()[0], 0.1);
     EXPECT_DOUBLE_EQ(r->homeQ()[1], -0.5);
 
-    auto* const c = dynamic_cast<Scanner*>(loaded->findSceneObject(u8"cam"));
+    auto* const c = dynamic_cast<Scanner*>(loaded->findObject(u8"cam"));
     ASSERT_NE(c, nullptr);
     EXPECT_EQ(c->cameras().size(), 1u);
     EXPECT_DOUBLE_EQ(c->cameras()[0]->design_intrinsics.width, 640.0);
 
-    auto* const t = loaded->findSceneObject(u8"table");
+    auto* const t = loaded->findObject(u8"table");
     ASSERT_NE(t, nullptr);
     EXPECT_EQ(t->kind(), SceneObjectKind::RigidObject);
 
     // Hierarchy preserved: robot top-level, camera nested under it.
-    EXPECT_EQ(loaded->parentOf(r), nullptr);
-    EXPECT_EQ(loaded->parentOf(c), static_cast<SceneObject*>(r));
-    EXPECT_EQ(loaded->childrenOf(r).size(), 1u);
+    EXPECT_EQ(r->parentObject(), nullptr);
+    EXPECT_EQ(c->parentObject(), static_cast<SceneObject*>(r));
+    EXPECT_EQ(r->childObjects().size(), 1u);
 }
 
 TEST(WorkcellIOTest, ParentFrameToDeviceEnd)
@@ -217,9 +252,9 @@ TEST(WorkcellIOTest, ParentFrameToDeviceEnd)
     WorkcellIO io;
     auto       loaded = io.loadXml(file);
 
-    auto* const r = dynamic_cast<MotionDevice*>(loaded->findSceneObject(u8"robot1"));
+    auto* const r = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot1"));
     ASSERT_NE(r, nullptr);
-    auto* const c = dynamic_cast<Scanner*>(loaded->findSceneObject(u8"cam"));
+    auto* const c = dynamic_cast<Scanner*>(loaded->findObject(u8"cam"));
     ASSERT_NE(c, nullptr);
 
     // The camera's base frame hangs from the robot's end (terminal link) frame.
@@ -252,9 +287,167 @@ TEST(WorkcellIOTest, LoadXmlFromFolderWithDevicePkg)
     WorkcellIO io;
     auto       loaded = io.loadXml(file);
     ASSERT_NE(loaded, nullptr);
-    auto* const r = dynamic_cast<MotionDevice*>(loaded->findSceneObject(u8"robot2"));
+    auto* const r = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot2"));
     ASSERT_NE(r, nullptr);
     EXPECT_TRUE(r->isValid());
     EXPECT_EQ(r->joints().size(), 2u);
     EXPECT_EQ(r->deviceKind(), DeviceKind::Manipulator);
+}
+
+TEST(WorkcellIOTest, TopLevelParentFrameIsResolved)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "cell.vcell";
+    std::filesystem::create_directories(temp.path() / "devices");
+    writeText(temp.path() / "devices" / "robot1.vdev", kRobotVdev);
+
+    // A root-level object has no enclosing <obj>, so its parent_frame names a frame of another object in the cell.
+    writeText(file,
+              "<workcell name=\"mount\" version=\"1.0\">"
+              "  <obj name=\"robot1\" type=\"device\" file=\"devices/robot1.vdev\">"
+              "    <origin xyz=\"0 0 0\" quat=\"0 0 0 1\"/>"
+              "  </obj>"
+              "  <obj name=\"table\" type=\"rigid_object\" parent_frame=\"joint2\">"
+              "    <origin xyz=\"1 2 3\" quat=\"0 0 0 1\"/>"
+              "  </obj>"
+              "</workcell>");
+
+    WorkcellIO io;
+    auto       loaded = io.loadXml(file);
+    ASSERT_NE(loaded, nullptr);
+    auto* const r = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot1"));
+    auto* const t = loaded->findObject(u8"table");
+    ASSERT_NE(r, nullptr);
+    ASSERT_NE(t, nullptr);
+
+    // The attribute is honored instead of silently attaching the object to the world frame.
+    ASSERT_EQ(r->joints().size(), 2u);
+    EXPECT_EQ(t->baseFrame()->parent(), r->joints()[1]);
+    EXPECT_EQ(t->baseFrame()->parent()->name(), u8"joint2");
+    EXPECT_EQ(t->parentObject(), static_cast<SceneObject*>(r));
+    EXPECT_DOUBLE_EQ(t->baseFrame()->fixedTransform().translation.x, 1.0);
+
+    // The mount survives a package round trip (written nested under the device, resolved again on load).
+    vn::io::ZipArchive package;
+    io.savePkg(*loaded, package);
+    auto round_tripped = io.loadPkg(package);
+    ASSERT_NE(round_tripped, nullptr);
+    auto* const mounted = round_tripped->findObject(u8"table");
+    ASSERT_NE(mounted, nullptr);
+    auto* const reloaded_robot = dynamic_cast<MotionDevice*>(round_tripped->findObject(u8"robot1"));
+    ASSERT_NE(reloaded_robot, nullptr);
+    ASSERT_NE(mounted->baseFrame()->parent(), nullptr);
+    EXPECT_EQ(mounted->baseFrame()->parent()->name(), u8"joint2");
+    EXPECT_EQ(mounted->parentObject(), static_cast<SceneObject*>(reloaded_robot));
+}
+
+TEST(WorkcellIOTest, UnknownParentFrameThrows)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "cell.vcell";
+    std::filesystem::create_directories(temp.path() / "devices");
+    writeText(temp.path() / "devices" / "robot1.vdev", kRobotVdev);
+
+    // N4: a name that cannot be resolved is a load failure, never a silent re-mount on the world frame.
+    writeText(file,
+              "<workcell name=\"mount\" version=\"1.0\">"
+              "  <obj name=\"robot1\" type=\"device\" file=\"devices/robot1.vdev\"/>"
+              "  <obj name=\"table\" type=\"rigid_object\" parent_frame=\"no_such_frame\"/>"
+              "</workcell>");
+
+    WorkcellIO io;
+    EXPECT_THROW(io.loadXml(file), std::runtime_error);
+}
+
+TEST(WorkcellIOTest, TwoInstancesShareOneDeviceDefinitionPackage)
+{
+    auto cell = std::make_unique<Workcell>();
+    cell->setName(u8"demo");
+
+    auto first = makeRobot();
+    first->setName(u8"robot1");
+    first->setHomeQ(Q{ 0.5, -0.5 });
+    cell->addObject(std::move(first));
+
+    // The same definition built twice: the package bytes are the definition's identity, so the second instance reuses
+    // the entry instead of writing another one.
+    auto second = makeRobot();
+    second->setName(u8"robot2");
+    second->setHomeQ(Q{ -0.25, 0.75 });
+    cell->addObject(std::move(second));
+
+    vn::io::ZipArchive package;
+    WorkcellIO          io;
+    io.savePkg(*cell, package);
+
+    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot1.vdevpkg")));
+    EXPECT_FALSE(package.exists(std::filesystem::path(u8"devices/robot2.vdevpkg")));
+    const std::string xml = readEntry(package, std::filesystem::path(u8"workcell.xml"));
+    EXPECT_EQ(countText(xml, "file=\"devices/robot1.vdevpkg\""), 2u);
+
+    // Both instances keep their own instance state (the home pose is an <obj> attribute, not part of the definition).
+    auto loaded = io.loadPkg(package);
+    ASSERT_NE(loaded, nullptr);
+    auto* const r1 = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot1"));
+    auto* const r2 = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot2"));
+    ASSERT_NE(r1, nullptr);
+    ASSERT_NE(r2, nullptr);
+    EXPECT_EQ(r1->homeQ(), (Q{ 0.5, -0.5 }));
+    EXPECT_EQ(r2->homeQ(), (Q{ -0.25, 0.75 }));
+}
+
+TEST(WorkcellIOTest, TwoDifferentDefinitionsWriteTwoPackages)
+{
+    const TempDir temp;
+    const auto    device_file = temp.path() / "devices" / "ur.vdev";
+    std::filesystem::create_directories(device_file.parent_path());
+    writeText(device_file, kRobotVdev);
+
+    auto cell = std::make_unique<Workcell>();
+    auto built = makeRobot();
+    built->setName(u8"robot1");
+    cell->addObject(std::move(built));
+
+    // A second, genuinely different definition under another instance name gets its own package.
+    DeviceIO device_io;
+    auto     other_definition = device_io.loadXml(device_file);
+    other_definition->setName(u8"robot2");
+    cell->addObject(std::move(other_definition));
+
+    vn::io::ZipArchive package;
+    WorkcellIO          io;
+    io.savePkg(*cell, package);
+    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot1.vdevpkg")));
+    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot2.vdevpkg")));
+}
+
+TEST(WorkcellIOTest, AnUnnamedMountFrameIsRefusedInsteadOfLost)
+{
+    Workcell cell;
+
+    // A robot whose only joint has no name: the frame is a legal mount point, but the format references a mount frame by
+    // name. Writing an empty parent_frame would reload the child on the robot's base frame - a silently different pose.
+    auto data            = std::make_unique<MotionDeviceData>();
+    data->metadata.name  = u8"unnamed";
+    auto        base_link = std::make_unique<Link>(u8"base_link");
+    auto        link1     = std::make_unique<Link>(u8"link1");
+    Link* const base_ptr  = base_link.get();
+    Link* const link1_ptr = link1.get();
+    data->links.push_back(std::move(base_link));
+    data->links.push_back(std::move(link1));
+    auto joint = std::make_unique<Joint>(FrameType::RevoluteJoint);
+    joint->setParentLink(base_ptr);
+    joint->setChildLink(link1_ptr);
+    joint->setDofInfos({ DofInfo{} });
+    data->joints.push_back(std::move(joint));
+
+    auto robot = std::make_unique<MotionDevice>(u8"robot");
+    robot->init(std::move(data));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
+    ASSERT_NE(robot_ptr, nullptr);
+    ASSERT_NE(cell.addObject(std::make_unique<RigidObject>(u8"table"), robot_ptr->getEnd(0)), nullptr);
+
+    vn::io::ZipArchive package;
+    WorkcellIO          io;
+    EXPECT_THROW(io.savePkg(cell, package), std::runtime_error);
 }

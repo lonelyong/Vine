@@ -36,6 +36,10 @@ PieperIKSolver::PieperIKSolver(const std::vector<DofInfo>& dofs)
         return;
 
     for (int i = 0; i < 6; ++i) {
+        // The joint variable of every dof is fed to mdhToTransform() as a rotation angle; a prismatic dof would be
+        // silently translated as if it were a revolute one and the returned solutions would miss the target.
+        if (dofs[i].type != DofType::RevoluteJoint)
+            return;
         auto mdh_opt = tryMdhFromTransform(dofs[i].origin);
         if (!mdh_opt)
             return;
@@ -91,34 +95,47 @@ inline double angleDiff(double a, double b)
     return (d > math::PI) ? math::PI_TWO - d : d;
 }
 
-/* Joint limit handling (with 2π-wrap equivalence) */
-inline double snapToLimits(double q_raw, double lower, double upper)
+/*
+ * Joint limit handling (with 2π-wrap equivalence).
+ *
+ * Analytic IK normalizes angles to (-π, π], but a range spanning more than one turn has a legal representative many
+ * turns away from q_raw. The k range is derived from the bounds instead of assuming -1..1, and the limit check and the
+ * snap share this one function so they cannot disagree about which representative is legal.
+ */
+inline bool equivalentInRange(double q_raw, const DofInfo& dof, double& out)
 {
-    if (!(lower < upper))
-        return q_raw;
-    for (int k = -1; k <= 1; ++k) {
-        double qk = q_raw + k * math::PI_TWO;
-        if (qk >= lower - kJointTol && qk <= upper + kJointTol)
-            return qk;
+    if (!dof.isBounded()) {
+        out = q_raw;
+        return true;
     }
-    return q_raw;
+    if (q_raw >= dof.lower - kJointTol && q_raw <= dof.upper + kJointTol) {
+        out = q_raw;
+        return true;
+    }
+    const long long k_min = static_cast<long long>(std::ceil((dof.lower - kJointTol - q_raw) / math::PI_TWO));
+    const long long k_max = static_cast<long long>(std::floor((dof.upper + kJointTol - q_raw) / math::PI_TWO));
+    if (k_min > k_max) {
+        return false;
+    }
+    // Prefer the representative nearest q_raw: k = 0 whenever the range straddles it, otherwise the nearer end of the
+    // legal k interval.
+    const long long k = (k_min <= 0 && 0 <= k_max) ? 0 : (k_min > 0 ? k_min : k_max);
+    out               = q_raw + static_cast<double>(k) * math::PI_TWO;
+    return true;
+}
+
+inline double snapToLimits(double q_raw, const DofInfo& dof)
+{
+    double snapped = q_raw;
+    (void)equivalentInRange(q_raw, dof, snapped);
+    return snapped;
 }
 
 inline bool checkJointLimits(const std::array<double, 6>& q_raw, std::span<const DofInfo> dofs)
 {
     for (int i = 0; i < 6; ++i) {
-        const auto& lim = dofs[i];
-        if (!(lim.lower < lim.upper))
-            continue;
-        bool ok = false;
-        for (int k = -1; k <= 1; ++k) {
-            double qk = q_raw[i] + k * math::PI_TWO;
-            if (qk >= lim.lower - kJointTol && qk <= lim.upper + kJointTol) {
-                ok = true;
-                break;
-            }
-        }
-        if (!ok)
+        double ignored = 0.0;
+        if (!equivalentInRange(q_raw[i], dofs[i], ignored))
             return false;
     }
     return true;
@@ -182,8 +199,7 @@ void addSolution(std::span<const DHParameter> mdh,
 
     std::array<double, 6> q;
     for (int i = 0; i < 6; ++i) {
-        const auto& lim = dofs.empty() ? DofInfo{} : dofs[i];
-        q[i]            = check_limits ? snapToLimits(q_raw[i], lim.lower, lim.upper) : q_raw[i];
+        q[i] = (check_limits && !dofs.empty()) ? snapToLimits(q_raw[i], dofs[i]) : q_raw[i];
     }
 
     const Isometry3d T06          = fkMdh(mdh, q);

@@ -818,7 +818,7 @@ decision is not to do them (the reason goes into an ADR).
 - `robotics-kinematics.md` — Robotics kinematics facts.
 - `robotics-proximity.md` — Robotics proximity facts.
 
-## bugs/ — bug records (46)
+## bugs/ — bug records (71)
 
 Symptom / root cause / status / files involved / verification, one file per bug; a fixed record keeps
 its history marker, an unfixed one states its status.
@@ -872,5 +872,30 @@ its history marker, an unfixed one states its status.
 - `demo-preview-passes-shared-one-name.md` — the demo's four G-buffer previews shared the single name `gbuffer_preview`, and the plan matched rows by `(owner, name)`, so only the last one survived; a layout reshuffle then changed the objects without re-declaring them, so the rectangles never took effect. Fixed as one preview per name plus a re-declaration on the layout step.
 - `vsg-teardown-frees-in-flight-resources.md` — the vsg backend freed resources still being read by a submission at teardown / frame-graph replacement (the source of the heap corruption); includes the valgrind evidence, the two fixed sites and the remaining prepare-only path.
 - `vk-target-fresh-data-race.md` — vk's readback "no-wait refusal check" read the target record's fields outside any lock, racing the frame body's write of `fresh` (one TSan report); the record became a value snapshot taken under the table lock (`TargetTable::peek`) plus an atomic `fresh`, and the phase-two and frame-body read sites became atomic loads.
+- `kinematics-prismatic-fk-nonidentity-quaternion.md`
+- `kinematics-solveik-end-frame-transform-dropped.md`
+- `kinematics-solveik-guess-ignored.md`
+- `kinematics-state-qstate-root-ignored.md`
+- `kinematics-pieper-joint-type-unvalidated.md`
+- `kinematics-iksolver-type-not-recreated.md`
+- `kinematics-q-noexcept-allocation.md`
+- `kinematics-frame-addchild-cycle.md`
+- `kinematics-pieper-joint-limit-wrap-range.md`
+- `kinematics-jacobian-zero-seeds-bypass.md`
+- `robotics-io-appendwarning-buffer-overrun.md`
+- `robotics-io-unit-scaling-not-exported.md`
+- `robotics-workcell-addobject-foreign-parent.md`
+- `robotics-workcell-reinit-dangles-mounted-children.md`
+- `robotics-proximity-addobject-no-rollback.md`
+- `robotics-io-workcellexport-duplicate-device-packages.md`
+- `robotics-proximity-hascollision-empty-contacts.md`
+- `robotics-proximity-unpaired-endupdate-rebuild.md`
+- `robotics-io-top-level-parent-frame-ignored.md`
+- `kinematics-unbounded-joint-sentinel-disagreement.md`
+- `kinematics-solveik-all-solutions-contract.md`
+- `kinematics-jacobian-prismatic-step-unit.md`
+- `robotics-io-prismatic-limit-unit.md`
+- `robotics-workcell-device-setq-partial-write.md`
+- `robotics-io-unnamed-mount-frame-export.md`
 
 Note: `memory/` stays terse and fact-shaped; detailed design goes to `design/`; one file per bug.

@@ -99,6 +99,13 @@ class CollisionDetector {
     /**
      * @brief Registers an owner and its collision bodies.
      *
+     * @details
+     * - A body is accepted when doAddCollisionObject() returns true; the owner
+     *   is recorded when at least one body is accepted.
+     * - Registration is all-or-nothing: when a hook throws or the bookkeeping
+     *   allocation fails, the bodies added so far are removed from the
+     *   engine-side structures again and the owner stays unregistered.
+     *
      * @param object The owner; must not be null.
      * @param objects The owner's collision bodies; references are added.
      * @warning No change is made when the owner is already registered.
@@ -108,15 +115,27 @@ class CollisionDetector {
         if (object == nullptr || object_objects_map_.contains(object)) {
             return;
         }
-        std::vector<vn::intrusive_ptr<CollisionObject>> accepted;
-        accepted.reserve(objects.size());
-        for (const auto& cobj : objects) {
-            if (cobj != nullptr && doAddCollisionObject(cobj.get())) {
-                accepted.push_back(cobj);
+
+        // 记录先落位: 接受的对象只有一个写完的落点, 失败路径负责撤掉它
+        auto        entry    = object_objects_map_.emplace(object, std::vector<vn::intrusive_ptr<CollisionObject>>{});
+        auto&       accepted = entry.first->second;
+        try {
+            accepted.reserve(objects.size());
+            for (const auto& cobj : objects) {
+                if (cobj != nullptr && doAddCollisionObject(cobj.get())) {
+                    accepted.push_back(cobj);
+                }
             }
         }
-        if (!accepted.empty()) {
-            object_objects_map_[object] = std::move(accepted);
+        catch (...) {
+            for (const auto& cobj : accepted) {
+                doRemoveCollisionObject(cobj.get());
+            }
+            object_objects_map_.erase(entry.first);
+            throw;
+        }
+        if (accepted.empty()) {
+            object_objects_map_.erase(entry.first);
         }
     }
 
@@ -174,13 +193,19 @@ class CollisionDetector {
 
     /**
      * @brief Closes a batch of registration / removal / pose changes.
+     *
+     * @details
+     * - Every call must pair with an earlier beginUpdate(); an unpaired call is
+     *   ignored (it neither changes the depth nor rebuilds the engine-side
+     *   structures), so a stray call cannot trigger a spurious rebuild.
+     * - The rebuild runs when the depth returns to zero.
      */
     void endUpdate()
     {
-        if (update_depth_ > 0) {
-            --update_depth_;
-        }
         if (update_depth_ == 0) {
+            return;
+        }
+        if (--update_depth_ == 0) {
             doEndUpdate();
         }
     }
@@ -200,6 +225,11 @@ class CollisionDetector {
   protected:
     /**
      * @brief Adds one collision body to the engine-side structures.
+     *
+     * @details
+     * - When the hook throws, the body is treated as not accepted: it must not
+     *   remain in the engine-side structures (addObject() rolls back the bodies
+     *   accepted before it and rethrows).
      *
      * @param object The collision body.
      * @return true when the body was accepted.

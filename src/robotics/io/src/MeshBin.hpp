@@ -979,7 +979,7 @@ inline bool readStl(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBin
     out.colors.clear();
     out.indices.clear();
     out.positions.reserve(static_cast<std::size_t>(triangles) * 3u);
-    out.normals.reserve(triangles);
+    out.normals.reserve(static_cast<std::size_t>(triangles) * 3u); // one normal per vertex, three vertices per triangle
 
     // A record is a normal followed by three vertices, so the arrays cannot take it as one block: records are pulled in
     // chunks and split into the two arrays as they arrive. A chunk ends wherever a read happens to end, which is why the

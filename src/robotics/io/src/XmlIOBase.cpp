@@ -139,13 +139,15 @@ void setAttr(tinyxml2::XMLElement* xe, const char* name, const String& value)
 struct PrimitiveWriter {
     /// The `<geometry>` element the shape's element is appended to.
     tinyxml2::XMLElement* geometry;
+    /// In-memory unit -> written unit; a primitive dimension is a length like a pose translation.
+    double scale{ 1.0 };
 
     void operator()(const vn::models::Box& box) const
     {
         auto        element = geometry->GetDocument()->NewElement("box");
-        std::string size    = std::string(detail::floatToStr(box.width()).as_std_str()) + " " +
-                              std::string(detail::floatToStr(box.height()).as_std_str()) + " " +
-                              std::string(detail::floatToStr(box.depth()).as_std_str());
+        std::string size    = std::string(detail::floatToStr(static_cast<float>(box.width() * scale)).as_std_str()) + " " +
+                              std::string(detail::floatToStr(static_cast<float>(box.height() * scale)).as_std_str()) + " " +
+                              std::string(detail::floatToStr(static_cast<float>(box.depth() * scale)).as_std_str());
         element->SetAttribute("size", size.c_str());
         geometry->LinkEndChild(element);
     }
@@ -153,36 +155,100 @@ struct PrimitiveWriter {
     void operator()(const vn::models::Sphere& sphere) const
     {
         auto element = geometry->GetDocument()->NewElement("sphere");
-        setAttrFloat(element, "radius", sphere.radius());
+        setAttrFloat(element, "radius", static_cast<float>(sphere.radius() * scale));
         geometry->LinkEndChild(element);
     }
 
     void operator()(const vn::models::Cylinder& cylinder) const
     {
         auto element = geometry->GetDocument()->NewElement("cylinder");
-        setAttrFloat(element, "radius", cylinder.radius());
-        setAttrFloat(element, "height", cylinder.height());
+        setAttrFloat(element, "radius", static_cast<float>(cylinder.radius() * scale));
+        setAttrFloat(element, "height", static_cast<float>(cylinder.height() * scale));
         geometry->LinkEndChild(element);
     }
 
     void operator()(const vn::models::Cone& cone) const
     {
         auto element = geometry->GetDocument()->NewElement("cone");
-        setAttrFloat(element, "radius", cone.radius());
-        setAttrFloat(element, "height", cone.height());
+        setAttrFloat(element, "radius", static_cast<float>(cone.radius() * scale));
+        setAttrFloat(element, "height", static_cast<float>(cone.height() * scale));
         geometry->LinkEndChild(element);
     }
 
     void operator()(const vn::models::Ellipsoid& ellipsoid) const
     {
         auto        element = geometry->GetDocument()->NewElement("ellipsoid");
-        std::string radii   = std::string(detail::floatToStr(ellipsoid.radiusX()).as_std_str()) + " " +
-                            std::string(detail::floatToStr(ellipsoid.radiusY()).as_std_str()) + " " +
-                            std::string(detail::floatToStr(ellipsoid.radiusZ()).as_std_str());
+        std::string radii   = std::string(detail::floatToStr(static_cast<float>(ellipsoid.radiusX() * scale)).as_std_str()) + " " +
+                            std::string(detail::floatToStr(static_cast<float>(ellipsoid.radiusY() * scale)).as_std_str()) + " " +
+                            std::string(detail::floatToStr(static_cast<float>(ellipsoid.radiusZ() * scale)).as_std_str());
         element->SetAttribute("radii", radii.c_str());
         geometry->LinkEndChild(element);
     }
 };
+
+/**
+ * @brief Scales a mesh's vertex positions by one factor, in place.
+ *
+ * @details
+ * - A mesh vertex is a length, so it follows the same file unit as a pose translation; scaling the positions before
+ *   the triangle-tree cache is restored keeps the tree's boxes over the current vertices.
+ * - A unit-sized factor is the common case and leaves the buffers untouched.
+ *
+ * @param mesh The mesh to scale.
+ * @param scale The factor from the file's unit into the in-memory unit.
+ */
+void scaleMeshPositions(vn::models::Mesh& mesh, double scale)
+{
+    if (scale == 1.0) {
+        return;
+    }
+    const auto                     positions = mesh.positions();
+    vn::models::Vec3fArray         scaled(positions.begin(), positions.end());
+    const float                    factor = static_cast<float>(scale);
+    for (auto& position : scaled) {
+        position *= factor;
+    }
+    mesh.setPositions(std::move(scaled));
+}
+
+/**
+ * @brief Copies a triangle mesh with its vertex positions scaled by one factor.
+ *
+ * @details
+ * - Used only when the written unit differs from the in-memory one: a mesh vertex is a length, and the file's unit tag
+ *   has to describe the vertices too. The matrix and normals are directions, so they stay as they are.
+ * - The triangle-tree topology travels with the copy (the boxes are recomputed from the scaled vertices), so exporting
+ *   in another unit does not silently drop a prepared tree.
+ *
+ * @param mesh The mesh to copy.
+ * @param scale The factor from the in-memory unit into the written unit.
+ * @return The scaled copy.
+ */
+vn::intrusive_ptr<vn::models::TriangleMesh> scaledMeshCopy(const vn::models::TriangleMesh& mesh, double scale)
+{
+    auto copy = vn::make_intrusive<vn::models::TriangleMesh>();
+
+    const auto             positions = mesh.positions();
+    vn::models::Vec3fArray scaled_positions(positions.begin(), positions.end());
+    const float            factor = static_cast<float>(scale);
+    for (auto& position : scaled_positions) {
+        position *= factor;
+    }
+    copy->setPositions(std::move(scaled_positions));
+
+    const auto normals = mesh.normals();
+    copy->setNormals(vn::models::Vec3fArray(normals.begin(), normals.end()));
+    const auto texcoords = mesh.texcoords();
+    copy->setTexcoords(vn::models::Vec2fArray(texcoords.begin(), texcoords.end()));
+    const auto colors = mesh.colors();
+    copy->setColors(vn::models::Vec4fArray(colors.begin(), colors.end()));
+    const auto indices = mesh.indices();
+    copy->setIndices(vn::models::UInt32Array(indices.begin(), indices.end()));
+    if (mesh.hasBvh()) {
+        (void)copy->restoreBvh(mesh.bvh().topology());
+    }
+    return copy;
+}
 
 /**
  * @brief Writes a mesh as one geometry file into a VFS.
@@ -284,12 +350,12 @@ void XmlIOBase::parsePose(ParseContext& ctx, math::Isometry3d& pose, const tinyx
 
 void XmlIOBase::exportPose(ExportContext& ctx, const math::Isometry3d& pose, tinyxml2::XMLElement* xe)
 {
-    (void)ctx;
     const auto  origin = xe->GetDocument()->NewElement("origin");
+    const double scale = ctx.options.len_unit_scaling;
     const auto& t      = pose.translation;
     const auto& q      = pose.rotation;
-    std::string xyz    = std::string(detail::doubleToStr(t.x).as_std_str()) + " " + std::string(detail::doubleToStr(t.y).as_std_str()) + " " +
-                         std::string(detail::doubleToStr(t.z).as_std_str());
+    std::string xyz    = std::string(detail::doubleToStr(t.x * scale).as_std_str()) + " " + std::string(detail::doubleToStr(t.y * scale).as_std_str()) +
+                         " " + std::string(detail::doubleToStr(t.z * scale).as_std_str());
     std::string quat   = std::string(detail::doubleToStr(q.x).as_std_str()) + " " + std::string(detail::doubleToStr(q.y).as_std_str()) + " " +
                          std::string(detail::doubleToStr(q.z).as_std_str()) + " " + std::string(detail::doubleToStr(q.w).as_std_str());
     origin->SetAttribute("xyz", xyz.c_str());
@@ -373,6 +439,8 @@ vn::intrusive_ptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx,
         }
         auto mesh = detail::meshFromFile(*ctx.vfs, detail::vfsPath(geometry_path), indexed);
         if (mesh != nullptr) {
+            // The vertices are in the file's unit; scale them first so the restored tree's boxes sit over the vertices.
+            scaleMeshPositions(*mesh, ctx.options.len_unit_scaling);
             // The triangle tree, when the same package carries one for this mesh, is restored here: the mesh stays the
             // source of truth and the tree is an optional acceleration structure beside it.
             (void)detail::restoreBvhCache(*ctx.vfs, detail::vfsPath(geometry_path), *mesh);
@@ -390,7 +458,7 @@ void XmlIOBase::exportGeometry(ExportContext& ctx, const vn::models::Shape& shap
     // A primitive is one class holding an analytic solid: the kind belongs to the geometry, so the writer visits it
     // instead of asking for a tag and casting back to the class that tag was supposed to describe.
     if (const auto* primitive = vn::obj_cast<vn::models::Primitive>(&shape)) {
-        vn::models::visitPrimitive(*primitive, PrimitiveWriter{ xe_geom });
+        vn::models::visitPrimitive(*primitive, PrimitiveWriter{ xe_geom, ctx.options.len_unit_scaling });
         xe->LinkEndChild(xe_geom);
         return;
     }
@@ -415,7 +483,15 @@ void XmlIOBase::exportGeometry(ExportContext& ctx, const vn::models::Shape& shap
             path = it->second; // a mesh several visuals or collisions share is written once
         }
         else {
-            path                   = writeMeshFile(*ctx.vfs, ctx.geom_seq, *triangle_mesh);
+            // A unit-sized export writes the buffers as they are; another target unit pays one scaled copy, because a
+            // vertex is a length and the file's unit tag describes it too.
+            vn::intrusive_ptr<vn::models::TriangleMesh> scaled;
+            const vn::models::TriangleMesh*             source = triangle_mesh;
+            if (ctx.options.len_unit_scaling != 1.0) {
+                scaled = scaledMeshCopy(*triangle_mesh, ctx.options.len_unit_scaling);
+                source = scaled.get();
+            }
+            path                   = writeMeshFile(*ctx.vfs, ctx.geom_seq, *source);
             ctx.mesh_paths[&shape] = path;
         }
 
@@ -604,10 +680,25 @@ XmlIOBase::parseJoint(ParseContext& ctx, tinyxml2::XMLElement* xe, const std::ma
         if (!axis_str.empty()) {
             detail::strToVec3(axis_str, dof.axis);
         }
-        getAttrDouble(xe_dof, "lower", dof.lower);
-        getAttrDouble(xe_dof, "upper", dof.upper);
+        const bool has_lower = getAttrDouble(xe_dof, "lower", dof.lower);
+        const bool has_upper = getAttrDouble(xe_dof, "upper", dof.upper);
+        if (has_lower != has_upper) {
+            // A one-sided range has no representation: DofInfo::isBounded() needs both ends. The pair stays 0/0, the
+            // documented "unbounded" sentinel every consumer uses, instead of silently becoming a half-open range.
+            detail::appendWarning(ctx.msgs, "XmlIOBase::parseJoint, (xml:%d) dof limit needs both lower and upper, ignored.", xe_dof->GetLineNum());
+            dof.lower = 0.0;
+            dof.upper = 0.0;
+        }
         getAttrDouble(xe_dof, "velocity", dof.velocity_limit);
         getAttrDouble(xe_dof, "acceleration", dof.acceleration_limit);
+        // A prismatic variable is a length (and a length per second / per second squared), so its limits follow the
+        // file's unit like every other length; a revolute variable is an angle and keeps the file's radians.
+        if (dof.type == kinematics::DofType::PrismaticJoint) {
+            dof.lower *= ctx.options.len_unit_scaling;
+            dof.upper *= ctx.options.len_unit_scaling;
+            dof.velocity_limit *= ctx.options.len_unit_scaling;
+            dof.acceleration_limit *= ctx.options.len_unit_scaling;
+        }
         dofs.push_back(dof);
     }
     joint->setDofInfos(dofs);
@@ -640,18 +731,21 @@ void XmlIOBase::exportJoint(ExportContext& ctx, const workcell::Joint& joint, ti
         xe_dof->SetAttribute("type", dof.type == kinematics::DofType::PrismaticJoint ? "prismatic" : "revolute");
         xe_dof->SetAttribute("axis", toCStr(detail::vec3ToStr(dof.axis)));
         // The dof origin is flattened as xyz / quat attributes on the <dof> node.
-        const auto& t    = dof.origin.translation;
-        const auto& q    = dof.origin.rotation;
-        std::string xyz  = std::string(detail::doubleToStr(t.x).as_std_str()) + " " + std::string(detail::doubleToStr(t.y).as_std_str()) + " " +
-                           std::string(detail::doubleToStr(t.z).as_std_str());
+        const double scale = ctx.options.len_unit_scaling;
+        const auto&  t     = dof.origin.translation;
+        const auto&  q     = dof.origin.rotation;
+        std::string  xyz   = std::string(detail::doubleToStr(t.x * scale).as_std_str()) + " " + std::string(detail::doubleToStr(t.y * scale).as_std_str()) +
+                           " " + std::string(detail::doubleToStr(t.z * scale).as_std_str());
         std::string quat = std::string(detail::doubleToStr(q.x).as_std_str()) + " " + std::string(detail::doubleToStr(q.y).as_std_str()) + " " +
                            std::string(detail::doubleToStr(q.z).as_std_str()) + " " + std::string(detail::doubleToStr(q.w).as_std_str());
         xe_dof->SetAttribute("xyz", xyz.c_str());
         xe_dof->SetAttribute("quat", quat.c_str());
-        setAttrDouble(xe_dof, "lower", dof.lower);
-        setAttrDouble(xe_dof, "upper", dof.upper);
-        setAttrDouble(xe_dof, "velocity", dof.velocity_limit);
-        setAttrDouble(xe_dof, "acceleration", dof.acceleration_limit);
+        // The limits of a prismatic joint are lengths too; a revolute joint's limits are angles and stay as they are.
+        const double limit_scale = dof.type == kinematics::DofType::PrismaticJoint ? scale : 1.0;
+        setAttrDouble(xe_dof, "lower", dof.lower * limit_scale);
+        setAttrDouble(xe_dof, "upper", dof.upper * limit_scale);
+        setAttrDouble(xe_dof, "velocity", dof.velocity_limit * limit_scale);
+        setAttrDouble(xe_dof, "acceleration", dof.acceleration_limit * limit_scale);
         xe_joint->LinkEndChild(xe_dof);
     }
     xe->LinkEndChild(xe_joint);
@@ -688,7 +782,6 @@ void XmlIOBase::parseDeviceMetadata(ParseContext& ctx, workcell::DeviceMetadata&
 
 void XmlIOBase::exportDeviceMetadata(ExportContext& ctx, const workcell::DeviceMetadata& metadata, tinyxml2::XMLElement* xe)
 {
-    (void)ctx;
     auto xe_meta = xe->GetDocument()->NewElement("metadata");
     if (!metadata.id.empty()) {
         xe_meta->SetAttribute("id", toCStr(metadata.id));
@@ -720,7 +813,7 @@ void XmlIOBase::exportDeviceMetadata(ExportContext& ctx, const workcell::DeviceM
     if (!metadata.modified_time.empty()) {
         xe_meta->SetAttribute("modified_time", toCStr(metadata.modified_time));
     }
-    xe_meta->SetAttribute("length_unit", metadata.length_unit == workcell::LengthUnit::Meter ? "m" : "mm");
+    xe_meta->SetAttribute("length_unit", ctx.length_unit == workcell::LengthUnit::Meter ? "m" : "mm");
     if (metadata.ik_solver_type != kinematics::IKSolverType::None) {
         const char* ik = "Iterative";
         if (metadata.ik_solver_type == kinematics::IKSolverType::Pieper) {

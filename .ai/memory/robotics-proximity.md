@@ -2,7 +2,7 @@
 
 Location: `src/robotics/core/sdk/vine/robotics/proximity/` (10 pure-header interfaces, namespace
 `vn::robotics::proximity`). The `VN_ROBOTICS_PROXIMITY_NS_BEGIN/END` macros live in
-`robot_core_global.hpp`. Tests: `tests/test_proximity/` (9 cases). Design:
+`robot_core_global.hpp`. Tests: `tests/test_proximity/` (12 cases). Design:
 `.ai/design/robotics-proximity-design.md`.
 
 ## Constraints and design
@@ -33,3 +33,16 @@ Location: `src/robotics/core/sdk/vine/robotics/proximity/` (10 pure-header inter
   the base's access.
 - `minDistance` sentinels: a==b → -1.0, unregistered → -2.0. `shouldCheckCollision(a,b)` = a!=b &&
   !isIgnored(a,b) (the same rule as VMR).
+
+## Bookkeeping contracts (fixed 2026-12-01)
+
+- `CollisionResult`: an empty contact vector for a pair means "checked, did not collide".
+  `pairCollides()` is the only definition; `hasCollision()` and `hasSameCollisionPairsAs()` both use
+  it, so an empty pair is not a collision and does not differ from an unmentioned pair.
+- `CollisionDetector::endUpdate()` ignores an unpaired call (depth stays 0, no `doEndUpdate()`); the
+  rebuild hook runs only when its own decrement reaches zero.
+- `CollisionDetector::addObject()` is all-or-nothing: map entry first, then reserve, then hooks;
+  on a throw the accepted bodies are removed, the entry erased and the exception rethrown. A
+  throwing `doAddCollisionObject()` must not leave the body registered.
+- Regression cases: `CollisionResultTest.EmptyPairIsNotACollision`,
+  `ProximityTest.UnpairedEndUpdateDoesNotRebuild`, `ProximityTest.AddObjectRollsBackWhenAHookThrows`.

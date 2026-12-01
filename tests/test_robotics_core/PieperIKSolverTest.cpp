@@ -494,6 +494,53 @@ TEST(PieperRobotClass, SolutionsRespectJointLimits)
     }
 }
 
+TEST(PieperRobotClass, PrismaticJointIsRejected)
+{
+    // The joint's MDH origin is still representable; only its TYPE says it translates instead of turning.
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    dofs[2].type              = DofType::PrismaticJoint;
+
+    PieperIKSolver solver(dofs);
+    EXPECT_FALSE(solver.isValid());
+
+    const double    q[6] = { 0.1, -0.2, 0.3, 0.4, -0.5, 0.6 };
+    std::vector<Q> solutions;
+    EXPECT_FALSE(solver.solve(forwardKinematics(dofs, q), solutions));
+    EXPECT_TRUE(solutions.empty());
+}
+
+TEST(PieperRobotClass, JointRangeBeyondOneTurnIsAccepted)
+{
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    // More than a full turn around zero: the normalized representative of the generating angle is eight turns away.
+    dofs[0].lower = 7.0 * PI;
+    dofs[0].upper = 9.0 * PI;
+
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q[6]   = { 8.0 * PI + 0.5, -0.5, 1.2, 0.7, -0.4, 0.6 };
+    const Isometry3d target = forwardKinematics(dofs, q);
+
+    // Every branch used to be rejected: the raw q0 lies in (-π, π] and only k ∈ {-1, 0, 1} was tried.
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+
+    for (const Q& sol : solutions) {
+        EXPECT_GE(sol[0], 7.0 * PI - 1e-6);
+        EXPECT_LE(sol[0], 9.0 * PI + 1e-6);
+
+        // Soundness: the wrapped representative reproduces the target pose.
+        double q_sol[6];
+        for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+        const Isometry3d T = forwardKinematics(dofs, q_sol);
+        EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+        const Quatd  q_diff = (T.rotation * target.rotation.conj()).normalized();
+        EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+    }
+}
+
 namespace
 {
 

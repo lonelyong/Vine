@@ -179,10 +179,12 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     if (meta.name.empty()) {
         meta.name = name;
     }
-    // Length scale: file unit -> in-memory mm.
+    // Length scale: file unit -> in-memory mm. Every length below is multiplied by it, so the metadata is normalized
+    // to the in-memory unit afterwards: after this point the field describes the numbers it sits next to.
     const double file_value      = meta.length_unit == workcell::LengthUnit::Meter ? static_cast<double>(workcell::LengthUnit::Meter)
                                                                                    : static_cast<double>(workcell::LengthUnit::Millimeter);
     ctx.options.len_unit_scaling = static_cast<double>(workcell::LengthUnit::Millimeter) / file_value;
+    meta.length_unit             = workcell::LengthUnit::Millimeter;
 
     // ---- materials (named library, visual references resolve against it) ----
     std::vector<workcell::DeviceMaterial> materials;
@@ -336,9 +338,14 @@ void DeviceIO::savePkg(const workcell::Device& dev, const std::filesystem::path&
 
 void DeviceIO::savePkg(const workcell::Device& dev, vn::io::Vfs& vfs, const SaveOptions& options)
 {
-    (void)options;
+    // In-memory lengths are millimetres; the written numbers are the target unit and the metadata states the same one.
+    // 200 mm becomes 0.2 when the target is metres, so the scale is target / millimetre.
+    const double target_value = options.target_len_unit == workcell::LengthUnit::Meter ? static_cast<double>(workcell::LengthUnit::Meter)
+                                                                                       : static_cast<double>(workcell::LengthUnit::Millimeter);
     ExportOptions opts;
+    opts.len_unit_scaling = target_value / static_cast<double>(workcell::LengthUnit::Millimeter);
     ExportContext ctx(opts);
+    ctx.length_unit          = options.target_len_unit;
     ctx.vfs                  = &vfs;
     const auto           doc = buildDoc(dev, ctx);
     tinyxml2::XMLPrinter printer;
@@ -400,8 +407,8 @@ void DeviceIO::exportDeviceInternal(ExportContext& ctx, const workcell::Device& 
                 setAttrDouble(xe_intr, "center_y", intr.center_y);
                 setAttrDouble(xe_intr, "focus_x", intr.focus_x);
                 setAttrDouble(xe_intr, "focus_y", intr.focus_y);
-                setAttrDouble(xe_intr, "near", intr.near_);
-                setAttrDouble(xe_intr, "far", intr.far_);
+                setAttrDouble(xe_intr, "near", intr.near_ * ctx.options.len_unit_scaling);
+                setAttrDouble(xe_intr, "far", intr.far_ * ctx.options.len_unit_scaling);
                 xe_cam->LinkEndChild(xe_intr);
             }
         }
@@ -416,9 +423,9 @@ void DeviceIO::exportDeviceInternal(ExportContext& ctx, const workcell::Device& 
                 auto        xe_params = xe_device->GetDocument()->NewElement(tag);
                 setAttrDouble(xe_params, "fov_w", params.fov_w);
                 setAttrDouble(xe_params, "fov_h", params.fov_h);
-                setAttrDouble(xe_params, "min_dof", params.min_dof);
-                setAttrDouble(xe_params, "max_dof", params.max_dof);
-                setAttrDouble(xe_params, "measure_dist", params.measure_dist);
+                setAttrDouble(xe_params, "min_dof", params.min_dof * ctx.options.len_unit_scaling);
+                setAttrDouble(xe_params, "max_dof", params.max_dof * ctx.options.len_unit_scaling);
+                setAttrDouble(xe_params, "measure_dist", params.measure_dist * ctx.options.len_unit_scaling);
                 setAttrDouble(xe_params, "crop_value", params.crop_value);
                 xe_proj->LinkEndChild(xe_params);
             }

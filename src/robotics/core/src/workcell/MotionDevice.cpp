@@ -64,11 +64,11 @@ void MotionDevice::initMotion(std::unique_ptr<MotionDeviceData> data)
     velocity_limits_     = kinematics_->maxVelocityLimits();
     acceleration_limits_ = kinematics_->maxAccelerationLimits();
 
-    // 默认 Home 位: 取最靠近 0 且在运动范围内的关节状态
+    // 默认 Home 位: 取最靠近 0 且在运动范围内的关节状态; 无界关节(lower >= upper)的 Home 就是 0
     home_q_ = kinematics::Q{};
     for (std::size_t i = 0; i < lower_bounds_.size(); ++i) {
         double value = 0.0;
-        if (value < lower_bounds_[i] || value > upper_bounds_[i]) {
+        if (lower_bounds_[i] < upper_bounds_[i] && (value < lower_bounds_[i] || value > upper_bounds_[i])) {
             value = (lower_bounds_[i] + upper_bounds_[i]) * 0.5;
         }
         home_q_.append(value);

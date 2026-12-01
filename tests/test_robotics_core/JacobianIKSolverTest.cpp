@@ -25,7 +25,12 @@ static Isometry3d forwardKinematics(const std::vector<DofInfo>& dofs, const std:
     Isometry3d T;
     for (size_t i = 0; i < dofs.size(); ++i) {
         T = T * dofs[i].origin;
-        T = T * Isometry3d(Point3d(0, 0, 0), Quatd(q[i], dofs[i].axis));
+        if (dofs[i].type == DofType::PrismaticJoint) {
+            T = T * Isometry3d(Point3d(dofs[i].axis.x * q[i], dofs[i].axis.y * q[i], dofs[i].axis.z * q[i]), Quatd{});
+        }
+        else {
+            T = T * Isometry3d(Point3d(0, 0, 0), Quatd(q[i], dofs[i].axis));
+        }
     }
     return T;
 }
@@ -45,8 +50,8 @@ class Jacobian2DOFTest : public ::testing::Test {
         j0.origin = Isometry3d();   // identity
         j0.axis   = Vec3d(0, 0, 1); // Z-axis
 
-        j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd(1, 0, 0, 0)); // translate 1m in X
-        j1.axis   = Vec3d(0, 0, 1);                                  // Z-axis
+        j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd{}); // translate 1m in X, no rotation
+        j1.axis   = Vec3d(0, 0, 1);                        // Z-axis
 
         dofs_   = { j0, j1 };
         solver_ = std::make_unique<JacobianIKSolver>(dofs_);
@@ -68,10 +73,10 @@ class Jacobian3DOFTest : public ::testing::Test {
         j0.origin = Isometry3d();
         j0.axis   = Vec3d(0, 0, 1);
 
-        j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd(1, 0, 0, 0));
+        j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd{});
         j1.axis   = Vec3d(0, 0, 1);
 
-        j2.origin = Isometry3d(Point3d(0.8, 0, 0), Quatd(1, 0, 0, 0));
+        j2.origin = Isometry3d(Point3d(0.8, 0, 0), Quatd{});
         j2.axis   = Vec3d(0, 0, 1);
 
         dofs_   = { j0, j1, j2 };
@@ -96,7 +101,7 @@ class JacobianLimitsTest : public ::testing::Test {
         j0.lower  = -1.0;
         j0.upper  = 1.0;
 
-        j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd(1, 0, 0, 0));
+        j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd{});
         j1.axis   = Vec3d(0, 0, 1);
         j1.lower  = -1.0;
         j1.upper  = 1.0;
@@ -171,7 +176,7 @@ TEST_F(Jacobian2DOFTest, FullyExtended_ReturnsSolutions)
 TEST_F(Jacobian2DOFTest, UnreachableTarget_ReturnsFalse)
 {
     // 10 m away → unreachable
-    Isometry3d target(Point3d(10, 0, 0), Quatd(1, 0, 0, 0));
+    Isometry3d target(Point3d(10, 0, 0), Quatd{});
 
     std::vector<Q> solutions;
     EXPECT_FALSE(solver_->solve(target, solutions));
@@ -374,7 +379,7 @@ TEST_F(Jacobian6DOFTest, BentConfig_ReturnsSolutions)
 
 TEST_F(Jacobian6DOFTest, UnreachableTarget_ReturnsFalse)
 {
-    Isometry3d target(Point3d(100, 0, 0), Quatd(1, 0, 0, 0));
+    Isometry3d target(Point3d(100, 0, 0), Quatd{});
 
     std::vector<Q> solutions;
     EXPECT_FALSE(solver_->solve(target, solutions));
@@ -549,4 +554,129 @@ TEST_F(Jacobian6DOFTest, MaxErrorIsUsedForConvergence)
     EXPECT_LT(std::abs(p_err.x), 1e-3);
     EXPECT_LT(std::abs(p_err.y), 1e-3);
     EXPECT_LT(std::abs(p_err.z), 1e-3);
+}
+
+// =============================================================================
+// Prismatic joints: FK is a translation, never a rotation
+// =============================================================================
+
+TEST(JacobianPrismaticTest, ATargetFromAPrismaticJointKeepsTheIdentityRotation)
+{
+    DofInfo slider;
+    slider.type = DofType::PrismaticJoint;
+    slider.axis = Vec3d(1, 0, 0);
+    slider.origin = Isometry3d{};
+
+    JacobianIKSolver solver({ slider });
+
+    const Isometry3d target(Point3d(0.3, 0, 0), Quatd{});
+    std::vector<Q>   solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+    EXPECT_NEAR(solutions[0][0], 0.3, 1e-6);
+}
+
+TEST(JacobianPrismaticTest, ALongPrismaticMoveConvergesWithinTheDefaultBudget)
+{
+    DofInfo slider;
+    slider.type = DofType::PrismaticJoint;
+    slider.axis = Vec3d(1, 0, 0);
+
+    JacobianIKSolver solver({ slider });
+    solver.setMaxSeeds(1); // one deterministic zero seed; the random seeds are at most pi away
+
+    // 250 mm, the in-memory length unit. A step clamp authored in metres (0.1 here meaning 0.1 mm) would cap the whole
+    // default budget of 150 iterations at 15 mm and never converge.
+    const Isometry3d target(Point3d(250.0, 0, 0), Quatd{});
+    std::vector<Q>   solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+    EXPECT_NEAR(solutions[0][0], 250.0, 1e-5);
+}
+
+TEST(JacobianPrismaticTest, ARevoluteJointAfterAPrismaticOneTurnsAboutTheSameAxis)
+{
+    DofInfo slider;
+    slider.type   = DofType::PrismaticJoint;
+    slider.axis   = Vec3d(1, 0, 0);
+    slider.origin = Isometry3d{};
+
+    DofInfo hinge;
+    hinge.type   = DofType::RevoluteJoint;
+    hinge.axis   = Vec3d(0, 0, 1);
+    hinge.origin = Isometry3d{};
+
+    const std::vector<DofInfo> dofs{ slider, hinge };
+    JacobianIKSolver           solver(dofs);
+
+    const std::vector<double> q_known{ 0.2, 0.3 };
+    const Isometry3d          target = forwardKinematics(dofs, q_known);
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+
+    // The solution reproduces the target through a FK that treats the prismatic joint as a translation; a flipped
+    // rotation at the slider (the old 180°-about-X quaternion) would leave the orientation unreachable.
+    const Isometry3d got = forwardKinematics(dofs, solutions[0].toStdVector());
+    EXPECT_NEAR((got.translation.asVector() - target.translation.asVector()).length(), 0.0, 1e-4);
+    const Quatd qe = (got.rotation * target.rotation.conj()).normalized();
+    EXPECT_NEAR(2.0 * std::acos(std::clamp(std::abs(qe.w), 0.0, 1.0)), 0.0, 1e-4);
+}
+
+// =============================================================================
+// Seeded solve and maxSeeds() == 0
+// =============================================================================
+
+TEST(JacobianSeededTest, TheGuessIsTheFirstSeed)
+{
+    DofInfo j0;
+    j0.axis = Vec3d(0, 0, 1);
+    DofInfo j1;
+    j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd{});
+    j1.axis   = Vec3d(0, 0, 1);
+
+    const std::vector<DofInfo> dofs{ j0, j1 };
+    JacobianIKSolver           solver(dofs);
+    solver.setMaxSeeds(1);
+    solver.setMaxIterations(1);
+
+    const Q          seed{ 0.5, 1.0 };
+    const Isometry3d target = forwardKinematics(dofs, seed.toStdVector());
+
+    // A seed already at the target converges on iteration zero, so one iteration and one seed are enough.
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions, seed));
+    ASSERT_EQ(solutions.size(), 1u);
+    EXPECT_EQ(solutions[0], seed);
+
+    // The same budget from the zero configuration cannot reach it: proof that the guess, not a hidden zero seed, was used.
+    std::vector<Q> from_zero;
+    EXPECT_FALSE(solver.solve(target, from_zero));
+    EXPECT_TRUE(from_zero.empty());
+}
+
+TEST(JacobianSeededTest, NoSeedsMeansNoAttempt)
+{
+    DofInfo j0;
+    j0.axis = Vec3d(0, 0, 1);
+    DofInfo j1;
+    j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd{});
+    j1.axis   = Vec3d(0, 0, 1);
+
+    const std::vector<DofInfo> dofs{ j0, j1 };
+    JacobianIKSolver           solver(dofs);
+
+    const Isometry3d target = forwardKinematics(dofs, { 0.3, 0.6 });
+    solver.setMaxSeeds(0);
+
+    std::vector<Q> solutions;
+    EXPECT_FALSE(solver.solve(target, solutions));
+    EXPECT_TRUE(solutions.empty());
+
+    // A negative count has the same meaning rather than meaning "the loop never runs but seed 0 still does".
+    solver.setMaxSeeds(-3);
+    EXPECT_EQ(solver.maxSeeds(), 0);
+    EXPECT_FALSE(solver.solve(target, solutions, Q{ 0.3, 0.6 }));
+    EXPECT_TRUE(solutions.empty());
 }

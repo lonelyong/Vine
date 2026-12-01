@@ -46,7 +46,9 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 
 - The device root is `<device name kind version>`; the workcell root is `<workcell name version>`.
 - A pose is a quaternion `quat="x y z w"` (`Isometry3d`'s native quaternion, a lossless round trip; no RPY).
-- A length unit is written as the metadata `length_unit`, and load / export scale by `LoadOptions`/`SaveOptions`.
+- A length unit is written as the metadata `length_unit`. In memory every length is the millimetre the model carries; on
+  load the file's own metadata states the source unit, and on export `SaveOptions::target_len_unit` (millimetre by default)
+  states the written one, so the tag and the numbers always agree. A mesh vertex follows the same rule.
 - A joint `type` = `fixed/revolute/prismatic/planar`; one `<dof>` per DoF (planar = 3).
 - Shapes: box/sphere/cylinder/cone/ellipsoid/triangle_mesh/indexed_triangle_mesh; `<brep>` is reserved.
 - A workcell holds `<obj type="device|rigid_object">`; a device reference `file` may be `.vdev` or `.vdevpkg`.
@@ -93,6 +95,8 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 - **Behaviour**: `DeviceIO::loadXml(path|string|Vfs, dir)` / `savePkg(...)`; parses metadata, materials, links,
   joints、DoF、camera/projector、parameters。
 - **Constraints** (C1): the root is `<device>`; a pose is a quaternion; a length is scaled by the metadata `length_unit`.
+  A prismatic DoF's `lower`/`upper`/`velocity`/`acceleration` are lengths (velocity: length/second), so they follow the
+  same scale; a revolute DoF's limits are angles and keep the file's radians.
 - **Requirements** (R1): `DeviceKind` picks the factory (Scanner/MotionDevice); a material is referenced by name and never written inline in a visual.
 - **Acceptance** (T1): the device XML cases in `tests/test_robotics_io`.
 - **Caveats** (N1): the origin of a joint and of a DoF are `Frame::fixedTransform` and `DofInfo.origin` — not the same thing.
@@ -100,6 +104,10 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 ### 3.1.2 F2 workcell XML
 
 - **Behaviour**: `WorkcellIO::loadXml` / `savePkg`; an `<obj>` may nest `<children>`, and `parent_frame` attaches to a device frame.
+  The name is resolved against the enclosing object's frames first, then against every frame of the workcell (world
+  included); a name that resolves to no frame is a load failure, never a silent mount on the world frame. Because the
+  format references a mount frame by name, an object mounted on an unnamed frame refuses the export instead of
+  reloading on the parent's base frame (a silent pose change).
 - **Constraints** (C2): a device reference `file` may be `.vdev` or `.vdevpkg`; one `file` may have several instances while the definition is written once.
 - **Requirements** (R2): `home`/`q`/`resolutions` are instance attributes and do not enter the device definition.
 - **Acceptance** (T2): the workcell / suite cases in `tests/test_robotics_io`.
@@ -173,7 +181,8 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 | `loadXml(path, LoadOptions)` | loads a device from a file | a failure throws `runtime_error` |
 | `loadXml(string, ...)` / `loadXml(Vfs&, dir, ...)` | loads from a string / a VFS | a location is a VFS + path |
 | `savePkg(...)` | exports a device | units follow `SaveOptions` |
-| `LoadOptions` / `SaveOptions` | `source_len_unit` / `target_len_unit` |  default mm ↔ m |
+| `LoadOptions` | empty by design | the file's metadata `length_unit` is the source of truth; memory is mm |
+| `SaveOptions` | `target_len_unit` | the unit the numbers AND the metadata tag are written in; default mm |
 
 ### 4.2 `WorkcellIO`
 
@@ -238,8 +247,12 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 ### 6.2 Unit scaling
 
 - How it fails: a file in mm and memory in m are mixed and the model is 1000× too big.
-- How to detect it: the metadata `length_unit` disagrees with `LoadOptions`/`SaveOptions`.
-- How to prevent it: load and export both state the source / target unit; the default is mm ↔ m.
+- How to detect it: the written metadata `length_unit` disagrees with the numbers beside it.
+- How to prevent it: one rule per direction - load scales by the file's own metadata into the in-memory millimetres and
+  normalizes the metadata to `mm`; export scales from millimetres into `SaveOptions::target_len_unit` and writes that same
+  unit as the tag. Poses, dof origins, primitives, mesh vertices, scanner distance fields and a prismatic DoF's
+  `lower`/`upper`/`velocity`/`acceleration` (a length and its rates) follow it; a revolute DoF's limits are angles and
+  never scale.
 
 ### 6.3 A package inside a package
 

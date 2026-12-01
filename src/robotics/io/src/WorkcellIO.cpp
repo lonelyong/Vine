@@ -113,7 +113,7 @@ void WorkcellIO::exportToVfs(const workcell::Workcell& cell, vn::io::Vfs& vfs, c
     exportVersion(ctx, VN_ROBOTICS_IO_VERSION_MAJOR, VN_ROBOTICS_IO_VERSION_MINOR, xe_cell);
     doc->InsertEndChild(xe_cell);
 
-    for (const auto* const obj : cell.sceneObjects()) {
+    for (const auto* const obj : cell.objects()) {
         if (obj->parentObject() == nullptr) {
             exportObject(ctx, *obj, xe_cell);
         }
@@ -176,8 +176,14 @@ void WorkcellIO::exportObject(ExportContext& ctx, const workcell::SceneObject& o
 
     const auto parent_frame = obj.baseFrame()->parent();
     if (parent_frame && parent_frame != ctx.cell->worldFrame()) {
-        const auto parent_obj = ctx.cell->findSceneObjectByFrame(parent_frame);
+        const auto parent_obj = ctx.cell->findObject(parent_frame);
         if (parent_obj && parent_frame != parent_obj->baseFrame()) {
+            // The format names the mount frame; an unnamed one cannot be written. Refusing the export is the only honest
+            // answer - writing an empty name would reload the object on the parent's base frame, a silent pose change.
+            if (parent_frame->name().empty()) {
+                throw std::runtime_error("WorkcellIO::exportObject, object [" + obj.name().as_std_str() +
+                                         "] is mounted on an unnamed frame of [" + parent_obj->name().as_std_str() + "].");
+            }
             xe_obj->SetAttribute("parent_frame", toCStr(parent_frame->name()));
         }
     }
@@ -195,18 +201,38 @@ void WorkcellIO::exportObject(ExportContext& ctx, const workcell::SceneObject& o
 
 void WorkcellIO::exportDevice(ExportContext& ctx, const workcell::Device& dev, tinyxml2::XMLElement* xe)
 {
-    const String                rel      = String(u8"devices/") + dev.name() + String(u8".vdevpkg");
-    const std::filesystem::path dev_path = ctx.vfs_dir.empty() ? detail::vfsPath(rel) : ctx.vfs_dir / detail::vfsPath(rel);
-    DeviceIO                    device_io;
-    // Build the device package in an inner VFS, then store it as one entry.
+    DeviceIO device_io;
+    // Build the device package first: its bytes are the definition's identity, so two objects that instantiate the same
+    // definition reuse one entry instead of writing it twice, and a same-named foreign definition gets its own file.
     vn::io::ZipArchive inner;
     device_io.savePkg(dev, inner);
     const auto zip_bytes = inner.toBytes();
     if (!zip_bytes) {
         throw std::runtime_error("WorkcellIO::exportDevice, failed to build device package: " + dev.name().as_std_str());
     }
-    if (ctx.vfs->addFile(dev_path, zip_bytes.value()) != vn::io::IoError::Ok) {
-        throw std::runtime_error("WorkcellIO::exportDevice, failed to write device package: " + dev_path.generic_string());
+    const auto&       bytes = zip_bytes.value();
+    const std::string definition_key(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+
+    String rel;
+    if (const auto it = ctx.device_packages.find(definition_key); it != ctx.device_packages.end()) {
+        rel = it->second; // the definition was already written for an earlier <obj>
+    }
+    else {
+        // The first instance names the package; a name already taken by a DIFFERENT definition gets a suffix instead
+        // of colliding with the entry addFile() refuses to replace.
+        const String base = !dev.name().empty() ? dev.name() : String(u8"device");
+        rel               = String(u8"devices/") + base + String(u8".vdevpkg");
+        auto taken        = [&ctx](const String& candidate) {
+            return ctx.vfs->exists(ctx.vfs_dir.empty() ? detail::vfsPath(candidate) : ctx.vfs_dir / detail::vfsPath(candidate));
+        };
+        for (int suffix = 1; taken(rel); ++suffix) {
+            rel = String(u8"devices/") + base + String(u8"-") + String::fromUtf8(std::to_string(suffix)) + String(u8".vdevpkg");
+        }
+        const std::filesystem::path dev_path = ctx.vfs_dir.empty() ? detail::vfsPath(rel) : ctx.vfs_dir / detail::vfsPath(rel);
+        if (ctx.vfs->addFile(dev_path, bytes) != vn::io::IoError::Ok) {
+            throw std::runtime_error("WorkcellIO::exportDevice, failed to write device package: " + dev_path.generic_string());
+        }
+        ctx.device_packages.emplace(definition_key, rel);
     }
     xe->SetAttribute("file", toCStr(rel));
 
@@ -257,15 +283,27 @@ void WorkcellIO::parseObject(ParseContext& ctx, raw_ptr<workcell::SceneObject> p
 
     parseObjectCommon(ctx, *object, xe);
 
-    // Resolve the parent frame: explicit parent_frame attribute or the parent's base frame.
+    // Resolve the parent frame: explicit parent_frame attribute or the parent's base frame. The enclosing object's
+    // own frames win, so a joint name that also exists on another device resolves inside the subtree it is written
+    // in; a top-level object (or a name outside that subtree) resolves against the whole workcell, world included.
     raw_ptr<kinematics::Frame> parent_frame      = parent ? parent->baseFrame() : nullptr;
     const String               parent_frame_name = attr(xe, "parent_frame");
-    if (!parent_frame_name.empty() && parent) {
+    if (!parent_frame_name.empty()) {
         raw_ptr<kinematics::Frame> found = nullptr;
-        for (const auto frame : parent->frames()) {
-            if (frame->name() == parent_frame_name) {
-                found = frame;
-                break;
+        if (parent != nullptr) {
+            for (const auto frame : parent->frames()) {
+                if (frame->name() == parent_frame_name) {
+                    found = frame;
+                    break;
+                }
+            }
+        }
+        if (found == nullptr) {
+            for (const auto frame : ctx.cell->allFrames()) {
+                if (frame->name() == parent_frame_name) {
+                    found = frame;
+                    break;
+                }
             }
         }
         if (found == nullptr) {
@@ -274,12 +312,12 @@ void WorkcellIO::parseObject(ParseContext& ctx, raw_ptr<workcell::SceneObject> p
         parent_frame = found;
     }
 
-    if (ctx.cell->addSceneObject(std::move(object), parent_frame) == nullptr) {
+    if (ctx.cell->addObject(std::move(object), parent_frame) == nullptr) {
         throw std::runtime_error("WorkcellIO::parseObject, failed to add object: " + name.as_std_str());
     }
 
     if (auto* const xe_children = xe->FirstChildElement("children")) {
-        const auto added = ctx.cell->findSceneObject(name);
+        const auto added = ctx.cell->findObject(name);
         for (auto* xe_child = xe_children->FirstChildElement("obj"); xe_child; xe_child = xe_child->NextSiblingElement("obj")) {
             parseObject(ctx, added, xe_child);
         }

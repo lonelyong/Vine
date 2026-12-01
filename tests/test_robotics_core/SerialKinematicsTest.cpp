@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
@@ -39,6 +41,22 @@ class TestJoint : public Frame {
         return dof_infos_;
     }
 
+    /**
+     * @brief Applies the joint values stored in the state, like a real joint frame does.
+     *
+     * @param state The scene state holding this joint's values.
+     * @return The transform relative to the parent frame.
+     */
+    Isometry3d transform(const State& state) const override
+    {
+        Isometry3d tf = fixedTransform();
+        const Q    q  = state.qstate(this).getQ(this);
+        for (std::size_t i = 0; i < dof_infos_.size() && i < q.size(); ++i) {
+            tf = tf * Isometry3d(Point3d(0, 0, 0), Quatd(q[i], dof_infos_[i].axis));
+        }
+        return tf;
+    }
+
   private:
     std::vector<DofInfo> dof_infos_;
 };
@@ -50,6 +68,20 @@ void expectNear(const Isometry3d& a, const Isometry3d& b)
 {
     EXPECT_LT((a.translation - b.translation).length(), 1e-9);
     EXPECT_EQ(a.rotation, b.rotation);
+}
+
+/**
+ * @brief Compares two poses within a tolerance an IK result actually meets.
+ *
+ * @param a First pose.
+ * @param b Second pose.
+ * @param tolerance Position tolerance in metres / rotation tolerance in radians.
+ */
+void expectPoseNear(const Isometry3d& a, const Isometry3d& b, double tolerance = 1e-4)
+{
+    EXPECT_LT((a.translation - b.translation).length(), tolerance);
+    const Quatd qe = (a.rotation * b.rotation.conj()).normalized();
+    EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(qe.w), 0.0, 1.0)), tolerance);
 }
 
 } // namespace
@@ -163,8 +195,19 @@ TEST(SerialKinematicsTest, FixedChainHasZeroDof)
     SerialKinematics kin(&base, &end);
     EXPECT_EQ(kin.dof(), 0u);
     EXPECT_TRUE(kin.joints().empty());
-    // IK is disabled for a 0-dof chain.
+    // The solver instance still matches the reported type; it reports itself invalid because there is nothing to solve.
+    EXPECT_EQ(kin.ikSolverType(), IKSolverType::Iterative);
+    ASSERT_NE(kin.ikSolver(), nullptr);
+    EXPECT_FALSE(kin.ikSolver()->isValid());
     EXPECT_TRUE(kin.solveIK(Isometry3d{}).empty());
+
+    // Re-selecting a type on a zero-dof chain keeps the pair (type, live instance) consistent as well.
+    kin.setIKSolverType(IKSolverType::Pieper);
+    EXPECT_EQ(kin.ikSolverType(), IKSolverType::Pieper);
+    ASSERT_NE(kin.ikSolver(), nullptr);
+    EXPECT_FALSE(kin.ikSolver()->isValid());
+    kin.setIKSolverType(IKSolverType::None);
+    EXPECT_EQ(kin.ikSolver(), nullptr);
 }
 
 TEST(SerialKinematicsTest, InterspersedFixedFrameAccumulatesIntoOrigin)
@@ -197,4 +240,126 @@ TEST(SerialKinematicsTest, InterspersedFixedFrameAccumulatesIntoOrigin)
     expectNear(solver_dofs[1].origin, fixed_tf);
     // The axis is unchanged (motion rotates in the origin's local frame).
     EXPECT_EQ(solver_dofs[1].axis, (Vec3d{ 0.0, 0.0, 1.0 }));
+}
+
+TEST(SerialKinematicsTest, FixedToolFrameAfterTheLastJointIsCompensated)
+{
+    Frame     base;
+    TestJoint joint(1);
+    Frame     tool;
+    base.addChild(&joint);
+    joint.addChild(&tool);
+
+    Isometry3d tool_tf;
+    tool_tf.translation = Point3d{ 1.0, 0.0, 0.0 };
+    tool.setFixedTransform(tool_tf);
+
+    SerialKinematics kin(&base, &tool);
+    ASSERT_EQ(kin.dof(), 1u);
+
+    State state;
+    state.setup(&base);
+    const Q q_known{ 0.7 };
+    kin.setQ(q_known, state);
+    const Isometry3d target = Frame::frameInWorld(&tool, state);
+
+    // The target is the TOOL's pose; the solver works to the last joint, so it has to strip the fixed tool transform.
+    const std::vector<Q> solutions = kin.solveIK(target);
+    ASSERT_FALSE(solutions.empty());
+    bool recovered = false;
+    for (const Q& q : solutions) {
+        ASSERT_EQ(q.size(), 1u);
+        state.qstate(&base).setQ(&joint, q);
+        expectPoseNear(Frame::frameInWorld(&tool, state), target);
+        if (std::abs(q[0] - q_known[0]) < 1e-5) {
+            recovered = true;
+        }
+    }
+    EXPECT_TRUE(recovered);
+}
+
+TEST(SerialKinematicsTest, ExplicitFrameOverloadCompensatesTheSameWay)
+{
+    Frame     world;
+    Frame     base;
+    TestJoint joint(1);
+    Frame     tool;
+    world.addChild(&base);
+    base.addChild(&joint);
+    joint.addChild(&tool);
+
+    Isometry3d base_tf;
+    base_tf.translation = Point3d{ 0.25, 0.0, 0.0 };
+    base.setFixedTransform(base_tf);
+    Isometry3d tool_tf;
+    tool_tf.translation = Point3d{ 1.0, 0.0, 0.0 };
+    tool.setFixedTransform(tool_tf);
+
+    SerialKinematics kin(&base, &tool);
+    ASSERT_EQ(kin.dof(), 1u);
+
+    State state;
+    state.setup(&world);
+    const Q q_known{ 0.7 };
+    kin.setQ(q_known, state);
+    const Isometry3d target_in_world = Frame::frameInWorld(&tool, state);
+
+    // `world` is above the chain base; the overload converts the end pose into the chain base and then uses the same
+    // virtual solve as the direct call.
+    const std::vector<Q> solutions = kin.solveIK(target_in_world, &tool, &world, state);
+    ASSERT_FALSE(solutions.empty());
+    for (const Q& q : solutions) {
+        state.qstate(&world).setQ(&joint, q);
+        expectPoseNear(Frame::frameInWorld(&tool, state), target_in_world);
+    }
+}
+
+TEST(SerialKinematicsTest, TheInitialGuessReachesTheSolver)
+{
+    Frame     base;
+    TestJoint j0(1, 0.0, 0.0); // unbounded
+    TestJoint j1(1, 0.0, 0.0);
+    base.addChild(&j0);
+    j0.addChild(&j1);
+
+    SerialKinematics kin(&base, &j1);
+    auto* const      solver = dynamic_cast<JacobianIKSolver*>(kin.ikSolver());
+    ASSERT_NE(solver, nullptr);
+    solver->setMaxSeeds(1);
+    solver->setMaxIterations(1); // one attempt from the caller's guess and nothing else
+
+    State state;
+    state.setup(&base);
+    const Q seed{ 0.5, 1.0 };
+    kin.setQ(seed, state);
+    const Isometry3d target = Frame::frameInWorld(&j1, state);
+
+    const std::vector<Q> solutions = kin.solveIK(target, seed);
+    ASSERT_EQ(solutions.size(), 1u);
+    EXPECT_EQ(solutions[0], seed);
+}
+
+TEST(SerialKinematicsTest, UnboundedJointAcceptsTheIKSolution)
+{
+    Frame     base;
+    TestJoint joint(1, 0.0, 0.0); // the default pair: unbounded by the DofInfo sentinel
+    base.addChild(&joint);
+
+    SerialKinematics kin(&base, &joint);
+    EXPECT_FALSE(kin.lowerBounds()[0] < kin.upperBounds()[0]);
+
+    State state;
+    state.setup(&base);
+    // Used to throw: validateQ() read the default pair as a hard [0, 0] bound while the solver treated it as free.
+    const Q q_known{ 0.7 };
+    kin.setQ(q_known, state);
+    const Isometry3d target = Frame::frameInWorld(&joint, state);
+
+    const std::vector<Q> solutions = kin.solveIK(target);
+    ASSERT_FALSE(solutions.empty());
+    EXPECT_NO_THROW(kin.setQ(solutions.front(), state));
+    EXPECT_NEAR(solutions.front()[0], 0.7, 1e-5);
+
+    // The explicit-frame overload also accepts a chain that ends at the last joint itself.
+    EXPECT_FALSE(kin.solveIK(target, &joint, &base, state).empty());
 }

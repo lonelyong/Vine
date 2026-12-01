@@ -89,7 +89,7 @@ TEST(WorkcellTest, AddAndFindObjects)
 
     auto robot = std::make_unique<MotionDevice>(u8"robot");
     robot->init(makeRobotData());
-    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addSceneObject(std::move(robot)));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
     ASSERT_NE(robot_ptr, nullptr);
 
     EXPECT_TRUE(robot_ptr->isValid());
@@ -105,20 +105,20 @@ TEST(WorkcellTest, AddAndFindObjects)
     EXPECT_EQ(robot_ptr->data()->metadata.name, u8"UR");
 
     auto               table     = std::make_unique<RigidObject>(u8"table");
-    RigidObject* const table_ptr = static_cast<RigidObject*>(cell.addSceneObject(std::move(table)));
+    RigidObject* const table_ptr = static_cast<RigidObject*>(cell.addObject(std::move(table)));
     ASSERT_NE(table_ptr, nullptr);
     EXPECT_EQ(table_ptr->kind(), SceneObjectKind::RigidObject);
     EXPECT_EQ(table_ptr->name(), u8"table");
 
-    EXPECT_EQ(cell.findSceneObject(u8"robot"), static_cast<SceneObject*>(robot_ptr));
-    EXPECT_EQ(cell.findSceneObject(u8"table"), static_cast<SceneObject*>(table_ptr));
-    EXPECT_EQ(cell.findSceneObject(u8"nope"), nullptr);
-    EXPECT_EQ(cell.sceneObjects().size(), 2u);
+    EXPECT_EQ(cell.findObject(u8"robot"), static_cast<SceneObject*>(robot_ptr));
+    EXPECT_EQ(cell.findObject(u8"table"), static_cast<SceneObject*>(table_ptr));
+    EXPECT_EQ(cell.findObject(u8"nope"), nullptr);
+    EXPECT_EQ(cell.objects().size(), 2u);
 
     // A duplicate object name is rejected and ownership is not taken.
     auto dup = std::make_unique<RigidObject>(u8"robot");
-    EXPECT_EQ(cell.addSceneObject(std::move(dup)), nullptr);
-    EXPECT_EQ(cell.sceneObjects().size(), 2u);
+    EXPECT_EQ(cell.addObject(std::move(dup)), nullptr);
+    EXPECT_EQ(cell.objects().size(), 2u);
 }
 
 TEST(WorkcellTest, FrameTreeAndHierarchy)
@@ -127,27 +127,24 @@ TEST(WorkcellTest, FrameTreeAndHierarchy)
 
     auto robot = std::make_unique<MotionDevice>(u8"robot");
     robot->init(makeRobotData());
-    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addSceneObject(std::move(robot)));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
 
     // A scanner mounted on the robot's end frame becomes its child.
     auto           scanner     = std::make_unique<Scanner>(u8"scanner");
-    Scanner* const scanner_ptr = static_cast<Scanner*>(cell.addSceneObject(std::move(scanner), robot_ptr->getEnd(0)));
+    Scanner* const scanner_ptr = static_cast<Scanner*>(cell.addObject(std::move(scanner), robot_ptr->getEnd(0)));
     ASSERT_NE(scanner_ptr, nullptr);
 
     // The robot is a top-level object mounted on the world frame.
-    EXPECT_EQ(cell.parentOf(robot_ptr), nullptr);
     EXPECT_EQ(robot_ptr->parentObject(), nullptr);
 
     // The scanner hangs from the robot's end frame.
-    EXPECT_EQ(cell.parentOf(scanner_ptr), static_cast<SceneObject*>(robot_ptr));
     EXPECT_EQ(scanner_ptr->parentObject(), static_cast<SceneObject*>(robot_ptr));
     EXPECT_TRUE(scanner_ptr->isChildOf(robot_ptr));
     EXPECT_TRUE(scanner_ptr->isDescendantOf(robot_ptr));
-    EXPECT_TRUE(cell.isAncestorOf(robot_ptr, scanner_ptr));
     EXPECT_FALSE(robot_ptr->isDescendantOf(scanner_ptr));
 
     // children / descendants queries
-    const auto children = cell.childrenOf(robot_ptr);
+    const auto children = robot_ptr->childObjects();
     ASSERT_EQ(children.size(), 1u);
     EXPECT_EQ(children[0], static_cast<SceneObject*>(scanner_ptr));
 
@@ -156,9 +153,9 @@ TEST(WorkcellTest, FrameTreeAndHierarchy)
     EXPECT_EQ(descendants[0], static_cast<SceneObject*>(scanner_ptr));
 
     // Frame-to-object lookup works for device and mounted-object frames.
-    EXPECT_EQ(cell.findSceneObjectByFrame(scanner_ptr->baseFrame()), static_cast<SceneObject*>(scanner_ptr));
-    EXPECT_EQ(cell.findSceneObjectByFrame(robot_ptr->joints()[0]), static_cast<SceneObject*>(robot_ptr));
-    EXPECT_EQ(cell.findSceneObjectByFrame(cell.worldFrame()), nullptr);
+    EXPECT_EQ(cell.findObject(scanner_ptr->baseFrame()), static_cast<SceneObject*>(scanner_ptr));
+    EXPECT_EQ(cell.findObject(robot_ptr->joints()[0]), static_cast<SceneObject*>(robot_ptr));
+    EXPECT_EQ(cell.findObject(cell.worldFrame()), nullptr);
 }
 
 TEST(WorkcellTest, DeviceGetSetQ)
@@ -167,7 +164,7 @@ TEST(WorkcellTest, DeviceGetSetQ)
 
     auto robot = std::make_unique<MotionDevice>(u8"robot");
     robot->init(makeRobotData());
-    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addSceneObject(std::move(robot)));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
 
     kinematics::State state;
     state.setup(cell.worldFrame());
@@ -179,9 +176,18 @@ TEST(WorkcellTest, DeviceGetSetQ)
     robot_ptr->setQ(q, state);
     EXPECT_EQ(robot_ptr->getQ(state), q);
 
+    // A rejected size must be refused before the first joint is written: the leading joint keeps its old value.
+    EXPECT_THROW(robot_ptr->setQ(kinematics::Q{ 9.0 }, state), std::invalid_argument);
+    EXPECT_EQ(robot_ptr->getQ(state), q);
+
     // A joint-value vector with a mismatched size is rejected.
     EXPECT_THROW(robot_ptr->setQ(kinematics::Q{ 1.0 }, state), std::invalid_argument);
     EXPECT_THROW(robot_ptr->setQ(kinematics::Q{ 1.0, 2.0, 3.0 }, state), std::invalid_argument);
+
+    // An uninitialized device has no joints, so the empty vector matches its size; calling setQ on it is the
+    // programming error the exception reports.
+    MotionDevice uninitialized(u8"uninitialized");
+    EXPECT_THROW(uninitialized.setQ(kinematics::Q{}, state), std::logic_error);
 }
 
 TEST(WorkcellTest, DeviceDataClone)
@@ -209,22 +215,22 @@ TEST(WorkcellTest, ReparentAndRename)
 
     auto robot = std::make_unique<MotionDevice>(u8"robot");
     robot->init(makeRobotData());
-    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addSceneObject(std::move(robot)));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
 
     auto               table     = std::make_unique<RigidObject>(u8"table");
-    RigidObject* const table_ptr = static_cast<RigidObject*>(cell.addSceneObject(std::move(table)));
+    RigidObject* const table_ptr = static_cast<RigidObject*>(cell.addObject(std::move(table)));
 
     // Mount the table under the robot's end frame.
     EXPECT_TRUE(cell.changeObjectParent(table_ptr, robot_ptr->getEnd(0)));
-    EXPECT_EQ(cell.parentOf(table_ptr), static_cast<SceneObject*>(robot_ptr));
+    EXPECT_EQ(table_ptr->parentObject(), static_cast<SceneObject*>(robot_ptr));
 
     // Move it back to the world frame.
     EXPECT_TRUE(cell.changeObjectParent(table_ptr, cell.worldFrame()));
-    EXPECT_EQ(cell.parentOf(table_ptr), nullptr);
+    EXPECT_EQ(table_ptr->parentObject(), nullptr);
 
     // Renaming works, but duplicate / empty names are rejected.
     EXPECT_TRUE(cell.changeObjectName(table_ptr, u8"workbench"));
-    EXPECT_EQ(cell.findSceneObject(u8"workbench"), static_cast<SceneObject*>(table_ptr));
+    EXPECT_EQ(cell.findObject(u8"workbench"), static_cast<SceneObject*>(table_ptr));
     EXPECT_FALSE(cell.changeObjectName(table_ptr, u8"robot"));
     EXPECT_FALSE(cell.changeObjectName(table_ptr, u8""));
 
@@ -238,22 +244,134 @@ TEST(WorkcellTest, RemoveDetachesMounted)
 
     auto robot = std::make_unique<MotionDevice>(u8"robot");
     robot->init(makeRobotData());
-    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addSceneObject(std::move(robot)));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
 
     auto           scanner     = std::make_unique<Scanner>(u8"scanner");
-    Scanner* const scanner_ptr = static_cast<Scanner*>(cell.addSceneObject(std::move(scanner), robot_ptr->getEnd(0)));
+    Scanner* const scanner_ptr = static_cast<Scanner*>(cell.addObject(std::move(scanner), robot_ptr->getEnd(0)));
     ASSERT_NE(scanner_ptr, nullptr);
-    EXPECT_EQ(cell.parentOf(scanner_ptr), static_cast<SceneObject*>(robot_ptr));
+    EXPECT_EQ(scanner_ptr->parentObject(), static_cast<SceneObject*>(robot_ptr));
 
     // Removing the robot re-parents the mounted scanner to the world frame.
-    EXPECT_TRUE(cell.removeSceneObject(u8"robot"));
-    EXPECT_EQ(cell.findSceneObject(u8"robot"), nullptr);
-    EXPECT_EQ(cell.parentOf(scanner_ptr), nullptr);
-    EXPECT_EQ(cell.findSceneObject(u8"scanner"), static_cast<SceneObject*>(scanner_ptr));
+    EXPECT_TRUE(cell.removeObject(u8"robot"));
+    EXPECT_EQ(cell.findObject(u8"robot"), nullptr);
+    EXPECT_EQ(scanner_ptr->parentObject(), nullptr);
+    EXPECT_EQ(cell.findObject(u8"scanner"), static_cast<SceneObject*>(scanner_ptr));
 
     // The scanner itself can then be removed.
-    EXPECT_TRUE(cell.removeSceneObject(u8"scanner"));
-    EXPECT_TRUE(cell.sceneObjects().empty());
+    EXPECT_TRUE(cell.removeObject(u8"scanner"));
+    EXPECT_TRUE(cell.objects().empty());
+}
+
+TEST(WorkcellTest, ForeignParentFrameIsRejected)
+{
+    Workcell donor;
+    auto     donor_object     = std::make_unique<RigidObject>(u8"donor");
+    auto* const donor_ptr     = static_cast<RigidObject*>(donor.addObject(std::move(donor_object)));
+    ASSERT_NE(donor_ptr, nullptr);
+
+    Workcell cell;
+    auto     mounted          = std::make_unique<RigidObject>(u8"mounted");
+    // The frame is owned by another workcell: accepting it would register the
+    // object here while its base frame hangs from a foreign, invisible tree.
+    EXPECT_EQ(cell.addObject(std::move(mounted), donor_ptr->baseFrame()), nullptr);
+    EXPECT_TRUE(cell.objects().empty());
+    EXPECT_EQ(cell.findObject(u8"mounted"), nullptr);
+
+    // The rejected call must not have touched the foreign frame tree.
+    EXPECT_EQ(donor_ptr->baseFrame()->childCount(), 0u);
+    EXPECT_EQ(donor.allFrames().size(), 2u); // world + donor base
+
+    // The world frame and a frame of an object owned by this workcell still work.
+    auto first = std::make_unique<RigidObject>(u8"first");
+    auto* const first_ptr = static_cast<RigidObject*>(cell.addObject(std::move(first), cell.worldFrame()));
+    ASSERT_NE(first_ptr, nullptr);
+    EXPECT_EQ(first_ptr->parentObject(), nullptr);
+
+    auto second = std::make_unique<RigidObject>(u8"second");
+    auto* const second_ptr = static_cast<RigidObject*>(cell.addObject(std::move(second), first_ptr->baseFrame()));
+    ASSERT_NE(second_ptr, nullptr);
+    EXPECT_EQ(second_ptr->parentObject(), static_cast<SceneObject*>(first_ptr));
+    EXPECT_TRUE(cell.changeObjectParent(second_ptr, cell.worldFrame()));
+
+    // changeObjectParent already refuses the same foreign frame; both entry
+    // points now answer with the one predicate.
+    EXPECT_FALSE(cell.changeObjectParent(second_ptr, donor.worldFrame()));
+    EXPECT_EQ(second_ptr->parentObject(), nullptr);
+    EXPECT_EQ(donor_ptr->baseFrame()->childCount(), 0u);
+}
+
+TEST(WorkcellTest, ReinitReparentsMountedObjects)
+{
+    Workcell cell;
+
+    auto robot = std::make_unique<MotionDevice>(u8"robot");
+    robot->init(makeRobotData());
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
+    ASSERT_NE(robot_ptr, nullptr);
+
+    auto           scanner     = std::make_unique<Scanner>(u8"scanner");
+    Scanner* const scanner_ptr = static_cast<Scanner*>(cell.addObject(std::move(scanner), robot_ptr->getEnd(0)));
+    ASSERT_NE(scanner_ptr, nullptr);
+    EXPECT_EQ(scanner_ptr->parentObject(), static_cast<SceneObject*>(robot_ptr));
+
+    // Re-initializing replaces the definition, which owns every joint frame,
+    // including the end frame the scanner is mounted on. The scanner must
+    // survive on the device base frame instead of following a freed parent.
+    robot_ptr->init(makeRobotData());
+    ASSERT_TRUE(robot_ptr->isValid());
+    ASSERT_EQ(robot_ptr->getNumEnds(), 1u);
+
+    EXPECT_EQ(scanner_ptr->parentObject(), static_cast<SceneObject*>(robot_ptr));
+    EXPECT_TRUE(scanner_ptr->isDescendantOf(robot_ptr));
+
+    // The frame tree reaches only the new definition's frames plus the mounted
+    // object: world + base + 2 joints + scanner. A stale joint frame would be
+    // traversed here as an extra node (or trip ASan).
+    EXPECT_EQ(cell.allFrames().size(), 5u);
+
+    kinematics::State state;
+    state.setup(cell.worldFrame());
+    EXPECT_NO_THROW((void)Frame::frameInWorld(scanner_ptr->baseFrame(), state));
+    EXPECT_NO_THROW((void)Frame::frameInWorld(robot_ptr->getEnd(0), state));
+
+    // A re-init without mounted objects must not leave a stale joint frame
+    // attached to the base frame either.
+    EXPECT_TRUE(cell.removeObject(u8"scanner"));
+    robot_ptr->init(makeRobotData());
+    EXPECT_EQ(cell.allFrames().size(), 4u); // world + base + 2 joints
+}
+
+TEST(WorkcellTest, RejectedReinitKeepsTheDeviceAndMountedObjects)
+{
+    Workcell cell;
+
+    auto robot = std::make_unique<MotionDevice>(u8"robot");
+    robot->init(makeRobotData());
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
+    ASSERT_NE(robot_ptr, nullptr);
+
+    auto           scanner     = std::make_unique<Scanner>(u8"scanner");
+    Scanner* const scanner_ptr = static_cast<Scanner*>(cell.addObject(std::move(scanner), robot_ptr->getEnd(0)));
+    ASSERT_NE(scanner_ptr, nullptr);
+
+    // A rejected definition must not release the previous one: the device,
+    // its kinematics and the object mounted on its end frame stay intact.
+    auto rejected = makeRobotData();
+    rejected->joints[0]->setChildLink(nullptr);
+    EXPECT_THROW(robot_ptr->init(std::move(rejected)), std::logic_error);
+
+    EXPECT_TRUE(robot_ptr->isValid());
+    EXPECT_EQ(robot_ptr->getNumEnds(), 1u);
+    EXPECT_EQ(robot_ptr->data()->links.size(), 3u);
+    ASSERT_NE(robot_ptr->kinematics(), nullptr);
+    EXPECT_EQ(robot_ptr->kinematics()->dof(), 2u);
+
+    EXPECT_EQ(scanner_ptr->baseFrame()->parent(), robot_ptr->getEnd(0));
+    EXPECT_EQ(scanner_ptr->parentObject(), static_cast<SceneObject*>(robot_ptr));
+
+    kinematics::State state;
+    state.setup(cell.worldFrame());
+    EXPECT_NO_THROW((void)Frame::frameInWorld(scanner_ptr->baseFrame(), state));
 }
 
 TEST(WorkcellTest, MotionDeviceBoundsAndHome)

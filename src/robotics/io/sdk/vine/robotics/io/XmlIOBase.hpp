@@ -62,6 +62,8 @@ class VN_ROBOTICS_IO_API XmlIOBase {
      */
     struct ExportContext {
         ExportOptions& options;
+        /// Unit the exported numbers are written in; the metadata states it.
+        workcell::LengthUnit length_unit{ workcell::LengthUnit::Millimeter };
         /// Workcell being exported (read-only frame lookups); null otherwise.
         const workcell::Workcell* cell{ nullptr };
         /// Active VFS for package resources (mesh bins); null for bare XML export.
@@ -74,6 +76,8 @@ class VN_ROBOTICS_IO_API XmlIOBase {
         std::size_t geom_seq{ 0 };
         /// Shape -> geoms prefix, so a shared mesh is stored only once.
         std::map<const vn::models::Shape*, String> mesh_paths;
+        /// Definition bytes -> package path, so a definition several objects instantiate is written once.
+        std::map<std::string, String> device_packages;
 
         explicit ExportContext(ExportOptions& opts)
           : options(opts)

@@ -39,12 +39,13 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
     virtual ~KinematicsBase() = default;
 
     /**
-     * @brief Validates a joint-space vector against the dof count and the
-     *        lower/upper bounds.
+     * @brief Validates a joint-space vector against the dof count and the lower/upper bounds.
+     *
+     * A bound pair with lower >= upper is the DofInfo sentinel for an unbounded joint and accepts any value.
      *
      * @param q The joint values.
      * @throws std::runtime_error when q.size() differs from the dof count.
-     * @throws std::invalid_argument when a value is outside the bounds.
+     * @throws std::invalid_argument when a value is outside a bounded joint's range.
      */
     void validateQ(const Q& q) const;
 
@@ -152,10 +153,12 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
     /**
      * @brief Sets the IK solver type.
      *
-     * This is the only way to select a solver: the kinematics object owns it and rebuilds it to
-     * match, so ikSolver() always refers to a solver of this type (null when the type is None).
-     * Handing in a foreign solver instance is deliberately not supported, because a type and an
-     * instance would then be two sources of truth for the same question.
+     * This is the only way to select a solver: the kinematics object owns it and rebuilds it to match, so no instance
+     * of another type survives the call. The base implementation only drops the old instance; a concrete class
+     * rebuilds the solver to match (SerialKinematics does), so for it ikSolver() is null only when the type is None.
+     * The instance may still report isValid() == false for a chain it cannot solve (no joints, or a robot outside the
+     * analytic solver's class). Handing in a foreign solver instance is deliberately not supported, because a type and
+     * an instance would then be two sources of truth for the same question.
      *
      * @param type The solver type; None disables IK solving.
      */
@@ -222,26 +225,32 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
     /**
      * @brief Solves IK for a target pose expressed in the chain base.
      *
+     * @details
+     * - The target is the pose of the END frame, not of the last joint's output frame; fixed frames after the last
+     *   joint are compensated by the implementation.
+     * - The result is zero, one or several feasible solutions, not an exhaustive enumeration: the iterative solver
+     *   stops at the first seed that converges, while the analytic solver returns every branch it validates. A caller
+     *   that needs all branches opts into the analytic solver.
+     *
      * @param pose The target pose of the end frame in the chain base frame.
-     * @param guess The initial joint-state guess (used by iterative solvers).
-     * @return All feasible joint-state solutions.
+     * @param guess The initial configuration: seed 0 for an iterative solver, and the ordering reference for the
+     *              analytic one. Empty means the solver's default (the zero configuration, or distance from zero).
+     * @return Zero, one or more feasible joint-state solutions.
      */
     virtual std::vector<Q> solveIK(const math::Isometry3d& pose, const Q& guess = {}) const = 0;
 
     /**
      * @brief Solves IK with explicit end/base frames.
      *
-     * Transforms the target pose into the chain frame using the scene state:
-     * the pose is the desired pose of end in base, and the result is the
-     * target of the chain's last joint in the first joint's parent.
+     * Converts the target pose into the chain base using the scene state and forwards it to the virtual overload, so
+     * both entry points apply the same target conversion (including the fixed frames after the last joint).
      *
      * @param pose The target pose of end in base.
-     * @param end The end frame.
-     * @param base The base frame.
+     * @param end The end frame; must hang from the chain's last joint.
+     * @param base The base frame; must be in the same frame tree as the chain base.
      * @param state The scene state.
-     * @param guess The initial joint-state guess.
-     * @return All feasible joint-state solutions, empty when the frames do
-     *         not match the chain.
+     * @param guess The initial configuration (see the virtual overload).
+     * @return Zero, one or more feasible joint-state solutions; empty when the frames do not match the chain.
      */
     std::vector<Q> solveIK(const math::Isometry3d& pose, raw_ptr<const Frame> end, raw_ptr<const Frame> base, const State& state, const Q& guess = {});
 
@@ -269,7 +278,6 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
     Q                           acceleration_limits_;
     Q                           resolutions_;
     raw_ptr<Frame>              common_base_{ nullptr };
-    std::vector<raw_ptr<Frame>> end_joints_;
     std::vector<raw_ptr<Frame>> joints_;
     IKSolverType                default_ik_solver_type_{ IKSolverType::Iterative };
     std::unique_ptr<IKSolver>   ik_solver_;

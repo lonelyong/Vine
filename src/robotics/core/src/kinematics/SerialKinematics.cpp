@@ -23,7 +23,14 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     if (!end) {
         throw std::invalid_argument("SerialKinematics::init, the end is null.");
     }
+
+    common_base_ = base;
+    end_tf_      = math::Isometry3d{};
+
     if (end == base) {
+        // A one-frame chain has no joints; the solver instance still matches the selected type (and reports invalid).
+        ik_dofs_.clear();
+        setIKSolverType(default_ik_solver_type_);
         return;
     }
     if (!base->isAncestorOf(end)) {
@@ -44,19 +51,12 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     }
     std::reverse(chain.begin(), chain.end());
 
-    common_base_ = base;
-
     // 收集运动关节(自由度非空的坐标系)
     joints_.clear();
     for (auto* const frame : chain) {
         if (!frame->dofInfos().empty()) {
             joints_.push_back(frame);
         }
-    }
-
-    // 链上没有任何运动关节(纯固定链): 自由度为 0
-    if (joints_.empty()) {
-        return;
     }
 
     dofs_.reserve(total_dof);
@@ -93,8 +93,10 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     }
     ik_dofs_ = std::move(ik_dofs);
 
-    end_joints_.push_back(joints_.back());
+    // 最后一个运动关节到 end 之间的固定变换: solveIK() 的目标是 end 的位姿, 而求解器算到最后一个关节的输出坐标系
+    end_tf_ = fixed_accum;
 
+    // 纯固定链(0 自由度)也建出求解器实例: 类型与实例永远成对, 实例自己报告 isValid()==false
     // 按基类配置的默认求解器类型创建求解器
     setIKSolverType(default_ik_solver_type_);
 }
@@ -116,8 +118,11 @@ std::vector<Q> SerialKinematics::solveIK(const math::Isometry3d& pose, const Q& 
     if (default_ik_solver_type_ == IKSolverType::None || !ik_solver_) {
         return {};
     }
+    // `pose` is the END frame's pose; the solver works to the last joint's output frame, so the fixed frames after the
+    // last joint are removed from the target here. The guess reaches the solver as its first seed (or ordering
+    // reference for the analytic solver).
     std::vector<Q> solutions;
-    ik_solver_->solve(pose, solutions);
+    ik_solver_->solve(pose * end_tf_.inverted(), solutions, guess);
     return solutions;
 }
 

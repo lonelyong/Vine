@@ -32,13 +32,27 @@ class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
   public:
     /**
      * @brief Load options.
+     *
+     * @note
+     * - Empty on purpose: the file's own metadata `length_unit` is the source of truth on load, and every length is
+     *   scaled into the in-memory millimetres. An option here would be a second answer to the same question.
      */
     struct LoadOptions {};
 
     /**
      * @brief Save options.
      */
-    struct SaveOptions {};
+    struct SaveOptions {
+        /// Unit the exported lengths are written in; the metadata states the same unit.
+        workcell::LengthUnit target_len_unit;
+
+        /**
+         * @brief Constructs options with the in-memory unit (millimetres).
+         */
+        SaveOptions()
+          : target_len_unit(workcell::LengthUnit::Millimeter)
+        {}
+    };
 
   public:
     /**

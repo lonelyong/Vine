@@ -346,10 +346,13 @@ int main(int argc, char** argv)
                 dof.axis = axis;
             }
             const auto* const xe_limit = xe_joint->FirstChildElement("limit");
-            dof.lower                  = attrDouble(xe_limit, "lower", 0.0);
-            dof.upper                  = attrDouble(xe_limit, "upper", 0.0);
-            dof.velocity_limit         = attrDouble(xe_limit, "velocity", 0.0);
-            dof.acceleration_limit     = attrDouble(xe_limit, "acceleration", 0.0);
+            // URDF states every length in metres, and a prismatic variable's limits are lengths (velocity: m/s,
+            // acceleration: m/s^2); a revolute variable's limits are radians and are copied as they are.
+            const double limit_scale = dof.type == kinematics::DofType::PrismaticJoint ? kMmPerM : 1.0;
+            dof.lower                = attrDouble(xe_limit, "lower", 0.0) * limit_scale;
+            dof.upper                = attrDouble(xe_limit, "upper", 0.0) * limit_scale;
+            dof.velocity_limit       = attrDouble(xe_limit, "velocity", 0.0) * limit_scale;
+            dof.acceleration_limit   = attrDouble(xe_limit, "acceleration", 0.0) * limit_scale;
             joint->setDofInfos({ dof });
         }
         data->joints.push_back(std::move(joint));

@@ -382,13 +382,13 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
 
     auto robot = makeRobotWithMesh();
     robot->setName(u8"robot1");
-    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell->addSceneObject(std::move(robot)));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell->addObject(std::move(robot)));
 
     auto scanner = makeScanner();
     scanner->setName(u8"cam");
-    cell->addSceneObject(std::move(scanner), robot_ptr->getEnd(0));
+    cell->addObject(std::move(scanner), robot_ptr->getEnd(0));
 
-    cell->addSceneObject(makeTableWithMesh());
+    cell->addObject(makeTableWithMesh());
 
     WorkcellIO io;
     io.savePkg(*cell, file);
@@ -398,7 +398,7 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
     ASSERT_NE(loaded, nullptr);
     EXPECT_EQ(loaded->name(), u8"demo");
 
-    auto* const r = dynamic_cast<MotionDevice*>(loaded->findSceneObject(u8"robot1"));
+    auto* const r = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot1"));
     ASSERT_NE(r, nullptr);
     EXPECT_TRUE(r->isValid());
     EXPECT_EQ(r->joints().size(), 2u);
@@ -408,11 +408,11 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
     ASSERT_NE(rm, nullptr);
     EXPECT_EQ(rm->vertexCount(), 3u);
 
-    auto* const c = dynamic_cast<Scanner*>(loaded->findSceneObject(u8"cam"));
+    auto* const c = dynamic_cast<Scanner*>(loaded->findObject(u8"cam"));
     ASSERT_NE(c, nullptr);
     EXPECT_EQ(c->cameras().size(), 1u);
 
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     const auto* const tm = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
     ASSERT_NE(tm, nullptr);
@@ -420,8 +420,8 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
     EXPECT_FLOAT_EQ(tm->positions()[1].x, 2.0f);
 
     // Hierarchy preserved.
-    EXPECT_EQ(loaded->parentOf(r), nullptr);
-    EXPECT_EQ(loaded->parentOf(c), static_cast<SceneObject*>(r));
+    EXPECT_EQ(r->parentObject(), nullptr);
+    EXPECT_EQ(c->parentObject(), static_cast<SceneObject*>(r));
 }
 
 TEST(PkgIOTest, WorkcellPkgInternalPathsAndMemory)
@@ -430,8 +430,8 @@ TEST(PkgIOTest, WorkcellPkgInternalPathsAndMemory)
     cell->setName(u8"demo");
     auto robot = makeRobotWithMesh();
     robot->setName(u8"robot1");
-    cell->addSceneObject(std::move(robot));
-    cell->addSceneObject(makeTableWithMesh());
+    cell->addObject(std::move(robot));
+    cell->addObject(makeTableWithMesh());
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -451,8 +451,8 @@ TEST(PkgIOTest, WorkcellPkgInternalPathsAndMemory)
     auto loaded = io.loadPkg(*opened);
     ASSERT_NE(loaded, nullptr);
     EXPECT_EQ(loaded->name(), u8"demo");
-    EXPECT_NE(loaded->findSceneObject(u8"robot1"), nullptr);
-    EXPECT_NE(loaded->findSceneObject(u8"table"), nullptr);
+    EXPECT_NE(loaded->findObject(u8"robot1"), nullptr);
+    EXPECT_NE(loaded->findObject(u8"table"), nullptr);
 }
 
 TEST(PkgIOTest, NestedDevicePackage)
@@ -461,8 +461,8 @@ TEST(PkgIOTest, NestedDevicePackage)
     cell->setName(u8"demo");
     auto robot = makeRobotWithMesh();
     robot->setName(u8"robot1");
-    cell->addSceneObject(std::move(robot));
-    cell->addSceneObject(makeTableWithMesh());
+    cell->addObject(std::move(robot));
+    cell->addObject(makeTableWithMesh());
 
     // Devices are always stored as nested .vdevpkg zip entries inside a package.
     vn::io::ZipArchive vfs;
@@ -485,7 +485,7 @@ TEST(PkgIOTest, NestedDevicePackage)
     // device's geoms resolve relative to the nested package root.
     auto loaded = io.loadPkg(*opened);
     ASSERT_NE(loaded, nullptr);
-    auto* const r = dynamic_cast<MotionDevice*>(loaded->findSceneObject(u8"robot1"));
+    auto* const r = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot1"));
     ASSERT_NE(r, nullptr);
     ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
     const auto* const rm = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->body().visuals()[0].shape().get());
@@ -506,7 +506,7 @@ TEST(PkgIOTest, IndexedMeshRoundTrip)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -521,7 +521,7 @@ TEST(PkgIOTest, IndexedMeshRoundTrip)
 
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
     ASSERT_NE(m, nullptr);
@@ -547,7 +547,7 @@ TEST(PkgIOTest, VertexColorsRoundTripThroughTheSelfDescribingForm)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -562,7 +562,7 @@ TEST(PkgIOTest, VertexColorsRoundTripThroughTheSelfDescribingForm)
 
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
     ASSERT_NE(m, nullptr);
@@ -582,7 +582,7 @@ TEST(PkgIOTest, SharedMeshStoredOnce)
     table->body().visuals()[1].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -597,7 +597,7 @@ TEST(PkgIOTest, SharedMeshStoredOnce)
     // Both visuals round-trip with the mesh.
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     ASSERT_EQ(t->body().visuals().size(), 2u);
     const auto* const m0 = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
@@ -621,7 +621,7 @@ TEST(PkgIOTest, DamagedMeshFileIsRefused)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -643,7 +643,7 @@ TEST(PkgIOTest, DamagedMeshFileIsRefused)
         if (loaded == nullptr) {
             return false;
         }
-        auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+        auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
         if (t == nullptr || t->body().visuals().empty()) {
             return false;
         }
@@ -721,7 +721,7 @@ TEST(PkgIOTest, IndexedMeshWithoutTexcoordsIsStoredAsASoup)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -735,7 +735,7 @@ TEST(PkgIOTest, IndexedMeshWithoutTexcoordsIsStoredAsASoup)
 
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     const auto* const soup = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
     ASSERT_NE(soup, nullptr);           // a soup, not an indexed mesh, whatever went in
@@ -761,7 +761,7 @@ TEST(PkgIOTest, DamagedStlFileIsRefused)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -788,7 +788,7 @@ TEST(PkgIOTest, DamagedStlFileIsRefused)
         if (loaded == nullptr) {
             return false;
         }
-        auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+        auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
         if (t == nullptr || t->body().visuals().empty()) {
             return false;
         }
@@ -838,7 +838,7 @@ TEST(PkgIOTest, TriangleSoupWithTexcoordsUsesTheSelfDescribingForm)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -852,7 +852,7 @@ TEST(PkgIOTest, TriangleSoupWithTexcoordsUsesTheSelfDescribingForm)
 
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     const auto* const soup = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
     ASSERT_NE(soup, nullptr);
@@ -902,7 +902,7 @@ TEST(PkgIOTest, IndexedDescriptionOfAnStlFileIsRefused)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -911,7 +911,7 @@ TEST(PkgIOTest, IndexedDescriptionOfAnStlFileIsRefused)
 
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     ASSERT_EQ(t->body().visuals().size(), 1u);
     EXPECT_EQ(t->body().visuals()[0].shape(), nullptr);
@@ -929,7 +929,7 @@ TEST(PkgIOTest, IndexedDescriptionOfASoupVmeshIsRefused)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -938,7 +938,7 @@ TEST(PkgIOTest, IndexedDescriptionOfASoupVmeshIsRefused)
 
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     ASSERT_EQ(t->body().visuals().size(), 1u);
     EXPECT_EQ(t->body().visuals()[0].shape(), nullptr);
@@ -960,7 +960,7 @@ TEST(PkgIOTest, EditedMeshIsRefusedWhenThePackageIsFinallyWritten)
         table->body().visuals()[0].setShape(mesh);
 
         auto cell = std::make_unique<Workcell>();
-        cell->addSceneObject(std::move(table));
+        cell->addObject(std::move(table));
 
         vn::io::ZipArchive vfs;
         WorkcellIO         io;
@@ -993,7 +993,7 @@ TEST(PkgIOTest, InconsistentMeshesAreRefused)
         table->body().visuals()[0].setShape(mesh);
 
         auto cell = std::make_unique<Workcell>();
-        cell->addSceneObject(std::move(table));
+        cell->addObject(std::move(table));
 
         vn::io::ZipArchive vfs;
         WorkcellIO         io;
@@ -1034,7 +1034,7 @@ TEST(PkgIOTest, StlEntryNamedInCapitalsIsReadAsStl)
     table->body().visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
-    cell->addSceneObject(std::move(table));
+    cell->addObject(std::move(table));
 
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
@@ -1058,7 +1058,7 @@ TEST(PkgIOTest, StlEntryNamedInCapitalsIsReadAsStl)
 
     auto loaded = io.loadPkg(vfs);
     ASSERT_NE(loaded, nullptr);
-    auto* const t = dynamic_cast<RigidObject*>(loaded->findSceneObject(u8"table"));
+    auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
     ASSERT_EQ(t->body().visuals().size(), 1u);
     EXPECT_NE(t->body().visuals()[0].shape(), nullptr);

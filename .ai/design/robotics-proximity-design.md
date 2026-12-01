@@ -144,8 +144,9 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 | C1 | no FCL type appears in the core module; the `Shape` lifetime is the caller's guarantee. |
 | C2 | the owner is `const INamed*`; the frame is borrowed and adds no reference count. |
 | C3 | the matrix sentinels are `-1.0` / `-2.0`; the `shouldCheckCollision` rule is fixed. |
-| C4 | the detector bookkeeping counts in pairs and the count reaching zero triggers `doEndUpdate()`. |
+| C4 | the detector bookkeeping counts in pairs; the rebuild hook runs only when a paired `endUpdate()` decrements the count to zero, and an unpaired call is ignored. |
 | C5 | the core module does not create FCL objects; the factory hooks belong to the backend. |
+| C6 | in a `CollisionResult`, a pair with an empty contact vector is a checked, non-colliding pair; `hasCollision()` and `hasSameCollisionPairsAs()` derive from that one rule. |
 
 ### 5.2 Requirements (R#)
 
@@ -156,6 +157,7 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 | R3 | an unregistered owner does not count as ignored. |
 | R4 | the detector accepts only an object whose `doAddCollisionObject` returns true. |
 | R5 | VMR's weak_ptr lazy cleanup is dropped; the shape lifetime is the caller's. |
+| R6 | `CollisionDetector::addObject()` is all-or-nothing: either the owner record and the accepted bodies are committed together, or a throwing hook leaves no body registered and no owner record. |
 
 ### 5.3 Invariants (N#)
 
@@ -197,12 +199,14 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 | T2 | matrix / pairing / result / world pose | same |
 | T3 | detector bookkeeping | same |
 | T4 | manager registry | same |
+| T5 | an empty contact list is not a collision and does not differ from an unmentioned pair | `CollisionResultTest.EmptyPairIsNotACollision` |
+| T6 | an unpaired `endUpdate()` does not rebuild; a throwing add hook leaves nothing registered | `ProximityTest.UnpairedEndUpdateDoesNotRebuild`, `ProximityTest.AddObjectRollsBackWhenAHookThrows` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-The interface layer is implemented (headers only, no FCL); 9 tests cover the mock derivation and the non-FCL logic.
+The interface layer is implemented (headers only, no FCL); 12 tests cover the mock derivation and the non-FCL logic.
 
 ### 9.2 Known Gaps and Backlog
 

@@ -15,7 +15,7 @@ raw_ptr<SceneObject> SceneObject::parentObject() const
     if (!parent_frame) {
         return nullptr;
     }
-    return workcell_->findSceneObjectByFrame(parent_frame);
+    return workcell_->findObject(parent_frame);
 }
 
 std::vector<raw_ptr<SceneObject>> SceneObject::childObjects() const
@@ -24,7 +24,7 @@ std::vector<raw_ptr<SceneObject>> SceneObject::childObjects() const
     if (!workcell_) {
         return children;
     }
-    for (const auto object : workcell_->sceneObjects()) {
+    for (const auto object : workcell_->objects()) {
         if (object != this && object->parentObject() == this) {
             children.push_back(object);
         }

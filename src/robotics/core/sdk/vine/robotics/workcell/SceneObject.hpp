@@ -37,9 +37,8 @@ enum class SceneObjectKind
  * Parent/child relationships are NOT stored explicitly. They are derived from
  * the coordinate-frame tree: every object owns a base frame, and an object is
  * a child of another when its base frame hangs (directly or transitively)
- * from a frame owned by that other object. The owning Workcell resolves these
- * relationships through the frame tree (see parentObject(), childObjects(),
- * Workcell::parentOf(), ...).
+ * from a frame owned by that other object. The queries live on the object
+ * (parentObject(), childObjects(), isDescendantOf()) and Workcell::descendantsOf().
  */
 class VN_ROBOTICS_CORE_API SceneObject : public vn::Object, public vn::INameable {
     VN_OBJECT_META_DECL;

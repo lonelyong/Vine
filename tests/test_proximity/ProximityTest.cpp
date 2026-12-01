@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -110,6 +112,73 @@ class MockGeometryManager : public CollisionGeometryManager {
         return vn::intrusive_ptr<CollisionObject>(new MockCollisionObject(geometry));
     }
 };
+
+/// Mock detector that records the bodies it holds and can fail on a chosen add.
+class TrackingDetector : public CollisionDetector {
+  public:
+    /// Number of doEndUpdate() calls so far.
+    int end_update_calls{ 0 };
+    /// 0-based index of the doAddCollisionObject() call that throws; -1 never throws.
+    int fail_add_at{ -1 };
+    /// Bodies the engine side currently holds.
+    std::vector<CollisionObject*> bodies;
+
+  protected:
+    bool doAddCollisionObject(CollisionObject* object) override
+    {
+        if (add_calls_++ == fail_add_at) {
+            throw std::runtime_error("doAddCollisionObject failed");
+        }
+        bodies.push_back(object);
+        return true;
+    }
+
+    bool doRemoveCollisionObject(CollisionObject* object) override
+    {
+        const auto it = std::find(bodies.begin(), bodies.end(), object);
+        if (it == bodies.end()) {
+            return false;
+        }
+        bodies.erase(it);
+        return true;
+    }
+
+    bool doRebuild() override
+    {
+        return true;
+    }
+
+    void doEndUpdate() override
+    {
+        ++end_update_calls;
+    }
+
+    CollisionResult doCheckCollision(const CollisionRequest&) const override
+    {
+        return {};
+    }
+
+    CollisionResult doCheckCollision(const CollisionRequest&, const vn::robotics::kinematics::State&) const override
+    {
+        return {};
+    }
+
+    CollisionResult doCheckCollision(const CollisionDetector&, const CollisionRequest&, const vn::robotics::kinematics::State&) const override
+    {
+        return {};
+    }
+
+  private:
+    int add_calls_{ 0 };
+};
+
+/// Creates one mock collision body.
+vn::intrusive_ptr<CollisionObject> makeCollisionObject()
+{
+    vn::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
+    geometry->buildFromShape(vn::intrusive_ptr<const vn::models::Shape>(new vn::models::Sphere(0.5f)));
+    return vn::intrusive_ptr<CollisionObject>(new MockCollisionObject(geometry));
+}
 
 /// Returns a fixed frame with a pure translation.
 vn::math::Isometry3d translated(const vn::math::Vec3d& offset)
@@ -274,6 +343,45 @@ TEST(CollisionResultTest, Basic)
     EXPECT_FALSE(os.str().empty());
 }
 
+TEST(CollisionResultTest, EmptyPairIsNotACollision)
+{
+    vn::robotics::kinematics::Frame a;
+    a.setName(vn::String(u8"a"));
+    vn::robotics::kinematics::Frame b;
+    b.setName(vn::String(u8"b"));
+    vn::robotics::kinematics::Frame c;
+    c.setName(vn::String(u8"c"));
+    const CollisionPair pair{ &a, &b };
+    const CollisionPair other_pair{ &a, &c };
+
+    // A pair that was checked and recorded no contacts is not a collision.
+    CollisionResult empty_pair;
+    (void)empty_pair.pairs[pair];
+    EXPECT_FALSE(empty_pair.hasCollision());
+
+    // Nor does it differ from a result that never mentioned the pair.
+    CollisionResult no_pairs;
+    EXPECT_TRUE(empty_pair.hasSameCollisionPairsAs(no_pairs));
+    EXPECT_TRUE(no_pairs.hasSameCollisionPairsAs(empty_pair));
+
+    // One empty pair does not hide a colliding one.
+    CollisionResult mixed;
+    (void)mixed.pairs[pair];
+    mixed.pairs[other_pair].push_back(CollisionContact{});
+    EXPECT_TRUE(mixed.hasCollision());
+
+    CollisionResult colliding;
+    colliding.pairs[other_pair].push_back(CollisionContact{});
+    EXPECT_TRUE(mixed.hasSameCollisionPairsAs(colliding));
+    EXPECT_TRUE(colliding.hasSameCollisionPairsAs(mixed));
+
+    // A pair with contacts vs the same pair without contacts differs.
+    CollisionResult same_pair_colliding;
+    same_pair_colliding.pairs[pair].push_back(CollisionContact{});
+    EXPECT_FALSE(same_pair_colliding.hasSameCollisionPairsAs(mixed));
+    EXPECT_FALSE(mixed.hasSameCollisionPairsAs(same_pair_colliding));
+}
+
 TEST(ProximityTest, CollisionObjectWorldTransform)
 {
     // root --(offset)--> joint
@@ -354,4 +462,53 @@ TEST(ProximityTest, DetectorBookkeeping)
     detector.addObject(&owner, { object });
     detector.removeObject(&owner);
     detector.clear();
+}
+
+TEST(ProximityTest, UnpairedEndUpdateDoesNotRebuild)
+{
+    TrackingDetector detector;
+
+    detector.beginUpdate();
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 1);
+
+    detector.beginUpdate();
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 2);
+
+    // A stray endUpdate pairs with nothing and must not rebuild the engine side.
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 2);
+
+    // The next real pair still works, so the depth did not drift.
+    detector.beginUpdate();
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 3);
+}
+
+TEST(ProximityTest, AddObjectRollsBackWhenAHookThrows)
+{
+    TrackingDetector detector;
+    vn::robotics::kinematics::Frame owner;
+    owner.setName(vn::String(u8"owner"));
+
+    const auto object1 = makeCollisionObject();
+    const auto object2 = makeCollisionObject();
+
+    // The second body fails: the first one must not stay registered anywhere.
+    detector.fail_add_at = 1;
+    EXPECT_THROW(detector.addObject(&owner, { object1, object2 }), std::runtime_error);
+    EXPECT_TRUE(detector.bodies.empty());
+    detector.removeObject(&owner);
+    EXPECT_TRUE(detector.bodies.empty());
+
+    // A retry registers exactly the expected set.
+    detector.fail_add_at = -1;
+    detector.addObject(&owner, { object1, object2 });
+    ASSERT_EQ(detector.bodies.size(), 2u);
+    EXPECT_EQ(detector.bodies[0], object1.get());
+    EXPECT_EQ(detector.bodies[1], object2.get());
+
+    detector.clear();
+    EXPECT_TRUE(detector.bodies.empty());
 }

@@ -95,4 +95,41 @@ At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-lim
   type** (a subclass not overriding that virtual gets null rather than a stale solver of the wrong type);
   tuning goes through `ikSolver()` (const to read, non-const to set), which does not change "who selects
   the solver". The pin: `SerialKinematicsTest.SolverInstanceAlwaysMatchesReportedType` (make the Pieper
-  branch build a Jacobian ⇒ red).
+  branch build a Jacobian ⇒ red). A zero-joint chain still gets a matching instance (it reports
+  `isValid() == false`), so "non-None type ⇒ live instance" holds for `SerialKinematics` too.
+
+## Current joint-state and solve contracts (2026-12-02)
+
+- `DofInfo::isBounded()` is the one answer to "is this joint limited": `lower >= upper` (the default
+  0/0 included) means unbounded. The IK solvers, `KinematicsBase::validateQ`, `MotionDevice::homeQ`
+  and the XML loader all call it; a default `DofInfo` therefore accepts any IK value.
+- `solveIK(pose, guess)` targets the **end frame**, not the last joint: `SerialKinematics` stores the
+  fixed transform after the last joint and strips it from the target. The explicit
+  `(pose, end, base, state)` overload converts `end`-in-`base` into the chain base and calls the same
+  virtual, so the two entry points cannot drift.
+- `guess` is seed 0 of the iterative solver (clamped into the bounds; a wrong-sized guess falls back to
+  zero) and the ordering reference of the Pieper solver. `maxSeeds() == 0` means "no attempt" and
+  `solve` returns false.
+- The return contract is "zero, one or more solutions, not an exhaustive enumeration": the iterative
+  solver stops at the first converging seed; Pieper enumerates the branches it validates.
+- `State` holds one `QState` per frame tree, keyed by the tree root: any frame of the tree answers
+  through that state, which is what `Joint::transform(state)` and `Device::getQ/setQ` rely on; two
+  disjoint trees no longer share one joint vector.
+- `PieperIKSolver` rejects a non-revolute dof (a prismatic joint is not a rotation angle), and its
+  limit check/snap derives the 2π wrap range from the bounds instead of assuming k ∈ {-1, 0, 1}.
+- `Frame::addChild` rejects any ancestor (not only `this`): a parent cycle hangs every walk up the tree.
+
+## Units and mutation facts (2026-12-02)
+
+- A prismatic `DofInfo` variable is a length (millimetres in memory): `lower`/`upper`/`velocity`/`acceleration` follow
+  the file unit in the XML reader/writer and are converted by `urdf2vine` (`kMmPerM`); a revolute dof's limits are
+  radians and are never scaled. (`DeviceIOTest.PrismaticLimitsFollowTheFileUnit`.)
+- `JacobianIKSolver`'s per-iteration prismatic step clamp is 100 mm (0.1 m), and `maxError()` is in the target pose's
+  length unit - the solver works in the in-memory unit, not metres. A metre-authored clamp capped the whole 150-iteration
+  budget at 15 mm. (`JacobianIKSolverTest.ALongPrismaticMoveConvergesWithinTheDefaultBudget`.)
+- `Device::setQ` sums the device dof and checks the whole size before writing the first joint (a throw leaves the state
+  untouched); an uninitialized device throws `std::logic_error`, a size mismatch `std::invalid_argument`.
+  (`WorkcellTest.DeviceGetSetQ`.)
+- `WorkcellIO` refuses to export an object mounted on an unnamed frame: the XML references the mount frame by name, and
+  an empty name would reload the object on the parent's base frame.
+  (`WorkcellIOTest.AnUnnamedMountFrameIsRefusedInsteadOfLost`.)

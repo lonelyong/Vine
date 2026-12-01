@@ -6,6 +6,7 @@
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/QState.hpp>
+#include <vine/robotics/kinematics/State.hpp>
 
 using namespace vn::robotics::kinematics;
 
@@ -139,4 +140,41 @@ TEST(QStateTest, CopyFrom)
     b.copyFrom(a);
     EXPECT_EQ(b.getQ(&j1), (Q{ 0.5 }));
     EXPECT_EQ(b.getQ(&j2), (Q{ 0.7 }));
+}
+
+TEST(StateTest, SeparateFrameTreesKeepSeparateJointValues)
+{
+    Frame          root_a;
+    TestJointFrame joint_a(1);
+    Frame          root_b;
+    TestJointFrame joint_b(1);
+    root_a.addChild(&joint_a);
+    root_b.addChild(&joint_b);
+
+    State state;
+    state.setup(&root_a);
+    state.setup(&root_b);
+
+    // The two devices no longer share one joint vector: writing one leaves the other alone.
+    state.qstate(&joint_a).setQ(&joint_a, Q{ 1.0 });
+    state.qstate(&joint_b).setQ(&joint_b, Q{ 2.0 });
+    EXPECT_EQ(state.qstate(&joint_a).getQ(&joint_a), (Q{ 1.0 }));
+    EXPECT_EQ(state.qstate(&joint_b).getQ(&joint_b), (Q{ 2.0 }));
+}
+
+TEST(StateTest, AnyFrameOfATreeAnswersThroughTheTreesState)
+{
+    // A workcell state is set up on the world frame and read by a device rooted below it (Device / Joint both ask with
+    // their own frame as the key), so the lookup resolves to the tree's state rather than to one keyed by the argument.
+    Frame          world;
+    Frame          device;
+    TestJointFrame joint(1);
+    world.addChild(&device);
+    device.addChild(&joint);
+
+    State state;
+    state.setup(&world);
+    state.qstate(&joint).setQ(&joint, Q{ 0.7 });
+    EXPECT_EQ(state.qstate(&device).getQ(&joint), (Q{ 0.7 }));
+    EXPECT_EQ(state.qstate(&world).getQ(&joint), (Q{ 0.7 }));
 }
