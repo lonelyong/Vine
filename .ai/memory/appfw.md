@@ -295,6 +295,15 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   priced per bound item, so a producer must not notify per frame.
 - `CommandAvailabilityReason` has two values beyond the declared checks: `NotApplicable` (the command's own
   refuse) and `Unavailable` (it could not be asked); `CliOutput.cpp`'s `reasonName()` must spell both.
+- A GUI command item runs its command through `gui::executeCommandFromUi(name)` (`sdk/vine/appfw/gui/CommandTarget.hpp`):
+  a non-empty declaration opens `gui::CommandParameterDialog` (one row per parameter, the description as the
+  label, the default written with `CommandValue::toString()`, kind to widget, a set drop-down for several sets) and
+  the answer is dispatched as the text entry's record (discriminant + `--name value`); no declaration ⇒ dispatch
+  with no arguments, cancel ⇒ nothing at all. The form keeps no grammar: it refuses only a blank required field or
+  unreadable number, and an empty optional row is OMITTED (a whole-number editor always sends its value).
+  Traps: `QDoubleValidator` defaults to the system locale while the row is read with `QString::toDouble()` (C
+  locale) - pin `setLocale(QLocale::c())`; the set drop-down must live outside the rebuilt content, or changing it
+  deletes the sender mid-signal.
 
 ## Public surface
 

@@ -225,6 +225,20 @@ the headless `convert` chain - run the same operations.**
   stores no view pointer), and it acts on nothing when the central area shows a different document. Measurement is
   a read-only query on the model; the box of a built scene stays `graphics::Scene::boundingBox()`.
 
+### 2.14 The GUI reaches a command's parameters through the declaration
+
+- **What**: a ribbon button runs its command through `vn::appfw::gui::executeCommandFromUi()`, which asks for the
+  declared parameters through the framework's generated form: `simplify` asks for its `ratio`, `generate_normals`
+  for its `mode`, `export` for its output path (a save dialog behind Browse), format and encoding. The product
+  contributes only the declaration (`parameterSets()`: name, kind, default, choices, description) and reads
+  `CommandArguments` in its body exactly as the CLI does.
+- **Why**: `G1`, `G7` — the declaration already states name, kind, default and choices for four readers (dispatch,
+  usage, the console prompt, completion); a dialog written per command would be a second declaration that drifts.
+  `G5` — the values a click sends are the values the CLI can send, so the product states no widget.
+- **Boundary**: the form is the framework's (`appfw-command-arguments.md` F16); the product states defaults and
+  bounds, and a bound such as `ratio` in (0, 1] stays in the command body, where it answers `InvalidArguments`.
+  `open_mesh_file` and `frame_selection` declare no parameters, so they run without a form.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -311,7 +325,9 @@ the headless `convert` chain - run the same operations.**
 
 - **Behaviour**: `installMeshStudioRibbon()` adds a Mesh tab after the shell's View tab, with a `Model` group
   (`Open`, `Export`) and a `Mesh` group (`Simplify`, `Normals`); each button binds a command name, so its enabled
-  state and tooltip come from the command registry.
+  state and tooltip come from the command registry, and clicking it runs the command through the framework's GUI
+  entry: a command that declares parameters is asked for them first (the generated form, §2.14), so `Simplify` asks
+  for its ratio and `Export` for its output path instead of running the declared defaults.
 - **Constraints**: `C11`.
 - **Requirements**: `R13`.
 - **Acceptance**: `T16`.
@@ -594,7 +610,8 @@ The business those commands call is the product library `vn::MeshStudioCore` (op
 §2.11), so the plugin registers and the suites link the same compiled image. The GUI reads the model's
 structure: a Structure panel lists the current document's nodes with per-part visibility and the selected part,
 shows the model's size, and selection is view state addressed by model index (§2.12, §2.13); `frame_selection`
-aims the camera at the selected part.
+aims the camera at the selected part. The ribbon reaches every declared parameter through the framework's
+generated form (§2.14), so a GUI run and a CLI run send the same values.
 
 ### 9.2 Known gaps
 
@@ -610,9 +627,6 @@ aims the camera at the selected part.
   (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of shallow
   models in `ModelDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
   command replaces entries instead of mutating a mesh a snapshot shares.
-- The ribbon tab is presentation only: `simplify` and `generate_normals` run at their declared defaults from the
-  GUI, because the declaration has four readers and the GUI's parameter form is not one of them yet
-  (`../backlog/meshstudio.md` M7).
 
 ### 9.3 Compatibility / migration
 

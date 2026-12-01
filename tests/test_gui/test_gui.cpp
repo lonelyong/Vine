@@ -67,6 +67,7 @@
 #include <vine/appfw/gui/AboutPanel.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandManagerDialog.hpp>
+#include <vine/appfw/gui/CommandParameterDialog.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/ConfigWindow.hpp>
 #include <vine/appfw/gui/ConsolePanel.hpp>
@@ -11492,4 +11493,303 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     }
 
     delete dialog;
+}
+
+// ===== 参数表单（CommandParameterDialog）=====
+//
+// 表单是声明的第五个读者：一行 = 声明里的一个参数，OK 之后它给出的是文本入口那种形状的实参
+// （参数集判别词 + `--name value`），由派发那一条校验器决定这次调用合不合法。
+
+namespace
+{
+
+/// 表单用例的探针命令：声明一个参数集，把收到的实参记下来，好断言“表单送出的正是这些值”。
+class FormProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    /// @return 最近一次执行收到的实参（用例自己清空/读取）。
+    static std::vector<vn::String>& received()
+    {
+        static std::vector<vn::String> tokens;
+        return tokens;
+    }
+
+    vn::String name() const override
+    {
+        return u8"form_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"form probe";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
+    {
+        vn::appfw::CommandParameter label;
+        label.name          = u8"label";
+        label.kind          = vn::appfw::CommandParameterKind::String;
+        label.default_value = vn::appfw::CommandValue(u8"default-label");
+
+        vn::appfw::CommandParameterSet set;
+        set.is_default  = true;
+        set.parameters  = { label };
+        return { set };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        const auto tokens = context->arguments().tokens();
+        received().assign(tokens.begin(), tokens.end());
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(FormProbeCommand, vn::appfw::Command)
+
+/// 按下表单的默认按钮（OK），也就是“用户点了确定”。
+///
+/// @param dialog 表单。
+void clickOk(QDialog* dialog)
+{
+    ASSERT_NE(dialog, nullptr);
+    for (QPushButton* button : dialog->findChildren<QPushButton*>()) {
+        if (button->isDefault()) {
+            button->click();
+            return;
+        }
+    }
+    ADD_FAILURE() << "表单没有默认按钮";
+}
+
+/// 在一次模态 exec 的事件循环里按下 OK。
+///
+/// @param dialog 表单；调用方随后立即 ask()，定时器在它的事件循环里触发。
+void clickOkWhenShown(guifw::CommandParameterDialog& dialog)
+{
+    QDialog* root = dialog.impl<QDialog>();
+    QTimer::singleShot(0, root, [root] { clickOk(root); });
+}
+
+/// 一个只声明一个参数的参数集。
+///
+/// @param parameter 这个参数。
+/// @param name      判别词；空 = 默认集且无名。
+/// @param is_default 是否默认集。
+/// @return 这个参数集。
+vn::appfw::CommandParameterSet singleSet(const vn::appfw::CommandParameter& parameter, vn::String name = {}, bool is_default = true)
+{
+    vn::appfw::CommandParameterSet set;
+    set.name       = std::move(name);
+    set.is_default = is_default;
+    set.parameters = { parameter };
+    return set;
+}
+
+} // namespace
+
+// 默认值进表单、再由表单原样送出：GUI 因此能跑到与 CLI 相同的参数上，而不只是声明的默认值。
+TEST(CommandParameterDialogTest, TheFormSendsTheDeclaredDefault)
+{
+    vn::appfw::CommandParameter ratio;
+    ratio.name          = u8"ratio";
+    ratio.kind          = vn::appfw::CommandParameterKind::Double;
+    ratio.default_value = vn::appfw::CommandValue(0.5);
+    ratio.description   = u8"Fraction of triangles to keep";
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Simplify", { singleSet(ratio) });
+
+    clickOkWhenShown(dialog);
+    const auto arguments = dialog.ask();
+    ASSERT_TRUE(arguments.has_value()) << "确定之后应当给出实参";
+    ASSERT_EQ(arguments->tokens().size(), 2u);
+    EXPECT_EQ(arguments->tokens()[0], vn::String(u8"--ratio"));
+    EXPECT_EQ(arguments->tokens()[1], vn::String(u8"0.5")) << "默认值按 CommandValue::toString() 写回";
+}
+
+// 用户填的值就是送出的值，含空格也算一个词（实参是词表，不是一行文本）。
+TEST(CommandParameterDialogTest, TheFormSendsWhatTheUserTyped)
+{
+    vn::appfw::CommandParameter label;
+    label.name     = u8"label";
+    label.kind     = vn::appfw::CommandParameterKind::String;
+    label.required = true;
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Name it", { singleSet(label) });
+
+    QDialog* root = dialog.impl<QDialog>();
+    QTimer::singleShot(0, root, [root] {
+        for (QLineEdit* edit : root->findChildren<QLineEdit*>()) {
+            edit->setText(QStringLiteral("hello world"));
+        }
+        clickOk(root);
+    });
+
+    const auto arguments = dialog.ask();
+    ASSERT_TRUE(arguments.has_value());
+    ASSERT_EQ(arguments->tokens().size(), 2u);
+    EXPECT_EQ(arguments->tokens()[0], vn::String(u8"--label"));
+    EXPECT_EQ(arguments->tokens()[1], vn::String(u8"hello world"));
+}
+
+// 必填项留空：表单自己拦下来（对话框不关），而不是把一次注定被派发拒绝的调用发出去。
+TEST(CommandParameterDialogTest, AnEmptyRequiredFieldKeepsTheFormOpen)
+{
+    vn::appfw::CommandParameter path;
+    path.name     = u8"output";
+    path.kind     = vn::appfw::CommandParameterKind::OutputFile;
+    path.required = true;
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Export", { singleSet(path) });
+
+    QDialog* root      = dialog.impl<QDialog>();
+    bool     still_open = false;
+    QTimer::singleShot(0, root, [root, &still_open] {
+        clickOk(root);
+        still_open = root->isVisible();
+        root->reject(); // 用例自己退出模态循环
+    });
+
+    EXPECT_FALSE(dialog.ask().has_value()) << "取消 ⇒ 没有实参";
+    EXPECT_TRUE(still_open) << "必填项为空时对话框必须还开着";
+}
+
+// 没有默认值的可选 Choice 可以留在“未设置”：缺席照旧是缺席，而不是第一个声明拼写。
+TEST(CommandParameterDialogTest, AnOptionalChoiceWithoutADefaultCanStayUnset)
+{
+    vn::appfw::CommandParameter format;
+    format.name    = u8"format";
+    format.kind    = vn::appfw::CommandParameterKind::Choice;
+    format.choices = { u8"stl", u8"obj" };
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Export", { singleSet(format) });
+
+    clickOkWhenShown(dialog);
+    const auto arguments = dialog.ask();
+    ASSERT_TRUE(arguments.has_value());
+    EXPECT_TRUE(arguments->tokens().empty()) << "没选 = 不给这个参数";
+}
+
+// 多拼写：选中的那一套自己报出判别词，派发才能选中同一套去校验（fromValues 没有判别词）。
+TEST(CommandParameterDialogTest, TheChosenSetNamesItself)
+{
+    vn::appfw::CommandParameter width;
+    width.name          = u8"width";
+    width.kind          = vn::appfw::CommandParameterKind::Double;
+    width.default_value = vn::appfw::CommandValue(10.0);
+
+    vn::appfw::CommandParameter corner;
+    corner.name          = u8"corner";
+    corner.kind          = vn::appfw::CommandParameterKind::String;
+    corner.default_value = vn::appfw::CommandValue(u8"a");
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Create",
+                          { singleSet(width, u8"size", /*is_default=*/true), singleSet(corner, u8"corners", /*is_default=*/false) });
+
+    QDialog* root = dialog.impl<QDialog>();
+    QTimer::singleShot(0, root, [root] {
+        const auto combos = root->findChildren<QComboBox*>();
+        ASSERT_EQ(combos.size(), 1) << "只有参数集选择器是下拉框";
+        combos.front()->setCurrentIndex(1);
+        clickOk(root);
+    });
+
+    const auto arguments = dialog.ask();
+    ASSERT_TRUE(arguments.has_value());
+    ASSERT_EQ(arguments->tokens().size(), 3u);
+    EXPECT_EQ(arguments->tokens()[0], vn::String(u8"corners")) << "判别词在最前";
+    EXPECT_EQ(arguments->tokens()[1], vn::String(u8"--corner"));
+    EXPECT_EQ(arguments->tokens()[2], vn::String(u8"a"));
+}
+
+// GUI 的命令条目走 executeCommandFromUi：声明了参数就问，问答的结果照常派发（这里是“点一下按钮”的端到端）。
+TEST_F(GuiTest, ACommandItemAsksForTheDeclaredParametersAndRunsThem)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"form_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<FormProbeCommand>(name));
+    FormProbeCommand::received().clear();
+
+    // 表单是模态的：用例就是那个用户，在它的事件循环里点确定。
+    bool saw_form = false;
+    QTimer::singleShot(0, [&saw_form] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (dialog == nullptr) {
+            return;
+        }
+        saw_form = true;
+        clickOk(dialog);
+    });
+
+    guifw::executeCommandFromUi(name);
+    EXPECT_TRUE(saw_form) << "声明了参数的命令要先问";
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (FormProbeCommand::received().empty() && std::chrono::steady_clock::now() < deadline) {
+        app->mainThreadDispatcher()->deliverPostedCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_FALSE(FormProbeCommand::received().empty()) << "表单给出的实参应当送到命令里";
+    ASSERT_EQ(FormProbeCommand::received().size(), 2u);
+    EXPECT_EQ(FormProbeCommand::received()[0], vn::String(u8"--label"));
+    EXPECT_EQ(FormProbeCommand::received()[1], vn::String(u8"default-label"));
+
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+}
+
+// 没声明参数的命令照旧直接派发：不为“空表单”弹一次窗口。
+TEST_F(GuiTest, ACommandWithoutParametersRunsWithoutAForm)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"no_form_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<DummyCommand>(name));
+
+    bool saw_form = false;
+    QTimer::singleShot(0, [&saw_form] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            saw_form = true;
+            dialog->reject();
+        }
+    });
+
+    guifw::executeCommandFromUi(name);
+    EXPECT_FALSE(saw_form) << "没有声明就没有表单";
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (cm->historyCount() < 1 && std::chrono::steady_clock::now() < deadline) {
+        app->mainThreadDispatcher()->deliverPostedCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_GE(cm->historyCount(), 1);
+    EXPECT_EQ(cm->historyAt(0)->result.status(), vn::appfw::CommandStatus::Success);
+
+    cm->unregisterCommand(name);
+    cm->clearHistory();
 }

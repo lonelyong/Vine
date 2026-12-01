@@ -128,6 +128,14 @@ declaration; undo belongs to whatever owns the content.
   `CommandTarget` (abilities are interfaces, the framework keeps no taxonomy).
 - `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp` - `setSnapshotHandler()` and its contract ("Undo/Redo
   themselves are owned by the document layer"); `promptParameter` is the console reader.
+
+## Update (2026-12-01)
+
+Decision 3 landed the same day as the framework batch it named: `gui::CommandParameterDialog` builds the form from
+`CommandParameterSet` and `gui::executeCommandFromUi()` is the entry every command item now uses, so the ribbon
+reaches the declared values instead of the defaults (`../design/appfw-command-arguments.md` F16,
+`../design/meshstudio.md` §2.14). The consequence below that read "until it lands the GUI keeps running defaults
+(`M7`)" is closed; the other decisions stand unchanged.
 - `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp` - `sceneFromModel()` returns a root and counts only;
   `Node::setVisible()` exists.
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/SimplifyCommand.hpp` - `CommandFlags::None` today; the

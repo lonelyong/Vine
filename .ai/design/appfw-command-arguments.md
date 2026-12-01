@@ -1,6 +1,6 @@
 # appfw's command arguments
 
-> **Status**: living (F1-F4 and F7-F15 are in the tree)
+> **Status**: living (F1-F4 and F7-F16 are in the tree)
 > **Last verified**: 2026-12-01
 > **Scope**: tokenising one line of text; the declared parameter model (kinds, parameter sets); the three carriers (text tokens, typed values, an instance); dispatch validation, defaults and the prompting policy; the invocation entries and their prompt / error / exit behaviour; help, completion and the canonical record; declared outputs and the result-to-input boundary. Object parameters, a text pipeline, units and dimensions are not covered.
 > **Sources**: `Command.hpp`, `CommandArguments.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `CliApplication.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`
@@ -35,7 +35,7 @@ The invocation entries were uneven. The console text entry (`executeCommandLineA
 - Object parameters (a document, view or plugin named by a stable id and resolved at dispatch): backlog T4.
 - A text pipeline (`a | b`): composition happens through child commands and their declared outputs (§2.10, F15); the pipeline itself is backlog T9.
 - Units and dimensions, environment or configuration-file defaults.
-- A generated parameter panel (Blender's redo panel): no consumer (G8).
+- A generated parameter panel (Blender's redo panel): no consumer (G8). The GUI's PRE-RUN form is F16; a panel that edits the last run's parameters after the fact is still not designed.
 - Object streams or tables flowing between commands.
 
 ### 1.4 One-paragraph conclusion
@@ -84,9 +84,9 @@ Boundary: a registration with an invalid declaration is refused loudly (C11); a 
 Why: G8 (no consumer asks for a text pipeline today) and G1 (one way to compose, one way to name a result). Paying: G8 - a text pipeline (`a | b`) is backlog (T9); a C++ parent must exist for the composition.
 Boundary: an object result (a document, view or id) reaches the next command as a T4 object parameter or as a stable id in a typed value, never through `data()` or through an output.
 
-2.11 **Prompting is a property of the entry, not of the process**: `CommandContext::interactive` says whether input is *possible*; only the text entry treats that as permission to ask. The name entry (CLI one-shot, C++, macro replay, ribbon) and the instance entry never prompt.
-Why: G4 (a programmatic call must not block on a terminal) and G3 (a script reads the same flow every run). Paying: G6 - two entries have different prompt behaviour; the entry matrix (F12) is the one place that states it.
-Boundary: the console and the CLI REPL prompt; a one-shot CLI run with a TTY does not, and answers `InvalidArguments`.
+2.11 **Prompting is a property of the entry, not of the process**: `CommandContext::interactive` says whether input is *possible*; only two entries treat that as permission to ask - the text entry, through `UserIO`, and a GUI command item, through the form generated from the declaration (F16). The programmatic name entry (CLI one-shot, C++, macro replay) and the instance entry never prompt.
+Why: G4 (a programmatic call must not block on a terminal) and G3 (a script reads the same flow every run). Paying: G6 - the entries have different prompt behaviour; the entry matrix (F12) is the one place that states it.
+Boundary: the console and the CLI REPL prompt; a one-shot CLI run with a TTY does not, and answers `InvalidArguments`; a GUI item asks only where a declaration exists, and an undeclared command keeps asking through `UserIO` itself.
 
 2.12 **One command line is bounded; per-parameter bounds are not**: the text typed into the text entry and the argument text a programmatic carrier holds (tokens or value spellings summed; the command name is not counted) is at most `kMaxCommandLineLength` (8192) characters. A longer one is refused in the dispatch funnel as `InvalidArguments` before the command is instantiated, and the text entry refuses the raw line before splitting it; one line bound covers any single argument, so no per-parameter rule exists.
 Why: G10 (the framework carries the text and must cost it) and G8 (no command needs a tighter bound today). Paying: G4 - a declared command's canonical record can be longer than the input line, because the declaration adds `--name ` prefixes and defaults.
@@ -101,6 +101,10 @@ Boundary: `data()` stays the opaque host payload (C12). The declaration is not c
 Why: G4 (the declaration is the grammar, and "a path that must exist" and "a path that will be written" are different grammars).
 Paying: G6 - every kind switch (label, token conversion, prompt, completion) gained the same member, so no host can silently treat it as its neighbour. G8 does not apply: the consumer exists (a product's `export`), and the spelling is the vocabulary a host needs to answer it.
 Boundary: the kind states direction, not policy: overwrite confirmation and the dialog choice belong to the host, which reads `require_existing` from this kind rather than guessing from the command.
+
+2.15 **The GUI asks through a form generated from the declaration, and the form keeps no grammar of its own**: a command-bearing control runs its command through `gui::executeCommandFromUi()`; when the registration cache holds a non-empty declaration, a `gui::CommandParameterDialog` is built from it - one row per parameter, labelled by its description, pre-filled from its default, edited by the widget its kind names - and the answer is dispatched as the text entry's record: the set discriminant followed by `--name value`, validated by the same function every other carrier goes through.
+Why: G1 (one declaration, one grammar) and G5 (the product states defaults and bounds, the framework states the widget). Paying: G8 - the form is a framework batch that landed for a product's ribbon (`meshstudio` M7) and is SDK surface besides; G10 - the values leave as `CommandValue::toString()` spellings, so a number the widget holds and the number the command reads are the same double.
+Boundary: the form is a READER of the declaration, never a second one - it does not parse a command line, and the only rule it enforces itself is "a required field was left blank", because that field is the one place that knows it was. Bounds and business rules stay in the command body and come back as `InvalidArguments` from dispatch. A parameter the user left empty is OMITTED, not sent as empty text, so an absent optional parameter still reads `std::nullopt`; a numeric editor always holds a value and therefore always sends one.
 
 ## 3. Features
 
@@ -121,6 +125,7 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 | F13 | Child command arguments | `executeChild(name, args)` joins the parent chain | landed (T7) |
 | F14 | Command line length bound | one command line / argument text is at most 8192 characters; a longer one is `InvalidArguments` | landed (T5) |
 | F15 | Declared outputs | `Command::outputs()` names each result value and its kind; every produced value is checked at the report funnel | landed (T8) |
+| F16 | GUI parameter form | a command item asks for the declared parameters through a form built from the declaration, then dispatches the answer | landed (T18) |
 
 ### 3.1.1 F1 Tokenising text
 
@@ -201,10 +206,11 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 | CLI one-shot | tokens | yes | no | canonical |
 | C++ name entry | tokens | yes | no | canonical |
 | C++ typed `fromValues` | values | yes | no | canonical |
+| GUI item `executeCommandFromUi()` | tokens (built by the form) | yes | yes, through the generated form | canonical |
 | ribbon / shortcut / macro | tokens | yes | no | canonical |
 | C++ instance / `executeChild(unique_ptr)` | fields | no (C7) | no | empty arguments |
 
-- **Constraints** (C8, C9): a malformed invocation is `InvalidArguments` before the command exists; only the text entry asks.
+- **Constraints** (C8, C9): a malformed invocation is `InvalidArguments` before the command exists; only the text entry and the GUI form ask.
 - **Requirements** (R10): the CLI maps `InvalidArguments` to exit 2, `Failed` to 1, `NotApplicable` to 3 and `Cancelled` to 130.
 - **Acceptance** (T11, T12): the classification and the instance-entry warning.
 - **Caveat** (N5): an instance-entry execution records empty arguments.
@@ -233,6 +239,14 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 - **Requirements** (R13): the check runs once per run, whatever the entry; a registered command with an invalid output declaration is refused at registration, and an unregistered instance fails its first execution; `data()` is neither consulted nor replaced.
 - **Acceptance** (T17).
 - **Caveat**: a parent that returns a child's result unchanged accepts the child's outputs into its own result, so it must declare them too (§6.9); the history keeps status and message only, never the outputs.
+
+### 3.1.16 F16 GUI parameter form
+
+- **Behaviour**: `gui::executeCommandFromUi(name)` is the entry a command-bearing control (ribbon button, ribbon action, Backstage item) uses. It resolves the target at dispatch, reads the declaration from the registration cache, and - when that declaration is non-empty - shows a `gui::CommandParameterDialog` built from it: one row per parameter of the chosen set, labelled by the parameter's description (falling back to its name), pre-filled from `default_value` written with `CommandValue::toString()`, and edited by the widget its kind names - text for `String`, a whole-number field for `Integer`, a number field for `Double`, an `x,y,z` field for `Point3d`, a drop-down of the declared `choices` for `Choice`, and a path field with a Browse button for `File`, `OutputFile` (save dialog) and `Directory`. Several parameter sets put a set drop-down above the rows and rebuild them from the chosen set's declaration. Accepting produces the text entry's record - the discriminant unless the set is the default one, then `--name value` in declaration order - and dispatches it; cancelling dispatches nothing, and a command that declares nothing is dispatched without a form.
+- **Constraints** (C9, C10): the form adds no grammar - it neither parses a command line nor converts values by its own rule; the one check it makes itself is that a required field is not blank, because the field is what knows. An empty optional field is omitted, so absence still reads `std::nullopt`; a Choice with no default carries an explicit "not set" entry for the same reason.
+- **Requirements** (R9): the declaration is read through `commandParameters()`, so showing the form instantiates nothing; the values a click sends are exactly the values `getStringAsync`-style prompts and the CLI produce.
+- **Acceptance** (T18).
+- **Caveat**: a whole-number editor always holds a value, so an optional `Integer` is sent with the number it shows; declare a default when "absent" has to stay expressible (N7). The form cannot see a path parameter's file filter (the declaration does not carry one), so a Browse offers every file and the command refuses an unusable one.
 
 ## 4. Public Interface
 
@@ -269,6 +283,8 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 | `executeCommandAsync(Command*, target)` | the instance entry, taking no arguments and parsing nothing |
 | `CommandExecutionContext::arguments()` | this execution's arguments, read-only |
 | `CommandExecutionContext::executeChild(name)` / `executeChild(name, args)` | nested child by name, without or with arguments; the value shape is validated like any name entry |
+| `gui::executeCommandFromUi(name)` | the GUI item entry: asks for the declared parameters through the generated form, then dispatches the answer; cancelling dispatches nothing |
+| `gui::CommandParameterDialog` | the form itself: `setDeclaration(title, sets)` then `ask()` -> `std::optional<CommandArguments>`; a host that wants the values without running the command uses it directly |
 
 ### 4.4 Manager queries and the outcome
 
@@ -293,7 +309,7 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 | C6 | A set's parameters fix the token count and kinds; the discriminant is the first token; a second discriminant is refused; exactly one unambiguous shorthand remains. |
 | C7 | A declared command reads values through `CommandArguments` only; the instance entry bypasses parsing and fills no defaults. |
 | C8 | Argument grammar errors are `InvalidArguments` before the command exists; a present-but-wrong token is never re-prompted. |
-| C9 | Prompting happens only through `executeCommandLineAsync()` and only when `CommandContext::interactive`; any other entry answers `InvalidArguments` plus usage. |
+| C9 | Prompting happens only in two entries: `executeCommandLineAsync()` (only when `CommandContext::interactive`) and `gui::executeCommandFromUi()` (only where the command declares parameters, through the generated form). Any other entry answers `InvalidArguments` plus usage. |
 | C10 | The canonical form is the discriminant (unless the default set) then `--name value` in declaration order; enum values use the declared spelling; an undeclared command records its tokens unchanged. |
 | C11 | A declaration is validated at registration: names, short names and positions unique within a set; at most one default set; with several sets every non-default one names itself; a required parameter has no default; a default and every choice match the kind; a `Choice` declares unique, non-empty choices; `--help` / `-h` are reserved and may not be declared; a registration with an invalid declaration is refused. |
 | C12 | A text pipeline is not part of this design. `CommandResult::data()` is an opaque host payload: never an argument channel and never a declared output (F15). |
@@ -325,6 +341,7 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 | N4 | One execution has one canonical argument record, whichever carrier built it. |
 | N5 | An instance-entry execution records empty arguments. |
 | N6 | A prompt answer becomes a normal value: it enters the canonical form and a replay never asks again. |
+| N7 | A form row that holds nothing is omitted from the call, not sent as empty text; a numeric row always holds a value and is always sent. |
 
 ## 6. Caveats and Traps
 
@@ -356,7 +373,7 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 
 - How it fails: a C++ caller or a one-shot CLI run blocks on a terminal nobody is watching, and a CI job hangs instead of failing.
 - How to detect it: the process is idle with no command running; the process was started with a pipe or `--non-interactive`.
-- How to prevent it: prompt only in the text entry (C9); a programmatic missing parameter answers `InvalidArguments` with the usage.
+- How to prevent it: prompt only in the text entry or the GUI form (C9); a programmatic missing parameter answers `InvalidArguments` with the usage.
 
 ### 6.6 A short option looking like a negative number
 
@@ -426,12 +443,13 @@ Boundary: the kind states direction, not policy: overwrite confirmation and the 
 | T15 | canonical round-trip | `TypedValuesReachTheCommandThroughTheSameValidator`, `TheCanonicalRecordReplaysToTheSameValues` |
 | T16 | command line bound | a line of 8192 characters runs and 8193 answers `InvalidArguments`; a typed carrier whose value spellings sum to the bound behaves the same; an undeclared command is covered; the refused call builds no instance, fires no event and enters no history (evidence: `TheCommandLineBoundIsExact`, `ATypedCallObeysTheSameBound`, `AnUndeclaredCommandAlsoObeysTheCommandLineBound`, `AnOverLongCommandLineIsRefusedBeforeTheCommandExists`) |
 | T17 | declared outputs | a produced value is read by its declared name and kind; an undeclared name, a wrong kind and a value without content fail the run, and the failed result is what the event and the history record; an absent output is legal; a repeated name keeps the last value; a cancelled run keeps the values it produced; an invalid declaration is refused at registration and fails an instance's first run; a parent reads a child's output and a forwarded one must be declared (evidence: `CommandResultCarriesNamedOutputs`, `DeclaredOutputsTravelWithTheResult`, `AParentReadsAChildsDeclaredOutput`, `AnUndeclaredOutputFailsTheExecution`, `AnOutputOfTheWrongKindFailsTheExecution`, `AnAbsentDeclaredOutputIsNotAFailure`, `TheLastValueOfARepeatedOutputWins`, `OutputsOfACancelledRunAreKept`, `AnInvalidOutputDeclarationIsRefusedAtRegistration`, `AnInstanceWithAnInvalidOutputDeclarationFailsItsFirstRun`, `AForwardedChildOutputMustBeDeclaredByTheParent`) |
+| T18 | GUI parameter form | the form sends the declared defaults, sends what the user typed (a space stays inside one token), keeps itself open on a blank required field, omits an unset optional choice, and names the chosen set's discriminant; a command item runs a declared command with the form's values and an undeclared one without a form (evidence: `CommandParameterDialogTest.*`, `ACommandItemAsksForTheDeclaredParametersAndRunsThem`, `ACommandWithoutParametersRunsWithoutAForm`) |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-F1-F4 (tokenising, the carrier, history/events, the text entry), the declared model F7-F10, F12, generated help and completion F11, child arguments F13, the command-line length bound F14 and declared outputs F15 are in the tree; `test_createbox` is the first consumer of a declaration and its hand parser is gone, the demo parent `test_nested_progress` runs `test_nested_child` with a typed `steps` value and reads the child's declared `steps_completed`, and the console host is the first HOST consumer: it prints every declared output with the result (`app-vntest-cli.md` F5, T27) (T1, T2, T3, T5, T6, T7, T8 closed). `executeChild(name)` and `executeChild(name, args)` validate through the same funnel and never prompt.
+F1-F4 (tokenising, the carrier, history/events, the text entry), the declared model F7-F10, F12, generated help and completion F11, child arguments F13, the command-line length bound F14, declared outputs F15 and the GUI parameter form F16 are in the tree; `test_createbox` is the first consumer of a declaration and its hand parser is gone, the demo parent `test_nested_progress` runs `test_nested_child` with a typed `steps` value and reads the child's declared `steps_completed`, the console host is the first HOST consumer: it prints every declared output with the result (`app-vntest-cli.md` F5, T27), and a GUI command item reaches the same values through the generated form (`meshstudio`'s ribbon, `.ai/design/meshstudio.md` F9) (T1, T2, T3, T5, T6, T7, T8 closed). `executeChild(name)` and `executeChild(name, args)` validate through the same funnel and never prompt.
 
 ### 9.2 Known gaps and backlog
 

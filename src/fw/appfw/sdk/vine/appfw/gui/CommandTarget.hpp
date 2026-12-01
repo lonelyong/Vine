@@ -80,4 +80,20 @@ inline DocumentView* targetView(const vn::appfw::CommandTarget& target)
     return obj_cast<DocumentView>(target.view);
 }
 
+/**
+ * @brief Runs a command from a command-bearing control: asks for its declared parameters, then dispatches it.
+ *
+ * @details
+ * - This is the GUI's entry of the invocation matrix (`appfw-command-arguments.md` F12): the target is resolved at
+ *   dispatch, the declaration is read from the registration cache (never by instantiating the command), and a
+ *   command that declares parameters is asked through a `CommandParameterDialog` built from that declaration, so
+ *   the values a click sends are the values the CLI can send. A command that declares none is dispatched as before.
+ * - The arguments the form produces are tokens in the text entry's shape (the set discriminant plus `--name value`),
+ *   so the one validator dispatch owns decides whether the call fits - the form keeps no grammar of its own.
+ * - Cancelling the form dispatches nothing: an empty call is not what the user meant either.
+ *
+ * @param command Command or alias name the control names; an empty name does nothing.
+ */
+VN_APPFW_API void executeCommandFromUi(const String& command);
+
 VN_APPFWGUI_NS_END

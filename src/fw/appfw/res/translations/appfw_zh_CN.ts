@@ -122,8 +122,10 @@
     <message>
         <source>Built against</source>
         <translation>构建框架</translation>
-    </message>
-    <message>
+    </message>    <message>
+        <source>Browse…</source>
+        <translation>浏览…</translation>
+    </message>    <message>
         <source>Can create</source>
         <translation>可新建</translation>
     </message>
@@ -736,6 +738,10 @@
         <translation>来源：</translation>
     </message>
     <message>
+        <source>Parameter set:</source>
+        <translation>参数集：</translation>
+    </message>
+    <message>
         <source>Starting</source>
         <translation>正在启动</translation>
     </message>
@@ -916,6 +922,14 @@
         <translation>长度需在 %1 ~ %2 之间</translation>
     </message>
     <message>
+        <source>must be a number</source>
+        <translation>必须是数字</translation>
+    </message>
+    <message>
+        <source>must be three numbers x,y,z</source>
+        <translation>必须是三个数字 x,y,z</translation>
+    </message>
+    <message>
         <source>one option must be selected</source>
         <translation>必须选择一项</translation>
     </message>
@@ -954,6 +968,10 @@
     <message>
         <source>Parameter set</source>
         <translation>参数集</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>参数</translation>
     </message>
     <message>
         <source>command line is longer than %1 characters</source>

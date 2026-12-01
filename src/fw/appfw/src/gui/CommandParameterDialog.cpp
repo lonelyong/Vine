@@ -1,0 +1,479 @@
+#include <vine/appfw/gui/CommandParameterDialog.hpp>
+
+#include <QComboBox>
+#include <QDialog>
+#include <QDoubleValidator>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStringList>
+#include <QVBoxLayout>
+
+#include <cmath>
+#include <limits>
+#include <utility>
+
+#include "Convert.hpp"
+#include "GuiText.hpp"
+#include "WindowData.hpp"
+
+VN_APPFWGUI_NS_BEGIN
+
+namespace
+{
+
+/// One built row: the parameter it edits and the widget that holds the answer.
+struct ParameterRow {
+    const CommandParameter* parameter = nullptr; ///< Borrowed from the dialog's copy of the declaration.
+    QWidget*                editor     = nullptr; ///< The field widget; owned by the form's container.
+    QLineEdit*              text       = nullptr; ///< Set for a kind edited as text, a path row's inner edit included.
+    QSpinBox*               spin       = nullptr; ///< Set for an integer row.
+    QComboBox*              choice     = nullptr; ///< Set for a choice row.
+    bool                    has_unset  = false;   ///< Whether the choice row offers "not set" (optional, no default).
+};
+
+/// The text a row shows as its label: the declaration's description, else the parameter's own name.
+///
+/// @param parameter Parameter the row edits.
+/// @return The label.
+QString rowLabel(const CommandParameter& parameter)
+{
+    return Convert::toQString(parameter.description.empty() ? parameter.name : parameter.description);
+}
+
+/// Names the problem of one row, so the message says which field it is about.
+///
+/// @param parameter Parameter the row edits.
+/// @param problem   What is wrong with the row's value.
+/// @return The two parts, separated by a colon.
+QString rowProblem(const CommandParameter& parameter, const QString& problem)
+{
+    return rowLabel(parameter) + translate("appfw", ": ") + problem;
+}
+
+/// The text a parameter's default writes into its row; empty when it declares none.
+///
+/// @param parameter Parameter the row edits.
+/// @return The canonical spelling of the default (CommandValue::toString()), or an empty string.
+QString defaultText(const CommandParameter& parameter)
+{
+    return parameter.default_value.has_value() ? Convert::toQString(parameter.default_value->toString()) : QString();
+}
+
+/// Builds one path row: the text field plus the button that opens the dialog the kind names.
+///
+/// @param parent    Parent widget of the row.
+/// @param parameter Parameter the row edits; its kind picks the dialog.
+/// @param editor    Receives the field widget to place in the form.
+/// @param text      Receives the line edit the value is read from.
+void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& editor, QLineEdit*& text)
+{
+    auto* row = new QWidget(parent);
+    auto* lay = new QHBoxLayout(row);
+    lay->setContentsMargins(0, 0, 0, 0);
+
+    auto* edit = new QLineEdit(row);
+    edit->setText(defaultText(parameter));
+
+    auto* browse = new QPushButton(translate("appfw", "Browse…"), row);
+    browse->setAutoDefault(false);
+
+    QObject::connect(browse, &QPushButton::clicked, edit, [edit, kind = parameter.kind, label = rowLabel(parameter)] {
+        QString chosen;
+        switch (kind) {
+        case CommandParameterKind::Directory: chosen = QFileDialog::getExistingDirectory(edit, label, edit->text()); break;
+        case CommandParameterKind::OutputFile: chosen = QFileDialog::getSaveFileName(edit, label, edit->text()); break;
+        default: chosen = QFileDialog::getOpenFileName(edit, label, edit->text()); break;
+        }
+        if (!chosen.isEmpty()) {
+            edit->setText(chosen);
+        }
+    });
+
+    lay->addWidget(edit, 1);
+    lay->addWidget(browse);
+
+    editor = row;
+    text   = edit;
+}
+
+/// Builds the row of one parameter: the widget its kind names, pre-filled from its default.
+///
+/// @param parent    Parent widget of the row.
+/// @param parameter Parameter the row edits.
+/// @return The row, with the editor fields it uses set.
+ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter)
+{
+    ParameterRow row;
+    row.parameter = &parameter;
+
+    switch (parameter.kind) {
+    case CommandParameterKind::String: {
+        auto* edit = new QLineEdit(parent);
+        edit->setText(defaultText(parameter));
+        row.text   = edit;
+        row.editor = edit;
+        break;
+    }
+    case CommandParameterKind::Integer: {
+        auto* spin = new QSpinBox(parent);
+        spin->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+        if (parameter.default_value.has_value()) {
+            if (const int* number = parameter.default_value->integerValue()) {
+                spin->setValue(*number);
+            }
+        }
+        row.spin   = spin;
+        row.editor = spin;
+        break;
+    }
+    case CommandParameterKind::Double: {
+        auto* edit      = new QLineEdit(parent);
+        auto* validator = new QDoubleValidator(edit);
+        // The validator and the reader must agree on the decimal point: the row is read with QString::toDouble(),
+        // which is the "C" locale, so a locale-aware validator would refuse the very text that reader accepts.
+        validator->setLocale(QLocale::c());
+        validator->setNotation(QDoubleValidator::ScientificNotation);
+        validator->setRange(-std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), 17);
+        edit->setValidator(validator);
+        edit->setText(defaultText(parameter));
+        row.text   = edit;
+        row.editor = edit;
+        break;
+    }
+    case CommandParameterKind::Point3d: {
+        auto* edit = new QLineEdit(parent);
+        edit->setPlaceholderText(QStringLiteral("x,y,z"));
+        edit->setText(defaultText(parameter));
+        row.text   = edit;
+        row.editor = edit;
+        break;
+    }
+    case CommandParameterKind::File:
+    case CommandParameterKind::OutputFile:
+    case CommandParameterKind::Directory: buildPathRow(parent, parameter, row.editor, row.text); break;
+    case CommandParameterKind::Choice: {
+        auto* combo = new QComboBox(parent);
+        // An optional choice with no default may be left unset: that entry is what keeps "absent" expressible, so
+        // the command still reads std::nullopt instead of the first declared spelling.
+        if (!parameter.required && !parameter.default_value.has_value()) {
+            combo->addItem(translate("appfw", "(Not set)"));
+            row.has_unset = true;
+        }
+        for (const String& choice : parameter.choices) {
+            combo->addItem(Convert::toQString(choice));
+        }
+        if (parameter.default_value.has_value()) {
+            const QString wanted = defaultText(parameter);
+            const int     index  = combo->findText(wanted, Qt::MatchFixedString);
+            if (index >= 0) {
+                combo->setCurrentIndex(index);
+            }
+        }
+        row.choice = combo;
+        row.editor = combo;
+        break;
+    }
+    }
+    return row;
+}
+
+/// Reads one row back as the value it holds.
+///
+/// @details
+/// - An empty field answers "not provided" rather than an empty string, so an absent optional parameter keeps its
+///   meaning; a required one is refused here, because the form is the place that knows the field was left blank.
+/// - The text of a number and of a point is converted into a typed value, which the arguments carry through
+///   CommandValue::toString(): what the command receives is exactly what the row showed.
+///
+/// @param row      Row to read.
+/// @param provided Receives whether the row holds a value at all.
+/// @param value    Receives the value when the row holds one.
+/// @param error    Receives the problem when the row's text cannot be read as its kind.
+/// @return true when the row is readable, false when the message should be shown instead.
+bool readRow(const ParameterRow& row, bool& provided, CommandValue& value, QString& error)
+{
+    const CommandParameter& parameter = *row.parameter;
+    provided                          = false;
+
+    if (row.choice != nullptr) {
+        const int index = row.choice->currentIndex();
+        if (index < 0 || (row.has_unset && index == 0)) {
+            if (parameter.required) {
+                error = rowProblem(parameter, translate("appfw", "one option must be selected"));
+                return false;
+            }
+            return true;
+        }
+        provided = true;
+        value    = CommandValue(Convert::fromQString(row.choice->currentText()));
+        return true;
+    }
+
+    if (row.spin != nullptr) {
+        // A whole-number editor always holds a number, so an optional integer is sent with the value it shows.
+        provided = true;
+        value    = CommandValue(row.spin->value());
+        return true;
+    }
+
+    const QString raw  = row.text != nullptr ? row.text->text() : QString();
+    const QString text = raw.trimmed();
+    if (text.isEmpty()) {
+        if (parameter.required) {
+            error = rowProblem(parameter, translate("appfw", "cannot be empty"));
+            return false;
+        }
+        return true;
+    }
+
+    switch (parameter.kind) {
+    case CommandParameterKind::String:
+    case CommandParameterKind::File:
+    case CommandParameterKind::OutputFile:
+    case CommandParameterKind::Directory: {
+        // Text and a path travel exactly as typed: only the emptiness check above ignores surrounding blanks.
+        provided = true;
+        value    = CommandValue(Convert::fromQString(raw));
+        return true;
+    }
+    case CommandParameterKind::Double: {
+        bool         readable = false;
+        const double number   = text.toDouble(&readable);
+        if (!readable || !std::isfinite(number)) {
+            error = rowProblem(parameter, translate("appfw", "must be a number"));
+            return false;
+        }
+        provided = true;
+        value    = CommandValue(number);
+        return true;
+    }
+    case CommandParameterKind::Point3d: {
+        const QStringList parts = text.split(u',');
+        if (parts.size() != 3) {
+            error = rowProblem(parameter, translate("appfw", "must be three numbers x,y,z"));
+            return false;
+        }
+        double coordinates[3]{};
+        for (int axis = 0; axis < 3; ++axis) {
+            bool readable     = false;
+            coordinates[axis] = parts[axis].trimmed().toDouble(&readable);
+            if (!readable || !std::isfinite(coordinates[axis])) {
+                error = rowProblem(parameter, translate("appfw", "must be three numbers x,y,z"));
+                return false;
+            }
+        }
+        provided = true;
+        value    = CommandValue(vn::math::Point3d(coordinates[0], coordinates[1], coordinates[2]));
+        return true;
+    }
+    default: return true;
+    }
+}
+
+} // namespace
+
+VN_OBJECT_META_IMPL(CommandParameterDialog, Window)
+
+struct CommandParameterDialog::Impl : public WindowData {
+    std::vector<CommandParameterSet> sets;
+    std::vector<ParameterRow>        rows;
+
+    QVBoxLayout* root_layout  = nullptr; ///< The dialog's own layout: set row, content, message, buttons.
+    QWidget*     set_row      = nullptr; ///< The spelling drop-down's row; present only for several sets.
+    QComboBox*   set_selector = nullptr; ///< Chosen set, when the declaration holds several.
+    QWidget*     content      = nullptr; ///< Holds the form of the chosen set; rebuilt when the set changes.
+    QFormLayout* form         = nullptr; ///< The rows of the chosen set.
+    QLabel*      message      = nullptr; ///< The inline problem text; hidden while there is none.
+
+    int                             set_index = 0; ///< Chosen set, into `sets`.
+    std::optional<CommandArguments> answer;        ///< What confirm() accepted.
+};
+
+CommandParameterDialog::CommandParameterDialog(Window* owner)
+  : Window(new Impl(), new QDialog(owner != nullptr ? owner->impl<QWidget>() : nullptr))
+{
+    auto* root = impl<QDialog>();
+    root->setWindowTitle(translate("appfw", "Parameters"));
+    root->setMinimumWidth(460);
+
+    auto* data        = dptr();
+    data->root_layout = new QVBoxLayout(root);
+
+    data->message = new QLabel(root);
+    data->message->setWordWrap(true);
+    data->message->setVisible(false);
+
+    auto* buttons = new QHBoxLayout();
+    auto* ok      = new QPushButton(translate("appfw", "OK"), root);
+    auto* cancel  = new QPushButton(translate("appfw", "Cancel"), root);
+    ok->setDefault(true);
+    cancel->setAutoDefault(false);
+    buttons->addStretch();
+    buttons->addWidget(ok);
+    buttons->addWidget(cancel);
+
+    data->root_layout->addWidget(data->message);
+    data->root_layout->addLayout(buttons);
+
+    QObject::connect(ok, &QPushButton::clicked, root, [this] { confirm(); });
+    QObject::connect(cancel, &QPushButton::clicked, root, [this] { impl<QDialog>()->reject(); });
+}
+
+CommandParameterDialog::~CommandParameterDialog()
+{
+    // d is released by UIElement.
+}
+
+void CommandParameterDialog::setDeclaration(const String& title, std::vector<CommandParameterSet> sets)
+{
+    Impl* data  = dptr();
+    data->sets  = std::move(sets);
+    data->answer.reset();
+    data->set_index = 0;
+    // A call with no discriminant uses the default set; with none marked, the first set is the only candidate.
+    for (std::size_t index = 0; index < data->sets.size(); ++index) {
+        if (data->sets[index].is_default) {
+            data->set_index = static_cast<int>(index);
+            break;
+        }
+    }
+
+    auto* root = impl<QDialog>();
+    root->setWindowTitle(title.empty() ? translate("appfw", "Parameters") : Convert::toQString(title));
+
+    // The spelling drop-down outlives the rows: changing it is what triggers a rebuild, so it must not be one of the
+    // widgets the rebuild deletes.
+    if (data->sets.size() > 1) {
+        if (data->set_row == nullptr) {
+            auto* row = new QWidget(root);
+            auto* lay = new QHBoxLayout(row);
+            lay->setContentsMargins(0, 0, 0, 0);
+            lay->addWidget(new QLabel(translate("appfw", "Parameter set:"), row));
+
+            data->set_selector = new QComboBox(row);
+            lay->addWidget(data->set_selector, 1);
+
+            QObject::connect(data->set_selector, &QComboBox::currentIndexChanged, root, [this](int index) {
+                Impl* current = dptr();
+                if (index >= 0 && index < static_cast<int>(current->sets.size()) && index != current->set_index) {
+                    current->set_index = index;
+                    rebuild();
+                }
+            });
+
+            data->set_row = row;
+            data->root_layout->insertWidget(0, row);
+        }
+        const QSignalBlocker guard(data->set_selector);
+        data->set_selector->clear();
+        for (const CommandParameterSet& set : data->sets) {
+            data->set_selector->addItem(Convert::toQString(set.name));
+        }
+        data->set_selector->setCurrentIndex(data->set_index);
+    }
+    else if (data->set_row != nullptr) {
+        delete data->set_row;
+        data->set_row      = nullptr;
+        data->set_selector = nullptr;
+    }
+
+    rebuild();
+}
+
+std::optional<CommandArguments> CommandParameterDialog::ask()
+{
+    Impl* data = dptr();
+    data->answer.reset();
+    if (data->sets.empty()) {
+        return CommandArguments{};
+    }
+    if (exec() != QDialog::Accepted) {
+        return std::nullopt;
+    }
+    return data->answer;
+}
+
+void CommandParameterDialog::rebuild()
+{
+    Impl* data = dptr();
+
+    if (data->content != nullptr) {
+        delete data->content;
+        data->content = nullptr;
+        data->form    = nullptr;
+    }
+    data->rows.clear();
+
+    data->content = new QWidget(impl<QDialog>());
+    data->form    = new QFormLayout(data->content);
+    data->form->setContentsMargins(0, 0, 0, 0);
+    data->form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    if (!data->sets.empty()) {
+        const CommandParameterSet& set = data->sets[static_cast<std::size_t>(data->set_index)];
+        data->rows.reserve(set.parameters.size());
+        for (const CommandParameter& parameter : set.parameters) {
+            const ParameterRow row = buildRow(data->content, parameter);
+            data->form->addRow(rowLabel(parameter), row.editor);
+            data->rows.push_back(row);
+        }
+    }
+
+    data->root_layout->insertWidget(data->set_row != nullptr ? 1 : 0, data->content);
+}
+
+void CommandParameterDialog::confirm()
+{
+    Impl* data = dptr();
+    if (data->sets.empty()) {
+        impl<QDialog>()->accept();
+        return;
+    }
+
+    const CommandParameterSet& set = data->sets[static_cast<std::size_t>(data->set_index)];
+
+    std::vector<String> tokens;
+    if (!set.is_default && !set.name.empty()) {
+        tokens.push_back(set.name);
+    }
+
+    for (const ParameterRow& row : data->rows) {
+        bool         provided = false;
+        CommandValue value;
+        QString      error;
+        if (!readRow(row, provided, value, error)) {
+            data->message->setText(error);
+            data->message->setVisible(true);
+            return;
+        }
+        if (!provided) {
+            continue;
+        }
+        tokens.push_back(String(u8"--") + row.parameter->name);
+        tokens.push_back(value.toString());
+    }
+
+    data->message->clear();
+    data->message->setVisible(false);
+    data->answer = CommandArguments(std::move(tokens));
+    impl<QDialog>()->accept();
+}
+
+inline auto CommandParameterDialog::dptr() -> Impl*
+{
+    return static_cast<Impl*>(UIElement::d);
+}
+
+inline auto CommandParameterDialog::dptr() const -> const Impl*
+{
+    return static_cast<const Impl*>(UIElement::d);
+}
+
+VN_APPFWGUI_NS_END

@@ -9,8 +9,6 @@
 #include <optional>
 #include <utility>
 
-#include <vine/appfw/Application.hpp>
-#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 
@@ -83,13 +81,9 @@ RibbonButton::RibbonButton()
     // widget wiring its own signal: the subscription lasts as long as the widget.
     clicked
         .connect([](RibbonButton& self, EventArgs&) {
-            const String cmd = self.command();
-            if (!cmd.empty()) {
-                if (auto* app = Application::current()) {
-                    // Same rule as RibbonAction: resolve the target at dispatch and let it travel with the execution.
-                    app->commandManager()->executeDetached(cmd, resolveCommandTarget(MainWindow::current()));
-                }
-            }
+            // Same rule as RibbonAction: the target is resolved at dispatch, and a command that declares parameters
+            // is asked for them through the form its declaration generates.
+            executeCommandFromUi(self.command());
         })
         .detach();
 
