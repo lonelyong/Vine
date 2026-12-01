@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="zh_CN">
+<context>
+    <name>meshstudio</name>
+    <message>
+        <source>Cube</source>
+        <translation>立方体</translation>
+    </message>
+    <message>
+        <source>Mesh</source>
+        <translation>网格</translation>
+    </message>
+    <message>
+        <source>Mesh file: </source>
+        <translation>网格文件: </translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>模型</translation>
+    </message>
+    <message>
+        <source>Model information</source>
+        <translation>模型信息</translation>
+    </message>
+    <message>
+        <source>Mesh Studio document: a parsed mesh (read-only)</source>
+        <translation>模型查看器文档：一份解析好的网格（只读）</translation>
+    </message>
+    <message>
+        <source>No opener accepts this payload</source>
+        <translation>没有打开器接受这份载荷</translation>
+    </message>
+    <message>
+        <source>Open a mesh file (file payload)</source>
+        <translation>选一个网格文件打开（文件载荷）</translation>
+    </message>
+    <message>
+        <source>Open a test model (an in-memory mesh) for Mesh Studio and the info panel</source>
+        <translation>打开一份测试模型（内存网格），用于查看器与信息面板</translation>
+    </message>
+    <message>
+        <source>Parts</source>
+        <translation>部件数</translation>
+    </message>
+    <message>
+        <source>Preparing Mesh Studio</source>
+        <translation>正在准备模型查看器</translation>
+    </message>
+    <message>
+        <source>The application is not ready</source>
+        <translation>应用未就绪</translation>
+    </message>
+    <message>
+        <source>The opener could not read this file back</source>
+        <translation>打开器没能读回这个文件</translation>
+    </message>
+    <message>
+        <source>Title</source>
+        <translation>标题</translation>
+    </message>
+    <message>
+        <source>Triangles</source>
+        <translation>三角形数</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>类型</translation>
+    </message>
+    <message>
+        <source>User I/O is not ready</source>
+        <translation>用户 I/O 未就绪</translation>
+    </message>
+    <message>
+        <source>Vertices</source>
+        <translation>顶点数</translation>
+    </message>
+    <message>
+        <source>— (no current document)</source>
+        <translation>—（没有当前文档）</translation>
+    </message>
+    <message>
+        <source>— (not a model document)</source>
+        <translation>—（不是模型文档）</translation>
+    </message>
+    <message>
+        <source>Convert a mesh file to another format</source>
+        <translation>把网格文件转换为另一种格式</translation>
+    </message>
+    <message>
+        <source>Input mesh file</source>
+        <translation>输入网格文件</translation>
+    </message>
+    <message>
+        <source>Output mesh file</source>
+        <translation>输出网格文件</translation>
+    </message>
+    <message>
+        <source>Output format (defaults to the output file's extension)</source>
+        <translation>输出格式（默认取输出文件的扩展名）</translation>
+    </message>
+    <message>
+        <source>Binary or text output</source>
+        <translation>二进制或文本输出</translation>
+    </message>
+    <message>
+        <source>convert needs an input and an output path</source>
+        <translation>convert 需要输入与输出路径</translation>
+    </message>
+    <message>
+        <source>Unknown output format</source>
+        <translation>未知的输出格式</translation>
+    </message>
+    <message>
+        <source>Fraction of triangles to keep (0-1)</source>
+        <translation>保留的三角形比例（0-1）</translation>
+    </message>
+    <message>
+        <source>Normals across shared vertices (smooth) or per face (flat)</source>
+        <translation>共享顶点平滑法线或逐面平面法线</translation>
+    </message>
+    <message>
+        <source>Simplify the current model</source>
+        <translation>简化当前模型</translation>
+    </message>
+    <message>
+        <source>Generate normals for the current model</source>
+        <translation>为当前模型生成法线</translation>
+    </message>
+    <message>
+        <source>No model document is open</source>
+        <translation>没有打开的模型文档</translation>
+    </message>
+    <message>
+        <source>Export the current model to a file</source>
+        <translation>把当前模型导出到文件</translation>
+    </message>
+    <message>
+        <source>export needs an output path</source>
+        <translation>export 需要输出路径</translation>
+    </message>
+    <message>
+        <source>open_mesh needs an input path</source>
+        <translation>open_mesh 需要输入路径</translation>
+    </message>
+    <message>
+        <source>Open a mesh file from a path</source>
+        <translation>从路径打开网格文件</translation>
+    </message>
+</context>
+</TS>

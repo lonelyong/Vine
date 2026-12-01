@@ -171,7 +171,7 @@ constexpr const char8_t* kPluginIcon =
     u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#4c9a2a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9h18"/><path d="M7.5 12.5h4.5"/><path d="M7.5 16h7" stroke-dasharray="3,2"/></g></svg>)SVG";
 
 // 宏在**全局命名空间**展开（VN_DEFINE_MODULE_COMMAND_QUEUE() 在 vn::appfw::detail 里定义函数，
-// 要求展开位置必须包着那个命名空间），所以类名写成全限定名 —— 同 demo_plugin 与 model_viewer。
+// 要求展开位置必须包着那个命名空间），所以类名写成全限定名 —— 同 demo_plugin 与 meshstudio。
 VN_DECLARE_PLUGIN(vn::app_shell::AppShellPlugin,
                   u8"759ff6a5-21b2-43a3-bf0d-67b215e4a8f8",
                   u8"app_shell",

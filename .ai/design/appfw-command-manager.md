@@ -1,7 +1,7 @@
 # appfw's CommandManager
 
 > **Status**: current
-> **Last verified**: 2026-11-29
+> **Last verified**: 2026-12-01
 > **Scope**: command registration, the execution chain, history, disabling, the result status and carrying arguments; the dialog and the input / output are in `appfw-userio.md`.
 > **Sources**: `CommandManager.hpp`, `Command.hpp`, `CommandArguments.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -181,11 +181,13 @@ The name entry carries no caller data and the instance entry carries it in field
 
 ### 3.1.8 F8 Declared availability
 
-- **Behaviour**: `CommandRequirements::evaluate(context)` checks document presence, document type, view presence, host capability and interactive input, in that fixed order; the first failure answers `available = false` with a reason and a detail. `CommandManager` runs it before the take-over/admission step; `CommandBinding` and `--list-commands` read the cached effective requirements. A command may override `availability()` for a dynamic condition: `CommandManager::commandAvailability()` then asks it on a throwaway instance, while `declaredCommandAvailability()` stays the cheap half the listing reads.
+- **Behaviour**: `CommandRequirements::evaluate(context)` checks document presence, document type, view presence, host capability and interactive input, in that fixed order; the first failure answers `available = false` with a reason and a detail. Dispatch asks the command's `availability()` before admission; the default evaluates these requirements, while an override may add a dynamic condition. `CommandBinding` uses `commandAvailability()` to ask the same full answer on a throwaway instance; `--list-commands` uses `declaredCommandAvailability()` over cached requirements to avoid constructing every command.
 - **Constraints** (C8): the declared facts are typed data; a static refusal returns `NotApplicable` before the body; a dynamic condition is the command's own and must carry a reason.
 - **Requirements** (R8): `NeedsDocument` / `NeedsView` remain valid spellings and merge into the effective value (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); the manager, binding and CLI use the same evaluator.
+- **Requirements** (R8): `NeedsDocument` / `NeedsView` remain valid spellings and merge into the effective value (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); dispatch, binding and CLI share the declared evaluator, with the binding adding the command's dynamic answer.
 - **Acceptance** (T8): `test_appfw` requirement/refusal cases, `test_gui` binding cases, `test_cli.ListCommandsReportsRequirementsAndAvailability`, `test_cli.GuiOnlyCommandIsNotApplicable`.
 - **Caveat** (N8): a listing still reports the declared half and can differ from a dynamic refusal; the binding asks the full answer, and a change nobody announces through `notifyAvailabilityChanged()` leaves it stale (`appfw-app-hosts.md` §6.12).
+- **Caveat** (N8): a listing reports the declared half and can differ from a dynamic refusal; the binding asks the full answer, and a change nobody announces through `notifyAvailabilityChanged()` leaves it stale (`appfw-app-hosts.md` §6.12).
 
 ## 4. Public Interface
 

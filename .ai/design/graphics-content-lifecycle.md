@@ -1,7 +1,7 @@
 # graphics content lifecycle: release and caching
 
 > **Status**: current
-> **Last verified**: 2026-11-28
+> **Last verified**: 2026-12-01
 > **Scope**: host ownership of content objects, GPU residency release and caching policy, and the reclamation of upload staging.
 > **Sources**: `RenderDevice.hpp` / `RenderEngine.hpp` / `ContentImages.hpp` /
 > `vine/backend_vk/internal/FrameScratch.hpp` / `.../ContentCaches.hpp` / `.../ResidencyClaims.hpp` / `.../TargetTable.hpp`.
@@ -297,7 +297,7 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 Current design; features and interfaces are as the tables above. The reclamation half is the frame-end sweep of §2.10 (`vk-backend.md` 2.25): every cache entry
 holds its key, so a superseded shape revision and a dropped object release their residency without a host verb. F16–F22 (upload staging) have landed: the shipped
 backend's frame tail releases that batch's staging once its command buffer has completed (`ContentCaches::endFrame` → `ContentImages::releaseFrame`; zero waiting, zero idle),
-the SDK side has **no** corresponding verb, and the model viewer needs to call nothing either (the `release_render_memory` command was deleted with it).
+the SDK side has **no** corresponding verb, and MeshStudio needs to call nothing either (the `release_render_memory` command was deleted with it).
 
 ### 9.2 Known gaps / backlog
 

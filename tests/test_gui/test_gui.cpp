@@ -8107,7 +8107,7 @@ TEST(PluginLifecycleTest, ProductDisableIsPersistedApartFromTheSharedPreference)
 
     // 键的名字：带产品 id 的是产品作用域；没有产品就没有作用域，也就没有键。
     EXPECT_TRUE(vn::appfw::PluginManager::productDisabledConfigKey(vn::String()).empty());
-    EXPECT_TRUE(vn::appfw::PluginManager::productDisabledConfigKey(u8"model-viewer") == u8"plugins.disabled.model-viewer");
+    EXPECT_TRUE(vn::appfw::PluginManager::productDisabledConfigKey(u8"meshstudio") == u8"plugins.disabled.meshstudio");
 
     const vn::String& product_id = vn::appfw::PluginManager::productId();
     ASSERT_FALSE(product_id.empty()) << "测试产品声明了 product_id，才有产品作用域可写";

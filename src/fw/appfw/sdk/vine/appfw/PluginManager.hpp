@@ -267,7 +267,7 @@ class VN_APPFW_API PluginManager {
      *   no product root is scanned and a product-scoped install is refused.
      * - Set it before the first discovery; the Application does that in its constructor.
      *
-     * @param product_id Stable, lower-case, path-safe id ("vntest", "model-viewer"); empty for shared only.
+    * @param product_id Stable, lower-case, path-safe id ("vntest", "meshstudio", "robotstudio", "brepstudio"); empty for shared only.
      */
     static void setProductId(const String& product_id);
 

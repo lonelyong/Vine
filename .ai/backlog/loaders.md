@@ -7,7 +7,7 @@
 ## 1. Where point-cloud I/O lives and how it is entered
 
 - **Trigger**: a consumer that has to read or write point-cloud files appears (PCD, LAS/LAZ, E57, PTS/PTX, XYZ, or a
-  PLY with vertices only), or the model viewer has to display such a file.
+  PLY with vertices only), or MeshStudio has to display such a file.
 - **What**: open a new `pointcloudio` under `src/loaders/`, **not inside `meshio`** - that module's name says mesh, and
   letting it return a `PointCloud` violates `G4`; it is the same reason as D6 in `graphics-geometry.md` (refusing to
   make `PointCloud` a subclass of `Mesh`), only one layer up.

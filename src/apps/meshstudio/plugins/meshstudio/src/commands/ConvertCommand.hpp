@@ -1,0 +1,44 @@
+#pragma once
+
+#include <vector>
+
+#include <vine/String.hpp>
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/command_export.hpp>
+
+namespace vn::meshstudio
+{
+
+/**
+ * @brief Converts one mesh file to another format (STL, OBJ, PLY, glTF, ...).
+ *
+ * @details
+ * - The command is the shared surface of the operation: the same body runs from the GUI command palette
+ *   and from `meshstudio-cli convert a.obj b.stl`, because it takes paths rather than a document.
+ * - The output format defaults to the one the output extension names; `--format` overrides it, and
+ *   `--encoding text` asks for a text variant where the format offers both.
+ * - It declares no target requirement, so it is available in a console host with no document open.
+ */
+class ConvertCommand : public vn::appfw::Command
+{
+    VN_OBJECT_META_DECL;
+    VN_DECLARE_COMMAND(ConvertCommand, u8"convert")
+
+  public:
+    vn::String group() const override;
+
+    vn::String description() const override;
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
+
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
+};
+
+} // namespace vn::meshstudio

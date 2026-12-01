@@ -1,7 +1,7 @@
 # appfw's render view
 
 > **Status**: current
-> **Last verified**: 2026-10-23
+> **Last verified**: 2026-12-01
 > **Scope**: the host-facing side of `RenderControl` / `Viewer` / `SceneView` / `PassChain`; the surface lifetime is in `appfw-render-surface.md`, and the graphics layer's recipes and pass scheduling are in `graphics-architecture.md`.
 > **Sources**: `RenderControl.hpp`, `Viewer.hpp`, `ViewerOptions.hpp`, `SceneView.hpp`, `PassChain.hpp`.
 > **Backlog**: `../backlog/graphics.md`
@@ -120,7 +120,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 - **Behaviour**: the `RenderControl` container translates Qt events into view input, and `SceneView` pushes them to the manipulator. Picking uses `Camera::screenToWorldRay` + `RayIntersection::intersectScene`; selection, highlighting and rubber-banding are business logic.
 - **Constraints** (C5): input cannot bypass the manipulator; the route is chosen on press and captured until release; a drag end is not a click (the slop lives in the manipulator).
 - **Requirements** (R5): navigation behaviour does not change when the manipulator is swapped (a picking manipulator forwards to the inner one unchanged).
-- **Acceptance** (T5): `TheViewReceivesInputAndADragKeepsSteeringIt`, `ModelViewerTest.AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt`.
+- **Acceptance** (T5): `TheViewReceivesInputAndADragKeepsSteeringIt`, `MeshStudioTest.AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt`.
 - **Caveat** (N5): clicking empty space is a legitimate deselection, and the original material pointers captured before the selection must be handed back.
 
 ### 3.1.6 F6 Several 3D documents, each with its own device
@@ -128,7 +128,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 - **Behaviour**: each 3D document has its own `RenderControl` (its own surface / session / device / pipeline); only the DockPanel and ribbon shell are shared at application level.
 - **Constraints** (C6): an attach that cannot be served (no presenting device, unusable surface) is reported through `deviceFailureMessage()` / `failureReason()`, never as an exception; there is no device-count ceiling.
 - **Requirements** (R6): an attach failure must carry its reason and must not escape to the event loop.
-- **Acceptance** (T6): `ModelViewerTest.EachDocumentViewOwnsItsOwnRenderArea`.
+- **Acceptance** (T6): `MeshStudioTest.EachDocumentViewOwnsItsOwnRenderArea`.
 - **Caveat** (N6): every document still owns its device, so N documents cost N devices' worth of memory and compilation until `Device : Engine = 1 : N` lands (S10b, not built).
 
 ## 4. Public Interface
@@ -245,7 +245,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | T3 | a rebuild carries the run-time choices | `ARebuildCarriesTheLiveChainsRuntimeChoices` |
 | T4 | a host main pass takes over, releasing the view | `AHostPassTakesTheAreaAndTheViewerStandsDown`, `ReleasingTheViewTakesItOutOfTheArea` |
 | T5 | input reaches the view, a drag keeps steering | `TheViewReceivesInputAndADragKeepsSteeringIt` |
-| T6 | each document view has its own render area | `ModelViewerTest.EachDocumentViewOwnsItsOwnRenderArea` |
+| T6 | each document view has its own render area | `MeshStudioTest.EachDocumentViewOwnsItsOwnRenderArea` |
 | T7 | one view with two panes: the target carries the view and the view answers which pane counts | `DocumentViewTest.AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast` |
 
 ## 9. Status and Evolution
@@ -290,4 +290,4 @@ New code uses the interface of §4 only.
 ### 10.3 External material
 
 - Host usage: `docs/guides/render-views.md`
-- The reference picking implementation: `src/apps/model-viewer/plugins/model_viewer/src/ModelRenderView.hpp`
+- The reference picking implementation: `src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp`

@@ -1,7 +1,7 @@
 # graphics geometry: channels, primitives, instances, revision
 
 > **Status**: current
-> **Last verified**: 2026-11-28
+> **Last verified**: 2026-12-01
 > **Scope**: the `Geometry` channel set, one `Primitive` draw, instance streams, revision and storage sharing.
 > **Sources**: `Geometry.hpp` / `Primitive.hpp` / `Buffer.hpp` / `ShaderAbi.hpp` / `Mesh.hpp`.
 > **Backlog**: `../backlog/graphics.md`
@@ -166,7 +166,7 @@ primitive carries, and these sentences say what it deliberately does not.
 
 - **Behaviour**: `face_offsets` start at 0 and end at the corner count, giving each face's boundary; indices and offsets are given together as a whole by `setIndices()` / `setFaceOffsets()`; `toTriangleMesh()` generates an independent triangle mesh as a triangle fan and copies the vertex attributes and the name.
 - **Constraint** (C7): offsets are monotonically non-decreasing with at least three corners per face; indexed corners must fall within the vertex range.
-- **Requirement** (R6): graphics, meshio and the model viewer's statistics reuse the explicit conversion; when the offsets are invalid the conversion must not access their face data.
+- **Requirement** (R6): graphics, meshio and MeshStudio's statistics reuse the explicit conversion; when the offsets are invalid the conversion must not access their face data.
 - **Acceptance** (T8): `MeshShapeTest.MixedMeshValidatesOffsetsAndConvertsToTriangleMesh` and `MeshShapeTest.MixedMeshWithSeveralFacesConvertsEveryFace`.
 
 **Contract**:
@@ -339,10 +339,10 @@ primitive carries, and these sentences say what it deliberately does not.
 | R3 | Bounding-box / pick identity = `geometry + primitiveIndex + instanceIndex`. |
 | R4 | Robot IO accepts `TriangleMesh` and float primitives only, with no double variant left behind. |
 | R5 | graphics and meshio validate the mesh before consuming it and reuse the `toTriangleMesh()` conversion interface. |
-| R6 | The model viewer's statistics and export reuse the explicit conversion; when the offsets are invalid the conversion must not access their face data. |
+| R6 | MeshStudio's statistics and export reuse the explicit conversion; when the offsets are invalid the conversion must not access their face data. |
 | R7 | A point cloud's normal/colour channels are consumed only when their length equals `pointCount()`, and are otherwise dropped rather than re-indexed (the same rule as N11). |
 | R8 | When bulk rays are needed, build the tree once with `Mesh::buildBvh()` and then query, rather than scanning triangles linearly inside the picking loop. |
-| R9 | The draw frame's tree is explicitly `prepareBvh()`ed before interaction starts; several draws over one index segment share one tree; `geometryFromMesh()` adopts the mesh's tree, and a triangulated Quad/Mixed adopts nothing. The first consumer is the model viewer: it calls it once per draw with ≥512 triangles when building the scene (the threshold is its policy, `kPickTreeTriangleCount`). |
+| R9 | The draw frame's tree is explicitly `prepareBvh()`ed before interaction starts; several draws over one index segment share one tree; `geometryFromMesh()` adopts the mesh's tree, and a triangulated Quad/Mixed adopts nothing. The first consumer is MeshStudio: it calls it once per draw with ≥512 triangles when building the scene (the threshold is its policy, `kPickTreeTriangleCount`). |
 | R10 | A coordinate-frame marker states its own white diffuse material, so its vertex colours are what reaches the frame; shading it like its content is the caller's explicit choice. |
 
 ### 5.3 Invariants (N#)
@@ -404,7 +404,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | D4 | Per-instance material / colour / layer / order / culling | One draw's instances share these; wait for a real need. |
 | D5 | GPU indirect / automatic batching | No consumer; instancing only solves "N copies of one geometry". |
 | D6 | Making the point cloud a `Mesh` subclass | `geometryFromShape()` and the exporters would see a mesh with no faces, and neither the name nor the behaviour would match (`G1`, `G4`); a point cloud is an independent `Shape` (F31). |
-| D7 | Building a tree on `TriangleMesh` only | `QuadMesh` / `MixedMesh` are independent consumers (the model viewer, meshio) and could only query after `toTriangleMesh()` copied one (`G1`, `G10`); triangle identity therefore moved up to `Mesh` (2.8). |
+| D7 | Building a tree on `TriangleMesh` only | `QuadMesh` / `MixedMesh` are independent consumers (MeshStudio, meshio) and could only query after `toTriangleMesh()` copied one (`G1`, `G10`); triangle identity therefore moved up to `Mesh` (2.8). |
 | D8 | A tree in `float`, the same precision as the vertices | Query rays are `Rayd` in every consumer, and narrowing to float for box tests loses the precision a small leaf box needs far from the origin and misses hits (`G4`, `G10`); widening float vertices into a box is exact, so only the tree is double. |
 | D9 | Materialising each triangle into a numeric type before building | Building has to sweep anyway, and materialising only adds a copy that must be invalidated in step with the mesh; `triangleCorners()` can compute it by rule (`G10`, `G13`). |
 | D10 | Adding a `Role` / `GeometryRole` enum to `Geometry` to declare "this draw is a surface" | That concept is already called `Topology` (`isTriangleTopology()` is the single criterion, `G1`); a declaration disagreeing with the derivation is unobservable, whereas `prepareBvh()`'s return value and `bvh()`'s `nullptr` do not lie (`G11`); and the use changes at run time (a tree is only needed once selection mode is on). |
@@ -426,7 +426,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | T9 | The box cache and the revision contract; `MeshShapeTest.TheCachedBoxFollowsTheVertices`, `MeshShapeTest.TheRevisionIsReportedByTheHolderNotByASetter`, `PkgIOTest.EditedMeshIsRefusedWhenThePackageIsFinallyWritten`. |
 | T10 | Point cloud: an empty cloud is unusable, three-scalar packing and buffer identity, independent channels, a position change clears the box cache; `PointCloudTest`. |
 | T11 | Triangle indices in the same order as `toTriangleMesh()`, one primitive per triangle, ray-picking pruning, invalidation rules, no tree for an invalid mesh, accepting a foreign tree; `MeshBvhTest.cpp` (in `tests/test_geom_spatial`). |
-| T12 | The draw frame's tree: a hand-built geometry can build one and use it for picking, hits and `triangleIndex` are the same with and without a tree, the triangle test count drops, the same key shares, mesh source geometry adopts, a triangulated Quad adopts nothing; `tests/test_graphics/GraphicsTest.cpp`'s `GeometryTest.*Tree*` / `RayIntersectionTest.APreparedTree*`. The model viewer prepares the trees of large draws when it builds the scene: `ModelViewerTest.ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt`. |
+| T12 | The draw frame's tree: a hand-built geometry can build one and use it for picking, hits and `triangleIndex` are the same with and without a tree, the triangle test count drops, the same key shares, mesh source geometry adopts, a triangulated Quad adopts nothing; `tests/test_graphics/GraphicsTest.cpp`'s `GeometryTest.*Tree*` / `RayIntersectionTest.APreparedTree*`. MeshStudio prepares the trees of large draws when it builds the scene: `MeshStudioTest.ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt`. |
 | T13 | Markers: three arrows are one primitive and one draw, each tip reaches the styled length, each arrow carries its own vertex colour, a mask leaves the other arrows out, an empty style draws nothing, and two markers of one style share their vertex and index buffers while hiding one leaves the other visible; `AxesMarkerTest.*` and `AxisGizmoTest.BuildsOneAxesMarker`. |
 
 ## 9. Status and Evolution

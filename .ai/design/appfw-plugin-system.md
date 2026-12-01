@@ -1,7 +1,7 @@
 # appfw's plugin system
 
 > **Status**: current
-> **Last verified**: 2026-11-30
+> **Last verified**: 2026-12-01
 > **Scope**: plugin discovery / loading / unloading, dependencies, configuration persistence, metadata and the ABI handshake.
 > **Sources**: `Plugin.hpp`, `PluginManager.hpp`, `tests/test_appfw`, `tests/test_gui` (`PluginLifecycleTest`).
 > **Backlog**: none (open items are in `../backlog/`)
@@ -405,7 +405,7 @@ Discovery, loading, disabling, skipping and unloading, the configuration and dat
 
 Compatibility is answered in two steps: the ABI handshake decides whether this host may read the plugin's metadata, and the plugin's declared framework release (`PluginInfo::min_framework_version`) decides whether this host may run it. Both refusals are `Unavailable` with the reason, and both are decided from the metadata blob without mapping the module (§2.8, §2.9).
 
-A plugin's own vocabulary is namespaced by the plugin, never by the framework: `app_shell` declares `vn::app_shell`, `test_plugin` `vn::test_plugin`, and the content plugins follow the same rule (`vn::demo`, `vn::model_viewer`). `vn::appfw` holds only the SDK vocabulary a plugin derives from (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`), so a reader can tell the plugin's classes from the framework's by the namespace alone (`G1`). The entry points `VN_DECLARE_PLUGIN` defines stay at **global scope** with the class named in full, because the macro also defines the module's command queue inside `vn::appfw::detail` and a namespace can only be reopened from an enclosing one.
+A plugin's own vocabulary is namespaced by the plugin, never by the framework: `app_shell` declares `vn::app_shell`, `test_plugin` `vn::test_plugin`, and the content plugins follow the same rule (`vn::demo`, `vn::meshstudio`). `vn::appfw` holds only the SDK vocabulary a plugin derives from (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`), so a reader can tell the plugin's classes from the framework's by the namespace alone (`G1`). The entry points `VN_DECLARE_PLUGIN` defines stay at **global scope** with the class named in full, because the macro also defines the module's command queue inside `vn::appfw::detail` and a namespace can only be reopened from an enclosing one.
 
 ### 9.2 Known gaps / backlog
 

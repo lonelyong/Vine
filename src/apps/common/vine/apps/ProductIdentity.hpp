@@ -22,11 +22,11 @@ namespace vn::apps {
  * a front end.
  */
 struct ProductIdentity {
-    /// Display name (`AppInfo::name`): "Vine Test" for the GUI, "Vine Test CLI" for the console front end, "Vine Model
-    /// Viewer" for the model-viewer product.
+    /// Display name (`AppInfo::name`): "Vine Test" for the GUI, "Vine Test CLI" for the console front end, and
+    /// "Vine Mesh Studio" for the meshstudio product.
     String display_name;
 
-    /// Product plugin domain id ("vntest", "model-viewer"); empty selects the shared plugin domain only.
+    /// Product plugin domain id ("vntest", "meshstudio"); empty selects the shared plugin domain only.
     String product_id;
 
     /// One-line description shown by the about surfaces; empty leaves the description unset.

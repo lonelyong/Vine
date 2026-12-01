@@ -493,7 +493,7 @@ vn::intrusive_ptr<Material> ModelBuilder::makeMaterial(const aiMaterial& source)
     // loader creates one named AI_DEFAULT_MATERIAL_NAME with a white diffuse AND a white specular. That specular
     // maps to metallic 1 in the engine's material (graphics-material.md 3.6), i.e. a perfect metal, and a metal's
     // diffuse lobe is weighted out - so an untextured solid would shade black wherever there is no environment map.
-    // "No material" is a case every consumer already handles (the model viewer's grey fallback included), so the
+    // "No material" is a case every consumer already handles (MeshStudio's grey fallback included), so the
     // entry keeps it rather than a material the file never stated.
     aiString   name;
     const bool named = source.Get(AI_MATKEY_NAME, name) == AI_SUCCESS && name.length > 0;

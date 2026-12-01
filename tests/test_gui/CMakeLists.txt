@@ -16,12 +16,12 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # header below) so its unit test can include it directly.
                                              ${CMAKE_SOURCE_DIR}/src/apps/vntest/plugins/demo_plugin/src
                                              # ModelDocument.hpp / ModelInfoPanel.hpp / TestModelData.hpp /
-                                             # MeshFileOpener.hpp of the model_viewer plugin: the info panel is a
+                                             # MeshFileOpener.hpp of the meshstudio plugin: the info panel is a
                                              # header-only Control (no metadata, no signals) and the file opener is
                                              # a header-only function precisely so this test can drive them
                                              # without loading the plugin - the plugin's load() registers exactly
                                              # those functions.
-                                             ${CMAKE_SOURCE_DIR}/src/apps/model-viewer/plugins/model_viewer/src
+                                             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src
                                              # ShadingModeCommands.hpp of the shared shell: the display
                                              # commands live there, and the cases include the plugin's
                                              # own path.
@@ -32,14 +32,14 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # includes the private Qt coroutine glue.
                                              ${CMAKE_SOURCE_DIR}/src/fw/appfw/src)
 
-# The model_viewer cases register the plugin's OWN openers, and registerOpener<T> needs T's metadata
+# The meshstudio cases register the plugin's OWN openers, and registerOpener<T> needs T's metadata
 # (it reads the Type to bind the payload to a document type). A payload type's metadata must exist
 # exactly once per process - a second Type for the same C++ type throws ITEM_ALREADY_EXISTS - so the
 # case takes it from the plugin's source rather than loading the plugin. That is only safe because
-# nothing here dlopens model_viewer (the sandbox cases load app_shell / test_plugin): if one ever
+# nothing here dlopens meshstudio (the sandbox cases load app_shell / test_plugin): if one ever
 # does, the payload metadata has to move out of this target again.
 target_sources(${TEST_NAME}
-    PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/model-viewer/plugins/model_viewer/src/ModelPayload.cpp
+    PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/ModelPayload.cpp
             # The shell's display commands: the cases register and run them through a REAL command manager
             # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is
@@ -64,7 +64,7 @@ target_link_libraries(${TEST_NAME}
     # The command cases assert on the LOG LEVEL a status is recorded with (a NotApplicable result
     # must not be an error), so they attach a LogSink - same reason test_appfw links it.
     vn::Logging
-    # The model_viewer cases drive its OPENERS, and the file opener calls MeshLoader: the plugin's own
+    # The meshstudio cases drive its OPENERS, and the file opener calls MeshLoader: the plugin's own
     # registration just forwards to that header-only function, so this is the only extra library the
     # viewer's "open a model file" path needs here.
     vn::MeshIO)
@@ -102,12 +102,12 @@ add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
 # A product's layout is a declaration (vn_add_product ID/NAME + vn_add_plugin PRODUCT): pin each one in the build tree
 # so a mistyped or missing id fails here instead of at run time (an unscanned product root is silent - N12).
-add_test(NAME model_viewer_product_layout
+add_test(NAME meshstudio_product_layout
     COMMAND ${CMAKE_COMMAND}
-        -DPLUGIN=$<TARGET_FILE:model_viewer>
-        -DPRODUCT=model-viewer
-        -DAPP=$<TARGET_FILE:ModelViewer>
-        -DAPP_NAME=model-viewer
+        -DPLUGIN=$<TARGET_FILE:meshstudio>
+        -DPRODUCT=meshstudio
+        -DAPP=$<TARGET_FILE:MeshStudio>
+        -DAPP_NAME=meshstudio
         -DSHARED=$<TARGET_FILE:app_shell>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
 
@@ -121,7 +121,7 @@ add_test(NAME vntest_product_layout
         -DAPP_NAME=vntest
         -DSHARED=$<TARGET_FILE:app_shell>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
-add_dependencies(${TEST_NAME} ModelViewer model_viewer VnTest demo_plugin app_shell)
+add_dependencies(${TEST_NAME} MeshStudio meshstudio VnTest demo_plugin app_shell)
 
 # 这个用例会创建真实的 QWidget：在 ctest 下强制用 offscreen 平台，
 # 否则 WSLg / 远程桌面里会弹出一堆窗口（被中断时会留下卡死的窗口）。

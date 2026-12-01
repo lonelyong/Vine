@@ -7,7 +7,7 @@ set(CMAKE_AUTOUIC ON)
 
 # This is content of the test harness, not a capability of the framework or of any product. Its domain is the directory
 # - src/apps/vntest/plugins/, opened by vn_begin_product(vntest) - so it passes no PRODUCT and installs under
-# plugins/vine/vntest, where the model-viewer product never discovers it (appfw-plugin-system.md 2.6).
+# plugins/vine/vntest, where the meshstudio product never discovers it (appfw-plugin-system.md 2.6).
 vn_add_plugin(DEMO_PLUGIN_TARGET demo_plugin)
 
 set_target_properties(${DEMO_PLUGIN_TARGET} PROPERTIES

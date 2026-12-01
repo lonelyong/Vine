@@ -99,7 +99,7 @@ TEST(TranslationTest, NoCatalogKeepsTheSourceText)
 {
     // 一个目录都没装：translate() 必须逐字返回源串，不抛、不记日志。源串是英文。
     EXPECT_EQ(vn::appfw::translate("appfw", "About"), vn::String(u8"About"));
-    EXPECT_EQ(vn::appfw::translate("model_viewer", "Shading"), vn::String(u8"Shading"));
+    EXPECT_EQ(vn::appfw::translate("meshstudio", "Shading"), vn::String(u8"Shading"));
 }
 
 TEST(TranslationTest, Char8LiteralsAreAccepted)

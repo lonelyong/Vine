@@ -1,7 +1,7 @@
 # The display state of a command item
 
 > **Status**: current
-> **Last verified**: 2026-11-30
+> **Last verified**: 2026-12-01
 > **Scope**: how a command item (a button, a drop-down or application-menu entry, a Backstage item) derives its enabled / tooltip / checked state from `CommandManager` and from this dispatch's target; not the identity and placement of ribbon tabs and groups (see `appfw-ribbon.md`).
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `gui/RibbonButton.hpp`, `gui/RibbonAction.hpp`, `src/fw/appfw/src/gui/CommandBinding.hpp`; the cases in `tests/test_gui`.
 > **Backlog**: `../backlog/appfw-ribbon.md`
@@ -118,7 +118,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Behaviour**: `setCheckedProvider(fn)`; every refresh calls `fn()`, and when it has a value the item is made checkable and its checked state written.
 - **Constraints** (C4): the provider belongs to the bound command and has no effect without one; an exception is a warning only.
 - **Requirements** (R4): the state is re-evaluated after the command executes (`executed`), so "this mode was just clicked" shows as checked immediately.
-- **Acceptance** (T4): `GuiTest.RibbonItemsFollowTheCommandState`; `ModelViewerTest.TheShadingModeCommandsDriveTheCurrentModelView` pins down that the provider reads the very 3D area the command acts on.
+- **Acceptance** (T4): `GuiTest.RibbonItemsFollowTheCommandState`; `MeshStudioTest.TheShadingModeCommandsDriveTheCurrentModelView` pins down that the provider reads the very 3D area the command acts on.
 - **Caveat** (N4): the provider reads the request (`RenderControl::viewerOptions().mode`) rather than the chain, so there is an answer even before the surface is attached.
 
 ### 3.1.5 F5 Every item kind covered
@@ -194,7 +194,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 - How it fails: the button starts greyed out and is mistaken for broken.
 - How to detect it: `commandsChanged` restores it once the registration arrives, and the registration is visible in the log.
-- How to prevent it: the host registers commands before it builds the items (which is the order app_shell and model_viewer use).
+- How to prevent it: the host registers commands before it builds the items (which is the order app_shell and meshstudio use).
 
 ### 6.3 P3 A view registered later than its document
 

@@ -151,7 +151,7 @@ TEST(CliOutputTest, CommandJsonCarriesRequirementsAndAvailability)
     CommandInfo info;
     info.name                           = u8"open_model";
     info.group                          = u8"Model";
-    info.owner                          = u8"model_viewer";
+    info.owner                          = u8"meshstudio";
     info.aliases                        = { String(u8"om") };
     info.requirements.document_types    = { String(u8"model") };
     info.requirements.needs_view        = true;
@@ -169,7 +169,7 @@ TEST(CliOutputTest, CommandJsonCarriesRequirementsAndAvailability)
     ASSERT_EQ(commands.size(), 1);
     const QJsonObject command = commands.at(0).toObject();
     EXPECT_EQ(command.value("name").toString(), QStringLiteral("open_model"));
-    EXPECT_EQ(command.value("owner").toString(), QStringLiteral("model_viewer"));
+    EXPECT_EQ(command.value("owner").toString(), QStringLiteral("meshstudio"));
     EXPECT_EQ(command.value("flags").toArray().size(), 1);
 
     const QJsonObject requirements = command.value("requirements").toObject();

@@ -14,8 +14,8 @@ target_link_libraries(${TEST_NAME}
     Qt6::Core)
 
 # The host tests run against the real plugin tree: the same artefacts a product loads, including a GUI plugin that
-# must stay headless-safe. model_viewer is built here for compile coverage, but it is deployed under the
-# model-viewer product root, so the CLI does not discover it (appfw-app-hosts.md §2.14).
+# must stay headless-safe. meshstudio is built here for compile coverage, but it is deployed under the
+# meshstudio product root, so the CLI does not discover it (appfw-app-hosts.md §2.14).
 target_compile_definitions(${TEST_NAME} PRIVATE
     VN_CLI_PLUGIN_DIR="$<TARGET_FILE_DIR:app_shell>"
     # The id the host under test declares, read from the product target: the fixture and the suite must model the same
@@ -24,9 +24,10 @@ target_compile_definitions(${TEST_NAME} PRIVATE
 
 add_dependencies(${TEST_NAME}
     VnTestCli
+    MeshStudioCli
     app_shell
     demo_plugin
-    model_viewer
+    meshstudio
     gfx_backend_vk
     test_plugin)
 
@@ -71,3 +72,27 @@ add_test(NAME vntest_cli_preboot_creates_no_data
         -DCLI=$<TARGET_FILE:VnTestCli>
         -DROOT=${CMAKE_CURRENT_BINARY_DIR}/preboot-home
         -P ${CMAKE_CURRENT_SOURCE_DIR}/VersionCreatesNoData.cmake)
+
+# The meshstudio product's console front end: the same host contract, a second product. Its version line
+# pins the shared identity unit; its command list must include the mesh operation commands the product
+# plugin registers.
+add_test(NAME meshstudio_cli_version COMMAND $<TARGET_FILE:MeshStudioCli> --version)
+set_tests_properties(meshstudio_cli_version PROPERTIES
+    PASS_REGULAR_EXPRESSION "Vine Mesh Studio CLI [0-9]+\\.[0-9]+\\.[0-9]+")
+
+add_test(NAME meshstudio_cli_list_commands COMMAND $<TARGET_FILE:MeshStudioCli> --list-commands)
+set_tests_properties(meshstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "convert")
+
+# A processing command declares the document it acts on: one-shot `simplify` has no current document, so the
+# dispatcher refuses it before the body (NotApplicable, exit 3) and the message says so.
+add_test(NAME meshstudio_cli_simplify_needs_document COMMAND $<TARGET_FILE:MeshStudioCli> simplify)
+set_tests_properties(meshstudio_cli_simplify_needs_document PROPERTIES PASS_REGULAR_EXPRESSION "document")
+
+# The conversion itself, end to end: write a triangle OBJ, convert it to an ASCII STL, and check the
+# output is a real STL. The script drives the installed command contract, not an internal helper.
+add_test(NAME meshstudio_cli_convert
+    COMMAND ${CMAKE_COMMAND}
+        -DCLI=$<TARGET_FILE:MeshStudioCli>
+        -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_convert_in.obj
+        -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_convert_out.stl
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvert.cmake)

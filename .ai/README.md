@@ -15,7 +15,7 @@ immutable dates); `backlog/` holds **what is not done and what would trigger it*
 short facts; `bugs/` is one file per incident. History belongs to git; it does not go into `design/`.
 
 **Directory split**: `src/<layer>` holds **libraries**; `src/apps/<product>` holds **installable
-applications** (`src/apps/vntest` → `vntest`, `src/apps/model-viewer` → `model-viewer`);
+applications** (`src/apps/vntest` → `vntest`, `src/apps/meshstudio` → `meshstudio`);
 `tools/<name>` holds **non-installed developer tools**
 (`tools/urdf2vine`); `tests/` holds the suites. An executable is not automatically a product: a
 module's own process half (e.g. `src/base/crash/handler`'s `CrashHandler.exe`) stays in the module and
@@ -62,6 +62,7 @@ related documents**.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
 - `appfw-app-hosts.md` — host profiles (kind + capabilities), plugin state/order, shared vs product plugin domains, command requirements and availability, product plugin policy, the CLI host leaf, and the product/app-target contract.
 - `app-vntest-cli.md` — the `vntest-cli` front end: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
+- `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the header-only operation layer (`convert` / `simplify` / `generateNormals`), the operation commands both front ends run, and the declared simplification / normal-generation skeletons.
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.
 
 **base and the rest (29)**
@@ -96,12 +97,15 @@ related documents**.
 - `window-design.md` — the window module's cross-platform window context.
 
 ## decisions/ — decision records (ADRs) (122)
+## decisions/ — decision records (ADRs) (123)
 
 One ADR records one decision: background, options, decision, consequences, evidence. Status is
 `accepted` (or partly superseded, when a live half remains); the date is immutable; when a later ADR
 replaces one whole, the replaced file is deleted and its successor states what it replaced - git
 keeps the old argument.
 
+- `ADR-2026-12-01-model-viewer-product-is-meshstudio.md` — the product becomes `meshstudio` / Vine Mesh Studio because its scope includes mesh processing, not only viewing; the plugin UUID and shared `AppConfig::name` stay, while old product-scoped plugin registrations and disable preferences are left untouched (pre-release rename). `MeshLab` is not used because it is an established CNR-owned trademark.
+- `ADR-2026-12-01-meshstudio-cli-and-operations.md` — **Mesh Studio gains a console front end and one operation surface**: a mesh operation is a `vn::appfw::Command` whose body lives in a header-only operation layer, registered by the product plugin so the GUI and `meshstudio-cli` run the same body; format conversion works today, while simplification and normal generation are declared and answer `NotApplicable`. Rejects a `--headless` GUI mode, a separate conversion tool, a new library module with one consumer, and implementing the algorithms in this batch.
 - `ADR-2026-11-30-a-plugin-states-the-framework-release-it-needs.md` — **a plugin states the framework release it needs**: `PluginInfo::min_framework_version` carries a SemVer floor beside the plugin's own version; `VN_DECLARE_PLUGIN` validates the literal at compile time and the metadata blob carries it, so both discovery (no map) and the load path refuse a library this host cannot serve, reusing the `Unavailable` row and naming both versions. `VN_APPFW_PLUGIN_ABI_VERSION` becomes 15u and the blob format 2u. Rejects deriving the floor from the built-with `PluginAbi::framework_version` (it forbids an older host that would work), bumping the ABI for every addition, and "rebuild every plugin on every release".
 - `ADR-2026-11-30-a-plugins-location-is-decided-by-the-file.md` — **a plugin's location is decided by the file, not by whoever indexes it**: one `PolicySnapshot::locationOf()` answers "where did this library come from" — the application's own roots first, a registration second — and `refusal()`, a scan's `PluginEntry::scope` and `isPluginEnabled(name, library)` all read it, so a registration that indexes a shipped plugin cannot make `load()` refuse what `loadAll()` loads. Rejects "the registration wins", "each caller answers for itself", and refusing such a registration outright; the same snapshot canonicalizes each registration path once instead of once per plugin per registration.
 - `ADR-2026-11-30-metadata-is-read-from-the-module-file.md` — **a plugin's metadata is read from the module file, not by running it**: `VN_DECLARE_PLUGIN` also writes a pointer-free metadata blob into the module's read-only data, and discovery reads it (magic scan + CRC, no container parsing) instead of `dlopen`ing, so a plugin whose static initializer assumes another host can be listed, refused or disabled without killing the process — and an ABI mismatch is refused from the bytes. The blob is an index: `vinePluginAbi()`/`vinePluginQuery()` stay the authority, the ABI revision does not move, and a module without a blob is discovered the old way. Rejects a build-time sidecar, a CMake manifest as the source, container-section parsing, and "rely on static-init discipline".
@@ -412,6 +416,8 @@ which exist because the third-round audit's open items were left with no home wh
 deleted (git is still the archive for the page itself), because a review's findings and deferred
 proposals are a working record for the batch that follows them, and because the fifth, the eighth to eleventh,
 the seventeenth and the eighteenth reviews compare against the peer engines at a level a design page cannot carry.
+
+- `appfw-command-capabilities-2026-12-01.md` — proposal for open document/view capability IDs as a listable mirror of target-owned ability interfaces, including the headless CLI boundary and ABI/test implications (T12).
 
 - `graphics-2026-11-18-audit-4.md` — the third-round audit's open items (`B3`-`B14`, `T-04`-`T-16`)
   re-established against the tree, plus the drift the re-check found (`A4-01`-`A4-04`).

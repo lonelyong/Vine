@@ -1,7 +1,7 @@
 # meshio / brepio - the public face of shape I/O
 
 > **Status**: current (the public face is implemented as described here; the OCCT backend is still missing, see 9.2)
-> **Last verified**: 2026-10-27
+> **Last verified**: 2026-12-01
 > **Scope**: the public API of `src/loaders/meshio` and `src/loaders/brepio`: the format vocabulary, the loaders, the
 > exporters, failure and caching.
 > Excludes the geometry data itself (see `graphics-geometry.md`) and the definition of VFS / Stream (see
@@ -25,7 +25,7 @@ none inside the implementation:
    `ObjSource` (meshio) and `StlMeshSource`, `MeshBinSource` (robotics/io); the three in meshio have no consumer outside
    the tests.
 4. **State hidden in a singleton.** `defaultInstance()` returns a shared instance: its options are mutable and its cache
-   is not thread-safe; both real consumers (`model_viewer`, `urdf2vine`) already switched to local instances and wrote
+   is not thread-safe; both real consumers (`meshstudio`, `urdf2vine`) already switched to local instances and wrote
    the reason in a comment.
 5. **brepio is half-finished.** The abstract `BrepExporter` has no implementer (it serves a test double only),
    `BrepLoader::Options` is a placeholder `char` plus three accessors, and `BrepShape` does not hold the shape it loaded
@@ -147,7 +147,7 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 | F3 | `MeshExporter` | `Mesh`/`Model` → path / stream / data source; flat formats flattened by the writer | in place |
 | F4 | `BrepLoader` / `BrepExporter` | STEP / IGES / BREP, path and stream | in place (OCCT optional) |
 | F5 | `BrepShape` ownership | a `shared_ptr` takes over the OCC shape | in place |
-| F6 | File chooser interface | `supportedExtensions()` is the only filter source | already used by `model_viewer` |
+| F6 | File chooser interface | `supportedExtensions()` is the only filter source | already used by `meshstudio` |
 
 ### 3.1.1 F1 Format vocabulary and capability table
 
@@ -353,7 +353,7 @@ gap.
 
 The public face is a breaking change: `format` became an enum, the read entries return `Result`, the write entries
 return `IoError`, and `defaultInstance()` / `isSupportedFormat()` plus the four source classes are gone. Every call site
-inside the repository (`model_viewer`, `urdf2vine`, both test suites) has migrated; a caller outside the repository
+inside the repository (`meshstudio`, `urdf2vine`, both test suites) has migrated; a caller outside the repository
 follows §4 for the new signatures.
 
 ## 10. References

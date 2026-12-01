@@ -1,7 +1,7 @@
 # geometry rays and primitive intersection
 
 > **Status**: current (the value type and the four primitive intersections; `graphics` picking goes through it)
-> **Last verified**: 2026-11-04
+> **Last verified**: 2026-12-01
 > **Scope**: the ray value type of `src/base/geom/sdk/vine/geom/spatial` and the membership and contract of the ray–AABB / OBB / plane / triangle queries.
 > Not scene traversal, picking identity and selection state (see `graphics-scene.md`), not ray–mesh traversal and acceleration structures (see §9.2).
 > **Sources**: `src/base/geom/sdk/vine/geom/spatial/Ray.hpp`, `RayHit.hpp`, `intersectWith(Ray, RayHit&)` of `Aabb.hpp` / `Obb.hpp` / `Plane.hpp`, `tests/test_geom_spatial`.
@@ -123,7 +123,7 @@ There are three consequences:
 ### 3.5 F5 the graphics migration
 
 - **Behaviour**: there is no `graphics::Ray`; `Camera::screenToWorldRay()` returns `geom::spatial::Rayd`; `RayIntersection` assembles its existing result from a `RayHit`.
-- **Requirement** (R4): `model_viewer`, `OrbitCameraManipulator` and `RayIntersectionTest` are changed together, and `graphics::Ray` no longer appears anywhere in the repository.
+- **Requirement** (R4): `meshstudio`, `OrbitCameraManipulator` and `RayIntersectionTest` are changed together, and `graphics::Ray` no longer appears anywhere in the repository.
 - **Acceptance** (T5): `RayIntersectionTest` is green and does not depend on `graphics::Ray`.
 
 ## 4. Public Interface
@@ -194,7 +194,7 @@ Geometry holds `geom::spatial::Ray` / `RayHit`, the ray overloads of `Aabb` / `O
 
 ### 9.3 Compatibility / migration
 
-There is no `graphics::Ray` and no alias; the migration points were `Camera.cpp`, `RayIntersection.cpp`, `OrbitCameraManipulator.cpp`, `model_viewer` and `RayIntersectionTest`.
+There is no `graphics::Ray` and no alias; the migration points were `Camera.cpp`, `RayIntersection.cpp`, `OrbitCameraManipulator.cpp`, `meshstudio` and `RayIntersectionTest`.
 
 ## 10. References
 

@@ -1,0 +1,37 @@
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+# lrelease only (never lupdate at build time): optional, so a Qt install without LinguistTools still builds.
+find_package(Qt6 CONFIG QUIET COMPONENTS LinguistTools)
+qt_standard_project_setup()
+
+# The meshstudio product's own content plugin: the domain is the directory (src/apps/meshstudio/plugins/, opened by
+# vn_begin_product(meshstudio)), so it passes no PRODUCT and installs under plugins/vine/meshstudio.
+vn_add_plugin(MESHSTUDIO_TARGET meshstudio)
+
+# Mesh operations are commands (src/commands/ConvertCommand.cpp and friends) whose bodies live in the
+# header-only src/ops/MeshOperations.hpp. The plugin manager flushes this module's VN_DECLARE_COMMAND queue
+# when the library loads, so the GUI and meshstudio-cli run the same command body.
+
+set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
+    AUTOMOC ON
+    AUTOUIC ON
+    AUTORCC ON
+)
+
+# No plugin resources: the display-mode icons and commands live in app_shell (a shading mode is a base capability
+# of any view with a 3D area, not a meshstudio feature).
+
+# vn::Appfw: the plugin base, the document surface (Document / DocumentManager) and the dock panel API (Control).
+# vn::Geom: the mesh a model document holds. TriangleMesh is where the two numbers the info panel shows
+#               come from (vertexCount / triangleCount) - not a re-count of something we built ourselves.
+# vn::Graphics: the view IS the renderer (ModelRenderView): its own render control and its own SceneView on it,
+#               and the Geometry/Scene/Material a mesh becomes. Not a second render session - see the class note.
+# vn::MeshIO: MeshLoader, for the opener that reads a mesh file (the "parsed from disk" half of the payload story).
+# vn::Logging: VN_LOGW for the "opener refused" paths.
+# No ImageIO/System here, so the RPATH note in VinePluginHelper.cmake has nothing to catch.
+target_link_libraries(${MESHSTUDIO_TARGET} PRIVATE vn::Appfw vn::Geom vn::Models vn::Graphics vn::Logging vn::MeshIO
+    Qt6::Core Qt6::Gui Qt6::Widgets)
+
+# The plugin's own UI text: res/translations/meshstudio_<locale>.ts, compiled into :/i18n/meshstudio_<locale>.qm.
+# The loader installs it before load() runs and removes it on unload; the id here is the tr() context and the
+# file-name prefix (see .ai/design/appfw-translation.md §2.10).
+vn_add_translations(${MESHSTUDIO_TARGET} CONTEXT meshstudio TS_FILES res/translations/meshstudio_zh_CN.ts)

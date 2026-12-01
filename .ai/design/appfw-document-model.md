@@ -1,7 +1,7 @@
 # appfw's document model
 
 > **Status**: current
-> **Last verified**: 2026-10-28
+> **Last verified**: 2026-12-01
 > **Scope**: document identity and lifetime, opening and saving, type metadata, the view layer and the central client area.
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `DocumentView.hpp`, `tests/test_appfw` / `tests/test_gui`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -283,4 +283,4 @@ The core document model, opening and saving, the type metadata, the view layer a
 ### 10.3 External material
 
 - `src/base/iobase`'s `Vfs` / `Result` / `IoError`.
-- The reference implementation in `src/apps/model-viewer/plugins/model_viewer/`.
+- The reference implementation in `src/apps/meshstudio/plugins/meshstudio/`.

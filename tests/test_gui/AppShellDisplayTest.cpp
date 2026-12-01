@@ -4,7 +4,7 @@
 // The cases go through the REAL command manager (`executeCommandAndWait`), because that is what the command layer is
 // for: the declaration is evaluated before the body, the target travels with the execution, and the body asks the
 // view for its 3D area. Local document managers keep the cases independent of whatever else the process loaded; the
-// 3D view itself is model_viewer's (header-only), used here only as "a view that has an area".
+// 3D view itself is meshstudio's (header-only), used here only as "a view that has an area".
 
 #include <gtest/gtest.h>
 
@@ -55,7 +55,7 @@ struct DisplayMeshPayload : public vn::Object {
 
 VN_OBJECT_META_IMPL(DisplayMeshPayload, vn::Object)
 
-constexpr const char8_t* kModelType = vn::model_viewer::ModelDocument::kTypeId;
+constexpr const char8_t* kModelType = vn::meshstudio::ModelDocument::kTypeId;
 
 bool registerModelType(vn::appfw::DocumentManager& documents)
 {
@@ -69,7 +69,7 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
     return documents.registerOpener<DisplayMeshPayload>({
       .type_id = kModelType,
       .open    = [](const DisplayMeshPayload& payload) -> vn::appfw::Document* {
-          return new vn::model_viewer::ModelDocument(payload.name, payload.mesh);
+          return new vn::meshstudio::ModelDocument(payload.name, payload.mesh);
       },
     });
 }
@@ -126,7 +126,7 @@ class PlainView : public vn::appfw::gui::DocumentView {
 TEST(AppShellDisplayTest, AShadingCommandDeclaresPresenceOnly)
 {
     // The declaration the manager evaluates and the CLI prints: a presentation target, and nothing about the
-    // document. The type guard model_viewer had is gone with the move - shading belongs to the view.
+    // document. The type guard meshstudio had is gone with the move - shading belongs to the view.
     const vn::appfw::CommandRequirements requirements = vn::app_shell::SetShadingWireframeCommand().effectiveRequirements();
     EXPECT_TRUE(requirements.needs_view);
     EXPECT_FALSE(requirements.needs_document);
@@ -146,11 +146,11 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::model_viewer::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
 
     // Open and show a model: the host shows it, the view activates, and it becomes the window's current view.
-    ASSERT_NE(openModel(documents, u8"cube", vn::model_viewer::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<vn::model_viewer::ModelRenderView*>(host.currentView());
+    ASSERT_NE(openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh()), nullptr);
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto* control = view->renderControl();
     ASSERT_NE(control, nullptr);

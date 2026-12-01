@@ -48,7 +48,7 @@ vn::async::Task<void> TestPlugin::postLoad(vn::appfw::PluginLoadContext* context
 } // namespace vn::test_plugin
 
 // 宏在**全局命名空间**展开（VN_DEFINE_MODULE_COMMAND_QUEUE() 在 vn::appfw::detail 里定义函数，
-// 要求展开位置必须包着那个命名空间），所以类名写成全限定名 —— 同 demo_plugin 与 model_viewer。
+// 要求展开位置必须包着那个命名空间），所以类名写成全限定名 —— 同 demo_plugin 与 meshstudio。
 VN_DECLARE_PLUGIN(vn::test_plugin::TestPlugin,
                   u8"8581747e-3f23-4da0-8fea-c0dfdb78e098",
                   u8"test_plugin",

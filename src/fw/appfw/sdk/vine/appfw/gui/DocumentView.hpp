@@ -46,7 +46,7 @@ class VN_APPFW_API DocumentView : public UIElement {
      * @brief Constructs a view for a document, with no widget of its own.
      *
      * This is the constructor for a view that brings its own control inside a widget tree it builds itself (a 3D view
-     * puts its render control there - see ModelRenderView in the model_viewer plugin).
+     * puts its render control there - see ModelRenderView in the meshstudio plugin).
      *
      * @param document Document this view presents; must outlive the view (the host destroys the view on `closed`).
      */

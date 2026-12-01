@@ -65,7 +65,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 - What: `AppConfig::name` stays `"Vine"` so the data directory and preferences are shared; `AppConfig::product_id` is `"vntest"` - the same id the GUI front end declares - so both scan the product plugin root `plugins/vine/vntest`; `AppInfo::name` is `"Vine Test CLI"` so `--version` and the about text name the front end. The shared facts (process name, the build's version, copyright, licence, links, credits, the crash identity line) live in `src/apps/common` (`apps::productConfig()`); `main` supplies only the display name, the product id and the description.
 - Why: a plugin installed once has to reach both front ends of the product, so the id cannot be per-executable; the display name is what distinguishes them to a user, and two mains setting the same version and links is two answers to one question (G1).
-- Boundary: another product (for example `model-viewer`) is isolated by a different id; the framework does not special-case the CLI.
+- Boundary: another product (for example `meshstudio`) is isolated by a different id; the framework does not special-case the CLI.
 
 ### 2.4 One command system, two front ends (G1, G5)
 
@@ -142,7 +142,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 | F7 | Configuration persistence | ReadOnly default, `--save-config`, `--no-config` | implemented |
 | F8 | Signals and prompts | SIGINT → cancel / 130; non-interactive reads fail | implemented |
 | F9 | Logging and crash identity | stderr logging, `vntest-cli` crash name, shared product data | implemented |
-| F10 | Shell and content plugins | Load `app_shell` / `demo_plugin`; text commands run, GUI commands refuse by requirement; `model_viewer` belongs to the model-viewer product | implemented |
+| F10 | Shell and content plugins | Load `app_shell` / `demo_plugin`; text commands run, GUI commands refuse by requirement; `meshstudio` belongs to the meshstudio product | implemented |
 
 ### 3.1.1 F1 Console target
 
@@ -237,7 +237,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 3.1.10 F10 Shell and content plugins
 
-- **Behaviour**: the CLI loads the shared plugins (`app_shell`, `gfx_backend_vk`) plus the product's plugins (`demo_plugin`, `test_plugin`, installed under `plugins/vine/vntest`). `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `model_viewer` lives in the `model-viewer` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
+- **Behaviour**: the CLI loads the shared plugins (`app_shell`, `gfx_backend_vk`) plus the product's plugins (`demo_plugin`, `test_plugin`, installed under `plugins/vine/vntest`). `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `meshstudio` lives in the `meshstudio` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
 - **Constraints** (C10): the CLI declares no widget or render capability; its product id is `vntest`.
 - **Requirements** (R3, R12, R15, R19, R20): the shell and content plugins are listed as loaded; text commands run; GUI-only commands are `NotApplicable` with a reason; a product plugin is visible only in this product; the listing reports the domain.
 - **Acceptance** (T2, T6, T17, T20, T21, T22, T23, T24, T29).
@@ -380,7 +380,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 ### 6.11 A CLI plugin installed in the shared root
 
-- How it fails: a plugin meant only for the `vntest` product is installed in `plugins/vine`; `model-viewer` discovers it too and may load it.
+- How it fails: a plugin meant only for the `vntest` product is installed in `plugins/vine`; `meshstudio` discovers it too and may load it.
 - How to detect it: `--list-plugins` reports `domain = Shared` for a plugin expected to be product-only.
 - How to prevent it: `vn_add_plugin(... PRODUCT vntest)` and `PluginDomain::Product`; the product id selects `plugins/vine/vntest`.
 - Moving a product plugin into the shared root does not make it portable: it may depend on product-only libraries or services, and the dependency check refuses it.
@@ -433,7 +433,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document`, `open_document`, `save_document` |
 | T22 | GUI-only shell commands are `NotApplicable` with the Widgets reason | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` |
 | T23 | A shared plugin is visible in the CLI and the GUI | fixture shared plugin; `--list-plugins` in both |
-| T24 | A product plugin is invisible to another product | fixture plugin under `plugins/vine/vntest`; `model_viewer` absent from `vntest-cli --list-plugins` |
+| T24 | A product plugin is invisible to another product | fixture plugin under `plugins/vine/vntest`; `meshstudio` absent from `vntest-cli --list-plugins` |
 | T25 | `--list-plugins` shows domain/scope/product and shadowed_by | `vntest-cli --list-plugins --json` |
 | T26 | A command's `--help` prints its generated usage and exits 0 | `vntest-cli test_createbox --help`, `CliApplicationTest.CommandHelpIsSuccess` |
 | T27 | A result prints its message and its declared outputs on the stream the status selects | `CliOutputTest.ResultTextPrintsTheMessageAndDeclaredOutputs`, `CliOutputTest.ResultTextFallsBackToTheStatusAndKeepsPartialOutputs`, `CliOutputTest.ASuccessfulResultWithNothingToSayRendersNothing` |

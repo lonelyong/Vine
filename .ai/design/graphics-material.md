@@ -1,7 +1,7 @@
 # graphics material: one PBR model, a texture set, instances
 
 > **Status**: current (M1–M3 landed, M4 not done, see §9.1/§9.2)
-> **Last verified**: 2026-11-28
+> **Last verified**: 2026-12-01
 > **Scope**: the material data model, the texture set and sampling, instance overrides, upload dedup, forward/deferred consistency;
 > not the material DSL, runtime name reflection, bindless or IBL.
 > **Sources**: `Material.hpp` / `ShaderAbi.hpp` / `shaders/vine_params.glsl` (the material block), `vine_material.glsl`
@@ -17,7 +17,7 @@
 - No instances: per-object highlighting / tint could only replace the whole material (`ModelRenderView::selectAt` clones one),
   and a change on a shared material changed every user at once.
 - Both of backlog T16's triggers have appeared: a real PBR need (imported assets carrying metallic/roughness),
-  and a second call site for per-object parameters (model_viewer's highlight, test_plugin's animated colour).
+  and a second call site for per-object parameters (meshstudio's highlight, test_plugin's animated colour).
 
 ### 1.2 Goals
 

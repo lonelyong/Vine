@@ -1,7 +1,7 @@
 # Ribbon identity, roles and placement
 
 > **Status**: current
-> **Last verified**: 2026-10-28
+> **Last verified**: 2026-12-01
 > **Scope**: the identity (id), semantic role, placement, terminal zone and order resolution of ribbon tabs and groups; the display state of command items is in `appfw-command-binding.md`; user-defined layout and contextual tabs are not covered.
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/gui/RibbonPlacement.hpp`, `RibbonBar.hpp`, `RibbonTab.hpp`, `RibbonGroup.hpp`; the cases in `tests/test_gui/test_gui.cpp`.
 > **Backlog**: `../backlog/appfw-ribbon.md`
@@ -11,7 +11,7 @@
 ### 1.1 Problem and background
 
 A tab's identity is a **title string** and its order is **append**: `RibbonBar::addTab()` can only put a tab at the end, and `RibbonTab` / `RibbonGroup` have no id.
-So a plugin cannot say "I go before Help", cannot reliably find "Help" to add something into it, and every reference breaks when the title changes (translation, rename) — at the time, app_shell built "plugins / help" in `load()` and model_viewer appended "model" in `postLoad()`, which was exactly how "model" ended up after "help". (model_viewer no longer adds a tab: the display commands and their group live in app_shell's View tab.)
+So a plugin cannot say "I go before Help", cannot reliably find "Help" to add something into it, and every reference breaks when the title changes (translation, rename) — at the time, app_shell built "plugins / help" in `load()` and meshstudio appended "model" in `postLoad()`, which was exactly how "model" ended up after "help". (meshstudio no longer adds a tab: the display commands and their group live in app_shell's View tab.)
 
 ### 1.2 Goals
 
@@ -128,7 +128,7 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 
 - **Behaviour**: `addTab(RibbonTab*)` is equivalent to `addTab(tab, RibbonPlacement::append())`; `addGroup(RibbonGroup*)` is equivalent to appending.
 - **Constraints** (C6): no existing signature or return type changes; the new capability arrives only as overloads and new methods.
-- **Requirements** (R6): app_shell, model_viewer and the tests compile unchanged and keep their append semantics.
+- **Requirements** (R6): app_shell, meshstudio and the tests compile unchanged and keep their append semantics.
 - **Acceptance** (T7): `RibbonBar_LegacyAddStillAppends` plus the existing ribbon cases.
 
 ### 3.1.6 F6 Item identity
