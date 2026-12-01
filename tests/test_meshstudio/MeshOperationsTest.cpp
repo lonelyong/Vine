@@ -1,6 +1,6 @@
-// The meshstudio operation layer: format conversion, simplification and normal generation. The cases drive the
-// header the plugin's commands include, so the same code the CLI and the GUI run is what these tests exercise -
-// not a re-statement of it.
+// The meshstudio operation layer: format conversion, simplification and normal generation. The cases link the
+// product library the plugin's commands link (vn::MeshStudioCore), so the code the CLI and the GUI run is what
+// these tests exercise - not a re-statement of it, and not a second compilation of the same header.
 
 #include <gtest/gtest.h>
 
@@ -15,10 +15,9 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
+#include <vine/meshstudio/MeshOperations.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
-
-#include "ops/MeshOperations.hpp"
 
 namespace
 {

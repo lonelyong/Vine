@@ -29,16 +29,15 @@
 #include <vine/graphics/Light.hpp>
 #include <vine/graphics/LightRig.hpp>
 #include <vine/graphics/Material.hpp>
-#include <vine/graphics/SceneBuild.hpp>
 #include <vine/graphics/OrbitCameraManipulator.hpp>
 #include <vine/graphics/RayIntersection.hpp>
 #include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/Scene.hpp>
+#include <vine/graphics/SceneBuild.hpp>
 #include <vine/graphics/SceneView.hpp>
+#include <vine/meshstudio/ModelDocument.hpp>
 #include <vine/window/InputEvent.hpp>
-
-#include "ModelDocument.hpp"
 
 namespace vn::meshstudio
 {

@@ -3,8 +3,7 @@
 #include <filesystem>
 
 #include <vine/appfw/Translation.hpp>
-
-#include "ops/MeshOperations.hpp"
+#include <vine/meshstudio/MeshOperations.hpp>
 
 namespace vn::meshstudio
 {

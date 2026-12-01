@@ -1,131 +1,26 @@
-#pragma once
+#include <vine/meshstudio/MeshOperations.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
-#include <filesystem>
 #include <limits>
-#include <optional>
 #include <unordered_map>
 #include <unordered_set>
-#include <vector>
 
-#include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/io/IoError.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/meshio/MeshExporter.hpp>
-#include <vine/meshio/MeshFormat.hpp>
-#include <vine/meshio/MeshLoader.hpp>
-#include <vine/models/Mesh.hpp>
-#include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 namespace vn::meshstudio::ops
 {
 
-/**
- * @brief What one in-memory operation produced.
- *
- * @details
- * - `implemented` is false for an operation this build DECLARES but has not built yet: the command layer
- *   answers `NotApplicable` with `message` instead of pretending the request failed, so the skeleton is
- *   visible in `--list-commands` and the GUI without lying about a working feature.
- * - `changed` says whether the model is different: a successful operation that found nothing to do (a model
- *   already at the requested ratio) reports `ok` with `changed == false`, and the caller then leaves the
- *   document alone instead of marking it dirty for a no-op.
- * - `message` is a diagnostic (English, never translated): the CLI prints it and the GUI shows it.
- */
-struct OperationResult {
-    bool       ok{ false };
-    bool       implemented{ true };
-    bool       changed{ true };
-    vn::String message;
-};
-
-/**
- * @brief Options for simplifying a model in memory.
- *
- * @details
- * - `ratio` is the fraction of triangles to KEEP, in (0, 1]. It is a target, not a promise: the grid the
- *   operation reduces with can only hit the counts its own cells allow, so the result is the resolution whose
- *   triangle count is closest to `ratio * triangleCount()`.
- */
-struct SimplifyOptions {
-    double ratio{ 0.5 };
-};
-
-/**
- * @brief Options for generating normals on a model in memory.
- *
- * @details
- * - `smooth` asks for one normal per shared vertex (area-weighted across the faces that meet there); `false`
- *   asks for a flat normal per face, which duplicates each corner because one vertex cannot carry two normals.
- */
-struct NormalsOptions {
-    bool smooth{ true };
-};
-
-/**
- * @brief Options for the headless one-shot conversion (the `convert` command).
- *
- * @details
- * - This is the only operation that still names files: it is the batch composition "load -> (process) -> export"
- *   used when no document is open (a shell script, CI). The document commands act on an in-memory `Model`.
- * - `simplify` and `normals` name the processing steps of that composition; both are optional, and the fixed
- *   order is simplify first, then normals - a decimated surface needs its normals authored against the
- *   triangles that remain, not the ones that were removed.
- */
-struct ConvertOptions {
-    std::filesystem::path         input;
-    std::filesystem::path         output;
-    vn::meshio::MeshFormat        format{ vn::meshio::MeshFormat::Unknown };
-    bool                          text{ false };
-    std::optional<double>         simplify;
-    std::optional<NormalsOptions> normals;
-};
-
-/**
- * @brief The loader options every operation uses.
- *
- * @details
- * - Scaling is DISABLED on purpose: an operation moves or transforms a model's geometry, so it must not
- *   change the coordinates the source stated. `ScaleMode::Auto` (the loader's default, built for robot
- *   packages) would rewrite a model's units as a side effect.
- *
- * @return Options with scaling disabled.
- */
-inline vn::meshio::MeshLoader::Options loadOptions()
-{
-    vn::meshio::MeshLoader::Options options;
-    options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
-    return options;
-}
-
-/**
- * @brief Renders a path as the diagnostic text the operation results carry.
- *
- * @param path Path to render.
- * @return The path in the platform's local encoding, as a Vine string.
- */
-inline vn::String pathText(const std::filesystem::path& path)
+vn::String pathText(const std::filesystem::path& path)
 {
     return vn::String::fromLocal8Bit(path.string().c_str());
 }
 
-/**
- * @brief The output formats a user may name, in the enum's order.
- *
- * @details
- * - The spelling comes from `vn::meshio::formatName()`, so the `--format` choices and the exporter's own
- *   vocabulary cannot drift (`G1`). The enum is contiguous after `Unknown` by design; a value added to
- *   it appears here without a second list.
- *
- * @return One name per writable format.
- */
-inline std::vector<vn::String> formatNames()
+std::vector<vn::String> formatNames()
 {
     std::vector<vn::String> names;
     const auto              last = static_cast<std::uint8_t>(vn::meshio::MeshFormat::ThreeMf);
@@ -136,13 +31,7 @@ inline std::vector<vn::String> formatNames()
     return names;
 }
 
-/**
- * @brief Resolves a format name (the spelling `formatNames()` produces) to its enum value.
- *
- * @param name Name to resolve; matched case-sensitively against `vn::meshio::formatName()`.
- * @return The format, or `MeshFormat::Unknown` when the name is not one.
- */
-inline vn::meshio::MeshFormat formatFromName(const vn::String& name)
+vn::meshio::MeshFormat formatFromName(const vn::String& name)
 {
     const auto last = static_cast<std::uint8_t>(vn::meshio::MeshFormat::ThreeMf);
     for (std::uint8_t value = 1; value <= last; ++value) {
@@ -154,59 +43,19 @@ inline vn::meshio::MeshFormat formatFromName(const vn::String& name)
     return vn::meshio::MeshFormat::Unknown;
 }
 
-/**
- * @brief Reads a mesh file into an in-memory model, keeping its structure.
- *
- * @details
- * - The one loader the product uses: `MeshLoader::load()` with scaling disabled, so a read never rewrites
- *   a coordinate. The opened document and the headless `convert` command both go through here.
- *
- * @param input File to read; its extension selects the format.
- * @return The model, or the failure class (see `MeshLoader::load`).
- */
-inline vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input)
+vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input)
 {
     vn::meshio::MeshLoader loader(loadOptions());
     return loader.load(input);
 }
 
-/**
- * @brief Writes an in-memory model to a file in the chosen format.
- *
- * @details
- * - A `Model` carries no file name, so the format is stated here: the export REQUEST owns it, the document
- *   does not. The exporter applies its own flattening rule for a format that cannot carry transforms.
- *
- * @param model  Model to write.
- * @param output File to write; missing parent directories are created by the exporter.
- * @param format Target format.
- * @param text   Text variant for a format that offers both (STL, PLY, FBX).
- * @return IoError::Ok on success, otherwise the exporter's failure class.
- */
-inline vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text)
+vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text)
 {
     vn::meshio::MeshExporter::Options options;
     options.encoding = text ? vn::meshio::MeshExporter::Encoding::Text : vn::meshio::MeshExporter::Encoding::Binary;
     vn::meshio::MeshExporter exporter(options);
     return exporter.exportAs(model, format, output);
 }
-
-/**
- * @brief Replaces a mesh's normal channel with area-weighted per-vertex normals.
- *
- * @details
- * - The weight is the triangle's area vector (its cross product), so a large face steers a shared vertex more
- *   than a sliver does, and the result is a smooth surface normal rather than an average of unit face normals.
- * - The vertex set does not change: this is the smooth answer, and it is also why the panel's vertex and
- *   triangle counts stay where they were.
- * - It is the one implementation of "a smooth normal for this mesh": the `generate_normals` command, the
- *   clustered result of `simplify`, and the opener's "a source without normals still needs some to be drawn"
- *   all go through it.
- *
- * @param mesh Mesh to author; its faces are read through the mesh's own triangle topology, so a quad or mixed
- *             mesh is accepted and keeps its vertices.
- */
-inline void smoothNormals(vn::models::Mesh& mesh);
 
 namespace detail
 {
@@ -576,7 +425,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> buildClusteredMesh(const vn::
 
 } // namespace detail
 
-inline void smoothNormals(vn::models::Mesh& mesh)
+void smoothNormals(vn::models::Mesh& mesh)
 {
     const std::size_t            vertices = mesh.vertexCount();
     std::vector<vn::math::Vec3d> accumulated(vertices, vn::math::Vec3d{});
@@ -601,25 +450,7 @@ inline void smoothNormals(vn::models::Mesh& mesh)
     mesh.setNormals(std::move(normals));
 }
 
-/**
- * @brief Simplifies a model in memory by clustering its vertices into a grid of cells.
- *
- * @details
- * - Every mesh with faces is reduced independently: its vertices are clustered into one cell of a grid that
- *   spans its bounding box, each cell becomes one vertex (the average of the vertices in it), and triangles that
- *   collapse onto a cell are dropped. The grid's resolution is the one whose triangle count lands closest to
- *   `ratio * triangleCount()`, so the ratio is a target the geometry can actually reach.
- * - The approach is deliberately the robust one: a vertex clustering cannot produce a non-manifold result or a
- *   self-intersection that was not there before, which a greedy edge collapse can, and it is deterministic -
- *   the same input and ratio always produce the same mesh.
- * - A mesh the grid cannot reduce without destroying it is left untouched, and the model is not marked changed
- *   when nothing at all was reduced: a caller then has nothing to announce.
- *
- * @param model   Model to transform in place.
- * @param options Target triangle ratio, in (0, 1].
- * @return `ok` with `changed` telling whether any mesh was reduced; `ok == false` with a diagnostic otherwise.
- */
-inline OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options)
+OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options)
 {
     OperationResult result;
     if (!(options.ratio > 0.0) || options.ratio > 1.0) {
@@ -670,22 +501,7 @@ inline OperationResult simplify(vn::models::Model& model, const SimplifyOptions&
     return result;
 }
 
-/**
- * @brief Authors a normal channel on a model in memory.
- *
- * @details
- * - Smooth mode replaces the normal channel of every mesh that states faces, with area-weighted per-vertex
- *   normals; it adds no vertex, so the counts the panel shows do not move.
- * - Flat mode rebuilds each such mesh as a triangle soup with one normal per corner, because one vertex cannot
- *   carry two face normals. That is a geometry change (more vertices, no indices), and it is what makes the
- *   faces visibly flat.
- * - A model with no mesh stating faces is a genuine refusal, not an empty success: there is nothing to author.
- *
- * @param model   Model to transform in place.
- * @param options Smoothing choice.
- * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
- */
-inline OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options)
+OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options)
 {
     OperationResult result;
     if (model.meshes().empty()) {
@@ -725,21 +541,7 @@ inline OperationResult generateNormals(vn::models::Model& model, const NormalsOp
     return result;
 }
 
-/**
- * @brief The headless one-shot conversion: load a file, optionally process it, and write it back in another
- * format.
- *
- * @details
- * - This is the `convert` command's body. It is the batch composition of `loadModel()`, the in-memory operations
- *   and `exportModel()`; the document commands call the same functions on the current document instead, so the
- *   conversion has one implementation and the batch path is not a second algorithm.
- * - The processing steps run in a fixed order - simplify, then normals - because authoring normals against the
- *   triangles that survive is the only order that describes the written file.
- *
- * @param options Input, output, format, encoding and the optional processing steps.
- * @return `ok` on success; otherwise the diagnostic naming what failed.
- */
-inline OperationResult convert(const ConvertOptions& options)
+OperationResult convert(const ConvertOptions& options)
 {
     OperationResult result;
     if (options.input.empty() || options.output.empty()) {

@@ -3,10 +3,10 @@
 > **Status**: current (open, simplify, generate_normals, export and convert work; the GUI carries them on a Mesh
 > ribbon tab)
 > **Last verified**: 2026-12-01
-> **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the Mesh ribbon tab,
-> the document-centric commands (`open_mesh`, `simplify`, `generate_normals`, `export`), the headless `convert`
-> with its processing chain, and the header-only operation layer they share. It excludes mesh I/O itself (see
-> `meshio-brepio-design.md`) and the host contract (see `appfw-app-hosts.md`).
+> **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the product library the
+> business lives in (`vn::MeshStudioCore`), the Mesh ribbon tab, the document-centric commands (`open_mesh`,
+> `simplify`, `generate_normals`, `export`), and the headless `convert` with its processing chain. It excludes mesh
+> I/O itself (see `meshio-brepio-design.md`) and the host contract (see `appfw-app-hosts.md`).
 > **Sources**: `src/apps/meshstudio/`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, and
 > `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`.
 
@@ -63,13 +63,15 @@ the headless `convert` chain - run the same operations.**
 
 ## 2. Design Points
 
-### 2.1 A product is two front ends and one plugin
+### 2.1 A product is two front ends, one library and one plugin
 
-- **What**: `src/apps/meshstudio/` holds `gui/` (the `meshstudio` executable), `cli/` (the `meshstudio-cli`
-  executable) and `plugins/meshstudio/` (the product plugin). `vn_begin_product(meshstudio)` states the id once; both
-  front ends inherit it and scan `plugins/vine/meshstudio`.
+- **What**: `src/apps/meshstudio/` holds `core/` (the product library `vn::MeshStudioCore`), `gui/` (the
+  `meshstudio` executable), `cli/` (the `meshstudio-cli` executable) and `plugins/meshstudio/` (the product plugin).
+  `vn_begin_product(meshstudio)` states the id once; both front ends inherit it and scan
+  `plugins/vine/meshstudio`.
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
-  executable. The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
+  executable; and the business both of them run has to be linkable by both, so it cannot live in the plugin either
+  (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
 - **Boundary**: the CLI is not a plugin and does not own a second command system; it is a host leaf
   (`createCliApplication`) in front of the same `CommandManager`.
 
@@ -77,7 +79,7 @@ the headless `convert` chain - run the same operations.**
 
 - **What**: `simplify` and `generate_normals` declare `document_types = { ModelDocument::kTypeId }`, read the
   document the dispatch resolved (`CommandExecutionContext::target()`), transform its `Model` through
-  `ops/MeshOperations.hpp`, and call `ModelDocument::commitChange()`.
+  `<vine/meshstudio/MeshOperations.hpp>`, and call `ModelDocument::commitChange()`.
 - **Why**: `G1`, `G4`, `G12` — the document is the one owner of the open model; a command that took paths would
   duplicate the open/export boundary and could act on a file nobody has open. Typed requirements make "this command
   needs a model document" a fact the UI and CLI can see before the click.
@@ -176,6 +178,23 @@ the headless `convert` chain - run the same operations.**
   places its own; a host without a main window (the console) builds no tab and reaches the same commands through
   `CommandManager`. The icons are the product's own resources (`res/res.qrc`, prefix `/meshstudio/icons`).
 
+### 2.11 The business is a product library; a command is only an entry point
+
+- **What**: the operations and `ModelDocument` are compiled into `vn::MeshStudioCore`
+  (`src/apps/meshstudio/core`), which the product plugin, both front ends and the suites link. A command keeps the
+  declaration (name, parameters, requirements), the history/cancellation identity and the ribbon/CLI binding; its
+  body calls the library.
+- **Why**: `G2`, `G10`, `G12` — a plugin is a `MODULE` (`vn_add_plugin`), so no other image can link it and an
+  algorithm inside one exists only through plugin registration; a header-only layer would instead be one image per
+  consumer with no ABI between them. Domain policy (what a ratio means, which simplification) is product
+  vocabulary, not an extension point. Decision and rejected alternatives:
+  `ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
+- **Boundary**: the library is not a framework module. Its headers are its in-tree `include/` (not installed, no
+  compatibility promise); it links only `vn::Models`, `vn::MeshIO` and `vn::Appfw` (the last because
+  `ModelDocument` derives from `appfw::Document`); and it is marked `VN_HOST_SHIPPED`, so the host carries the one
+  copy in `lib/` instead of a plugin-private one. No action layer sits above `Command`: the two levels are
+  distinguished by what an execution targets, not by a second table (`M3` is what a real flow needs).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -247,11 +266,11 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.8 F8 Operation layer and registration
 
-- **Behaviour**: `ops/MeshOperations.hpp` is header-only so the product's test suite drives the same functions the
-  commands include; each command registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes the
-  module's queue when the product plugin loads. `smoothNormals()` is the one implementation of the smooth-normal
-  channel: `generate_normals`, the reduced result of `simplify` and the opener's "a source without normals still
-  needs some to be drawn" all call it.
+- **Behaviour**: `vine/meshstudio/MeshOperations.hpp` and `vine/meshstudio/ModelDocument.hpp` are the API of
+  `vn::MeshStudioCore` (§2.11), compiled once and linked by the commands, the opener and the suites; each command
+  registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes the module's queue when the product
+  plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
+  reduced result of `simplify` and the opener's "a source without normals still needs some to be drawn" all call it.
 - **Constraints**: `C8`.
 - **Requirements**: `R8`.
 - **Acceptance**: `T4`, `T5`, `T10`.
@@ -267,7 +286,11 @@ the headless `convert` chain - run the same operations.**
 
 ## 4. Public Interface
 
-### 4.1 Operation layer (`ops/MeshOperations.hpp`)
+### 4.1 Operation layer (`vine/meshstudio/MeshOperations.hpp`, in `vn::MeshStudioCore`)
+
+Shipped as the product library `vn::MeshStudioCore` (`src/apps/meshstudio/core`): one compiled image, marked
+`VN_HOST_SHIPPED` and installed into `lib/`, so the plugin, both front ends and the suites link the same
+functions (§2.11).
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
@@ -283,6 +306,7 @@ the headless `convert` chain - run the same operations.**
 | `convert` | `loadModel` + optional steps + `exportModel`, diagnostic on failure | the batch composition |
 | `formatNames` | one name per writable format, from meshio | the `--format` choices |
 | `formatFromName` | name -> `MeshFormat`, `Unknown` when absent | the inverse of `formatName` |
+| `pathText` | path -> `vn::String` in the platform's local encoding | the diagnostic text an operation result carries |
 | `loadOptions` | loader options with scaling disabled | a read never rescales |
 
 ### 4.2 Commands
@@ -300,7 +324,7 @@ the headless `convert` chain - run the same operations.**
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner |
+| `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `vine/meshstudio/ModelDocument.hpp` in `vn::MeshStudioCore` |
 | `ModelRenderView` | rebuilds its scene on `changed` | one view per document |
 | `ModelInfoPanel` | re-reads counts on `changed` | follows the current document |
 
@@ -333,8 +357,9 @@ the headless `convert` chain - run the same operations.**
 - `C6` `open_mesh` uses the registered opener, so "what a file becomes" has one answer.
 - `C7` A successful in-place change calls `ModelDocument::commitChange()` exactly once; that call is the only
   broadcaster of "the document changed".
-- `C8` `ops/MeshOperations.hpp` includes base-module headers only (meshio, models, io); the layer includes no GUI
-  type, so the test suite can link it without Qt.
+- `C8` `vine/meshstudio/MeshOperations.hpp` includes base-module headers only (meshio, models, io) and states no
+  GUI type; the library it ships in links `vn::Appfw` because `ModelDocument` derives from `appfw::Document`, so a
+  suite drives the operations without building a window.
 - `C9` `simplify` is deterministic (same mesh and ratio, same result), never increases a mesh's triangle count,
   and leaves a mesh untouched when its grid cannot remove a triangle without destroying it.
 - `C10` A path the command WRITES is declared `CommandParameterKind::OutputFile`, not `File`: the token needs no
@@ -485,14 +510,11 @@ the headless `convert` chain - run the same operations.**
 current document, announce a change once, and stay silent (no dirty flag) when nothing changed. The GUI has a
 product-owned Mesh tab beside the shell's View tab, and the console front end is installed as `meshstudio-cli`.
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals.
+The business those commands call is the product library `vn::MeshStudioCore` (operations plus `ModelDocument`,
+§2.11), so the plugin registers and the suites link the same compiled image.
 
 ### 9.2 Known gaps
 
-- The operation layer and `ModelDocument` still live inside the product's **content plugin**, header-only, so
-  the console front end and a second product reach the operations only through plugin registration, and the
-  suite compiles the header a second time. Moving them into a product library is decided and tracked as
-  `../backlog/meshstudio.md` M1; the decision and its rejected alternatives are
-  `ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
 - `convert` composes the operation layer rather than the commands, because a child execution inherits its
   parent's target and a file flow has none; per-step history, progress and cancellation therefore do not
   exist yet (`../backlog/meshstudio.md` M3).
@@ -515,16 +537,16 @@ the repository reaches the same I/O through `vn::meshio` directly.
 
 ## 10. References
 
-- Product source: `src/apps/meshstudio/` (`gui/`, `cli/`, `plugins/meshstudio/`).
+- Product source: `src/apps/meshstudio/` (`core/`, `gui/`, `cli/`, `plugins/meshstudio/`).
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
-- Operation layer and commands: `src/apps/meshstudio/plugins/meshstudio/src/ops/MeshOperations.hpp`,
-  `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
+- Product library and commands: `src/apps/meshstudio/core/include/vine/meshstudio/MeshOperations.hpp`,
+  `src/apps/meshstudio/core/src/MeshOperations.cpp`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.
 - Host contract: `appfw-app-hosts.md`; command kinds and prompting: `appfw-command-arguments.md`; console
   front-end shape in `app-vntest-cli.md`; ribbon placement in `appfw-ribbon.md`.
 - Decisions: `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
-- Open work: `.ai/backlog/meshstudio.md` (the library extraction, the unused `tp::argparse` target, a flow
-  composed of child commands, edge-collapse simplification, save/undo).
+- Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification,
+  save/undo).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.

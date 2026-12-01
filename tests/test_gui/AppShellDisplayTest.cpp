@@ -29,9 +29,9 @@
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/SceneView.hpp>
+#include <vine/meshstudio/ModelDocument.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
-#include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
 #include "commands/ShadingModeCommands.hpp"

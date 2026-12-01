@@ -4,20 +4,19 @@
 #include <filesystem>
 #include <span>
 
-#include "ops/MeshOperations.hpp"
-
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/models/TriangleMesh.hpp>
-#include <vine/models/Mesh.hpp>
-#include <vine/models/Model.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/meshio/MeshLoader.hpp>
+#include <vine/meshstudio/MeshOperations.hpp>
+#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/models/Mesh.hpp>
+#include <vine/models/Model.hpp>
+#include <vine/models/TriangleMesh.hpp>
 
-#include "ModelDocument.hpp"
 #include "ModelPayload.hpp"
 
 namespace vn::meshstudio

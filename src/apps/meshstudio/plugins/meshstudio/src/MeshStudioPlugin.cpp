@@ -12,10 +12,10 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/logging/Log.hpp>
+#include <vine/meshstudio/ModelDocument.hpp>
 
 #include "MeshFileOpener.hpp"
 #include "MeshStudioRibbon.hpp"
-#include "ModelDocument.hpp"
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"

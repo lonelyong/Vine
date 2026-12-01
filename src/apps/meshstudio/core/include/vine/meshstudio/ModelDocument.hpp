@@ -3,14 +3,14 @@
 #include <cstddef>
 #include <utility>
 
-#include <vine/String.hpp>
 #include <vine/Signal.hpp>
+#include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/models/Model.hpp>
+#include <vine/intrusive_ptr.hpp>
 #include <vine/models/MixedMesh.hpp>
+#include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
 namespace vn::meshstudio
@@ -64,7 +64,7 @@ class ModelDocument : public vn::appfw::Document {
       : name_(std::move(name))
     {
         if (mesh != nullptr) {
-            auto                      model = vn::make_intrusive<vn::models::Model>();
+            auto                    model = vn::make_intrusive<vn::models::Model>();
             vn::models::Model::Node node;
             node.name   = name_;
             node.meshes = { 0U };
@@ -197,12 +197,12 @@ class ModelDocument : public vn::appfw::Document {
     }
 
   private:
-    vn::String                             name_;
+    vn::String                           name_;
     vn::intrusive_ptr<vn::models::Model> model_;
-    std::size_t                            vertices_{ 0 };
-    std::size_t                            triangles_{ 0 };
-    std::size_t                            parts_{ 0 };
-    bool                                   dirty_{ false };
+    std::size_t                          vertices_{ 0 };
+    std::size_t                          triangles_{ 0 };
+    std::size_t                          parts_{ 0 };
+    bool                                 dirty_{ false };
 };
 
 } // namespace vn::meshstudio

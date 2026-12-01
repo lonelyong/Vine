@@ -5,10 +5,10 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshFormat.hpp>
+#include <vine/meshstudio/MeshOperations.hpp>
+#include <vine/meshstudio/ModelDocument.hpp>
 
 #include "ModelCommandSupport.hpp"
-#include "ModelDocument.hpp"
-#include "ops/MeshOperations.hpp"
 
 namespace vn::meshstudio
 {

@@ -798,7 +798,8 @@ decision is not to do them (the reason goes into an ADR).
 - `geom-planar.md` — planar-geometry open items (ellipse / arc / the `ConicCurve` layer, planar queries, `CircleCurve::pointAt`).
 - `geometry.md` — spatial-geometry open items (solid intersection, triangle-face types, fourth derivative and offset order, table algorithms and temporary allocation in spline evaluation, the missing intersection pairings).
 - `loaders.md` — loaders open items (ownership and entry point for point-cloud I/O).
-- `meshstudio.md` — Mesh Studio open items (moving the business into a product library, the unused `tp::argparse` target, a flow composed of child commands, edge-collapse simplification, save/undo).
+- `meshstudio.md` — Mesh Studio open items (a flow composed of child commands, edge-collapse simplification,
+  save/undo).
 ## memory/ — module notes (14)
 
 - `glossary.md` — **one spelling per concept**: the English code spelling ↔ the words the Chinese pages use, the retired spellings and the false friends; prose always uses the code spelling.

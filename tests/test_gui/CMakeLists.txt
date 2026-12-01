@@ -18,12 +18,13 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # (it lives in the plugin's src/, like the private appfw
                                              # header below) so its unit test can include it directly.
                                              ${CMAKE_SOURCE_DIR}/src/apps/vntest/plugins/demo_plugin/src
-                                             # ModelDocument.hpp / ModelInfoPanel.hpp / TestModelData.hpp /
-                                             # MeshFileOpener.hpp of the meshstudio plugin: the info panel is a
-                                             # header-only Control (no metadata, no signals) and the file opener is
-                                             # a header-only function precisely so this test can drive them
-                                             # without loading the plugin - the plugin's load() registers exactly
-                                             # those functions.
+                                             # ModelInfoPanel.hpp / TestModelData.hpp / MeshFileOpener.hpp of the
+                                             # meshstudio plugin: the info panel is a header-only Control (no
+                                             # metadata, no signals) and the file opener is a header-only function
+                                             # precisely so this test can drive them without loading the plugin -
+                                             # the plugin's load() registers exactly those functions. The document
+                                             # they speak (ModelDocument) is not here: it comes from
+                                             # vn::MeshStudioCore, the library below.
                                              ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src
                                              # ShadingModeCommands.hpp of the shared shell: the display
                                              # commands live there, and the cases include the plugin's
@@ -75,7 +76,10 @@ target_link_libraries(${TEST_NAME}
     # The meshstudio cases drive its OPENERS, and the file opener calls MeshLoader: the plugin's own
     # registration just forwards to that header-only function, so this is the only extra library the
     # viewer's "open a model file" path needs here.
-    vn::MeshIO)
+    vn::MeshIO
+    # The document those openers build and the panel reads: the product's business library, compiled once and
+    # linked exactly as the plugin links it (its include root is what makes vine/meshstudio/*.hpp resolvable).
+    vn::MeshStudioCore)
 
 # Plugins that a current host must refuse, to test the ABI guard end to end: one
 # built before the handshake existed, one built against a newer framework. They live

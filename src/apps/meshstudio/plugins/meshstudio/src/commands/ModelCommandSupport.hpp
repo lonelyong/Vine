@@ -1,8 +1,7 @@
 #pragma once
 
 #include <vine/appfw/Command.hpp>
-
-#include "ModelDocument.hpp"
+#include <vine/meshstudio/ModelDocument.hpp>
 
 namespace vn::meshstudio
 {
