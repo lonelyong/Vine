@@ -4,7 +4,7 @@
 #include <QDialog>
 #include <QDoubleValidator>
 #include <QFileDialog>
-#include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -15,6 +15,7 @@
 #include <QStringList>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -110,7 +111,39 @@ QString defaultText(const CommandParameter& parameter)
     return parameter.default_value.has_value() ? Convert::toQString(parameter.default_value->toString()) : QString();
 }
 
+/// The smallest width an OK / Cancel button keeps, so the pair lines up as one block.
+constexpr int kButtonWidth = 88;
+
+/// Deletes every cell of the grid from `first_row` down, leaving the rows above it alone.
+///
+/// @details
+/// - The set selector occupies the rows above `first_row` and must survive a rebuild: changing it is what triggers the
+///   rebuild, and deleting the sender mid-signal would be a use-after-free.
+///
+/// @param grid      Grid whose parameter rows are replaced.
+/// @param first_row First row that belongs to the parameters.
+void clearRowsFrom(QGridLayout& grid, int first_row)
+{
+    // A row index captured first: taking items out shrinks what rowCount() reports.
+    const int last_row = grid.rowCount();
+    for (int row = last_row - 1; row >= first_row; --row) {
+        for (int column = grid.columnCount() - 1; column >= 0; --column) {
+            QLayoutItem* item = grid.itemAtPosition(row, column);
+            if (item == nullptr) {
+                continue;
+            }
+            grid.removeItem(item);
+            delete item->widget();
+            delete item;
+        }
+    }
+}
+
 /// Builds one path row: the text field plus the button that opens the dialog the parameter's kind and direction name.
+///
+/// @details
+/// - The field and the button are two widgets of the row, not one widget holding both: the form puts the field in its
+///   field column and the button in the trailing one, so this row's field ends where every other field ends.
 ///
 /// @param parent     Parent widget of the row.
 /// @param parameter  Parameter the row edits; its kind picks the dialog, `require_existing` the save/open polarity and
@@ -120,15 +153,12 @@ QString defaultText(const CommandParameter& parameter)
 /// @param browse_out Receives the Browse button, so a linked choice can update its filter.
 void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& editor, QLineEdit*& text, QPushButton*& browse_out)
 {
-    auto* row = new QWidget(parent);
-    auto* lay = new QHBoxLayout(row);
-    lay->setContentsMargins(0, 0, 0, 0);
-
-    auto* edit = new QLineEdit(row);
+    auto* edit = new QLineEdit(parent);
     edit->setText(defaultText(parameter));
 
-    auto* browse = new QPushButton(translate("appfw", "Browse…"), row);
+    auto* browse = new QPushButton(translate("appfw", "Browse…"), parent);
     browse->setAutoDefault(false);
+    browse->setMinimumWidth(kButtonWidth);
     // The current name filter lives on the button, so a linked choice can update it after the rows are built without a
     // second structure to keep in step.
     browse->setProperty("vn_filter", initialPathFilter(parameter));
@@ -154,10 +184,7 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
                          }
                      });
 
-    lay->addWidget(edit, 1);
-    lay->addWidget(browse);
-
-    editor     = row;
+    editor     = edit;
     text       = edit;
     browse_out = browse;
 }
@@ -342,15 +369,16 @@ struct CommandParameterDialog::Impl : public WindowData {
     std::vector<CommandParameterSet> sets;
     std::vector<ParameterRow>        rows;
 
-    QVBoxLayout* root_layout  = nullptr; ///< The dialog's own layout: set row, content, message, buttons.
-    QWidget*     set_row      = nullptr; ///< The spelling drop-down's row; present only for several sets.
+    QVBoxLayout* root_layout  = nullptr; ///< The dialog's own layout: form, gap, message, buttons.
+    QGridLayout* grid         = nullptr; ///< Label | editor | button, one row per parameter; the set row stays above.
+    QLabel*      set_label    = nullptr; ///< The set drop-down's label; present only for several sets.
     QComboBox*   set_selector = nullptr; ///< Chosen set, when the declaration holds several.
-    QWidget*     content      = nullptr; ///< Holds the form of the chosen set; rebuilt when the set changes.
-    QFormLayout* form         = nullptr; ///< The rows of the chosen set.
-    QLabel*      message      = nullptr; ///< The inline problem text; hidden while there is none.
+    QLabel*      message      = nullptr; ///< The inline problem text; empty while there is none.
 
-    int                             set_index = 0; ///< Chosen set, into `sets`.
-    std::optional<CommandArguments> answer;        ///< What confirm() accepted.
+    int first_parameter_row = 0; ///< First grid row that belongs to the chosen set's parameters.
+    int set_index           = 0; ///< Chosen set, into `sets`.
+
+    std::optional<CommandArguments> answer; ///< What confirm() accepted.
 };
 
 CommandParameterDialog::CommandParameterDialog(Window* owner)
@@ -360,22 +388,40 @@ CommandParameterDialog::CommandParameterDialog(Window* owner)
     root->setWindowTitle(translate("appfw", "Parameters"));
     root->setMinimumWidth(460);
 
-    auto* data        = dptr();
-    data->root_layout = new QVBoxLayout(root);
+    auto* data             = dptr();
+    data->root_layout      = new QVBoxLayout(root);
+    data->root_layout->setContentsMargins(14, 14, 14, 12);
+    data->root_layout->setSpacing(10);
 
+    // Three columns, so every row shares one seam: labels end at the same x, fields start and end at the same x, and a
+    // path row's Browse button sits outside the field instead of shortening both it and the rows next to it.
+    data->grid = new QGridLayout();
+    data->grid->setContentsMargins(0, 0, 0, 0);
+    data->grid->setHorizontalSpacing(12);
+    data->grid->setVerticalSpacing(8);
+    data->grid->setColumnStretch(1, 1);
+
+    // Reserved even while empty: a problem that appears must not move the fields the user is looking at.
     data->message = new QLabel(root);
     data->message->setWordWrap(true);
-    data->message->setVisible(false);
 
     auto* buttons = new QHBoxLayout();
-    auto* ok      = new QPushButton(translate("appfw", "OK"), root);
-    auto* cancel  = new QPushButton(translate("appfw", "Cancel"), root);
+    buttons->setSpacing(8);
+    auto* ok     = new QPushButton(translate("appfw", "OK"), root);
+    auto* cancel = new QPushButton(translate("appfw", "Cancel"), root);
     ok->setDefault(true);
     cancel->setAutoDefault(false);
+    const int button_width = std::max({ kButtonWidth, ok->sizeHint().width(), cancel->sizeHint().width() });
+    ok->setMinimumWidth(button_width);
+    cancel->setMinimumWidth(button_width);
     buttons->addStretch();
     buttons->addWidget(ok);
     buttons->addWidget(cancel);
 
+    // The gap goes between the form and its message, so a taller dialog grows in the middle instead of pulling the
+    // rows of the form apart.
+    data->root_layout->addLayout(data->grid);
+    data->root_layout->addStretch(1);
     data->root_layout->addWidget(data->message);
     data->root_layout->addLayout(buttons);
 
@@ -390,8 +436,15 @@ CommandParameterDialog::~CommandParameterDialog()
 
 void CommandParameterDialog::setDeclaration(const String& title, std::vector<CommandParameterSet> sets)
 {
-    Impl* data  = dptr();
-    data->sets  = std::move(sets);
+    Impl* data = dptr();
+
+    // A declaration replaces the one before it: drop those rows first, so the selector below lands on an empty grid
+    // instead of on top of the form it is replacing.
+    clearRowsFrom(*data->grid, data->set_selector != nullptr ? 1 : 0);
+    data->rows.clear();
+    data->message->clear();
+
+    data->sets = std::move(sets);
     data->answer.reset();
     data->set_index = 0;
     // A call with no discriminant uses the default set; with none marked, the first set is the only candidate.
@@ -406,16 +459,16 @@ void CommandParameterDialog::setDeclaration(const String& title, std::vector<Com
     root->setWindowTitle(title.empty() ? translate("appfw", "Parameters") : Convert::toQString(title));
 
     // The spelling drop-down outlives the rows: changing it is what triggers a rebuild, so it must not be one of the
-    // widgets the rebuild deletes.
+    // widgets the rebuild deletes. It owns row 0 when it exists, and the parameters start below it.
     if (data->sets.size() > 1) {
-        if (data->set_row == nullptr) {
-            auto* row = new QWidget(root);
-            auto* lay = new QHBoxLayout(row);
-            lay->setContentsMargins(0, 0, 0, 0);
-            lay->addWidget(new QLabel(translate("appfw", "Parameter set:"), row));
+        if (data->set_selector == nullptr) {
+            data->set_label = new QLabel(translate("appfw", "Parameter set"), root);
+            data->set_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
-            data->set_selector = new QComboBox(row);
-            lay->addWidget(data->set_selector, 1);
+            data->set_selector = new QComboBox(root);
+            data->grid->addWidget(data->set_label, 0, 0);
+            // The drop-down ends where the fields end: it is one more row of the same form, not a wider banner.
+            data->grid->addWidget(data->set_selector, 0, 1);
 
             QObject::connect(data->set_selector, &QComboBox::currentIndexChanged, root, [this](int index) {
                 Impl* current = dptr();
@@ -424,9 +477,6 @@ void CommandParameterDialog::setDeclaration(const String& title, std::vector<Com
                     rebuild();
                 }
             });
-
-            data->set_row = row;
-            data->root_layout->insertWidget(0, row);
         }
         const QSignalBlocker guard(data->set_selector);
         data->set_selector->clear();
@@ -435,12 +485,16 @@ void CommandParameterDialog::setDeclaration(const String& title, std::vector<Com
         }
         data->set_selector->setCurrentIndex(data->set_index);
     }
-    else if (data->set_row != nullptr) {
-        delete data->set_row;
-        data->set_row      = nullptr;
+    else if (data->set_selector != nullptr) {
+        data->grid->removeWidget(data->set_selector);
+        data->grid->removeWidget(data->set_label);
+        delete data->set_selector;
+        delete data->set_label;
         data->set_selector = nullptr;
+        data->set_label    = nullptr;
     }
 
+    data->first_parameter_row = data->set_selector != nullptr ? 1 : 0;
     rebuild();
 }
 
@@ -461,29 +515,33 @@ void CommandParameterDialog::rebuild()
 {
     Impl* data = dptr();
 
-    if (data->content != nullptr) {
-        delete data->content;
-        data->content = nullptr;
-        data->form    = nullptr;
-    }
+    clearRowsFrom(*data->grid, data->first_parameter_row);
     data->rows.clear();
-
-    data->content = new QWidget(impl<QDialog>());
-    data->form    = new QFormLayout(data->content);
-    data->form->setContentsMargins(0, 0, 0, 0);
-    data->form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    data->message->clear();
 
     if (!data->sets.empty()) {
-        const CommandParameterSet& set = data->sets[static_cast<std::size_t>(data->set_index)];
+        auto*                      root = impl<QDialog>();
+        const CommandParameterSet& set  = data->sets[static_cast<std::size_t>(data->set_index)];
         data->rows.reserve(set.parameters.size());
+        int row_index = data->first_parameter_row;
         for (const CommandParameter& parameter : set.parameters) {
-            const ParameterRow row = buildRow(data->content, parameter);
-            data->form->addRow(rowLabel(parameter), row.editor);
+            const ParameterRow row = buildRow(root, parameter);
+
+            // Right-aligned labels against a growing field column: the platform style decides the font and the
+            // spacing, and the seam between the two columns is what makes a form readable at a glance.
+            auto* label = new QLabel(rowLabel(parameter), root);
+            label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+            data->grid->addWidget(label, row_index, 0);
+            data->grid->addWidget(row.editor, row_index, 1);
+            if (row.browse != nullptr) {
+                data->grid->addWidget(row.browse, row_index, 2);
+            }
+
             data->rows.push_back(row);
+            ++row_index;
         }
     }
-
-    data->root_layout->insertWidget(data->set_row != nullptr ? 1 : 0, data->content);
 }
 
 void CommandParameterDialog::confirm()
@@ -507,7 +565,16 @@ void CommandParameterDialog::confirm()
         QString      error;
         if (!readRow(row, provided, value, error)) {
             data->message->setText(error);
-            data->message->setVisible(true);
+            // The message names the field; put the caret there too, so the answer is one keystroke away.
+            if (row.text != nullptr) {
+                row.text->setFocus();
+            }
+            else if (row.choice != nullptr) {
+                row.choice->setFocus();
+            }
+            else if (row.spin != nullptr) {
+                row.spin->setFocus();
+            }
             return;
         }
         if (!provided) {
@@ -518,7 +585,6 @@ void CommandParameterDialog::confirm()
     }
 
     data->message->clear();
-    data->message->setVisible(false);
     data->answer = CommandArguments(std::move(tokens));
     impl<QDialog>()->accept();
 }

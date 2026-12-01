@@ -738,10 +738,6 @@
         <translation>来源：</translation>
     </message>
     <message>
-        <source>Parameter set:</source>
-        <translation>参数集：</translation>
-    </message>
-    <message>
         <source>Starting</source>
         <translation>正在启动</translation>
     </message>

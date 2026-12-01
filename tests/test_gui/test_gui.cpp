@@ -11718,6 +11718,46 @@ TEST(CommandParameterDialogTest, TheChosenSetNamesItself)
     EXPECT_EQ(arguments->tokens()[2], vn::String(u8"a"));
 }
 
+// 第二次 setDeclaration 替换掉上一次的表单：旧行先撤掉，新行才落在选择器下面，两者不会叠在同一格。
+TEST(CommandParameterDialogTest, ASecondDeclarationReplacesTheForm)
+{
+    vn::appfw::CommandParameter first;
+    first.name = u8"first";
+    first.kind = vn::appfw::CommandParameterKind::String;
+
+    vn::appfw::CommandParameter second;
+    second.name          = u8"second";
+    second.kind          = vn::appfw::CommandParameterKind::String;
+    second.default_value = vn::appfw::CommandValue(u8"b");
+
+    guifw::CommandParameterDialog dialog;
+    QDialog*                      root = dialog.impl<QDialog>();
+
+    dialog.setDeclaration(u8"First", { singleSet(first) });
+    EXPECT_EQ(root->findChildren<QLineEdit*>().size(), 1) << "第一份声明一行";
+    EXPECT_TRUE(root->findChildren<QComboBox*>().empty()) << "单套声明没有选择器";
+
+    // 换成两套：选择器占第一行，参数只有新声明的那一行，旧行必须已经撤掉。
+    dialog.setDeclaration(u8"Second",
+                          { singleSet(second, u8"one", /*is_default=*/true), singleSet(first, u8"two", /*is_default=*/false) });
+    EXPECT_EQ(root->findChildren<QComboBox*>().size(), 1) << "多套声明有一个选择器";
+    EXPECT_EQ(root->findChildren<QLineEdit*>().size(), 1) << "旧声明的那一行必须被替换掉";
+    // 标签：消息行 + 选择器标签 + 新参数标签。
+    EXPECT_EQ(root->findChildren<QLabel*>().size(), 3) << "旧参数标签也必须撤掉";
+
+    // 再换回单套：选择器连同它的标签一起消失，参数回到第一行。
+    dialog.setDeclaration(u8"Third", { singleSet(second) });
+    EXPECT_TRUE(root->findChildren<QComboBox*>().empty()) << "单套声明不留选择器";
+    EXPECT_EQ(root->findChildren<QLineEdit*>().size(), 1);
+    EXPECT_EQ(root->findChildren<QLabel*>().size(), 2) << "消息行 + 参数标签，选择器的标签已删除";
+
+    clickOkWhenShown(dialog);
+    const auto arguments = dialog.ask();
+    ASSERT_TRUE(arguments.has_value());
+    ASSERT_EQ(arguments->tokens().size(), 2u);
+    EXPECT_EQ(arguments->tokens()[1], vn::String(u8"b"));
+}
+
 // GUI 的命令条目走 executeCommandFromUi：声明了参数就问，问答的结果照常派发（这里是“点一下按钮”的端到端）。
 TEST_F(GuiTest, ACommandItemAsksForTheDeclaredParametersAndRunsThem)
 {
