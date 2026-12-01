@@ -176,14 +176,6 @@
         <translation>正在准备功能栏</translation>
     </message>
     <message>
-        <source>Project</source>
-        <translation>项目</translation>
-    </message>
-    <message>
-        <source>Properties</source>
-        <translation>属性</translation>
-    </message>
-    <message>
         <source>Render backends</source>
         <translation>渲染后端</translation>
     </message>

@@ -189,15 +189,12 @@ vn::appfw::gui::ConsolePanel* buildAppShellDock(vn::appfw::gui::MainWindow* wnd)
 {
     auto* manager = wnd->dockPanelManager();
 
-    auto* left_panel = manager->createDockPanel(vn::appfw::translate("app_shell", "Project"), vn::appfw::gui::DockAreas::Left);
-    left_panel->setId(u8"dock_project");
-
     // 中央客户区**空着**：3D 内容现在是文档（一份文档一个视图、一块自己的渲染面），宿主的文档容器会在有当前文档时
     // 接管这一格，没文档时它就是窗口自己的背景。外壳不再在这里建 RenderControl / 发布它 —— 那是视图自己的事
     // （见 DemoView / appfw-document-model.md §7/§9）。
-
-    auto* right_panel = manager->createDockPanel(vn::appfw::translate("app_shell", "Properties"), vn::appfw::gui::DockAreas::Right);
-    right_panel->setId(u8"dock_properties");
+    //
+    // 左栏/右栏不再有占位：一个没有内容的停靠面板只是在窗口里留一块空白，而面板属于放内容的那一方（产品插件用
+    // createDockPanel(title, content, area) 自建、自命名），外壳只保留它自己确实有内容的 Console。
 
     auto* console_panel = new vn::appfw::gui::ConsolePanel();
     auto* console_dock  = manager->createDockPanel(vn::appfw::translate("app_shell", "Console"), console_panel, vn::appfw::gui::DockAreas::Bottom);

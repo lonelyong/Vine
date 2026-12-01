@@ -37,9 +37,11 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd);
 void buildAppShellBackstage(vn::appfw::gui::MainWindow* wnd);
 
 /**
- * @brief Builds the app shell dock layout (left / right / bottom, plus the console).
+ * @brief Builds the app shell dock layout: the bottom console, bound to the host's visual user I/O.
  *
- * Creates the side panels and the bottom console and binds the console panel to the host's visual user I/O.
+ * The shell creates no side panels. A panel belongs to whoever has something to put in it, so a product plugin
+ * creates and names its own (`MeshStudioPlugin`'s Structure and Model information panels); an empty panel with a
+ * title would only leave a blank column in the window.
  *
  * THE CENTRAL AREA IS NOT THE SHELL'S ANY MORE (2026-09-27): the shell used to put a render control there and every
  * content plugin hung its scene on it. A 3D content is a DOCUMENT now, and a document brings its own view and its own
