@@ -1,12 +1,8 @@
 #pragma once
 
-#include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <filesystem>
-#include <numeric>
 #include <span>
-#include <vector>
 
 #include "ops/MeshOperations.hpp"
 
@@ -28,48 +24,13 @@ namespace vn::meshstudio
 {
 
 /**
- * @brief 按三角面累加顶点法线并归一化（索引不变，因此是平滑法线）。
- *
- * @param positions 顶点位置（与索引空间同序）。
- * @param indices   三角索引（三个一组）。
- * @return 与 positions 同长的法线。
- */
-inline std::vector<vn::math::Vec3f> smoothNormals(std::span<const vn::math::Vec3f> positions, std::span<const std::uint32_t> indices)
-{
-    std::vector<vn::math::Vec3f> normals(positions.size(), vn::math::Vec3f(0.0f, 0.0f, 0.0f));
-
-    for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
-        const std::uint32_t i0 = indices[i + 0];
-        const std::uint32_t i1 = indices[i + 1];
-        const std::uint32_t i2 = indices[i + 2];
-        if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size()) {
-            continue; // 越界索引：跳过这个面，而不是读出去。
-        }
-
-        const auto face = (positions[i1] - positions[i0]).cross(positions[i2] - positions[i0]);
-        // 面积加权（叉积的长度就是两倍面积）：大面对法线的贡献更大，退化面贡献为零。
-        normals[i0] += face;
-        normals[i1] += face;
-        normals[i2] += face;
-    }
-
-    for (auto& normal : normals) {
-        const float length = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
-        if (length > 1.0e-12f) {
-            normal = normal * (1.0f / length);
-        }
-        else {
-            normal = vn::math::Vec3f(0.0f, 0.0f, 1.0f); // 孤立顶点：给一个确定的朝向，别留零向量。
-        }
-    }
-    return normals;
-}
-
-/**
  * @brief 给缺法线的网格补一套平滑法线（STL 这类来源只有面法线）。
  *
  * STL 只有面法线、没有顶点法线；前向内容程序要读法线，缺了就画成一片死黑。平滑（而不是按面复制顶点）是刻意
  * 的选择：它不改索引，因此不改变面板上那两个数（顶点数/三角形数）—— 视图怎么画不该让文档的几何事实变样。
+ *
+ * 算法本身不在这里：`ops::smoothNormals()` 是“这套平滑法线”唯一的实现，`generate_normals` 命令与聚类简化
+ * 后的结果也走它 —— 打开器只决定“什么时候需要补”，不重复怎么补。
  *
  * @param model 就地补齐的模型（来源带了法线的网格不动）。
  */
@@ -84,18 +45,10 @@ inline void ensureSmoothNormals(vn::models::Model& model)
         if (positions.empty() || mesh->normals().size() == positions.size()) {
             continue; // 没有顶点，或来源已经带了（长度对得上才算带了）
         }
-        const auto* triangle_mesh = vn::obj_cast<vn::models::TriangleMesh>(mesh);
-        if (triangle_mesh == nullptr || triangle_mesh->triangleCount() == 0u) {
-            continue; // 非三角网格没有面可算
+        if (mesh->triangleCount() == 0u) {
+            continue; // 没有面就没有法线可算
         }
-        std::vector<std::uint32_t> sequential_indices;
-        std::span<const std::uint32_t> indices = triangle_mesh->indices();
-        if (!triangle_mesh->hasIndices()) {
-            sequential_indices.resize(positions.size());
-            std::iota(sequential_indices.begin(), sequential_indices.end(), std::uint32_t{ 0 });
-            indices = sequential_indices;
-        }
-        mesh->setNormals(smoothNormals(positions, indices));
+        ops::smoothNormals(*mesh);
     }
 }
 

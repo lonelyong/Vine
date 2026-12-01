@@ -20,12 +20,12 @@
         <translation>模型</translation>
     </message>
     <message>
-        <source>Model information</source>
-        <translation>模型信息</translation>
+        <source>Mesh Studio document: a parsed mesh</source>
+        <translation>Mesh Studio 文档：一份解析好的网格</translation>
     </message>
     <message>
-        <source>Mesh Studio document: a parsed mesh (read-only)</source>
-        <translation>模型查看器文档：一份解析好的网格（只读）</translation>
+        <source>Model information</source>
+        <translation>模型信息</translation>
     </message>
     <message>
         <source>No opener accepts this payload</source>
@@ -92,16 +92,24 @@
         <translation>输入网格文件</translation>
     </message>
     <message>
-        <source>Output mesh file</source>
-        <translation>输出网格文件</translation>
+        <source>Output mesh file (created or overwritten)</source>
+        <translation>输出网格文件（新建或覆盖）</translation>
     </message>
     <message>
-        <source>Output format (defaults to the output file's extension)</source>
+        <source>Output format (defaults to the output file&apos;s extension)</source>
         <translation>输出格式（默认取输出文件的扩展名）</translation>
     </message>
     <message>
         <source>Binary or text output</source>
         <translation>二进制或文本输出</translation>
+    </message>
+    <message>
+        <source>Simplify to this triangle ratio (0-1] before writing</source>
+        <translation>写出前简化到的三角面比例（0-1]</translation>
+    </message>
+    <message>
+        <source>Normals to author before writing</source>
+        <translation>写出前生成的法线</translation>
     </message>
     <message>
         <source>convert needs an input and an output path</source>
@@ -110,6 +118,10 @@
     <message>
         <source>Unknown output format</source>
         <translation>未知的输出格式</translation>
+    </message>
+    <message>
+        <source>The triangle ratio must be in (0, 1]</source>
+        <translation>三角面比例必须在 (0, 1] 之间</translation>
     </message>
     <message>
         <source>Fraction of triangles to keep (0-1)</source>
@@ -146,6 +158,22 @@
     <message>
         <source>Open a mesh file from a path</source>
         <translation>从路径打开网格文件</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>打开</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Simplify</source>
+        <translation>简化</translation>
+    </message>
+    <message>
+        <source>Normals</source>
+        <translation>法线</translation>
     </message>
 </context>
 </TS>

@@ -5,6 +5,9 @@ find_package(Qt6 CONFIG REQUIRED COMPONENTS Core Gui Widgets)
 
 add_executable(${TEST_NAME} ${SRC_FILE_LIST})
 set_target_properties(${TEST_NAME} PROPERTIES FOLDER test)
+# The product's ribbon names its icons by resource path; compiling the same qrc here keeps those paths resolvable
+# (and a renamed file then fails beside the case that names it, instead of only in the plugin's window).
+set_property(TARGET ${TEST_NAME} PROPERTY AUTORCC ON)
 
 # 注意：不直接链接 tp::SARibbon —— 它同时被 viAppfwd.dll 静态链接，再链一份
 # 会与 DLL 内副本形成两份静态元对象，导致跨 DLL 边界的 qobject_cast 失败。
@@ -40,6 +43,11 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
 # does, the payload metadata has to move out of this target again.
 target_sources(${TEST_NAME}
     PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/ModelPayload.cpp
+            # The product's ribbon contribution is an ordinary function (not plugin metadata), so the cases call
+            # the same one the plugin's load() calls; that is what makes the tab's placement testable here.
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp
+            # Its icons, addressed by resource path (see AUTORCC above).
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/res/res.qrc
             # The shell's display commands: the cases register and run them through a REAL command manager
             # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is

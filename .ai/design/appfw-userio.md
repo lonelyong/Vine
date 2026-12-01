@@ -113,7 +113,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 
 ### 3.1.3 F3 File / directory reads
 
-- **Behaviour**: four separate interfaces (file / folder × single / multiple); several paths go on one line separated by `;`; the GUI offers a browse button.
+- **Behaviour**: four separate interfaces (file / folder × single / multiple); several paths go on one line separated by `;`; the GUI offers a browse button. The browse button follows the same options the answer is checked by: `require_existing = true` opens a file dialog, `require_existing = false` opens a save dialog, so a read that names a file the caller will write is not asked to pick an existing one.
 - **Constraints** (C3): the options travel with the request (`FileReadOptions` / `DirReadOptions`); the validation is shared in the base class.
 - **Requirements** (R3): the headless side does not re-prompt; a bad path returns `nullopt`.
 - **Acceptance** (T3): `ConsoleUserIOReadTest.*` and the GUI browse end-to-end cases.

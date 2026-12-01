@@ -486,6 +486,7 @@ class CommandCompleter {
             }
             break;
         case CommandParameterKind::File:
+        case CommandParameterKind::OutputFile:
         case CommandParameterKind::Directory:
             appendPathSuggestions(out, partial, quoted, parameter.kind == CommandParameterKind::Directory);
             break;

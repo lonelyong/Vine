@@ -594,9 +594,12 @@ vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::getFileAsync
     const String requirements = requirementSummary(options.extensions, /*multiple=*/false);
 
     Impl::ReadUi ui;
-    ui.action.kind    = ConsoleInputKind::File;
+    // The picker follows the same rule the answer is checked by: a path that need not exist yet is a SAVE, so the
+    // dialog asks for a name instead of an existing file.
+    ui.action.kind    = options.require_existing ? ConsoleInputKind::File : ConsoleInputKind::SaveFile;
     ui.action.filter  = pickerFilter(filterPatterns(options));
-    ui.action.tooltip = vn::appfw::translate("appfw", "Choose a file…") + requirements;
+    ui.action.tooltip = (options.require_existing ? vn::appfw::translate("appfw", "Choose a file…")
+                                                  : vn::appfw::translate("appfw", "Save file…")) + requirements;
     ui.prompt         = promptWithRequirements(prompt, requirements);
     ui.initial_text   = String(options.suggested_path.u8string());
     ui.file_options   = options;

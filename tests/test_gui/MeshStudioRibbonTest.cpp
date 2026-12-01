@@ -1,0 +1,80 @@
+// The product's ribbon contribution: the Mesh tab exists, sits next to the shell's View tab, and names the
+// commands the product registers. The tab is built by the same function the plugin calls at load time, so the
+// cases pin the plugin's own code rather than a restatement of it.
+//
+// The buttons are command bindings (RibbonButton::setCommand): their enabled state, tooltip and click all come
+// from the command registry, so what this file pins is the structure and the placement - the part a command
+// name cannot state.
+
+#include <gtest/gtest.h>
+
+#include <memory>
+
+#include <vine/String.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/RibbonBar.hpp>
+#include <vine/appfw/gui/RibbonGroup.hpp>
+#include <vine/appfw/gui/RibbonTab.hpp>
+
+#include "MeshStudioRibbon.hpp"
+
+namespace guifw = vn::appfw::gui;
+
+namespace
+{
+
+/// Logical index of a tab in the bar, or -1 when it is not there.
+int tabIndex(const guifw::RibbonBar& bar, const guifw::RibbonTab* tab)
+{
+    for (int index = 0; index < bar.numTabs(); ++index) {
+        if (bar.tabAt(index) == tab) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+} // namespace
+
+TEST(MeshStudioRibbonTest, AddsTheMeshTabAfterTheShellsViewTab)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* bar = wnd->ribbonBar();
+    ASSERT_NE(bar, nullptr);
+
+    // The shell's View tab, as app_shell builds it: it is the anchor the product's tab names.
+    auto* view_tab = new guifw::RibbonTab();
+    view_tab->setId(u8"vine.tab.view");
+    view_tab->setRole(guifw::RibbonTabRole::View);
+    view_tab->setTitle(u8"View");
+    bar->addTab(view_tab);
+
+    vn::meshstudio::installMeshStudioRibbon(*wnd);
+
+    auto* tab = bar->findTab(u8"meshstudio.tab.mesh");
+    ASSERT_NE(tab, nullptr);
+    EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
+    EXPECT_EQ(tab->numGroups(), 2);
+
+    EXPECT_NE(tab->findGroup(u8"meshstudio.model"), nullptr);
+    EXPECT_NE(tab->findGroup(u8"meshstudio.mesh"), nullptr);
+
+    const int view_index = tabIndex(*bar, view_tab);
+    const int mesh_index = tabIndex(*bar, tab);
+    ASSERT_GE(view_index, 0);
+    ASSERT_GE(mesh_index, 0);
+    EXPECT_EQ(mesh_index, view_index + 1) << "content work belongs beside View, not after plugin management";
+}
+
+TEST(MeshStudioRibbonTest, StillAddsTheTabWhenTheShellHasNoViewTab)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* bar = wnd->ribbonBar();
+    ASSERT_NE(bar, nullptr);
+
+    // No anchor: the placement falls back to the end of the block, which is what keeps a product visible in a
+    // host whose shell is built differently.
+    vn::meshstudio::installMeshStudioRibbon(*wnd);
+
+    EXPECT_NE(bar->findTab(u8"meshstudio.tab.mesh"), nullptr);
+}

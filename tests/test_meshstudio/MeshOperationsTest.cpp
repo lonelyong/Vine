@@ -1,10 +1,12 @@
-// The meshstudio operation layer: format conversion works today, simplification and normal generation are
-// declared skeletons. The cases drive the header the plugin's commands include, so the same code the CLI
-// runs is what these tests exercise - not a re-statement of it.
+// The meshstudio operation layer: format conversion, simplification and normal generation. The cases drive the
+// header the plugin's commands include, so the same code the CLI and the GUI run is what these tests exercise -
+// not a re-statement of it.
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -14,6 +16,7 @@
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/TriangleMesh.hpp>
 
 #include "ops/MeshOperations.hpp"
 
@@ -29,14 +32,12 @@ namespace ops = vn::meshstudio::ops;
  * - The operations are file-to-file, so every case needs real files. A unique directory per case keeps the
  *   cases independent when the suite runs in parallel.
  */
-class MeshOperationsTest : public ::testing::Test
-{
+class MeshOperationsTest : public ::testing::Test {
   protected:
     void SetUp() override
     {
         std::random_device random;
-        root_ = std::filesystem::temp_directory_path() /
-                ("vine_meshstudio_" + std::to_string(random()) + "_" + std::to_string(random()));
+        root_ = std::filesystem::temp_directory_path() / ("vine_meshstudio_" + std::to_string(random()) + "_" + std::to_string(random()));
         std::filesystem::create_directories(root_);
     }
 
@@ -134,28 +135,268 @@ TEST_F(MeshOperationsTest, ReportsAnUnreadableInput)
     EXPECT_FALSE(result.message.empty());
 }
 
-TEST_F(MeshOperationsTest, SimplificationIsDeclaredButNotImplemented)
+namespace
 {
-    auto model = vn::make_intrusive<vn::models::Model>();
 
-    ops::SimplifyOptions options;
-    options.ratio = 0.5;
+/// Builds a `cells x cells` grid in the XZ plane as one indexed triangle mesh sold as a single-entry model.
+///
+/// The winding is chosen so every face normal points at +Y: a normals case can then check a direction instead of
+/// "some unit vector", which is what makes a swapped corner order visible.
+///
+/// @param cells Cells per axis; the mesh has (cells + 1)² vertices and 2·cells² triangles.
+/// @return The model, ready for the operations.
+vn::intrusive_ptr<vn::models::Model> makePlaneModel(std::size_t cells)
+{
+    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
 
-    const ops::OperationResult result = ops::simplify(*model, options);
-    EXPECT_FALSE(result.implemented);
+    vn::models::Vec3fArray positions;
+    positions.reserve((cells + 1u) * (cells + 1u));
+    for (std::size_t z = 0; z <= cells; ++z) {
+        for (std::size_t x = 0; x <= cells; ++x) {
+            positions.emplace_back(static_cast<float>(x), 0.0f, static_cast<float>(z));
+        }
+    }
+
+    const auto              index = [cells](std::size_t x, std::size_t z) { return static_cast<std::uint32_t>(z * (cells + 1u) + x); };
+    vn::models::UInt32Array indices;
+    indices.reserve(cells * cells * 6u);
+    for (std::size_t z = 0; z < cells; ++z) {
+        for (std::size_t x = 0; x < cells; ++x) {
+            indices.insert(indices.end(), { index(x, z), index(x, z + 1u), index(x + 1u, z), index(x + 1u, z), index(x, z + 1u), index(x + 1u, z + 1u) });
+        }
+    }
+
+    mesh->setPositions(std::move(positions));
+    mesh->setIndices(std::move(indices));
+
+    auto                    model = vn::make_intrusive<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = std::move(mesh);
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+    return model;
+}
+
+/// The first mesh of a model, or nullptr when the model holds none.
+vn::models::Mesh* firstMesh(const vn::models::Model& model)
+{
+    if (model.meshes().empty()) {
+        return nullptr;
+    }
+    return vn::obj_cast<vn::models::Mesh>(model.meshes().front().mesh.get());
+}
+
+} // namespace
+
+TEST_F(MeshOperationsTest, SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts)
+{
+    auto model = makePlaneModel(4);
+    ASSERT_NE(firstMesh(*model), nullptr);
+    const std::size_t vertices  = firstMesh(*model)->vertexCount();
+    const std::size_t triangles = firstMesh(*model)->triangleCount();
+    ASSERT_EQ(triangles, 32u);
+
+    ops::NormalsOptions options;
+    options.smooth                    = true;
+    const ops::OperationResult result = ops::generateNormals(*model, options);
+
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    EXPECT_TRUE(result.changed);
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    ASSERT_EQ(mesh->normals().size(), vertices);
+    EXPECT_EQ(mesh->vertexCount(), vertices) << "a smooth normal must not add a vertex";
+    EXPECT_EQ(mesh->triangleCount(), triangles) << "a smooth normal must not change the faces";
+    for (const auto& normal : mesh->normals()) {
+        EXPECT_NEAR(normal.x, 0.0f, 1.0e-6f);
+        EXPECT_NEAR(normal.y, 1.0f, 1.0e-6f);
+        EXPECT_NEAR(normal.z, 0.0f, 1.0e-6f);
+    }
+}
+
+TEST_F(MeshOperationsTest, FlatNormalsGiveEveryCornerItsOwnFaceNormal)
+{
+    auto model = makePlaneModel(2);
+    ASSERT_EQ(firstMesh(*model)->triangleCount(), 8u);
+
+    ops::NormalsOptions options;
+    options.smooth                    = false;
+    const ops::OperationResult result = ops::generateNormals(*model, options);
+
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_EQ(mesh->vertexCount(), 8u * 3u) << "one vertex per corner is what makes a face normal expressible";
+    EXPECT_FALSE(mesh->hasIndices());
+    ASSERT_EQ(mesh->normals().size(), mesh->vertexCount());
+    for (const auto& normal : mesh->normals()) {
+        EXPECT_NEAR(normal.y, 1.0f, 1.0e-6f);
+    }
+}
+
+TEST_F(MeshOperationsTest, NormalGenerationRefusesAModelWithoutFaces)
+{
+    auto                    model = vn::make_intrusive<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = vn::make_intrusive<vn::models::TriangleMesh>(); // No positions, so no face either.
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    ops::NormalsOptions        options;
+    const ops::OperationResult result = ops::generateNormals(*model, options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
 }
 
-TEST_F(MeshOperationsTest, NormalGenerationIsDeclaredButNotImplemented)
+TEST_F(MeshOperationsTest, SimplificationReducesTheTriangleCount)
 {
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = makePlaneModel(8);
+    ASSERT_EQ(firstMesh(*model)->triangleCount(), 128u);
 
-    ops::NormalsOptions options;
-    options.smooth = true;
+    ops::SimplifyOptions options;
+    options.ratio                     = 0.5;
+    const ops::OperationResult result = ops::simplify(*model, options);
 
-    const ops::OperationResult result = ops::generateNormals(*model, options);
-    EXPECT_FALSE(result.implemented);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed) << result.message.as_std_str();
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_LT(mesh->triangleCount(), 128u);
+    EXPECT_GT(mesh->triangleCount(), 0u);
+    // Clustering moves vertices to the average of their cell, never outside the box the mesh already had.
+    for (const auto& position : mesh->positions()) {
+        EXPECT_GE(position.x, 0.0f);
+        EXPECT_LE(position.x, 8.0f);
+        EXPECT_GE(position.z, 0.0f);
+        EXPECT_LE(position.z, 8.0f);
+    }
+}
+
+TEST_F(MeshOperationsTest, SimplificationIsDeterministic)
+{
+    auto first  = makePlaneModel(6);
+    auto second = makePlaneModel(6);
+
+    ops::SimplifyOptions options;
+    options.ratio = 0.4;
+
+    ASSERT_TRUE(ops::simplify(*first, options).ok);
+    ASSERT_TRUE(ops::simplify(*second, options).ok);
+    EXPECT_EQ(firstMesh(*first)->triangleCount(), firstMesh(*second)->triangleCount());
+    EXPECT_EQ(firstMesh(*first)->vertexCount(), firstMesh(*second)->vertexCount());
+}
+
+TEST_F(MeshOperationsTest, SimplificationKeepsTheNormalChannelTheSourceHad)
+{
+    auto model = makePlaneModel(8);
+
+    ops::NormalsOptions normals;
+    normals.smooth = true;
+    ASSERT_TRUE(ops::generateNormals(*model, normals).ok);
+
+    ops::SimplifyOptions simplify_options;
+    simplify_options.ratio            = 0.5;
+    const ops::OperationResult result = ops::simplify(*model, simplify_options);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    ASSERT_EQ(mesh->normals().size(), mesh->vertexCount()) << "a reduced mesh whose source carried normals carries normals of its own triangles";
+    for (const auto& normal : mesh->normals()) {
+        EXPECT_NEAR(normal.y, 1.0f, 1.0e-5f);
+    }
+}
+
+TEST_F(MeshOperationsTest, SimplificationRefusesARatioOutsideTheRange)
+{
+    auto       model = makePlaneModel(2);
+    const auto mesh  = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+
+    ops::SimplifyOptions too_small;
+    too_small.ratio = 0.0;
+    EXPECT_FALSE(ops::simplify(*model, too_small).ok);
+
+    ops::SimplifyOptions too_large;
+    too_large.ratio = 1.5;
+    EXPECT_FALSE(ops::simplify(*model, too_large).ok);
+
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), 8u) << "a refused call must leave the model alone";
+}
+
+TEST_F(MeshOperationsTest, SimplificationOfATwoTriangleQuadChangesNothing)
+{
+    auto model = makePlaneModel(1);
+    ASSERT_EQ(firstMesh(*model)->triangleCount(), 2u);
+
+    ops::SimplifyOptions options;
+    options.ratio                     = 0.5;
+    const ops::OperationResult result = ops::simplify(*model, options);
+
+    EXPECT_TRUE(result.ok) << result.message.as_std_str();
+    EXPECT_FALSE(result.changed) << "a count this small cannot be halved; saying so is the honest answer";
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), 2u);
+}
+
+TEST_F(MeshOperationsTest, ConvertSimplifiesAndAuthorsNormalsBeforeWriting)
+{
+    // A 5x5-cell grid as OBJ: 25 quads -> 50 triangles, so a halved result is unmistakably smaller.
+    const std::filesystem::path input = root_ / "grid.obj";
+    {
+        std::ofstream out(input);
+        for (std::size_t z = 0; z <= 5u; ++z) {
+            for (std::size_t x = 0; x <= 5u; ++x) {
+                out << "v " << x << " 0 " << z << "\n";
+            }
+        }
+        const auto index = [](std::size_t x, std::size_t z) { return z * 6u + x + 1u; };
+        for (std::size_t z = 0; z < 5u; ++z) {
+            for (std::size_t x = 0; x < 5u; ++x) {
+                out << "f " << index(x, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z) << "\n";
+                out << "f " << index(x + 1u, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z + 1u) << "\n";
+            }
+        }
+    }
+
+    const std::filesystem::path output = root_ / "grid.stl";
+
+    ops::ConvertOptions options;
+    options.input    = input;
+    options.output   = output;
+    options.text     = true;
+    options.simplify = 0.5;
+    ops::NormalsOptions normals;
+    normals.smooth  = true;
+    options.normals = normals;
+
+    const ops::OperationResult result = ops::convert(options);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+
+    vn::meshio::MeshLoader loader(ops::loadOptions());
+    auto                   loaded = loader.loadMerged(output);
+    ASSERT_TRUE(loaded.ok());
+    ASSERT_NE(loaded.value().get(), nullptr);
+    EXPECT_LT(loaded.value()->triangleCount(), 50u);
+    EXPECT_GT(loaded.value()->triangleCount(), 0u);
+}
+
+TEST_F(MeshOperationsTest, ConvertRefusesARatioOutsideTheRange)
+{
+    const std::filesystem::path input  = writeTriangleObj();
+    const std::filesystem::path output = root_ / "out.stl";
+
+    ops::ConvertOptions options;
+    options.input    = input;
+    options.output   = output;
+    options.simplify = 2.0;
+
+    const ops::OperationResult result = ops::convert(options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
 }

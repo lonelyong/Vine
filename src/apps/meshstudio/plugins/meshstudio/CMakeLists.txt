@@ -17,8 +17,9 @@ set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
     AUTORCC ON
 )
 
-# No plugin resources: the display-mode icons and commands live in app_shell (a shading mode is a base capability
-# of any view with a 3D area, not a meshstudio feature).
+# The product's own ribbon icons live in res/res.qrc under the product-owned prefix /meshstudio/icons (the display-mode
+# icons and commands stay in app_shell: a shading mode is a base capability of any view with a 3D area, not a
+# meshstudio feature).
 
 # vn::Appfw: the plugin base, the document surface (Document / DocumentManager) and the dock panel API (Control).
 # vn::Geom: the mesh a model document holds. TriangleMesh is where the two numbers the info panel shows

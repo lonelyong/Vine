@@ -10,13 +10,15 @@ namespace vn::meshstudio
 {
 
 /**
- * @brief Authors normals on the current model in memory (declared, not implemented yet).
+ * @brief Authors normals on the current model in memory.
  *
  * @details
  * - It acts on the document the dispatch resolved, never on a file: opening, processing and exporting are
- *   three separate operations, so the same body runs from the GUI palette and from `meshstudio-cli` in a
+ *   three separate operations, so the same body runs from the GUI ribbon and from `meshstudio-cli` in a
  *   REPL sequence.
- * - The algorithm is not built yet, so `execute()` reports `NotApplicable` with the operation's diagnostic.
+ * - `--mode smooth` keeps one vertex per corner and replaces the normal channel; `--mode flat` rebuilds each
+ *   mesh as a triangle soup so each face can carry its own normal, which changes the vertex count the panel
+ *   shows.
  */
 class GenerateNormalsCommand : public vn::appfw::Command
 {

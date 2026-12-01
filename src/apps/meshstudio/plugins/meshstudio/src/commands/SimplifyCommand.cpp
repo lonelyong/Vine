@@ -53,13 +53,16 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
 {
     ModelDocument* document = targetModel(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No model document is open"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
     ops::SimplifyOptions options;
     if (const auto ratio = context->arguments().value<double>(u8"ratio"); ratio.has_value()) {
         options.ratio = *ratio;
+    }
+    if (!(options.ratio > 0.0) || options.ratio > 1.0) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
+                                           vn::appfw::translate("meshstudio", "The triangle ratio must be in (0, 1]"));
     }
 
     const ops::OperationResult result = ops::simplify(*document->model(), options);
@@ -68,6 +71,11 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     }
     if (!result.ok) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
+    }
+    if (!result.changed) {
+        // Nothing was reduced, so there is nothing to announce: marking the document dirty would claim an edit
+        // that did not happen.
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
     }
 
     // The operation changed the model in place; announce it once (counts, dirty flag, view/panel refresh).

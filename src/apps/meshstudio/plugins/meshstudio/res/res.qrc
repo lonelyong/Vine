@@ -1,0 +1,9 @@
+<RCC>
+    <!-- The product's own ribbon icons, under a product-owned prefix so they cannot collide with app_shell's /icons. -->
+    <qresource prefix="/meshstudio/icons">
+        <file alias="open.svg">icons/open.svg</file>
+        <file alias="simplify.svg">icons/simplify.svg</file>
+        <file alias="normals.svg">icons/normals.svg</file>
+        <file alias="export.svg">icons/export.svg</file>
+    </qresource>
+</RCC>

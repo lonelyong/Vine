@@ -54,8 +54,7 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
 {
     ModelDocument* document = targetModel(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No model document is open"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
     ops::NormalsOptions options;
@@ -69,6 +68,9 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
     }
     if (!result.ok) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
+    }
+    if (!result.changed) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
     }
 
     // The operation changed the model in place; announce it once (counts, dirty flag, view/panel refresh).

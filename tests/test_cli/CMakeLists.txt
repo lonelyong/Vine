@@ -96,3 +96,17 @@ add_test(NAME meshstudio_cli_convert
         -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_convert_in.obj
         -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_convert_out.stl
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvert.cmake)
+
+# The generation help is generated from the declaration, so a new step appears in it without a second list: this
+# pins that the batch chain is part of what the command says about itself.
+add_test(NAME meshstudio_cli_convert_usage COMMAND $<TARGET_FILE:MeshStudioCli> convert --help)
+set_tests_properties(meshstudio_cli_convert_usage PROPERTIES PASS_REGULAR_EXPRESSION "--simplify")
+
+# The batch chain end to end: simplify and normals run before the export, so the written file holds fewer
+# triangles than the source did.
+add_test(NAME meshstudio_cli_convert_chain
+    COMMAND ${CMAKE_COMMAND}
+        -DCLI=$<TARGET_FILE:MeshStudioCli>
+        -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_chain_in.obj
+        -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_chain_out.stl
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvertChain.cmake)

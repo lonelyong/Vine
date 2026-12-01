@@ -1,11 +1,12 @@
 # Mesh Studio — the mesh inspection and processing product
 
-> **Status**: current (the document commands and format conversion work; simplification and normal generation are declared skeletons)
+> **Status**: current (open, simplify, generate_normals, export and convert work; the GUI carries them on a Mesh
+> ribbon tab)
 > **Last verified**: 2026-12-01
-> **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the document-centric
-> commands (`open_mesh`, `simplify`, `generate_normals`, `export`), the headless one-shot `convert`, and the
-> header-only operation layer they share. It excludes mesh I/O itself (see `meshio-brepio-design.md`) and the host
-> contract (see `appfw-app-hosts.md`).
+> **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the Mesh ribbon tab,
+> the document-centric commands (`open_mesh`, `simplify`, `generate_normals`, `export`), the headless `convert`
+> with its processing chain, and the header-only operation layer they share. It excludes mesh I/O itself (see
+> `meshio-brepio-design.md`) and the host contract (see `appfw-app-hosts.md`).
 > **Sources**: `src/apps/meshstudio/`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, and
 > `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`.
 
@@ -35,23 +36,30 @@ The pieces that already exist and must not be duplicated:
 
 - Processing commands act on the current `model` document and change it in memory; they never name a file.
 - One `export` command serializes the current model, and the FORMAT is chosen there.
+- Simplification reduces a model's triangle count towards a ratio, and normal generation authors a smooth or a
+  flat normal channel - both as in-memory operations on the current document.
 - A document reports its own content change, so the view rebuilds and the info panel re-reads the counts.
 - `open_mesh` opens a file into a document without a dialog, so a shell can drive the same workflow as the GUI.
-- A `meshstudio-cli` console front end, plus a headless one-shot `convert` for scripts, using the same operations.
+- The GUI reaches every command from a product-owned Mesh ribbon tab.
+- A `meshstudio-cli` console front end, plus a headless `convert` that can run the same processing steps, for
+  scripts.
 
 ### 1.3 Non-goals
 
-- No mesh algorithm in this stage: simplification and normal generation answer `NotApplicable` with a diagnostic.
-- No filter graph / pipeline language; a chain is a REPL sequence (interactive) or the one-shot `convert` (batch).
+- No filter graph / pipeline language; a chain is a REPL sequence (interactive) or `convert`'s fixed
+  simplify-then-normals steps (batch).
+- No quadric error metrics or edge-collapse decimation: simplification is vertex clustering, which cannot
+  introduce a self-intersection or a non-manifold result (see `D7`).
+- No texture re-parameterisation after simplification; the cluster keeps its representative corner's coordinates
+  (see `N6`).
 - No point-cloud, B-rep or image processing; those are separate modules and separate products.
-- No ribbon group or toolbar button; the GUI exposes the commands through the command surface it already has.
 - No second command system, no second argument parser and no host-level orchestration in `main.cpp`.
 
 ### 1.4 Conclusion in one sentence
 
-**A mesh operation is a `Command` that transforms the current document's model in memory, `export` serializes that
-model with a format chosen at export time, and both front ends of the product run the same commands — with the
-headless `convert` composing load + export for scripts.**
+**A mesh operation is a `Command` that transforms the current document's model in memory, `export` serializes
+that model with a format chosen at export time, and all three front ends - the GUI's Mesh tab, the CLI's REPL and
+the headless `convert` chain - run the same operations.**
 
 ## 2. Design Points
 
@@ -97,15 +105,17 @@ headless `convert` composing load + export for scripts.**
 - **Boundary**: the format vocabulary is `vn::meshio`'s; `ops::formatNames()` and `ops::formatFromName()` iterate the
   exporter's own table, so the choices cannot drift from what can be written.
 
-### 2.5 A working operation and a declared skeleton answer differently
+### 2.5 An operation answers success, change and availability separately
 
-- **What**: `ops::simplify` / `ops::generateNormals` answer `OperationResult{ ok = false, implemented = false,
-  message = ... }` until their algorithm exists; the commands map that to `CommandStatus::NotApplicable`. A real
-  failure maps to `Failed`.
-- **Why**: `G4`, `G8` — the skeleton must be visible (in `--list-commands`, in the GUI) without pretending the
-  feature works, and "understood, nothing went wrong, not available here" is exactly what `NotApplicable` means.
-- **Boundary**: `implemented` is a fact of the operation layer, not a new command status; the CLI still maps
-  `NotApplicable` to exit code 3.
+- **What**: `ops::OperationResult` carries three facts: `ok` (it ran), `changed` (the model is different) and
+  `implemented` (this build has the algorithm). The commands map them to `Success` + `commitChange()`, `Success`
+  without a change announcement, `NotApplicable` (not implemented here) and `Failed` (a real refusal).
+- **Why**: `G4` — "nothing to do" is not a failure and not an edit. A model already at the requested ratio, or
+  one whose grid cannot remove a triangle without destroying it, answers `ok` with `changed == false`, so the
+  document is not marked dirty for an edit that did not happen; `implemented` keeps the "declared but not built"
+  answer available for the next operation without inventing a command status.
+- **Boundary**: `changed` is a fact of the operation layer, not a new command status; `NotApplicable` still means
+  "understood, nothing went wrong, not available here" and the CLI still maps it to exit code 3.
 
 ### 2.6 The operation layer does not rescale geometry
 
@@ -120,13 +130,15 @@ headless `convert` composing load + export for scripts.**
 
 - **What**: interactive sequences are the REPL (`open_mesh a.obj` → `simplify --ratio 0.5` → `export b.stl`), whose
   dispatcher re-resolves the current document per line. The one-shot path is `convert`, a command that composes
-  `loadModel()` + `exportModel()` for when no document can be open.
+  `loadModel()`, the in-memory operations and `exportModel()` for when no document can be open; `--simplify` and
+  `--normals` name its processing steps, in the fixed order simplify then normals.
 - **Why**: `G1`, `G7` — the REPL's per-line target resolution is the framework's designed sequence driver, and a
   one-shot invocation resolves its target once. A batch pipeline is therefore a COMMAND using the same operation
   layer, not a second orchestration loop in the host. `executeChild` passes the parent's fixed target, so a parent
   cannot hand a just-opened document to a child; the batch command uses the operation layer directly instead.
-- **Boundary**: no filter graph today. `convert` is load + export; a chain is added when the algorithms exist, by
-  calling the same in-memory operations.
+- **Boundary**: no filter graph today, and the chain's order is fixed rather than declared per call: normal
+  generation has to see the triangles that survive, so a caller that wants the other order runs `generate_normals`
+  through a document instead.
 
 ### 2.8 What the shape borrows from MeshLab and other tools
 
@@ -138,6 +150,32 @@ headless `convert` composing load + export for scripts.**
 - **Boundary**: no filter graph; each command is one operation on the current model, and the chain is the REPL or the
   batch command.
 
+### 2.9 Simplification is vertex clustering, not edge collapse
+
+- **What**: `ops::simplify` clusters a mesh's vertices into the cells of a grid spanning its bounding box; each
+  occupied cell becomes one vertex (the average of the vertices in it), collapsed and repeated triangles are
+  dropped, and the grid resolution is the one whose triangle count lands closest to `ratio * triangleCount()`.
+- **Why**: `G10`, `G11` — a clustering pass is linear, deterministic (same input and ratio, same mesh), cannot
+  flip a triangle or create a non-manifold edge, and needs no priority queue or half-edge structure. A greedy edge
+  collapse reaches a closer ratio but needs a topology with adjacency, a validity check per candidate and a
+  tie-break that is easy to get wrong; that is a later replacement behind the same `ops::simplify()` contract, not
+  a prerequisite.
+- **Boundary**: the ratio is a TARGET the grid can only approximate; a mesh too small for the grid is left
+  untouched and the result says `changed == false`. The source's normal channel is re-authored on the reduced
+  triangles when it had one (the old normals describe triangles that no longer exist).
+
+### 2.10 The product puts its commands on its own ribbon tab
+
+- **What**: `installMeshStudioRibbon()` adds a Mesh tab (groups `Model`, `Mesh`) after the shell's View tab, with
+  large command buttons bound by command name: `open_mesh_file`, `export`, `simplify`, `generate_normals`.
+- **Why**: `G4`, `G12` — a command already carries its own name, description and requirement; a button that binds
+  the name inherits the enabled state, the tooltip and the refusal reason, so the tab has no second copy of "can
+  this run now". `G5` — the presentation lives in the product plugin, next to the commands it names, and the
+  shell keeps only its own View/Plugins/Help catalog.
+- **Boundary**: the plugin declares `app_shell` as a dependency, so the shell's tabs exist before the product
+  places its own; a host without a main window (the console) builds no tab and reaches the same commands through
+  `CommandManager`. The icons are the product's own resources (`res/res.qrc`, prefix `/meshstudio/icons`).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -146,12 +184,13 @@ headless `convert` composing load + export for scripts.**
 | --- | --- | --- | --- |
 | F1 | Console front end | `meshstudio-cli` boots the framework, loads `plugins/vine/meshstudio`, dispatches `argv` through `CommandManager` | in place |
 | F2 | Open a document | `open_mesh <input>` opens a mesh file as the current `model` document | in place |
-| F3 | Simplify the current model | `simplify [--ratio]` transforms the current document in memory | declared |
-| F4 | Generate normals | `generate_normals [--mode]` transforms the current document in memory | declared |
+| F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
+| F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document | in place |
 | F5 | Export the current model | `export <output> [--format] [--encoding]` serializes the current document | in place |
-| F6 | Headless one-shot conversion | `convert <input> <output> [--format] [--encoding]` composes load + export | in place |
+| F6 | Headless conversion and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` composes load → (simplify → normals) → export | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
-| F8 | Operation layer and registration | `ops::loadModel` / `exportModel` / `simplify` / `generateNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
+| F8 | Operation layer and registration | `ops::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
+| F9 | Mesh ribbon tab | the product adds a tab with command buttons for open / export / simplify / normals | in place |
 
 ### 3.2 F1 Console front end
 
@@ -172,28 +211,31 @@ headless `convert` composing load + export for scripts.**
 
 ### 3.4 F3/F4 Processing commands
 
-- **Behaviour**: `simplify [--ratio]` and `generate_normals [--mode]` declare `document_types = { "model" }`, read
-  the resolved document, call the operation on its `Model`, and call `commitChange()` when the operation succeeds.
-  Until the algorithms exist they report `NotApplicable` with the operation's diagnostic.
-- **Constraints**: `C3`, `C4`.
-- **Requirements**: `R4`, `R5`.
-- **Acceptance**: `T4`, `T5`, `T7`.
+- **Behaviour**: `simplify [--ratio]` clusters the current document's meshes towards `ratio`; `generate_normals
+  [--mode]` replaces each mesh's normal channel (smooth) or rebuilds it as a flat-normal triangle soup (flat).
+  Both declare `document_types = { "model" }`, read the resolved document, call the operation on its `Model`, and
+  call `commitChange()` only when the operation reports `changed`.
+- **Constraints**: `C3`, `C4`, `C9`.
+- **Requirements**: `R4`, `R5`, `R10`, `R11`.
+- **Acceptance**: `T4`, `T5`, `T7`, `T11`, `T12`, `T13`.
 
 ### 3.5 F5 Export the current model
 
 - **Behaviour**: `export <output> [--format] [--encoding]` serializes the current document's model. The format is
   `--format`, else the output extension; `--encoding text` picks a text variant where the format offers both.
-- **Constraints**: `C4`.
+- **Constraints**: `C4`, `C10`.
 - **Requirements**: `R6`.
 - **Acceptance**: `T8`.
 
-### 3.6 F6 Headless one-shot conversion
+### 3.6 F6 Headless conversion and chain
 
-- **Behaviour**: `convert <input> <output> [--format] [--encoding]` loads a model in memory and exports it, with no
-  document. It is the batch composition of the same `loadModel()`/`exportModel()` the document commands use.
-- **Constraints**: `C5`.
-- **Requirements**: `R6`, `R9`.
-- **Acceptance**: `T3`, `T8`.
+- **Behaviour**: `convert <input> <output> [--format] [--encoding] [--simplify <ratio>] [--normals
+  <none|smooth|flat>]` loads a model in memory, optionally simplifies it and authors normals, then exports it,
+  with no document. It is the batch composition of the same functions the document commands use, in the fixed
+  order simplify then normals.
+- **Constraints**: `C5`, `C9`.
+- **Requirements**: `R6`, `R9`, `R12`.
+- **Acceptance**: `T3`, `T8`, `T14`, `T15`.
 
 ### 3.7 F7 Content-change broadcast
 
@@ -207,10 +249,21 @@ headless `convert` composing load + export for scripts.**
 
 - **Behaviour**: `ops/MeshOperations.hpp` is header-only so the product's test suite drives the same functions the
   commands include; each command registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes the
-  module's queue when the product plugin loads.
+  module's queue when the product plugin loads. `smoothNormals()` is the one implementation of the smooth-normal
+  channel: `generate_normals`, the reduced result of `simplify` and the opener's "a source without normals still
+  needs some to be drawn" all call it.
 - **Constraints**: `C8`.
 - **Requirements**: `R8`.
-- **Acceptance**: `T4`, `T5`.
+- **Acceptance**: `T4`, `T5`, `T10`.
+
+### 3.9 F9 Mesh ribbon tab
+
+- **Behaviour**: `installMeshStudioRibbon()` adds a Mesh tab after the shell's View tab, with a `Model` group
+  (`Open`, `Export`) and a `Mesh` group (`Simplify`, `Normals`); each button binds a command name, so its enabled
+  state and tooltip come from the command registry.
+- **Constraints**: `C11`.
+- **Requirements**: `R13`.
+- **Acceptance**: `T16`.
 
 ## 4. Public Interface
 
@@ -218,15 +271,16 @@ headless `convert` composing load + export for scripts.**
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `OperationResult` | `ok`, `implemented`, `message` | a skeleton is `ok = false`, `implemented = false` |
-| `ConvertOptions` | input, output, format (`Unknown` = from extension), `text` | the batch entry only |
-| `SimplifyOptions` | `ratio` | declared |
-| `NormalsOptions` | `smooth` | declared |
+| `OperationResult` | `ok`, `implemented`, `changed`, `message` | `ok` ran; `changed` the model differs; `implemented` this build has the algorithm |
+| `SimplifyOptions` | `ratio` in (0, 1] | a target the grid approximates |
+| `NormalsOptions` | `smooth` | smooth keeps the vertex set; flat rebuilds as a soup |
+| `ConvertOptions` | input, output, format (`Unknown` = from extension), `text`, optional `simplify` and `normals` | the batch entry; steps run simplify then normals |
 | `loadModel` | path -> `Result<intrusive_ptr<Model>>`, scaling disabled | one loader |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
-| `convert` | `loadModel` + `exportModel`, diagnostic on failure | the batch composition |
-| `simplify` | `Model&` -> `OperationResult`; `implemented = false` | algorithm pending |
-| `generateNormals` | `Model&` -> `OperationResult`; `implemented = false` | algorithm pending |
+| `simplify` | `Model&` + options -> `OperationResult` | vertex clustering, deterministic |
+| `generateNormals` | `Model&` + options -> `OperationResult` | smooth or flat channel |
+| `smoothNormals` | `Mesh&` -> replaces the normal channel | the one smooth-normal implementation |
+| `convert` | `loadModel` + optional steps + `exportModel`, diagnostic on failure | the batch composition |
 | `formatNames` | one name per writable format, from meshio | the `--format` choices |
 | `formatFromName` | name -> `MeshFormat`, `Unknown` when absent | the inverse of `formatName` |
 | `loadOptions` | loader options with scaling disabled | a read never rescales |
@@ -236,10 +290,11 @@ headless `convert` composing load + export for scripts.**
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `OpenMeshPathCommand` | `open_mesh`, group `Model`, opens a path into a document | no target requirement |
-| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}` | skeleton |
-| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | skeleton |
+| `OpenMeshFileCommand` | `open_mesh_file`, group `Model`, asks for a file, opens it | the GUI's Open button |
+| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}` | `--ratio` in (0, 1] |
+| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"model"}` | serialization, not save |
-| `ConvertCommand` | `convert`, group `Mesh`, no target requirement | headless one-shot |
+| `ConvertCommand` | `convert`, group `Mesh`, no target requirement | batch composition with `--simplify` / `--normals` |
 
 ### 4.3 Document and view
 
@@ -255,6 +310,13 @@ headless `convert` composing load + export for scripts.**
 | --- | --- | --- |
 | `MeshStudioCli` | the console product target, output name `meshstudio-cli` | `vn_add_product(... CONSOLE NAME meshstudio-cli)` |
 | `createCliApplication` | builds the console host from the product config | the framework's leaf, not this product's |
+
+### 4.5 GUI presentation
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `installMeshStudioRibbon` | adds the Mesh tab after `vine.tab.view`; buttons bind command names | called from the plugin's `load()`, only with a main window |
+| `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -273,20 +335,33 @@ headless `convert` composing load + export for scripts.**
   broadcaster of "the document changed".
 - `C8` `ops/MeshOperations.hpp` includes base-module headers only (meshio, models, io); the layer includes no GUI
   type, so the test suite can link it without Qt.
+- `C9` `simplify` is deterministic (same mesh and ratio, same result), never increases a mesh's triangle count,
+  and leaves a mesh untouched when its grid cannot remove a triangle without destroying it.
+- `C10` A path the command WRITES is declared `CommandParameterKind::OutputFile`, not `File`: the token needs no
+  pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
+- `C11` The product's ribbon contribution is placed by id after `vine.tab.view` and the plugin declares
+  `app_shell` as a dependency; a button binds a command name and carries no logic of its own.
 
 ### 5.2 Requirements
 
 - `R1` `meshstudio-cli --version` prints the display name and exits 0; `--help` prints the grammar and exits 0.
-- `R2` Both front ends register `open_mesh`, `simplify`, `generate_normals`, `export` and `convert` when the product
-  plugin loads.
+- `R2` Both front ends register `open_mesh`, `open_mesh_file`, `simplify`, `generate_normals`, `export` and
+  `convert` when the product plugin loads.
 - `R3` `open_mesh <file>` opens a `model` document and makes it current.
 - `R4` `simplify` / `generate_normals` with no current model document answer `NotApplicable` (exit 3).
-- `R5` `simplify` / `generate_normals` with a model document report `NotApplicable` today (algorithm pending).
+- `R5` `simplify` / `generate_normals` on a model document run their operation and announce the change once.
 - `R6` `export` writes the current model in the chosen format; `convert a.obj b.stl` writes a real STL.
 - `R7` A content change marks the document dirty and triggers `changed` once; the view rebuilds and the panel
   re-reads the counts.
 - `R8` A new operation is one operation function plus one command class; no central list is edited.
 - `R9` The `--format` choices equal the exporter's names, and `formatFromName(formatNames()[i])` round-trips.
+- `R10` `simplify --ratio r` lowers the triangle count of a reducible mesh towards `r`; a run that reduces nothing
+  answers `Success` with a reason and leaves the document clean (exit 0).
+- `R11` `generate_normals --mode smooth` replaces the channel without changing the counts; `--mode flat` gives one
+  vertex per corner with that face's normal.
+- `R12` `convert --simplify <r> --normals <mode>` writes a file whose triangle count is below the source's.
+- `R13` The GUI shows a Mesh tab whose processing buttons are greyed out (with the refusal reason) while no model
+  document is current.
 
 ### 5.3 Invariants
 
@@ -298,6 +373,10 @@ headless `convert` composing load + export for scripts.**
   resolves its target once, so it uses `open_mesh`/`convert` rather than a chain.
 - `N5` A dirty viewer document may still close: the product has no write-back source, so the in-memory result is kept
   only by an explicit export; refusing the close would trap the user.
+- `N6` After simplification a mesh's texture coordinates and colours are its representative corner's: a cluster is
+  a cell of space, not a place on the surface the mapping was authored for, so the mapping is not re-parameterised.
+- `N7` A smooth normal is derived from the triangles that exist after the last geometry change; a reduced mesh
+  whose source carried normals is re-authored rather than left with normals of removed triangles.
 
 ## 6. Caveats and Traps
 
@@ -317,12 +396,13 @@ headless `convert` composing load + export for scripts.**
 - **How to prevent it**: every successful in-place change calls `commitChange()` once; the view/panel subscribe to
   `changed` rather than polling.
 
-### 6.3 P3 A skeleton that reads as a failure
+### 6.3 P3 A declared operation that reads as a failure
 
-- **How it fails**: `simplify` returns `Failed`, the CLI exits 1, and a script treats a declared-but-unbuilt feature
-  as a broken one.
+- **How it fails**: an operation this build does not implement (`implemented == false`) is reported as `Failed`,
+  the CLI exits 1, and a script treats a declared-but-unbuilt feature as a broken one.
 - **How to detect it**: the exit code is 1 rather than 3, and the log carries an error.
-- **How to prevent it**: map `implemented == false` to `NotApplicable`; only a real failure is `Failed`.
+- **How to prevent it**: map `implemented == false` to `NotApplicable`; only a real refusal is `Failed`. The same
+  care applies to `changed == false`: that is a `Success` with a reason, not a failure.
 
 ### 6.4 P4 A conversion that silently rescales
 
@@ -338,6 +418,31 @@ headless `convert` composing load + export for scripts.**
 - **How to prevent it**: the id comes from `vn_add_product` (`apps::kProductId`) and the plugin installs under
   `plugins/vine/meshstudio`; `--list-commands` is the smoke test.
 
+### 6.6 P6 The ratio is a target, not a count
+
+- **How it fails**: a caller expects `--ratio 0.5` to halve the triangle count exactly, and reads the grid's
+  granularity as a bug.
+- **How to detect it**: the result is the resolution whose count is closest to the target; a small mesh may not
+  move at all (`changed == false`).
+- **How to prevent it**: state the contract as a target (`F3`, `N6`); to hit an exact budget, simplify and then
+  check the count, or wait for the edge-collapse replacement behind the same `ops::simplify()` contract (`D7`).
+
+### 6.7 P7 Flat normals change the counts
+
+- **How it fails**: `generate_normals --mode flat` triples the vertex count (one per corner) and drops indices,
+  which looks like corruption in the info panel but is the only way a face can carry its own normal.
+- **How to detect it**: the vertex count is exactly three times the triangle count afterwards.
+- **How to prevent it**: use the default smooth mode when the counts must stay put; document that flat is a
+  geometry change (`R11`).
+
+### 6.8 P8 A reduced mesh keeps its representative's texture coordinates
+
+- **How it fails**: a textured model simplified at a coarse ratio shows stretched or misplaced texture, because the
+  cluster's coordinate is one of its vertices' rather than a re-parameterised one.
+- **How to detect it**: compare the reduced mesh's `texcoords()` length and values with the source's.
+- **How to prevent it**: simplify after transferring the mapping at the resolution needed, or keep the ratio high;
+  re-parameterisation is out of scope (`N6`, §1.3).
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -347,7 +452,9 @@ headless `convert` composing load + export for scripts.**
 | D3 | Hard-coding open -> process -> export in `main.cpp` | `G1`/`G7`: a second place knows the pipeline; the GUI cannot reuse it and it bypasses the declared requirements | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
 | D4 | A separate operation registry beside the command system | `G1`: names, parameters, requirements and dispatch already exist | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
 | D5 | A framework-level `dirtyChanged` event | `appfw-document-model.md` D5: the document type raises its own change event and the host subscribes | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
-| D6 | A filter graph / pipeline language | `G8`: today a REPL sequence plus the `convert` batch composes the same steps | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
+| D6 | A filter graph / pipeline language | `G8`: a REPL sequence plus `convert`'s fixed chain composes the same steps | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
+| D7 | Quadric-error edge collapse as the simplification | `G10`: it needs adjacency, a validity check per candidate and a tie-break that is easy to get wrong, for a closer ratio; vertex clustering is linear, deterministic and cannot add defects, and it sits behind the same contract the collapse can replace it from | `ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md` |
+| D8 | A per-command format/encoding on the in-memory operations | `G4`: the document is format-agnostic; only the export (and the batch composition) names a target format | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
 
 ## 8. Tests and Acceptance
 
@@ -356,40 +463,56 @@ headless `convert` composing load + export for scripts.**
 | T1 | `meshstudio-cli --version` prints `Vine Mesh Studio CLI <version>` and exits 0 | `meshstudio_cli_version` (CTest) |
 | T2 | `--list-commands` lists `open_mesh`, `simplify`, `generate_normals`, `export`, `convert` | `meshstudio_cli_list_commands` (CTest) |
 | T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
-| T4 | The skeleton operations answer `implemented = false` on a model | `MeshOperationsTest.SimplificationIsDeclaredButNotImplemented`, `MeshOperationsTest.NormalGenerationIsDeclaredButNotImplemented` |
+| T4 | Smooth normals point out of a known plane and leave the counts alone | `MeshOperationsTest.SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts` |
 | T5 | A content change raises `changed` once, marks dirty and updates the counts | `MeshStudioTest.AContentChangeAnnouncesItselfAndUpdatesTheCounts` |
 | T6 | `open_mesh` opens a document; a processing command with none refuses | `meshstudio_cli_simplify_needs_document` |
 | T7 | The info panel re-reads the counts when the current document changes | `MeshStudioTest.TheInfoPanelFollowsAContentChange` |
 | T8 | The format defaults to the extension; an unknown extension is refused | `MeshOperationsTest.DefaultsTheFormatFromTheOutputExtension`, `MeshOperationsTest.RefusesAnUnknownOutputFormat` |
 | T9 | The `--format` choices are the exporter's vocabulary | `MeshOperationsVocabularyTest.TheFormatChoicesAreTheExporterVocabulary` |
+| T10 | Flat normals give one vertex per corner with that face's normal | `MeshOperationsTest.FlatNormalsGiveEveryCornerItsOwnFaceNormal` |
+| T11 | Simplification lowers the triangle count, stays in the source's box and is deterministic | `MeshOperationsTest.SimplificationReducesTheTriangleCount`, `MeshOperationsTest.SimplificationIsDeterministic` |
+| T12 | A ratio outside (0, 1] is refused and a mesh the grid cannot reduce answers `changed == false` | `MeshOperationsTest.SimplificationRefusesARatioOutsideTheRange`, `MeshOperationsTest.SimplificationOfATwoTriangleQuadChangesNothing` |
+| T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
+| T14 | `convert --simplify --normals` writes fewer triangles than the source had | `MeshOperationsTest.ConvertSimplifiesAndAuthorsNormalsBeforeWriting`, `meshstudio_cli_convert_chain` |
+| T15 | The chain is part of the generated usage | `meshstudio_cli_convert_usage` |
+| T16 | The Mesh tab exists, sits after the View tab and carries both groups | `MeshStudioRibbonTest.AddsTheMeshTabAfterTheShellsViewTab` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current state
 
-`open_mesh`, `export` and `convert` work; `simplify` and `generate_normals` act on the current document and refuse
-with a stated skeleton until their algorithms exist. A content change is broadcast once and the view/panel follow it.
-The console front end is installed as `meshstudio-cli`.
+`open_mesh`, `simplify`, `generate_normals`, `export` and `convert` all work. Processing commands act on the
+current document, announce a change once, and stay silent (no dirty flag) when nothing changed. The GUI has a
+product-owned Mesh tab beside the shell's View tab, and the console front end is installed as `meshstudio-cli`.
+`convert` runs the same operations as the document commands, in the fixed order simplify then normals.
 
 ### 9.2 Known gaps
 
-- The simplification and normal-generation algorithms are not built (see `F3`, `F4`).
-- The GUI exposes the commands through the command surface only; a ribbon group or a File -> Export entry is a
-  presentation follow-up that binds the same command.
-- `convert` composes load + export; a `--simplify` / `--normals` chain arrives with the algorithms.
+- Simplification is vertex clustering, so the ratio is a target rather than an exact count (`D7`); an edge-collapse
+  replacement would land behind the same `ops::simplify()` contract.
+- Texture coordinates are not re-parameterised by simplification (`N6`); a textured model needs a high ratio.
+- `export` writes a new file and does not update the document's source; there is no `save` and no undo yet, so a
+  dirty document still closes freely (`N5`).
+- The ribbon tab is presentation only: no settings page, no simplify/normals parameter dialog beyond the
+  command line's own prompting.
 
 ### 9.3 Compatibility / migration
 
 The product was renamed from `model-viewer` to `meshstudio` (see
-`ADR-2026-12-01-model-viewer-product-is-meshstudio.md`); the CLI is new, so no caller migrates. A caller outside the
-repository reaches the same I/O through `vn::meshio` directly.
+`ADR-2026-12-01-model-viewer-product-is-meshstudio.md`); the CLI is new, so no caller migrates. `export`'s
+`output` parameter and `convert`'s are now declared `OutputFile` (a path the command writes) instead of `File`
+(must exist), which changes the prompt a GUI shows and the usage label, not the token's syntax. A caller outside
+the repository reaches the same I/O through `vn::meshio` directly.
 
 ## 10. References
 
 - Product source: `src/apps/meshstudio/` (`gui/`, `cli/`, `plugins/meshstudio/`).
+- Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
 - Operation layer and commands: `src/apps/meshstudio/plugins/meshstudio/src/ops/MeshOperations.hpp`,
   `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.
-- Host contract: `appfw-app-hosts.md`; console front-end shape in `app-vntest-cli.md`.
-- Decision: `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`.
+- Host contract: `appfw-app-hosts.md`; command kinds and prompting: `appfw-command-arguments.md`; console
+  front-end shape in `app-vntest-cli.md`; ribbon placement in `appfw-ribbon.md`.
+- Decisions: `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`,
+  `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`.
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.

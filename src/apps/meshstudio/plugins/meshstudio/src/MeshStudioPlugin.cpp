@@ -14,6 +14,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "MeshFileOpener.hpp"
+#include "MeshStudioRibbon.hpp"
 #include "ModelDocument.hpp"
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
@@ -40,6 +41,7 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
         progress->setLabel(vn::appfw::translate("meshstudio", "Preparing Mesh Studio"));
     }
     installInfoPanel(*app);
+    installRibbon(*app);
 
     co_return;
 }
@@ -74,7 +76,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id      = ModelDocument::kTypeId;
     registration.display_name = vn::appfw::translate("meshstudio", "Model");
-    registration.description  = vn::appfw::translate("meshstudio", "Mesh Studio document: a parsed mesh (read-only)");
+    registration.description  = vn::appfw::translate("meshstudio", "Mesh Studio document: a parsed mesh");
     // 没有 create 工厂是**合法**的：模型只能从载荷打开（can_create == false，面板会如实说"否（只能打开）"）。
     documents->registerType(registration);
 
@@ -97,6 +99,16 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
       },
       .source_scheme = u8"file",
     });
+}
+
+void MeshStudioPlugin::installRibbon(vn::appfw::Application& app)
+{
+    static_cast<void>(app);
+    // Only a widget host has a ribbon; a console run has no main window and needs no tab - the same command
+    // surface is reached through the command line there.
+    if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
+        installMeshStudioRibbon(*wnd);
+    }
 }
 
 void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app)
@@ -147,4 +159,4 @@ VN_DECLARE_PLUGIN(vn::meshstudio::MeshStudioPlugin,
                   u8"dev@vine.example",
                   u8"https://github.com/vine/meshstudio",
                   kPluginIcon,
-                  {})
+                  { u8"app_shell" })

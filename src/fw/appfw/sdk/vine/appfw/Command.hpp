@@ -671,6 +671,13 @@ enum class CommandParameterKind : std::uint8_t
 
     /// One of `choices`, matched case-insensitively; prompted as text.
     Choice,
+
+    /// A file path the command WRITES; prompted with UserIO::getFileAsync() and `require_existing = false`.
+    ///
+    /// A distinct kind rather than a flag on `File`: the direction of the I/O is what a host reads the token for -
+    /// a save dialog is not an open dialog, and the existence check is the opposite way round (a new name is the
+    /// normal answer, an existing one is an overwrite the host may confirm).
+    OutputFile,
 };
 
 /**

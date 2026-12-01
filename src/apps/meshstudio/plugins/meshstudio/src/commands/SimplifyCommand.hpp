@@ -10,13 +10,16 @@ namespace vn::meshstudio
 {
 
 /**
- * @brief Simplifies the current model in memory (declared, not implemented yet).
+ * @brief Simplifies the current model in memory.
  *
  * @details
  * - It acts on the document the dispatch resolved, never on a file: opening, processing and exporting are
- *   three separate operations (open / simplify / export), so the same body runs from the GUI palette and
+ *   three separate operations (open / simplify / export), so the same body runs from the GUI ribbon and
  *   from `meshstudio-cli` in a REPL sequence.
- * - The algorithm is not built yet, so `execute()` reports `NotApplicable` with the operation's diagnostic.
+ * - `--ratio` is the fraction of triangles to keep, in (0, 1]; a ratio outside that range is refused with
+ *   `InvalidArguments`.
+ * - A run that reduces nothing answers `Success` with the operation's reason and does NOT mark the document
+ *   dirty: the counts a user sees describe the model, and an edit that did not happen must not claim one.
  */
 class SimplifyCommand : public vn::appfw::Command
 {

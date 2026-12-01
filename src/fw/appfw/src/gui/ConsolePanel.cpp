@@ -401,10 +401,13 @@ void ConsolePanel::Impl::applyInputAction()
     }
 
     const bool directory = action.kind == ConsoleInputKind::Directory || action.kind == ConsoleInputKind::Directories;
+    const bool saving    = action.kind == ConsoleInputKind::SaveFile;
 
     // The icon comes from the style rather than from a resource: appfw ships no icon files, and a standard icon follows
     // the platform and its palette for free.
-    auto* pick = new QAction(input->style()->standardIcon(directory ? QStyle::SP_DirOpenIcon : QStyle::SP_FileIcon), QString(), input);
+    const QStyle::StandardPixmap pick_icon =
+        directory ? QStyle::SP_DirOpenIcon : saving ? QStyle::SP_DialogSaveButton : QStyle::SP_FileIcon;
+    auto* pick = new QAction(input->style()->standardIcon(pick_icon), QString(), input);
     pick->setToolTip(Convert::toQString(action.tooltip));
     QObject::connect(pick, &QAction::triggered, input, [this] { openPicker(); });
 
@@ -434,11 +437,13 @@ void ConsolePanel::Impl::openPicker()
     const QString  title  = opened_for == ConsoleInputKind::File        ? translate("appfw", "Choose a file")
                             : opened_for == ConsoleInputKind::Files     ? translate("appfw", "Choose files")
                             : opened_for == ConsoleInputKind::Directory ? translate("appfw", "Choose a directory")
+                            : opened_for == ConsoleInputKind::SaveFile  ? translate("appfw", "Save file as")
                                                                         : translate("appfw", "Choose directories");
     QStringList    picked;
 
     switch (opened_for) {
     case ConsoleInputKind::File: picked.append(QFileDialog::getOpenFileName(parent, title, start, filter)); break;
+    case ConsoleInputKind::SaveFile: picked.append(QFileDialog::getSaveFileName(parent, title, start, filter)); break;
     case ConsoleInputKind::Files: picked = QFileDialog::getOpenFileNames(parent, title, start, filter); break;
     case ConsoleInputKind::Directory: picked.append(QFileDialog::getExistingDirectory(parent, title, start)); break;
     case ConsoleInputKind::Directories:

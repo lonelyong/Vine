@@ -52,6 +52,10 @@
         <translation>);;所有文件 (*)</translation>
     </message>
     <message>
+        <source>Save file…</source>
+        <translation>保存文件…</translation>
+    </message>
+    <message>
         <source>: </source>
         <translation>：</translation>
     </message>
@@ -134,6 +138,10 @@
     <message>
         <source>Choose a directory</source>
         <translation>选择目录</translation>
+    </message>
+    <message>
+        <source>Save file as</source>
+        <translation>文件另存为</translation>
     </message>
     <message>
         <source>Choose a directory…</source>

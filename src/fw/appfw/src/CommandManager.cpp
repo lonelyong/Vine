@@ -251,6 +251,7 @@ String kindLabel(CommandParameterKind kind)
     case CommandParameterKind::File: return String(u8"file");
     case CommandParameterKind::Directory: return String(u8"directory");
     case CommandParameterKind::Choice: return String(u8"choice");
+    case CommandParameterKind::OutputFile: return String(u8"output file");
     }
     return String(u8"value");
 }
@@ -266,7 +267,8 @@ bool convertToken(const String& token, const CommandParameter& parameter, Comman
     switch (parameter.kind) {
     case CommandParameterKind::String:
     case CommandParameterKind::File:
-    case CommandParameterKind::Directory: value = CommandValue(token); return true;
+    case CommandParameterKind::Directory:
+    case CommandParameterKind::OutputFile: value = CommandValue(token); return true;
     case CommandParameterKind::Integer: {
         int parsed = 0;
         if (!parseIntegerToken(token, parsed)) {
@@ -317,6 +319,7 @@ bool convertTypedValue(const CommandValue& input, const CommandParameter& parame
     case CommandParameterKind::String:
     case CommandParameterKind::File:
     case CommandParameterKind::Directory:
+    case CommandParameterKind::OutputFile:
         if (const String* text = input.stringValue()) {
             value = CommandValue(*text);
             return true;
@@ -503,7 +506,8 @@ bool valueFitsKind(const CommandValue& value, CommandParameterKind kind) noexcep
     case CommandParameterKind::String:
     case CommandParameterKind::File:
     case CommandParameterKind::Directory:
-    case CommandParameterKind::Choice: return value.stringValue() != nullptr;
+    case CommandParameterKind::Choice:
+    case CommandParameterKind::OutputFile: return value.stringValue() != nullptr;
     case CommandParameterKind::Integer: return value.integerValue() != nullptr;
     case CommandParameterKind::Double: return value.doubleValue() != nullptr;
     case CommandParameterKind::Point3d: return value.pointValue() != nullptr;
@@ -980,13 +984,21 @@ vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const C
         co_return CommandValue(*answer);
     }
     case CommandParameterKind::File:
+    case CommandParameterKind::OutputFile:
     case CommandParameterKind::Directory: {
         std::optional<std::filesystem::path> answer;
-        if (parameter.kind == CommandParameterKind::File) {
-            answer = co_await io.getFileAsync(prompt);
+        if (parameter.kind == CommandParameterKind::Directory) {
+            answer = co_await io.getDirAsync(prompt);
+        }
+        else if (parameter.kind == CommandParameterKind::OutputFile) {
+            // The path names something the command will CREATE, so the answer is not required to exist; the host may
+            // still ask before overwriting (that is its confirmation, not this declaration's rule).
+            UserIO::FileReadOptions options;
+            options.require_existing = false;
+            answer                   = co_await io.getFileAsync(prompt, options);
         }
         else {
-            answer = co_await io.getDirAsync(prompt);
+            answer = co_await io.getFileAsync(prompt);
         }
         if (!answer) {
             co_return std::nullopt;

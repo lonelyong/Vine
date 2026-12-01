@@ -45,10 +45,10 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
 
     CommandParameter output;
     output.name        = u8"output";
-    output.kind        = CommandParameterKind::File;
+    output.kind        = CommandParameterKind::OutputFile;
     output.position    = 0;
     output.required    = true;
-    output.description = vn::appfw::translate("meshstudio", "Output mesh file");
+    output.description = vn::appfw::translate("meshstudio", "Output mesh file (created or overwritten)");
 
     CommandParameter format;
     format.name        = u8"format";
@@ -71,7 +71,7 @@ std::vector<vn::appfw::CommandOutput> ExportCommand::outputs() const
 {
     vn::appfw::CommandOutput written;
     written.name = u8"output";
-    written.kind = vn::appfw::CommandParameterKind::File;
+    written.kind = vn::appfw::CommandParameterKind::OutputFile;
     return { written };
 }
 
@@ -79,15 +79,13 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
 {
     ModelDocument* document = targetModel(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No model document is open"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
     const vn::appfw::CommandArguments& args   = context->arguments();
     const auto                         output = args.value<vn::String>(u8"output");
     if (!output.has_value()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate("meshstudio", "export needs an output path"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments, vn::appfw::translate("meshstudio", "export needs an output path"));
     }
     const std::filesystem::path path(output->as_std_u8str());
 
@@ -99,8 +97,7 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
         format = vn::meshio::formatFromPath(path);
     }
     if (format == vn::meshio::MeshFormat::Unknown) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate("meshstudio", "Unknown output format"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments, vn::appfw::translate("meshstudio", "Unknown output format"));
     }
 
     bool text = false;

@@ -45,7 +45,8 @@ enum class ConsoleInputKind
     File,       // One file.
     Files,      // One or more files.
     Directory,  // One directory.
-    Directories // One or more directories.
+    Directories,// One or more directories.
+    SaveFile    // One file the read writes: the picker is a save dialog.
 };
 
 /**
