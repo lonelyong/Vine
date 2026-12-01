@@ -14,3 +14,8 @@
 4 c4f354a4732181898b922b37144231ec605c53148492a3b42a7ba35660b358a7
 # 5 - the revision that added `Capabilities::Limits::max_texture_extent` (review 40).
 5 d22d6e00801260eee7aabf3859410d9955a9a5873a1422e5733d612d9ea11f41
+# 6 - `PresentOutcome` gained `Outdated`, between `Skipped` and `Lost`: an enum's body is the set of values a module
+#     returns and a host switches on, so a 5u module's `Lost` (2u) would read as `Outdated` here. The value splits one
+#     answer into the two facts it carried - "the chain stopped matching the surface, rebuild it and draw into it on
+#     the next frame" (no host move) versus "the surface is gone" (re-attach).
+6 e343254f5dabc5ae84b7d37d9d3a36f202f3964e3a6b1d45fb000e4bc4222209

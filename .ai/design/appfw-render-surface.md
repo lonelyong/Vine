@@ -28,7 +28,7 @@ Each of them needs a stated rule rather than a timer — a moment guessed by a r
 
 ### 1.4 One-paragraph conclusion
 
-`RenderControl`'s constructor only assembles; `init()` / `initAsync()` / the first-turn fallback performs one synchronous attach; the state is only `Pending → Presenting` (a failure is `Failed`), the container is hidden until the first frame, and the control follows a recreated window itself.
+`RenderControl`'s constructor only assembles; `init()` / `initAsync()` / the first-turn fallback performs one synchronous attach; the state is `Pending → Presenting` (a failure is `Failed`, and `Warming` holds whenever a resize has moved the surface under a picture that is already there), the container is hidden until the first frame, and the control follows a recreated window itself.
 
 ## 2. Design Points
 
@@ -65,7 +65,9 @@ When neither is called, the first-turn `QTimer::singleShot(0)` fallback attaches
 Attaching does not require the surface to be visible; only presenting requires the window to be on screen.
 When the platform disagrees, the attach fails and the control falls back to "show the surface, then attach".
 
-**Losing the surface mid-frame (`Lost`) neither tears down the session nor hides the area**: a frame that did not reach the surface means "this surface wants a rebuild", not "the session is being replaced".
+**An out-of-date chain (`Outdated`) is not a loss, and it is the normal shape of a resize**: the surface stated a new extent between a frame's acquire and its present, so the chain no longer matches it. The engine repairs it exactly as it repairs `Lost` — forget the announced size, re-announce it on the next frame, the backend rebuilds from the extent the surface states — and the host records it at **debug**, because what it describes is dragging a window. Folding the two together is what made a healthy resize print a warning.
+
+**Losing the surface mid-frame (`Lost`) neither tears down the session nor hides the area**: a frame that did not reach the surface for a reason a rebuild cannot fix means "re-attach this surface", not "the session is being replaced".
 The fixing side is the engine — it forgets the size it announced, re-announces the same size on the next frame, and the backend rebuilds the swapchain from it (counting one device wait); the host side only does two things: record the answer once and say it once (the frame number in `presentRecord()` guarantees one answer is handled once), and go through attach when **the handle really changed or became null** (`renderFrame()` already does that at its head).
 Leaving `state()` alone is deliberate: `Presenting` means "there is a frame in the surface", and **the last image is still on screen**; hiding it would also stop the very frames that fix it (a hidden window requests no frames), turning a recoverable swapchain into a dead one.
 When threaded, the answer arrives one frame late, so it reads "the last frame that was answered".
@@ -77,7 +79,7 @@ When threaded, the answer arrives one frame late, so it reads "the last frame th
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
 | F1 | Construction only assembles; attaching has an entry | `init()` / `initAsync()` / the first-turn fallback | landed |
-| F2 | State and visibility | `Pending` / `Presenting` / `Failed`; the container is hidden until the first frame | landed |
+| F2 | State and visibility | `Pending` / `Warming` / `Presenting` / `Failed`; the container is hidden until the first frame | landed |
 | F3 | Native window recreation | the new handle is re-announced and the session survives | landed |
 | F4 | Failure and retry | a refusal ⇒ false + `Pending`; no backend ⇒ `Failed`; the host may retry | landed |
 | F5 | Platform fallback | X11/WSLg attach while unshown; Wayland shows first, then attaches | landed (unverified on Windows) |
@@ -93,11 +95,11 @@ When threaded, the answer arrives one frame late, so it reads "the last frame th
 
 ### 3.1.2 F2 State and visibility
 
-- **Behaviour**: `Pending` (no usable surface, or nothing rendered yet) / `Presenting` (a frame is in the surface) / `Failed` (the backend will not start).
-  The container stays hidden until `state_changed` reports `Presenting`.
-  **`Presenting` means "a frame really reached the surface"**: inline, a queued frame is answered at once, so it holds at the moment of submission; when threaded, the first one `waitForFrame()`s for that first frame (whether the area may be revealed depends on it), and every later turn only reads the previous frame's `presentRecord()` without waiting.
-  A `Lost` frame **does not change the state** (see §2.4): what fixes it is the engine re-announcing the size, and hiding the area would stop the repair.
-- **Constraints** (C2): no session means no frame; `failureReason()` is non-empty ⟺ `Failed`; `Presenting` only after an answer that says `Presented`.
+- **Behaviour**: `Pending` (no usable surface, or nothing rendered yet) / `Warming` (a picture is in the surface, but a resize or scale-factor change has moved the surface under it and the frame that serves that change has not presented yet) / `Presenting` (a picture is in the surface at the size the surface has now) / `Failed` (the backend will not start).
+  The container stays hidden until `state_changed` reports `Warming` or `Presenting` - both mean "there is a picture to show".
+  **`Presenting` means "a frame really reached the surface at its current size"**: inline, a queued frame is answered at once, so it holds at the moment of submission; when threaded, the first one `waitForFrame()`s for that first frame (whether the area may be revealed depends on it), and every later turn only reads the previous frame's `presentRecord()` without waiting.
+  A resize notice demotes `Presenting → Warming` (the picture in the surface is now at the old size), and the frame that serves the resize promotes it back; neither a `Lost` nor an `Outdated` frame changes the state (see §2.4): what fixes both is the engine re-announcing the size, and hiding the area would stop the repair.
+- **Constraints** (C2): no session means no frame; `failureReason()` is non-empty ⟺ `Failed`; `Presenting` only after an answer that says `Presented`; a frame never outruns the layout - `renderFrame()` serves a pending resize first, so the frame it presents is laid out at the settled size.
 - **Requirements** (R2): what shows before `Presenting` is the main window's background, not a hole; `renderFrame()` / `fitToScreen()` must not push the state before the attach.
 - **Acceptance** (T2): `TheFrameTheAttachRendersPutsTheSurfaceOnScreen`, `AFrameAskedForBeforeAnySessionDoesNotPutTheSurfaceOnScreen`.
 - **Caveat** (N2): an unshown native window is a hole in Qt (the window container punches its own rectangle transparent), so hiding it is correctness.
@@ -142,7 +144,7 @@ When threaded, the answer arrives one frame late, so it reads "the last frame th
 | --- | --- | --- |
 | `init()` | synchronous, idempotent attach | session already bound to the current handle ⇒ true at once |
 | `initAsync()` | `co_return init()`, never suspends | the coroutine caller's shape |
-| `state()` | `Pending` / `Presenting` / `Failed` | see F2 |
+| `state()` | `Pending` / `Warming` / `Presenting` / `Failed` | see F2 |
 | `failureReason()` | non-empty ⟺ `Failed` | cleared by a successful attach |
 | `engine()` / `view()` / `viewer()` / `surface()` | borrowed, the control owns them | `view()` is null after `release` |
 | `renderFrame()` / `fitToScreen()` | renders one frame synchronously / frames the content | pushes no `Presenting` before the attach |

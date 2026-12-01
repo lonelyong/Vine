@@ -734,13 +734,14 @@ TEST(RenderControlTest, AStatedBackendThatIsNotRegisteredFailsTheAttachAndNamesI
     EXPECT_NE(reason.find(u8"no_such_backend"), vn::String::npos) << "理由要点出那个名字，宿主才知道自己写错了什么";
 }
 
-// 没有会话就没有帧：attach 之前的 fitToScreen() / renderFrame() 不得把表面推到 Presenting —— Presenting 就是
-// "有帧在面里"那一格，也是控件把渲染区域显示出来的依据（没有会话还显示，等于给宿主留一个空洞）。
+// 没有会话就没有帧：attach 之前的 fitToScreen() / renderFrame() 不得把表面推离 Pending —— Pending 之外的任何一格
+// （Presenting、Warming）都是"有帧在面里"，也是控件把渲染区域显示出来的依据（没有会话还显示，等于给宿主留一个空洞）。
 TEST(RenderControlTest, AFrameAskedForBeforeAnySessionDoesNotPutTheSurfaceOnScreen)
 {
     HostedControl host; // 有后端，但还没人 attach（构造只组装）
-    host.show();
 
+    // 判据要在事件循环给兜底机会之前取：兜底（"第一拍 attach"）本身就是设计的一部分，show() 之后它随时可能开会话，
+    // 那时"没有会话"这个前提已经不成立了。
     EXPECT_EQ(host.control()->state(), RenderControl::SurfaceState::Pending);
 
     host.control()->fitToScreen();
@@ -751,8 +752,9 @@ TEST(RenderControlTest, AFrameAskedForBeforeAnySessionDoesNotPutTheSurfaceOnScre
     EXPECT_EQ(host.stub()->initialize_calls, 0) << "这两句也不该顺手 attach";
 
     // 同一句在 attach 之后就真的出帧了：区别只在会话在不在。
+    host.show();
     ASSERT_TRUE(pumpUntil([&] { return host.control()->init(); }, 3000));
-    EXPECT_EQ(host.control()->state(), RenderControl::SurfaceState::Presenting);
+    EXPECT_TRUE(host.control()->hasPresented()) << "attach 那一帧就是第一张画面";
     EXPECT_GE(host.stub()->surface_half.presents.load(), 1) << "attach 那一帧就是第一张画面";
 }
 
@@ -784,7 +786,11 @@ TEST(RenderControlTest, TheFrameTheAttachRendersPutsTheSurfaceOnScreen)
 
     ASSERT_TRUE(pumpUntil([&] { return host.control()->init(); }, 3000));
 
-    EXPECT_EQ(host.control()->state(), RenderControl::SurfaceState::Presenting);
+    // 有帧可看就够，这正是 hasPresented() 的契约：attach 那一帧落了地；布局若随后报了另一个尺寸，状态会落到
+    // Warming（"面里的图不是当前尺寸的图"），由服务那次 resize 的帧再推回 Presenting —— 两格都是"有画面"。
+    EXPECT_TRUE(host.control()->hasPresented());
+    EXPECT_NE(host.control()->state(), RenderControl::SurfaceState::Pending);
+    EXPECT_NE(host.control()->state(), RenderControl::SurfaceState::Failed) << "hasPresented() 也含 Failed，这里要的是真有帧";
     EXPECT_GT(host.stub()->initialize_calls, 0);
     EXPECT_FALSE(host.surface()->isVisible()); // 顶层窗口还没显示，表面上不了屏
 

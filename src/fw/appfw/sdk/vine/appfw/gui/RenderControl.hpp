@@ -77,9 +77,10 @@ class VN_APPFW_API RenderControl : public Control {
     /**
      * @brief Lifecycle of the render surface, reported by state().
      *
-     * The order is the order the states are reached in a healthy session: Pending -> Presenting. Failed replaces
-     * the tail when the backend cannot come up at all. A recreated platform window walks the sequence again from
-     * Pending: what changed is the surface, not the session.
+     * The order is the order the states are reached in a healthy session: Pending -> Presenting, and Warming
+     * whenever the surface moves under the picture it already has (a resize, a scale-factor change) until the frame
+     * that serves it presents. Failed replaces the tail when the backend cannot come up at all. A recreated platform
+     * window walks the sequence again from Pending: what changed is the surface, not the session.
      */
     enum class SurfaceState
     {
@@ -87,7 +88,14 @@ class VN_APPFW_API RenderControl : public Control {
         /// rendered into one yet: the area stays hidden. The first attach starts here, and a recreation returns
         /// here.
         Pending,
-        /// A frame is in the surface and the surface is on screen from here on: the area shows render output.
+        /// A picture is in the surface, but NOT at the size the surface has now: a resize (or a scale-factor change)
+        /// has been noticed and the frame that serves it has not presented yet. The area keeps showing the last
+        /// picture, because that is what there is - but the surface is moving under it, so a picture that fails to
+        /// reach it here is expected rather than alarming (see SurfaceWindow::observePresentRecord). The frame that
+        /// serves the change promotes it back to Presenting.
+        Warming,
+        /// A picture is in the surface at the size the surface has now: it is showing what it will keep showing. A
+        /// picture lost from here on is a fact worth reporting.
         Presenting,
         /// The backend cannot come up at all (no render backend is registered); see failureReason().
         Failed,
@@ -352,11 +360,12 @@ class VN_APPFW_API RenderControl : public Control {
      * @brief Whether a frame is in the surface, or never will be.
      *
      * This is also the answer to "is the area showing render output rather than the window's own background": true
-     * while state() is Presenting, and true once state() is Failed - a backend that cannot come up will not put a
+     * while state() is Presenting or Warming (both mean a picture is in the surface; in Warming it is simply the one
+     * from before the last resize), and true once state() is Failed - a backend that cannot come up will not put a
      * frame in the surface either, so a host waiting for a picture is done waiting. Nothing has to wait for it to
      * uncover a window: this control never leaves an empty native window on screen.
      *
-     * @return true while state() is Presenting or Failed.
+     * @return true while state() is Presenting, Warming or Failed.
      */
     bool hasPresented() const;
 

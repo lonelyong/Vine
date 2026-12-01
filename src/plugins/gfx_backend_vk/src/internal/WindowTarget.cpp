@@ -812,6 +812,23 @@ vn::graphics::PresentOutcome WindowTarget::present()
         impl->needs_recreate = true;
         return vn::graphics::PresentOutcome::Presented;
     }
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+        // THE CHAIN NO LONGER MATCHES THE SURFACE - a rebuild, not a loss (Vulkan: "the swapchain is no longer
+        // compatible with the surface and must be recreated"). The surface stated a new extent between this frame's
+        // acquire and its present, which is what a layout landing mid-frame looks like. The replacement is built from
+        // the extent the surface states NOW (see swapchainShape), and the NEXT frame draws the same content into it:
+        // the engine forgets the announced size so the rebuild hangs off that announcement (RenderEngine::runEngineHalf).
+        // There is no retry inside this frame - a host that reads this answer owes no move.
+        impl->needs_recreate = true;
+        return vn::graphics::PresentOutcome::Outdated;
+    }
+    if (result == VK_ERROR_SURFACE_LOST_KHR) {
+        // THE SURFACE ITSELF IS GONE (the window was destroyed under it): a swapchain rebuild has nothing to hang off,
+        // so this is the answer a host acts on by re-attaching. `needs_recreate` still goes up, so the next acquire
+        // reports the same fact instead of drawing into an image that no longer belongs to a window.
+        impl->needs_recreate = true;
+        return vn::graphics::PresentOutcome::Lost;
+    }
     impl->needs_recreate = true;
     return vn::graphics::PresentOutcome::Lost;
 }

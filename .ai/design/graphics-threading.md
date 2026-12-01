@@ -583,9 +583,11 @@ There is exactly one answer to "when does this copy expire": the publication val
 - **Behaviour**: the size is **the frame's own value** (handed to the target at the frame head, only when it changes); **a device verb waits for the frames in flight**
   (the device's gate - `createSurfaceTarget` / `setRenderTarget` / `createFrameDriver` / the readbacks / `shutdown`), while `initialize()` is the creator's before any
   frame and a window target's `setWindowHandle` stays a between-frames call the host makes after `waitForFrame()` (P3); each frame's present outcome is
-  the `PresentOutcome{Presented, Skipped, Lost}` value (`RenderEngine::presentRecord()`); `Lost` is repaired by **the engine** —
-  forget the announced size, re-announce it on the next frame, and the target rebuilds the swap chain accordingly (counting one device wait); **the host** only re-attaches when the handle really changed/became null,
-  and does **not** change the area's state because of one lost picture (hiding would stop the repair frame).
+  the `PresentOutcome{Presented, Skipped, Outdated, Lost}` value (`RenderEngine::presentRecord()`); the two misses are **different facts**:
+  `Outdated` says the chain stopped matching the surface (a resize landed between the frame's acquire and its present) and is repaired by **the engine** —
+  forget the announced size, re-announce it on the next frame, and the target rebuilds the swap chain from the extent the surface states (counting one device wait);
+  `Lost` says a rebuild cannot fix it (the surface is gone, the platform refused the present), so **the host** re-attaches when the handle really changed/became null.
+  A host changes the area's state for neither one (hiding would stop the repair frame), and only `Lost` is worth a warning — `Outdated` is what dragging a window looks like.
 - **Constraint** (C17): present and swap-chain rebuild happen on the engine thread only; the UI holds no swap-chain handle and writes no engine-side state.
 - **Requirement** (R9 / R16): a rebuild only at the frame head and only with a size change; a device refusal skips this frame without counting an error; `deviceWaits` and the skip reason are visible;
   a UI call does not block on present or a swap-chain rebuild.

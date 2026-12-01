@@ -669,7 +669,15 @@ void RenderEngine::runEngineHalf(detail::EngineFrame& frame)
     // hands it the same numbers again - one repair, on the side that owns the swapchain's size. If that repair does
     // not take (the window itself is gone), the next frame answers Lost again, and the HOST's move is the attach
     // (a new handle, a new target) - never both at once, and never a repair loop inside the frame.
-    if (frame.outcome == PresentOutcome::Lost) {
+    //
+    // AN OUT-OF-DATE CHAIN IS THE SAME REPAIR FOR A DIFFERENT REASON: the surface moved under a frame that had already
+    // acquired its image, so the chain no longer matches it and the backend has already asked for a replacement (see
+    // WindowTarget::present). The size is forgotten for the same reason as above - the announcement is what a rebuild
+    // hangs off - and nothing is lost: the next frame draws the same content into the new chain. There is NO retry
+    // here on purpose. A retry after the present would mean recording and submitting the frame a second time, which is
+    // a new frame by every number this engine reports (frame count, per-pass cost, the books the driver closes), to win
+    // one display tick; the host's frame drive is already the retry, and it costs 16 ms.
+    if (frame.outcome == PresentOutcome::Lost || frame.outcome == PresentOutcome::Outdated) {
         surface_->forgetFrameSize();
     }
 

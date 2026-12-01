@@ -54,8 +54,13 @@
  *      against 4u writes the shorter layout into a 5u host's return slot, and the texture ceiling the host reads is
  *      garbage. The gate refuses that move at 4u now, which is why this bump is the field's own commit and not a
  *      later repair.
+ * 6u - `PresentOutcome` gained `Outdated`, between `Skipped` and `Lost`. An enum's BODY is part of the surface (its
+ *      enumerators are the values a backend returns and a host switches on), so a module built against 5u would encode
+ *      `Lost` as 2u - which a 6u host reads as `Outdated` - and `Refused`/`Failed` as the values one place below what
+ *      it means. The move splits one answer into the two facts it was carrying: "the chain no longer matches the
+ *      surface, rebuild it and draw into it on the next frame" (no host move) versus "the surface is gone" (re-attach).
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 5u
+#define VN_RENDER_BACKEND_ABI_VERSION 6u
 
 VN_GRAPHICS_NS_BEGIN
 

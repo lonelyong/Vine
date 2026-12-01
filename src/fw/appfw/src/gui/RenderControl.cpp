@@ -86,9 +86,11 @@ RenderControl::RenderControl()
     // with them, which is what the host observes as "there is a picture" / "there is nothing yet".
     data->surface->on_state_changed = [this](SurfaceState state) {
         auto* data = dptr();
-        // A frame is in the surface: the area can show it. Back to Pending, a platform window is being replaced
-        // and the surface has nothing to show any more, so the area goes back into the background.
-        data->container->setVisible(state == SurfaceState::Presenting);
+        // A picture is in the surface: the area can show it. Warming counts too - there IS a picture, it is simply the
+        // one from before the last resize; hiding the area here would stop the very frames that serve that resize (a
+        // hidden window asks for none) and leave a hole on screen. Only Pending means there is nothing to show at all
+        // (a platform window is being replaced), so the area goes back into the background.
+        data->container->setVisible(state == SurfaceState::Presenting || state == SurfaceState::Warming);
         state_changed.trigger(state);
     };
     data->surface->on_needs_visible_surface = [this] {
@@ -203,10 +205,11 @@ RenderControl::SurfaceState RenderControl::state() const
 
 bool RenderControl::hasPresented() const
 {
-    // The two terminal states: a frame is in the surface (which is how the surface came on screen), or the backend
-    // cannot come up at all. Both mean the caller stops waiting - see the declaration.
+    // The states a caller stops waiting in: a frame is in the surface (which is how the surface came on screen) - at
+    // the settled size or not, the picture exists - or the backend cannot come up at all. Warming is one of them on
+    // purpose: the caller is waiting for "something to show", and a probe frame already is something to show.
     const SurfaceState current = state();
-    return current == SurfaceState::Presenting || current == SurfaceState::Failed;
+    return current == SurfaceState::Presenting || current == SurfaceState::Warming || current == SurfaceState::Failed;
 }
 
 String RenderControl::failureReason() const

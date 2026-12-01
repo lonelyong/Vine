@@ -13210,6 +13210,18 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Lost);
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber());
 
+    // The chain stopped matching the surface (a resize landed between the frame's acquire and its present): the picture
+    // did not reach it, but NOTHING IS LOST and the host owes no move - the engine forgets the size it announced, so the
+    // NEXT frame re-announces it and the backend rebuilds (pinned by AnOutOfDateChainReAnnouncesTheSizeOnTheNextFrame).
+    // That is the fact `Outdated` carries on its own; folded into `Lost` it read as "re-attach", which is why a healthy
+    // resize used to look like a fault.
+    backend->surface_half.present_outcome = PresentOutcome::Outdated;
+    ASSERT_TRUE(engine->frame().ran());
+    EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Outdated);
+    backend->surface_half.present_outcome = PresentOutcome::Presented;
+    ASSERT_TRUE(engine->frame().ran());
+    EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
+
     // And a frame that named NO target presents nowhere by design: Skipped, not Lost.
     backend->surface_half.present_outcome = PresentOutcome::Presented;
     MockBackend* const windowless        = new MockBackend();
@@ -13224,6 +13236,50 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     ASSERT_TRUE(offline_engine->frame().ran());
     EXPECT_EQ(offline_engine->presentRecord().outcome, PresentOutcome::Skipped)
         << "a device that presents nothing is a first-class state, not a lost frame";
+}
+
+/**
+ * @brief An out-of-date chain is repaired by the SAME announcement a lost picture uses - and by nobody else.
+ *
+ * The repair for `Outdated` is the repair for `Lost` (see RenderEngine::runEngineHalf): the engine forgets the size it
+ * announced, so the next frame hands the same numbers again and the backend rebuilds the chain from them. Pinned on its
+ * own because the fact it protects is "a host owes no move": a host that read `Outdated` as `Lost` would re-attach for
+ * a surface that never moved, which is exactly what folding the two answers together used to cause.
+ */
+TEST(RenderEngineTest, AnOutOfDateChainReAnnouncesTheSizeOnTheNextFrame)
+{
+    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    auto area = engine->createArea();
+    area->resize(800, 600);
+    ASSERT_TRUE(engine->initialize());
+
+    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
+    auto camera = intrusive_ptr<Camera>(new Camera());
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.camera  = camera;
+    pass_desc.content = scene;
+    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+
+    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_EQ(backend->surface_half.resize_calls, 1) << "the frame's own head announces the size it is laid out on";
+
+    // The surface moved under the frame that was already holding its image.
+    backend->surface_half.present_outcome = PresentOutcome::Outdated;
+    ASSERT_TRUE(engine->frame().ran());
+    EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Outdated);
+
+    // The next frame re-announces the same numbers (that IS the rebuild), and the picture lands.
+    backend->surface_half.present_outcome = PresentOutcome::Presented;
+    ASSERT_TRUE(engine->frame().ran());
+    EXPECT_EQ(backend->surface_half.resize_calls, 2)
+        << "an out-of-date chain is repaired by re-announcing the size the next frame is built on";
+    EXPECT_EQ(backend->surface_half.last_surface_width, 800);
+    EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
 }
 
 /// @brief A backend whose frame body throws, to pin "a frame is answered even then" (see RenderEngine::frame).

@@ -635,8 +635,14 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   answered yet) and what became of its picture. It is written by whichever half answers frames - the caller's
      *   inline, the engine thread otherwise - and may be read from any thread at any time.
      * - #PresentOutcome::Lost is the one answer a host must ACT on: the surface was there and the picture did not reach
-     *   it (the window was destroyed under a frame, the swapchain could not serve it), so the move is to re-attach -
-     *   which must happen BETWEEN frames (the device verbs are the host's, and they need it quiet).
+     *   it for a reason a rebuild cannot fix (the window was destroyed under a frame, the platform refused the
+     *   present), so the move is to re-attach - which must happen BETWEEN frames (the device verbs are the host's, and
+     *   they need it quiet).
+     * - #PresentOutcome::Outdated is the one answer that needs NO host move and must not be read as a loss: the chain
+     *   stopped matching the surface (a resize landed between a frame's acquire and its present), so the engine forgot
+     *   the size it announced and the next frame presents the same content into the rebuilt chain. A host that re-acted
+     *   to this would re-attach for a surface that is perfectly healthy - which is why it is a separate value and not
+     *   folded into #Lost.
      * - #PresentOutcome::Failed is answered when the frame's engine half threw: it also means "the picture did not reach
      *   the surface", but the move is NOT a re-attach - read the `engine.frame.failed` diagnostic and fix what threw.
      *   The frame is answered either way, so `waitForFrame` never waits for a frame that will never finish.

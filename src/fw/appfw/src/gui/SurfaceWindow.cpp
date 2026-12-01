@@ -55,6 +55,7 @@ const char* stateName(State state)
 {
     switch (state) {
     case State::Pending: return "Pending";
+    case State::Warming: return "Warming";
     case State::Presenting: return "Presenting";
     case State::Failed: return "Failed";
     }
@@ -258,6 +259,10 @@ struct SurfaceWindow::Impl {
     bool surface_ok            = false;
     /// Coalesces resize/surface-created notices into one deferred update.
     bool resize_pending        = false;
+    /// Whether an out-of-date chain has already been given its one repair frame. On-demand rendering posts no frame
+    /// on its own, so an Outdated present that did NOT come with a resize would leave the old picture on screen for
+    /// good; one frame is requested, and the flag keeps a permanently out-of-date surface from spinning the drive.
+    bool repair_frame_requested = false;
     /// Last client size reported, by either the host widget or this window (the other one repeats it).
     int last_width             = -1;
     int last_height            = -1;
@@ -644,12 +649,25 @@ void SurfaceWindow::handleResized(int width, int height)
     d->last_width  = width;
     d->last_height = height;
     d->last_ratio  = ratio;
+    // THE PICTURE IN THE SURFACE NO LONGER MATCHES IT: it was drawn at the old size (or the old scale factor), and the
+    // frame that serves this change has not presented yet. Warming is that fact stated - the area keeps showing the
+    // last picture (that is what there is), and a present that fails before the serving frame is expected rather than
+    // alarming (see SurfaceState). The serving frame promotes it back to Presenting.
+    if (d->state == SurfaceState::Presenting) {
+        setState(SurfaceState::Warming);
+    }
     noteSurfaceUsable();
 }
 
 void SurfaceWindow::feedSurfaceSize(int width, int height)
 {
     const double ratio = devicePixelRatio();
+    // WHAT WAS ANNOUNCED IS WHAT THE SURFACE HAS: recording it here is what makes the next report COMPARABLE. The first
+    // resize after an attach usually repeats the size the attach already fed, and that is not a change - without this
+    // record it would look like one, and demote a surface that never moved (see handleResized).
+    d->last_width  = width;
+    d->last_height = height;
+    d->last_ratio  = ratio;
     // Size AND ratio, stated once on the SURFACE: the size of the thing the picture ends up in is a fact about
     // it, so it is recorded there and fanned out to the view that presents it (see RenderArea::resize).
     d->surface->resize(width, height, ratio);
@@ -673,7 +691,8 @@ void SurfaceWindow::scheduleUpdate()
 
 void SurfaceWindow::handleUpdate()
 {
-    d->resize_pending = false;
+    d->resize_pending         = false;
+    d->repair_frame_requested = false; // this update IS a frame at the settled size - no extra repair frame is due
     const int w       = width();
     const int h       = height();
     void*     handle  = nativeHandle();
@@ -884,6 +903,18 @@ void SurfaceWindow::renderFrame()
         // renders before attaching gets its frames from the attach. Same rule as setContinuousRendering()'s.
         return;
     }
+
+    // NO FRAME OUTRUNS THE LAYOUT - the rule handleUpdate() states, enforced here, and only for a surface that HAS a
+    // session: a resize that was noticed but not served means the size this frame would be laid out on is the old one,
+    // while the swapchain is about to be rebuilt under it, so presenting it is a frame answered `Outdated` at best and
+    // the old picture stretched over the new client area at worst. Serving the update IS the frame - it ends in
+    // renderFrame() at the settled size. Before a session there is nothing to outrun: the attach feeds the size it
+    // finds, and a frame asked for here stays the no-op the branch above describes.
+    if (d->resize_pending) {
+        handleUpdate();
+        return;
+    }
+
     // A PICTURE THAT DID NOT REACH THE SURFACE is noticed here, once per answer, and NOTHING is torn down for it - a
     // lost picture is a surface asking to be rebuilt, not a session to be replaced. WHAT REPAIRS IT IS NOT THIS METHOD:
     //   * the ENGINE already forgot the size it told the target, so the next frame re-announces the extent and the
@@ -938,7 +969,37 @@ void SurfaceWindow::observePresentRecord()
     if (vn::raw_ptr<vn::graphics::SceneView> presented = d->surface->presentedView(); presented != nullptr) {
         presented->setPresentedCamera(d->engine->presentedCamera().value_or(vn::graphics::CameraSnapshot{}));
     }
+    // THE TWO WAYS A PICTURE MISSES THE SURFACE ARE NOT THE SAME EVENT, and only one of them is worth a line.
+    // #Outdated is the chain no longer matching the surface - a resize landing between a frame's acquire and its
+    // present, which is what dragging a window looks like. The backend has already asked for a replacement and the
+    // engine has forgotten the announced size; the rebuild happens on the NEXT frame. A resize normally queued that
+    // frame already, but a surface whose extent moved without a Qt resize would otherwise keep the old picture for
+    // good in this on-demand control - so ask for ONE repair frame, and no more until a frame gets through.
+    if (seen.outcome == vn::graphics::PresentOutcome::Outdated) {
+        VN_LOGD("[RenderControl] frame {} found the swapchain out of date: the next frame presents into the rebuilt one",
+                seen.frame);
+        if (!d->resize_pending && !d->repair_frame_requested) {
+            d->repair_frame_requested = true;
+            requestFrame();
+        }
+        return;
+    }
+    // A frame that reached its target (or had nothing to present into) ends an Outdated episode.
+    if (seen.outcome == vn::graphics::PresentOutcome::Presented || seen.outcome == vn::graphics::PresentOutcome::Skipped) {
+        d->repair_frame_requested = false;
+        return;
+    }
     if (seen.outcome != vn::graphics::PresentOutcome::Lost) {
+        return;
+    }
+    // A LOST PICTURE BEFORE THE SURFACE HAS SETTLED IS EXPECTED, not alarming: a resize has been noticed and the frame
+    // that serves it has not presented yet, so the surface is moving under the picture it holds and a refused present
+    // is the ordinary shape of that moment. Warming is where that is normal; Presenting is where it is not.
+    if (d->state != SurfaceState::Presenting) {
+        VN_LOGI("[RenderControl] frame {} did not reach the surface (state {}): the frame that serves the surface "
+                "change presents at the settled size",
+                seen.frame,
+                stateName(d->state));
         return;
     }
     // THE STATE DOES NOT CHANGE, and that is deliberate: `Presenting` is "a picture is in the surface", and the LAST
@@ -968,13 +1029,20 @@ void SurfaceWindow::setState(SurfaceState next)
                 elapsedMs(d->created_at),
                 d->failure_reason.as_std_str());
     }
-    else {
+    else if (previous == SurfaceState::Pending || next == SurfaceState::Pending) {
+        // A LINE ONLY FOR WHAT IS NEWS: a session's first picture (leaving Pending, which carries the startup number)
+        // and a surface that went away (entering it, i.e. Qt replaced the platform window). Warming <-> Presenting is
+        // one session moving a picture around - it happens twice per resize event while a window is dragged - so it
+        // is debug, not a lifecycle line.
         VN_LOGI("[RenderControl] surface {} -> {} after {} ms (surface visible={}, exposed={})",
                 stateName(previous),
                 stateName(next),
                 elapsedMs(d->created_at),
                 isVisible(),
                 isExposed());
+    }
+    else {
+        VN_LOGD("[RenderControl] surface {} -> {} after {} ms", stateName(previous), stateName(next), elapsedMs(d->created_at));
     }
 
     if (on_state_changed) {
