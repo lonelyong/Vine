@@ -73,7 +73,8 @@ installed into `lib/`" and reads `VN_HOST_SHIPPED` to decide that the host ships
   (`G1`).
 - **No third-party argument parser** on the product or framework path. `tp::argparse` may serve a standalone
   `tools/` utility that boots no `CommandManager`; until such a utility exists the target leaves the build so
-  the tree states no dependency it does not use.
+  the tree states no dependency it does not use. (The build-removal half was withdrawn on 2026-12-01 - see
+  Corrections.)
 - **The flow question is separate.** `M3` (a flow composed of child commands) is recorded with its trigger and
   is not part of this decision; until it lands, `convert` keeps composing the operation layer, which is the one
   answer to "load, process, write" that exists today.
@@ -121,3 +122,13 @@ installed into `lib/`" and reads `VN_HOST_SHIPPED` to decide that the host ships
 - External practice: MeshLab (`vcglib` library + `meshlab` GUI + `meshlabserver`), Blender (kernel library +
   operator layer + `-b --python`), FreeCAD (`App` without GUI + `Gui`), ParaView (`vtk` + `pvbatch`). All four
   put the domain in a library, keep an operator/command adapter on top, and let the CLI call the same layer.
+
+## Corrections
+
+**2026-12-01 - `tp::argparse` stays in the build.** The last clause of the third decision bullet ("until such a
+utility exists the target leaves the build") is withdrawn: the vendored target is kept in `third_party/` as a
+dependency the tree holds available, and it is not removed merely for having no consumer today. What survives
+is the first half of that bullet - a third-party parser may not become the product's or the framework's
+grammar, because the declaration already drives dispatch, the generated usage, the GUI's prompts and the
+console completer - and the tree states it by not linking the target: `grep -rn "tp::argparse"` still finds no
+consumer, and `third_party/CMakeLists.txt` adds it for a future `tools/` utility rather than for a shipped path.
