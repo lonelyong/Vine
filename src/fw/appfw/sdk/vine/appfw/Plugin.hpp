@@ -115,6 +115,23 @@
  * it so discovery can refuse a plugin that needs a newer framework without mapping the module. `PluginInfo`'s layout
  * changed, so every plugin must be rebuilt; the handshake refuses a binary built against 14u.
  *
+ * 16u: a command declares its parameters. `Command` gained the `parameterSets()` virtual, `CommandStatus` gained
+ * `InvalidArguments` and `CommandArguments` gained the typed value view; the manager caches the declaration in
+ * `CommandInfo`, so the layout change alone rebuilds every plugin.
+ *
+ * 17u: the console completes a command's parameters. `ConsoleCommandEntry` gained `parameter_sets` - the cached
+ * declaration the popup completes options, choice values and paths from. The value type crosses
+ * `ConsolePanel::setCommandEntries`, so the layout change alone rebuilds every plugin.
+ *
+ * 18u: a parent runs a registered child with values, and a command declares the values it produces.
+ * `CommandExecutionContext` gained `executeChild(name, args)`, appended after `arguments()` so the existing virtual
+ * slots keep their indices; the child's declaration validates typed values and tokens exactly like any other name
+ * entry, a malformed invocation answers `InvalidArguments` instead of prompting, and the child reports itself under
+ * its own name. `Command` gained `outputs()` (appended after `parameterSets()`) and `CommandResult` carries the named
+ * output values, checked against the declaration before a result leaves the manager, so a parent reads a child's
+ * result instead of guessing with `any_cast`. The context vtable grew - a class plugins call into but do not
+ * implement - and every plugin is rebuilt with the header.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -124,7 +141,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 15u
+#define VN_APPFW_PLUGIN_ABI_VERSION 18u
 
 VN_APPFW_NS_BEGIN
 

@@ -939,5 +939,17 @@
         <source>No command was given.</source>
         <translation>没有输入命令。</translation>
     </message>
+    <message>
+        <source>this command takes no parameters</source>
+        <translation>该命令不接受参数</translation>
+    </message>
+    <message>
+        <source>Parameter set</source>
+        <translation>参数集</translation>
+    </message>
+    <message>
+        <source>command line is longer than %1 characters</source>
+        <translation>命令行长度超过 %1 个字符</translation>
+    </message>
 </context>
 </TS>

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <sstream>
@@ -18,9 +19,13 @@
 #include <vine/String.hpp>
 
 #include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/cli/CliAppBuilder.hpp>
 #include <vine/appfw/cli/CliApplication.hpp>
 #include <vine/appfw/cli/CliOptions.hpp>
+
+#include "cli/CliReplCommand.hpp"
 
 namespace
 {
@@ -80,8 +85,16 @@ fw::AppConfig testConfig()
     return config;
 }
 
+/// What a test may install on the constructed host before run() starts it (a document type, an open document, ...).
+using CliSetup = std::function<void(fw::Application&)>;
+
 /// Runs the console host in this process with the given tokens.
-RunOutcome runCli(std::vector<String> tokens)
+///
+/// @param tokens Command line to parse and run.
+/// @param setup  Optional hook run after the host exists and before its boot, so a test can register a document type
+///               or create a document the command under test acts on.
+/// @return Exit code and captured streams.
+RunOutcome runCli(std::vector<String> tokens, const CliSetup& setup = {})
 {
     const fw::CliParseResult parsed = fw::parseCliInvocation(std::span<const String>(tokens));
 
@@ -98,6 +111,9 @@ RunOutcome runCli(std::vector<String> tokens)
     StreamCapture capture;
     {
         auto app = fw::createCliApplication(testConfig(), parsed.invocation, 1, argv);
+        if (setup) {
+            setup(*app);
+        }
         outcome.code = app->run();
     }
     outcome.out = capture.out();
@@ -106,14 +122,14 @@ RunOutcome runCli(std::vector<String> tokens)
 }
 
 /// Runs the console host with an initializer-list command line.
-RunOutcome runCli(std::initializer_list<const char*> tokens)
+RunOutcome runCli(std::initializer_list<const char*> tokens, const CliSetup& setup = {})
 {
     std::vector<String> values;
     values.reserve(tokens.size());
     for (const char* token : tokens) {
         values.push_back(String::fromUtf8(token));
     }
-    return runCli(std::move(values));
+    return runCli(std::move(values), setup);
 }
 
 /// Parses one framework-query document; fails the test when it is not one JSON object.
@@ -165,6 +181,72 @@ std::string readFile(const std::filesystem::path& file)
     return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
+/// A document a test can save: the source is optional, the write outcome selectable and the calls counted.
+class TestDocument final : public fw::Document
+{
+  public:
+    TestDocument(bool has_source, bool save_succeeds, bool dirty, int* save_calls)
+      : save_succeeds_(save_succeeds)
+      , dirty_(dirty)
+      , save_calls_(save_calls)
+    {
+        if (has_source) {
+            setSource(fw::DocumentSource{ u8"test", u8"memory" });
+        }
+    }
+
+    String typeId() const override
+    {
+        return u8"test_document";
+    }
+
+    String title() const override
+    {
+        return u8"Test document";
+    }
+
+    bool isDirty() const override
+    {
+        return dirty_;
+    }
+
+    bool save() override
+    {
+        if (save_calls_ != nullptr) {
+            ++*save_calls_;
+        }
+        dirty_ = false;
+        return save_succeeds_;
+    }
+
+  private:
+    bool save_succeeds_;
+    bool dirty_;
+    int* save_calls_;
+};
+
+/// Registers TestDocument through the real registry and creates + selects one: the state a save command acts on.
+///
+/// @param app           Host to install into.
+/// @param has_source    Whether the document is backed by a source a save could write to.
+/// @param save_succeeds Whether the write reports success.
+/// @param dirty         Whether the document starts with unsaved changes.
+/// @param save_calls    Counts Document::save() calls; must outlive the application.
+/// @return true when the type was registered and a document was created and selected.
+bool installTestDocument(fw::Application& app, bool has_source, bool save_succeeds, bool dirty, int& save_calls)
+{
+    fw::DocumentTypeRegistration registration;
+    registration.type_id = u8"test_document";
+    registration.create  = [has_source, save_succeeds, dirty, &save_calls] {
+        return new TestDocument(has_source, save_succeeds, dirty, &save_calls);
+    };
+    if (!app.documentManager()->registerType(registration)) {
+        return false;
+    }
+    fw::Document* const document = app.documentManager()->create(u8"test_document");
+    return document != nullptr && app.documentManager()->setCurrent(document);
+}
+
 } // namespace
 
 TEST(CliApplicationTest, GuiOnlyCommandIsNotApplicable)
@@ -196,22 +278,39 @@ TEST(CliApplicationTest, UnknownCommandIsAUsageError)
     EXPECT_NE(outcome.err.find("unknown command"), std::string::npos);
 }
 
-TEST(CliApplicationTest, NonInteractiveRefusesAPromptingCommand)
+TEST(CliApplicationTest, NonInteractiveCommandWithMissingParametersIsAUsageError)
 {
     QStandardPaths::setTestModeEnabled(true);
 
+    // The one-shot run is the NAME entry: it never asks, so a declared command with missing
+    // required parameters answers InvalidArguments (the usage exit code) instead of blocking.
     const RunOutcome outcome = runCli({ "--no-config", "--non-interactive", "test_createbox" });
-    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Cancelled));
-    EXPECT_NE(outcome.err.find("cancelled"), std::string::npos);
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
+    EXPECT_NE(outcome.err.find("--length"), std::string::npos);
 }
 
-TEST(CliApplicationTest, FailedCommandMapsToFailed)
+TEST(CliApplicationTest, MalformedCommandLineIsAUsageError)
 {
     QStandardPaths::setTestModeEnabled(true);
 
+    // A command line that does not match the declaration is a caller error (exit 2), not a
+    // command that ran and failed (exit 1).
     const RunOutcome outcome = runCli({ "--no-config", "test_createbox", "--bogus" });
-    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Failed));
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("--bogus"), std::string::npos);
+}
+
+TEST(CliApplicationTest, CommandHelpIsSuccess)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // `--help` as the first argument token is answered by the framework with the generated usage
+    // (Success, exit 0) instead of running the command; the declaration is read, not the instance.
+    const RunOutcome outcome = runCli({ "--no-config", "test_createbox", "--help" });
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(outcome.out.find("usage: test_createbox"), std::string::npos);
+    EXPECT_NE(outcome.out.find("<length:number>"), std::string::npos);
+    EXPECT_NE(outcome.out.find("corners"), std::string::npos) << "usage 要列出每个参数集";
 }
 
 TEST(CliApplicationTest, ListPluginsReportsLoadedSharedPlugins)
@@ -279,9 +378,23 @@ TEST(CliApplicationTest, ListCommandsReportsRequirementsAndAvailability)
 
     const QJsonObject list = commandRow(root, QStringLiteral("list_commands"));
     EXPECT_TRUE(list.value("availability").toObject().value("available").toBool());
+    EXPECT_TRUE(list.value("usage").toString().startsWith(QStringLiteral("usage: list_commands")));
+
+    const QJsonObject box = commandRow(root, QStringLiteral("test_createbox"));
+    EXPECT_TRUE(box.value("usage").toString().contains(QStringLiteral("<length:number>")))
+        << "每行都带声明生成的用法";
 
     const QJsonObject repl = commandRow(root, QStringLiteral("repl"));
     EXPECT_EQ(repl.value("owner").toString(), QString());
+}
+
+TEST(CliApplicationTest, CommandListPrintsGeneratedUsage)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome outcome = runCli({ "--no-config", "--list-commands" });
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(outcome.out.find("usage: test_createbox"), std::string::npos);
 }
 
 TEST(CliApplicationTest, ReadOnlyQueryLeavesTheFileUnchanged)
@@ -314,4 +427,115 @@ TEST(CliApplicationTest, SaveConfigWritesOnExit)
         runCli({ String(u8"--config"), String(file.u8string()), String(u8"--save-config"), String(u8"list_commands") });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(readFile(file), original);
+}
+
+TEST(CliApplicationTest, OpenDocumentCreatesAndSelectsTheType)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // Success is the command's own answer that create() and setCurrent() both happened: demo_plugin registers a
+    // creatable type and this is the console shape of the GUI's --open <type-id>.
+    const RunOutcome outcome = runCli({ "--no-config", "open_document", "demo" });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success)) << outcome.err;
+}
+
+TEST(CliApplicationTest, OpenDocumentUnknownTypeNamesWhatIsRegistered)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome outcome = runCli({ "--no-config", "open_document", "definitely_not_a_type" });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Failed));
+    EXPECT_NE(outcome.err.find("definitely_not_a_type"), std::string::npos);
+    EXPECT_NE(outcome.err.find("demo"), std::string::npos) << "the refusal lists the types that ARE registered";
+}
+
+TEST(CliApplicationTest, SaveDocumentWithoutADocumentIsNotApplicable)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // NeedsDocument refuses before the body: an explanation (exit 3), not a failure (exit 1).
+    const RunOutcome outcome = runCli({ "--no-config", "save_document" });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::NotApplicable));
+    EXPECT_NE(outcome.err.find("needs an open document"), std::string::npos);
+}
+
+TEST(CliApplicationTest, SaveDocumentWithoutASourceIsNotApplicable)
+{
+    QStandardPaths::setTestModeEnabled(true);
+    int save_calls = 0;
+
+    const RunOutcome outcome = runCli({ "--no-config", "save_document" }, [&save_calls](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, /*has_source=*/false, /*save_succeeds=*/true, /*dirty=*/true, save_calls));
+    });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::NotApplicable));
+    EXPECT_NE(outcome.err.find("no source"), std::string::npos);
+    EXPECT_EQ(save_calls, 0) << "the type was never asked to write a source it does not have";
+}
+
+TEST(CliApplicationTest, SaveDocumentWritesTheDocument)
+{
+    QStandardPaths::setTestModeEnabled(true);
+    int save_calls = 0;
+
+    const RunOutcome outcome = runCli({ "--no-config", "save_document" }, [&save_calls](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, /*has_source=*/true, /*save_succeeds=*/true, /*dirty=*/true, save_calls));
+    });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success)) << outcome.err;
+    EXPECT_EQ(save_calls, 1) << "the command called Document::save() on the dispatch target";
+}
+
+TEST(CliApplicationTest, SaveDocumentReportsAWriteFailure)
+{
+    QStandardPaths::setTestModeEnabled(true);
+    int save_calls = 0;
+
+    const RunOutcome outcome = runCli({ "--no-config", "save_document" }, [&save_calls](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, /*has_source=*/true, /*save_succeeds=*/false, /*dirty=*/true, save_calls));
+    });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Failed));
+    EXPECT_NE(outcome.err.find("could not be saved"), std::string::npos);
+    EXPECT_EQ(save_calls, 1);
+}
+
+TEST(CliApplicationTest, ReplQuitRefusalNamesTheDocumentsThatCannotClose)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // The rule is a pure function so it is testable without a terminal: that is the half of the quit policy a console
+    // host cannot pin end to end (the REPL's own reads need a TTY).
+    static char arg0[]  = "vntest-cli";
+    static char* argv[] = { arg0, nullptr };
+    auto         app     = fw::createCliApplication(testConfig(), fw::CliInvocation{}, 1, argv);
+    ASSERT_NE(app, nullptr);
+
+    fw::DocumentManager* const documents = app->documentManager();
+    ASSERT_NE(documents, nullptr);
+    EXPECT_TRUE(fw::cliReplQuitRefusal(*documents).empty()) << "no open document blocks anything";
+
+    int save_calls = 0;
+    ASSERT_TRUE(installTestDocument(*app, /*has_source=*/true, /*save_succeeds=*/true, /*dirty=*/true, save_calls));
+
+    const String refusal = fw::cliReplQuitRefusal(*documents);
+    EXPECT_FALSE(refusal.empty());
+    EXPECT_NE(refusal.as_std_str().find("Test document"), std::string::npos);
+    EXPECT_NE(refusal.as_std_str().find("test_document"), std::string::npos);
+}
+
+TEST(CliApplicationTest, ListCommandsShowsTheDocumentCommands)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome outcome = runCli({ "--no-config", "--list-commands" });
+
+    ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(outcome.out.find("open_document"), std::string::npos);
+    EXPECT_NE(outcome.out.find("save_document"), std::string::npos);
+    EXPECT_NE(outcome.out.find("usage: open_document <type:text>"), std::string::npos)
+        << "the generated usage comes from the declared parameter";
 }

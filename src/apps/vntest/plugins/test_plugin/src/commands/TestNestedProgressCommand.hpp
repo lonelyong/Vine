@@ -35,6 +35,8 @@ class TestNestedProgressCommand : public vn::appfw::Command {
         return vn::appfw::CommandFlags::LongRunning;
     }
 
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
+
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 

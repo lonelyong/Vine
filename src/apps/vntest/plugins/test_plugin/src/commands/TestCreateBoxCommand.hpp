@@ -7,18 +7,18 @@ namespace vn::test_plugin
 {
 
 /**
- * @brief Coroutine test command with two parameter variants: box by dimensions, or box by two opposite corners.
+ * @brief Coroutine test command with two parameter sets: a box by dimensions, or a box by two opposite corners.
  *
  * @details
- * - The variant is an explicit discriminator token, never inferred from how many values there are:
- *   `test_createbox size <l> <w> <h>` or `test_createbox corners <x,y,z> <x,y,z>`, plus the one
- *   unambiguous shorthand `test_createbox <l> <w> <h>`.
- * - Everything the command line carried is used as typed and only the missing values are asked
- *   for, so `test_createbox corners 0,0,0 10,20,30` runs without a single prompt while a bare
- *   `test_createbox` first asks which variant and then for that variant's values.
- * - A token that does not fit the chosen variant is a caller error and fails the command; it is
- *   never replaced by a prompt, because asking again would hide the mistake.
- * - Both variants converge on the same box: nothing downstream can tell which one was used.
+ * - The spellings are DECLARED, not parsed by hand: `test_createbox size <l> <w> <h>` (the default set, so the bare
+ *   `test_createbox <l> <w> <h>` works too) and `test_createbox corners <x,y,z> <x,y,z>`. The framework validates
+ *   the invocation, converts the values and asks for the missing ones in an interactive text entry; the body
+ *   reads typed values and never re-parses a token.
+ * - A token that does not fit the chosen set is a caller error (`InvalidArguments` plus the usage); it is never
+ *   replaced by a prompt, because asking again would hide the mistake.
+ * - Both spellings converge on the same box: nothing downstream can tell which one was used. The semantic checks
+ *   (positive dimensions, two corners that do not share an axis) stay here - they are facts the declaration cannot
+ *   state.
  */
 class TestCreateBoxCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -39,6 +39,8 @@ class TestCreateBoxCommand : public vn::appfw::Command {
     {
         return vn::appfw::CommandFlags::None;
     }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

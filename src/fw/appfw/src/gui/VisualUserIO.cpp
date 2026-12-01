@@ -385,7 +385,7 @@ void VisualUserIO::Impl::refreshCompletion()
                 source           = pinfo.display_name.empty() ? pinfo.name : pinfo.display_name;
             }
         }
-        entries.push_back(ConsoleCommandEntry{ info.name, info.description, info.aliases, source });
+        entries.push_back(ConsoleCommandEntry{ info.name, info.description, info.aliases, source, info.parameter_sets });
     }
 
     auto* panel = console;
@@ -676,6 +676,11 @@ void VisualUserIO::Impl::onLineEntered(const String& text)
         [](Impl* self, vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
             const auto result = co_await std::move(task);
             if (result.succeeded()) {
+                // A successful run usually printed through userIO already; a message it did set is the framework's
+                // answer (the generated usage behind `--help`, a command's note) and has to be shown.
+                if (!result.message().empty()) {
+                    self->appendOnApplicationThread(result.message(), ConsoleMessageType::Normal);
+                }
                 co_return;
             }
 

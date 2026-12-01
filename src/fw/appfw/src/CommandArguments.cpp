@@ -1,6 +1,9 @@
 #include <vine/appfw/CommandArguments.hpp>
 
+#include <string>
 #include <utility>
+
+#include <vine/Format.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -146,13 +149,103 @@ std::vector<String> tokenizeCommandLine(const String& line)
     return tokens;
 }
 
+CommandValue::CommandValue(String value)
+  : value_(std::move(value))
+{}
+
+CommandValue::CommandValue(const char8_t* value)
+  : value_(String(value))
+{}
+
+CommandValue::CommandValue(int value)
+  : value_(value)
+{}
+
+CommandValue::CommandValue(double value)
+  : value_(value)
+{}
+
+CommandValue::CommandValue(math::Point3d value)
+  : value_(value)
+{}
+
+CommandValue::Kind CommandValue::kind() const noexcept
+{
+    // The indices are the variant's alternative order; keep them in step with value_.
+    switch (value_.index()) {
+    case 1: return Kind::String;
+    case 2: return Kind::Integer;
+    case 3: return Kind::Double;
+    case 4: return Kind::Point3d;
+    default: return Kind::None;
+    }
+}
+
+bool CommandValue::isNull() const noexcept
+{
+    return std::holds_alternative<std::monostate>(value_);
+}
+
+const String* CommandValue::stringValue() const noexcept
+{
+    return std::get_if<String>(&value_);
+}
+
+const int* CommandValue::integerValue() const noexcept
+{
+    return std::get_if<int>(&value_);
+}
+
+const double* CommandValue::doubleValue() const noexcept
+{
+    return std::get_if<double>(&value_);
+}
+
+const math::Point3d* CommandValue::pointValue() const noexcept
+{
+    return std::get_if<math::Point3d>(&value_);
+}
+
+String CommandValue::toString() const
+{
+    if (const String* text = std::get_if<String>(&value_)) {
+        return *text;
+    }
+    if (const int* number = std::get_if<int>(&value_)) {
+        return String::fromUtf8(std::to_string(*number));
+    }
+    if (const double* number = std::get_if<double>(&value_)) {
+        // The shortest round-trip spelling: parsing this text yields the same double.
+        return vn::format(u8"{}", *number);
+    }
+    if (const math::Point3d* point = std::get_if<math::Point3d>(&value_)) {
+        return vn::format(u8"{},{},{}", point->x, point->y, point->z);
+    }
+    return {};
+}
+
 CommandArguments::CommandArguments(std::vector<String> tokens)
   : tokens_(std::move(tokens))
 {}
 
+CommandArguments::CommandArguments(std::vector<String> tokens, std::vector<std::pair<String, CommandValue>> values)
+  : tokens_(std::move(tokens))
+  , values_(std::move(values))
+{}
+
+CommandArguments CommandArguments::fromValues(std::initializer_list<std::pair<String, CommandValue>> values)
+{
+    return CommandArguments({}, std::vector<std::pair<String, CommandValue>>(values));
+}
+
 std::span<const String> CommandArguments::tokens() const noexcept
 {
     return tokens_;
+}
+
+std::span<const std::pair<String, CommandValue>> CommandArguments::values() const noexcept
+{
+    return values_;
 }
 
 std::size_t CommandArguments::size() const noexcept

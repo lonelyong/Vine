@@ -3,14 +3,21 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
+#include <climits>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -96,6 +103,9 @@ struct RegisteredCommand {
     /// Effective availability requirements cached from the same probe (legacy flags merged).
     CommandRequirements requirements;
 
+    /// Declared parameter sets cached from the same probe (empty when the command declares none).
+    std::vector<CommandParameterSet> parameter_sets;
+
     /// false while the user disabled the command: registered and listed, but not
     /// executable until it is enabled again.
     bool enabled{ true };
@@ -103,10 +113,14 @@ struct RegisteredCommand {
 
 /// What the listing reports about a command, probed once when it is registered.
 struct ListingMetadata {
-    String              group;
-    String              description;
-    CommandFlags        flags{ CommandFlags::None };
-    CommandRequirements requirements;
+    String                           group;
+    String                           description;
+    CommandFlags                     flags{ CommandFlags::None };
+    CommandRequirements              requirements;
+    std::vector<CommandParameterSet> parameter_sets;
+
+    /// Why the declaration was refused, or empty when it is valid (or could not be read).
+    String declaration_problem;
 };
 
 /// Views a String's UTF-8 bytes without allocating.
@@ -120,10 +134,876 @@ std::string_view toUtf8View(const String& s) noexcept
     return { reinterpret_cast<const char*>(s.data()), s.size() };
 }
 
+/// Compares two strings ignoring ASCII case.
+///
+/// The rule for a parameter-set discriminant and for a choice: both are typed by a person in the
+/// console and written by a script in a command line, and refusing `Size` in one place and
+/// accepting it in the other would be a second, unwritten rule.
+///
+/// @param left  First string.
+/// @param right Second string.
+/// @return true when they differ only by case.
+bool equalsIgnoreCase(const String& left, const String& right)
+{
+    return left.toLower() == right.toLower();
+}
+
+/// Whether a token starts like a negative number (or a negative point), which is a VALUE when the
+/// awaited positional parameter is numeric.
+///
+/// @param token Token to inspect.
+/// @return true for `-1`, `-.5`, `-1,-2,-3`.
+bool looksLikeNumber(const String& token)
+{
+    if (token.size() < 2 || token[0] != u8'-') {
+        return false;
+    }
+    const char8_t next = token[1];
+    return (next >= u8'0' && next <= u8'9') || next == u8'.';
+}
+
+/// Whether a kind reads numbers, which is what makes a leading-dash token a value instead of an
+/// unknown option.
+///
+/// @param kind Kind to test.
+/// @return true for Integer, Double and Point3d.
+bool isNumericKind(CommandParameterKind kind)
+{
+    return kind == CommandParameterKind::Integer || kind == CommandParameterKind::Double || kind == CommandParameterKind::Point3d;
+}
+
+/// Parses the WHOLE token as an integer.
+///
+/// String::toInt() stops at the first non-digit, which would accept `10abc`; a caller-typed token
+/// is either a value or an error, never a prefix of one.
+///
+/// @param token Token to convert.
+/// @param value Receives the number when the token is a whole number.
+/// @return true when the whole token is an integer in range.
+bool parseIntegerToken(const String& token, int& value)
+{
+    const std::string text = token.as_std_str();
+    if (text.empty()) {
+        return false;
+    }
+    errno        = 0;
+    char*    end   = nullptr;
+    const long parsed = std::strtol(text.c_str(), &end, 10);
+    if (end != text.c_str() + text.size() || errno == ERANGE || parsed < INT_MIN || parsed > INT_MAX) {
+        return false;
+    }
+    value = static_cast<int>(parsed);
+    return true;
+}
+
+/// Parses the WHOLE token as a finite number.
+///
+/// @param token Token to convert.
+/// @param value Receives the number when the token is a finite number.
+/// @return true when the whole token parsed and is finite.
+bool parseDoubleToken(const String& token, double& value)
+{
+    const std::string text = token.trimmed().as_std_str();
+    if (text.empty()) {
+        return false;
+    }
+    char*        end    = nullptr;
+    const double parsed = std::strtod(text.c_str(), &end);
+    if (end != text.c_str() + text.size() || !std::isfinite(parsed)) {
+        return false;
+    }
+    value = parsed;
+    return true;
+}
+
+/// Parses `x,y,z`, the same syntax UserIO::getPoint3dAsync() collects.
+///
+/// @param token Token to convert.
+/// @param point Receives the point when the token holds exactly three finite numbers.
+/// @return true when the token is a well-formed point.
+bool parsePointToken(const String& token, math::Point3d& point)
+{
+    const std::vector<String> parts = token.split(u8',');
+    if (parts.size() != 3) {
+        return false;
+    }
+    double coordinates[3]{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (!parseDoubleToken(parts[i], coordinates[i])) {
+            return false;
+        }
+    }
+    point = math::Point3d(coordinates[0], coordinates[1], coordinates[2]);
+    return true;
+}
+
+/// The text a usage line and an error message use for a kind.
+///
+/// @param kind Kind to name.
+/// @return A lowercase label.
+String kindLabel(CommandParameterKind kind)
+{
+    switch (kind) {
+    case CommandParameterKind::String: return String(u8"text");
+    case CommandParameterKind::Integer: return String(u8"integer");
+    case CommandParameterKind::Double: return String(u8"number");
+    case CommandParameterKind::Point3d: return String(u8"x,y,z");
+    case CommandParameterKind::File: return String(u8"file");
+    case CommandParameterKind::Directory: return String(u8"directory");
+    case CommandParameterKind::Choice: return String(u8"choice");
+    }
+    return String(u8"value");
+}
+
+/// Converts one text token into the value the declared kind names.
+///
+/// @param token     Token as typed.
+/// @param parameter Declaration the token is read against.
+/// @param value     Receives the converted value.
+/// @return true when the token fits the kind; false is a caller error.
+bool convertToken(const String& token, const CommandParameter& parameter, CommandValue& value)
+{
+    switch (parameter.kind) {
+    case CommandParameterKind::String:
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory: value = CommandValue(token); return true;
+    case CommandParameterKind::Integer: {
+        int parsed = 0;
+        if (!parseIntegerToken(token, parsed)) {
+            return false;
+        }
+        value = CommandValue(parsed);
+        return true;
+    }
+    case CommandParameterKind::Double: {
+        double parsed = 0.0;
+        if (!parseDoubleToken(token, parsed)) {
+            return false;
+        }
+        value = CommandValue(parsed);
+        return true;
+    }
+    case CommandParameterKind::Point3d: {
+        math::Point3d parsed;
+        if (!parsePointToken(token, parsed)) {
+            return false;
+        }
+        value = CommandValue(parsed);
+        return true;
+    }
+    case CommandParameterKind::Choice:
+        for (const String& choice : parameter.choices) {
+            if (equalsIgnoreCase(choice, token)) {
+                value = CommandValue(choice); // the declared spelling wins, so a record replays deterministically
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+/// Converts a caller-supplied typed value into the declared kind.
+///
+/// An integer is accepted for a number (widening loses nothing); every other kind has to match.
+///
+/// @param input     Value the caller proposed.
+/// @param parameter Declaration the value is read against.
+/// @param value     Receives the converted value.
+/// @return true when the value fits the kind; false is a caller error.
+bool convertTypedValue(const CommandValue& input, const CommandParameter& parameter, CommandValue& value)
+{
+    switch (parameter.kind) {
+    case CommandParameterKind::String:
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory:
+        if (const String* text = input.stringValue()) {
+            value = CommandValue(*text);
+            return true;
+        }
+        return false;
+    case CommandParameterKind::Integer:
+        if (const int* number = input.integerValue()) {
+            value = CommandValue(*number);
+            return true;
+        }
+        return false;
+    case CommandParameterKind::Double:
+        if (const double* number = input.doubleValue()) {
+            value = CommandValue(*number);
+            return true;
+        }
+        if (const int* number = input.integerValue()) {
+            value = CommandValue(static_cast<double>(*number));
+            return true;
+        }
+        return false;
+    case CommandParameterKind::Point3d:
+        if (const math::Point3d* point = input.pointValue()) {
+            value = CommandValue(*point);
+            return true;
+        }
+        return false;
+    case CommandParameterKind::Choice:
+        if (const String* text = input.stringValue()) {
+            for (const String& choice : parameter.choices) {
+                if (equalsIgnoreCase(choice, *text)) {
+                    value = CommandValue(choice);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+/// Whether a declaration name is spelled the way every declaration name must be: one token, no leading dash.
+///
+/// One rule for a parameter set, a parameter and an output name (C11, C15), so a name a usage line shows is
+/// always a name a command line could have carried.
+///
+/// @param name Name to check.
+/// @return true when the name can be typed as one token.
+bool isDeclarationName(const String& name) noexcept
+{
+    return !name.empty() && name[0] != u8'-' && name.find_first_of(u8" \t\r\n\"") == String::npos;
+}
+
+/// Checks a declaration the probe read: the rules of C11.
+///
+/// @param sets Declaration to check.
+/// @return What is wrong, or an empty string when the declaration is valid.
+String declarationProblem(const std::vector<CommandParameterSet>& sets)
+{
+    std::size_t default_count = 0;
+    std::vector<String> set_names;
+    for (const CommandParameterSet& set : sets) {
+        if (set.is_default) {
+            ++default_count;
+        }
+        if (!set.name.empty()) {
+            if (!isDeclarationName(set.name)) {
+                return String(u8"parameter set name '") + set.name + u8"' is not a single token";
+            }
+            const String lowered = set.name.toLower();
+            if (std::ranges::find(set_names, lowered) != set_names.end()) {
+                return String(u8"parameter set '") + set.name + u8"' is declared twice";
+            }
+            set_names.push_back(lowered);
+        }
+        else if (!set.is_default && sets.size() > 1) {
+            return String(u8"a parameter set with several spellings must name itself");
+        }
+
+        std::vector<String> names;
+        std::vector<char8_t> short_names;
+        std::vector<int>    positions;
+        for (const CommandParameter& parameter : set.parameters) {
+            if (!isDeclarationName(parameter.name)) {
+                return String(u8"parameter name '") + parameter.name + u8"' is not a single token";
+            }
+            if (parameter.name == u8"help" || parameter.short_name == u8'h') {
+                return String(u8"'--help' and '-h' are reserved and cannot be declared") + u8" (parameter '" + parameter.name + u8"')";
+            }
+            if (std::ranges::find(names, parameter.name) != names.end()) {
+                return String(u8"parameter '") + parameter.name + u8"' is declared twice in one set";
+            }
+            names.push_back(parameter.name);
+
+            if (parameter.short_name != 0) {
+                if (parameter.short_name == u8'-') {
+                    return String(u8"parameter '") + parameter.name + u8"' uses '-' as its short name";
+                }
+                if (std::ranges::find(short_names, parameter.short_name) != short_names.end()) {
+                    return String(u8"short name '-") + String(&parameter.short_name, 1) + u8"' is declared twice in one set";
+                }
+                short_names.push_back(parameter.short_name);
+            }
+            if (parameter.position >= 0) {
+                if (std::ranges::find(positions, parameter.position) != positions.end()) {
+                    return String(u8"position ") + String::fromUtf8(std::to_string(parameter.position)) + u8" is declared twice in one set";
+                }
+                positions.push_back(parameter.position);
+            }
+            else if (parameter.position < -1) {
+                return String(u8"parameter '") + parameter.name + u8"' has an invalid position";
+            }
+            if (parameter.required && parameter.default_value.has_value()) {
+                return String(u8"required parameter '") + parameter.name + u8"' cannot have a default";
+            }
+            if (parameter.default_value.has_value()) {
+                CommandValue converted;
+                if (!convertTypedValue(*parameter.default_value, parameter, converted)) {
+                    return String(u8"default of parameter '") + parameter.name + u8"' does not match its kind";
+                }
+            }
+            if (parameter.kind == CommandParameterKind::Choice) {
+                if (parameter.choices.empty()) {
+                    return String(u8"choice parameter '") + parameter.name + u8"' declares no choices";
+                }
+                std::vector<String> lowered_choices;
+                for (const String& choice : parameter.choices) {
+                    if (choice.empty()) {
+                        return String(u8"parameter '") + parameter.name + u8"' declares an empty choice";
+                    }
+                    const String lowered = choice.toLower();
+                    if (std::ranges::find(lowered_choices, lowered) != lowered_choices.end()) {
+                        return String(u8"parameter '") + parameter.name + u8"' declares choice '" + choice + u8"' twice";
+                    }
+                    lowered_choices.push_back(lowered);
+                }
+            }
+            else if (!parameter.choices.empty()) {
+                return String(u8"parameter '") + parameter.name + u8"' declares choices but is not a choice parameter";
+            }
+        }
+    }
+    if (default_count > 1) {
+        return String(u8"at most one parameter set may be the default one");
+    }
+    return {};
+}
+
+/// Checks a command's output declaration: the static half of C15.
+///
+/// @param outputs Declaration to check.
+/// @return What is wrong, or an empty string when the declaration is valid.
+String outputDeclarationProblem(std::span<const CommandOutput> outputs)
+{
+    std::vector<String> names;
+    for (const CommandOutput& output : outputs) {
+        if (!isDeclarationName(output.name)) {
+            return String(u8"output name '") + output.name + u8"' is not a single token";
+        }
+        if (output.kind == CommandParameterKind::Choice) {
+            return String(u8"output '") + output.name + u8"' cannot be a choice: an output has no list to choose from";
+        }
+        if (std::ranges::find(names, output.name) != names.end()) {
+            return String(u8"output '") + output.name + u8"' is declared twice";
+        }
+        names.push_back(output.name);
+    }
+    return {};
+}
+
+/// Whether a produced value holds exactly the declared kind.
+///
+/// Exact, not convertible: an output has one author - the command - writing both the declaration and the value,
+/// so an integer produced for a declared number is the command contradicting itself, not a convenience for a
+/// caller (a typed PARAMETER value widens an integer to a number because the caller and the declaration are
+/// different authors).
+///
+/// @param value Produced value.
+/// @param kind  Declared kind.
+/// @return true when the value holds the kind.
+bool valueFitsKind(const CommandValue& value, CommandParameterKind kind) noexcept
+{
+    switch (kind) {
+    case CommandParameterKind::String:
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory:
+    case CommandParameterKind::Choice: return value.stringValue() != nullptr;
+    case CommandParameterKind::Integer: return value.integerValue() != nullptr;
+    case CommandParameterKind::Double: return value.doubleValue() != nullptr;
+    case CommandParameterKind::Point3d: return value.pointValue() != nullptr;
+    }
+    return false;
+}
+
+/// The text an output problem uses for the value the command actually produced.
+///
+/// @param value Produced value.
+/// @return A readable description, "no value" included.
+String producedValueLabel(const CommandValue& value)
+{
+    switch (value.kind()) {
+    case CommandValue::Kind::None: return String(u8"no value");
+    case CommandValue::Kind::String: return String(u8"text");
+    case CommandValue::Kind::Integer: return String(u8"an integer");
+    case CommandValue::Kind::Double: return String(u8"a number");
+    case CommandValue::Kind::Point3d: return String(u8"a point");
+    }
+    return String(u8"a value");
+}
+
+/// Checks one run's result against the command's declared outputs.
+///
+/// @param declared Outputs the command declares.
+/// @param produced Values the result carries.
+/// @return What is wrong, or an empty string when declaration and result agree.
+String outputsProblem(std::span<const CommandOutput> declared, std::span<const std::pair<String, CommandValue>> produced)
+{
+    if (const String problem = outputDeclarationProblem(declared); !problem.empty()) {
+        return problem;
+    }
+    for (const std::pair<String, CommandValue>& entry : produced) {
+        const CommandOutput* output = nullptr;
+        for (const CommandOutput& candidate : declared) {
+            if (candidate.name == entry.first) {
+                output = &candidate;
+                break;
+            }
+        }
+        if (output == nullptr) {
+            return String(u8"output '") + entry.first + u8"' is not declared";
+        }
+        if (!valueFitsKind(entry.second, output->kind)) {
+            return String(u8"output '") + entry.first + u8"' is declared " + kindLabel(output->kind) + u8" but produced "
+                 + producedValueLabel(entry.second);
+        }
+    }
+    return {};
+}
+
+/// Formats one declared parameter for the usage line.
+///
+/// @param parameter Parameter to describe.
+/// @return A token such as `--length <number>` or `<x,y,z>?`.
+String parameterUsage(const CommandParameter& parameter)
+{
+    String text;
+    if (parameter.position >= 0) {
+        text = String(u8"<") + parameter.name + u8":" + kindLabel(parameter.kind) + u8">";
+    }
+    else {
+        text = String(u8"--") + parameter.name + u8" <" + kindLabel(parameter.kind) + u8">";
+    }
+    if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
+        String choices;
+        for (const String& choice : parameter.choices) {
+            if (!choices.empty()) {
+                choices += u8"|";
+            }
+            choices += choice;
+        }
+        text += String(u8"(") + choices + u8")";
+    }
+    if (!parameter.required) {
+        text += u8"?";
+    }
+    if (parameter.default_value.has_value()) {
+        text += String(u8"=") + parameter.default_value->toString();
+    }
+    return text;
+}
+
+/// Longest command line, in characters: the text typed into the text entry, or the argument text a
+/// programmatic carrier holds (tokens / value spellings summed; the command name is not counted).
+///
+/// One bound for the whole line, not one per parameter: the history keeps at most maxHistoryEntries()
+/// records, so a line bound also bounds the history's text, and it covers any single argument without a
+/// second per-parameter rule (D12 of appfw-command-arguments.md).
+constexpr std::size_t kMaxCommandLineLength = 8192;
+
+/// Answers whether one invocation's argument text exceeds kMaxCommandLineLength.
+///
+/// @param args What the entry carried.
+/// @return true when the invocation must be refused before validation.
+bool exceedsCommandLineBound(const CommandArguments& args) noexcept
+{
+    std::size_t text_length = 0;
+    for (const String& token : args.tokens()) {
+        text_length += token.size();
+        if (text_length > kMaxCommandLineLength) {
+            return true;
+        }
+    }
+    for (const std::pair<String, CommandValue>& entry : args.values()) {
+        text_length += entry.second.toString().size();
+        if (text_length > kMaxCommandLineLength) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Appends the generated usage to a problem description.
+///
+/// @param problem      What is wrong with the invocation.
+/// @param command_name Command the usage belongs to.
+/// @param sets         Declaration the usage is generated from.
+/// @return The two parts, separated by a newline.
+String withUsage(const String& problem, const String& command_name, const std::vector<CommandParameterSet>& sets)
+{
+    return problem + u8"\n" + commandUsageText(command_name, sets);
+}
+
+/// The problem text for an invocation whose command line exceeds kMaxCommandLineLength.
+///
+/// @return The translated problem, with the bound spelled out.
+String commandLineTooLongProblem()
+{
+    return formatQt(translate("appfw", "command line is longer than %1 characters"),
+                    String::fromUtf8(std::to_string(kMaxCommandLineLength)));
+}
+
+/// Builds the refusal for an invocation whose command line exceeds kMaxCommandLineLength.
+///
+/// @param command_name Command the usage belongs to.
+/// @param sets         Declaration the usage is generated from.
+/// @return `InvalidArguments` with the problem and the generated usage.
+CommandResult commandLineTooLongResult(const String& command_name, const std::vector<CommandParameterSet>& sets)
+{
+    return CommandResult(CommandStatus::InvalidArguments, withUsage(commandLineTooLongProblem(), command_name, sets));
+}
+
+/// What one invocation's validation produced.
+struct DeclarationValidation {
+    /// Whether the invocation fits the declaration.
+    bool ok = true;
+
+    /// The canonical arguments (valid only when ok).
+    CommandArguments canonical;
+
+    /// Set the call selected, or -1 when none could be selected.
+    int set_index = -1;
+
+    /// Required parameters the call did not provide, in declaration order (the text entry asks for them).
+    std::vector<String> missing_required;
+
+    /// Candidate discriminants when `set_index` is -1.
+    std::vector<String> set_names;
+
+    /// Problem text followed by the generated usage (valid only when !ok).
+    String message;
+};
+
+/// Validates one invocation against a declaration: the ONE function both carriers go through.
+///
+/// @details
+/// - Selects the parameter set (an explicit discriminant, then the default set, then the only set).
+/// - Reads named tokens (`--name value`, `--name=value`, `-s value`), positional tokens and `--` the
+///   same way, then fills defaults and refuses whatever is left invalid.
+/// - A typed call (`fromValues`) skips the token grammar; its values are checked against the same
+///   kinds and the same required/default rules.
+///
+/// @param command_name Command the invocation names (used in the usage text only).
+/// @param sets         Declaration to validate against; must not be empty.
+/// @param input        What the entry point carried.
+/// @return The outcome; a canonical carrier when ok, a problem plus usage otherwise.
+DeclarationValidation validateInvocation(const String& command_name, const std::vector<CommandParameterSet>& sets, const CommandArguments& input)
+{
+    DeclarationValidation result;
+    const std::span<const String> tokens = input.tokens();
+    const std::span<const std::pair<String, CommandValue>> values = input.values();
+    const bool typed_input = !values.empty();
+
+    const auto reject = [&](const String& problem) {
+        result.ok      = false;
+        result.message = withUsage(problem, command_name, sets);
+        return result;
+    };
+
+    // 1. Select the parameter set. A typed call has no token grammar, so it uses the fallback.
+    std::size_t consumed = 0;
+    if (!typed_input) {
+        for (std::size_t index = 0; index < sets.size(); ++index) {
+            if (!sets[index].name.empty() && !tokens.empty() && equalsIgnoreCase(tokens[0], sets[index].name)) {
+                result.set_index = static_cast<int>(index);
+                consumed         = 1;
+                break;
+            }
+        }
+    }
+    if (result.set_index < 0) {
+        for (std::size_t index = 0; index < sets.size(); ++index) {
+            if (sets[index].is_default) {
+                result.set_index = static_cast<int>(index);
+                break;
+            }
+        }
+    }
+    if (result.set_index < 0 && sets.size() == 1) {
+        result.set_index = 0;
+    }
+    if (result.set_index < 0) {
+        for (const CommandParameterSet& set : sets) {
+            if (!set.name.empty()) {
+                result.set_names.push_back(set.name);
+            }
+        }
+        String problem{ u8"the command needs a parameter set" };
+        if (!result.set_names.empty()) {
+            problem += u8" (one of: ";
+            for (std::size_t index = 0; index < result.set_names.size(); ++index) {
+                if (index != 0) {
+                    problem += u8", ";
+                }
+                problem += result.set_names[index];
+            }
+            problem += u8")";
+        }
+        return reject(problem);
+    }
+
+    const CommandParameterSet& set = sets[static_cast<std::size_t>(result.set_index)];
+
+    const auto findByName = [&set](const String& name) -> const CommandParameter* {
+        for (const CommandParameter& parameter : set.parameters) {
+            if (parameter.name == name) {
+                return &parameter;
+            }
+        }
+        return nullptr;
+    };
+    const auto findByShort = [&set](char8_t short_name) -> const CommandParameter* {
+        for (const CommandParameter& parameter : set.parameters) {
+            if (parameter.short_name != 0 && parameter.short_name == short_name) {
+                return &parameter;
+            }
+        }
+        return nullptr;
+    };
+
+    struct Entry
+    {
+        const CommandParameter* parameter;
+        CommandValue               value;
+    };
+    std::vector<Entry> provided;
+    const auto         isProvided = [&provided](const String& name) {
+        return std::ranges::any_of(provided, [&name](const Entry& entry) { return entry.parameter->name == name; });
+    };
+
+    // 2. Resolve what the invocation provides.
+    if (typed_input) {
+        for (const auto& [name, value] : values) {
+            const CommandParameter* parameter = findByName(name);
+            if (parameter == nullptr) {
+                return reject(String(u8"unknown parameter --") + name);
+            }
+            if (isProvided(name)) {
+                return reject(String(u8"duplicate parameter --") + name);
+            }
+            CommandValue converted;
+            if (!convertTypedValue(value, *parameter, converted)) {
+                return reject(String(u8"parameter --") + name + u8" expects " + kindLabel(parameter->kind));
+            }
+            provided.push_back({ parameter, converted });
+        }
+    }
+    else {
+        std::vector<const CommandParameter*> positional;
+        for (const CommandParameter& parameter : set.parameters) {
+            if (parameter.position >= 0) {
+                positional.push_back(&parameter);
+            }
+        }
+        std::ranges::sort(positional, [](const CommandParameter* left, const CommandParameter* right) { return left->position < right->position; });
+
+        std::size_t next_positional = 0;
+        bool        options_ended   = false;
+        for (std::size_t index = consumed; index < tokens.size(); ++index) {
+            const String& token = tokens[index];
+            if (!options_ended && token == u8"--") {
+                options_ended = true;
+                continue;
+            }
+
+            // The awaited positional slot: named forms may already have filled earlier slots, so
+            // advance past them before deciding whether a leading-dash token is a value.
+            while (next_positional < positional.size() && isProvided(positional[next_positional]->name)) {
+                ++next_positional;
+            }
+            const bool negative_value = !options_ended && looksLikeNumber(token) && next_positional < positional.size() && isNumericKind(positional[next_positional]->kind);
+
+            if (!options_ended && token.size() > 2 && token[0] == u8'-' && token[1] == u8'-') {
+                String            name   = token.substr(2);
+                String            raw;
+                const std::size_t equals = name.find(u8'=');
+                if (equals != String::npos) {
+                    raw  = name.substr(equals + 1);
+                    name = name.substr(0, equals);
+                }
+                else {
+                    if (index + 1 >= tokens.size()) {
+                        return reject(String(u8"missing value for --") + name);
+                    }
+                    raw = tokens[++index];
+                }
+                const CommandParameter* parameter = findByName(name);
+                if (parameter == nullptr) {
+                    return reject(String(u8"unknown parameter --") + name);
+                }
+                if (isProvided(name)) {
+                    return reject(String(u8"duplicate parameter --") + name);
+                }
+                CommandValue converted;
+                if (!convertToken(raw, *parameter, converted)) {
+                    return reject(String(u8"parameter --") + name + u8" expects " + kindLabel(parameter->kind));
+                }
+                provided.push_back({ parameter, converted });
+                continue;
+            }
+
+            if (!options_ended && token.size() == 2 && token[0] == u8'-' && token[1] != u8'-' && !negative_value) {
+                const CommandParameter* parameter = findByShort(token[1]);
+                if (parameter == nullptr) {
+                    return reject(String(u8"unknown parameter ") + token);
+                }
+                if (index + 1 >= tokens.size()) {
+                    return reject(String(u8"missing value for ") + token);
+                }
+                if (isProvided(parameter->name)) {
+                    return reject(String(u8"duplicate parameter --") + parameter->name);
+                }
+                const String& raw = tokens[++index];
+                CommandValue  converted;
+                if (!convertToken(raw, *parameter, converted)) {
+                    return reject(String(u8"parameter --") + parameter->name + u8" expects " + kindLabel(parameter->kind));
+                }
+                provided.push_back({ parameter, converted });
+                continue;
+            }
+
+            if (!options_ended && token.size() > 1 && token[0] == u8'-' && !negative_value) {
+                // A leading-dash token is a VALUE only when it starts like a negative number and
+                // the awaited positional parameter reads numbers; otherwise it is an unknown option.
+                return reject(String(u8"unknown parameter ") + token);
+            }
+
+            if (next_positional >= positional.size()) {
+                return reject(String(u8"unexpected argument: ") + token);
+            }
+            const CommandParameter* parameter = positional[next_positional++];
+            CommandValue             converted;
+            if (!convertToken(token, *parameter, converted)) {
+                return reject(String(u8"parameter --") + parameter->name + u8" expects " + kindLabel(parameter->kind));
+            }
+            provided.push_back({ parameter, converted });
+        }
+    }
+
+    // 3. Fill defaults, then report whatever required parameter is still missing.
+    for (const CommandParameter& parameter : set.parameters) {
+        if (isProvided(parameter.name)) {
+            continue;
+        }
+        if (parameter.required) {
+            result.missing_required.push_back(parameter.name);
+            continue;
+        }
+        if (parameter.default_value.has_value()) {
+            CommandValue converted;
+            if (convertTypedValue(*parameter.default_value, parameter, converted)) {
+                provided.push_back({ &parameter, converted });
+            }
+        }
+    }
+    if (!result.missing_required.empty()) {
+        String problem = result.missing_required.size() == 1 ? String(u8"missing required parameter ") : String(u8"missing required parameters ");
+        for (std::size_t index = 0; index < result.missing_required.size(); ++index) {
+            if (index != 0) {
+                problem += u8", ";
+            }
+            problem += String(u8"--") + result.missing_required[index];
+        }
+        return reject(problem);
+    }
+
+    // 4. Build the canonical form: the discriminant (unless the set is the default one), then
+    //    `--name value` in declaration order, defaults included.
+    std::vector<String>                          canonical_tokens;
+    std::vector<std::pair<String, CommandValue>> canonical_values;
+    if (!set.is_default && !set.name.empty()) {
+        canonical_tokens.push_back(set.name);
+    }
+    for (const CommandParameter& parameter : set.parameters) {
+        for (const Entry& entry : provided) {
+            if (entry.parameter == &parameter) {
+                canonical_tokens.push_back(String(u8"--") + parameter.name);
+                canonical_tokens.push_back(entry.value.toString());
+                canonical_values.emplace_back(parameter.name, entry.value);
+                break;
+            }
+        }
+    }
+    result.canonical = CommandArguments(std::move(canonical_tokens), std::move(canonical_values));
+    return result;
+}
+
+/// Asks UserIO for one declared parameter's value.
+///
+/// The prompt is the declaration's description (falling back to the parameter name); choices are
+/// listed beside it. A null answer means the host cancelled the read.
+///
+/// @param io        User IO the answer is read through.
+/// @param parameter Parameter to ask for.
+/// @return The answer, or std::nullopt when the read was cancelled.
+vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const CommandParameter& parameter)
+{
+    String prompt = parameter.description;
+    if (prompt.empty()) {
+        prompt = String(u8"--") + parameter.name;
+    }
+    if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
+        String choices;
+        for (const String& choice : parameter.choices) {
+            if (!choices.empty()) {
+                choices += u8"|";
+            }
+            choices += choice;
+        }
+        prompt += String(u8" (") + choices + u8")";
+    }
+    prompt += u8": ";
+
+    switch (parameter.kind) {
+    case CommandParameterKind::String:
+    case CommandParameterKind::Choice: {
+        const auto answer = co_await io.getStringAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::Integer: {
+        const auto answer = co_await io.getIntAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::Double: {
+        const auto answer = co_await io.getDoubleAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::Point3d: {
+        const auto answer = co_await io.getPoint3dAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory: {
+        std::optional<std::filesystem::path> answer;
+        if (parameter.kind == CommandParameterKind::File) {
+            answer = co_await io.getFileAsync(prompt);
+        }
+        else {
+            answer = co_await io.getDirAsync(prompt);
+        }
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        const std::u8string text = answer->u8string();
+        co_return CommandValue(String(text.data(), text.size()));
+    }
+    }
+    co_return std::nullopt;
+}
+
 /// Instantiates a command once to read what the listing needs from it.
 ///
 /// The probe runs outside every lock, and a factory that returns nothing or throws still registers the command - just
-/// without metadata - because its constructor may need services that are not up yet at load time.
+/// without metadata - because its constructor may need services that are not up yet at load time. A declaration that IS
+/// read but does not satisfy the rules is refused by the caller instead: a grammar that cannot be checked can only
+/// produce wrong calls (C11).
 ///
 /// @param name    Registered name; used by the diagnostics only.
 /// @param factory Factory to probe.
@@ -134,10 +1014,20 @@ ListingMetadata listingMetadata(const String& name, const std::function<Command*
     try {
         std::unique_ptr<Command> probe(factory());
         if (probe) {
-            metadata.group        = probe->group();
-            metadata.description  = probe->description();
-            metadata.flags        = probe->flags();
-            metadata.requirements = probe->effectiveRequirements();
+            metadata.group            = probe->group();
+            metadata.description      = probe->description();
+            metadata.flags            = probe->flags();
+            metadata.requirements     = probe->effectiveRequirements();
+            metadata.parameter_sets   = probe->parameterSets();
+            metadata.declaration_problem = declarationProblem(metadata.parameter_sets);
+
+            // The output declaration is validated here as well, so a registered command cannot carry a table that
+            // can only produce unchecked results (C15). It is not cached: nothing reads an output before the run,
+            // and the run-time check reads the instance's own table (2.13).
+            if (metadata.declaration_problem.empty()) {
+                const std::vector<CommandOutput> outputs = probe->outputs();
+                metadata.declaration_problem             = outputDeclarationProblem(outputs);
+            }
         }
         else {
             VN_LOGW("Command factory returned no instance; listing metadata stays empty: {}", toUtf8View(name));
@@ -286,6 +1176,10 @@ void logOutcome(const Command& command, const CommandResult& result)
     else if (result.status() == CommandStatus::NotApplicable) {
         VN_LOGI("Command not applicable: {}: {}", toUtf8View(command.name()), toUtf8View(result.message()));
     }
+    else if (result.status() == CommandStatus::InvalidArguments) {
+        // A caller mistake, not a command fault: the body never ran.
+        VN_LOGW("Command invocation refused: {}: {}", toUtf8View(command.name()), toUtf8View(result.message()));
+    }
     else {
         VN_LOGE("Command failed: {}: {}", toUtf8View(command.name()), toUtf8View(result.message()));
     }
@@ -358,6 +1252,38 @@ void reportToUser(Application& app, const String& message)
 }
 
 } // namespace
+
+String commandUsageText(const String& command_name, std::span<const CommandParameterSet> sets)
+{
+    if (sets.empty()) {
+        return String(u8"usage: ") + command_name;
+    }
+
+    String usage;
+    bool   first = true;
+    for (const CommandParameterSet& set : sets) {
+        if (first) {
+            usage += String(u8"usage: ") + command_name;
+            first = false;
+        }
+        else {
+            usage += u8"\n       ";
+            usage += command_name;
+        }
+        if (!set.name.empty()) {
+            usage += u8" ";
+            usage += set.name;
+        }
+        for (const CommandParameter& parameter : set.parameters) {
+            usage += u8" ";
+            usage += parameterUsage(parameter);
+        }
+        if (set.is_default) {
+            usage += u8"  (default)";
+        }
+    }
+    return usage;
+}
 
 /**
  * @brief One command chain: what runs together and what cancels it.
@@ -503,18 +1429,6 @@ struct CommandManager::Impl {
     bool isDisabled(const String& name) const;
 
     /**
-     * @brief Returns whether a name is registered and currently disabled.
-     *
-     * Unlike isCommandEnabled(), which also reports 'not registered', this one tells
-     * the two apart, which is what the caller-supplied-instance entry point needs: an
-     * unregistered name must keep running.
-     *
-     * @param name Command or alias name.
-     * @return true only for a registered command that is disabled.
-     */
-    bool isDisabledRegistration(const String& name) const;
-
-    /**
      * @brief Records the disabled-command preference.
      *
      * The caller must not hold registry_mutex: the process-local fallback takes it.
@@ -642,7 +1556,7 @@ struct CommandManager::Impl {
      * @param args    Arguments the execution carried.
      * @param result  Outcome to report.
      */
-    void report(CommandManager& owner, Command& command, const CommandArguments& args, const CommandResult& result);
+    CommandResult report(CommandManager& owner, Command& command, const CommandArguments& args, CommandResult result);
 
     /// Appends the execution to the bounded history; best effort.
     void recordHistory(const Command& command, const CommandArguments& args, const CommandResult& result);
@@ -846,14 +1760,25 @@ bool CommandManager::Impl::admit(CommandFlags flags, bool exclusive, ChainScope 
     return true;
 }
 
-void CommandManager::Impl::report(CommandManager& owner, Command& command, const CommandArguments& args, const CommandResult& result)
+CommandResult CommandManager::Impl::report(CommandManager& owner, Command& command, const CommandArguments& args, CommandResult result)
 {
+    // The one funnel every run's result passes through - the normal end and the nested-cancellation report alike -
+    // so this is where the declared outputs are checked: the caller, the executed event and the history never see a
+    // result the command's own declaration contradicts (C15, R13). The checked result is RETURNED for the same
+    // reason: a caller and an event handler disagreeing about how a run ended would be two answers to one question.
+    const std::vector<CommandOutput> declared = command.outputs();
+    if (const String problem = outputsProblem(declared, result.outputs()); !problem.empty()) {
+        VN_LOGE("Command '{}' produced outputs its declaration does not allow: {}", toUtf8View(command.name()), toUtf8View(problem));
+        result = failedResult(String(u8"command '") + command.name() + u8"' produced an invalid result: " + problem);
+    }
+
     logOutcome(command, result);
 
     CommandExecutedEventArgs event_args(&command, result, args);
     fireEvent(owner.executed, owner, event_args);
 
     recordHistory(command, args, result);
+    return result;
 }
 
 void CommandManager::Impl::recordHistory(const Command& command, const CommandArguments& args, const CommandResult& result)
@@ -866,8 +1791,8 @@ void CommandManager::Impl::recordHistory(const Command& command, const CommandAr
     // only logged, never reported.
     try {
         // The payload is deliberately not retained: the history answers "what ran and how did it
-        // end", and keeping the std::any would hold up to maxHistoryEntries() command results -
-        // possibly large buffers - alive for the lifetime of the manager.
+        // end", and keeping the std::any or the declared outputs would hold up to maxHistoryEntries()
+        // command results - possibly large buffers - alive for the lifetime of the manager.
         const CommandHistoryEntry   entry{ command.name(), args.toString(), command.getType(), CommandResult(result.status(), result.message()) };
         std::lock_guard<std::mutex> lock(mutex);
         if (history.size() >= CommandManager::maxHistoryEntries()) {
@@ -932,13 +1857,6 @@ bool CommandManager::Impl::isDisabled(const String& name) const
     return std::ranges::find(list, name) != list.end();
 }
 
-bool CommandManager::Impl::isDisabledRegistration(const String& name) const
-{
-    std::lock_guard<std::mutex> lock(registry_mutex);
-    const auto                  it = registry.find(resolveName(name));
-    return it != registry.end() && !it->second.enabled;
-}
-
 void CommandManager::Impl::setDisabledPreference(const String& name, bool disabled)
 {
     if (ConfigManager* cfg = configManager(); cfg != nullptr) {
@@ -985,31 +1903,29 @@ class CommandManager::Context : public CommandExecutionContext {
     {
         // Bound the nesting so a command that calls itself can only exhaust the
         // chain's budget, not the process's coroutine frames.
-        if (chain_->stackSize() >= CommandManager::maxChainDepth()) {
-            VN_LOGE("Command nesting is too deep; refusing child command: {}", toUtf8View(name));
+        if (refuseWhenNestedTooDeep(name)) {
             co_return failedResult(String(u8"Command nesting is too deep"));
         }
 
-        // The factory is user code: a child that cannot even be built must come
-        // back as a Failed outcome, not as an exception in the parent's frame.
-        bool                     disabled = false;
-        std::unique_ptr<Command> command;
-        try {
-            command = manager_->createCommandByName(name, &disabled);
-        }
-        catch (const std::exception& e) {
-            VN_LOGE("Child command factory threw: {}: {}", toUtf8View(name), e.what());
-            co_return failedResultFromException(e);
-        }
-        catch (...) {
-            VN_LOGE("Child command factory threw: {}", toUtf8View(name));
-            co_return failedResult(String(u8"command factory threw"));
+        // A child by name is a NAME entry: it validates against the child's declaration exactly like
+        // the top-level name and text entries, and never prompts (the parent is already running).
+        // Its factory exception becomes a Failed outcome inside the funnel, not an exception in the
+        // parent's frame.
+        co_return co_await manager_->executeRegisteredCommand(String(name), CommandArguments{}, chain_, ChainScope::Nested, target_, /*prompt_missing=*/false);
+    }
+
+    vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args) override
+    {
+        // Arguments do not buy more nesting budget: the same guard as the no-argument overload.
+        if (refuseWhenNestedTooDeep(name)) {
+            co_return failedResult(String(u8"Command nesting is too deep"));
         }
 
-        if (!command) {
-            co_return failedResult(refusalMessage(name, disabled));
-        }
-        co_return co_await manager_->executeCommandAsyncImpl(command.get(), chain_, ChainScope::Nested, target_, CommandArguments{});
+        // The same NAME entry as the overload above, carrying the parent's values: the child's
+        // declaration validates them before the factory runs, a missing parameter answers
+        // InvalidArguments instead of a prompt (C7), and the child reports itself under its own name.
+        // `args` is copied into the child frame before this call returns, so a temporary is safe.
+        co_return co_await manager_->executeRegisteredCommand(String(name), args, chain_, ChainScope::Nested, target_, /*prompt_missing=*/false);
     }
 
     vn::async::Task<CommandResult> executeChild(std::unique_ptr<Command> command) override
@@ -1020,17 +1936,21 @@ class CommandManager::Context : public CommandExecutionContext {
 
         // Bounded like the name overload: a command that nests itself through instances has to
         // exhaust the chain's budget, not the process's coroutine frames.
-        if (chain_->stackSize() >= CommandManager::maxChainDepth()) {
-            VN_LOGE("Command nesting is too deep; refusing child command: {}", toUtf8View(command->name()));
+        if (refuseWhenNestedTooDeep(command->name())) {
             co_return failedResult(String(u8"Command nesting is too deep"));
         }
 
         // The same back door rule the top-level instance entry applies: only a name that is
         // registered and disabled is refused, so a command the user disabled cannot be run
-        // under that name through a parent either.
-        if (manager_->d->isDisabledRegistration(command->name())) {
+        // under that name through a parent either. An instance carries its own fields and is
+        // never parsed, so a declared command is worth a warning: its values are not filled.
+        const std::optional<CommandManager::RegisteredCommandSnapshot> registered = manager_->lookupRegisteredCommand(command->name());
+        if (registered.has_value() && !registered->enabled) {
             VN_LOGI("Command '{}' is disabled; refusing the nested caller-supplied instance", toUtf8View(command->name()));
             co_return failedResult(refusalMessage(command->name(), /*disabled=*/true));
+        }
+        if (registered.has_value() && !registered->parameter_sets.empty()) {
+            VN_LOGW("Command '{}' declares parameters but was invoked by instance; its values are not parsed", toUtf8View(command->name()));
         }
 
         // The parameter lives in this frame, so the child stays alive for its whole execution and
@@ -1049,6 +1969,25 @@ class CommandManager::Context : public CommandExecutionContext {
     }
 
   private:
+    /**
+     * @brief Answers whether the chain has no budget for one more child, logging the refusal.
+     *
+     * @details
+     * - One guard for every child shape (by name, by values, by instance): a command that nests itself may exhaust
+     *   the chain's budget, never the process's coroutine frames.
+     *
+     * @param name Name reported in the log line.
+     * @return true when the child must be refused.
+     */
+    bool refuseWhenNestedTooDeep(const String& name) const
+    {
+        if (chain_->stackSize() < CommandManager::maxChainDepth()) {
+            return false;
+        }
+        VN_LOGE("Command nesting is too deep; refusing child command: {}", toUtf8View(name));
+        return true;
+    }
+
     CommandManager*        manager_;
     std::shared_ptr<Chain> chain_;
 
@@ -1121,9 +2060,18 @@ vn::async::Task<CommandResult> CommandManager::executeCommandAsync(Command* comm
         // registered (a private command built on the spot) is the caller's business
         // and runs as before.
         const String command_name = command != nullptr ? command->name() : String{};
-        if (command != nullptr && d->isDisabledRegistration(command_name)) {
-            VN_LOGI("Command '{}' is disabled; refusing the caller-supplied instance", toUtf8View(command_name));
-            co_return failedResult(refusalMessage(command_name, /*disabled=*/true));
+        if (command != nullptr) {
+            const std::optional<RegisteredCommandSnapshot> registered = lookupRegisteredCommand(command_name);
+            if (registered.has_value() && !registered->enabled) {
+                VN_LOGI("Command '{}' is disabled; refusing the caller-supplied instance", toUtf8View(command_name));
+                co_return failedResult(refusalMessage(command_name, /*disabled=*/true));
+            }
+            // The instance entry bypasses parsing (C7): the fields the caller filled ARE the values,
+            // so a declaration neither validates nor fills defaults here. The warning is the only
+            // signal a declared command gets when it is run through this entry.
+            if (registered.has_value() && !registered->parameter_sets.empty()) {
+                VN_LOGW("Command '{}' declares parameters but was invoked by instance; its values are not parsed", toUtf8View(command_name));
+            }
         }
 
         co_return co_await executeCommandAsyncImpl(command, /*chain=*/{}, ChainScope::TopLevel, target, CommandArguments{});
@@ -1146,66 +2094,226 @@ vn::async::Task<CommandResult> CommandManager::executeCommandAsync(const String&
     // The copy happens here, while the caller's argument is still alive: the task is
     // lazy, so a coroutine that held a reference to name would read a destroyed
     // temporary when the caller awaits it later.
-    return executeNamedCommand(String(name), CommandArguments{}, target);
+    return executeNamedCommand(String(name), CommandArguments{}, target, /*prompt_missing=*/false);
 }
 
 vn::async::Task<CommandResult> CommandManager::executeCommandAsync(const String& name, const CommandArguments& args, const CommandTarget& target)
 {
     // Same reason as the overload above: both the name and the arguments are copied into
     // the task before this returns, so temporaries at the call site stay safe.
-    return executeNamedCommand(String(name), args, target);
+    return executeNamedCommand(String(name), args, target, /*prompt_missing=*/false);
 }
 
 vn::async::Task<CommandResult> CommandManager::executeCommandLineAsync(const String& line, const CommandTarget& target)
 {
     // Splitting happens here, in the one text entry point; the command name is the first
-    // token and everything after it is carried uninterpreted. This function is not a
-    // coroutine on purpose: it hands the copies to executeNamedCommand(), which owns them.
+    // token and everything after it is carried to the same validating dispatch the name
+    // entries use. This function is not a coroutine on purpose: it hands the copies to
+    // executeNamedCommand(), which owns them.
+    //
+    // This is also the ONE entry that may ask for what a declared command is missing: the
+    // text entry is the interactive shape, and every programmatic entry answers
+    // InvalidArguments instead of blocking on a terminal that may not be there.
+    //
+    // The line is bounded BEFORE it is split: an over-long line is a caller error, and refusing it here
+    // also keeps the tokeniser from materialising millions of tokens for input that can never run (C14).
+    if (line.size() > kMaxCommandLineLength) {
+        return runGuarded([]() -> vn::async::Task<CommandResult> {
+            co_return CommandResult(CommandStatus::InvalidArguments, commandLineTooLongProblem());
+        });
+    }
+
     std::vector<String> tokens = tokenizeCommandLine(line);
     if (tokens.empty()) {
         return runGuarded([]() -> vn::async::Task<CommandResult> { co_return failedResult(translate("appfw", "No command was given.")); });
     }
 
+    // `help [command]` is a HOST query, not a registry entry: it is answered here, from the registration
+    // cache, so it never instantiates a command (R9), never enters history and works before anything is
+    // registered. A command actually registered under the name `help` keeps the name and wins.
+    if (equalsIgnoreCase(tokens.front(), u8"help") && !lookupRegisteredCommand(tokens.front()).has_value()) {
+        return runGuarded([this, tokens = std::move(tokens)]() -> vn::async::Task<CommandResult> {
+            if (tokens.size() >= 2) {
+                if (const std::optional<String> usage = commandUsage(tokens[1]); usage.has_value()) {
+                    co_return CommandResult(CommandStatus::Success, *usage);
+                }
+                co_return failedResult(formatQt(translate("appfw", "The command \"%1\" is not registered."), tokens[1]));
+            }
+
+            String index{ u8"usage: help [command]\ncommands: " };
+            bool   first_name = true;
+            for (const String& registered_name : names()) {
+                if (!first_name) {
+                    index += u8", ";
+                }
+                index += registered_name;
+                first_name = false;
+            }
+            co_return CommandResult(CommandStatus::Success, index);
+        });
+    }
+
     String name = std::move(tokens.front());
     tokens.erase(tokens.begin());
-    return executeNamedCommand(std::move(name), CommandArguments(std::move(tokens)), target);
+    return executeNamedCommand(std::move(name), CommandArguments(std::move(tokens)), target, /*prompt_missing=*/true);
 }
 
-vn::async::Task<CommandResult> CommandManager::executeNamedCommand(String name, CommandArguments args, const CommandTarget& target)
+vn::async::Task<CommandResult> CommandManager::executeNamedCommand(String name, CommandArguments args, const CommandTarget& target, bool prompt_missing)
 {
-    return runGuarded([this, name = std::move(name), args = std::move(args), target]() -> vn::async::Task<CommandResult> {
-        bool                     disabled = false;
-        std::unique_ptr<Command> command  = createCommandByName(name, &disabled);
-        if (!command) {
-            // A command the user disabled is a different situation from a name that
-            // was never registered: it can be re-enabled in the command manager.
-            co_return failedResult(refusalMessage(name, disabled));
-        }
-        co_return co_await executeCommandAsyncImpl(command.get(), /*chain=*/{}, ChainScope::TopLevel, target, std::move(args));
+    return runGuarded([this, name = std::move(name), args = std::move(args), target, prompt_missing]() mutable -> vn::async::Task<CommandResult> {
+        co_return co_await executeRegisteredCommand(std::move(name), std::move(args), /*chain=*/{}, ChainScope::TopLevel, target, prompt_missing);
     });
 }
 
-std::unique_ptr<Command> CommandManager::createCommandByName(const String& name, bool* disabled)
+std::optional<CommandManager::RegisteredCommandSnapshot> CommandManager::lookupRegisteredCommand(const String& name) const
 {
-    std::function<Command*()> factory;
-    {
-        std::lock_guard<std::mutex> lock(d->registry_mutex);
-        const auto                  it = d->registry.find(d->resolveName(name));
-        if (it == d->registry.end() || !it->second.factory) {
-            return nullptr;
-        }
-        if (!it->second.enabled) {
-            if (disabled != nullptr) {
-                *disabled = true;
-            }
-            return nullptr;
-        }
-        factory = it->second.factory;
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    const auto                  it = d->registry.find(d->resolveName(name));
+    if (it == d->registry.end() || !it->second.factory) {
+        return std::nullopt;
     }
 
-    // Called outside the lock: a factory is user code and may register commands
-    // itself, which would deadlock the non-recursive registry lock.
-    return std::unique_ptr<Command>(factory());
+    RegisteredCommandSnapshot snapshot;
+    snapshot.factory        = it->second.factory;
+    snapshot.enabled        = it->second.enabled;
+    snapshot.parameter_sets = it->second.parameter_sets;
+    return snapshot;
+}
+
+vn::async::Task<CommandResult>
+CommandManager::executeRegisteredCommand(String name, CommandArguments args, std::shared_ptr<Chain> chain, ChainScope scope, CommandTarget target, bool prompt_missing)
+{
+    const std::optional<RegisteredCommandSnapshot> registered = lookupRegisteredCommand(name);
+    if (!registered.has_value()) {
+        co_return failedResult(refusalMessage(name, /*disabled=*/false));
+    }
+    // A command the user disabled is a different situation from a name that was never
+    // registered: it can be re-enabled in the command manager.
+    if (!registered->enabled) {
+        co_return failedResult(refusalMessage(name, /*disabled=*/true));
+    }
+
+    // The command line is bounded before anything else reads it: an over-long line is a malformed
+    // invocation, so it answers InvalidArguments with the usage and never reaches the command, the
+    // history or the events (C14). Declared and undeclared commands are treated alike, because the
+    // bound belongs to the framework, not to a declaration.
+    if (exceedsCommandLineBound(args)) {
+        co_return commandLineTooLongResult(name, registered->parameter_sets);
+    }
+
+    // `--help` / `-h` as the FIRST argument token answers the generated usage instead of running the
+    // command (C11 reserves the spelling for exactly this). It is answered from the registration cache
+    // before the factory runs (R9), and `--` suppresses it - the first token is then `--` and `-h` after
+    // it is an ordinary positional value.
+    if (!args.tokens().empty()) {
+        const String& first = args.tokens().front();
+        if (first == u8"--help" || first == u8"-h") {
+            const std::optional<String> usage = commandUsage(name);
+            co_return CommandResult(CommandStatus::Success, usage.value_or(refusalMessage(name, /*disabled=*/false)));
+        }
+    }
+
+    CommandArguments canonical = std::move(args);
+    if (!registered->parameter_sets.empty() || !canonical.values().empty()) {
+        // The declaration is checked BEFORE the factory runs: a malformed invocation answers
+        // InvalidArguments with no instance, no history entry and no executing/executed event (C8).
+        DeclarationValidation validation;
+        if (registered->parameter_sets.empty()) {
+            // Typed values without a declaration: nothing can interpret them (C7).
+            validation.ok      = false;
+            validation.message = withUsage(translate("appfw", "this command takes no parameters"), name, {});
+        }
+        else {
+            validation = validateInvocation(name, registered->parameter_sets, canonical);
+        }
+        if (!registered->parameter_sets.empty() && !validation.ok && prompt_missing) {
+            UserIO* io = d->app != nullptr ? d->app->userIO() : nullptr;
+            if (io != nullptr && makeCommandContext(d->app, target).interactive) {
+                // Ask only for what is MISSING; a present-but-wrong token is never re-prompted and a
+                // wrong prompt answer is refused on the next validation (N6).
+                for (int pass = 0; pass < 2 && !validation.ok; ++pass) {
+                    std::vector<String> tokens(canonical.tokens().begin(), canonical.tokens().end());
+                    if (validation.set_index < 0) {
+                        String prompt = translate("appfw", "Parameter set");
+                        if (!validation.set_names.empty()) {
+                            prompt += u8" (";
+                            for (std::size_t index = 0; index < validation.set_names.size(); ++index) {
+                                if (index != 0) {
+                                    prompt += u8", ";
+                                }
+                                prompt += validation.set_names[index];
+                            }
+                            prompt += u8")";
+                        }
+                        prompt += u8": ";
+                        const auto answer = co_await io->getStringAsync(prompt);
+                        if (!answer) {
+                            co_return cancelledResult();
+                        }
+                        tokens.insert(tokens.begin(), *answer);
+                    }
+                    else if (!validation.missing_required.empty()) {
+                        const CommandParameterSet& set = registered->parameter_sets[static_cast<std::size_t>(validation.set_index)];
+                        for (const String& missing : validation.missing_required) {
+                            const CommandParameter* parameter = nullptr;
+                            for (const CommandParameter& candidate : set.parameters) {
+                                if (candidate.name == missing) {
+                                    parameter = &candidate;
+                                    break;
+                                }
+                            }
+                            if (parameter == nullptr) {
+                                break;
+                            }
+                            const std::optional<CommandValue> answer = co_await promptParameter(*io, *parameter);
+                            if (!answer) {
+                                co_return cancelledResult();
+                            }
+                            tokens.push_back(String(u8"--") + parameter->name);
+                            tokens.push_back(answer->toString());
+                        }
+                    }
+                    else {
+                        break; // A wrong token is a caller error; asking again would hide it.
+                    }
+
+                    // A prompt answer extends the command line before it becomes the record: the entry
+                    // arguments were bounded before the prompts, so the answers produced here are added to
+                    // that text and the whole line is checked again rather than trusting the terminal or
+                    // the file dialog to stay under the bound.
+                    CommandArguments proposed(std::move(tokens));
+                    if (exceedsCommandLineBound(proposed)) {
+                        co_return commandLineTooLongResult(name, registered->parameter_sets);
+                    }
+                    validation = validateInvocation(name, registered->parameter_sets, proposed);
+                }
+            }
+        }
+        if (!validation.ok) {
+            co_return CommandResult(CommandStatus::InvalidArguments, validation.message);
+        }
+        canonical = std::move(validation.canonical);
+    }
+
+    // The factory is user code: a command that cannot even be built is a Failed outcome, not
+    // an exception in the parent's frame.
+    std::unique_ptr<Command> command;
+    try {
+        command.reset(registered->factory());
+    }
+    catch (const std::exception& e) {
+        VN_LOGE("Command factory threw: {}: {}", toUtf8View(name), e.what());
+        co_return failedResultFromException(e);
+    }
+    catch (...) {
+        VN_LOGE("Command factory threw: {}", toUtf8View(name));
+        co_return failedResult(String(u8"command factory threw"));
+    }
+    if (!command) {
+        co_return failedResult(String(u8"the command factory produced no instance"));
+    }
+
+    co_return co_await executeCommandAsyncImpl(command.get(), std::move(chain), scope, target, std::move(canonical));
 }
 
 vn::async::Task<CommandResult>
@@ -1361,9 +2469,9 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
         result = failedResult(String(u8"command threw an exception"));
     }
 
-    d->report(*this, *command, args, result);
-
-    co_return result;
+    // The checked result is what this entry returns: the caller, the executed event and the history must not
+    // disagree about how the run ended (C15).
+    co_return d->report(*this, *command, args, std::move(result));
 }
 
 void CommandManager::executeDetached(const String& name, const CommandTarget& target)
@@ -1516,6 +2624,14 @@ bool CommandManager::registerCommand(TypeId command_class, String name, std::fun
     // expensive, and the caller may not expect its side effects on every query).
     ListingMetadata metadata = listingMetadata(name, factory);
 
+    // A declaration that was READ but does not satisfy the rules is refused loudly: a grammar that cannot be
+    // checked can only produce wrong calls, and a silently unvalidated command is worse than one that never
+    // registered (C11). A probe that produced no instance has no declaration to check and keeps the old rule.
+    if (!metadata.declaration_problem.empty()) {
+        VN_LOGE("Refusing registration of command '{}': {}", toUtf8View(name), toUtf8View(metadata.declaration_problem));
+        return false;
+    }
+
     // Both read outside the registry lock: the disabled preference comes from the config manager, and the owner tag
     // has one home on the application (see setRegistrationOwner) - taking its lock inside this one would stop the leaf
     // lock from being a leaf.
@@ -1525,9 +2641,10 @@ bool CommandManager::registerCommand(TypeId command_class, String name, std::fun
     {
         std::lock_guard<std::mutex> lock(d->registry_mutex);
         RegisteredCommand           entry{ command_class, std::move(factory), owner, std::move(metadata.group), std::move(metadata.description) };
-        entry.flags        = metadata.flags;
-        entry.requirements = std::move(metadata.requirements);
-        entry.enabled      = enabled;
+        entry.flags          = metadata.flags;
+        entry.requirements   = std::move(metadata.requirements);
+        entry.parameter_sets = std::move(metadata.parameter_sets);
+        entry.enabled        = enabled;
         if (!d->registry.emplace(std::move(name), std::move(entry)).second) {
             return false;
         }
@@ -1691,6 +2808,29 @@ std::optional<String> CommandManager::commandDescription(const String& name) con
     return it->second.description;
 }
 
+std::optional<std::vector<CommandParameterSet>> CommandManager::commandParameters(const String& name) const
+{
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    const auto                  it = d->registry.find(d->resolveName(name));
+    if (it == d->registry.end()) {
+        return std::nullopt;
+    }
+    return it->second.parameter_sets;
+}
+
+std::optional<String> CommandManager::commandUsage(const String& name) const
+{
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    const auto                  it = d->registry.find(d->resolveName(name));
+    if (it == d->registry.end()) {
+        return std::nullopt;
+    }
+
+    // The canonical name, not the alias the caller typed: the declaration belongs to the command, and
+    // the usage is the one line a user copies back into the console.
+    return commandUsageText(it->first, it->second.parameter_sets);
+}
+
 bool CommandManager::setCommandEnabled(const String& name, bool enabled)
 {
     if (name.empty()) {
@@ -1831,12 +2971,13 @@ std::vector<CommandInfo> CommandManager::commandInfos() const
 
     for (const auto& entry : d->registry) {
         CommandInfo info;
-        info.name         = entry.first;
-        info.group        = entry.second.group;
-        info.description  = entry.second.description;
-        info.owner        = entry.second.owner;
-        info.enabled      = entry.second.enabled;
-        info.requirements = entry.second.requirements;
+        info.name           = entry.first;
+        info.group          = entry.second.group;
+        info.description    = entry.second.description;
+        info.owner          = entry.second.owner;
+        info.enabled        = entry.second.enabled;
+        info.requirements   = entry.second.requirements;
+        info.parameter_sets = entry.second.parameter_sets;
         index_by_name.emplace(info.name, result.size());
         result.push_back(std::move(info));
     }

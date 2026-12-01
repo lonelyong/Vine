@@ -49,7 +49,7 @@ related documents**.
 - `appfw-render-surface.md` — render-surface lifetime and the platform fallback.
 - `appfw-render-view.md` — the render-view design (four-layer API, recipes belong to the chain, input routing, shading modes).
 - `appfw-command-manager.md` — CommandManager.
-- `appfw-command-arguments.md` — command arguments: one tokenizer, carried with the execution, parsed by the command, history/events replayable.
+- `appfw-command-arguments.md` — command arguments: the declared parameter model (kinds, parameter sets, typed values), the one validator behind every invocation entry, prompting / help / completion and the canonical replayable record.
 - `appfw-eventbus.md` — EventBus.
 - `appfw-plugin-system.md` — the plugin system (disable and uninitialise included; one manager per process; command attribution per registration).
 - `appfw-config.md` — the configuration subsystem.
@@ -776,7 +776,7 @@ decision is not to do them (the reason goes into an ADR).
 - `appfw-cli.md` — CLI open items (command-level JSON, declarative command help, external subcommands, per-host plugin deployment, core/gui split, plugin install domain, per-product preference, an automated `--open` case).
 - `appfw-ribbon.md` — Ribbon open items (order, item id, custom layouts, contextual tabs, manifest, per-window state, one shell catalogue list, withdrawing the shell's tabs on unload).
 - `appfw-plugins.md` — plugin-system open items (plugin classes in the framework namespace, a per-plugin library directory, install-time file copying, the product id agreed by build and app).
-- `appfw-command-arguments.md` — what is left of command arguments (declarative arguments, help/completion, asking for a missing argument, object arguments, length limits).
+- `appfw-command-arguments.md` — what is left of command arguments (help/completion, child arguments, declared outputs, a text pipeline, object arguments, length limits).
 - `appfw-eventbus.md` — EventBus open items (the O(N²) drain on a large pending set, and the enum width that belongs to the next plugin-ABI batch).
 - `appfw-app-info.md` — app-info open items (build-time version, manifest and third-party acknowledgements).
 - `appfw-translation.md` — translation open items (runtime switching, the first English catalogue, plugin metadata, the lupdate gate, the deployment rule for the override file).

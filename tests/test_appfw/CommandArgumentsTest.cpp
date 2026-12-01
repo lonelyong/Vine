@@ -1,18 +1,20 @@
 // CommandArgumentsTest.cpp
 //
-// The mechanism only: one tokenizer, one carrier, and the tokens reaching the command through every
-// entry point. What an argument means is the command's business, so nothing here asserts typed
-// parsing, defaults or validation - those belong to the command until the framework grows a
-// parameter declaration.
+// One tokenizer, one carrier, one validator: the tokens reaching an undeclared command unchanged, and a
+// declared command's invocation parsed, converted and validated by the framework before the command exists.
 
 #include <gtest/gtest.h>
 
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include <QStandardPaths>
+
+#include <vine/Format.hpp>
 
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/Application.hpp>
@@ -34,6 +36,15 @@ using vn::appfw::CommandArguments;
 std::vector<String> split(const char8_t* line)
 {
     return vn::appfw::tokenizeCommandLine(String(line));
+}
+
+/// Builds a text of exactly @p size characters, so a length boundary can be hit exactly.
+///
+/// @param size Number of 'x' characters.
+/// @return The text.
+String longText(std::size_t size)
+{
+    return String(std::u8string(size, u8'x'));
 }
 
 /// Asserts that the canonical text of the tokens splits back into exactly those tokens.
@@ -85,9 +96,407 @@ class ArgsProbeCommand : public vn::appfw::Command {
     inline static std::size_t s_count = 0;
 };
 
+/// A command with a declaration: one default set with positional and named parameters, plus a second
+/// spelling that takes two points. It records what the carrier held when it ran.
+class DeclaredProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"declared_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
+    {
+        using vn::appfw::CommandParameter;
+        using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandParameterSet;
+        using vn::appfw::CommandValue;
+
+        return {
+            CommandParameterSet{ .name        = u8"size",
+                                 .is_default  = true,
+                                 .parameters  = {
+                                     CommandParameter{ .name = u8"length", .kind = CommandParameterKind::Double, .position = 0, .required = true },
+                                     CommandParameter{ .name = u8"width", .kind = CommandParameterKind::Double, .position = 1, .required = true },
+                                     CommandParameter{ .name = u8"height", .kind = CommandParameterKind::Double, .position = 2, .required = true },
+                                     CommandParameter{ .name       = u8"unit",
+                                                       .short_name = u8'u',
+                                                       .kind       = CommandParameterKind::Choice,
+                                                       .default_value = CommandValue(u8"mm"),
+                                                       .choices       = { u8"mm", u8"cm" } },
+                                     CommandParameter{ .name = u8"label", .kind = CommandParameterKind::String, .default_value = CommandValue(u8"box") },
+                                 } },
+            CommandParameterSet{ .name       = u8"corners",
+                                 .parameters = {
+                                     CommandParameter{ .name = u8"first", .kind = CommandParameterKind::Point3d, .position = 0, .required = true },
+                                     CommandParameter{ .name = u8"second", .kind = CommandParameterKind::Point3d, .position = 1, .required = true },
+                                 } },
+        };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        const vn::appfw::CommandArguments& args = context->arguments();
+        s_record = args.toString();
+        s_count  = args.size();
+        s_length = args.value<double>(u8"length");
+        s_unit   = args.value<vn::String>(u8"unit").value_or(vn::String{});
+        s_first  = args.value<vn::math::Point3d>(u8"first");
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// Canonical text the last execution carried.
+    inline static vn::String s_record;
+
+    /// Number of canonical tokens the last execution carried.
+    inline static std::size_t s_count = 0;
+
+    /// Converted `length` value, when the invocation provided one.
+    inline static std::optional<double> s_length;
+
+    /// Converted `unit` value, or an empty string.
+    inline static vn::String s_unit;
+
+    /// Converted `first` corner, when the corners set was selected.
+    inline static std::optional<vn::math::Point3d> s_first;
+};
+
+/// A command whose declaration breaks one rule of C11; `s_variant` selects which one.
+class InvalidDeclarationCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"invalid_decl";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
+    {
+        using vn::appfw::CommandParameter;
+        using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandParameterSet;
+        using vn::appfw::CommandValue;
+
+        switch (s_variant) {
+        case 0: // Duplicate parameter names in one set.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x" }, CommandParameter{ .name = u8"x" } } } };
+        case 1: // A required parameter with a default.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .required = true, .default_value = CommandValue(1.0) } } } };
+        case 2: // `--help` is reserved.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"help" } } } };
+        case 3: // Default of the wrong kind.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::String, .default_value = CommandValue(1.0) } } } };
+        case 4: // A choice parameter without choices.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Choice } } } };
+        default: // Duplicate positions in one set.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Double, .position = 0 },
+                                                            CommandParameter{ .name = u8"y", .kind = CommandParameterKind::Double, .position = 0 } } } };
+        }
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// Which rule the declaration breaks; set before a registration attempt.
+    inline static int s_variant = 0;
+};
+
+/// Counts its constructions, so a case can prove that a listing or help path never instantiates a command.
+class CountingProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    CountingProbeCommand()
+    {
+        ++s_constructions;
+    }
+
+    vn::String name() const override
+    {
+        return u8"counted_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
+    {
+        using vn::appfw::CommandParameter;
+        using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandParameterSet;
+
+        return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Double } } } };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// Number of instances constructed so far.
+    inline static int s_constructions = 0;
+};
+
+/// Runs one registered child by name with the arguments a case sets, and returns the child's result untouched.
+class ChildParentCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"child_parent";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        // The value shape a parent uses: what it computed goes in as typed values, not re-rendered text.
+        co_return co_await context->executeChild(s_child, s_args);
+    }
+
+    /// Child the next execution runs; set before the parent runs.
+    inline static vn::String s_child = u8"declared_probe";
+
+    /// Arguments handed to the child; set before the parent runs.
+    inline static CommandArguments s_args{};
+};
+
+/// Re-enters itself through the typed child overload, so the chain's depth budget is the only limit.
+class TypedSelfNestingCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"typed_self_nesting";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        // A temporary is the shape a parent computes on the spot; the callee copies it before the call returns.
+        co_return co_await context->executeChild(u8"typed_self_nesting", CommandArguments{});
+    }
+};
+
+/// Produces the outputs it declares; `s_variant` selects a conforming or a broken result.
+class OutputProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"output_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandOutput> outputs() const override
+    {
+        using vn::appfw::CommandOutput;
+        using vn::appfw::CommandParameterKind;
+
+        return { CommandOutput{ .name = u8"count", .kind = CommandParameterKind::Integer },
+                 CommandOutput{ .name = u8"label", .kind = CommandParameterKind::String } };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        using vn::appfw::CommandResult;
+        using vn::appfw::CommandStatus;
+        using vn::appfw::CommandValue;
+
+        CommandResult result(CommandStatus::Success);
+        switch (s_variant) {
+        case 0: // Conforming: both declared outputs.
+            result.setOutput(u8"count", CommandValue(7));
+            result.setOutput(u8"label", CommandValue(u8"seven"));
+            break;
+        case 1: // A value the command did not declare.
+            result.setOutput(u8"extra", CommandValue(1));
+            break;
+        case 2: // A value of another kind than the declaration.
+            result.setOutput(u8"count", CommandValue(u8"seven"));
+            break;
+        case 3: // A declared name without a value.
+            result.setOutput(u8"count", CommandValue());
+            break;
+        case 4: // One declared output absent: legal.
+            result.setOutput(u8"label", CommandValue(u8"seven"));
+            break;
+        case 5: // The same name twice: the last value wins.
+            result.setOutput(u8"count", CommandValue(1));
+            result.setOutput(u8"count", CommandValue(2));
+            break;
+        case 6: // A cancelled run that got partway: what it produced is kept.
+            result = CommandResult(CommandStatus::Cancelled);
+            result.setOutput(u8"count", CommandValue(3));
+            break;
+        }
+        co_return result;
+    }
+
+    /// Which result shape the next execution produces; set before the run.
+    inline static int s_variant = 0;
+};
+
+/// A command whose output declaration breaks one rule; `s_variant` selects which one.
+class InvalidOutputDeclarationCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"invalid_output";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandOutput> outputs() const override
+    {
+        using vn::appfw::CommandOutput;
+        using vn::appfw::CommandParameterKind;
+
+        switch (s_variant) {
+        case 0: // The same name twice.
+            return { CommandOutput{ .name = u8"x" }, CommandOutput{ .name = u8"x", .kind = CommandParameterKind::Integer } };
+        case 1: // Not a single token.
+            return { CommandOutput{ .name = u8"two words" } };
+        default: // A choice has no list to choose from.
+            return { CommandOutput{ .name = u8"x", .kind = CommandParameterKind::Choice } };
+        }
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// Which rule the declaration breaks; set before a registration or a run.
+    inline static int s_variant = 0;
+};
+
+/// Runs `output_probe` and turns its declared `count` into its own declared output.
+class OutputRelayCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"output_relay";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandOutput> outputs() const override
+    {
+        using vn::appfw::CommandOutput;
+        using vn::appfw::CommandParameterKind;
+
+        return { CommandOutput{ .name = u8"doubled", .kind = CommandParameterKind::Integer } };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        const auto child = co_await context->executeChild(u8"output_probe");
+        if (!child.succeeded()) {
+            co_return child;
+        }
+
+        // The consumer of T8: a parent reads a child's declared value by name and kind, not with any_cast.
+        vn::appfw::CommandResult result;
+        if (const auto count = child.output<int>(u8"count")) {
+            result.setOutput(u8"doubled", vn::appfw::CommandValue(*count * 2));
+        }
+        co_return result;
+    }
+};
+
 } // namespace
 
 VN_OBJECT_META_IMPL(ArgsProbeCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(DeclaredProbeCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(InvalidDeclarationCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(CountingProbeCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(ChildParentCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(TypedSelfNestingCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(OutputProbeCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(InvalidOutputDeclarationCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(OutputRelayCommand, vn::appfw::Command)
 
 TEST(CommandArgumentsTest, SplitsOnWhitespace)
 {
@@ -178,9 +587,24 @@ class CommandArgumentsManagerTest : public ::testing::Test {
         manager = app->commandManager();
         ASSERT_NE(manager, nullptr);
         ASSERT_TRUE(manager->registerCommand<ArgsProbeCommand>(u8"args_probe"));
+        ASSERT_TRUE(manager->registerCommand<DeclaredProbeCommand>(u8"declared_probe"));
+        ASSERT_TRUE(manager->registerCommand<ChildParentCommand>(u8"child_parent"));
+        ASSERT_TRUE(manager->registerCommand<TypedSelfNestingCommand>(u8"typed_self_nesting"));
+        ASSERT_TRUE(manager->registerCommand<OutputProbeCommand>(u8"output_probe"));
+        ASSERT_TRUE(manager->registerCommand<OutputRelayCommand>(u8"output_relay"));
+
+        ChildParentCommand::s_child = u8"declared_probe";
+        ChildParentCommand::s_args  = CommandArguments{};
 
         ArgsProbeCommand::s_record = String{};
         ArgsProbeCommand::s_count  = 0;
+        DeclaredProbeCommand::s_record = String{};
+        DeclaredProbeCommand::s_count  = 0;
+        DeclaredProbeCommand::s_length.reset();
+        DeclaredProbeCommand::s_unit = String{};
+        DeclaredProbeCommand::s_first.reset();
+        OutputProbeCommand::s_variant             = 0;
+        InvalidOutputDeclarationCommand::s_variant = 0;
     }
 
     void TearDown() override
@@ -264,4 +688,586 @@ TEST_F(CommandArgumentsManagerTest, EventsCarryTheSameArgumentsAsTheExecution)
 
     EXPECT_EQ(executing_record, String(u8"x \"y z\""));
     EXPECT_EQ(executed_record, String(u8"x \"y z\""));
+}
+
+TEST_F(CommandArgumentsManagerTest, DeclaredParametersFillDefaultsAndCanonicalize)
+{
+    const auto result = manager->executeCommandLineAsync(u8"declared_probe 10 20 30").result();
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"--length 10 --width 20 --height 30 --unit mm --label box"));
+    EXPECT_EQ(DeclaredProbeCommand::s_count, 10u);
+    ASSERT_TRUE(DeclaredProbeCommand::s_length.has_value());
+    EXPECT_DOUBLE_EQ(*DeclaredProbeCommand::s_length, 10.0);
+    EXPECT_EQ(DeclaredProbeCommand::s_unit, String(u8"mm"));
+}
+
+TEST_F(CommandArgumentsManagerTest, NamedAndShortFormsAreEquivalentToPositional)
+{
+    const auto result = manager->executeCommandLineAsync(u8"declared_probe --length=10 --width 20 -u CM 30").result();
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"--length 10 --width 20 --height 30 --unit cm --label box"))
+        << "a choice is recorded in its declared spelling, and the short and named forms mean the same call";
+}
+
+TEST_F(CommandArgumentsManagerTest, NegativeNumbersAreValuesForNumericPositions)
+{
+    const auto result = manager->executeCommandLineAsync(u8"declared_probe -1.5 -2 -3").result();
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"--length -1.5 --width -2 --height -3 --unit mm --label box"));
+}
+
+TEST_F(CommandArgumentsManagerTest, DoubleDashEndsOptionParsing)
+{
+    const auto result = manager->executeCommandLineAsync(u8"declared_probe -- 10 20 30").result();
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"--length 10 --width 20 --height 30 --unit mm --label box"));
+}
+
+TEST_F(CommandArgumentsManagerTest, InvalidInvocationsNeverCreateACommand)
+{
+    int executing_count = 0;
+    int executed_count  = 0;
+    auto executing = manager->executing.connect([&executing_count](vn::appfw::CommandManager&, vn::appfw::CommandExecutingEventArgs&) { ++executing_count; });
+    auto executed = manager->executed.connect([&executed_count](vn::appfw::CommandManager&, vn::appfw::CommandExecutedEventArgs&) { ++executed_count; });
+
+    struct Case
+    {
+        const char8_t* line;
+        const char8_t* fragment;
+    };
+    const Case cases[] = {
+        { u8"declared_probe --bogus 1 2 3", u8"unknown parameter --bogus" },
+        { u8"declared_probe 1 2", u8"missing required parameter --height" },
+        { u8"declared_probe 1 abc 3", u8"parameter --width expects number" },
+        { u8"declared_probe 1 2 3 4", u8"unexpected argument: 4" },
+        { u8"declared_probe --length 1 --length 2 2 3", u8"duplicate parameter --length" },
+        { u8"declared_probe corners 0,0,0", u8"missing required parameter --second" },
+        { u8"declared_probe -z 1 2 3", u8"unknown parameter -z" },
+    };
+    for (const Case& test_case : cases) {
+        const std::string line = String(test_case.line).as_std_str();
+        const auto        result = manager->executeCommandLineAsync(test_case.line).result();
+        EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments) << line;
+        EXPECT_NE(result.message().as_std_str().find(String(test_case.fragment).as_std_str()), std::string::npos) << line;
+        EXPECT_NE(result.message().as_std_str().find("usage: declared_probe"), std::string::npos) << "the refusal carries the generated usage";
+    }
+
+    executing.disconnect();
+    executed.disconnect();
+
+    EXPECT_EQ(executing_count, 0) << "a malformed invocation must not fire executing";
+    EXPECT_EQ(executed_count, 0) << "a malformed invocation must not fire executed";
+    EXPECT_EQ(manager->historyCount(), 0) << "a malformed invocation must not enter history";
+    EXPECT_TRUE(DeclaredProbeCommand::s_record.empty()) << "the command body never ran";
+}
+
+TEST_F(CommandArgumentsManagerTest, TypedValuesReachTheCommandThroughTheSameValidator)
+{
+    const vn::appfw::CommandArguments args = vn::appfw::CommandArguments::fromValues({
+        { u8"length", 10.0 },
+        { u8"width", 20.0 },
+        { u8"height", 30.0 },
+        { u8"unit", u8"CM" },
+    });
+    const auto result = manager->executeCommandAndWait(u8"declared_probe", args);
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"--length 10 --width 20 --height 30 --unit cm --label box"))
+        << "a typed call and an equivalent text call produce the same canonical record";
+}
+
+TEST_F(CommandArgumentsManagerTest, TypedValuesOfTheWrongKindOrNameAreInvalidArguments)
+{
+    const auto run = [this](std::initializer_list<std::pair<String, vn::appfw::CommandValue>> values) {
+        return manager->executeCommandAndWait(u8"declared_probe", vn::appfw::CommandArguments::fromValues(values));
+    };
+
+    const auto wrong_kind = run({ { u8"length", u8"ten" }, { u8"width", 20.0 }, { u8"height", 30.0 } });
+    EXPECT_EQ(wrong_kind.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(wrong_kind.message().as_std_str().find("parameter --length expects number"), std::string::npos);
+
+    const auto unknown = run({ { u8"bogus", 1 } });
+    EXPECT_EQ(unknown.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(unknown.message().as_std_str().find("unknown parameter --bogus"), std::string::npos);
+
+    const auto duplicate = run({ { u8"length", 1 }, { u8"length", 2 } });
+    EXPECT_EQ(duplicate.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(duplicate.message().as_std_str().find("duplicate parameter --length"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, TypedValuesRequireADeclaration)
+{
+    const auto result = manager->executeCommandAndWait(u8"args_probe", vn::appfw::CommandArguments::fromValues({ { u8"x", 1 } }));
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(result.message().as_std_str().find("takes no parameters"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, ParameterSetDiscriminantSelectsTheSpelling)
+{
+    const auto result = manager->executeCommandLineAsync(u8"declared_probe corners 0,0,0 10,20,30").result();
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"corners --first 0,0,0 --second 10,20,30"))
+        << "a non-default spelling keeps its discriminant in the record";
+    ASSERT_TRUE(DeclaredProbeCommand::s_first.has_value());
+    EXPECT_DOUBLE_EQ(DeclaredProbeCommand::s_first->z, 0.0);
+}
+
+TEST_F(CommandArgumentsManagerTest, TheDefaultSetNameIsOptionalAndNotRecorded)
+{
+    ASSERT_EQ(manager->executeCommandLineAsync(u8"declared_probe 10 20 30").result().status(), vn::appfw::CommandStatus::Success);
+    const String bare_record = DeclaredProbeCommand::s_record;
+
+    ASSERT_EQ(manager->executeCommandLineAsync(u8"declared_probe size 10 20 30").result().status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, bare_record) << "naming the default set must not change the canonical record";
+}
+
+TEST_F(CommandArgumentsManagerTest, TheCanonicalRecordReplaysToTheSameValues)
+{
+    ASSERT_EQ(manager->executeCommandLineAsync(u8"declared_probe 10 20 30 -u cm").result().status(), vn::appfw::CommandStatus::Success);
+    const auto first = manager->historyAt(0);
+    ASSERT_TRUE(first.has_value());
+
+    const std::vector<String> replay = vn::appfw::tokenizeCommandLine(first->args_record);
+    ASSERT_EQ(manager->executeCommandAndWait(u8"declared_probe", vn::appfw::CommandArguments(replay)).status(), vn::appfw::CommandStatus::Success);
+
+    const auto second = manager->historyAt(1);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(second->args_record, first->args_record) << "replaying the record yields the same record (a fixed point)";
+}
+
+TEST_F(CommandArgumentsManagerTest, InstanceEntryBypassesValidationAndFillsNoDefaults)
+{
+    DeclaredProbeCommand instance;
+    const auto         result = manager->executeCommandAndWait(&instance);
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(DeclaredProbeCommand::s_record.empty());
+    EXPECT_FALSE(DeclaredProbeCommand::s_length.has_value()) << "the instance entry parses nothing and fills no defaults (C7)";
+
+    const auto entry = manager->historyAt(0);
+    ASSERT_TRUE(entry.has_value());
+    EXPECT_TRUE(entry->args_record.empty());
+}
+
+TEST_F(CommandArgumentsManagerTest, AnInvalidDeclarationIsRefusedAtRegistration)
+{
+    for (int variant = 0; variant < 6; ++variant) {
+        InvalidDeclarationCommand::s_variant = variant;
+        EXPECT_FALSE(manager->registerCommand<InvalidDeclarationCommand>(vn::format(u8"invalid_decl_{}", variant))) << "variant " << variant;
+    }
+    InvalidDeclarationCommand::s_variant = 0;
+}
+
+TEST_F(CommandArgumentsManagerTest, TheProgrammaticEntryRefusesMissingParametersInsteadOfAsking)
+{
+    const auto result = manager->executeCommandAndWait(u8"declared_probe");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(result.message().as_std_str().find("missing required parameters --length, --width, --height"), std::string::npos);
+    EXPECT_EQ(manager->historyCount(), 0);
+}
+
+TEST_F(CommandArgumentsManagerTest, CommandUsageIsGeneratedFromTheCachedDeclaration)
+{
+    const std::optional<String> usage = manager->commandUsage(u8"declared_probe");
+    ASSERT_TRUE(usage.has_value());
+
+    const std::string text = usage->as_std_str();
+    EXPECT_NE(text.find("usage: declared_probe size"), std::string::npos);
+    EXPECT_NE(text.find("corners"), std::string::npos) << "每个参数集都占一行";
+    EXPECT_NE(text.find("<length:number>"), std::string::npos);
+    EXPECT_NE(text.find("(mm|cm)"), std::string::npos) << "Choice 的拼写来自声明";
+    EXPECT_NE(text.find("(default)"), std::string::npos);
+
+    // An alias answers with the canonical name: the usage is the line a user copies back.
+    ASSERT_TRUE(manager->registerAlias(u8"dp", u8"declared_probe"));
+    const std::optional<String> aliased = manager->commandUsage(u8"dp");
+    ASSERT_TRUE(aliased.has_value());
+    EXPECT_EQ(*aliased, *usage);
+
+    const std::optional<String> undeclared = manager->commandUsage(u8"args_probe");
+    ASSERT_TRUE(undeclared.has_value());
+    EXPECT_EQ(*undeclared, String(u8"usage: args_probe")) << "未声明参数的命令只有名字一行";
+
+    EXPECT_FALSE(manager->commandUsage(u8"no_such_command").has_value());
+}
+
+TEST_F(CommandArgumentsManagerTest, CommandParametersAnswerFromTheCache)
+{
+    const std::optional<std::vector<vn::appfw::CommandParameterSet>> sets = manager->commandParameters(u8"declared_probe");
+    ASSERT_TRUE(sets.has_value());
+    ASSERT_EQ(sets->size(), 2u);
+    EXPECT_EQ((*sets)[0].name, String(u8"size"));
+    EXPECT_TRUE((*sets)[0].is_default);
+    EXPECT_EQ((*sets)[1].name, String(u8"corners"));
+
+    const std::optional<std::vector<vn::appfw::CommandParameterSet>> undeclared = manager->commandParameters(u8"args_probe");
+    ASSERT_TRUE(undeclared.has_value()) << "未声明参数也是一个答案，不是“没找到”";
+    EXPECT_TRUE(undeclared->empty());
+
+    EXPECT_FALSE(manager->commandParameters(u8"no_such_command").has_value());
+}
+
+TEST_F(CommandArgumentsManagerTest, HelpTokenAnswersTheUsageWithoutRunningTheCommand)
+{
+    DeclaredProbeCommand::s_count = 42; // sentinel: an execution would overwrite it
+    const int history_before      = manager->historyCount();
+
+    for (const String& token : { String(u8"--help"), String(u8"-h") }) {
+        const auto result = manager->executeCommandAndWait(u8"declared_probe", CommandArguments(vn::appfw::tokenizeCommandLine(token)));
+        ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success) << token.as_std_str();
+        EXPECT_NE(result.message().as_std_str().find("usage: declared_probe"), std::string::npos);
+    }
+
+    EXPECT_EQ(DeclaredProbeCommand::s_count, 42u) << "help 不得执行命令";
+    EXPECT_EQ(manager->historyCount(), history_before) << "help 不是一次执行，不进入历史";
+
+    const auto plain = manager->executeCommandAndWait(u8"args_probe", CommandArguments(vn::appfw::tokenizeCommandLine(u8"--help")));
+    ASSERT_EQ(plain.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(plain.message(), String(u8"usage: args_probe"));
+}
+
+TEST_F(CommandArgumentsManagerTest, HelpLineAnswersTheUsageOrTheIndex)
+{
+    const auto usage = manager->executeCommandLineAsync(u8"help declared_probe").result();
+    ASSERT_EQ(usage.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_NE(usage.message().as_std_str().find("usage: declared_probe"), std::string::npos);
+
+    const auto index = manager->executeCommandLineAsync(u8"help").result();
+    ASSERT_EQ(index.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_NE(index.message().as_std_str().find("args_probe"), std::string::npos);
+    EXPECT_NE(index.message().as_std_str().find("declared_probe"), std::string::npos);
+
+    const auto unknown = manager->executeCommandLineAsync(u8"help no_such_command").result();
+    EXPECT_EQ(unknown.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(unknown.message().as_std_str().find("no_such_command"), std::string::npos);
+
+    EXPECT_EQ(manager->historyCount(), 0) << "help 从不执行命令";
+}
+
+TEST_F(CommandArgumentsManagerTest, HelpPathsNeverInstantiateACommand)
+{
+    CountingProbeCommand::s_constructions = 0;
+    ASSERT_TRUE(manager->registerCommand<CountingProbeCommand>(u8"counted_probe"));
+    ASSERT_EQ(CountingProbeCommand::s_constructions, 1) << "注册探针构造一次";
+
+    static_cast<void>(manager->commandInfos());
+    static_cast<void>(manager->commandParameters(u8"counted_probe"));
+    static_cast<void>(manager->commandUsage(u8"counted_probe"));
+    const auto help = manager->executeCommandAndWait(u8"counted_probe", CommandArguments(vn::appfw::tokenizeCommandLine(u8"--help")));
+    ASSERT_EQ(help.status(), vn::appfw::CommandStatus::Success);
+
+    EXPECT_EQ(CountingProbeCommand::s_constructions, 1) << "列表、帮助与 --help 都不得实例化命令";
+}
+
+TEST_F(CommandArgumentsManagerTest, ChildTypedValuesValidateAgainstTheChildDeclaration)
+{
+    ChildParentCommand::s_child = u8"declared_probe";
+    ChildParentCommand::s_args  = CommandArguments::fromValues({
+        { u8"length", 10.0 },
+        { u8"width", 20.0 },
+        { u8"height", 30.0 },
+    });
+
+    const auto result = manager->executeCommandAndWait(u8"child_parent");
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"--length 10 --width 20 --height 30 --unit mm --label box"))
+        << "the child received the canonical form of the values the parent passed, defaults included";
+    ASSERT_TRUE(DeclaredProbeCommand::s_length.has_value());
+    EXPECT_DOUBLE_EQ(*DeclaredProbeCommand::s_length, 10.0);
+    EXPECT_EQ(DeclaredProbeCommand::s_unit, String(u8"mm"));
+}
+
+TEST_F(CommandArgumentsManagerTest, ChildTokenArgumentsAreParsedLikeTheTextEntry)
+{
+    ChildParentCommand::s_child = u8"declared_probe";
+    ChildParentCommand::s_args  = CommandArguments(split(u8"corners 0,0,0 10,20,30"));
+
+    const auto result = manager->executeCommandAndWait(u8"child_parent");
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    ASSERT_TRUE(DeclaredProbeCommand::s_first.has_value());
+    EXPECT_DOUBLE_EQ(DeclaredProbeCommand::s_first->x, 0.0);
+    EXPECT_DOUBLE_EQ(DeclaredProbeCommand::s_first->y, 0.0);
+    EXPECT_DOUBLE_EQ(DeclaredProbeCommand::s_first->z, 0.0);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"corners --first 0,0,0 --second 10,20,30"))
+        << "a discriminant and positional points are parsed by the same validator as a typed line";
+}
+
+TEST_F(CommandArgumentsManagerTest, ChildInvalidArgumentsReachesTheParentUnchanged)
+{
+    CountingProbeCommand::s_constructions = 0;
+    ASSERT_TRUE(manager->registerCommand<CountingProbeCommand>(u8"counted_probe"));
+    ASSERT_EQ(CountingProbeCommand::s_constructions, 1) << "the registration probe is constructed once";
+
+    ChildParentCommand::s_child = u8"counted_probe";
+    ChildParentCommand::s_args  = CommandArguments::fromValues({ { u8"x", u8"ten" } });
+
+    const auto result = manager->executeCommandAndWait(u8"child_parent");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments) << "the child's refusal is not masked as Failed";
+    EXPECT_NE(result.message().as_std_str().find("parameter --x expects number"), std::string::npos);
+    EXPECT_NE(result.message().as_std_str().find("usage: counted_probe"), std::string::npos) << "the refusal carries the generated usage";
+    EXPECT_EQ(CountingProbeCommand::s_constructions, 1) << "validation precedes the factory: no child instance was built";
+}
+
+TEST_F(CommandArgumentsManagerTest, ChildRunsUnderItsOwnNameInHistoryAndEvents)
+{
+    std::vector<std::pair<String, String>> executed_records;
+    auto                                   executed = manager->executed.connect(
+        [&executed_records](vn::appfw::CommandManager&, vn::appfw::CommandExecutedEventArgs& args) {
+            executed_records.emplace_back(args.command()->name(), args.arguments().toString());
+        });
+
+    ChildParentCommand::s_child = u8"declared_probe";
+    ChildParentCommand::s_args  = CommandArguments::fromValues({ { u8"length", 1.0 }, { u8"width", 2.0 }, { u8"height", 3.0 } });
+
+    const auto result = manager->executeCommandAndWait(u8"child_parent");
+    executed.disconnect();
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    ASSERT_EQ(manager->historyCount(), 2) << "the child and its parent are two executions";
+    const auto child_entry = manager->historyAt(0);
+    ASSERT_TRUE(child_entry.has_value());
+    EXPECT_EQ(child_entry->name, String(u8"declared_probe"));
+    EXPECT_EQ(child_entry->args_record, String(u8"--length 1 --width 2 --height 3 --unit mm --label box"));
+    const auto parent_entry = manager->historyAt(1);
+    ASSERT_TRUE(parent_entry.has_value());
+    EXPECT_EQ(parent_entry->name, String(u8"child_parent"));
+
+    ASSERT_EQ(executed_records.size(), 2u);
+    EXPECT_EQ(executed_records[0].first, String(u8"declared_probe")) << "the child finishes first and reports itself";
+    EXPECT_EQ(executed_records[0].second, String(u8"--length 1 --width 2 --height 3 --unit mm --label box"));
+    EXPECT_EQ(executed_records[1].first, String(u8"child_parent"));
+}
+
+TEST_F(CommandArgumentsManagerTest, TypedChildNestingIsBoundedByTheChainBudget)
+{
+    const auto result = manager->executeCommandAndWait(u8"typed_self_nesting");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(result.message().as_std_str().find("too deep"), std::string::npos) << "the typed overload enforces the same nesting budget";
+}
+
+TEST_F(CommandArgumentsManagerTest, TheCommandLineBoundIsExact)
+{
+    String line(u8"declared_probe 1 2 3 --label ");
+    line += longText(8192 - line.size());
+    ASSERT_EQ(line.size(), 8192u);
+    EXPECT_EQ(manager->executeCommandLineAsync(line).result().status(), vn::appfw::CommandStatus::Success)
+        << "a line of exactly 8192 characters runs";
+
+    line += u8"x";
+    ASSERT_EQ(line.size(), 8193u);
+    const auto over = manager->executeCommandLineAsync(line).result();
+    EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(over.message().as_std_str().find("longer than 8192"), std::string::npos);
+    EXPECT_EQ(manager->historyCount(), 1) << "only the accepted line entered the history";
+}
+
+TEST_F(CommandArgumentsManagerTest, ATypedCallObeysTheSameBound)
+{
+    const auto at_bound = manager->executeCommandAndWait(
+        u8"declared_probe",
+        vn::appfw::CommandArguments::fromValues({ { u8"length", 1.0 }, { u8"width", 2.0 }, { u8"height", 3.0 }, { u8"label", longText(8189) } }));
+    EXPECT_EQ(at_bound.status(), vn::appfw::CommandStatus::Success) << "the value spellings sum to exactly 8192 characters";
+
+    const auto over = manager->executeCommandAndWait(
+        u8"declared_probe",
+        vn::appfw::CommandArguments::fromValues({ { u8"length", 1.0 }, { u8"width", 2.0 }, { u8"height", 3.0 }, { u8"label", longText(8190) } }));
+    EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments) << "fromValues cannot smuggle a longer command line past the bound";
+    EXPECT_NE(over.message().as_std_str().find("longer than 8192"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnUndeclaredCommandAlsoObeysTheCommandLineBound)
+{
+    const auto at_bound = manager->executeCommandAndWait(u8"args_probe", CommandArguments(std::vector<String>{ longText(8192) }));
+    ASSERT_EQ(at_bound.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(ArgsProbeCommand::s_count, 1u) << "one 8192-character token is exactly the bound";
+
+    ArgsProbeCommand::s_record.clear();
+    ArgsProbeCommand::s_count     = 0;
+    const auto over = manager->executeCommandAndWait(u8"args_probe", CommandArguments(std::vector<String>{ longText(8193) }));
+    EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(over.message().as_std_str().find("longer than 8192"), std::string::npos);
+    EXPECT_NE(over.message().as_std_str().find("usage: args_probe"), std::string::npos);
+    EXPECT_EQ(ArgsProbeCommand::s_count, 0u) << "the command never ran";
+}
+
+TEST_F(CommandArgumentsManagerTest, AnOverLongCommandLineIsRefusedBeforeTheCommandExists)
+{
+    CountingProbeCommand::s_constructions = 0;
+    ASSERT_TRUE(manager->registerCommand<CountingProbeCommand>(u8"counted_probe"));
+    ASSERT_EQ(CountingProbeCommand::s_constructions, 1) << "the registration probe is constructed once";
+
+    int  executing_count = 0;
+    int  executed_count  = 0;
+    auto executing       = manager->executing.connect([&executing_count](vn::appfw::CommandManager&, vn::appfw::CommandExecutingEventArgs&) { ++executing_count; });
+    auto executed        = manager->executed.connect([&executed_count](vn::appfw::CommandManager&, vn::appfw::CommandExecutedEventArgs&) { ++executed_count; });
+
+    const auto result = manager->executeCommandAndWait(u8"counted_probe", CommandArguments(std::vector<String>{ longText(8193) }));
+
+    executing.disconnect();
+    executed.disconnect();
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(result.message().as_std_str().find("longer than 8192"), std::string::npos);
+    EXPECT_NE(result.message().as_std_str().find("usage: counted_probe"), std::string::npos);
+    EXPECT_EQ(CountingProbeCommand::s_constructions, 1) << "no instance was built for the refused call";
+    EXPECT_EQ(executing_count, 0);
+    EXPECT_EQ(executed_count, 0);
+    EXPECT_EQ(manager->historyCount(), 0) << "the refused call enters no history";
+}
+
+TEST(CommandArgumentsTest, CommandResultCarriesNamedOutputs)
+{
+    vn::appfw::CommandResult result;
+    result.setOutput(u8"count", vn::appfw::CommandValue(7));
+    result.setOutput(u8"label", vn::appfw::CommandValue(u8"seven"));
+
+    ASSERT_EQ(result.outputs().size(), 2u);
+    ASSERT_TRUE(result.output<int>(u8"count").has_value());
+    EXPECT_EQ(*result.output<int>(u8"count"), 7);
+    ASSERT_TRUE(result.output<vn::String>(u8"label").has_value());
+    EXPECT_EQ(*result.output<vn::String>(u8"label"), vn::String(u8"seven"));
+    EXPECT_FALSE(result.output<double>(u8"count").has_value()) << "T must match the kind; a mismatch reads as absent";
+    EXPECT_FALSE(result.output<int>(u8"absent").has_value());
+
+    result.setOutput(u8"count", vn::appfw::CommandValue(8));
+    ASSERT_EQ(result.outputs().size(), 2u) << "setting one name replaces the value instead of appending a second one";
+    ASSERT_TRUE(result.output<int>(u8"count").has_value());
+    EXPECT_EQ(*result.output<int>(u8"count"), 8);
+}
+
+TEST_F(CommandArgumentsManagerTest, DeclaredOutputsTravelWithTheResult)
+{
+    const auto result = manager->executeCommandAndWait(u8"output_probe");
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    ASSERT_EQ(result.outputs().size(), 2u) << "the checked result keeps every declared value the command produced";
+    ASSERT_TRUE(result.output<int>(u8"count").has_value());
+    EXPECT_EQ(*result.output<int>(u8"count"), 7);
+    ASSERT_TRUE(result.output<vn::String>(u8"label").has_value());
+    EXPECT_EQ(*result.output<vn::String>(u8"label"), vn::String(u8"seven"));
+}
+
+TEST_F(CommandArgumentsManagerTest, AParentReadsAChildsDeclaredOutput)
+{
+    const auto result = manager->executeCommandAndWait(u8"output_relay");
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    ASSERT_TRUE(result.output<int>(u8"doubled").has_value()) << "the parent turned the child's declared count into its own output";
+    EXPECT_EQ(*result.output<int>(u8"doubled"), 14);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnUndeclaredOutputFailsTheExecution)
+{
+    OutputProbeCommand::s_variant = 1;
+
+    int  executed_count = 0;
+    auto executed       = manager->executed.connect([&executed_count](vn::appfw::CommandManager&, vn::appfw::CommandExecutedEventArgs& args) {
+        ++executed_count;
+        EXPECT_EQ(args.result().status(), vn::appfw::CommandStatus::Failed) << "the event carries the checked result";
+    });
+
+    const auto result = manager->executeCommandAndWait(u8"output_probe");
+    executed.disconnect();
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed) << "a value the command did not declare is a defect of the command";
+    EXPECT_NE(result.message().as_std_str().find("output 'extra' is not declared"), std::string::npos);
+    EXPECT_EQ(executed_count, 1);
+    ASSERT_EQ(manager->historyCount(), 1) << "the run happened; only its result was replaced";
+    const auto entry = manager->historyAt(0);
+    ASSERT_TRUE(entry.has_value());
+    EXPECT_EQ(entry->result.status(), vn::appfw::CommandStatus::Failed);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnOutputOfTheWrongKindFailsTheExecution)
+{
+    OutputProbeCommand::s_variant = 2;
+    const auto wrong_kind         = manager->executeCommandAndWait(u8"output_probe");
+    EXPECT_EQ(wrong_kind.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(wrong_kind.message().as_std_str().find("output 'count' is declared integer but produced text"), std::string::npos);
+
+    OutputProbeCommand::s_variant = 3;
+    const auto no_value           = manager->executeCommandAndWait(u8"output_probe");
+    EXPECT_EQ(no_value.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(no_value.message().as_std_str().find("output 'count' is declared integer but produced no value"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnAbsentDeclaredOutputIsNotAFailure)
+{
+    OutputProbeCommand::s_variant = 4;
+
+    const auto result = manager->executeCommandAndWait(u8"output_probe");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success) << "an output may be omitted; only the produced values are checked";
+    EXPECT_FALSE(result.output<int>(u8"count").has_value());
+    ASSERT_TRUE(result.output<vn::String>(u8"label").has_value());
+    EXPECT_EQ(*result.output<vn::String>(u8"label"), vn::String(u8"seven"));
+}
+
+TEST_F(CommandArgumentsManagerTest, TheLastValueOfARepeatedOutputWins)
+{
+    OutputProbeCommand::s_variant = 5;
+
+    const auto result = manager->executeCommandAndWait(u8"output_probe");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success) << "setOutput replaces, so the name still has one value";
+    ASSERT_EQ(result.outputs().size(), 1u);
+    ASSERT_TRUE(result.output<int>(u8"count").has_value());
+    EXPECT_EQ(*result.output<int>(u8"count"), 2);
+}
+
+TEST_F(CommandArgumentsManagerTest, OutputsOfACancelledRunAreKept)
+{
+    // test_nested_child reports the steps it completed when it returns a cooperative cancellation; the
+    // check is about the values, not the status, so a partial result keeps them.
+    OutputProbeCommand::s_variant = 6;
+
+    const auto result = manager->executeCommandAndWait(u8"output_probe");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Cancelled) << "the status stays the body's";
+    ASSERT_TRUE(result.output<int>(u8"count").has_value()) << "a cancelled run keeps the values it did produce";
+    EXPECT_EQ(*result.output<int>(u8"count"), 3);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnInvalidOutputDeclarationIsRefusedAtRegistration)
+{
+    for (int variant = 0; variant < 3; ++variant) {
+        InvalidOutputDeclarationCommand::s_variant = variant;
+        EXPECT_FALSE(manager->registerCommand<InvalidOutputDeclarationCommand>(vn::format(u8"invalid_output_{}", variant))) << "variant " << variant;
+    }
+}
+
+TEST_F(CommandArgumentsManagerTest, AnInstanceWithAnInvalidOutputDeclarationFailsItsFirstRun)
+{
+    // The instance entry has no registration step, so the run-time check is where its declaration is read.
+    InvalidOutputDeclarationCommand::s_variant = 0;
+    InvalidOutputDeclarationCommand command;
+
+    const auto result = manager->executeCommandAndWait(&command);
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(result.message().as_std_str().find("output 'x' is declared twice"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, AForwardedChildOutputMustBeDeclaredByTheParent)
+{
+    // ChildParentCommand returns the child's result untouched but declares no outputs, so the child's values are
+    // values the PARENT did not declare.
+    ChildParentCommand::s_child = u8"output_probe";
+    ChildParentCommand::s_args  = CommandArguments{};
+
+    const auto result = manager->executeCommandAndWait(u8"child_parent");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed) << "the parent's own declaration is the contract";
+    EXPECT_NE(result.message().as_std_str().find("output 'count' is not declared"), std::string::npos);
 }

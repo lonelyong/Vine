@@ -101,7 +101,7 @@ VN_APPFW_API String cliCommandListText(const CliListingContext& context, std::sp
  *
  * @details
  * - The schema is stable: `product`, `product_id`, `host { kind, capabilities }`, `commands []`. Each command carries
- *   name, group, description, owner, aliases, enabled, flags, requirements
+ *   name, group, description, owner, aliases, enabled, the generated `usage` text, flags, requirements
  *   (`needs_document`, `needs_view`, `document_types`, `host_capabilities`, `interactive`) and availability
  *   (`available`, `reason`, `detail`).
  *
@@ -110,5 +110,33 @@ VN_APPFW_API String cliCommandListText(const CliListingContext& context, std::sp
  * @return One compact JSON document.
  */
 VN_APPFW_API String cliCommandListJson(const CliListingContext& context, std::span<const CliCommandRow> rows);
+
+/**
+ * @brief Formats a command result as the console's human-readable text block.
+ *
+ * @details
+ * - The message comes first; when it is empty, a non-success status gets a one-line fallback, so a result with nothing
+ *   to say still reads as a failure rather than as silence.
+ * - Then one `name: value` line per declared output, in the order the command produced them, with the value's
+ *   canonical text (CommandValue::toString()). A successful command that produced no message and no output renders as
+ *   an empty string, exactly as results rendered before declared outputs existed.
+ * - This is the HUMAN rendering. A machine-readable document is backlog (`.ai/backlog/appfw-cli.md` T1), and
+ *   `CommandResult::data()` is never part of either channel.
+ *
+ * @param result Result to render.
+ * @return The text block, ending with a newline; empty when there is nothing to say.
+ */
+VN_APPFW_API String cliResultText(const CommandResult& result);
+
+/**
+ * @brief Writes cliResultText() to stdout on success and to stderr otherwise.
+ *
+ * @details
+ * - One writer for both the one-shot entry and the REPL, so the two modes cannot disagree about which stream a result
+ *   belongs on or about how its declared outputs are shown.
+ *
+ * @param result Result to write.
+ */
+VN_APPFW_API void cliPrintResult(const CommandResult& result);
 
 VN_APPFW_NS_END

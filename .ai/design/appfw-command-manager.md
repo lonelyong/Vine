@@ -98,7 +98,7 @@ Chain ── vector<Command*> commands (the stack, innermost at the tail)
 
 ### 2.5 Arguments travel with the execution
 
-The name entry carries no caller data and the instance entry carries it in fields; the difference is the **source**, not two mechanisms: the framework tokenises once and hands the tokens to `context.arguments()` with the execution frame, and the meaning belongs to the command (see `appfw-command-arguments.md`).
+The name entry carries no caller data and the instance entry carries it in fields; the difference is the **source**, not two mechanisms: the framework tokenises once and hands the tokens to `context.arguments()` with the execution frame; what they mean is a declared command's parameter table, and the command's own code when it declares none (see `appfw-command-arguments.md` §2.1).
 
 ### 2.6 Aliases are names, and a name resolves to one command
 
@@ -158,10 +158,10 @@ The name entry carries no caller data and the instance entry carries it in field
 ### 3.1.5 F5 History
 
 - **Behaviour**: when the `deque` reaches `maxHistoryEntries()` (1024) it `pop_front()`s; `historyAt(0)` is the oldest entry kept.
-- **Constraints** (C5): history keeps value snapshots only; the `std::any` of `CommandResult::data()` is not stored.
+- **Constraints** (C5): history keeps value snapshots only; neither the `std::any` of `CommandResult::data()` nor the declared output values are stored.
 - **Requirements** (R5): a command object may be destroyed as soon as its coroutine returns; history holds no pointer.
 - **Acceptance** (T5): the `CommandManager_*History*` cases.
-- **Caveat** (N5): only a bounded number of entries makes the byte count bounded with it.
+- **Caveat** (N5): the entry count bounds how many records are kept and one command line is bounded (`appfw-command-arguments.md` F14), so the kept history text is bounded with it; a declared command's record goes past the bound only by its own `--name ` prefixes and defaults.
 
 ### 3.1.6 F6 Disabling
 
@@ -320,9 +320,9 @@ The four entries, the chain model, exclusion, cancel / drain, history, disabling
 
 ### 9.2 Known gaps / backlog
 
-- Arguments are tokens only: no declarations, types, defaults or required flags, and an unknown or repeated argument is reported by the command itself; see `.ai/backlog/appfw-command-arguments.md`.
+- Declared command parameters are in the tree (`Command::parameterSets()`, validated before instantiation; ABI 16u), generated help and completion are too (ABI 17u), and so are typed child arguments (ABI 18u): parsing, defaults, parameter sets, typed values, generated prompts, `--help` / `help <command>`, declaration-driven completion and `executeChild(name, args)` are `appfw-command-arguments.md` F7-F13.
 - Exclusion is not an entry lock; an ordinary top-level command admitted while it runs can still coexist with it.
-- `CommandExecutionContext::executeChild(name)` carries no arguments: a parent that has to pass tokens constructs the child instance itself (`executeChild(unique_ptr<Command>)`). A name overload appends a vtable slot and has no consumer yet; see `.ai/backlog/appfw-command-arguments.md` (T7).
+- `CommandExecutionContext::executeChild(name)` and `executeChild(name, args)` cover a registered child; a child the parent parameterises itself still uses `executeChild(unique_ptr<Command>)`, which carries no validation.
 - The read-modify-write of the disable preference is not atomic (only the UI thread calls it, so there is no mutex); disabling or unregistering a command does not change the registry layout, and a plugin that registers again comes back with its preference.
 
 ### 9.3 Compatibility / migration

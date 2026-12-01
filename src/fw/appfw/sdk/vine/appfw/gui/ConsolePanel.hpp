@@ -4,6 +4,8 @@
 
 #include <vine/Signal.hpp>
 
+#include <vine/appfw/Command.hpp>
+
 #include "ConsoleTheme.hpp"
 #include "Control.hpp"
 
@@ -23,6 +25,12 @@ struct ConsoleCommandEntry {
     std::vector<String> aliases;
     /// Owning plugin name shown as "source: name" (empty = host commands).
     String source;
+    /// Declared parameter sets cached at registration (empty when the command declares none).
+    ///
+    /// Completion reads this to offer `--name` / `-s`, a Choice parameter's values and a File or
+    /// Directory parameter's paths; the same table dispatch validates against, so a suggestion is a
+    /// spelling the parser accepts.
+    std::vector<CommandParameterSet> parameter_sets;
 };
 
 /**

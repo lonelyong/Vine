@@ -291,5 +291,57 @@
         <source>”.</source>
         <translation>”的文档。</translation>
     </message>
+    <message>
+        <source>Document type id (show_document_types lists them)</source>
+        <translation>文档类型 id（用 show_document_types 查看）</translation>
+    </message>
+    <message>
+        <source>No document type was given</source>
+        <translation>没有给出文档类型</translation>
+    </message>
+    <message>
+        <source>No document type is registered as &apos;</source>
+        <translation>没有已登记为 &apos;</translation>
+    </message>
+    <message>
+        <source>; registered types: </source>
+        <translation>；已登记的类型：</translation>
+    </message>
+    <message>
+        <source>Document type &apos;</source>
+        <translation>文档类型 &apos;</translation>
+    </message>
+    <message>
+        <source>&apos; can only be opened from a payload, not created</source>
+        <translation>&apos; 只能由载荷打开，不能新建</translation>
+    </message>
+    <message>
+        <source>&apos; refused to create a document</source>
+        <translation>&apos; 拒绝创建文档</translation>
+    </message>
+    <message>
+        <source>The new document could not be made current</source>
+        <translation>新文档无法设为当前文档</translation>
+    </message>
+    <message>
+        <source>Create a document of the given type and make it current</source>
+        <translation>按给定类型新建文档并设为当前文档</translation>
+    </message>
+    <message>
+        <source>There is no document to save</source>
+        <translation>没有可保存的文档</translation>
+    </message>
+    <message>
+        <source>The document has no source to save to</source>
+        <translation>该文档没有可保存到的来源</translation>
+    </message>
+    <message>
+        <source>The document could not be saved to its source</source>
+        <translation>无法将文档保存到其来源</translation>
+    </message>
+    <message>
+        <source>Save the current document to its source</source>
+        <translation>将当前文档保存到其来源</translation>
+    </message>
 </context>
 </TS>

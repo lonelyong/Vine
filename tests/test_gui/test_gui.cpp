@@ -10506,6 +10506,56 @@ TEST(UserIOTest, NotApplicableTypedInTheConsoleIsAHintNotAnError)
     cm->unregisterCommand(name);
 }
 
+// `--help` / `help <name>` 是框架生成的答案（Success 加消息），命令本身什么都不打印：控制台
+// 必须把这条消息显示出来（旧的完成回调只在失败时回写），并且 help 不产生一次执行。
+TEST(UserIOTest, HelpAnswersTheGeneratedUsageOnTheConsole)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
+
+    const auto name = vn::String(u8"dummy");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<DummyCommand>(name));
+    cm->clearHistory();
+
+    const auto deadline   = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto count_text = [&](const QString& needle) {
+        int count = 0;
+        for (QTextBlock block = output->document()->begin(); block.isValid(); block = block.next()) {
+            if (block.text().contains(needle)) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    const auto wait_for_count = [&](const QString& needle, int wanted) {
+        while (count_text(needle) < wanted) {
+            ASSERT_TRUE(app->mainThreadDispatcher()->deliverPostedCalls());
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "等待控制台输出超时";
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    };
+
+    panel.lineEntered.trigger(vn::String(u8"help dummy"));
+    wait_for_count(QStringLiteral("usage: dummy"), 1);
+
+    // 命名入口的同一条规则：第一个参数就是 --help。
+    panel.lineEntered.trigger(vn::String(u8"dummy --help"));
+    wait_for_count(QStringLiteral("usage: dummy"), 2);
+
+    EXPECT_EQ(cm->historyCount(), 0) << "help 是查询，不进入执行历史";
+
+    bindConsole(app, nullptr);
+    cm->unregisterCommand(name);
+}
+
 // 命令集合变化要能通知出去：缓存的列表（控制台补全）靠它刷新。旧的
 // register/unregister 不发任何事件，绑定控制台之后注册的命令永远进不了补全。
 TEST(UserIOTest, CommandsChangedReportsRegistryAndAliasEdits)

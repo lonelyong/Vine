@@ -1,6 +1,7 @@
 ﻿#include <vine/appfw/Command.hpp>
 
 #include <algorithm>
+#include <span>
 #include <utility>
 
 #include <vine/appfw/Application.hpp>
@@ -44,6 +45,24 @@ void CommandResult::setData(std::any data)
     data_ = std::move(data);
 }
 
+std::span<const std::pair<String, CommandValue>> CommandResult::outputs() const noexcept
+{
+    return outputs_;
+}
+
+void CommandResult::setOutput(const String& name, CommandValue value)
+{
+    // Set, not append: a name names one value, so setting it twice keeps the last one instead of
+    // producing a table with two answers for one question.
+    for (auto& entry : outputs_) {
+        if (entry.first == name) {
+            entry.second = std::move(value);
+            return;
+        }
+    }
+    outputs_.emplace_back(name, std::move(value));
+}
+
 String CommandContext::documentType() const
 {
     // Read from the target, never stored: the document is the one owner of its type id, and a second copy beside it
@@ -63,6 +82,20 @@ CommandContext makeCommandContext(Application* application, const CommandTarget&
         }
     }
     return context;
+}
+
+std::vector<CommandParameterSet> Command::parameterSets() const
+{
+    // No declaration: the command keeps reading raw tokens() and nothing about its invocations
+    // changes (see the note in Command.hpp).
+    return {};
+}
+
+std::vector<CommandOutput> Command::outputs() const
+{
+    // No result contract: the command may still set data() for its host, but it cannot feed another
+    // command through a named value without declaring it.
+    return {};
 }
 
 CommandAvailability CommandRequirements::evaluate(const CommandContext& context) const

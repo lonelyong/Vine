@@ -88,28 +88,9 @@ CliExitCode exitCodeFor(CommandStatus status)
     case CommandStatus::Failed: return CliExitCode::Failed;
     case CommandStatus::NotApplicable: return CliExitCode::NotApplicable;
     case CommandStatus::Cancelled: return CliExitCode::Cancelled;
+    case CommandStatus::InvalidArguments: return CliExitCode::Usage;
     }
     return CliExitCode::Failed;
-}
-
-/// Prints a command result: the message goes to stdout on success, to stderr otherwise.
-void printResult(const CommandResult& result)
-{
-    const bool success = result.status() == CommandStatus::Success;
-    std::ostream& stream = success ? std::cout : std::cerr;
-
-    if (!result.message().empty()) {
-        stream << result.message().as_std_str() << '\n';
-    }
-    else if (!success) {
-        switch (result.status()) {
-        case CommandStatus::NotApplicable: stream << "the command does not apply here\n"; break;
-        case CommandStatus::Cancelled: stream << "the command was cancelled\n"; break;
-        case CommandStatus::Failed:
-        case CommandStatus::Success: stream << "the command failed\n"; break;
-        }
-    }
-    stream.flush();
 }
 
 /// Builds the listing header facts from the running application.
@@ -231,7 +212,7 @@ vn::async::Task<void> CliApplication::started()
             co_return;
         }
         const CommandResult result = co_await commandManager()->executeCommandAsync(String(u8"repl"), CommandTarget{});
-        printResult(result);
+        cliPrintResult(result);
         exit(static_cast<int>(exitCodeFor(result.status())));
         co_return;
     }
@@ -247,7 +228,7 @@ vn::async::Task<void> CliApplication::started()
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
         const CommandResult result =
             co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
-        printResult(result);
+        cliPrintResult(result);
         exit(static_cast<int>(exitCodeFor(result.status())));
         co_return;
     }

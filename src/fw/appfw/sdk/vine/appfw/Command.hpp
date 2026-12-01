@@ -5,7 +5,10 @@
 #include <any>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <stop_token>
+#include <utility>
 #include <vector>
 
 #include <vine/Object.hpp>
@@ -156,14 +159,34 @@ enum class CommandStatus : std::uint8_t
      * implement, which the command checks at the start of its body.
      */
     NotApplicable,
+
+    /**
+     * @brief The invocation does not match the command's declaration.
+     *
+     * Dispatch refused the argument grammar before the command was instantiated: an unknown or
+     * duplicated parameter, a missing required one, a value of the wrong kind, a second parameter-set
+     * discriminant. It is a CALLER error, not a command fault - the command body never produces it.
+     * The message carries the problem and the generated usage; the CLI maps it to its usage exit code,
+     * and no history entry or executing/executed event exists for the run.
+     *
+     * Appended after NotApplicable on purpose: the numeric values of the other enumerators are part of
+     * the plugin ABI.
+     */
+    InvalidArguments,
 };
 
 /**
  * @brief Result returned by Command::execute().
  *
  * Carries the execution status, an optional message describing the outcome
- * (usually set on failure), and optional business data produced by the
- * command. succeeded() reports whether the command completed successfully.
+ * (usually set on failure), the named values produced for the command's
+ * declared outputs (Command::outputs()), and optional opaque business data for
+ * the host. succeeded() reports whether the command completed successfully.
+ *
+ * The two payload channels answer different questions: a declared output is a
+ * named CommandValue the framework checks against the declaration and a parent
+ * reads with output<T>(); data() is a std::any a host may fill with whatever it
+ * understands, and it is never an argument channel or a declared output.
  */
 class VN_APPFW_API CommandResult {
   public:
@@ -206,8 +229,9 @@ class VN_APPFW_API CommandResult {
     /**
      * @brief Returns the business data produced by the command.
      *
-     * Empty when the command produced no data. Retrieve the typed value with
-     * std::any_cast<T>.
+     * This is an opaque host payload, never an argument channel and never a declared output: a
+     * command that feeds another one declares named outputs (Command::outputs()) and the parent reads
+     * them with output<T>(). Empty when the command produced no data.
      *
      * @return The data.
      */
@@ -220,10 +244,66 @@ class VN_APPFW_API CommandResult {
      */
     void setData(std::any data);
 
+    /**
+     * @brief Returns the named values the command produced for its declared outputs.
+     *
+     * @details
+     * - Every value here was set with setOutput() and checked against Command::outputs() before the
+     *   result reached this caller, the executed event or the history: the name is declared and the
+     *   value holds the declared kind.
+     * - A declared output may be absent from the result; absence is a legal answer and output<T>()
+     *   reads it as std::nullopt.
+     * - The status is the body's, not the table's: a Failed or Cancelled result keeps the values it did
+     *   produce - the part a cancelled run got through - checked like any other.
+     *
+     * @return A borrowed view over the produced values, in first-set order (setting a name again keeps
+     *         its place); valid until this result is modified or destroyed.
+     */
+    std::span<const std::pair<String, CommandValue>> outputs() const noexcept;
+
+    /**
+     * @brief Sets one named result value.
+     *
+     * @details
+     * - The name must be one the command declares in Command::outputs() and the value must hold the
+     *   declared kind. The framework checks both after the body returns: a result that breaks either
+     *   is reported as Failed with the problem, replacing the body's own status and message, so a
+     *   command that contradicts its own declaration is caught instead of reaching a parent as an
+     *   untrustworthy value.
+     * - Setting the same name twice replaces the earlier value.
+     *
+     * @param name Declared output name.
+     * @param value Value to store.
+     */
+    void setOutput(const String& name, CommandValue value);
+
+    /**
+     * @brief Returns one declared output value.
+     *
+     * @details
+     * - `T` must match the declared kind: `String` for a text, file or directory output; `int` for an
+     *   integer; `double` for a number; `math::Point3d` for a point. A mismatch is a bug in the
+     *   caller, not a user error, and answers `std::nullopt`.
+     *
+     * @param name Declared output name.
+     * @return The value, or `std::nullopt` when the output is absent or holds another kind.
+     */
+    template <typename T>
+    std::optional<T> output(const String& name) const
+    {
+        for (const auto& entry : outputs_) {
+            if (entry.first == name) {
+                return commandValueAs<T>(entry.second);
+            }
+        }
+        return std::nullopt;
+    }
+
   private:
     CommandStatus status_ = CommandStatus::Success;
     String        message_;
     std::any      data_;
+    std::vector<std::pair<String, CommandValue>> outputs_;
 };
 
 /**
@@ -526,7 +606,179 @@ class VN_APPFW_API CommandExecutionContext {
      * @return The arguments of this execution.
      */
     virtual const CommandArguments& arguments() const = 0;
+
+    /**
+     * @brief Starts a registered child command by name with arguments, as part of this execution.
+     *
+     * @details
+     * - The value shape of executeChild(const String&): the child is created through the registry, joins this
+     *   execution's chain (sharing its cancellation source) and bypasses the serialization gate exactly like the
+     *   name overload.
+     * - `args` goes through the same validator as every other dispatch: tokens are parsed against the child's
+     *   declaration and typed values from CommandArguments::fromValues() are checked against it, so a parent passes
+     *   what it computed instead of formatting text the child would have to parse again. The child reads the
+     *   canonical record and the converted values, defaults included.
+     * - Never prompts: the parent is already running, so a missing required parameter answers
+     *   CommandStatus::InvalidArguments instead of asking (C7).
+     * - The child appears in executing/executed and in the history under its own name, with the canonical record the
+     *   validator produced.
+     *
+     * @param name Registered child command name.
+     * @param args Arguments of the child; copied before this call returns, so a temporary is safe.
+     * @return The child's execution outcome; Failed when the name is not registered, when the factory fails, or when
+     *         the chain is already maxChainDepth() commands deep. A child's InvalidArguments reaches the parent
+     *         unchanged.
+     * @note Declared after arguments() on purpose: appending a virtual keeps the slot indices of implementations
+     *       compiled against an older header.
+     */
+    virtual vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args) = 0;
 };
+
+/**
+ * @brief The kind of value a declared parameter or output carries.
+ *
+ * @details
+ * - The kind is a fact of the DECLARATION, not of the token: dispatch converts and validates the
+ *   text (or the caller's typed value) with it, and the command reads the converted value.
+ * - `Choice` is text restricted to CommandParameter::choices, which is how a mode keyword becomes a
+ *   declaration fact instead of a hand-written comparison in every command.
+ * - The kind also names the UserIO call a generated prompt uses, so adding one is both a grammar and a
+ *   prompt decision (see appfw-command-arguments.md F10).
+ * - A declared output (CommandOutput) uses the same kind set; `Choice` is not a valid output kind
+ *   because an output has no list to choose from, and a produced value must hold the declared kind
+ *   exactly.
+ * - `std::uint8_t` under the hood: the value crosses the plugin boundary inside a parameter table.
+ */
+enum class CommandParameterKind : std::uint8_t
+{
+    /// Any text; prompted with UserIO::getStringAsync().
+    String,
+
+    /// A whole number; prompted with UserIO::getIntAsync().
+    Integer,
+
+    /// A finite number; prompted with UserIO::getDoubleAsync().
+    Double,
+
+    /// Three finite numbers written `x,y,z`; prompted with UserIO::getPoint3dAsync().
+    Point3d,
+
+    /// A file path; prompted with UserIO::getFileAsync().
+    File,
+
+    /// A directory path; prompted with UserIO::getDirAsync().
+    Directory,
+
+    /// One of `choices`, matched case-insensitively; prompted as text.
+    Choice,
+};
+
+/**
+ * @brief One parameter a command declares.
+ *
+ * @details
+ * - The declaration is the grammar: dispatch parses the tokens (or validates the caller's values) by
+ *   it, refuses a call that does not fit with CommandStatus::InvalidArguments, and fills defaults; the
+ *   command reads the converted value through CommandArguments::value<T>().
+ * - A parameter with `position >= 0` may be given positionally; every parameter may be given by
+ *   `--name value` (or `--name=value`), and by `-s value` when `short_name` is set.
+ * - `required` means every call must provide it; a required parameter has no default, and registration
+ *   refuses the pair.
+ */
+struct CommandParameter
+{
+    /// Name typed after `--`; non-empty, without whitespace, and must not start with '-'.
+    String name;
+
+    /// One-character option name typed after a single '-'; 0 = none.
+    char8_t short_name{ 0 };
+
+    /// What a token is converted to and validated against.
+    CommandParameterKind kind{ CommandParameterKind::String };
+
+    /// Position of a positional token (0-based, unique within the set); -1 = named only.
+    int position{ -1 };
+
+    /// Whether every call must provide the parameter; implies no default.
+    bool required{ false };
+
+    /// Value used when an optional parameter is absent; empty = none.
+    std::optional<CommandValue> default_value;
+
+    /// Human-readable text: the prompt of a generated prompt and the usage line.
+    String description;
+
+    /// Accepted spellings for CommandParameterKind::Choice, in canonical order; empty otherwise.
+    std::vector<String> choices;
+};
+
+/**
+ * @brief One result value a command declares.
+ *
+ * @details
+ * - The declaration is the contract a parent command or a host reads a result with: the body sets the
+ *   value by this name (CommandResult::setOutput()) and the framework checks every produced value
+ *   against this kind before the result reaches a caller, the executed event or the history.
+ * - An output is never required: a result may omit a declared value, and a reader then gets
+ *   std::nullopt (a "find" command that found nothing produces nothing).
+ * - The name is one token (no whitespace, no leading '-'), like a parameter name, and is unique within
+ *   the table; `Choice` is refused as a kind because an output has no list to choose from. A registered
+ *   command with an invalid table is refused at registration; an unregistered instance fails its
+ *   first execution.
+ */
+struct CommandOutput
+{
+    /// Name a caller reads the value with (CommandResult::output<T>()); non-empty, one token.
+    String name;
+
+    /// The kind the produced value must hold exactly.
+    CommandParameterKind kind{ CommandParameterKind::String };
+};
+
+/**
+ * @brief One spelling of a command's parameters: a discriminant plus its parameter table.
+ *
+ * @details
+ * - `name` is the discriminant token; dispatch matches it case-insensitively at the first token and
+ *   consumes it. At most one set is `is_default`: its discriminant may be omitted, the canonical record
+ *   omits it, and it is the set a call without a set token uses.
+ * - A set that is not the default must name itself, or no call could ever select it.
+ * - A command with one spelling returns one set and need not mark it default: a call with no
+ *   discriminant selects it when it is the only set (registration treats a single unnamed set as the
+ *   default one).
+ */
+struct CommandParameterSet
+{
+    /// Discriminant spelling; may be empty when the set is the default and the only set.
+    String name;
+
+    /// Whether this set applies when the call names none; at most one set is default.
+    bool is_default{ false };
+
+    /// Human-readable text for the usage line.
+    String description;
+
+    /// Parameters of this set, in declaration (= canonical) order.
+    std::vector<CommandParameter> parameters;
+};
+
+/**
+ * @brief Generates the usage text of a command from its declaration.
+ *
+ * @details
+ * - One line per parameter set: `usage: name [set] <parameter> ...`, where a parameter is rendered as the
+ *   token the parser accepts - its kind, its choices, a `?` when optional and its default value - and the
+ *   default set is marked `(default)`.
+ * - The text is generated from the declaration and never hand-written, so help, the listing and the
+ *   InvalidArguments message cannot drift from the grammar.
+ * - An undeclared command renders `usage: name`: it declares no parameters, and the line names the one
+ *   thing the framework knows about the call.
+ *
+ * @param command_name Name the usage starts with.
+ * @param sets         Declared parameter sets; empty for a command that declares none.
+ * @return The usage text, one line per set.
+ */
+VN_APPFW_API String commandUsageText(const String& command_name, std::span<const CommandParameterSet> sets);
 
 /**
  * @brief Base class of all user operations.
@@ -641,6 +893,51 @@ class VN_APPFW_API Command : public Object {
      * @return A task yielding the execution outcome.
      */
     virtual vn::async::Task<CommandResult> execute(CommandExecutionContext* context) = 0;
+
+    /**
+     * @brief Declares the parameters this command accepts, one or more spellings.
+     *
+     * @details
+     * - This is the grammar every invocation entry validates against: dispatch converts tokens (or
+     *   the caller's typed values) with it, fills the defaults, refuses a call that does not fit
+     *   with CommandStatus::InvalidArguments and hands the canonical form to the body.
+     * - The table is registration data: it is read once by the registration probe and cached, so
+     *   listing, help and completion never instantiate a command. Keep it cheap and constant.
+     * - The default declares nothing: the command keeps reading raw tokens() itself, exactly as
+     *   before declarations existed. A declaration adds meaning; it never removes the old reading.
+     * - An invalid declaration (duplicate names, a required parameter with a default, a default of
+     *   the wrong kind, a reserved `--help` / `-h`) is refused at registration.
+     *
+     * @return The parameter sets; empty when the command declares none.
+     * @note Declared after execute() on purpose: appending a virtual keeps the slot indices of
+     *       implementations compiled against an older header (the plugin ABI still moves, because
+     *       the manager CACHES this table in CommandInfo).
+     */
+    virtual std::vector<CommandParameterSet> parameterSets() const;
+
+    /**
+     * @brief Declares the result values this command produces.
+     *
+     * @details
+     * - This is the contract a parent command or a host reads a result with: the body sets each value by
+     *   name (CommandResult::setOutput()) and the framework checks every produced value against this
+     *   table before the result reaches a caller, the executed event or the history. An undeclared name,
+     *   a value of another kind, a value with no content, and an invalid table are defects of the
+     *   COMMAND - its own two halves disagreeing - so the result is reported as Failed with the problem
+     *   instead of being handed on half-trusted (appfw-command-arguments.md C15, R13).
+     * - A declared value may be absent from a result: absence is a legal answer and reads as
+     *   std::nullopt (unlike a parameter, an output has no `required`).
+     * - Unlike parameterSets(), this table is NOT cached: nothing reads an output before the run, so the
+     *   run itself is the one reader and the one place the table is checked. A listing or JSON contract
+     *   for outputs arrives with the text-pipeline backlog item that needs it.
+     * - The declaration is data: keep it cheap and constant. A registered command whose table is invalid
+     *   is refused at registration; an unregistered instance fails its first execution.
+     *
+     * @return The declared outputs; empty when the command declares none.
+     * @note Declared after parameterSets() on purpose: appending a virtual keeps the slot indices of
+     *       implementations compiled against an older header.
+     */
+    virtual std::vector<CommandOutput> outputs() const;
 };
 
 VN_APPFW_NS_END

@@ -1,53 +1,101 @@
 # appfw's command arguments
 
-> **Status**: current
-> **Last verified**: 2026-11-03
-> **Scope**: tokenising one line of text, the argument carrier, the path they travel, the replayable form recorded in history and events, and the empty-line rule; how a command interprets its arguments is not this page.
-> **Sources**: `CommandArguments.hpp`, `CommandManager.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`.
-> **Backlog**: `.ai/backlog/appfw-command-arguments.md` (declared parameters, help / completion, asking for a missing argument, object arguments, an upper length bound).
+> **Status**: living (F1-F4 and F7-F15 are in the tree)
+> **Last verified**: 2026-12-01
+> **Scope**: tokenising one line of text; the declared parameter model (kinds, parameter sets); the three carriers (text tokens, typed values, an instance); dispatch validation, defaults and the prompting policy; the invocation entries and their prompt / error / exit behaviour; help, completion and the canonical record; declared outputs and the result-to-input boundary. Object parameters, a text pipeline, units and dimensions are not covered.
+> **Sources**: `Command.hpp`, `CommandArguments.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `CliApplication.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`
+> **Backlog**: `.ai/backlog/appfw-command-arguments.md`
 
 ## 1. Overview
 
 ### 1.1 Problem and background
 
-The name entries (console, ribbon, shortcut, macro) carry no caller data of their own, while the instance entry carries it in fields; so every command that needs input either asks the user itself or leaves the host to split the words — and then the quoting rules, the error format and the history grow one copy each.
-History records names only, so `open a` and `open b` are two records nothing can tell apart.
+The carrying mechanism came first: one line is tokenised once, the tokens travel with the execution frame, and `toString()` is a replayable record. Without a declaration, what a command *means* by its tokens is its own code: before this model landed, `test_createbox` parsed two spellings by hand, asked through `UserIO` for what was missing, wrote its own usage and decided how an error read. Three consequences followed.
+
+- Every parameterised command copied the same parse / prompt / usage / error-text triple, and the copies drifted: only the quoting dialect was shared.
+- No consumer could describe a command's parameters before it ran, so there was no generated help, no parameter completion and no parameter column in a listing.
+- The declarations that already existed (`CommandRequirements`, `CommandFlags`) answered "may this run", not "is this call well formed"; the second question had no owner.
+
+The invocation entries were uneven. The console text entry (`executeCommandLineAsync()`) tokenises; the CLI's one-shot path and every C++ caller use the name entry with an already-built `CommandArguments`; a parent may hand an instance to `executeCommandAsync(Command*)` or `executeChild(unique_ptr<Command>)`. All of them shared the carrier but not a validator, and a malformed invocation reached the caller as `CommandStatus::Failed` - which the CLI mapped to exit 1, while the CLI's own grammar errors exit 2.
+
+`CommandResult::data()` is a `std::any` and no command in the tree sets it. It names no contract, so it cannot serve as a channel between two commands: a parent could only guess at a child's payload with `any_cast`. F15 adds the declared half: a command names each value it may produce and the kind it holds, the body sets it by name, and the framework checks every produced value before the result leaves the manager.
 
 ### 1.2 Goals
 
-- One line of text is tokenised by one set of rules (quotes, backslashes) shared by the console, the startup arguments, macro replay and the tests.
-- Arguments travel with the execution frame, are immutable while it runs, and an empty argument list is an empty container.
-- A command interprets its own arguments; the framework does not declare, validate or set them.
-- History and events record the canonical, replayable form.
+- One declaration per command (kind, required, default, choices, position, short name, description, parameter set) that drives parsing, defaults, prompting, help, completion and the listing.
+- One validator for every entry: text tokens, typed values and the name entry produce the same canonical arguments and the same refusal text.
+- A closed typed value vocabulary (`CommandValue`) shared by parameters and declared outputs; `std::any` is not a command-to-command channel.
+- A declared output contract: named, typed result values a parent reads by name, checked once where every run reports its result.
+- Prompting only where it belongs: the text entry in an interactive host. Every programmatic entry refuses a missing required parameter with the usage text.
+- A distinct `InvalidArguments` outcome, so the CLI keeps exit 2 for a malformed command line and exit 1 for a command that ran and failed.
+- A canonical record (history and events) that replays to the same values, whichever entry produced it.
 
 ### 1.3 Non-goals
 
-- No declared parameters (type / default / required), help, completion or **generated** prompts for a missing argument — see the backlog; a command asking through `UserIO` itself is allowed (F5).
-- No interpretation of `--`, `-l10` or `--name=value`: the tokeniser only splits words, and the meaning belongs to the command.
-- No object references (id / name), units or dimensions.
+- Object parameters (a document, view or plugin named by a stable id and resolved at dispatch): backlog T4.
+- A text pipeline (`a | b`): composition happens through child commands and their declared outputs (§2.10, F15); the pipeline itself is backlog T9.
+- Units and dimensions, environment or configuration-file defaults.
+- A generated parameter panel (Blender's redo panel): no consumer (G8).
+- Object streams or tables flowing between commands.
 
 ### 1.4 One-paragraph conclusion
 
-**The framework tokenises once and hands one set of tokens along with the execution; the command interprets them; history records the canonical text that tokenises back into the same tokens.**
+**A command states its parameters once, as data cached at registration; every entry validates through one function into one canonical carrier that holds typed values; the text entry in an interactive host is the only one that asks for what is missing; a malformed invocation is `InvalidArguments`, never a failed command; a command names the values it produces, checked once where its result is reported; and a command that feeds another does so by running it as a child and reading its declared outputs, not by turning `data()` into arguments.**
 
 ## 2. Design Points
 
-2.1 **Tokenising belongs to the framework, meaning belongs to the command**: quoting and escaping are global conventions, and a copy per command would inevitably fork; but "what `-l 10` means" is the command's grammar, which the framework does not guess.
-The tokeniser does not interpret `--`; it is an ordinary token.
+2.1 **Tokenising is lexical and framework-wide; interpreting tokens belongs to the declaration, or to the command when there is none**: quoting and escaping are global conventions and a copy per command forks the dialect; but "what `-l 10` means" is a grammar, and a grammar has an owner. A declared command's grammar is its declaration; an undeclared command keeps reading `tokens()` itself.
+Why: G1 (one definition of the dialect) and G6 (one tokeniser, one dialect). Paying: G4 - `tokens()` must stay meaningful for undeclared commands, so the framework keeps two readings of one argument list; a declaration adds meaning, it never removes the old reading.
+Boundary: the tokeniser interprets nothing, including `--`; the parser (dispatch) interprets the declaration's grammar.
 
-2.2 **The carrier holds tokens only**: `CommandArguments` has value semantics and is immutable, and an empty argument list is an empty container rather than nullptr; it carries no name, no pointer and no type information, and does not keep the original line (`toString()` can already reconstruct it).
+2.2 **The carrier holds canonical tokens and typed values**: `CommandArguments` keeps the token view for undeclared commands and for replay, and gains a name-keyed value view built by the validator when the command declares parameters. It has value semantics, is immutable during the execution and is destroyed with the frame.
+Why: G4 (one carrier, one lifetime) and G10 (nothing outlives its frame). Paying: G10 - the type grows by a map, so its layout is part of the plugin ABI.
+Boundary: it carries no command name, no type information beyond `CommandValue`, and no reference into the declaration.
 
-2.3 **Passing happens once, at dispatch**: the text entry tokenises and gives the first token to name resolution, copying the rest into the execution frame; all three name entries accept arguments, the instance entry does not (its fields are its arguments).
+2.3 **Passing happens once, at dispatch**: all entries funnel into one dispatch that resolves the name, the declaration, the parameter set and the target; text tokens and typed values are validated by the same function; only that function fills defaults and produces the canonical form.
+Why: G3 (one readable flow) and G1 (one validator). Paying: G7 - dispatch absorbs work the command used to do; the command body becomes business logic only.
+Boundary: the instance entry takes an already-built command and does not parse (§2.7).
 
-2.4 **A record is a replay**: `toString()` and `tokenizeCommandLine()` are inverses of each other, so one history entry or one event reconstructs the call.
+2.4 **A record is a replay**: `toString()` is the canonical form - the parameter-set discriminant first when it is not the default set, then `--name value` in declaration order, enum values in their declared spelling - and `tokenizeCommandLine(toString())` followed by parsing yields the same values. An undeclared command's canonical form stays its original tokens.
+Why: G4 (a record means what it says). Paying: history text is longer than what the user typed, and the original wording is not kept anywhere.
+Boundary: only declared, serialisable kinds appear in the canonical form (D8).
 
-2.5 **The command line wins; only what is missing is asked for**: a command uses the tokens it was given as values and asks through `UserIO` only for what is absent (`test_createbox` is the model): `test_createbox 10 20 30` interrupts nobody, `test_createbox` asks item by item, and a half-written line asks only for the rest.
-A token that is present but wrong is a **caller error** (`Failed` plus usage) and never degrades into a prompt — that would hide the mistake.
-This is the shape of a **command**, not framework behaviour: once declared parameters exist, the prompt can be generated from the declaration at dispatch (backlog T3).
+2.5 **The command line wins; only what is missing is asked for**: a token that is present but wrong is `InvalidArguments` plus the usage, never a second prompt; prompting fills only missing *required* parameters and happens only through the text entry. The interactive fallback moves from the command to the framework (F10).
+Why: G4 (a typed value is an answer, not a hint) and G8 (the consumer exists: `test_createbox`). Paying: G6 - a declaring command no longer chooses its own prompt order; the declaration fixes it.
+Boundary: a command with no declaration keeps asking through `UserIO` itself, exactly as today.
 
-2.6 **A variant is an explicit discriminator, not a token count**: different ways of writing the same result (length / width / height, or two opposite corners) are chosen by a mode token: `size` / `corners`, plus the one unambiguous shorthand that remains (three plain numbers = size).
-The discriminator is a token, so it enters history and replay; both modes at once are refused outright.
-A different result object or a different algorithm is not a variant, it is two commands (G1).
+2.6 **A variant is an explicit discriminator, not a token count**: the declaration may hold several parameter sets, each with a discriminant token and at most one marked `is_default`; the default set's discriminant may be omitted, and naming it does not change the canonical record. Two discriminants, or a token that fits no set, are refused outright. A different result object or a different algorithm is still two commands (G1).
+Why: G9 (a new spelling is data, not a branch in dispatch) and G6 (one mechanism for the console and for a macro). Paying: G8 - parameter sets exist because `test_createbox` needs two; a single-set command pays nothing.
+Boundary: help and completion group by set; each set's parameters are validated independently.
+
+2.7 **One declaration, three carriers, one validator**: the text entry carries tokens; `CommandArguments::fromValues` carries proposed typed values; the instance entry carries the command's own fields. The first two validate through one function against the declaration; the instance entry bypasses parsing, is documented as doing so, and reports a warning when the command declares parameters.
+Why: G1 (one validator) and G4 (each entry states what it does). Paying: G8 - `fromValues` exists for C++ callers and for child composition; a caller that has tokens keeps the name entry.
+Boundary: the instance entry's history record has empty arguments; its values are the fields the caller filled.
+
+2.8 **A malformed invocation is not a command failure**: argument grammar errors answer `CommandStatus::InvalidArguments` before the command is instantiated. The CLI maps that status to its usage exit code, the console prints the usage, and nothing enters history or fires `executing` / `executed`.
+Why: G4 (the failure mode must say what failed) and G6 (one error vocabulary across entries). Paying: G10 - one more `CommandStatus` value is a source-compatible change and rides the same plugin-ABI batch.
+Boundary: `Failed` keeps meaning "the body ran and reported failure"; a command body never produces `InvalidArguments`.
+
+2.9 **The declaration is registration data**: `Command::parameterSets()` is a static table read once by the registration probe and cached in `CommandInfo`, like flags and requirements; listing, help and completion read the cache and never instantiate a command.
+Why: G11 (a listing must be cheap and debuggable) and G5 (one cache, one reader). Paying: G10 - the cache grows; a declaration is immutable for the process lifetime.
+Boundary: a registration with an invalid declaration is refused loudly (C11); a dynamic condition stays in `availability()`.
+
+2.10 **Result-to-input is composition through child commands and their declared outputs**: a parent runs a registered child with `CommandExecutionContext::executeChild(name, args)`, reads the values the child declared (F15) and passes what it needs through its own typed values. `CommandResult::data()` is business data for a host, never an argument channel and never a declared output.
+Why: G8 (no consumer asks for a text pipeline today) and G1 (one way to compose, one way to name a result). Paying: G8 - a text pipeline (`a | b`) is backlog (T9); a C++ parent must exist for the composition.
+Boundary: an object result (a document, view or id) reaches the next command as a T4 object parameter or as a stable id in a typed value, never through `data()` or through an output.
+
+2.11 **Prompting is a property of the entry, not of the process**: `CommandContext::interactive` says whether input is *possible*; only the text entry treats that as permission to ask. The name entry (CLI one-shot, C++, macro replay, ribbon) and the instance entry never prompt.
+Why: G4 (a programmatic call must not block on a terminal) and G3 (a script reads the same flow every run). Paying: G6 - two entries have different prompt behaviour; the entry matrix (F12) is the one place that states it.
+Boundary: the console and the CLI REPL prompt; a one-shot CLI run with a TTY does not, and answers `InvalidArguments`.
+
+2.12 **One command line is bounded; per-parameter bounds are not**: the text typed into the text entry and the argument text a programmatic carrier holds (tokens or value spellings summed; the command name is not counted) is at most `kMaxCommandLineLength` (8192) characters. A longer one is refused in the dispatch funnel as `InvalidArguments` before the command is instantiated, and the text entry refuses the raw line before splitting it; one line bound covers any single argument, so no per-parameter rule exists.
+Why: G10 (the framework carries the text and must cost it) and G8 (no command needs a tighter bound today). Paying: G4 - a declared command's canonical record can be longer than the input line, because the declaration adds `--name ` prefixes and defaults.
+Boundary: the token count is not bounded separately; an undeclared command receives its tokens unchanged unless their text exceeds the bound, and with the history's entry-count cap the kept history text is bounded with it.
+
+2.13 **A result value is declared before it is produced**: `Command::outputs()` names each value the command may produce and the `CommandValue` kind it holds; the body sets one with `CommandResult::setOutput()`, and the framework checks every produced value where the result is reported - one funnel, so the caller, the `executed` event and the history see the same checked result. An undeclared name, a value of another kind, a value with no content, and an invalid declaration turn the result into `Failed` with the problem, replacing the body's own status and message; an absent declared output is legal and reads as `std::nullopt`.
+Why: G4 (a value a parent reads must mean what its declaration says) and G11 (a command contradicting its own contract is located where the contradiction is, not at the parent's `any_cast`).
+Paying: G6 - an output is checked against its kind exactly, while a typed parameter value may widen an integer to a number: a parameter has two authors (the caller and the declaration), an output has one, so a mismatch there is the command's own two halves disagreeing. G10 - `CommandResult` grows by the value table, so its layout is part of the plugin ABI.
+Boundary: `data()` stays the opaque host payload (C12). The declaration is not cached in `CommandInfo`: nothing reads an output before the run, so the run is its one reader (G8); a listing or JSON contract for outputs arrives with the pipeline item that needs it.
 
 ## 3. Features
 
@@ -56,11 +104,18 @@ A different result object or a different algorithm is not a variant, it is two c
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
 | F1 | Tokenising text | `tokenizeCommandLine()`: whitespace separated, double quotes group, backslashes follow the Windows C runtime rules | landed |
-| F2 | Passing arguments | the three name entries take `CommandArguments`; `context.arguments()` is read-only | landed |
+| F2 | Passing arguments | every entry hands one `CommandArguments` to the execution frame; `context.arguments()` is read-only | landed |
 | F3 | History and events | `args_record` and `executing` / `executed` carry the same canonical arguments | landed |
 | F4 | The text entry and the empty line | `executeCommandLineAsync()` is the only tokenising point; an empty line is refused before dispatch | landed |
-| F5 | Interactive fallback | a complete command line ⇒ run directly; a missing item ⇒ `UserIO` asks; a wrong one ⇒ `Failed` (`test_createbox`) | landed (command side) |
-| F6 | Argument variants | an explicit mode token selects `size` / `corners`; mutually exclusive, missing items asked for, coordinates in the same syntax as `getPoint3dAsync` | landed (command side) |
+| F7 | Declared parameters | one table per command drives parsing, defaults and refusal | landed (T1) |
+| F8 | Parameter sets | a discriminant plus one parameter table per set, one set marked default | landed (T6) |
+| F9 | Typed values | `fromValues` plus `value<T>()`; defaults filled at dispatch | landed (T1) |
+| F10 | Generated prompts | the text entry asks for missing required parameters through `UserIO` | landed (T3) |
+| F11 | Help and completion | usage and parameter completion generated from the cached declaration | landed (T2) |
+| F12 | Invocation entries | one matrix of prompts, record and status; `InvalidArguments` | landed (T1) |
+| F13 | Child command arguments | `executeChild(name, args)` joins the parent chain | landed (T7) |
+| F14 | Command line length bound | one command line / argument text is at most 8192 characters; a longer one is `InvalidArguments` | landed (T5) |
+| F15 | Declared outputs | `Command::outputs()` names each result value and its kind; every produced value is checked at the report funnel | landed (T8) |
 
 ### 3.1.1 F1 Tokenising text
 
@@ -72,8 +127,8 @@ A different result object or a different algorithm is not a variant, it is two c
 
 ### 3.1.2 F2 Passing arguments
 
-- **Behaviour**: `executeCommandAsync/AndWait/Detached(name, args, target)` puts the tokens into the execution frame, and the command reads them through `CommandExecutionContext::arguments()`.
-- **Constraints** (C2): value semantics, immutable while the execution runs; arguments are never written into the command object; the instance entry takes no args.
+- **Behaviour**: every entry builds one `CommandArguments` and puts it into the execution frame; a command reads it through `CommandExecutionContext::arguments()`. A declared command receives canonical tokens plus typed values (F7, F9); an undeclared command receives exactly the tokens it was given.
+- **Constraints** (C2): value semantics, immutable while the execution runs; arguments are never written into the command object; the instance entry carries no parsed arguments.
 - **Requirements** (R2): an empty argument list is not nullptr; the command may read it on any thread it resumes on.
 - **Acceptance** (T2): `CommandArgumentsManagerTest.ArgumentsReachTheCommandThroughTheNameEntry`, `InstanceEntryCarriesNoArguments`.
 - **Caveat** (N2): a command that wants fields binds them into a local structure at the top of `execute()`; the framework does not do it for it.
@@ -81,10 +136,10 @@ A different result object or a different algorithm is not a variant, it is two c
 ### 3.1.3 F3 History and events
 
 - **Behaviour**: `CommandHistoryEntry::args_record` and the two event parameters carry `args.toString()`.
-- **Constraints** (C3): what is recorded is the canonical text, not the user's original input; execution, events and history agree.
-- **Requirements** (R3): `tokenizeCommandLine(args_record)` yields the tokens the command saw.
+- **Constraints** (C3): what is recorded is the canonical form, not the user's original input; execution, events and history agree.
+- **Requirements** (R3): `tokenizeCommandLine(args_record)` yields the tokens the command saw; for a declared command, parsing them yields the same values.
 - **Acceptance** (T3): `HistoryRecordsTheReplayableInvocation`, `EventsCarryTheSameArgumentsAsTheExecution`.
-- **Caveat** (N3): argument length is bounded only by the number of history entries today, see backlog T5.
+- **Caveat** (N3): the kept invocation text is bounded by the command-line bound (F14) and the history's entry count.
 
 ### 3.1.4 F4 The text entry and the empty line
 
@@ -92,23 +147,87 @@ A different result object or a different algorithm is not a variant, it is two c
 - **Constraints** (C4): this is the only place that calls the tokeniser; an empty line creates no instance, enters no history and fires no event.
 - **Requirements** (R4): the console ignores an empty line before calling; every other host gets an explicit `Failed`.
 - **Acceptance** (T4): `EmptyLineIsRefusedBeforeAnythingRuns`.
-- **Caveat** (N4): console completion covers command names only and offers nothing once a separator appears.
+- **Caveat**: console completion offers a command's argument words only where its declaration says what they are; an undeclared command completes its name and nothing after it (F11).
 
-### 3.1.5 F5 Interactive fallback
+### 3.1.7 F7 Declared parameters
 
-- **Behaviour**: a command with positional arguments consumes `arguments()` first and only `co_await io->getDoubleAsync(...)` for what is missing; when everything is given it asks nothing.
-- **Constraints** (C5): a token that exists but cannot be converted ⇒ `Failed` plus usage, never a second prompt; surplus tokens are refused the same way.
-- **Requirements** (R5): the prompts and their order are the command's (today); semantic validation (length, width and height must be positive) stays in the command.
-- **Acceptance** (T5): a manual console check: `test_createbox 10 20 30` asks nothing, `test_createbox` asks item by item, `test_createbox 10` asks for two, `test_createbox 10 abc 30` ⇒ `Failed`.
-- **Caveat** (N5): this exists so a command with arguments works well in the console and in a macro; generated prompts wait for declared parameters (backlog T3), so do not grow a second argument syntax in the framework first.
+- **Behaviour**: `Command::parameterSets()` returns one or more parameter tables (F8 for several). For the selected set, dispatch consumes named tokens (`--name value`, `--name=value`, `-s value`), assigns the remaining tokens to slots with a `position` in declaration order, validates required / kind / choices, fills defaults for absent optional parameters, and builds `CommandArguments` with canonical tokens and typed values.
+- **Constraints** (C7, C8, C10, C11): the declaration is the grammar; a command reads values, never re-parses; a present-but-wrong token is refused, never re-prompted; the canonical form is deterministic.
+- **Requirements** (R7, R8): tokens and values that denote the same call produce the same canonical record; defaults are filled on both declared carriers.
+- **Acceptance** (T7): `DeclaredParametersFillDefaultsAndCanonicalize`, `NamedAndShortFormsAreEquivalentToPositional`, `NegativeNumbersAreValuesForNumericPositions`, `DoubleDashEndsOptionParsing`, `InvalidInvocationsNeverCreateACommand`.
+- **Caveat** (N4): one canonical record per execution, whatever carrier built it.
 
-### 3.1.6 F6 Argument variants
+### 3.1.8 F8 Parameter sets
 
-- **Behaviour**: `test_createbox size <length> <width> <height>` and `test_createbox corners <x,y,z> <x,y,z>`; the shorthand `test_createbox <length> <width> <height>` = size. Both end up with the same box.
-- **Constraints** (C6): exactly one unambiguous shorthand; the discriminator occupies the first token; a second mode keyword ⇒ `Failed`; each mode fixes its token count and types.
-- **Requirements** (R6): the coordinate syntax matches `UserIO::getPoint3dAsync` (exactly three finite numbers as `x,y,z`); only missing items are asked for, and with no token at all the mode is asked first; both modes converge on one result.
-- **Acceptance** (T6): manual console: `test_createbox 10 20 30`, `size 10 20 30`, `corners 0,0,0 10,20,30`, `test_createbox` (asks the mode first); errors: `corner ...` (unknown mode), `size 1 2` (missing → asked), `corners 0,0,0` (second point missing → asked), `corners 0,0,0 0,10,20` (collinear axis ⇒ `Failed`), `size 1 2 corners 0,0,0 1,1,1` (both modes ⇒ `Failed`).
-- **Caveat** (N6): the discriminator enters `args_record`, so a replay cannot drift into the other mode; a shorthand replay stays deterministic. Once declarations exist this becomes a parameter set (backlog T6).
+- **Behaviour**: a set is a discriminant token plus its own parameter table; `is_default` marks the one set a call without a discriminant uses (a single unnamed set is the implicit default). The first token selects a set case-insensitively; naming the default set is optional and does not change the record; in the text entry, when no set is default, the discriminant is the first thing asked for. `test_createbox` marks `size` default, so a bare `test_createbox` asks for that set's values instead of asking which mode first.
+- **Constraints** (C6, C10): at most one default set; a second discriminant is `InvalidArguments`; a set's parameters are validated independently.
+- **Requirements** (R6): each set fixes its token count and kinds; both sets converge on one result.
+- **Acceptance** (T8): `ParameterSetDiscriminantSelectsTheSpelling`, `TheDefaultSetNameIsOptionalAndNotRecorded`, and the console cases `test_createbox 10 20 30` / `size ...` / `corners ...`.
+- **Caveat**: a parameter name may repeat across sets; it is unique only within one set.
+
+### 3.1.9 F9 Typed values
+
+- **Behaviour**: `CommandArguments::fromValues({{u8"length", 10.0}, ...})` builds proposed values; dispatch validates them with the same function as tokens, fills defaults, and the command reads them with `value<T>()`.
+- **Constraints** (C7): values only for a declared command; an unknown name, a kind mismatch or a missing required value is `InvalidArguments`.
+- **Requirements** (R8, R11): defaults applied; `value<T>()` returns `std::nullopt` when the parameter is absent, and `T` must match the declared kind.
+- **Acceptance** (T9).
+- **Caveat** (N4): a typed call and an equivalent text call record the same canonical text.
+
+### 3.1.10 F10 Generated prompts
+
+- **Behaviour**: for the text entry only, when `CommandContext::interactive` is true, dispatch asks `UserIO` for each missing required parameter in declaration order, using its description as the prompt and its kind to pick the call (`getDoubleAsync`, `getIntAsync`, `getStringAsync`, `getPoint3dAsync`, `getFileAsync`, `getDirAsync`); choices are listed in the prompt, and an absent optional parameter is filled from its default instead of being asked for. The answers are appended as canonical `--name value` tokens and the call is validated once more, so one validator decides.
+- **Constraints** (C9): only missing required values are asked for; a present-but-wrong token is never re-prompted; a wrong prompt answer is `InvalidArguments` rather than a second question; every other entry refuses instead of asking.
+- **Requirements** (R5): a generated prompt is the framework's for a declared command; an undeclared command keeps asking itself.
+- **Acceptance** (T10): `TheProgrammaticEntryRefusesMissingParametersInsteadOfAsking` (non-interactive path); the interactive order and the cancellation path are the console cases of T8 (`test_createbox 10` asks for two, then Enter at a prompt cancels).
+- **Caveat** (N6): a prompt answer is a normal value from then on - it enters the canonical form and a replay never asks again.
+
+### 3.1.11 F11 Help and completion
+
+- **Behaviour**: `CommandManager` answers `commandUsage(name)` and `commandParameters(name)` from the registration cache, and the free `commandUsageText(name, sets)` is the one generator of a usage line. `--help` / `-h` as the first argument token answers that usage with `Success` instead of running the command, for declared and undeclared commands alike; `--` before the token makes it an ordinary value. `help [command]` is answered by the text entry (`executeCommandLineAsync()`): the usage of the named command, or the command index without a name - a host query, not a registry entry, so a command actually registered as `help` keeps the name and runs. `--list-commands` prints the generated usage per command (a block line in the text form, a `usage` field in the JSON document). The console completer offers, from the second word on, the selected parameter set's `--name` / `-s` spellings (minus the parameters the line already names, plus the reserved `--help`), a Choice parameter's declared values at its value position, and filesystem paths for File and Directory parameters (a directory keeps a trailing separator so the next word descends); a suggestion holding a separator is inserted quoted, and accepting a word suggestion builds the line instead of submitting it.
+- **Constraints** (C11, C13): `--help` / `-h` are reserved and cannot be declared; usage is generated, never hand-written.
+- **Requirements** (R9): every listing, help and completion path reads `CommandInfo::parameter_sets` and never instantiates a command.
+- **Acceptance** (T13): `CommandUsageIsGeneratedFromTheCachedDeclaration`, `HelpTokenAnswersTheUsageWithoutRunningTheCommand`, `HelpLineAnswersTheUsageOrTheIndex`, `HelpPathsNeverInstantiateACommand`; `CliApplicationTest.CommandHelpIsSuccess` (exit 0 in the CLI) and `CommandListPrintsGeneratedUsage`; `CommandCompleterTest.*` and `UserIOTest.HelpAnswersTheGeneratedUsageOnTheConsole`.
+
+### 3.1.12 F12 Invocation entries and error classification
+
+| Entry | Carries | Validates | Prompts | Record |
+| --- | --- | --- | --- | --- |
+| console / REPL text `executeCommandLineAsync()` | tokens | yes | if `context.interactive` | canonical |
+| CLI one-shot | tokens | yes | no | canonical |
+| C++ name entry | tokens | yes | no | canonical |
+| C++ typed `fromValues` | values | yes | no | canonical |
+| ribbon / shortcut / macro | tokens | yes | no | canonical |
+| C++ instance / `executeChild(unique_ptr)` | fields | no (C7) | no | empty arguments |
+
+- **Constraints** (C8, C9): a malformed invocation is `InvalidArguments` before the command exists; only the text entry asks.
+- **Requirements** (R10): the CLI maps `InvalidArguments` to exit 2, `Failed` to 1, `NotApplicable` to 3 and `Cancelled` to 130.
+- **Acceptance** (T11, T12): the classification and the instance-entry warning.
+- **Caveat** (N5): an instance-entry execution records empty arguments.
+
+### 3.1.13 F13 Child command arguments
+
+- **Behaviour**: `CommandExecutionContext::executeChild(name, args)` is appended at the end of the vtable (after `arguments()`, so older slots keep their indices); the child is created through the registry, joins the parent chain, is validated like any name entry, and its result is returned to the parent.
+  A parent passes typed values (`CommandArguments::fromValues`) or tokens; both go through the same validator, so the child reads the canonical record and converted values with defaults filled instead of parsing text the parent formatted.
+- **Constraints** (C7): no prompting; a child's `InvalidArguments` reaches the parent unchanged, and validation happens before the child's factory runs.
+- **Requirements** (R3): the child appears in history and events under its own name, with the canonical record; the same nesting budget (`maxChainDepth()`) bounds every child shape.
+- **Acceptance** (T14).
+- **Caveat**: an unregistered child still uses the instance overload, which is not validated.
+
+### 3.1.14 F14 Command line length bound
+
+- **Behaviour**: the text typed into the text entry, and the argument text a programmatic carrier holds (token sizes or value spellings summed; the command name is not counted), is at most `kMaxCommandLineLength` (8192) characters. A longer line answers `InvalidArguments` before the command is instantiated: the dispatch funnel adds the generated usage, and the text entry refuses the raw line before splitting it, so it reports the problem without usage. Declared and undeclared commands are treated alike; the token/parameter count is not bounded separately.
+- **Constraints** (C8, C14): the refusal happens in the dispatch funnel and, for the raw line, before tokenising; nothing enters history or fires `executing` / `executed`.
+- **Requirements** (R3, R12): one line bound covers any single argument; a declared command's canonical record goes past it only by the declaration's own `--name ` prefixes and defaults.
+- **Acceptance** (T16).
+- **Caveat**: the bound measures the INPUT text, not the canonical record; a generated prompt's answer is added to the argument text and the line is checked again before it joins the record, but that half shares the interactive path's untested status (§9.2).
+
+### 3.1.15 F15 Declared outputs
+
+- **Behaviour**: `Command::outputs()` declares `{name, kind}` entries; the body sets a value with `CommandResult::setOutput(name, value)` and a parent or a host reads it with `result.output<T>(name)` or iterates `result.outputs()`. The manager checks every produced value against the declaration in `report()`, the one funnel every run's result passes through - top-level, child and instance entries alike, cancellation reports included - before the result reaches the caller, the `executed` event and the history. A declared output may be absent from a result; absence reads as `std::nullopt`, and a `Failed` or `Cancelled` result keeps the values it did produce - the part a cancelled run got through - checked like any other.
+- **Constraints** (C15): a declaration name is one token and unique in the table, and `Choice` is not an output kind; a produced value holds exactly the declared kind; a violating command's result becomes `Failed` with the problem, replacing the body's status and message.
+- **Requirements** (R13): the check runs once per run, whatever the entry; a registered command with an invalid output declaration is refused at registration, and an unregistered instance fails its first execution; `data()` is neither consulted nor replaced.
+- **Acceptance** (T17).
+- **Caveat**: a parent that returns a child's result unchanged accepts the child's outputs into its own result, so it must declare them too (§6.9); the history keeps status and message only, never the outputs.
 
 ## 4. Public Interface
 
@@ -118,16 +237,44 @@ A different result object or a different algorithm is not a variant, it is two c
 | --- | --- |
 | `tokenizeCommandLine(const String&)` | pure function, tokenises; one dialect |
 | `CommandArguments::tokens()/size()/empty()/operator[]` | a read-only view of the tokens |
-| `CommandArguments::toString()` | canonical text; the inverse of the tokeniser |
+| `CommandArguments::values()` | the converted values, in declaration order |
+| `CommandArguments::toString()` | canonical text (C10); the inverse of the tokeniser |
+| `value<T>()` | one typed read of a declared parameter, `std::nullopt` when absent or of another kind |
+| `fromValues(...)` | proposed typed values for the name entry; dispatch validates them |
 
-### 4.2 Entries
+### 4.2 `Command` declaration
+
+| Interface | Contract |
+| --- | --- |
+| `parameterSets()` | virtual, appended after `execute()`; read once by the registration probe and cached |
+| `outputs()` | virtual, appended after `parameterSets()`; read at the report funnel and validated at registration, never cached (2.13) |
+| `CommandParameter` | name, short name, kind, position, required, default, description, choices |
+| `CommandParameterKind` | the closed kind set (`std::uint8_t` under the hood) |
+| `CommandParameterSet` | a discriminant, an `is_default` flag and one parameter table |
+| `CommandOutput` | a name and the kind the produced value must hold exactly |
+| `commandUsageText(name, sets)` | the generated usage; the one generator `commandUsage()` and the listing call |
+| `CommandValue` | the closed typed value shared by parameters and outputs |
+
+### 4.3 Entries
 
 | Interface | Note |
 | --- | --- |
-| `executeCommandLineAsync(line, target)` | the text entry, the only tokenising point |
+| `executeCommandLineAsync(line, target)` | the text entry, the only tokenising and prompting point |
 | `executeCommandAsync(name, args, target)` / `executeCommandAndWait(...)` / `executeDetached(...)` | the name entries, carrying arguments |
-| `executeCommandAsync(Command*, target)` | the instance entry, taking no arguments |
-| `CommandExecutionContext::arguments()` | this execution's tokens, read-only |
+| `executeCommandAsync(Command*, target)` | the instance entry, taking no arguments and parsing nothing |
+| `CommandExecutionContext::arguments()` | this execution's arguments, read-only |
+| `CommandExecutionContext::executeChild(name)` / `executeChild(name, args)` | nested child by name, without or with arguments; the value shape is validated like any name entry |
+
+### 4.4 Manager queries and the outcome
+
+| Interface | Note |
+| --- | --- |
+| `commandRequirements` / `commandFlags` / `commandDescription` | existing single-name reads from the registration cache |
+| `commandInfos` | listing; `CommandInfo` carries the cached `parameter_sets` |
+| `commandParameters(name)` | the declared tables, read without instantiating; `nullopt` only for a name that does not resolve |
+| `commandUsage(name)` | the generated usage text, read without instantiating |
+| `CommandStatus` | gains `InvalidArguments`, mapped by the CLI to its usage exit code |
+| `CommandResult` | `data()` stays an opaque host payload; `setOutput(name, value)` / `output<T>(name)` / `outputs()` are the declared channel, checked before a result leaves the manager |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -135,25 +282,44 @@ A different result object or a different algorithm is not a variant, it is two c
 | --- | --- |
 | C1 | Tokenising is lexical only and interprets no options; a backslash escapes only immediately before a quote. |
 | C2 | Arguments have value semantics and are immutable during execution; they are never written into the command object. |
-| C3 | History and events record the canonical text. |
+| C3 | History and events record the canonical form. |
 | C4 | An empty line is refused before dispatch. |
-| C5 | A token that exists but cannot be converted ⇒ `Failed`, no second prompt; surplus tokens are refused. |
-| C6 | Exactly one unambiguous shorthand; the discriminator occupies the first token; both modes at once are refused. |
+| C5 | A token that exists but cannot be converted is `InvalidArguments`, no second prompt; surplus and unknown tokens are refused. |
+| C6 | A set's parameters fix the token count and kinds; the discriminant is the first token; a second discriminant is refused; exactly one unambiguous shorthand remains. |
+| C7 | A declared command reads values through `CommandArguments` only; the instance entry bypasses parsing and fills no defaults. |
+| C8 | Argument grammar errors are `InvalidArguments` before the command exists; a present-but-wrong token is never re-prompted. |
+| C9 | Prompting happens only through `executeCommandLineAsync()` and only when `CommandContext::interactive`; any other entry answers `InvalidArguments` plus usage. |
+| C10 | The canonical form is the discriminant (unless the default set) then `--name value` in declaration order; enum values use the declared spelling; an undeclared command records its tokens unchanged. |
+| C11 | A declaration is validated at registration: names, short names and positions unique within a set; at most one default set; with several sets every non-default one names itself; a required parameter has no default; a default and every choice match the kind; a `Choice` declares unique, non-empty choices; `--help` / `-h` are reserved and may not be declared; a registration with an invalid declaration is refused. |
+| C12 | A text pipeline is not part of this design. `CommandResult::data()` is an opaque host payload: never an argument channel and never a declared output (F15). |
+| C13 | `--help` / `-h` as the first argument token answer the generated usage with `Success` and never run the command; `--` before the token makes it an ordinary value. `help [command]` is answered by the text entry, never by a registry entry. |
+| C14 | One command line is at most 8192 characters - the typed line, or the argument text a programmatic carrier holds (tokens / value spellings summed; the command name is not counted); a longer one is `InvalidArguments` in every entry, before the command is instantiated. Per-parameter and separate token-count bounds do not exist (D12). |
+| C15 | An output declaration is a name that is one token, unique within the table, and a kind other than `Choice`. Every produced value carries a declared name and exactly the declared kind, with a value in it; a result that breaks this - or a command whose declaration does - is reported as `Failed` with the problem, replacing the body's status and message. |
 
 | # | Requirement |
 | --- | --- |
 | R1 | Every text source shares the tokeniser and the dialect. |
 | R2 | An empty argument list is an empty container; readable from any thread. |
-| R3 | `toString()` round-trips identically. |
+| R3 | `toString()` round-trips identically; for a declared command, the canonical form parses back to the same values. |
 | R4 | The console ignores an empty line; every other host gets `Failed`. |
-| R5 | The prompts, their order and the semantic validation are the command's; the framework generates no prompt. |
+| R5 | For a command with no declaration the prompts, their order and the semantic validation are the command's; for a declared command the framework generates them from the declaration (F10). |
 | R6 | The mode fixes the token count and types; coordinates use the `getPoint3dAsync` syntax; both modes produce one result. |
+| R7 | Tokens and values that denote the same call produce the same values and the same canonical text. |
+| R8 | Defaults are filled at dispatch on both declared carriers; the instance entry fills none. |
+| R9 | Listing, help and completion read the registration cache and never instantiate a command. |
+| R10 | The CLI maps `InvalidArguments` to 2, `Failed` to 1, `NotApplicable` to 3 and `Cancelled` to 130; the mapping is explicit code. |
+| R11 | `value<T>()` returns `std::nullopt` when the parameter is absent and no default exists; `T` must match the declared kind. |
+| R12 | The command-line bound is the framework's and covers the raw typed line and every programmatic carrier (declared, undeclared, typed, child); only the input text is bounded, not the canonical record's prefixes and defaults. |
+| R13 | Declared outputs are checked once, where every execution reports its result, so the caller, the `executed` event and the history see the checked result; an absent declared output is legal; a registered command's invalid table is refused at registration and an unregistered instance's fails its first run. |
 
 | # | Invariant |
 | --- | --- |
 | N1 | One execution has one argument list, destroyed with the frame when it ends. |
-| N2 | The name and the tokens travel separately; the name takes no token slot. |
-| N3 | A variant's discriminator appears in the call record, or the unambiguous shorthand determines it. |
+| N2 | The name and the arguments travel separately; the name takes no token slot. |
+| N3 | A non-default set's discriminant appears in the call record; the default set's does not, whether or not the caller typed it. |
+| N4 | One execution has one canonical argument record, whichever carrier built it. |
+| N5 | An instance-entry execution records empty arguments. |
+| N6 | A prompt answer becomes a normal value: it enters the canonical form and a replay never asks again. |
 
 ## 6. Caveats and Traps
 
@@ -175,14 +341,66 @@ A different result object or a different algorithm is not a variant, it is two c
 - How to detect it: the string in a history entry differs from `toString()`.
 - How to prevent it: record `toString()` only; if the original wording must be shown, keep it as a separate field that is not the replay source.
 
+### 6.4 Running a declared command through the instance entry
+
+- How it fails: the command reads `value<T>()`, finds nothing, and acts on defaults it never declared, because the instance entry neither parses nor fills defaults (C7).
+- How to detect it: the manager reports the warning "declares parameters but was invoked by instance"; the history entry has empty arguments.
+- How to prevent it: pass the child by name with typed values, or keep the command's data in its fields and declare no parameters.
+
+### 6.5 Prompting from a programmatic entry
+
+- How it fails: a C++ caller or a one-shot CLI run blocks on a terminal nobody is watching, and a CI job hangs instead of failing.
+- How to detect it: the process is idle with no command running; the process was started with a pipe or `--non-interactive`.
+- How to prevent it: prompt only in the text entry (C9); a programmatic missing parameter answers `InvalidArguments` with the usage.
+
+### 6.6 A short option looking like a negative number
+
+- How it fails: `-1.5` is read as a short option and the numeric parameter keeps waiting for its value.
+- How to detect it: the usage error names `-1.5` as an unknown parameter.
+- How to prevent it: the parser reads a token that starts with `-` and continues with a digit or `.` as a value when the awaited parameter's kind is numeric; a string parameter takes such a token after `--`.
+
+### 6.7 `--` is reserved for declared commands
+
+- How it fails: a declared command that wanted a literal `--` argument loses it, because the parser ends option parsing there (C10).
+- How to detect it: the canonical form does not contain the token; the parameter is missing.
+- How to prevent it: name the value with `--name --` or, for a positional string, put it before `--`; an undeclared command receives `--` as an ordinary token.
+
+### 6.8 `value<T>()` with the wrong type versus a wrong token
+
+- How it fails: a command asks for `value<int>()` on a `double` parameter and reads `std::nullopt`, which looks like "the user gave nothing".
+- How to detect it: the declaration says `Double`, the call says `int`; no token can produce that pairing.
+- How to prevent it: the command's `T` must match the declared kind (R11) - a programming error is not a `InvalidArguments`, it is a bug in the command.
+- The same rule reads a child's result: `output<T>()` with the wrong `T` answers `std::nullopt`, so a `.value_or()` fallback hides the mismatch instead of failing.
+
+### 6.9 Returning a child's result without declaring its outputs
+
+- How it fails: the parent returns the child's `CommandResult` unchanged (the natural "forward the outcome" shape), so the result now carries the CHILD's values; the parent declares none of them, and the framework reports the parent's run as Failed with "output 'x' is not declared".
+- How to detect it: the Failed message names the output the parent did not declare; the child's own run is unaffected.
+- How to prevent it: declare the outputs the parent forwards (the demo parent does), or build the parent's own result and copy only the values it declares.
+
+### 6.10 Writing a result into `data()` and expecting a parent to read it
+
+- How it fails: `data()` is opaque and unchecked; the parent's `std::any_cast` either throws or reads nothing, and no declaration says what the value was.
+- How to detect it: a parent that casts `data()`; the child's `outputs()` is empty although it produces a value.
+- How to prevent it: declare the value (F15) and set it with `setOutput()`; keep `data()` for a host that owns the type it stores there.
+
 ## 7. Rejected Options
 
-| # | Option | Reason |
-| --- | --- | --- |
-| D1 | The manager setting values into command members | It needs reflection or dispatch on strings, and adds two new invariants: "an instance is used once" and "a half-initialised object must not run". |
-| D2 | A value type per argument kind (a full `any` / variant) | Errors move to run time, and it fights the `ConfigManager` value model; tokens are all that is needed today. |
-| D3 | The tokeniser interpreting `--` and short options | Without a declaration there is no answer to "who owns the short name"; tokenise first, add semantics when declarations exist. |
-| D4 | Inferring the variant from the token count (`0,0,0 10,10,10` vs `10 20 30`) | With an item missing it cannot say which form was meant, a replay cannot decide, and one optional parameter makes it ambiguous. |
+| # | Option | Why not | ADR |
+| --- | --- | --- | --- |
+| D1 | The manager setting values into command members | It needs reflection or dispatch on strings, and adds two new invariants: "an instance is used once" and "a half-initialised object must not run" (G4, G10). | none |
+| D2 | A value type per argument kind (a full `any` / variant) on the carrier | Errors move to run time, and it fights the `ConfigManager` value model; tokens are all that is needed today - a declaration adds a closed `CommandValue` instead (G4, G1). | none |
+| D3 | The tokeniser interpreting `--` and short options | Without a declaration there is no answer to "who owns the short name"; the tokeniser stays lexical and the parser (dispatch) interprets the declaration's grammar (G1, G4). | none |
+| D4 | Inferring the variant from the token count (`0,0,0 10,10,10` vs `10 20 30`) | With an item missing it cannot say which form was meant, a replay cannot decide, and one optional parameter makes it ambiguous (G4). | none |
+| D5 | Field-per-set declarations (a `set` name on every parameter, as PowerShell's `ParameterSetName`) | The same discriminant is written on every row, so a missing or duplicated set name is a per-row mistake; one table per set makes the set itself the unit and validation local (G1, G11). | none |
+| D6 | Typed entry overloads `executeCommandAsync(name, values)` instead of one carrier with two builders | Two entry spellings to document, two dispatch paths to keep aligned, and two ABI slots; `CommandArguments::fromValues` plus the existing name entry keeps one flow (G4, G8). | none |
+| D7 | A framework text pipeline (`a | b`) now | No consumer exists today (G8); reserving `|` changes the meaning of a token for every command (G4); defer to backlog T9 once T8 exists. | none |
+| D8 | Serialising `CommandResult::data()` into argument values | `std::any` has no serialisation contract, so the result would be a half-protocol; only declared serialisable kinds may enter a canonical record (G4, G8). | none |
+| D9 | Prompting on every interactive invocation (including the CLI one-shot) | A script would block on a terminal; the entry decides, and a one-shot run answers `InvalidArguments` (G3, G4). | none |
+| D10 | `std::any` in a declaration's default value | The default would be unchecked until the first conversion and would widen the plugin ABI's vocabulary; a closed `CommandValue` keeps the kind checked at registration (G4, G10). | none |
+| D11 | `help` as a command in the registry | It would appear in `--list-commands`, add an entry to the disable preference and be unavailable before a host registers it; the host treats `help` itself and calls the generated usage (G6, G8). | none |
+| D12 | Bounding each parameter separately (a declared `max_length`, or one bound per token) | One line bound already covers any single argument, and no command needs a tighter per-parameter policy today (G8); a declaration field would widen `CommandParameter`, change the plugin ABI and push a memory policy into every command (G7, G10). | none |
+| D13 | Making `data()` the declared output channel (one declared kind for the single `std::any` payload) | The host payload and the composable contract answer different questions, one kind cannot name several values, and changing what `data()` means would break a host that keeps an opaque object there; declared outputs use the closed `CommandValue` vocabulary beside it (G1, G4). | none |
 
 ## 8. Tests and Acceptance
 
@@ -192,18 +410,59 @@ A different result object or a different algorithm is not a variant, it is two c
 | T2 | the three entries see one set of arguments; the instance entry sees none | `CommandArgumentsManagerTest` |
 | T3 | history and events replay | `HistoryRecordsTheReplayableInvocation`, `EventsCarryTheSameArgumentsAsTheExecution` |
 | T4 | an empty line runs nothing | `EmptyLineIsRefusedBeforeAnythingRuns` |
-| T5 | interactive fallback (command side) | console: `test_createbox 10 20 30` / `test_createbox` / `test_createbox 10` / `test_createbox 10 abc 30` |
-| T6 | argument variants (command side) | console: `size …` / `corners …` / the shorthand / unknown mode / missing item / both modes at once |
+| T7 | declared parsing | `DeclaredParametersFillDefaultsAndCanonicalize`, `NamedAndShortFormsAreEquivalentToPositional`, `NegativeNumbersAreValuesForNumericPositions`, `DoubleDashEndsOptionParsing`, `InvalidInvocationsNeverCreateACommand` |
+| T8 | parameter sets | `ParameterSetDiscriminantSelectsTheSpelling`, `TheDefaultSetNameIsOptionalAndNotRecorded`; console: `test_createbox 10 20 30` / `size ...` / `corners ...` |
+| T9 | typed values | `TypedValuesReachTheCommandThroughTheSameValidator`, `TypedValuesOfTheWrongKindOrNameAreInvalidArguments`, `TypedValuesRequireADeclaration` |
+| T10 | generated prompts | `TheProgrammaticEntryRefusesMissingParametersInsteadOfAsking` (non-interactive); console: `test_createbox` / `test_createbox 10` ask in declaration order, a cancelled prompt answers `Cancelled` |
+| T11 | error classification | `InvalidInvocationsNeverCreateACommand` (no instance, no history entry, no event), `CliApplicationTest.MalformedCommandLineIsAUsageError` (CLI exit 2) |
+| T12 | instance entry | `InstanceEntryBypassesValidationAndFillsNoDefaults` (empty record, no defaults; the warning is in the log) |
+| T13 | help, completion and listing | usage contains every set and parameter; `--help` exits 0 in the CLI; `--list-commands` prints signatures; the completer suggests options and enum values (evidence: `CommandUsageIsGeneratedFromTheCachedDeclaration`, `HelpTokenAnswersTheUsageWithoutRunningTheCommand`, `HelpLineAnswersTheUsageOrTheIndex`, `HelpPathsNeverInstantiateACommand`, `CliApplicationTest.CommandHelpIsSuccess`, `CliApplicationTest.CommandListPrintsGeneratedUsage`, `CommandCompleterTest.*`, `UserIOTest.HelpAnswersTheGeneratedUsageOnTheConsole`) |
+| T14 | child arguments | `executeChild(name, args)` joins the parent chain; the parent reads the result; a child's `InvalidArguments` stops the composition (evidence: `ChildTypedValuesValidateAgainstTheChildDeclaration`, `ChildTokenArgumentsAreParsedLikeTheTextEntry`, `ChildInvalidArgumentsReachesTheParentUnchanged`, `ChildRunsUnderItsOwnNameInHistoryAndEvents`, `TypedChildNestingIsBoundedByTheChainBudget`) |
+| T15 | canonical round-trip | `TypedValuesReachTheCommandThroughTheSameValidator`, `TheCanonicalRecordReplaysToTheSameValues` |
+| T16 | command line bound | a line of 8192 characters runs and 8193 answers `InvalidArguments`; a typed carrier whose value spellings sum to the bound behaves the same; an undeclared command is covered; the refused call builds no instance, fires no event and enters no history (evidence: `TheCommandLineBoundIsExact`, `ATypedCallObeysTheSameBound`, `AnUndeclaredCommandAlsoObeysTheCommandLineBound`, `AnOverLongCommandLineIsRefusedBeforeTheCommandExists`) |
+| T17 | declared outputs | a produced value is read by its declared name and kind; an undeclared name, a wrong kind and a value without content fail the run, and the failed result is what the event and the history record; an absent output is legal; a repeated name keeps the last value; a cancelled run keeps the values it produced; an invalid declaration is refused at registration and fails an instance's first run; a parent reads a child's output and a forwarded one must be declared (evidence: `CommandResultCarriesNamedOutputs`, `DeclaredOutputsTravelWithTheResult`, `AParentReadsAChildsDeclaredOutput`, `AnUndeclaredOutputFailsTheExecution`, `AnOutputOfTheWrongKindFailsTheExecution`, `AnAbsentDeclaredOutputIsNotAFailure`, `TheLastValueOfARepeatedOutputWins`, `OutputsOfACancelledRunAreKept`, `AnInvalidOutputDeclarationIsRefusedAtRegistration`, `AnInstanceWithAnInvalidOutputDeclarationFailsItsFirstRun`, `AForwardedChildOutputMustBeDeclaredByTheParent`) |
 
 ## 9. Status and Evolution
 
-The mechanism is in place; declared parameters, help / completion, prompts for a missing argument, object arguments and an upper length bound follow the triggers in `.ai/backlog/appfw-command-arguments.md`.
-`CommandArguments` is a subset of the eventual carrier: once declarations exist it gains typed access and pre-dispatch validation, while `tokens()` stays.
-The interactive fallback (F5) and the argument variants (F6) are **command-side** implementations today (`test_createbox`); when a second command needs several forms they move into a parameter set in the declaration (backlog T6).
+### 9.1 Current status
+
+F1-F4 (tokenising, the carrier, history/events, the text entry), the declared model F7-F10, F12, generated help and completion F11, child arguments F13, the command-line length bound F14 and declared outputs F15 are in the tree; `test_createbox` is the first consumer of a declaration and its hand parser is gone, the demo parent `test_nested_progress` runs `test_nested_child` with a typed `steps` value and reads the child's declared `steps_completed`, and the console host is the first HOST consumer: it prints every declared output with the result (`app-vntest-cli.md` F5, T27) (T1, T2, T3, T5, T6, T7, T8 closed). `executeChild(name)` and `executeChild(name, args)` validate through the same funnel and never prompt.
+
+### 9.2 Known gaps and backlog
+
+- A text pipeline (T9) is backlog with its own trigger: the declared outputs of F15 are its prerequisite, and a listing or `--json` rendering of an output declaration arrives with that consumer. Object parameters (T4) are a separate item this page does not design.
+- The delegation of a command's whole input to a `UserIO` flow (a task panel, a picker) is not modelled; a command that needs it declares no parameters.
+- The interactive prompt path has no automated test: the host creates its own `UserIO` (the base constructor initialises before a subclass override can take effect), so a scripted one needs a seam that does not exist yet; the console cases above stay the record (T10), and the prompt-answer half of F14's bound shares that gap.
+
+### 9.3 Compatibility and migration
+
+Adding the `parameterSets()` virtual and changing the `CommandArguments` / `CommandInfo` layouts was plugin-ABI revision **16u**; caching the declaration in the console's `ConsoleCommandEntry` (F11) is **17u**; appending `executeChild(name, args)` to the `CommandExecutionContext` vtable (F13) and `outputs()` to `Command`'s, plus the output table in `CommandResult` (F15), is **18u**, so every plugin is rebuilt (the revision history is in `appfw-plugin-system.md` §9.3). A command without a declaration is unaffected: it keeps `tokens()` and the empty parameter set, and it declares no outputs, so its result carries none. `CommandStatus` gained `InvalidArguments`, so a switch over the status should handle it. History text changes only for declared commands; `test_createbox` migrated from hand parsing to its two declared sets, so its record is now canonical `--name value` text, a malformed line is `InvalidArguments` (CLI exit 2) and a bare console call asks for the default `size` set's values instead of asking the mode first (`corners` still selects the second set). A command line longer than 8192 characters - the typed line, or the summed argument text of a programmatic carrier - is now `InvalidArguments` for every command (F14): a scripted call that used to carry an over-long line gets the usage exit code instead. No layout changed for F14, so it rides the same 18u revision.
 
 ## 10. References
 
+### 10.1 Code
+
 - `src/fw/appfw/sdk/vine/appfw/CommandArguments.hpp`, `src/fw/appfw/src/CommandArguments.cpp`
-- `src/fw/appfw/sdk/vine/appfw/Command.hpp` (`arguments()`), `src/fw/appfw/src/CommandManager.cpp`
-- `tests/test_appfw/CommandArgumentsTest.cpp`
-- `appfw-command-manager.md` (chains, history, events)
+- `src/fw/appfw/sdk/vine/appfw/Command.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `src/fw/appfw/src/CommandManager.cpp`
+- `src/fw/appfw/src/cli/CliApplication.cpp` (exit-code mapping), `src/fw/appfw/src/cli/CliOutput.cpp` (the listing's usage row), `src/fw/appfw/src/gui/VisualUserIO.cpp` (console dispatch)
+- `src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp`, `src/fw/appfw/src/gui/CommandCompleter.hpp` (the popup and its declaration-driven word completion)
+- `src/apps/vntest/plugins/test_plugin/src/commands/TestCreateBoxCommand.cpp` (the first consumer of a declaration)
+- `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`
+
+### 10.2 Documents and ADRs
+
+- `appfw-command-manager.md` (chains, history, events), `appfw-userio.md` (the read calls the prompts use)
+- `app-vntest-cli.md` (exit codes and the one-shot dispatch), `appfw-app-hosts.md` (declared availability, the listing)
+- `.ai/backlog/appfw-command-arguments.md` (the open items), `.ai/bugs/` for the command-manager lifetime findings
+
+### 10.3 External sources
+
+- Blender `bpy.types.Operator` and its RNA properties: https://docs.blender.org/api/current/bpy.types.Operator.html - one declaration drives validation, the redo panel and the Python call.
+- Eclipse Commands parameters and `ParameterizedCommand`: https://help.eclipse.org/latest/topic/org.eclipse.platform.doc.isv/reference/api/org/eclipse/core/commands/ParameterizedCommand.html - a declared parameter and a serialisable invocation.
+- PowerShell advanced functions (`Parameter`, `ParameterSetName`, `ValidateSet`): https://learn.microsoft.com/powershell/scripting/developer/cmdlet/parameter-attribute-declaration
+- clap derive API: https://docs.rs/clap/latest/clap/ - usage, completion and conflicts generated from the declaration.
+- click options and `prompt=True`: https://click.palletsprojects.com/en/stable/options/
+- Emacs `interactive` call specs: https://www.gnu.org/software/emacs/manual/html_node/elisp/Interactive-Call.html - one spec serves prompting and programmatic calls.
+- VS Code commands API: https://code.visualstudio.com/api/references/commands - untyped arguments, the counter-example for a command with a text entry.
+- Qt `QCommandLineParser`: https://doc.qt.io/qt-6/qcommandlineparser.html
+- Maya command flags and Rhino `GetOption` prompts: the prompt-driven alternative a macro cannot replay.

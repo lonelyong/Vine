@@ -72,6 +72,7 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 
 - `putString` writes one line, `clear` clears the screen; `ConsoleUserIO::clear()` emits the ANSI sequence unconditionally (redirected output collects control characters; recorded and left as is).
 - The `VisualUserIO` completion list is a snapshot: it is refreshed when the console is bound and follows command-set changes by subscribing to `CommandManager::commandsChanged`.
+- The candidates are the panel's: the first word matches a command name or alias, and later words are offered from the declaration cached in the entry (options, choice values, File/Directory paths - `appfw-command-arguments.md` F11). The I/O only supplies the entries.
 - The refresh belongs to the application thread, because it reads the bound panel and asks the plugin manager for display names; `commandsChanged` may fire anywhere, so the handler posts (carrying a liveness token) instead of computing on the firing thread.
 - Rebinding a panel detaches the old handler first; binding the same panel twice does not run a line twice.
 

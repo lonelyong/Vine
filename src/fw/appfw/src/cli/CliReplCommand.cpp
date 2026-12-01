@@ -1,16 +1,69 @@
 #include "CliReplCommand.hpp"
 
+#include <cstddef>
 #include <iostream>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/UserIO.hpp>
+
+#include "CliOutput.hpp"
 
 VN_APPFW_NS_BEGIN
 
 VN_OBJECT_META_IMPL(CliReplCommand, Command)
+
+String cliReplQuitRefusal(const DocumentManager& documents)
+{
+    std::vector<Document*> blocked;
+    for (Document* document : documents.documents()) {
+        if (document != nullptr && !document->canClose()) {
+            blocked.push_back(document);
+        }
+    }
+    if (blocked.empty()) {
+        return {};
+    }
+
+    String text = blocked.size() == 1 ? String(u8"1 document cannot be closed")
+                                      : String::fromUtf8(std::to_string(blocked.size())) + String(u8" documents cannot be closed");
+    text += u8": ";
+    for (std::size_t index = 0; index < blocked.size(); ++index) {
+        if (index != 0) {
+            text += u8", ";
+        }
+        text += u8"'";
+        text += blocked[index]->title();
+        text += u8"' (";
+        text += blocked[index]->typeId();
+        text += u8")";
+    }
+    return text;
+}
+
+namespace
+{
+
+/// Reports the documents an end of input is discarding, so the data loss is visible instead of silent.
+///
+/// @param documents Open documents, or nullptr when the host has no manager.
+void reportDiscardedDocuments(const DocumentManager* documents)
+{
+    if (documents == nullptr) {
+        return;
+    }
+    const String refusal = cliReplQuitRefusal(*documents);
+    if (!refusal.empty()) {
+        std::cerr << refusal.as_std_str() << ". The unsaved changes are discarded." << std::endl;
+    }
+}
+
+} // namespace
 
 String CliReplCommand::name() const
 {
@@ -43,10 +96,16 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
     CommandManager* manager = app->commandManager();
     const String    prompt  = app->appInfo().name + String(u8"> ");
 
+    DocumentManager* const documents = app->documentManager();
     while (!context->isCancelled()) {
         const std::optional<String> line = co_await io->getStringAsync(prompt);
         if (!line) {
             // A read that ends without a line is either end of input (normal) or a cancellation (shutdown, Ctrl-C).
+            // End of input must end the shell - refusing it would read the same EOF forever - but it must not be
+            // silent when documents are being discarded.
+            if (!context->isCancelled()) {
+                reportDiscardedDocuments(documents);
+            }
             co_return context->isCancelled() ? CommandResult(CommandStatus::Cancelled) : CommandResult(CommandStatus::Success);
         }
 
@@ -54,20 +113,29 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
         if (trimmed.empty()) {
             continue;
         }
+
+        // `quit` / `exit` end the session only when nothing refuses a close; `quit!` / `exit!` discard. The explicit
+        // force is the Vim `:q` / `:q!` shape: a shell that silently dropped unsaved work would be a data-loss trap,
+        // and a yes/no prompt would add a second question path with no test seam in the console host.
         if (trimmed == u8"quit" || trimmed == u8"exit") {
+            const String refusal = documents != nullptr ? cliReplQuitRefusal(*documents) : String{};
+            if (refusal.empty()) {
+                co_return CommandResult(CommandStatus::Success);
+            }
+            std::cerr << refusal.as_std_str() << ". Save them first, or type quit! to discard." << std::endl;
+            continue;
+        }
+        if (trimmed == u8"quit!" || trimmed == u8"exit!") {
             co_return CommandResult(CommandStatus::Success);
         }
 
         // Each line is a fresh dispatch: the document may have changed since the previous one, so the target is
         // resolved per line instead of being captured when the shell started.
         CommandTarget target;
-        target.document = app->documentManager() != nullptr ? app->documentManager()->current() : nullptr;
+        target.document = documents != nullptr ? documents->current() : nullptr;
 
-        const CommandResult result = co_await manager->executeCommandLineAsync(*line, target);
-        if (!result.message().empty()) {
-            std::ostream& stream = result.status() == CommandStatus::Success ? std::cout : std::cerr;
-            stream << result.message().as_std_str() << std::endl;
-        }
+        // The same renderer the one-shot entry uses: the message, the declared outputs, and the stream by status.
+        cliPrintResult(co_await manager->executeCommandLineAsync(*line, target));
     }
 
     co_return CommandResult(CommandStatus::Cancelled);

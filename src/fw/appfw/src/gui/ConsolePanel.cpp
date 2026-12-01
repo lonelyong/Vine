@@ -180,8 +180,11 @@ struct ConsolePanel::Impl : public ControlData {
     CommandHistory   history;
     CommandCompleter completer;
 
-    /// Current prefix matches shown in the popup.
+    /// Current prefix matches shown in the popup (the first word: command names).
     std::vector<ConsoleCommandEntry> matches;
+
+    /// Current candidates for the word after the command name (options, choices, paths).
+    ConsoleWordCompletion word_completion;
 
     /**
      * @brief Resolves the display color for a message type from the theme.
@@ -202,6 +205,8 @@ struct ConsolePanel::Impl : public ControlData {
     void onHistoryUp();
     void onHistoryDown();
     void onTab();
+    /// Replaces the word being typed with one candidate, keeping the line (a word is not a command to submit).
+    void insertWord(const ConsoleWordSuggestion& suggestion);
     /// Applies the stored ConsoleInputAction to the input line (button and its keyboard shortcut).
     void applyInputAction();
     /// Shows the accent while the line answers a read and hides it otherwise.
@@ -534,6 +539,7 @@ void ConsolePanel::Impl::appendFormatted(ConsoleMessageType type, const String& 
 void ConsolePanel::Impl::clearSuggestions()
 {
     matches.clear();
+    word_completion = ConsoleWordCompletion{};
     suggest->hide();
 }
 
@@ -553,55 +559,76 @@ void ConsolePanel::Impl::onTextChanged()
         return;
     }
 
-    // Completion covers the command name only: once the line holds a separator the popup has
-    // nothing to offer, because what follows is an argument the command itself interprets.
+    // The first word is the command name; from the first separator on, the word being typed is an argument and
+    // completion comes from the command's declaration (options, choice values, paths).
+    bool has_separator = false;
     for (std::size_t i = 0; i < current.size(); ++i) {
         const char8_t ch = current.data()[i];
         if (ch == u8' ' || ch == u8'\t') {
-            clearSuggestions();
-            return;
+            has_separator = true;
+            break;
         }
     }
 
-    matches = completer.complete(current);
+    if (has_separator) {
+        matches.clear();
+        word_completion = completer.completeWord(current);
+        updateSuggest();
+        return;
+    }
+
+    word_completion = ConsoleWordCompletion{};
+    matches          = completer.complete(current);
     updateSuggest();
 }
 
 void ConsolePanel::Impl::updateSuggest()
 {
-    if (matches.empty()) {
+    if (matches.empty() && word_completion.suggestions.empty()) {
         suggest->hide();
         return;
     }
 
     suggest->clear();
-    for (const auto& entry : matches) {
-        // VS Code-style "source: name", e.g. "app_shell: show_plugins".
-        QString text = Convert::toQString(entry.name);
-        if (!entry.source.empty()) {
-            text = Convert::toQString(entry.source) + QStringLiteral(": ") + text;
-        }
-        if (!entry.aliases.empty()) {
-            QString aliases;
-            bool    first = true;
-            for (const auto& alias : entry.aliases) {
-                if (!first) {
-                    aliases += QStringLiteral(", ");
-                }
-                aliases += Convert::toQString(alias);
-                first = false;
+    if (!matches.empty()) {
+        for (const auto& entry : matches) {
+            // VS Code-style "source: name", e.g. "app_shell: show_plugins".
+            QString text = Convert::toQString(entry.name);
+            if (!entry.source.empty()) {
+                text = Convert::toQString(entry.source) + QStringLiteral(": ") + text;
             }
-            text += QStringLiteral(" (") + aliases + QStringLiteral(")");
+            if (!entry.aliases.empty()) {
+                QString aliases;
+                bool    first = true;
+                for (const auto& alias : entry.aliases) {
+                    if (!first) {
+                        aliases += QStringLiteral(", ");
+                    }
+                    aliases += Convert::toQString(alias);
+                    first = false;
+                }
+                text += QStringLiteral(" (") + aliases + QStringLiteral(")");
+            }
+            if (!entry.description.empty()) {
+                text += QStringLiteral("  ") + Convert::toQString(entry.description);
+            }
+            suggest->addItem(text);
         }
-        if (!entry.description.empty()) {
-            text += QStringLiteral("  ") + Convert::toQString(entry.description);
+    }
+    else {
+        for (const auto& suggestion : word_completion.suggestions) {
+            QString text = Convert::toQString(suggestion.text);
+            if (!suggestion.description.empty()) {
+                text += QStringLiteral("  ") + Convert::toQString(suggestion.description);
+            }
+            suggest->addItem(text);
         }
-        suggest->addItem(text);
     }
 
     suggest->setCurrentRow(0);
     suggest->setFixedWidth(std::max(input->width(), 360));
-    const int height = static_cast<int>(matches.size()) * 22 + 4;
+    const int count  = static_cast<int>(matches.empty() ? word_completion.suggestions.size() : matches.size());
+    const int height = count * 22 + 4;
     suggest->setFixedHeight(std::min(height, 220));
 
     if (!suggest->isVisible()) {
@@ -637,7 +664,8 @@ void ConsolePanel::Impl::onEscape()
 void ConsolePanel::Impl::onReturnPressed()
 {
     String text = Convert::fromQString(input->text());
-    if (suggest->isVisible() && suggest->currentRow() >= 0 && suggest->currentRow() < static_cast<int>(matches.size())) {
+    if (suggest->isVisible() && suggest->currentRow() >= 0 && !matches.empty() &&
+        suggest->currentRow() < static_cast<int>(matches.size())) {
         // Keep the typed text when it is already a complete command or alias;
         // otherwise run the highlighted suggestion's canonical name.
         bool exact = false;
@@ -659,6 +687,13 @@ void ConsolePanel::Impl::onReturnPressed()
         if (!exact) {
             text = matches[suggest->currentRow()].name;
         }
+    }
+    else if (suggest->isVisible() && suggest->currentRow() >= 0 &&
+             suggest->currentRow() < static_cast<int>(word_completion.suggestions.size())) {
+        // Accepting an argument word builds the line; it never submits it, or a call still missing its
+        // value would run and fail validation.
+        insertWord(word_completion.suggestions[static_cast<std::size_t>(suggest->currentRow())]);
+        return;
     }
     suggest->hide();
     input->clear();
@@ -698,14 +733,26 @@ void ConsolePanel::Impl::onHistoryDown()
 
 void ConsolePanel::Impl::onTab()
 {
-    if (matches.empty()) {
+    const int row = suggest->currentRow() >= 0 ? suggest->currentRow() : 0;
+    if (!matches.empty() && row < static_cast<int>(matches.size())) {
+        input->setText(Convert::toQString(matches[static_cast<std::size_t>(row)].name));
+        input->setCursorPosition(input->text().size());
         return;
     }
-    const int row = suggest->currentRow() >= 0 ? suggest->currentRow() : 0;
-    if (row >= 0 && row < static_cast<int>(matches.size())) {
-        input->setText(Convert::toQString(matches[row].name));
-        input->setCursorPosition(input->text().size());
+    if (row < static_cast<int>(word_completion.suggestions.size())) {
+        insertWord(word_completion.suggestions[static_cast<std::size_t>(row)]);
     }
+}
+
+void ConsolePanel::Impl::insertWord(const ConsoleWordSuggestion& suggestion)
+{
+    String text = Convert::fromQString(input->text());
+    if (word_completion.replace_begin > text.size()) {
+        return;
+    }
+    text = text.substr(0, word_completion.replace_begin) + suggestion.text;
+    input->setText(Convert::toQString(text));
+    input->setCursorPosition(input->text().size());
 }
 
 inline auto ConsolePanel::dptr() -> Impl*

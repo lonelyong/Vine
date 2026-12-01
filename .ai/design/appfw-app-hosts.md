@@ -187,7 +187,7 @@ The resolved profiles today and next:
 | F4 | Product plugin policy | `PluginPolicy { load, allow, deny }` in `AppConfig`; the CLI maps `--no-plugins`, `--plugins` and `--skip-plugin` | implemented |
 | F5 | CLI host | `CliApplication`, `CliInvocation`, `CliExitCode`, `createCliApplication` | implemented |
 | F6 | Config persistence | `None` / `ReadOnly` / `ReadWrite` | implemented |
-| F7 | CLI queries | `--version`, `--help`, `--list-commands`, `--list-plugins` with requirements and availability | implemented |
+| F7 | CLI queries | `--version`, `--help`, `--list-commands`, `--list-plugins` with requirements, availability and the generated usage | implemented |
 | F8 | Product/build contract | `vn_add_product`; layout-based plugin directory; shared product identity | implemented |
 | F9 | Conditional contributions | `app_shell` / `demo_plugin` load everywhere; `model_viewer` loads in its product; GUI parts guarded by capability | implemented |
 | F10 | Plugin domains | Shared root for cross-app plugins; product root for one product; deterministic precedence and shadowing | implemented |
@@ -242,7 +242,7 @@ The resolved profiles today and next:
 
 ### 3.1.7 F7 CLI queries
 
-- **Behaviour**: `--version` and `--help` print and return before an application exists; `--list-plugins` and `--list-commands` boot, read ReadOnly config, and print one table or one JSON document. `--list-commands` prints each command's requirements and the current availability with a reason.
+- **Behaviour**: `--version` and `--help` print and return before an application exists; `--list-plugins` and `--list-commands` boot, read ReadOnly config, and print one table or one JSON document. `--list-commands` prints each command's generated usage and its requirements, and the current availability with a reason.
 - **Constraints** (C9): `--json` is one document; logs and progress on stderr.
 - **Requirements** (R6, R14, R19): no data directory for version/help; valid JSON for list queries; requirements and availability are in the listing.
 - **Acceptance** (T8, T15, T19).
@@ -763,13 +763,13 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 ### 9.1 Current Status
 
-Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9) and the shared/product domains (F10) are implemented, with the plugin ABI at 14u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `model_viewer`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
+Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9) and the shared/product domains (F10) are implemented, with the plugin ABI at 18u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `model_viewer`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
 
 The prefix installs three front ends - `vntest`, `vntest-cli` and `model-viewer` - sharing `AppConfig::name = "Vine"` (data directory, registrations, user preference). The two `vntest` front ends declare `product_id = "vntest"` and scan the shared domain plus `plugins/vine/vntest`, which is where the product's own content (`demo_plugin`, `test_plugin`) lives; `model-viewer` declares `model-viewer` and scans the shared domain plus `plugins/vine/model-viewer`, which is where its `model_viewer` plugin lives. `vn_add_product` writes each executable's subsystem, name, folder and install rule; `vn_add_plugin` derives the plugin roots from the runtime/install layout, and the shared identity unit under `src/apps/common` carries the facts every front end shares. The source tree states the same split as the installed one: each product is one root (`src/apps/<id>/`) holding its front ends and its own plugins, with the id written once by `vn_begin_product` (§2.16), so a product plugin no longer names its product. The CLI's SIGINT cancellation (`app-vntest-cli.md` F8) is implemented by the CLI's own watcher, not by the framework: the handler only wakes the application thread, which cancels the live chains, unblocks a pending read and exits 130.
 
 ### 9.2 Known Gaps and Backlog
 
-- Command-level JSON payloads, declarative command parameters/help/completion, external subcommand executables, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
+- Command-level JSON payloads, external subcommand executables, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
 - The declared framework floor is no longer a gap: every plugin states `PluginInfo::min_framework_version` and the manager refuses a library this host cannot serve before it runs (`appfw-plugin-system.md` §2.9 / F11).
 - A plugin whose static initialization cannot be host-neutral *and* whose metadata has to be computed at run time still needs a per-host deployment (§6.1); that is a packaging choice, not framework work.
 - A hard load-time host gate (for a plugin whose `load()` cannot be made host-neutral) is deferred until a consumer exists.

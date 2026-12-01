@@ -3,10 +3,17 @@
 #include "appfw_global.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <optional>
 #include <span>
+#include <type_traits>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include <vine/String.hpp>
+#include <vine/math/Point3.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -29,18 +36,197 @@ VN_APPFW_NS_BEGIN
 VN_APPFW_API std::vector<String> tokenizeCommandLine(const String& line);
 
 /**
- * @brief The arguments of one execution: the tokens typed after the command name.
+ * @brief One typed parameter value: the closed vocabulary a declared command uses.
  *
  * @details
- * - The framework only carries the tokens: how they are interpreted (positions, `--name`, a
- *   private grammar) is the command's business. Splitting the line into tokens is the one piece
- *   the framework owns, because quoting must not be re-implemented by every command.
+ * - The value is what a declared parameter holds after dispatch converted the token (or the
+ *   caller's typed value) with the parameter's kind; the command reads it through
+ *   CommandArguments::value<T>(), never by re-parsing text.
+ * - The vocabulary is closed on purpose: text, whole numbers, finite numbers and points cover
+ *   every declared kind today, and a new kind adds a variant alternative here rather than a
+ *   second convention beside it.
+ * - File and directory paths travel as text; the kind that declares them belongs to
+ *   CommandParameter, not to the stored value.
+ * - The type has value semantics and its canonical spelling is CommandValue::toString(), which
+ *   is what the recorded invocation carries.
+ */
+class VN_APPFW_API CommandValue {
+  public:
+    /**
+     * @brief The storage kinds a value can hold.
+     *
+     * @details
+     * - String covers CommandParameterKind::String, `File`, `Directory` and `Choice`: the
+     *   declaration says what the text means, the value only carries it.
+     */
+    enum class Kind : std::uint8_t
+    {
+        None,    ///< No value (a default-constructed or moved-from instance).
+        String,  ///< Text.
+        Integer, ///< A whole number.
+        Double,  ///< A finite number.
+        Point3d, ///< Three finite numbers.
+    };
+
+  public:
+    /**
+     * @brief Constructs an empty value.
+     */
+    CommandValue() = default;
+
+    /**
+     * @brief Constructs a text value.
+     *
+     * @param value The text; copied.
+     */
+    CommandValue(String value);
+
+    /**
+     * @brief Constructs a text value from a literal.
+     *
+     * @param value The text; copied.
+     */
+    CommandValue(const char8_t* value);
+
+    /**
+     * @brief Constructs a whole-number value.
+     *
+     * @param value The number.
+     */
+    CommandValue(int value);
+
+    /**
+     * @brief Constructs a number value.
+     *
+     * @param value The number.
+     */
+    CommandValue(double value);
+
+    /**
+     * @brief Constructs a point value.
+     *
+     * @param value The point.
+     */
+    CommandValue(math::Point3d value);
+
+  public:
+    /**
+     * @brief Returns the storage kind of the value.
+     *
+     * @return The kind; `None` when the value is empty.
+     */
+    Kind kind() const noexcept;
+
+    /**
+     * @brief Returns whether the value holds nothing.
+     *
+     * @return true when the value is empty.
+     */
+    bool isNull() const noexcept;
+
+    /**
+     * @brief Returns the text when the value holds one.
+     *
+     * @return The text, or nullptr for another kind.
+     */
+    const String* stringValue() const noexcept;
+
+    /**
+     * @brief Returns the whole number when the value holds one.
+     *
+     * @return The number, or nullptr for another kind.
+     */
+    const int* integerValue() const noexcept;
+
+    /**
+     * @brief Returns the number when the value holds one.
+     *
+     * @return The number, or nullptr for another kind.
+     */
+    const double* doubleValue() const noexcept;
+
+    /**
+     * @brief Returns the point when the value holds one.
+     *
+     * @return The point, or nullptr for another kind.
+     */
+    const math::Point3d* pointValue() const noexcept;
+
+    /**
+     * @brief Returns the canonical text of the value.
+     *
+     * @details
+     * - A number is written in its shortest round-trip spelling, a point as `x,y,z`; the text
+     *   is what a recorded invocation carries, so tokenizeCommandLine() plus the declaration
+     *   reproduces this value.
+     *
+     * @return The canonical text; empty for an empty value.
+     */
+    String toString() const;
+
+  private:
+    std::variant<std::monostate, String, int, double, math::Point3d> value_;
+};
+
+/**
+ * @brief Reads one typed value out of a CommandValue.
+ *
+ * @details
+ * - One definition for every typed read: CommandArguments::value<T>() (a declared parameter) and
+ *   CommandResult::output<T>() (a declared output) both read through it, so the T a caller asks for and the
+ *   kind the value holds are compared the same way in both places.
+ * - `T` must be `String`, `int`, `double` or `math::Point3d`; a mismatch is a bug in the caller, not a user
+ *   error, and answers `std::nullopt` (it never throws).
+ *
+ * @param value Value to read.
+ * @return The value as `T`, or `std::nullopt` when it holds another kind.
+ */
+template <typename T>
+std::optional<T> commandValueAs(const CommandValue& value)
+{
+    if constexpr (std::is_same_v<T, String>) {
+        if (const String* found = value.stringValue()) {
+            return *found;
+        }
+    }
+    else if constexpr (std::is_same_v<T, int>) {
+        if (const int* found = value.integerValue()) {
+            return *found;
+        }
+    }
+    else if constexpr (std::is_same_v<T, double>) {
+        if (const double* found = value.doubleValue()) {
+            return *found;
+        }
+    }
+    else if constexpr (std::is_same_v<T, math::Point3d>) {
+        if (const math::Point3d* found = value.pointValue()) {
+            return *found;
+        }
+    }
+    else {
+        static_assert(sizeof(T) == 0, "a CommandValue reads as String, int, double or math::Point3d");
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief The arguments of one execution: the tokens typed after the command name, plus the typed values a declaration produced.
+ *
+ * @details
+ * - An undeclared command receives exactly the tokens typed after its name, and interpreting
+ *   them (positions, `--name`, a private grammar) is its own business; splitting the line into
+ *   tokens is the one piece the framework always owns, because quoting must not be
+ *   re-implemented by every command.
  * - The manager copies the arguments into the execution frame when it dispatches, so they are
  *   immutable afterwards and may be read from whatever thread the command resumes on.
  * - An execution without arguments holds an empty instance, never a null one: commands read
  *   tokens() without guarding for absence.
  * - toString() is the canonical record used by events, the history and macro replay; it is the
  *   exact inverse of tokenizeCommandLine(), so a recorded invocation can be replayed verbatim.
+ * - A declared command receives the canonical form: the parameter-set discriminant first (unless
+ *   the set is the default one), then `--name value` in declaration order, defaults included.
+ *   The typed values beside it are the same facts in their converted form.
  */
 class VN_APPFW_API CommandArguments {
   public:
@@ -53,13 +239,77 @@ class VN_APPFW_API CommandArguments {
      */
     explicit CommandArguments(std::vector<String> tokens);
 
+    /**
+     * @brief Builds the validated form dispatch produced: canonical tokens and typed values.
+     *
+     * @details
+     * - Called by the dispatcher after it validated an invocation against the command's
+     *   declaration; a command never builds one itself.
+     * - `tokens` is the canonical record and `values` the converted values, both in declaration
+     *   order.
+     *
+     * @param tokens Canonical tokens (C10 of appfw-command-arguments.md).
+     * @param values Converted values, in declaration order.
+     */
+    CommandArguments(std::vector<String> tokens, std::vector<std::pair<String, CommandValue>> values);
+
+    /**
+     * @brief Builds proposed typed values for a declared command.
+     *
+     * @details
+     * - The C++ shape of the name entry: dispatch validates these against the declaration with
+     *   the same function that validates tokens, so a typed call and an equivalent text call
+     *   produce the same canonical record.
+     * - Only a declared command accepts them: a command with no declaration answers
+     *   `CommandStatus::InvalidArguments`.
+     *
+     * @param values Named values in caller order; a repeated name is refused at dispatch.
+     * @return The proposed arguments, before validation.
+     */
+    static CommandArguments fromValues(std::initializer_list<std::pair<String, CommandValue>> values);
+
   public:
     /**
-     * @brief Returns the tokens in input order.
+     * @brief Returns the tokens this execution carries.
+     *
+     * @details
+     * - The input tokens in input order for an undeclared command; the canonical record for a
+     *   declared one (see toString()).
      *
      * @return A view over the tokens; empty when the execution has no arguments.
      */
     std::span<const String> tokens() const noexcept;
+
+    /**
+     * @brief Returns the typed values the validator produced, in declaration order.
+     *
+     * @return A view over the values; empty for an undeclared command or one with no values.
+     */
+    std::span<const std::pair<String, CommandValue>> values() const noexcept;
+
+    /**
+     * @brief Returns a declared parameter's typed value.
+     *
+     * @details
+     * - The name is the declared spelling, without the leading dashes.
+     * - `T` must match the declared kind: `String` for text, choice, file and directory
+     *   parameters; `int` for an integer; `double` for a number; `math::Point3d` for a point.
+     *   A mismatch is a bug in the command, not a user error, and answers `std::nullopt`.
+     * - A parameter that is absent and has no default also answers `std::nullopt`.
+     *
+     * @param name Declared parameter name.
+     * @return The value, or `std::nullopt` when it is absent or has another kind.
+     */
+    template <typename T>
+    std::optional<T> value(const String& name) const
+    {
+        for (const auto& entry : values_) {
+            if (entry.first == name) {
+                return commandValueAs<T>(entry.second);
+            }
+        }
+        return std::nullopt;
+    }
 
     /**
      * @brief Returns the number of tokens.
@@ -97,7 +347,8 @@ class VN_APPFW_API CommandArguments {
     String toString() const;
 
   private:
-    std::vector<String> tokens_;
+    std::vector<String>                              tokens_;
+    std::vector<std::pair<String, CommandValue>>     values_;
 };
 
 VN_APPFW_NS_END

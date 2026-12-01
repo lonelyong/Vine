@@ -1,7 +1,7 @@
 # vntest-cli
 
 > **Status**: draft
-> **Last verified**: 2026-11-30
+> **Last verified**: 2026-12-01
 > **Scope**: `vntest-cli`, the console front end of the `vntest` test-harness product: console target, identity, invocation grammar, options, exit codes, command dispatch, REPL, configuration and output streams. The host contract it consumes is `appfw-app-hosts.md`.
 > **Sources**: `src/apps/vntest/cli/main.cpp`, `src/apps/vntest/cli/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `tests/test_appfw`.
 > **Backlog**: `../backlog/appfw-cli.md`
@@ -81,7 +81,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 2.6 Exit codes are a process contract (G4)
 
-- What: `Success` → 0, `Failed` → 1, usage error → 2, `NotApplicable` → 3, `Cancelled` → 130. The mapping is explicit code, not the `CommandStatus` value.
+- What: `Success` → 0, `Failed` → 1, usage error → 2, `NotApplicable` → 3, `Cancelled` → 130. A command line that does not match the command's declaration answers `InvalidArguments`, which maps to 2 like the CLI's own grammar errors, so a malformed invocation never reads as a command that ran. The mapping is explicit code, not the `CommandStatus` value.
 - Why: scripts read the number; an enum value is not a process ABI, and `NotApplicable` must not look like a failure or like success.
 - Boundary: the CLI maps a command result; a command does not know process exit codes.
 
@@ -95,13 +95,13 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 - What: command output, `--list-*` tables and JSON go to stdout; logs, progress, usage and errors go to stderr.
 - Why: a script can capture the result without filtering the log, and `--json` stays one parseable document.
-- Boundary: `ConsoleProgressReporter` and the logging sink already write to the console; `--quiet` and `--json` suppress the progress lines.
+- Boundary: a result's declared outputs are part of the result, so they go to the stream its status selects: `cliResultText()` renders the message (or the status fallback) followed by one `name: value` line per output in canonical spelling, and `cliPrintResult()` is the one writer both execution modes use. `ConsoleProgressReporter` and the logging sink already write to the console; `--quiet` and `--json` suppress the progress lines.
 
-### 2.9 The REPL is a host command (G3, G6)
+### 2.9 Two execution modes, one command system (G1, G3, G6)
 
-- What: no command and an interactive stdin enter the `repl` host command; it reads a line, calls `executeCommandLineAsync()`, prints the result, and repeats until `quit`, `exit` or EOF.
-- Why: a command chain gives the REPL cancellation, history, events and the same output path as every other command; a private loop would duplicate them.
-- Boundary: the REPL is a host registration, not a plugin and not a public SDK type.
+- What: a one-shot invocation runs exactly one command from argv and exits with its mapped status; a run with no command and a TTY enters the `repl` host command, which reads a line, calls `executeCommandLineAsync()`, prints the result through the same renderer and repeats. `quit` / `exit` end it only when every open document may close (`cliReplQuitRefusal()` asks `Document::canClose()`); a document that refuses keeps the shell alive and is named, and `quit!` / `exit!` discard. End of input ends the shell anyway - an EOF cannot be refused, the same read would return it again - after warning when documents are being discarded.
+- Why: the mode decides only who supplies the tokens; names, arguments, defaults, prompting, history, cancellation and requirements stay the command system's. The refusal-plus-force shape is the editor convention (Vim's `:q` refuses with "No write since last change" and `:q!` overrides; a CAD host's save/discard/cancel is the same three answers), and it is testable because no yes/no prompt sits in the way.
+- Boundary: the one-shot entry never prompts (a missing required parameter is `InvalidArguments`); only the REPL, whose stdin is a terminal by definition, fills missing values by declared prompting. The REPL holds the session state (open documents); a one-shot run has none, so "modify then save" is one command's body or the text pipeline (backlog), never two invocations.
 
 ### 2.10 SIGINT cancels and exits 130 (G10, G11)
 
@@ -136,7 +136,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 | F1 | Console target | `VnTestCli` target, `vntest-cli` output name, console subsystem, install to `bin` | implemented |
 | F2 | Invocation parsing | Global options, command, `--`, token list, usage errors | implemented |
 | F3 | Pre-boot version/help | Print and return without constructing an application | implemented |
-| F4 | Plugin and command listing | `--list-plugins`, `--list-commands` with requirements and availability, table and JSON | implemented |
+| F4 | Plugin and command listing | `--list-plugins`, `--list-commands` with requirements, availability and the generated usage, table and JSON | implemented |
 | F5 | Command dispatch | One command, target `{document, no view}`, requirements pre-check, result to exit code | implemented |
 | F6 | REPL | Host command, line tokenising, `quit` / EOF | implemented |
 | F7 | Configuration persistence | ReadOnly default, `--save-config`, `--no-config` | implemented |
@@ -189,7 +189,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 3.1.4 F4 Plugin and command listing
 
-- **Behaviour**: `--list-plugins` boots the host, reads ReadOnly config, and prints name, version, domain (shared/product), scope (built-in/user/all-users), state, blocked-by and path; `--list-commands` prints name, group, description, flags, owner, aliases, requirements and the declared availability with its reason.
+- **Behaviour**: `--list-plugins` boots the host, reads ReadOnly config, and prints name, version, domain (shared/product), scope (built-in/user/all-users), state, blocked-by and path; `--list-commands` prints name, group, description, flags, owner, aliases, requirements, the declared availability with its reason, and the usage generated from the command's declaration.
 - **Constraints** (C4, C9): one JSON document under `--json`; no progress lines on stdout.
 - **Requirements** (R3, R4, R10, R13, R20): every plugin has a state; every command exposes its requirements and declared availability; no plugin is hidden as "incompatible"; the listing reports domain/scope/product.
 - **Acceptance** (T3, T4, T13, T15, T19, T22).
@@ -197,18 +197,18 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 3.1.5 F5 Command dispatch
 
-- **Behaviour**: resolve the command name, build a `CommandContext` with the current document, no view, no `Widgets`/`Render` and the `UserIO` interactive flag, then execute with a `{current document, nullptr}` target. The manager evaluates the command's requirements before the body; the result is printed on stdout (`Success`) or stderr (`Failed` / `Cancelled` / `NotApplicable`) and mapped to the exit code.
+- **Behaviour**: resolve the command name, build a `CommandContext` with the current document, no view, no `Widgets`/`Render` and the `UserIO` interactive flag, then execute with a `{current document, nullptr}` target. The manager evaluates the command's requirements before the body; the result is printed on stdout (`Success`) or stderr (`Failed` / `InvalidArguments` / `Cancelled` / `NotApplicable`) and mapped to the exit code. The printed block is the message (or a one-line status fallback) followed by one `name: value` line per declared output (`cliResultText()`), so a command's typed result reaches the shell instead of being dropped. A first argument token `--help` / `-h` is answered by the manager with the generated usage (`Success`, exit 0), and the command never runs.
 - **Constraints** (C3, C5): no second command type; `NotApplicable` is not a failure; a static requirement failure runs no body.
 - **Requirements** (R6, R11, R16, R17, R18): `NeedsView` returns 3 (a console host has no view); a document-type command checks the current `typeId()`; a view ability is the command's own check and never reaches a console host; the manager and binding use the same evaluator.
-- **Acceptance** (T5, T6, T17, T18, T19).
+- **Acceptance** (T5, T6, T17, T18, T19, T27).
 - **Caveats**: a one-shot run starts with no document unless the command opens one; a dynamic condition may still refuse after the click.
 
 ### 3.1.6 F6 REPL
 
-- **Behaviour**: no command with a TTY enters the `repl` host command; each line is tokenised and dispatched; `quit`, `exit` or EOF ends it with 0; SIGINT cancels the live chain and exits 130.
+- **Behaviour**: no command with a TTY enters the `repl` host command; each line is tokenised and dispatched; `quit` / `exit` end it with 0 only when every open document may close - otherwise the refusal is printed and the shell continues - `quit!` / `exit!` discard and end, and EOF ends it with 0 after warning when documents are being discarded; SIGINT cancels the live chain and exits 130.
 - **Constraints** (C8): the REPL is a host command, not a second dispatch path.
 - **Requirements** (R9): non-TTY with no command is a usage error, not a REPL.
-- **Acceptance** (T10, T12).
+- **Acceptance** (T10, T12, T28).
 - **Caveats** (N6): cancellation must unblock the pending read.
 
 ### 3.1.7 F7 Configuration persistence
@@ -240,7 +240,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 - **Behaviour**: the CLI loads the shared plugins (`app_shell`, `gfx_backend_vk`) plus the product's plugins (`demo_plugin`, `test_plugin`, installed under `plugins/vine/vntest`). `app_shell`'s text/document commands run; its dialog commands refuse with the Widgets reason. `demo_plugin` registers its document type, openers and commands but builds no view or panel. `model_viewer` lives in the `model-viewer` product root and is not loaded by the CLI (`appfw-app-hosts.md` §2.14); no `model_core` / `demo_core` split is required. The current matrix is `appfw-app-hosts.md` §3.1.9.
 - **Constraints** (C10): the CLI declares no widget or render capability; its product id is `vntest`.
 - **Requirements** (R3, R12, R15, R19, R20): the shell and content plugins are listed as loaded; text commands run; GUI-only commands are `NotApplicable` with a reason; a product plugin is visible only in this product; the listing reports the domain.
-- **Acceptance** (T2, T6, T17, T20, T21, T22, T23, T24).
+- **Acceptance** (T2, T6, T17, T20, T21, T22, T23, T24, T29).
 - **Caveats** (N6, N8, N11).
 
 ## 4. Public Interface
@@ -277,7 +277,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **C7** `--` ends global option parsing; the next token is the command.
 - **C8** The REPL is a host command registered by the CLI host; it is not a second command type.
 - **C9** `--list-plugins --json` emits one JSON document on stdout; logs and progress stay on stderr.
-- **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vntest-cli`, and the product plugin root is `plugins/vine/vntest`.
+- **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vntest`, and the product plugin root is `plugins/vine/vntest`.
 
 ### 5.2 Requirements (R#)
 
@@ -288,7 +288,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - **R5** A ReadOnly run leaves the configuration file byte-identical.
 - **R6** `NeedsView` commands return `NotApplicable` and exit 3; `NeedsDocument` commands run when a document is current.
 - **R7** A non-interactive read returns `std::nullopt` and the command fails with a usage or cancellation message instead of blocking.
-- **R8** An unknown option, unknown command or missing required argument exits 2.
+- **R8** An unknown option, unknown command or a command line that does not match the command's declaration (a missing required parameter, an unknown or duplicated parameter, a value of the wrong kind) exits 2; a first argument token `--help` / `-h` prints the generated usage and exits 0.
 - **R9** No command with a TTY enters the REPL; no command without a TTY prints usage and exits 2.
 - **R10** `--plugins` selects roots; their compatible dependencies load unless denied.
 - **R11** A command result maps to the explicit exit code in §2.6.
@@ -306,7 +306,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 - **N1** One `Application` per process; the CLI does not switch hosts.
 - **N2** Plugins are native code; capability filtering is not a sandbox.
-- **N3** `--json` does not carry command payloads; `CommandResult::data()` is not serialised.
+- **N3** In this revision `--json` does not carry command results; `CommandResult::data()` is never serialised, and a future result document can carry only the declared outputs (`appfw-command-arguments.md` F15).
 - **N4** CLI and GUI may write the same configuration file; ReadOnly is the default to avoid it.
 - **N5** The CLI loads every plugin but builds no GUI contribution and runs no command whose requirements include `Widgets` or `Render`.
 - **N6** A cancelled REPL line unblocks its pending read before the process exits.
@@ -376,7 +376,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 - How it fails: a command writes through `UserIO` to stdout, so the JSON envelope has a human prefix.
 - How to detect it: the first byte is not `{` or `[`.
-- How to prevent it: reject `--json` for command execution; a command-level contract is backlog.
+- How to prevent it: reject `--json` for command execution in this revision; `../backlog/appfw-cli.md` T1 holds the command-level contract, which carries the declared outputs only (`data()` stays opaque).
 
 ### 6.11 A CLI plugin installed in the shared root
 
@@ -384,6 +384,12 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - How to detect it: `--list-plugins` reports `domain = Shared` for a plugin expected to be product-only.
 - How to prevent it: `vn_add_plugin(... PRODUCT vntest)` and `PluginDomain::Product`; the product id selects `plugins/vine/vntest`.
 - Moving a product plugin into the shared root does not make it portable: it may depend on product-only libraries or services, and the dependency check refuses it.
+
+### 6.12 Quitting with unsaved documents
+
+- How it fails: a REPL session opens a document, edits it and quits; the process ends and the edits are gone, because a document with no source cannot be written back and a document type may refuse a close.
+- How to detect it: `quit` prints every document that cannot close and keeps the shell alive; end of input prints the same warning before exiting.
+- How to prevent it: `save_document` (or the document type's own save command) before `quit`; `quit!` only when the changes are meant to be discarded. The rule is `Document::canClose()`, so a type that auto-saves and therefore allows a close while dirty never blocks the shell.
 
 ## 7. Rejected Options
 
@@ -393,7 +399,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | D2 | Add `--headless` to `vntest` | Keeps the GUI process identity, startup frame and window dependencies; a console run still pays for them (G1, G7) | none |
 | D3 | Write the CLI in Python or a shell script | A second runtime and a second command implementation; the C++ modules and plugins are already the product (G1, G5) | none |
 | D4 | Use a separate configuration directory by default | Loses shared plugin preferences and registrations (G6) | none |
-| D5 | Support `--json` for every command | `CommandResult::data()` is `std::any`; there is no serialisation contract (G8, G4) | none |
+| D5 | Support `--json` for every command | `CommandResult::data()` is `std::any`, so an arbitrary payload cannot be serialised; the declared outputs (`appfw-command-arguments.md` F15) give a contract only to commands that declare one, and a result document is backlog T1 rather than a promise about every command (G8, G4) | none |
 | D6 | Add a second command system | Duplicates names, tokens, history, cancellation and events (G1, G6) | none |
 | D7 | Make the CLI a plugin in `vntest` | A plugin cannot own argv, exit code or the process identity (G1, G7) | none |
 | D8 | Link the CLI as a `WIN32_EXECUTABLE` | No stdout/stderr on Windows (G10) | none |
@@ -407,7 +413,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T1 | `--version` prints the display name and exits 0 | `vntest-cli --version` |
 | T2 | `--help` prints the grammar and exits 0 | `vntest-cli --help` |
 | T3 | `--list-plugins` shows `app_shell` as loaded | `vntest-cli --list-plugins` |
-| T4 | `--list-commands` shows requirements and declared availability | `vntest-cli --list-commands` |
+| T4 | `--list-commands` shows requirements, declared availability and the generated usage | `vntest-cli --list-commands` |
 | T5 | Unknown option/command exits 2 | `vntest-cli --nope`, `vntest-cli nosuchcommand` |
 | T6 | Command results map to 0/1/3 | fixture commands in `test_cli` |
 | T7 | `argv` is not re-tokenised; `--` ends options | `test_cli` parser cases |
@@ -415,7 +421,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T9 | A non-interactive read does not block | fixture command with a missing argument |
 | T10 | The REPL dispatches a line and exits on EOF | `test_cli` REPL case |
 | T11 | SIGINT cancels and exits 130 | CTest `vntest_cli_sigint`: `test_wait` observes the stop token and the process exits 130 |
-| T12 | `quit` / `exit` / EOF end the REPL with 0 | `test_cli` REPL case |
+| T12 | `quit` / `exit` / EOF end the REPL with 0; a document that cannot close refuses the exit instead (T28) | `test_cli` REPL case |
 | T13 | `--list-plugins --json` is one valid document with requirements | `test_cli` JSON case |
 | T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
 | T15 | `--json` plus a command exits 2 | `test_cli` usage case |
@@ -424,21 +430,25 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
 | T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `vntest-cli --list-commands` |
-| T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document` |
+| T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document`, `open_document`, `save_document` |
 | T22 | GUI-only shell commands are `NotApplicable` with the Widgets reason | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` |
 | T23 | A shared plugin is visible in the CLI and the GUI | fixture shared plugin; `--list-plugins` in both |
 | T24 | A product plugin is invisible to another product | fixture plugin under `plugins/vine/vntest`; `model_viewer` absent from `vntest-cli --list-plugins` |
 | T25 | `--list-plugins` shows domain/scope/product and shadowed_by | `vntest-cli --list-plugins --json` |
+| T26 | A command's `--help` prints its generated usage and exits 0 | `vntest-cli test_createbox --help`, `CliApplicationTest.CommandHelpIsSuccess` |
+| T27 | A result prints its message and its declared outputs on the stream the status selects | `CliOutputTest.ResultTextPrintsTheMessageAndDeclaredOutputs`, `CliOutputTest.ResultTextFallsBackToTheStatusAndKeepsPartialOutputs`, `CliOutputTest.ASuccessfulResultWithNothingToSayRendersNothing` |
+| T28 | The REPL refuses to end while a document cannot close; an end of input warns before discarding | `CliApplicationTest.ReplQuitRefusalNamesTheDocumentsThatCannotClose` (the rule; the loop's own reads need a TTY) |
+| T29 | `open_document` creates and selects a registered type; `save_document` saves the dispatch target or explains why it cannot | `CliApplicationTest.OpenDocument*`, `CliApplicationTest.SaveDocument*`, `CliApplicationTest.ListCommandsShowsTheDocumentCommands` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, command dispatch, REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented; `test_cli` and the `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` / `vntest_cli_sigint` CTest smokes pass. The product id is `vntest` and both front ends declare it, so the console half loads the GUI's product tree plus the shared root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VnTestCli CONSOLE ID vntest NAME vntest-cli)` writes the executable contract, `vn_add_plugin(... PRODUCT vntest)` writes the product domain for `demo_plugin` and `test_plugin`, and the shared identity unit under `src/apps/common` carries the version, links and credits.
+Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, command dispatch, REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented. A result now prints its declared outputs through the shared `cliResultText()` renderer, the REPL refuses a quit that would discard documents (`quit!` forces), and `app_shell`'s `open_document` / `save_document` give the session its open/save loop; `test_cli` and the `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` / `vntest_cli_sigint` CTest smokes pass. The product id is `vntest` and both front ends declare it, so the console half loads the GUI's product tree plus the shared root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VnTestCli CONSOLE NAME vntest-cli)` under the root's `vn_begin_product(vntest)` writes the executable contract, `vn_add_plugin(... PRODUCT vntest)` writes the product domain for `demo_plugin` and `test_plugin`, and the shared identity unit under `src/apps/common` carries the version, links and credits.
 
 ### 9.2 Known Gaps and Backlog
 
-- Command-level JSON, declarative command parameters/help/completion, external subcommands, shell completion, `--log-file` / `--no-color` / `--timeout`, and a config file lock: see `../backlog/appfw-cli.md`.
+- Command-level JSON, external subcommands, shell completion, `--log-file` / `--no-color` / `--timeout`, and a config file lock: see `../backlog/appfw-cli.md`. The declared parameter model, the generated usage and the per-command `--help` are in the tree; command-level JSON now has a payload contract on the command side (declared outputs, `appfw-command-arguments.md` F15), and `data()` stays opaque.
 - The REPL command dispatches each line as a top-level command, as designed. A plugin command marked `CommandFlags::Exclusive` typed there takes the foreground by cancelling every live chain, the REPL's own chain included, so that line ends the shell. No in-tree command is Exclusive; a nested `executeChild(name, args)` entry is the fix when a consumer needs a shell to survive an exclusive line.
 - The content plugins load and register their document types and commands; a view is not built in the CLI. No `model_core` / `demo_core` split is required for content (`appfw-app-hosts.md` §3.1.9).
 - A product plugin installs under `plugins/vine/vntest`; a plugin every product loads stays in the shared root `plugins/vine`.
@@ -446,7 +456,7 @@ Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, co
 ### 9.3 Compatibility and Migration
 
 - The console front end is `VnTestCli` / `vntest-cli` and the GUI is `VnTest` / `vntest`; both declare `ID vntest` and share `plugins/vine/vntest`, so a product plugin installed once serves both.
-- The CLI depends on plugin ABI 14u and the `AppConfig` changes in `appfw-app-hosts.md` §9.3; it lands after those, not before.
+- The CLI is built with the framework, so it rides the current plugin ABI revision (**18u**, which appends `executeChild(name, args)` and `Command::outputs()`; `appfw-plugin-system.md` §9.3), and a plugin it loads must be built for that revision. The `AppConfig` contract it consumes is `appfw-app-hosts.md` §9.3.
 - `AppInfo::name = "Vine Test CLI"` while `AppConfig::name = "Vine"` keeps the data directory shared; `AppConfig::product_id = "vntest"` selects the product plugin root, and a product that needs isolation declares a different id. The shared identity unit links both front ends; the version is `PROJECT_VERSION`, so a release bump does not edit a source file.
 - If `tools/urdf2vine` is later promoted, its argument handling becomes a command, not a second CLI.
 

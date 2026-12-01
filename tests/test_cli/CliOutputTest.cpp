@@ -187,3 +187,30 @@ TEST(CliOutputTest, EmptyListingsSaySo)
     EXPECT_NE(vn::appfw::cliPluginListText(context(), {}).as_std_str().find("no plugins"), std::string::npos);
     EXPECT_NE(vn::appfw::cliCommandListText(context(), {}).as_std_str().find("no commands"), std::string::npos);
 }
+
+TEST(CliOutputTest, ResultTextPrintsTheMessageAndDeclaredOutputs)
+{
+    vn::appfw::CommandResult result;
+    result.setOutput(u8"count", vn::appfw::CommandValue(7));
+    result.setOutput(u8"label", vn::appfw::CommandValue(u8"seven"));
+    result.setOutput(u8"at", vn::appfw::CommandValue(vn::math::Point3d(1.0, 2.0, 3.0)));
+
+    EXPECT_EQ(vn::appfw::cliResultText(result).as_std_str(), "count: 7\nlabel: seven\nat: 1,2,3\n")
+        << "declared outputs follow the message, in the order the command produced them, in canonical spelling";
+}
+
+TEST(CliOutputTest, ResultTextFallsBackToTheStatusAndKeepsPartialOutputs)
+{
+    // A cancelled run that got partway is exactly the TestNestedChildCommand shape: the values it did produce are the
+    // result's, so the human rendering must not drop them.
+    vn::appfw::CommandResult result{ vn::appfw::CommandStatus::Cancelled };
+    result.setOutput(u8"steps_completed", vn::appfw::CommandValue(3));
+
+    EXPECT_EQ(vn::appfw::cliResultText(result).as_std_str(), "the command was cancelled\nsteps_completed: 3\n");
+}
+
+TEST(CliOutputTest, ASuccessfulResultWithNothingToSayRendersNothing)
+{
+    EXPECT_TRUE(vn::appfw::cliResultText(vn::appfw::CommandResult{}).empty())
+        << "a silent success must stay silent, exactly as before declared outputs existed";
+}

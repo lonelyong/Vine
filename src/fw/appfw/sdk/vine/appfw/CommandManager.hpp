@@ -66,8 +66,8 @@ class VN_APPFW_API CommandExecutingEventArgs : public EventArgs {
  * synchronous, so Handlers may inspect the command while they run; the
  * originating command is destroyed as soon as the outer execution returns, so
  * a handler must not retain the pointer. The result is referenced, not copied
- * (its payload is a std::any that may be expensive to duplicate), and stays
- * valid for the whole notification only.
+ * (its payload - data() and the declared outputs - may be expensive to
+ * duplicate), and stays valid for the whole notification only.
  */
 class VN_APPFW_API CommandExecutedEventArgs : public EventArgs {
     VN_OBJECT_META_DECL
@@ -140,6 +140,12 @@ struct CommandInfo {
     /// Effective availability requirements cached at registration (flags merged): the listing and the item's
     /// enabled state read this instead of instantiating the command.
     CommandRequirements requirements;
+
+    /// Declared parameter sets cached at registration (empty when the command declares none).
+    ///
+    /// The dispatcher reads this to validate an invocation, and listing/help/completion read it
+    /// without instantiating the command; it is immutable for the process lifetime.
+    std::vector<CommandParameterSet> parameter_sets;
 };
 
 /**
@@ -165,8 +171,9 @@ struct CommandHistoryEntry {
 
     /// Outcome of the execution.
     ///
-    /// The payload is not retained, so data() of a recorded result is always empty: the payload
-    /// of the run itself was handed to the caller of the entry point that started it.
+    /// The payload is not retained, so data() and the declared outputs of a recorded result are
+    /// always empty: the payload of the run itself was handed to the caller of the entry point that
+    /// started it.
     CommandResult result{ CommandStatus::Success };
 };
 
@@ -443,6 +450,9 @@ class VN_APPFW_API CommandManager {
      * - This is the text entry point, and the only place that calls tokenizeCommandLine(): the console, the startup
      *   arguments, a macro replay and a test therefore share one dialect.
      * - The first token is the command name (or an alias); the rest become the execution's arguments, uninterpreted.
+     * - `help [command]` is a host query answered here, not a registry entry: it answers the generated usage of the
+     *   named command, or the command index when no name is given, from the registration cache. A command actually
+     *   registered under the name `help` keeps the name and runs instead.
      * - A line that holds no token is refused with a Failed result saying so. A host that treats Enter on an empty
      *   prompt as "nothing to do" filters the line before calling, which is what the console does.
      * - What the arguments mean - positions, `--name`, missing or extra values - is the command's answer, not a
@@ -793,6 +803,36 @@ class VN_APPFW_API CommandManager {
     std::optional<String> commandDescription(const String& name) const;
 
     /**
+     * @brief Returns the parameter sets a command declares, read from the registration cache.
+     *
+     * @details
+     * - The declaration is cached at registration time (the same probe that caches flags and requirements), so help,
+     *   completion and the listing read it without instantiating the command.
+     * - Aliases resolve like the execution entry points do. A command that declares nothing answers an empty vector -
+     *   that is a real answer (it declares no parameters), unlike std::nullopt, which reports a name that does not
+     *   resolve to a registered command.
+     *
+     * @param name Command or alias name.
+     * @return The declared sets, or std::nullopt when the name does not resolve to a registered command.
+     */
+    std::optional<std::vector<CommandParameterSet>> commandParameters(const String& name) const;
+
+    /**
+     * @brief Generates the usage text of a command from its declaration, read from the registration cache.
+     *
+     * @details
+     * - The text is commandUsageText() over the cached declaration, so the usage a host prints cannot drift from the
+     *   grammar dispatch validates against (C11: usage is generated, never hand-written).
+     * - An undeclared command answers `usage: name`; aliases resolve like the execution entry points do.
+     * - This never instantiates the command (R9): the registration probe is the only factory call a listing path
+     *   pays for.
+     *
+     * @param name Command or alias name.
+     * @return The usage text, or std::nullopt when the name does not resolve to a registered command.
+     */
+    std::optional<String> commandUsage(const String& name) const;
+
+    /**
      * @brief Returns the command names the user disabled.
      *
      * This is the persisted preference, so it may also contain names that are not
@@ -954,23 +994,59 @@ class VN_APPFW_API CommandManager {
     /// @param name Command or alias name, owned by the returned task.
     /// @param args Arguments to carry, owned by the returned task.
     /// @param target What the dispatch resolved for this execution.
+    /// @param prompt_missing Whether a missing required parameter may be asked for (text entry only).
     /// @return A lazy task yielding the execution outcome.
-    vn::async::Task<CommandResult> executeNamedCommand(String name, CommandArguments args, const CommandTarget& target);
+    vn::async::Task<CommandResult> executeNamedCommand(String name, CommandArguments args, const CommandTarget& target, bool prompt_missing);
 
     /// Returns a strong reference to the foreground chain, or an empty pointer when
     /// nothing ran yet. Taken under the manager mutex and handed out by value, so the
     /// caller works on it without holding the lock.
     std::shared_ptr<Chain> foregroundChain() const;
 
-    /// Creates a fresh registered command instance by name (or alias), or
-    /// nullptr when the name is not registered or is disabled. Propagates whatever
-    /// the factory throws; callers on the noexcept paths convert that to a Failed
-    /// result.
+    /// One registered command, copied out under the registry lock.
     ///
-    /// @param name     Command or alias name.
-    /// @param disabled When not null, receives whether the name was refused for
-    ///                 being disabled rather than for being unknown.
-    [[nodiscard]] std::unique_ptr<Command> createCommandByName(const String& name, bool* disabled = nullptr);
+    /// The declaration is copied with it: validating an invocation happens BEFORE the command is
+    /// instantiated (C8), so the dispatcher must be able to read the grammar without holding the
+    /// lock across the factory call.
+    struct RegisteredCommandSnapshot
+    {
+        /// Factory creating a fresh instance; never empty.
+        std::function<Command*()> factory;
+
+        /// false while the user disabled the command.
+        bool enabled = false;
+
+        /// Declaration cached at registration; empty when the command declares none.
+        std::vector<CommandParameterSet> parameter_sets;
+    };
+
+    /// Copies one registered command out of the registry, resolving aliases.
+    ///
+    /// @param name Command or alias name.
+    /// @return The snapshot, or `std::nullopt` when the name does not resolve to a registered command.
+    [[nodiscard]] std::optional<RegisteredCommandSnapshot> lookupRegisteredCommand(const String& name) const;
+
+    /// Runs a registered command by name: validates its arguments and may ask for missing ones.
+    ///
+    /// @details
+    /// - The declaration is validated before the factory runs, so a malformed invocation answers
+    ///   CommandStatus::InvalidArguments with no instance, no history entry and no event.
+    /// - `prompt_missing` is true only for the text entry: an interactive host is asked for the
+    ///   values a declared command is missing, and only a cancellation stops the dispatch.
+    ///
+    /// @param name           Command or alias name; owned by the returned task.
+    /// @param args           Arguments to validate; owned by the returned task.
+    /// @param chain          Parent chain for a nested run, or an empty pointer for a top-level one.
+    /// @param scope          Whether the run starts a chain or joins its parent's.
+    /// @param target         What the dispatch resolved.
+    /// @param prompt_missing Whether a missing required parameter may be asked for (text entry only).
+    /// @return A lazy task yielding the execution outcome.
+    vn::async::Task<CommandResult> executeRegisteredCommand(String            name,
+                                                           CommandArguments  args,
+                                                           std::shared_ptr<Chain> chain,
+                                                           ChainScope        scope,
+                                                           CommandTarget     target,
+                                                           bool              prompt_missing);
 
     std::unique_ptr<Impl> d;
 };
