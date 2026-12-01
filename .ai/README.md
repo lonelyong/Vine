@@ -62,7 +62,7 @@ related documents**.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
 - `appfw-app-hosts.md` — host profiles (kind + capabilities), plugin state/order, shared vs product plugin domains, command requirements and availability, product plugin policy, the CLI host leaf, and the product/app-target contract.
 - `app-vntest-cli.md` — the `vntest-cli` front end: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
-- `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the product library both of them link (`vn::MeshStudioCore`: the operations `convert` / `simplify` / `generateNormals` / `smoothNormals` and `ModelDocument`), the Mesh ribbon tab, and the operation commands both front ends run.
+- `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the product library both of them link (`vn::MeshStudioCore`: the operations `convert` / `simplify` / `generateNormals` / `smoothNormals`, `modelBounds` and `ModelDocument`), the Mesh ribbon tab, the structure panel (node tree, per-part visibility, size and selection readouts), selection as a model index, and the operation commands both front ends run.
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.
 
 **base and the rest (29)**
@@ -798,8 +798,8 @@ decision is not to do them (the reason goes into an ADR).
 - `geom-planar.md` — planar-geometry open items (ellipse / arc / the `ConicCurve` layer, planar queries, `CircleCurve::pointAt`).
 - `geometry.md` — spatial-geometry open items (solid intersection, triangle-face types, fourth derivative and offset order, table algorithms and temporary allocation in spline evaluation, the missing intersection pairings).
 - `loaders.md` — loaders open items (ownership and entry point for point-cloud I/O).
-- `meshstudio.md` — Mesh Studio open items (a Structure panel with model-addressed selection, a GUI parameter
-  form, edge-collapse simplification, save/undo, and a flow composed of child commands).
+- `meshstudio.md` — Mesh Studio open items (a GUI parameter form, edge-collapse simplification, save/undo, and
+  a flow composed of child commands).
 ## memory/ — module notes (14)
 
 - `glossary.md` — **one spelling per concept**: the English code spelling ↔ the words the Chinese pages use, the retired spellings and the false friends; prose always uses the code spelling.

@@ -65,6 +65,7 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window)
     addCommandButton(*model_group, vn::appfw::translate("meshstudio", "Export"), u8":/meshstudio/icons/export.svg", u8"export");
     addCommandButton(*mesh_group, vn::appfw::translate("meshstudio", "Simplify"), u8":/meshstudio/icons/simplify.svg", u8"simplify");
     addCommandButton(*mesh_group, vn::appfw::translate("meshstudio", "Normals"), u8":/meshstudio/icons/normals.svg", u8"generate_normals");
+    addCommandButton(*mesh_group, vn::appfw::translate("meshstudio", "Frame"), u8":/meshstudio/icons/frame.svg", u8"frame_selection");
 
     // Content work belongs beside the shell's View tab, before plugin management and help. A missing anchor
     // (a shell that built no View tab) falls back to the end of the non-terminal block, which is still correct.

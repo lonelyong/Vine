@@ -108,6 +108,66 @@ TEST(SceneBuildTest, TheTreeShapeNamesAndTransformsComeFromTheModel)
     EXPECT_EQ(leaf->primitive(0)->indexCount(), 3U);
 }
 
+TEST(SceneBuildTest, TheTableNamesTheSceneNodeOfEveryModelNode)
+{
+    // A panel row or a selection says "part 1", and needs the scene node that model node became. The table is the
+    // conversion's own answer (one slot per model node, in the model's order).
+    auto        mesh = makeTriangle(u8"part");
+    Model       model;
+    Model::Node root;
+    root.name     = u8"world";
+    root.children = { 1U, 2U };
+    Model::Node left;
+    left.name   = u8"left";
+    left.meshes = { 0U };
+    Model::Node right;
+    right.name      = u8"right";
+    right.transform = vn::math::translate<double>(5.0, 0.0, 0.0);
+    right.meshes    = { 0U };
+    model.setNodes({ root, left, right });
+    model.setRoot(0U);
+    Model::Entry entry;
+    entry.mesh = mesh;
+    model.setMeshes({ entry });
+
+    const vn::graphics::SceneBuild scene = sceneFromModel(model);
+    ASSERT_EQ(scene.nodes.size(), 3U);
+    EXPECT_EQ(scene.nodes[0].get(), scene.root.get()) << "the root's slot is the root";
+    ASSERT_NE(scene.nodes[1], nullptr);
+    ASSERT_NE(scene.nodes[2], nullptr);
+    EXPECT_NE(scene.nodes[1].get(), scene.nodes[2].get());
+
+    const auto* converted_root = dynamic_cast<const Group*>(scene.root.get());
+    ASSERT_NE(converted_root, nullptr);
+    ASSERT_EQ(converted_root->children().size(), 2U);
+    EXPECT_EQ(converted_root->children()[0].get(), scene.nodes[1].get()) << "slot 1 is the scene node the tree holds";
+    EXPECT_EQ(converted_root->children()[1].get(), scene.nodes[2].get());
+    EXPECT_EQ(scene.nodes[2]->name(), vn::String(u8"right"));
+}
+
+TEST(SceneBuildTest, ANodeTheWalkNeverReachesHasNoSceneNodeInTheTable)
+{
+    // A slot stays null when its model node was not converted: an unreachable node (here) or the second visit of a
+    // cycle. Callers read \"null means no part\", which is what keeps a panel row from pointing at nothing.
+    Model       model;
+    Model::Node root;
+    root.name = u8"world";
+    Model::Node orphan;
+    orphan.name   = u8"orphan";
+    orphan.meshes = { 0U };
+    model.setNodes({ root, orphan });
+    model.setRoot(0U);
+    Model::Entry entry;
+    entry.mesh = makeTriangle(u8"unused");
+    model.setMeshes({ entry });
+
+    const vn::graphics::SceneBuild scene = sceneFromModel(model);
+    ASSERT_EQ(scene.nodes.size(), 2U);
+    ASSERT_NE(scene.nodes[0], nullptr);
+    EXPECT_EQ(scene.nodes[1], nullptr) << "not reachable from the root: no scene node";
+    EXPECT_EQ(scene.geometries, 0U);
+}
+
 TEST(SceneBuildTest, AMeshUsedTwiceIsOneAllocationBehindTwoLeaves)
 {
     // Scene graphs (OSG and the like) share a drawable under several transforms; this graph is a strict tree, so the LEAF is

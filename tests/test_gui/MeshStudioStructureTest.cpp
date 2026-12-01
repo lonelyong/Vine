@@ -1,0 +1,228 @@
+// 结构面板与 `frame_selection` 命令：面板把"当前文档的节点树 + 显隐 + 当前选择 + 尺寸"读出来，并把用户动作转给
+// 视图；命令把"选中的部件"装进画面，没选中就拒绝。
+//
+// 这两个都不加载插件：面板是 header-only 的 `Control`，命令与视图一样是编译进这个用例的代码（见 CMakeLists 的
+// target_sources），所以量到的是插件里真正跑的那段。
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include <QString>
+
+#include <vine/Object.hpp>
+#include <vine/String.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/CommandTarget.hpp>
+#include <vine/appfw/gui/DockPanelManager.hpp>
+#include <vine/appfw/gui/DocumentViewRegistry.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
+#include <vine/graphics/Material.hpp>
+#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/models/Model.hpp>
+#include <vine/models/TriangleMesh.hpp>
+
+#include "ModelRenderView.hpp"
+#include "StructurePanel.hpp"
+#include "commands/FrameSelectionCommand.hpp"
+
+namespace
+{
+
+/// 用例自己的载荷：一份已经带结构的模型（内容无关，形状是两个节点各一个三角形）。
+struct StructureTreePayload : public vn::Object {
+    VN_OBJECT_META_DECL;
+
+    vn::String                           name;
+    vn::intrusive_ptr<vn::models::Model> model;
+};
+
+VN_OBJECT_META_IMPL(StructureTreePayload, vn::Object)
+
+constexpr const char8_t* kModelType = vn::meshstudio::ModelDocument::kTypeId;
+
+vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, float cx)
+{
+    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    mesh->setPositions({
+      vn::math::Vec3f{ cx - 0.5F, -0.5F, 0.0F },
+      vn::math::Vec3f{ cx + 0.5F, -0.5F, 0.0F },
+      vn::math::Vec3f{ cx,        0.5F,  0.0F }
+    });
+    mesh->setIndices({ 0u, 1u, 2u });
+    mesh->setName(name);
+    return mesh;
+}
+
+/// 根 + 左子节点 + 右子节点（索引 0 / 1 / 2，各画一个三角形，世界 x 分别偏 -1 / +1）。
+vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
+{
+    auto model = vn::make_intrusive<vn::models::Model>();
+
+    vn::models::Model::Node root;
+    root.name     = u8"root";
+    root.children = { 1U, 2U };
+
+    vn::models::Model::Node left;
+    left.name   = u8"left";
+    left.meshes = { 0U };
+
+    vn::models::Model::Node right;
+    right.name   = u8"right";
+    right.meshes = { 1U };
+
+    vn::models::Model::Entry left_entry;
+    left_entry.mesh = makePartMesh(u8"left", -1.0F);
+    vn::models::Model::Entry right_entry;
+    right_entry.mesh = makePartMesh(u8"right", 1.0F);
+
+    model->setNodes({ root, left, right });
+    model->setMeshes({ left_entry, right_entry });
+    model->setRoot(0U);
+    return model;
+}
+
+/// 注册类型、打开器与视图，返回这份模型文档并设为当前。
+vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents)
+{
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kModelType;
+    EXPECT_TRUE(documents.registerType(registration));
+    EXPECT_TRUE(documents.registerOpener<StructureTreePayload>({
+      .type_id = kModelType,
+      .open    = [](const StructureTreePayload& payload) -> vn::appfw::Document* {
+          return new vn::meshstudio::ModelDocument(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
+      },
+    }));
+
+    StructureTreePayload payload;
+    payload.name  = u8"dual";
+    payload.model = makeTwoNodeModel();
+
+    vn::appfw::Document* document = documents.open(&payload);
+    if (document != nullptr) {
+        documents.setCurrent(document);
+    }
+    return document;
+}
+
+} // namespace
+
+TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    vn::meshstudio::StructurePanel panel;
+    panel.follow(documents, window);
+    EXPECT_EQ(panel.rowCount(), 0) << "没有当前文档：一行也没有";
+
+    vn::appfw::Document* document = openModel(documents);
+    ASSERT_NE(document, nullptr);
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    // 三行：根在前、子在后（先序）。三角形数只算节点自己的 entry。
+    ASSERT_EQ(panel.rowCount(), 3);
+    EXPECT_EQ(panel.rowText(0), QStringLiteral("root"));
+    EXPECT_EQ(panel.rowText(1), QStringLiteral("left"));
+    EXPECT_EQ(panel.rowText(2), QStringLiteral("right"));
+    EXPECT_EQ(panel.rowTriangles(0), QStringLiteral("0")) << "根不画任何东西";
+    EXPECT_EQ(panel.rowTriangles(1), QStringLiteral("1"));
+    EXPECT_EQ(panel.rowTriangles(2), QStringLiteral("1"));
+    EXPECT_TRUE(panel.rowChecked(1) && panel.rowChecked(2));
+
+    // 尺寸：两个单位三角形分别偏 -1 / +1 ⇒ x 从 -1.5 到 1.5，y 从 -0.5 到 0.5，z 是 0。
+    EXPECT_EQ(panel.sizeText(), QStringLiteral("3 × 1 × 0"));
+    EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
+
+    // 点一行 = 选中那个模型节点：视图是持有者，面板跟上。
+    panel.clickRow(1);
+    ASSERT_TRUE(view->selectedNode().has_value());
+    EXPECT_EQ(*view->selectedNode(), 1u);
+    EXPECT_TRUE(panel.rowSelected(1));
+    EXPECT_FALSE(panel.rowSelected(2));
+    EXPECT_EQ(panel.selectedText(), QStringLiteral("left"));
+
+    // 反过来也一样：视图改选择，面板的行跟着改（selectionChanged）。
+    view->selectNode(2);
+    EXPECT_FALSE(panel.rowSelected(1));
+    EXPECT_TRUE(panel.rowSelected(2));
+    EXPECT_EQ(panel.selectedText(), QStringLiteral("right"));
+
+    // 拨勾 = 显隐：状态在视图里，文档保持干净。
+    panel.toggleRow(2, false);
+    EXPECT_FALSE(view->isNodeVisible(2));
+    EXPECT_FALSE(panel.rowChecked(2));
+    EXPECT_FALSE(document->isDirty());
+
+    panel.toggleRow(2, true);
+    EXPECT_TRUE(view->isNodeVisible(2));
+}
+
+TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    auto* scene_view = view->renderControl()->view();
+    ASSERT_NE(scene_view, nullptr);
+    auto* camera = scene_view->camera();
+    ASSERT_NE(camera, nullptr);
+    camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+    camera->setPerspective(30.0, 0.1, 100.0);
+    camera->setAspect(1.0);
+    scene_view->resize(400, 400, 1.0);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::FrameSelectionCommand>(vn::String(u8"frame_selection")));
+
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), view);
+
+    // 没选中：命令看懂请求，但没什么可对准 —— NotApplicable，不是失败。
+    const auto refused = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
+    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_FALSE(refused.message().empty());
+    EXPECT_NEAR(camera->target().x, 0.0, 1.0e-9) << "拒绝时相机不动";
+
+    // 选中右部件再跑：相机对准它的中心。
+    view->selectNode(2);
+    const auto ran = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
+    EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_NEAR(camera->target().x, 1.0, 1.0e-6);
+    EXPECT_LT((camera->eye() - camera->target()).length(), 7.0);
+
+    // 目标里没有视图（一个控制台宿主的样子）：同样是 NotApplicable，不是崩溃。
+    const auto headless = commands.executeCommandAndWait(vn::String(u8"frame_selection"));
+    EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
+}

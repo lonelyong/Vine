@@ -5,5 +5,6 @@
         <file alias="simplify.svg">icons/simplify.svg</file>
         <file alias="normals.svg">icons/normals.svg</file>
         <file alias="export.svg">icons/export.svg</file>
+        <file alias="frame.svg">icons/frame.svg</file>
     </qresource>
 </RCC>

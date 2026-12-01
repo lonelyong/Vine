@@ -141,7 +141,7 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 |---|---|---|
 | F6 | Parallel scale | `Camera::orthographicHeight()` is the scale; a zoom scales all four bounds, a resize reshapes only the width (`C5`, `T6`). |
 | F7 | Zoom to the anchor | With `dollyToCursor` on, the picked point keeps its picture position: the orbit centre slides for a perspective picture, the window slides for a parallel one (`C6`, `T7`). |
-| F8 | Framing | `fitToScreen` fits the eye distance for perspective and the window for orthographic, and scales the clip planes with the content (`N2`, `T8`). |
+| F8 | Framing | `fitToBox` centres the orbit and sizes the picture for one explicit world box; `fitToScreen` is the same call with the scene's visible box, so a host that frames a part (a selected node) and a host that frames everything cannot drift apart. Both scale the clip planes with the content (`N2`, `T8`). |
 
 ### 3.3 Vocabulary
 
@@ -167,6 +167,7 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 | `orbitCenter` / `setOrbitCenter` | The world point the camera aims at. |
 | `orbitDistance` / `setOrbitDistance` | Eye-to-centre: the perspective scale and the orbit radius (a clipping placement for a parallel picture). |
 | `setMinOrbitDistance` | The nearest a perspective zoom may come to the centre. |
+| `fitToBox` | Frame one world box: centre, distance and clip planes as `fitToScreen` does for the scene. |
 | `fitToScreen` / `home` | Fit the content; restore the construction view. |
 | `pickAt` / `setCenterFromScreen` | The pointer-to-world route as a public query and a command. |
 | `orthographicHeight` / `setOrthographic` | The camera side: the parallel picture's extent is a value a host reads and states. |

@@ -195,6 +195,36 @@ the headless `convert` chain - run the same operations.**
   copy in `lib/` instead of a plugin-private one. No action layer sits above `Command`: the two levels are
   distinguished by what an execution targets, not by a second table (`M3` is what a real flow needs).
 
+### 2.12 Selection and visibility are view state addressed by a model index
+
+- **What**: `ModelRenderView` holds `selectedNode()` (a `Model` node index, or none) and the set of hidden node
+  indices. A click maps the hit geometry to the model node that draws it and selects the whole part; the view
+  highlights every leaf of that node, and re-applies the highlight after a rebuild. The structure panel reads and
+  writes the same state. `graphics::SceneBuild::nodes` is the table that makes the mapping possible: one scene
+  node per model node, by the model's own index.
+- **Why**: `G4`, `G11` — the scene is rebuilt on every content change, so a scene-node pointer held as "the
+  selection" would dangle; the model index survives, and the view re-resolves it (clearing it when that part is
+  gone). `G13` — clicking, hiding and framing are "how the model is looked at", not "what the model is": the
+  document stays clean and no undo entry is spent on them.
+- **Boundary**: the framework keeps no selection type. A command obtains the view as an ability
+  (`gui::targetView(target)` then `dynamic_cast<ModelRenderView*>`) and refuses with `NotApplicable` when the
+  target is not one. Element-level selection (vertices, faces) would be a `Model`-side vocabulary and a separate
+  decision; this state names whole parts.
+
+### 2.13 The structure panel reads the model's own node tree
+
+- **What**: `StructurePanel` is a dock `Control` that lists the CURRENT document's node tree in pre-order — the
+  node's name, the triangles that node itself draws, and a visibility checkbox — plus two readouts: the model's
+  box size in the source's units (`ops::modelBounds`) and the selected part. Clicking a row selects the node,
+  toggling a checkbox hides or shows it, and the panel re-reads on `changed` and on `selectionChanged`.
+- **Why**: `G1` — the open set already has its UI (the tab strip) and the parts already have their owner (the
+  model's node tree), so a second list of documents or a scene-derived parts list would be a copy. `G11`, `G12` —
+  the panel is where "what is this file made of" is answered, and it is the first reader of `model->nodes()` and
+  of the picker.
+- **Boundary**: the panel owns no state. It resolves the current view through the window on every refresh (it
+  stores no view pointer), and it acts on nothing when the central area shows a different document. Measurement is
+  a read-only query on the model; the box of a built scene stays `graphics::Scene::boundingBox()`.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -209,7 +239,9 @@ the headless `convert` chain - run the same operations.**
 | F6 | Headless conversion and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` composes load → (simplify → normals) → export | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
 | F8 | Operation layer and registration | `ops::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
-| F9 | Mesh ribbon tab | the product adds a tab with command buttons for open / export / simplify / normals | in place |
+| F9 | Mesh ribbon tab | the product adds a tab with command buttons for open / export / simplify / normals / frame | in place |
+| F10 | Structure panel | the current document's node tree with per-part visibility, the model's size and the selected part | in place |
+| F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
 
 ### 3.2 F1 Console front end
 
@@ -284,6 +316,29 @@ the headless `convert` chain - run the same operations.**
 - **Requirements**: `R13`.
 - **Acceptance**: `T16`.
 
+### 3.10 F10 Structure panel
+
+- **Behaviour**: the panel lists the current document's nodes in pre-order (the root first, then its children), one
+  row each: the node's name (`(unnamed part)` when the source named none), the triangles that node itself draws,
+  and a checkbox stating that node's own visibility. Two readouts sit under the tree: the model's box size in the
+  source's units (three numbers, or `— (empty)`) and the selected part's name (`— (nothing selected)` when
+  nothing is). `follow()` binds it to the document manager's current document; a content change rebuilds the rows
+  and a selection change updates which row is selected.
+- **Constraints**: `C12`, `C13`.
+- **Requirements**: `R14`, `R15`.
+- **Acceptance**: `T17`, `T18`.
+
+### 3.11 F11 Frame the selection
+
+- **Behaviour**: `frame_selection` reads the selection from the resolved view and aims the camera at that part's
+  world box (`Node::boundingBox()` fed to `OrbitCameraManipulator::fitToBox`, the same rule `fitToScreen()` uses
+  for the scene). It declares `needs_view` beside the model document type, refuses with `NotApplicable` when the
+  target view is not a model view, when nothing is selected, or when the index outlived its part, and answers
+  `Success` otherwise.
+- **Constraints**: `C14`.
+- **Requirements**: `R16`.
+- **Acceptance**: `T19`, `T20`.
+
 ## 4. Public Interface
 
 ### 4.1 Operation layer (`vine/meshstudio/MeshOperations.hpp`, in `vn::MeshStudioCore`)
@@ -300,6 +355,8 @@ functions (§2.11).
 | `ConvertOptions` | input, output, format (`Unknown` = from extension), `text`, optional `simplify` and `normals` | the batch entry; steps run simplify then normals |
 | `loadModel` | path -> `Result<intrusive_ptr<Model>>`, scaling disabled | one loader |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
+| `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
+| `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms; read-only, cyclic references cut |
 | `simplify` | `Model&` + options -> `OperationResult` | vertex clustering, deterministic |
 | `generateNormals` | `Model&` + options -> `OperationResult` | smooth or flat channel |
 | `smoothNormals` | `Mesh&` -> replaces the normal channel | the one smooth-normal implementation |
@@ -319,12 +376,18 @@ functions (§2.11).
 | `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"model"}` | serialization, not save |
 | `ConvertCommand` | `convert`, group `Mesh`, no target requirement | batch composition with `--simplify` / `--normals` |
+| `FrameSelectionCommand` | `frame_selection`, group `Mesh`, `needs_view = true` | frames the part the view has selected |
 
 ### 4.3 Document and view
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `vine/meshstudio/ModelDocument.hpp` in `vn::MeshStudioCore` |
+| `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
+| `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
+| `ModelRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
+| `ModelRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
+| `ModelRenderView::selectionChanged` | `Signal<ModelRenderView&>` | the panel follows the selection through it |
 | `ModelRenderView` | rebuilds its scene on `changed` | one view per document |
 | `ModelInfoPanel` | re-reads counts on `changed` | follows the current document |
 
@@ -340,6 +403,7 @@ functions (§2.11).
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `installMeshStudioRibbon` | adds the Mesh tab after `vine.tab.view`; buttons bind command names | called from the plugin's `load()`, only with a main window |
+| `StructurePanel` | the current document's node tree, per-part visibility, size and selection readouts | a `Control`; resolves the current view through the window, owns no state |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
 
 ## 5. Constraints, Requirements and Invariants
@@ -366,6 +430,11 @@ functions (§2.11).
   pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
 - `C11` The product's ribbon contribution is placed by id after `vine.tab.view` and the plugin declares
   `app_shell` as a dependency; a button binds a command name and carries no logic of its own.
+- `C12` A selection is a MODEL node index held by the view, never a scene-node pointer: the view re-resolves it
+  after every rebuild and clears it when that part is gone (`SceneBuild::nodes` is the table it resolves through).
+- `C13` Selecting, hiding and framing never dirty the document: they change what is looked at, not the model.
+- `C14` `frame_selection` declares `needs_view` and answers `NotApplicable` when the target view is not a model
+  view, when nothing is selected, or when the selected index has no scene node.
 
 ### 5.2 Requirements
 
@@ -387,6 +456,11 @@ functions (§2.11).
 - `R12` `convert --simplify <r> --normals <mode>` writes a file whose triangle count is below the source's.
 - `R13` The GUI shows a Mesh tab whose processing buttons are greyed out (with the refusal reason) while no model
   document is current.
+- `R14` The structure panel lists the current document's nodes in pre-order with each node's own triangle count,
+  and shows the model's box size in the source's units.
+- `R15` Clicking a row selects that node in the view (highlighting every leaf it draws); toggling a row's checkbox
+  hides or shows the node's subtree.
+- `R16` `frame_selection` puts the camera in front of the selected part's world box, and keeps it still on refusal.
 
 ### 5.3 Invariants
 
@@ -402,6 +476,8 @@ functions (§2.11).
   a cell of space, not a place on the surface the mapping was authored for, so the mapping is not re-parameterised.
 - `N7` A smooth normal is derived from the triangles that exist after the last geometry change; a reduced mesh
   whose source carried normals is re-authored rather than left with normals of removed triangles.
+- `N8` Visibility is a hard gate on a node's whole subtree, while a row's checkbox states that node's OWN flag:
+  a visible child under a hidden parent stays checked (and stays invisible until the parent is shown).
 
 ## 6. Caveats and Traps
 
@@ -501,6 +577,10 @@ functions (§2.11).
 | T14 | `convert --simplify --normals` writes fewer triangles than the source had | `MeshOperationsTest.ConvertSimplifiesAndAuthorsNormalsBeforeWriting`, `meshstudio_cli_convert_chain` |
 | T15 | The chain is part of the generated usage | `meshstudio_cli_convert_usage` |
 | T16 | The Mesh tab exists, sits after the View tab and carries both groups | `MeshStudioRibbonTest.AddsTheMeshTabAfterTheShellsViewTab` |
+| T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and the selection | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection` |
+| T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
+| T19 | A selection survives a content rebuild and is cleared when its part disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
+| T20 | `frame_selection` refuses without a selection and aims the camera at the part's box with one | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingAPartAimsTheCameraAtItsBox`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |
 
 ## 9. Status and Evolution
 
@@ -511,7 +591,10 @@ current document, announce a change once, and stay silent (no dirty flag) when n
 product-owned Mesh tab beside the shell's View tab, and the console front end is installed as `meshstudio-cli`.
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals.
 The business those commands call is the product library `vn::MeshStudioCore` (operations plus `ModelDocument`,
-§2.11), so the plugin registers and the suites link the same compiled image.
+§2.11), so the plugin registers and the suites link the same compiled image. The GUI reads the model's
+structure: a Structure panel lists the current document's nodes with per-part visibility and the selected part,
+shows the model's size, and selection is view state addressed by model index (§2.12, §2.13); `frame_selection`
+aims the camera at the selected part.
 
 ### 9.2 Known gaps
 
@@ -527,15 +610,9 @@ The business those commands call is the product library `vn::MeshStudioCore` (op
   (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of shallow
   models in `ModelDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
   command replaces entries instead of mutating a mesh a snapshot shares.
-- The model's structure has no reader: `model->nodes()` is never shown, so parts, per-part visibility and the
-  current selection exist only inside `ModelRenderView` (the picker highlights a part nothing can act on). A
-  Structure panel over the current document's node tree, with selection addressed by model index, is
-  `../backlog/meshstudio.md` M6.
 - The ribbon tab is presentation only: `simplify` and `generate_normals` run at their declared defaults from the
   GUI, because the declaration has four readers and the GUI's parameter form is not one of them yet
   (`../backlog/meshstudio.md` M7).
-- There is no measurement readout: no bounding-box size and no per-part figures, although the loader never
-  rescales (`N1`) so the numbers would be the source's own.
 
 ### 9.3 Compatibility / migration
 
@@ -551,6 +628,9 @@ the repository reaches the same I/O through `vn::meshio` directly.
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
 - Product library and commands: `src/apps/meshstudio/core/include/vine/meshstudio/MeshOperations.hpp`,
   `src/apps/meshstudio/core/src/MeshOperations.cpp`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
+- Workbench: `src/apps/meshstudio/plugins/meshstudio/src/StructurePanel.hpp`, `ModelRenderView.hpp`,
+  `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
+  and the framing rule is `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.
 - Host contract: `appfw-app-hosts.md`; command kinds and prompting: `appfw-command-arguments.md`; console
   front-end shape in `app-vntest-cli.md`; ribbon placement in `appfw-ribbon.md`.
@@ -560,4 +640,5 @@ the repository reaches the same I/O through `vn::meshio` directly.
   `.ai/decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`.
 - Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification,
   save/undo).
-- Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
+- Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, `tests/test_graphics` (the conversion's node
+  table and the box framing).

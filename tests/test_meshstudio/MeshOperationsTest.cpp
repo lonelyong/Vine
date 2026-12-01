@@ -13,6 +13,7 @@
 #include <string>
 
 #include <vine/intrusive_ptr.hpp>
+#include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/meshstudio/MeshOperations.hpp>
@@ -398,6 +399,76 @@ TEST_F(MeshOperationsTest, ConvertRefusesARatioOutsideTheRange)
     const ops::OperationResult result = ops::convert(options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
+}
+
+// 尺寸读数：节点变换要作用到叶子盒子上（"画出来的是多大"，不是"本地盒子叠在一起"）。
+TEST(MeshOperationsBoundsTest, BoundsApplyTheNodeTransformsOnTheWayDown)
+{
+    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    mesh->setPositions({
+      vn::math::Vec3f{ 0.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 0.0f, 2.0f, 0.0f }
+    });
+    mesh->setIndices({ 0u, 1u, 2u });
+
+    auto                    model = vn::make_intrusive<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.name     = u8"root";
+    root.children = { 1U };
+    vn::models::Model::Node shifted;
+    shifted.name      = u8"shifted";
+    shifted.transform = vn::math::translate<double>(10.0, 0.0, 0.0);
+    shifted.meshes    = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = mesh;
+    model->setNodes({ root, shifted });
+    model->setMeshes({ entry });
+    model->setRoot(0U);
+
+    const ops::ModelBounds bounds = ops::modelBounds(*model);
+    ASSERT_FALSE(bounds.empty);
+    EXPECT_DOUBLE_EQ(bounds.minimum.x, 10.0) << "the child's transform moved the mesh";
+    EXPECT_DOUBLE_EQ(bounds.minimum.y, 0.0);
+    EXPECT_DOUBLE_EQ(bounds.maximum.x, 11.0);
+    EXPECT_DOUBLE_EQ(bounds.maximum.y, 2.0);
+    EXPECT_DOUBLE_EQ(bounds.maximum.z, 0.0);
+    const vn::math::Vec3d size = bounds.size();
+    EXPECT_DOUBLE_EQ(size.x, 1.0);
+    EXPECT_DOUBLE_EQ(size.y, 2.0);
+    EXPECT_DOUBLE_EQ(size.z, 0.0);
+}
+
+// 没有可画的顶点、节点不可达、或者节点引用成了环：空 / 不含它 / 不递归死循环。
+TEST(MeshOperationsBoundsTest, BoundsAreEmptyWhenNothingIsDrawnAndSurviveACycle)
+{
+    ops::ModelBounds empty = ops::modelBounds(vn::models::Model{});
+    EXPECT_TRUE(empty.empty);
+    EXPECT_DOUBLE_EQ(empty.size().x, 0.0);
+
+    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    mesh->setPositions({
+      vn::math::Vec3f{ 0.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 0.0f, 1.0f, 0.0f }
+    });
+    mesh->setIndices({ 0u, 1u, 2u });
+
+    auto                    model = vn::make_intrusive<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.name     = u8"root";
+    root.children = { 0U }; // 指回自己：环，第二次访问必须剪断
+    vn::models::Model::Node unreachable;
+    unreachable.name   = u8"unreachable";
+    unreachable.meshes = { 0U }; // 根引用不到它：它不进读数
+    vn::models::Model::Entry entry;
+    entry.mesh = mesh;
+    model->setNodes({ root, unreachable });
+    model->setMeshes({ entry });
+    model->setRoot(0U);
+
+    const ops::ModelBounds bounds = ops::modelBounds(*model);
+    EXPECT_TRUE(bounds.empty) << "根没有画东西，引用不到的子树不计入，环也不展开";
 }
 
 TEST(MeshOperationsVocabularyTest, TheFormatChoicesAreTheExporterVocabulary)

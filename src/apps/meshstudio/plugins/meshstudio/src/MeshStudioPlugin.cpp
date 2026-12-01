@@ -19,6 +19,7 @@
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
+#include "StructurePanel.hpp"
 
 namespace vn::meshstudio
 {
@@ -41,6 +42,7 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
         progress->setLabel(vn::appfw::translate("meshstudio", "Preparing Mesh Studio"));
     }
     installInfoPanel(*app);
+    installStructurePanel(*app);
     installRibbon(*app);
 
     co_return;
@@ -138,6 +140,36 @@ void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app)
     if (auto* documents = app.documentManager(); documents != nullptr) {
         panel->followDocumentManager(*documents);
     }
+}
+
+void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app)
+{
+    auto* wnd = vn::appfw::gui::MainWindow::current();
+    if (wnd == nullptr) {
+        return; // 无头运行：没有窗口就没有面板。
+    }
+
+    auto* docks = wnd->dockPanelManager();
+    if (docks == nullptr) {
+        VN_LOGW("meshstudio: the main window has no dock panel manager; the structure panel is not installed");
+        return;
+    }
+
+    auto* documents = app.documentManager();
+    if (documents == nullptr) {
+        return;
+    }
+
+    auto* panel = new StructurePanel();
+    auto* dock  = docks->createDockPanel(vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right);
+    if (dock == nullptr) {
+        delete panel; // 没接管就不能留一个没人拥有的控件（见 installInfoPanel）。
+        return;
+    }
+    dock->setId(u8"dock_model_structure");
+
+    // 面板从窗口找回当前文档的视图：选择与显隐是视图状态，面板只是读写它（见 StructurePanel）。
+    panel->follow(*documents, *wnd);
 }
 
 } // namespace vn::meshstudio

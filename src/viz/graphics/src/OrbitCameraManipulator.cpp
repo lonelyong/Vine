@@ -303,7 +303,15 @@ bool OrbitCameraManipulator::fitToScreen()
     if (cam == nullptr || scene_ == nullptr) {
         return false;
     }
-    const Aabbd bounds = scene_->boundingBox();
+    return fitToBox(scene_->boundingBox());
+}
+
+bool OrbitCameraManipulator::fitToBox(const vn::geom::spatial::Aabbd& bounds)
+{
+    Camera* cam = camera_;
+    if (cam == nullptr) {
+        return false;
+    }
     if (!bounds.isValid()) {
         return false;
     }

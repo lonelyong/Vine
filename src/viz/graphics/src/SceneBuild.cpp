@@ -75,6 +75,12 @@ struct Conversion {
         }
         group->setName(source.name);
 
+        // The table names the scene node of every model node, so a panel or a selection can address "part i".
+        // A node the model references twice becomes two scene nodes; the FIRST one is the one the table means.
+        if (scene.nodes[index] == nullptr) {
+            scene.nodes[index] = group;
+        }
+
         // The meshes of THIS node first, then its children: a node's own parts are drawn before the subtrees it
         // carries, which is the order a reader of the model expects (the source lists both independently).
         for (const std::uint32_t entry_index : source.meshes) {
@@ -153,6 +159,7 @@ SceneBuild sceneFromModel(const vn::models::Model& model)
     if (model.nodes().empty()) {
         return scene;
     }
+    scene.nodes.resize(model.nodes().size());
     if (model.root() >= model.nodes().size()) {
         ++scene.skipped_nodes;
         return scene;

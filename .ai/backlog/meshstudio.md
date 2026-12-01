@@ -7,37 +7,7 @@ The product's current design is `../design/meshstudio.md`. The decisions behind 
 `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` (structure, selection,
 parameters, undo).
 
-## 1. Actionable Now (No Trigger)
-
-### M6 Structure panel and model-addressed selection
-
-The picker exists and nothing reads it, and `model->nodes()` has no reader: the workbench cannot show what the
-file is made of, and a picked part cannot be acted on. Shape decided by
-`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 1-2:
-
-- `graphics::SceneBuild` returns the model-node to scene-node map it builds (one pointer per node); the view
-  keeps it across a rebuild and re-resolves the selection through it.
-- `ModelRenderView` keeps the selection as a MODEL node index: a click sets it, a rebuild re-resolves it, and a
-  node that disappeared clears it - never a dangling scene pointer.
-- A Structure dock (a `Control`, like `ModelInfoPanel`) lists the current document's node tree: name, per-part
-  visibility (`Node::setVisible`), the selected row and that part's triangle count; it re-reads on `changed`.
-- `frame_selection` is the first command that reads the selection: the view aims its camera at the selected
-  node's world box (`Node::boundingBox`, the maths `fitToScreen()` uses) and refuses with `NotApplicable` when
-  nothing is selected. The panel's visibility toggle is view state and costs no document change.
-- Measurement rides on the same panel: bounding-box size in the source's own units (the loader never rescales,
-  `N1`), plus the selected part's figures.
-
-Acceptance: a case that picks a part, reads it through the panel and `frame_selection`, then rebuilds the
-document (`commitChange()`) and requires the selection to survive; a case that toggles a part's visibility and
-requires the scene to change while the document stays clean; a case that frames a known node and requires the
-camera to sit in front of that node's box. Library-side cases in `test_meshstudio`, Qt-side in `test_gui`, by
-what each actually exercises.
-
-Known trap: `sceneFromModel` shares buffers per mesh, so the map is by NODE, not by geometry - a node that
-draws two entries has two geometry leaves under one scene node, and the map must name the node the panel row
-stands for.
-
-## 2. Trigger-gated
+## Trigger-gated
 
 | # | Item | What | Trigger | Source |
 |---|---|---|---|---|

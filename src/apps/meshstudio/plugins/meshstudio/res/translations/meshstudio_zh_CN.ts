@@ -175,5 +175,53 @@
         <source>Normals</source>
         <translation>法线</translation>
     </message>
+    <message>
+        <source>Part</source>
+        <translation>部件</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>尺寸</translation>
+    </message>
+    <message>
+        <source>Selected</source>
+        <translation>选中</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>结构</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>对准</translation>
+    </message>
+    <message>
+        <source>Frame the selected part in the view</source>
+        <translation>把选中的部件对准到画面</translation>
+    </message>
+    <message>
+        <source>No 3D view to frame the selection in</source>
+        <translation>没有可以取景的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Nothing is selected</source>
+        <translation>没有选中的部件</translation>
+    </message>
+    <message>
+        <source>The selected part is not in the scene</source>
+        <translation>选中的部件已不在场景里</translation>
+    </message>
+    <message>
+        <source>(unnamed part)</source>
+        <translation>（未命名部件）</translation>
+    </message>
+    <message>
+        <source>— (empty)</source>
+        <translation>—（空模型）</translation>
+    </message>
+    <message>
+        <source>— (nothing selected)</source>
+        <translation>—（未选中）</translation>
+    </message>
 </context>
 </TS>

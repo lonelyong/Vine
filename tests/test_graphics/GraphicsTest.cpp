@@ -1807,6 +1807,32 @@ TEST(CameraManipulatorTest, FitToScreenFramesScene)
     EXPECT_NEAR((cam->eye() - cam->target()).length(), manip.orbitDistance(), 1e-6);
 }
 
+TEST(CameraManipulatorTest, FittingABoxFramesThatBoxNotTheScene)
+{
+    Scene scene;
+    scene.setRoot(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
+
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    cam->lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get(), &scene);
+
+    // A box 100 units across, centred 80 to the right: the fit must centre on IT and back off to hold it - the
+    // scene's own little triangle is not what the caller asked to see.
+    const Aabbd box(vn::math::Point3d(60.0, -50.0, -50.0), vn::math::Point3d(100.0, 50.0, 50.0));
+    ASSERT_TRUE(manip.fitToBox(box));
+    EXPECT_NEAR(manip.orbitCenter().x, 80.0, 1e-6);
+    EXPECT_NEAR(manip.orbitCenter().y, 0.0, 1e-6);
+    EXPECT_GT(manip.orbitDistance(), 50.0) << "the box's bounding-sphere radius is ~87";
+    EXPECT_NEAR((cam->eye() - cam->target()).length(), manip.orbitDistance(), 1e-6);
+
+    // An invalid box is refused and leaves the view where it was.
+    const double distance = manip.orbitDistance();
+    EXPECT_FALSE(manip.fitToBox(Aabbd::empty()));
+    EXPECT_NEAR(manip.orbitDistance(), distance, 1e-9);
+}
+
 TEST(CameraManipulatorTest, TheInteractionShapeIsTheCameraPictureNotThePane)
 {
     // ONE CAMERA, ONE PICTURE SHAPE (see Camera): the interaction works in the shape of the picture the user is

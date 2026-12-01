@@ -10,6 +10,7 @@
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
+#include <vine/math/Vector3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Mesh.hpp>
@@ -77,6 +78,36 @@ struct ConvertOptions {
     bool                          text{ false };
     std::optional<double>         simplify;
     std::optional<NormalsOptions> normals;
+};
+
+/**
+ * @brief The world-space extent of a model, in the units the file stated.
+ *
+ * @details
+ * - The walk applies every node's transform on the way down, so the answer is the box of what is DRAWN, not the
+ *   union of the meshes' local boxes: a node that scales its child changes the child's extent.
+ * - It is the viewer's read-only query (the structure panel shows the size and a part's figures). Where the box of
+ *   a built scene lives is `graphics::Scene::boundingBox()`; this one works without a scene, on the model alone.
+ *
+ * @note
+ * - The loader never rescales (`N1`), so the numbers are the source's own units - which is what makes showing them
+ *   worth anything.
+ */
+struct ModelBounds {
+    vn::math::Vec3d minimum{};
+    vn::math::Vec3d maximum{};
+    /// true when the model states no drawable vertex at all (an empty document, or one whose nodes are unreachable).
+    bool empty{ true };
+
+    /**
+     * @brief The box's extent along each axis.
+     *
+     * @return `maximum - minimum`; the zero vector when the box is empty.
+     */
+    vn::math::Vec3d size() const
+    {
+        return empty ? vn::math::Vec3d{} : maximum - minimum;
+    }
 };
 
 /**
@@ -150,6 +181,19 @@ VN_MESHSTUDIO_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel
  * @return IoError::Ok on success, otherwise the exporter's failure class.
  */
 VN_MESHSTUDIO_API vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text);
+
+/**
+ * @brief Measures a model's world-space extent (see `ModelBounds`).
+ *
+ * @details
+ * - Every node's transform is applied on the way down and every entry's vertices are boxed, so the result is the
+ *   extent of what the model draws. A cyclic node reference is cut at the second visit instead of recursing
+ *   forever, the same rule `graphics::sceneFromModel()` applies to a malformed file.
+ *
+ * @param model Model to measure; borrowed for the call.
+ * @return The box, `empty` when the model draws nothing.
+ */
+VN_MESHSTUDIO_API ModelBounds modelBounds(const vn::models::Model& model);
 
 /**
  * @brief Replaces a mesh's normal channel with area-weighted per-vertex normals.

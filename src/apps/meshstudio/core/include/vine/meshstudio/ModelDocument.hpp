@@ -17,6 +17,32 @@ namespace vn::meshstudio
 {
 
 /**
+ * @brief The triangles one mesh draws, whatever its face layout.
+ *
+ * @details
+ * - A triangle mesh answers its own count; a quad or mixed mesh is triangulated first (the same conversion the
+ *   renderer and the exporter apply), because "triangles" is the number the panel and the size readout mean.
+ * - One implementation: `ModelDocument`'s totals and the structure panel's per-part row both call this, so a new
+ *   face layout changes one place.
+ *
+ * @param mesh Mesh to count; borrowed.
+ * @return The triangle count, 0 for a mesh with no face layout.
+ */
+inline std::size_t meshTriangleCount(const vn::models::Mesh& mesh)
+{
+    if (const auto* triangle = vn::obj_cast<vn::models::TriangleMesh>(&mesh)) {
+        return triangle->triangleCount();
+    }
+    if (const auto* quad = vn::obj_cast<vn::models::QuadMesh>(&mesh)) {
+        return quad->toTriangleMesh()->triangleCount();
+    }
+    if (const auto* mixed = vn::obj_cast<vn::models::MixedMesh>(&mesh)) {
+        return mixed->toTriangleMesh()->triangleCount();
+    }
+    return 0;
+}
+
+/**
  * @brief 模型查看器的文档：一份已经解析好的模型（节点树 + 网格 + 材质），外加"它是谁"。
  *
  * 文档只拿**数据**，不碰渲染：视图（把文档变成屏幕上的东西）是文档的消费者，由宿主在窗口就绪之后建 —— 见
@@ -183,15 +209,7 @@ class ModelDocument : public vn::appfw::Document {
             ++parts;
             if (const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get())) {
                 vertices += mesh->vertexCount();
-            }
-            if (const auto* mesh = vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get())) {
-                triangles += mesh->triangleCount();
-            }
-            else if (const auto* mesh = vn::obj_cast<vn::models::QuadMesh>(entry.mesh.get())) {
-                triangles += mesh->toTriangleMesh()->triangleCount();
-            }
-            else if (const auto* mesh = vn::obj_cast<vn::models::MixedMesh>(entry.mesh.get())) {
-                triangles += mesh->toTriangleMesh()->triangleCount();
+                triangles += meshTriangleCount(*mesh);
             }
         }
     }

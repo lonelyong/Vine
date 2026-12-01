@@ -1,8 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <QWidget>
@@ -11,6 +17,7 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/Signal.hpp>
+#include <vine/geom/spatial/Aabb.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
@@ -82,6 +89,21 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
     bool fitToScreen() override
     {
         return inner_->fitToScreen();
+    }
+
+    /**
+     * @brief 把一个世界空间的包围盒装进画面（\"对准选中部件\"走这里）。
+     *
+     * @details
+     * - 取景规则只有一份（`OrbitCameraManipulator::fitToBox`，`fitToScreen()` 就是它加场景包围盒）：这里只是
+     *   把那条规则转给内层，本类不另写一套距离/裁剪面算法。
+     *
+     * @param box 世界空间包围盒。
+     * @return 盒子有效且相机被重新取景时为 true。
+     */
+    bool fitToBox(const vn::geom::spatial::Aabbd& box)
+    {
+        return inner_->fitToBox(box);
     }
 
     void home() override
@@ -167,9 +189,11 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
  *    一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件（外壳的"显示模式"命令、`test_plugin` 的实时
  *    渲染演示）不必认识任何具体视图类，也不用去问窗口“谁是当前的”。
  *  - **点击选中**：本视图自己带一个拾取型操纵器（`ModelPickManipulator`：导航原样转发给轨道操纵器，另外把"点击"
- *    交回本视图），点到谁就把谁的材质换成**高亮材质**（原来那份留着，落空或换选时原样还回去）。选择是**业务**（住
- *    在这份视图里），图形层只提供射线拾取（`Camera::screenToWorldRay` + `RayIntersection`）与材质 —— 框架里没有
- *    "选择"这个概念，也不需要加一个。
+ *    交回本视图），命中后由"几何叶子 → 模型节点"表反查到**模型节点索引**，把它画的全部叶子换成**高亮材质**（原来
+ *    那份留着，落空或换选时原样还回去）。选择存的是**模型索引**而不是场景节点指针：场景每次内容变更都重建，指针
+ *    会失效，索引不会（`selectedNode()` / `selectNode()`，命令与结构面板都读这一个答案）。显隐同理，按索引存在
+ *    视图里，重建后重新应用 —— 两者都是"怎么看"，不进文档。图形层只提供射线拾取（`Camera::screenToWorldRay` +
+ *    `RayIntersection`）、材质与节点可见性 —— 框架里没有"选择"这个概念，也不需要加一个。
  *
  * 几何信息（顶点数/三角形数）归 `ModelInfoPanel` 那个停靠面板，不在中央区里重复。
  *
@@ -243,17 +267,80 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     }
 
     /**
-     * @brief 当前选中的几何（点击命中的那一个），没选中时为空。
+     * @brief 当前选中的模型节点（MODEL 索引），没选中时为空。
      *
-     * 选择住在**本视图**里（一个文档一个视图，切文档切视图都各有各的选择）：框架里没有这个概念，所以这里就是
-     * 它的读法。
+     * @details
+     * - 选择是**视图状态**，但用模型自己的地址说出来：`Model` 的节点索引在重建前后不变，而场景节点指针每次重建
+     *   都换一批（见 `onModelChanged()`）。命令、面板都读这一个答案。
+     * - 一个节点可能画多个 entry（多个几何叶子）：选中它就是选中它的**每一个**叶子（同一个部件的高亮不该只亮一半）。
      *
-     * @return 选中的几何，或 nullptr。
+     * @return 模型节点索引，或 `std::nullopt`。
      */
-    vn::raw_ptr<vn::graphics::Geometry> selectedGeometry() const
+    std::optional<std::uint32_t> selectedNode() const
     {
-        return selected_geometry_.get();
+        return selected_node_ == kNoNode ? std::nullopt : std::optional<std::uint32_t>(selected_node_);
     }
+
+    /**
+     * @brief 选中一个模型节点并高亮它画的全部几何。
+     *
+     * @details
+     * - 越界或该节点没有场景节点（模型里被跳过）时清空选择：选择只指向真的画出来的东西。
+     * - 选择真的变化时才触发 `selectionChanged`，面板据此只刷一行。
+     *
+     * @param index 模型节点索引（`Model::nodes()` 的下标）。
+     */
+    void selectNode(std::uint32_t index);
+
+    /// 取消选择：把每个叶子原来的材质原样还回去，并把选择清空。没有选择时什么也不做。
+    void clearSelection();
+
+    /**
+     * @brief 显隐一个模型节点（连带它的子树，`Node::setVisible` 是硬门）。
+     *
+     * @details
+     * - 显隐是**视图状态**，不进文档：它不改模型、不标脏（`G13`：这是"怎么看"，不是"模型是什么"）。索引与状态
+     *   跨重建保留（`hidden_`），重建时重新应用到新的场景节点上。
+     *
+     * @param index   模型节点索引。
+     * @param visible false 隐藏该节点及整棵子树。
+     */
+    void setNodeVisible(std::uint32_t index, bool visible);
+
+    /**
+     * @brief 该节点自己的可见标志（祖先被隐藏时它仍然是 true，画面由祖先的门决定）。
+     *
+     * @param index 模型节点索引。
+     * @return 该节点的标志；越界时为 true。
+     */
+    bool isNodeVisible(std::uint32_t index) const
+    {
+        return !hidden_.contains(index);
+    }
+
+    /// 模型节点数（场景里那张表的长度；没有模型时为 0）。
+    std::uint32_t nodeCount() const
+    {
+        return static_cast<std::uint32_t>(nodes_.size());
+    }
+
+    /**
+     * @brief 把相机对准一个模型节点（\"frame selection\"）。
+     *
+     * @details
+     * - 盒子用 `Node::boundingBox()`（世界空间、纯几何，忽略显隐）：对准一个被隐藏的部件仍然是合法的意图。
+     * - 取景规则归操纵器（`fitToBox`），本视图只负责"取哪个盒子"与出帧。
+     *
+     * @param index 模型节点索引。
+     * @return 节点存在且相机被重新取景时为 true。
+     */
+    bool frameNode(std::uint32_t index);
+
+    /// 选择变化信号（选中/取消/重建后节点消失）：面板用它同步行的选中态。
+    vn::Signal<ModelRenderView&> selectionChanged;
+
+    /// 没有选中任何节点的哨兵值（`selectedNode()` 用它区分"节点 0"）。
+    static constexpr std::uint32_t kNoNode = 0xFFFFFFFFu;
 
     /**
      * @brief 右下角的帧率读数（查看器的链里的 HUD 档）。
@@ -275,23 +362,44 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// 造这份模型的场景（只造一次）：内容放进控件那个 view 的场景里。网格为空时不造，`activate()` 会因此什么都不呈现。
     void buildScene();
 
-    /// 文档内容变了：清掉选择、重建场景、重画。还没上屏时什么都不做（activate() 会用新模型建）。
+    /**
+     * @brief 文档内容变了：重建场景与节点表，再按索引把显隐与选择装回去。
+     *
+     * @details
+     * - 选择存的是**模型索引**，所以重建后仍然有效；只有该索引在新模型里没有场景节点了（部件真的消失）才清空，
+     *   并触发 `selectionChanged`。这正是不拿场景节点指针存选择的原因（旧指针在重建后指向已释放的节点）。
+     */
     void onModelChanged();
 
     /**
      * @brief 在一次点击处拾取并选中（见 ModelPickManipulator）。
      *
      * 射线用 `Camera::screenToWorldRay` 造（视图自己的相机、相机自己的画面形状），命中取最近的那一件
-     * （`RayIntersection::intersectScene`）；命中就把它的材质换成高亮材质，落空就取消选择。没有命中任何东西
-     * 也算一次合法的"点空白"。
+     * （`RayIntersection::intersectScene`），再由叶子表反查到它属于哪个模型节点；落空就取消选择。没有命中任何
+     * 东西也算一次合法的"点空白"。
      *
      * @param nx 归一化屏幕横坐标（[0, 1]，左上角原点）。
      * @param ny 归一化屏幕纵坐标（[0, 1]，左上角原点）。
      */
     void selectAt(double nx, double ny);
 
-    /// 取消选择：把选中前那份材质原样还回去，并把选择清空。
-    void clearSelection();
+    /// 把"这一批叶子换成了高亮材质"记下来并换上去（换选前先 `removeHighlight()`）。
+    void applyHighlight(std::uint32_t index);
+
+    /// 把每个叶子的原材质原样还回去并清空记录（选择本身由调用者清）。
+    void removeHighlight();
+
+    /**
+     * @brief 把一个场景节点自己的几何叶子收进 @p out（不进入另一模型节点的子树）。
+     *
+     * @details
+     * - 一个节点可以画多个 entry，叶子还可能被 `StateNode` 包一层（双面材质）；"自己的叶子"停在下一个模型节点的
+     *   场景节点之前 —— 那是另一个部件，不归这次选择。
+     *
+     * @param node 场景节点（一个模型节点的场景节点）。
+     * @param out  收叶子的数组（追加）。
+     */
+    void collectOwnLeaves(vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const;
 
     /**
      * @brief 给这份文档的场景装灯。
@@ -344,10 +452,18 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     vn::intrusive_ptr<vn::graphics::SceneView> view_;
     /// 右下角的帧率读数由查看器预设提供（`ViewerOptions::stats`），见 `fpsOverlay()`。
     bool fitted_ = false;
-    /// 当前选中的几何：空 = 没选中。
-    vn::intrusive_ptr<vn::graphics::Geometry> selected_geometry_;
-    /// 选中前的材质：取消选择时原样还回去（哪一种是素材还是它上面的实例，视图不关心）。
-    vn::intrusive_ptr<vn::graphics::MaterialValues> selected_material_;
+    /// 模型节点索引 → 它的场景节点（`SceneBuild::nodes` 的副本，重建时整表换掉）。
+    std::vector<vn::intrusive_ptr<vn::graphics::Node>> nodes_;
+    /// 几何叶子 → 它属于哪个模型节点（拾取的命中结果靠它反查到部件）。
+    std::unordered_map<const vn::graphics::Geometry*, std::uint32_t> leaf_owner_;
+    /// 已建出来的模型节点的场景节点（原始指针，只在 `nodes_` 活着时有效）："自己的叶子"在那个集合处停下。
+    std::unordered_set<const vn::graphics::Node*> model_nodes_;
+    /// 被隐藏的模型节点：视图状态，跨重建保留（不进文档，不标脏）。
+    std::unordered_set<std::uint32_t> hidden_;
+    /// 当前选中的模型节点，`kNoNode` = 没选中。
+    std::uint32_t selected_node_ = kNoNode;
+    /// 选中后换上高亮的叶子，以及每个叶子原来的材质（取消选择时原样还回去）。
+    std::vector<std::pair<vn::intrusive_ptr<vn::graphics::Geometry>, vn::intrusive_ptr<vn::graphics::MaterialValues>>> highlighted_;
     /// 高亮材质（第一次选中时才造）：橙色、低高光，与中灰的模型放在一起一眼能认出"选中的是它"。
     vn::intrusive_ptr<vn::graphics::Material> highlight_;
 };
@@ -388,15 +504,118 @@ inline void ModelRenderView::preparePickTrees(vn::graphics::Node& node)
     }
 }
 
-inline void ModelRenderView::clearSelection()
+inline void ModelRenderView::removeHighlight()
 {
-    if (selected_geometry_ == nullptr) {
+    // 原来那份材质**原样还回去**（而不是重造一份一样的）：材质是内容的属性，视图只是临时换了它。
+    for (auto& [geometry, original] : highlighted_) {
+        if (geometry != nullptr) {
+            geometry->setMaterial(std::move(original));
+        }
+    }
+    highlighted_.clear();
+}
+
+inline void ModelRenderView::collectOwnLeaves(vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const
+{
+    auto* group = dynamic_cast<vn::graphics::Group*>(&node);
+    if (group == nullptr) {
         return;
     }
-    // 原来那份材质**原样还回去**（而不是重造一份一样的）：材质是内容的属性，视图只是临时换了它。
-    selected_geometry_->setMaterial(std::move(selected_material_));
-    selected_geometry_ = nullptr;
-    selected_material_ = nullptr;
+    for (const auto& child : group->children()) {
+        if (child == nullptr) {
+            continue;
+        }
+        if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(child.get())) {
+            out.push_back(geometry);
+        }
+        else if (!model_nodes_.contains(child.get())) {
+            // A StateNode (or any non-model wrapper) is part of THIS node; another model node's scene node is a
+            // different part and stops the walk.
+            collectOwnLeaves(*child, out);
+        }
+    }
+}
+
+inline void ModelRenderView::applyHighlight(std::uint32_t index)
+{
+    if (index >= nodes_.size() || nodes_[index] == nullptr) {
+        return;
+    }
+    if (highlight_ == nullptr) {
+        highlight_ = vn::make_intrusive<vn::graphics::Material>();
+        // Roughness from the shininess this highlight used to state (16), by sqrt(2 / (n + 2)).
+        highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
+        highlight_->setRoughness(0.333f);
+    }
+
+    std::vector<vn::graphics::Geometry*> leaves;
+    collectOwnLeaves(*nodes_[index], leaves);
+    highlighted_.reserve(leaves.size());
+    for (vn::graphics::Geometry* leaf : leaves) {
+        highlighted_.emplace_back(vn::intrusive_ptr<vn::graphics::Geometry>(leaf), vn::intrusive_ptr<vn::graphics::MaterialValues>(leaf->material()));
+        leaf->setMaterial(highlight_);
+    }
+}
+
+inline void ModelRenderView::selectNode(std::uint32_t index)
+{
+    if (selected_node_ == index) {
+        return;
+    }
+    removeHighlight();
+    if (index >= nodes_.size() || nodes_[index] == nullptr) {
+        const bool had = selected_node_ != kNoNode;
+        selected_node_ = kNoNode;
+        if (had) {
+            selectionChanged.trigger(*this);
+        }
+        return;
+    }
+    selected_node_ = index;
+    applyHighlight(index);
+    selectionChanged.trigger(*this);
+}
+
+inline void ModelRenderView::clearSelection()
+{
+    if (selected_node_ == kNoNode) {
+        return;
+    }
+    removeHighlight();
+    selected_node_ = kNoNode;
+    selectionChanged.trigger(*this);
+}
+
+inline void ModelRenderView::setNodeVisible(std::uint32_t index, bool visible)
+{
+    if (index >= nodes_.size() || nodes_[index] == nullptr) {
+        return;
+    }
+    if (visible) {
+        hidden_.erase(index);
+    }
+    else {
+        hidden_.insert(index);
+    }
+    nodes_[index]->setVisible(visible);
+    if (control_ != nullptr) {
+        control_->renderFrame();
+    }
+}
+
+inline bool ModelRenderView::frameNode(std::uint32_t index)
+{
+    if (view_ == nullptr || index >= nodes_.size() || nodes_[index] == nullptr) {
+        return false;
+    }
+    auto* manipulator = dynamic_cast<ModelPickManipulator*>(view_->manipulator());
+    if (manipulator == nullptr || !manipulator->fitToBox(nodes_[index]->boundingBox())) {
+        return false;
+    }
+    if (control_ != nullptr) {
+        control_->renderFrame();
+    }
+    return true;
 }
 
 inline void ModelRenderView::selectAt(double nx, double ny)
@@ -405,23 +624,16 @@ inline void ModelRenderView::selectAt(double nx, double ny)
         return;
     }
 
-        const vn::geom::spatial::Rayd                   ray = view_->camera()->screenToWorldRay(vn::math::Vec2d(nx, ny));
+    const vn::geom::spatial::Rayd             ray = view_->camera()->screenToWorldRay(vn::math::Vec2d(nx, ny));
     const vn::graphics::RayIntersectionResult hit = vn::graphics::RayIntersection::intersectScene(ray, view_->scene().get());
 
-    if (!hit.hit || hit.geometry == nullptr) {
-        clearSelection(); // 点空白 = 取消选择（合法的选择动作，不是"什么都没发生"）
+    // 命中 → 反查它属于哪个模型节点（叶子表）；落空 = 取消选择（合法的选择动作，不是"什么都没发生"）。
+    const auto owner = hit.hit && hit.geometry != nullptr ? leaf_owner_.find(hit.geometry.get()) : leaf_owner_.end();
+    if (owner == leaf_owner_.end()) {
+        clearSelection();
     }
-    else if (hit.geometry != selected_geometry_) {
-        clearSelection(); // 换选：先把上一件的材质还回去
-        if (highlight_ == nullptr) {
-            highlight_ = vn::make_intrusive<vn::graphics::Material>();
-            // Roughness from the shininess this highlight used to state (16), by sqrt(2 / (n + 2)).
-            highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
-            highlight_->setRoughness(0.333f);
-        }
-        selected_geometry_ = hit.geometry;
-        selected_material_ = vn::intrusive_ptr<vn::graphics::MaterialValues>(hit.geometry->material());
-        selected_geometry_->setMaterial(highlight_);
+    else {
+        selectNode(owner->second);
     }
 
     // 按需出帧的控件也要把这一笔画出来（连续出帧时多要一帧无害）。后端每帧都会重读命令里的材质：
@@ -482,6 +694,27 @@ inline void ModelRenderView::buildScene()
     // 而“值不值得”是查看器的策略（见 preparePickTrees）。
     preparePickTrees(*converted.root);
 
+    // 模型节点表：面板与选择说的是模型索引，这里把"索引 → 场景节点"和"几何叶子 → 索引"两面都记下来。
+    // `SceneBuild::nodes` 是同一种表的答案（一个模型节点一个场景节点，被引用两次时取第一份）。
+    nodes_.assign(converted.nodes.begin(), converted.nodes.end());
+    model_nodes_.clear();
+    leaf_owner_.clear();
+    for (const auto& node : nodes_) {
+        if (node != nullptr) {
+            model_nodes_.insert(node.get());
+        }
+    }
+    for (std::uint32_t index = 0; index < nodes_.size(); ++index) {
+        if (nodes_[index] == nullptr) {
+            continue;
+        }
+        std::vector<vn::graphics::Geometry*> leaves;
+        collectOwnLeaves(*nodes_[index], leaves);
+        for (const vn::graphics::Geometry* leaf : leaves) {
+            leaf_owner_.emplace(leaf, index);
+        }
+    }
+
     auto root = converted.root;
 
     // 视图的引擎是面自己设好的（SurfaceWindow 那一段），这里只把内容放进去：内容场景、相机、轨道操纵器都是
@@ -490,6 +723,23 @@ inline void ModelRenderView::buildScene()
     scene->setName(model_ != nullptr ? model_->title() : vn::String());
     scene->setRoot(root);
     addLighting(*scene);
+
+    // 跨重建保留的视图状态：被隐藏的部件，以及按索引存着的选择。部件消失了就清选择并说出来 ——
+    // 选择存索引而不是场景指针，为的就是这一步（旧指针在重建后指向已释放的节点）。
+    for (const std::uint32_t index : hidden_) {
+        if (index < nodes_.size() && nodes_[index] != nullptr) {
+            nodes_[index]->setVisible(false);
+        }
+    }
+    if (selected_node_ != kNoNode) {
+        if (selected_node_ >= nodes_.size() || nodes_[selected_node_] == nullptr) {
+            selected_node_ = kNoNode;
+            selectionChanged.trigger(*this);
+        }
+        else {
+            applyHighlight(selected_node_);
+        }
+    }
     // 帧率读数：让控件的查看器预设带上这个 HUD 档 —— 读-改-写，`setViewerOptions()` 收的是整个预设，只送 stats
     // 会把链、坐标轴那些关掉。以前查看器自己造 `FpsOverlay` 挂引擎（pixel ratio、把逻辑尺寸转给它、resize 再补
     // 一次，31 行），现在尺寸/比例/摆位/窗口缩放全归链自己维护（见 PassChain）—— 而显示与隐藏是零重建的开关
@@ -501,14 +751,18 @@ inline void ModelRenderView::buildScene()
 
 inline void ModelRenderView::onModelChanged()
 {
-    // 旧场景里的几何会被释放：先把选中时换上的材质还回去，再重建。
-    clearSelection();
+    // 旧场景的节点马上要被释放：先把换上去的高亮材质还回去。选择本身**保留**（它存的是模型索引，不是指针），
+    // 由 buildScene() 重新装上 —— 部件真的没了时，那一步会把它清掉并触发 selectionChanged。
+    removeHighlight();
     if (view_ == nullptr) {
         return; // 还没上屏；activate() 会用新模型建场景。
     }
     if (auto scene = view_->scene()) {
         scene->setRoot(vn::intrusive_ptr<vn::graphics::Node>{});
     }
+    nodes_.clear();
+    leaf_owner_.clear();
+    model_nodes_.clear();
     buildScene();
     control_->renderFrame();
 }

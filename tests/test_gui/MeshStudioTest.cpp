@@ -226,6 +226,34 @@ vn::intrusive_ptr<vn::models::Model> makeTwoPartModel()
     return model;
 }
 
+/// 两个**节点**的模型（根 + 两个各带一个网格的子节点）：一行一个部件的形状。
+vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
+{
+    auto model = vn::make_intrusive<vn::models::Model>();
+
+    vn::models::Model::Node root;
+    root.name     = u8"root";
+    root.children = { 1U, 2U };
+
+    vn::models::Model::Node left;
+    left.name   = u8"left";
+    left.meshes = { 0U };
+
+    vn::models::Model::Node right;
+    right.name   = u8"right";
+    right.meshes = { 1U };
+
+    vn::models::Model::Entry left_entry;
+    left_entry.mesh = makePartMesh(u8"left", -1.0F);
+    vn::models::Model::Entry right_entry;
+    right_entry.mesh = makePartMesh(u8"right", 1.0F);
+
+    model->setNodes({ root, left, right });
+    model->setMeshes({ left_entry, right_entry });
+    model->setRoot(0U);
+    return model;
+}
+
 } // namespace
 
 TEST(MeshStudioTest, TheInfoPanelIsEmptyWhileThereIsNoCurrentDocument)
@@ -686,7 +714,7 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
 
     TestModelTreePayload payload;
     payload.name  = u8"双部件";
-    payload.model = makeTwoPartModel();
+    payload.model = makeTwoNodeModel();
 
     vn::appfw::Document* document = documents.open(&payload);
     ASSERT_NE(document, nullptr);
@@ -732,6 +760,9 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
 
     auto* manipulator = scene_view->manipulator();
     ASSERT_NE(manipulator, nullptr);
+    // 两个部件的原材质：命中后只有一个节点（它的叶子）换高亮，另一个原样。
+    const vn::graphics::MaterialValues* const original_left  = parts[0]->material();
+    const vn::graphics::MaterialValues* const original_right = parts[1]->material();
     const auto click = [&](double x, double y) {
         vn::window::MouseEvent press;
         press.button  = vn::window::MouseButton::Left;
@@ -745,15 +776,21 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     };
 
     click(93.0, 200.0);
-    ASSERT_NE(view->selectedGeometry(), nullptr);
-    EXPECT_EQ(view->selectedGeometry()->name(), vn::String(u8"left")) << "点左边只选中左边那个部件";
+    ASSERT_TRUE(view->selectedNode().has_value());
+    EXPECT_EQ(*view->selectedNode(), 1u) << "点左边只选中左子节点（根是 0）";
+    EXPECT_NE(parts[0]->material(), original_left) << "左边的部件换成了高亮";
+    EXPECT_EQ(parts[1]->material(), original_right) << "另一个部件不受影响";
 
     click(307.0, 200.0);
-    ASSERT_NE(view->selectedGeometry(), nullptr);
-    EXPECT_EQ(view->selectedGeometry()->name(), vn::String(u8"right")) << "换选只动被点中的部件";
+    ASSERT_TRUE(view->selectedNode().has_value());
+    EXPECT_EQ(*view->selectedNode(), 2u) << "换选只动被点中的部件";
+    EXPECT_EQ(parts[0]->material(), original_left);
+    EXPECT_NE(parts[1]->material(), original_right);
 
     click(4.0, 4.0);
-    EXPECT_EQ(view->selectedGeometry(), nullptr) << "点空白 = 取消选择";
+    EXPECT_FALSE(view->selectedNode().has_value()) << "点空白 = 取消选择";
+    EXPECT_EQ(parts[0]->material(), original_left);
+    EXPECT_EQ(parts[1]->material(), original_right);
 }
 
 // 点击选中：视图自己带一个拾取型操纵器（`ModelPickManipulator`），导航原样转发、点击交回视图 —— 选择是**业务**
@@ -806,7 +843,7 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     ASSERT_NE(geometry, nullptr);
     const vn::graphics::MaterialValues* const original = geometry->material();
     ASSERT_NE(original, nullptr) << "模型几何自带那份中灰材质（见 ModelRenderView::applyDefaultMaterials）";
-    EXPECT_EQ(view->selectedGeometry(), nullptr) << "一开始没有选中任何东西";
+    EXPECT_FALSE(view->selectedNode().has_value()) << "一开始没有选中任何东西";
 
     const auto click = [&](double x, double y) {
         vn::window::MouseEvent press;
@@ -821,8 +858,10 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     };
 
     // ② 点画面正中（相机就是照原点的 ⇒ 射线命中那个立方体）：选中 + 高亮材质。
+    // 选择是一个**模型节点索引**（单网格载荷被包成节点 0），不是场景指针 —— 重建后索引仍然有效。
     click(200.0, 200.0);
-    EXPECT_EQ(view->selectedGeometry(), geometry) << "命中的就是场景里那件几何";
+    ASSERT_TRUE(view->selectedNode().has_value()) << "命中的几何属于节点 0";
+    EXPECT_EQ(*view->selectedNode(), 0u);
     ASSERT_NE(geometry->material(), nullptr);
     EXPECT_NE(geometry->material(), original) << "选中要看得见：材质换成了高亮那份";
     const vn::graphics::MaterialValues* const highlight_material = geometry->material();
@@ -832,7 +871,7 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     // ③ 点空白（角落）：取消选择，材质**原样**还回去。
     // 角落必须真的落空（见上面站位的余量），否则这条量到的是"点中了别的东西"。
     click(4.0, 4.0);
-    EXPECT_EQ(view->selectedGeometry(), nullptr) << "点空白 = 取消选择";
+    EXPECT_FALSE(view->selectedNode().has_value()) << "点空白 = 取消选择";
     EXPECT_EQ(geometry->material(), original) << "还回去的必须是原来那一份，不是一件复制品";
 
     // ④ 拖拽不选中，且**导航照旧**：按下与松开不在一处（超过松弛量）⇒ 不拾取；
@@ -859,12 +898,13 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
         manipulator->onMouseRelease(release);
     }
     EXPECT_NE(camera->eye().x, eye_before.x) << "拖拽仍然是转相机（事件转发给了轨道操纵器）";
-    EXPECT_EQ(view->selectedGeometry(), nullptr) << "转相机不是选东西：拖拽结束不拾取";
+    EXPECT_FALSE(view->selectedNode().has_value()) << "转相机不是选东西：拖拽结束不拾取";
     EXPECT_EQ(geometry->material(), original);
 
     // ⑤ 再点一次仍然选中同一件，且用的还是那份高亮材质（视图只备一份，不每次拾取再造一件）。
     click(200.0, 200.0);
-    EXPECT_EQ(view->selectedGeometry(), geometry);
+    ASSERT_TRUE(view->selectedNode().has_value());
+    EXPECT_EQ(*view->selectedNode(), 0u);
     ASSERT_NE(geometry->material(), nullptr);
     EXPECT_EQ(geometry->material(), highlight_material) << "高亮材质是视图自己那一份，跨次拾取复用";
     EXPECT_EQ(geometry->material()->baseColor().r, highlight_colour.r);
@@ -1018,4 +1058,185 @@ TEST(MeshStudioTest, TheCommandTargetTravelsWithTheExecution)
     EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_FALSE(refused.message().empty()) << "要说清缺什么";
     EXPECT_TRUE(TargetRecordingCommand::s_seen.isEmpty()) << "拒绝发生在命令体之前";
+}
+
+// 选择是**模型索引**（不是场景节点指针）：内容重建后索引仍然有效，重建出来的场景重新按索引高亮；
+// 只有那个部件真的消失时才清空。这条钉三件事：① 重建后选择还在、且高亮落在同一部件上；② 部件消失 ⇒ 清空；
+// ③ 显隐与选择都是视图状态，不碰文档（不标脏）。
+TEST(MeshStudioTest, SelectionIsAModelIndexAndSurvivesAContentChange)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelTreeOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    TestModelTreePayload payload;
+    payload.name                  = u8"dual";
+    payload.model                 = makeTwoNodeModel();
+    vn::appfw::Document* document = documents.open(&payload);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* model_document = dynamic_cast<vn::meshstudio::ModelDocument*>(document);
+    ASSERT_NE(model_document, nullptr);
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    // 暖色 = 高亮那份材质（model 几何是冷灰的，见 applyDefaultMaterials）。
+    const auto warmParts = [](const std::vector<const vn::graphics::Geometry*>& parts) {
+        int warm = 0;
+        for (const auto* part : parts) {
+            if (part->material() != nullptr && part->material()->baseColor().r > part->material()->baseColor().b) {
+                ++warm;
+            }
+        }
+        return warm;
+    };
+
+    view->selectNode(1);
+    ASSERT_TRUE(view->selectedNode().has_value());
+    EXPECT_EQ(*view->selectedNode(), 1u);
+    {
+        std::vector<const vn::graphics::Geometry*> parts;
+        collectGeometries(*view->renderControl()->view()->scene()->root(), parts);
+        ASSERT_EQ(parts.size(), 2U);
+        EXPECT_EQ(warmParts(parts), 1) << "只有选中的那个部件换成高亮";
+    }
+
+    // 内容变更（重建场景）：选择是索引，所以它还活着，并且新的场景重新按它高亮。
+    model_document->commitChange();
+    EXPECT_EQ(view->selectedNode(), std::optional<std::uint32_t>(1U)) << "重建不能让选择失效";
+    {
+        std::vector<const vn::graphics::Geometry*> parts;
+        collectGeometries(*view->renderControl()->view()->scene()->root(), parts);
+        ASSERT_EQ(parts.size(), 2U);
+        EXPECT_EQ(warmParts(parts), 1) << "重建后高亮仍落在同一部件上";
+    }
+
+    // 换成只有一个节点的模型：索引 1 不再存在 ⇒ 选择被清空（选择只指向真的画出来的东西）。
+    model_document->replaceModel(makeTwoPartModel());
+    EXPECT_FALSE(view->selectedNode().has_value()) << "部件没了，选择跟着没";
+    {
+        std::vector<const vn::graphics::Geometry*> parts;
+        collectGeometries(*view->renderControl()->view()->scene()->root(), parts);
+        EXPECT_EQ(warmParts(parts), 0) << "没有选择就没有高亮";
+    }
+}
+
+TEST(MeshStudioTest, HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelTreeOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    TestModelTreePayload payload;
+    payload.name                  = u8"dual";
+    payload.model                 = makeTwoNodeModel();
+    vn::appfw::Document* document = documents.open(&payload);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* model_document = dynamic_cast<vn::meshstudio::ModelDocument*>(document);
+    ASSERT_NE(model_document, nullptr);
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    view->setNodeVisible(2, false);
+    EXPECT_FALSE(view->isNodeVisible(2));
+    EXPECT_FALSE(model_document->isDirty()) << "显隐是「怎么看」，不是「模型是什么」";
+
+    {
+        const auto root = view->renderControl()->view()->scene()->root();
+        ASSERT_NE(root, nullptr);
+        const auto* group = dynamic_cast<const vn::graphics::Group*>(root.get());
+        ASSERT_NE(group, nullptr);
+        ASSERT_EQ(group->children().size(), 2U);
+        EXPECT_FALSE(group->children()[1]->isVisible()) << "隐藏的是右子节点（索引 2）";
+        EXPECT_TRUE(group->children()[0]->isVisible());
+    }
+
+    // 内容重建：隐藏状态按索引重新应用（它住在视图里，不随场景节点一起被释放）。
+    model_document->commitChange();
+    EXPECT_FALSE(view->isNodeVisible(2)) << "重建后仍然是右子节点被隐藏";
+    {
+        const auto root = view->renderControl()->view()->scene()->root();
+        ASSERT_NE(root, nullptr);
+        const auto* group = dynamic_cast<const vn::graphics::Group*>(root.get());
+        ASSERT_NE(group, nullptr);
+        ASSERT_EQ(group->children().size(), 2U);
+        EXPECT_FALSE(group->children()[1]->isVisible());
+    }
+
+    view->setNodeVisible(2, true);
+    EXPECT_TRUE(view->isNodeVisible(2));
+}
+
+// 对准选中：取景规则归操纵器（`OrbitCameraManipulator::fitToBox`），视图只决定取哪个盒子
+// （`Node::boundingBox()`，世界空间）。这条量的是"相机移到那个部件的正前方、且拉近到装得下它"。
+TEST(MeshStudioTest, FramingAPartAimsTheCameraAtItsBox)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelTreeOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    TestModelTreePayload payload;
+    payload.name                  = u8"dual";
+    payload.model                 = makeTwoNodeModel();
+    vn::appfw::Document* document = documents.open(&payload);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    auto* scene_view = view->renderControl()->view();
+    ASSERT_NE(scene_view, nullptr);
+    auto* camera = scene_view->camera();
+    ASSERT_NE(camera, nullptr);
+    camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+    camera->setPerspective(30.0, 0.1, 100.0);
+    camera->setAspect(1.0);
+    scene_view->resize(400, 400, 1.0);
+
+    const auto distance = [&camera] { return (camera->eye() - camera->target()).length(); };
+    EXPECT_NEAR(camera->target().x, 0.0, 1.0e-9);
+
+    ASSERT_TRUE(view->frameNode(2)) << "右子节点是索引 2";
+    EXPECT_NEAR(camera->target().x, 1.0, 1.0e-6) << "轨道中心移到右部件的中心";
+    EXPECT_NEAR(camera->target().y, 0.0, 1.0e-6);
+    EXPECT_LT(distance(), 7.0) << "装得下一个单位大的部件，要比原来的站位更近";
+
+    EXPECT_FALSE(view->frameNode(99)) << "越界的索引什么也不做";
+
+    // 对准一个空选择对应的索引也拒绝（同样是"没有那个部件"）。
+    EXPECT_FALSE(view->frameNode(vn::meshstudio::ModelRenderView::kNoNode));
 }

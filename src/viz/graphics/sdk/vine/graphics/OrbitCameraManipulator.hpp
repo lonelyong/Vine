@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <vine/geom/spatial/Aabb.hpp>
 #include <vine/raw_ptr.hpp>
 
 #include "CameraManipulator.hpp"
@@ -169,10 +170,25 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      *   height (orthographic).
      * - The camera's near/far planes are scaled with that distance (1% and 100x of it), because the camera's
      *   defaults stop at the unit scale: a millimetre-scale model would otherwise sit behind the far plane.
+     * - It is `fitToBox()` with the scene's visible box; a caller that has its own box (one part of a model) calls
+     *   that one instead of teaching the manipulator a second notion of "content".
      *
      * @return true when a scene with valid bounds was fitted.
      */
     bool fitToScreen() override;
+
+    /** @brief Frames an explicit world-space box into the view.
+     *
+     * @details
+     * - THE ONE FRAMING RULE: the orbit centre becomes the box centre, the eye-to-centre distance fits the box's
+     *   bounding sphere into the field of view (perspective) or sizes the window (orthographic), and the near/far
+     *   planes scale with that distance - exactly what `fitToScreen()` does for the scene.
+     * - The accumulated roll is dropped, so the part is framed level like any other fit.
+     *
+     * @param box World-space box to frame.
+     * @return true when the box had valid bounds; false leaves the view untouched.
+     */
+    bool fitToBox(const vn::geom::spatial::Aabbd& box);
 
     /** @brief Restores the view captured when the manipulator was constructed. */
     void home() override;

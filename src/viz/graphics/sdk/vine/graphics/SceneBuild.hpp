@@ -2,6 +2,7 @@
 #include "graphics_global.hpp"
 
 #include <cstddef>
+#include <vector>
 
 #include <vine/intrusive_ptr.hpp>
 
@@ -32,6 +33,17 @@ VN_GRAPHICS_NS_BEGIN
 struct VN_GRAPHICS_API SceneBuild {
     /// The model's root as a scene node, or null when the model has no nodes (nothing to draw).
     NodePtr root;
+    /**
+     * The scene node built for every model node, by MODEL node index: `nodes[i]` is null when node `i` was
+     * skipped (a reference outside the table, or the second visit of a cycle) or is not reachable from the root.
+     *
+     * @details
+     * - A model node referenced TWICE becomes two scene nodes (the scene graph is a strict tree); the table
+     *   records the FIRST one, which is what a panel row or a selection means by "part i".
+     * - The pointers are owned here (they keep the subtree alive after the caller drops `root`), so a holder of
+     *   this value must drop it with the scene it names - the view does, on every rebuild.
+     */
+    std::vector<NodePtr> nodes;
     /// How many `Geometry` leaves the tree holds (one per (node, mesh entry) pair).
     std::size_t geometries{ 0 };
     /// How many mesh entries were skipped because they do not describe vertex data the engine can draw.
