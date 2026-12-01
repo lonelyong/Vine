@@ -168,7 +168,9 @@ void buildAppShellBackstage(vn::appfw::gui::MainWindow* wnd)
     addBackstageCommand(help_page, vn::appfw::translate("app_shell", "Help"), u8":/icons/show_help.svg", u8"show_help");
     addBackstageCommand(help_page, vn::appfw::translate("app_shell", "Command manager"), u8":/icons/show_commands.svg", u8"show_commands");
     addBackstageCommand(help_page, vn::appfw::translate("app_shell", "Document manager"), u8":/icons/show_documents.svg", u8"show_document_types");
-    addBackstageCommand(help_page, vn::appfw::translate("app_shell", "About"), u8":/icons/about.svg", u8"about");
+    // About is not an item here: it is already a navigation page, and an item runs a command that leaves the
+    // Backstage before it runs. A page navigation written as an item would close and reopen the whole overlay
+    // on every click. The ribbon's Help tab still offers the command for a one-click way into that page.
     backstage->addPage(help_page);
 
     // “关于”是一块内容页（body）：内容属于应用（AppConfig::info），面板只负责排版。

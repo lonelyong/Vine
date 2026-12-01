@@ -254,6 +254,9 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `isCommandEnabled()` plus the `NeedsDocument` / `NeedsView` requirement on the dispatch target, the tooltip
   follows the description and the checked state comes from `setCheckedProvider()`; the implementation exists
   in one place, `src/gui/CommandBinding.hpp`. `setEnabled()` on a bound item is only a temporary effect.
+- A command started from the UI (`executeCommandFromUi`) closes the window's Backstage before dispatch, so the
+  command's own form/picker is not left under the overlay. Navigation rows and page bodies do not; a command that
+  opens the Backstage (About) runs after the close and wins.
 - `CommandManager::commandFlags()` / `commandDescription()` read the cache made at registration; aliases
   resolve the same way as the execution entry.
 - Do not leave row height to the style sheet: `min-height` constrains the content box only, so a 1 px bottom

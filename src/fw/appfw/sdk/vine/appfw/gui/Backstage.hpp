@@ -143,6 +143,9 @@ class VN_APPFW_API BackstagePage : public Control {
      * @details
      * - The item is shown as a flat button; clicking it triggers the item's QAction, so a
      *   configured command runs exactly like a ribbon button.
+     * - Choosing the item leaves the Backstage: an item is a command entry, not navigation, and running it closes
+     *   the overlay before the command's own window opens (a navigation row and a page body do not - see
+     *   executeCommandFromUi()).
      * - The item is not owned by the page: it must outlive the page's widget.
      * - One entry per action: adding the same action again is ignored, which keeps the action a
      *   usable key for setItemVisible()/isItemVisible().

@@ -8,6 +8,7 @@
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/gui/Backstage.hpp>
 #include <vine/async/DetachedTask.hpp>
 
 VN_APPFWGUI_NS_BEGIN
@@ -31,6 +32,17 @@ void executeCommandFromUi(const String& command)
     if (manager->runningCount() > 0) {
         static_cast<void>(io->putString(vn::appfw::translate("appfw", "A command is running, please wait")));
         return;
+    }
+
+    // Running a command leaves the Backstage, before it runs: the command may open its own window (a form, a
+    // picker, a dock), and that window belongs on the main window - not under an overlay the user then has to
+    // dismiss by hand. Closing afterwards instead would hand activation back to the main window and could raise
+    // it over what the command has just shown. A command that wants the Backstage asks for it explicitly (the
+    // shell's About opens its page), so its open() comes after this point and wins.
+    if (auto* window = MainWindow::current(); window != nullptr) {
+        if (auto* backstage = window->backstage(); backstage != nullptr && backstage->isOpen()) {
+            backstage->close();
+        }
     }
 
     const vn::appfw::CommandTarget target = resolveCommandTarget(MainWindow::current());

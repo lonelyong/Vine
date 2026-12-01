@@ -96,6 +96,11 @@ inline DocumentView* targetView(const vn::appfw::CommandTarget& target)
  * - Like the console entry, this one refuses a new command while one is already running. A second click on an Open
  *   button whose first invocation is still waiting for a file would otherwise start a command whose own read is
  *   refused by that same slot, ending in "Command cancelled" with no clue what happened.
+ * - Running a command leaves the Backstage first: the command's own window (a parameter form, a file picker, a
+ *   dock) belongs on the main window, so the overlay is closed before the command runs rather than after - closing
+ *   afterwards would hand activation back to the main window and could raise it over what the command just showed.
+ *   A command that wants the Backstage asks for it explicitly (the shell's About opens its page) and runs after
+ *   this, so its `open()` wins.
  * - The arguments the form produces are tokens in the text entry's shape (the set discriminant plus `--name value`),
  *   so the one validator dispatch owns decides whether the call fits - the form keeps no grammar of its own.
  * - Cancelling the form dispatches nothing: an empty call is not what the user meant either.

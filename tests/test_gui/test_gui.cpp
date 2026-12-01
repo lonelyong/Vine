@@ -1914,6 +1914,46 @@ TEST_F(GuiTest, Backstage_PageItemsAreCommandBound)
     EXPECT_EQ(buttons.first()->defaultAction(), item->impl<QAction>());
 }
 
+// 条目是命令入口而不是导航：运行条目的命令先离开 Backstage（菜单项选完会关掉菜单，这里是同一条规则），
+// 否则命令打开的对话框会被一直盖在这块覆盖层下面。
+TEST_F(GuiTest, Backstage_ChoosingAnItemClosesThePage)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String command(u8"backstage_item_close_probe");
+    cm->unregisterCommand(command);
+    ASSERT_TRUE(cm->registerCommand<DummyCommand>(command));
+
+    // 窗口装着这个 Backstage：命令入口（executeCommandFromUi）关闭的是窗口的那一个。
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    auto* page = new guifw::BackstagePage();
+    page->setId(u8"test.backstage.item-closes");
+    page->setTitle(u8"Items");
+    ASSERT_TRUE(backstage->addPage(page));
+
+    auto* item = new guifw::RibbonAction();
+    item->setText(u8"Run");
+    item->setCommand(command);
+    page->addItem(item);
+
+    backstage->open();
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(backstage->isOpen());
+
+    auto* button = page->impl<QWidget>()->findChild<QToolButton*>();
+    ASSERT_NE(button, nullptr) << "条目按钮";
+    button->click();
+    EXPECT_FALSE(backstage->isOpen()) << "运行条目的命令应先离开 Backstage（条目是命令，不是导航）";
+
+    wnd->setBackstage(nullptr);
+    cm->unregisterCommand(command);
+}
+
 // 页面可以被宿主隐藏/恢复：隐藏只是从导航里拿掉，页面对象与条目都还在。
 TEST_F(GuiTest, Backstage_PagesCanBeHidden)
 {

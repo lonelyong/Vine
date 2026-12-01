@@ -1,7 +1,7 @@
 # Backstage and the application button
 
 > **Status**: current
-> **Last verified**: 2026-10-29
+> **Last verified**: 2026-12-02
 > **Scope**: the application button's click event, the menu / Backstage either-or, the Backstage top-level overlay window and its page navigation; not the content of individual pages such as recent files or import / export.
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/gui/Backstage.hpp`, `RibbonBar.hpp`, `MainWindow.hpp`; the cases in `tests/test_gui/test_gui.cpp`.
 > **Backlog**: `../backlog/appfw-ribbon.md`
@@ -87,6 +87,12 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 - Why: page order used to equal the order of addition (that is, of loading), so a plugin could not say "put mine after Info". Sharing one vocabulary with tabs means a plugin learns it once and uses it in two places, and the resolution rules are the same table too — the terminal zone (`BackstagePagePolicy::Terminal`, used by `Close`) + role order + a single anchor + clamping back into range.
 - Cost and boundary: the resolver exists once in `Backstage.cpp` and once in `RibbonBar.cpp` (same decision table, isomorphic cases on both sides, a fork is a bug); it is not extracted into a template because a template instantiated by two enums is harder to read than two isomorphic copies (G11).
 
+### 2.10 Running a command leaves the Backstage (G1, G4)
+
+- What: a command started from the UI (`executeCommandFromUi()`) closes the window's Backstage before it is dispatched, so the parameter form, file picker or dock it opens appears on the main window. A navigation row and a page body never close it.
+- Why: a page item is a command entry, not navigation - the same rule a menu follows when an entry is picked. Without it the surface stays up after "Open" / "Export" was chosen, and the form that command opens is left under an overlay the user has to dismiss by hand (the meshstudio file pages were the case that surfaced it). Closing after the command started instead of before would be worse than not closing: `close()` hands activation to the main window, which can then be raised over the form the command just showed.
+- Boundary: the rule lives at the one GUI command entry, not on the item button or the page: a Backstage item, a ribbon button and a menu entry all go through `executeCommandFromUi()`, so no control carries a "leave" flag and the item's page needs no back-reference to its Backstage. It runs after the running-command guard (nothing ran, nothing left) and before the declaration is read, which covers the parameter-form path and the direct dispatch path alike. A command that wants the Backstage asks for it explicitly (the shell's About switches to its page and calls `open()`); it runs after the close, so its `open()` wins.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -114,7 +120,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 | F1 | The button's `clicked` is forwarded as `Event<RibbonBar, EventArgs>` (P1: the event and the menu coexist, so a host using the Backstage calls `setBackstage()` first to detach the menu) | T1 `Backstage_ApplicationButtonOpensThePage` |
 | F2 | `setBackstage(bs)` detaches the button's menu and subscribes to the event that opens `bs`; `nullptr` disconnects and restores the menu (P2: `clearApplicationMenu()` deletes no action) | T1, T2 |
 | F3 | Pages enter the left navigation and the `QStackedWidget` in the order they were added; a non-empty id is unique; the first visible page becomes the current one (P3: a page with an empty id may exist, but `findPage("")` never finds it) | T2 `Backstage_PagesAndNavigation` |
-| F4 | `addItem(RibbonAction*)` creates a `QToolButton` and calls `setDefaultAction()`; a click runs the command (P4: an item destroyed before its page leaves the button's action dangling) | T3 `Backstage_PageItemsAreCommandBound` |
+| F4 | `addItem(RibbonAction*)` creates a `QToolButton` and calls `setDefaultAction()`; a click runs the command, which leaves the Backstage first (C16; P4: an item destroyed before its page leaves the button's action dangling) | T3 `Backstage_PageItemsAreCommandBound`, T17 `Backstage_ChoosingAnItemClosesThePage` |
 | F5 | `open()` synchronises geometry, shows, raises and activates; Esc or the back button calls `close()`; the overlay follows or hides on the main window's move / resize / minimize (P5: a 1 px offset on multi-monitor or fractional scaling is the platform's rounding) | T4 `Backstage_FollowsMainWindowSize`, `Backstage_ClosesOnEscapeOrClose` |
 | F6 | `MainWindow::setBackstage()` takes ownership; a replacement first disconnects the ribbon's subscription and then deletes the old object (no crash in the destructor, the pointer is cleared) | T5 `Backstage_IsOwnedByMainWindow` |
 
@@ -185,6 +191,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 - C13: `removePages(provider)` withdraws the matching pages only; a withdrawn page's widget is taken out of the stack and handed back to the page (so it can be added again), and an empty provider matches nothing.
 - C14: a page has exactly one body — the command column or the widget installed by `setBody()`; the two never coexist, and replacing the body hands the old one back to its owner.
 - C15: the layout is a grid — a navigation row and an item row are both 40 px high, 2 px apart, with a 20 px icon slot; the page title and the item column share a 32 px left indent. Changing one dimension means looking at the other column, or the two columns stop keeping time.
+- C16: a command started through `executeCommandFromUi()` leaves the Backstage before it is dispatched (after the running-command guard, before the declaration is read); Backstage items, ribbon buttons and menu entries share that one rule, a navigation row and a page body never close the surface, and a command that opens the Backstage itself (About) runs after the close and wins.
 
 ### 5.2 Requirements (R#)
 
@@ -262,6 +269,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 | T13 | layout: navigation rows reserve the icon slot, the item column shares the title's left indent, an item row is 40 px | `GuiTest.Backstage_NavRowsReserveTheIconColumn`, `GuiTest.Backstage_PageRowsAlignWithTheTitle` |
 | T15 | items scroll when they exceed one screen; a body page is not wrapped in a scroll area | `GuiTest.Backstage_ManyItemsScroll` |
 | T16 | dragging the overlay's background drags the main window (and stops on release) | `GuiTest.Backstage_DraggingItsBackgroundMovesTheMainWindow` |
+| T17 | running an item's command closes the Backstage before the command runs | `GuiTest.Backstage_ChoosingAnItemClosesThePage` |
 
 ## 9. Status and Evolution
 
@@ -272,7 +280,7 @@ F1–F6 are the base layer; F9/F10 add page and item visibility.
 The first real consumer of F7 is the same shell's About page (`setBody(AboutPanel)`, see `appfw-app-info.md`).
 `meshstudio` is the first product contributor of file pages: `Open` and `Export` pages tagged with provider
 `meshstudio` and withdrawn by `removePages("meshstudio")` on unload (see `meshstudio.md` §2.10); this is the group-removal rule (F13) used outside the shell for the first time.
-An item is a `RibbonAction`, so the enabled state, the tooltip and the check state follow the command (see `appfw-command-binding.md`) and the page does not write a second copy.
+An item is a `RibbonAction`, so the enabled state, the tooltip and the check state follow the command (see `appfw-command-binding.md`) and the page does not write a second copy. Running an item's command closes the Backstage first (§2.10, C16), which is what makes the file pages usable: the form the command opens is no longer left under the overlay. `About` is a navigation page, not an item: its command (also on the ribbon's Help tab) opens that page, and it runs after the close, so it wins.
 
 ### 9.2 Known gaps / backlog
 
