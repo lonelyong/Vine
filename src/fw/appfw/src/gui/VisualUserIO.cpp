@@ -6,6 +6,7 @@
 #include <optional>
 #include <utility>
 
+#include <QDialog>
 #include <QPointer>
 #include <QWidget>
 
@@ -97,7 +98,8 @@ struct VisualUserIO::Impl {
         File,
         Files,
         Dir,
-        Dirs
+        Dirs,
+        Arguments
     };
 
     /// What a read shows and what the input line offers while it waits.
@@ -171,6 +173,19 @@ struct VisualUserIO::Impl {
     /// @return The answer, or std::nullopt when the read was cancelled.
     template <typename TValue>
     vn::async::Task<std::optional<TValue>> read(PendingRead kind, ReadUi ui, std::optional<TValue> Impl::* slot);
+
+    /// Collects one command's parameters through the modeless generated form instead of the console's input line.
+    ///
+    /// The form occupies the ordinary single interaction slot: claiming it refuses a second collection, and the
+    /// waiter is released by the same done event a console read uses.
+    vn::async::Task<std::optional<CommandArguments>> readArguments(const String& title,
+                                                                  const std::vector<CommandParameterSet>& sets);
+
+    /// Queues the showing of the form on the application thread, keeping the declaration alive across the queue.
+    void showArgumentsForm(const String& title, std::vector<CommandParameterSet> sets);
+
+    /// Shows the form and wires its one answer back to the Arguments read; application thread only.
+    void showArgumentsFormNow(const String& title, const std::vector<CommandParameterSet>& sets);
 
     /// Returns the kind of read that is waiting, or None when the line is a command line.
     PendingRead pendingRead() const;
@@ -252,6 +267,15 @@ struct VisualUserIO::Impl {
     std::optional<math::Point3d>         point_result;
     std::optional<std::filesystem::path> path_result;
     std::optional<PathList>              paths_result;
+    std::optional<CommandArguments>      arguments_result;
+
+    /// The generated form, created on first use and reused: one collector, owned here, no Qt parent. A parented form
+    /// would be deleted by the owner window while a read is still parked on it. Application thread only.
+    std::unique_ptr<CommandParameterDialog> arguments_form;
+
+    /// Weak handle to the form's widget for a close posted from the thread that cancelled the read. Shared so the
+    /// posted call can check it after this object is gone; guarded by read_mutex.
+    std::shared_ptr<QPointer<QDialog>> arguments_widget;
 
     ConsolePanel* console{ nullptr };
     /// Handlers registered on the bound console, so a rebind can drop them again.
@@ -472,9 +496,13 @@ bool VisualUserIO::Impl::beginRead(PendingRead kind, std::optional<TValue> Visua
 
 void VisualUserIO::Impl::endRead() noexcept
 {
+    PendingRead                        finished;
+    std::shared_ptr<QPointer<QDialog>> form_widget;
     {
         const std::lock_guard lock(read_mutex);
-        pending = PendingRead::None;
+        finished     = pending;
+        pending      = PendingRead::None;
+        form_widget  = std::exchange(arguments_widget, nullptr);
     }
 
     // The prompt belongs to the read that asked for it: ending it here returns the line to command entry and drops the
@@ -484,6 +512,24 @@ void VisualUserIO::Impl::endRead() noexcept
     if (console != nullptr) {
         auto* panel = console;
         onConsolePanel(panel, [](ConsolePanel* target) { target->endInput(); });
+    }
+
+    // A generated form has no console prompt to take down: dismiss it here instead. Cancellation may come from any
+    // thread, so the widget is only touched on the application thread; the QPointer turns a form already destroyed by
+    // its owner into a no-op. Taking the handle above also drops the read's reference to the form.
+    if (finished == PendingRead::Arguments && form_widget != nullptr) {
+        if (MainThreadDispatcher::isMainThread()) {
+            if (*form_widget) {
+                (*form_widget)->close();
+            }
+        }
+        else if (MainThreadDispatcher::hasEventLoop()) {
+            static_cast<void>(MainThreadDispatcher::postToMainThread([form_widget] {
+                if (*form_widget) {
+                    (*form_widget)->close();
+                }
+            }));
+        }
     }
 }
 
@@ -525,6 +571,78 @@ VisualUserIO::Impl::read(PendingRead kind, ReadUi ui, std::optional<TValue> Visu
         answer = std::exchange(this->*slot, std::nullopt);
     }
     co_return answer;
+}
+
+vn::async::Task<std::optional<CommandArguments>>
+VisualUserIO::Impl::readArguments(const String& title, const std::vector<CommandParameterSet>& sets)
+{
+    if (!beginRead(PendingRead::Arguments, &Impl::arguments_result)) {
+        co_return std::nullopt;
+    }
+    const ReadScope scope{ this }; // releases the slot and dismisses the form however this ends
+
+    showArgumentsForm(title, sets);
+
+    co_await done;
+
+    std::optional<CommandArguments> answer;
+    {
+        const std::lock_guard lock(read_mutex);
+        answer = std::exchange(arguments_result, std::nullopt);
+    }
+    co_return answer;
+}
+
+void VisualUserIO::Impl::showArgumentsForm(const String& title, std::vector<CommandParameterSet> sets)
+{
+    if (MainThreadDispatcher::isMainThread() && MainThreadDispatcher::hasEventLoop()) {
+        showArgumentsFormNow(title, sets);
+        return;
+    }
+
+    // The declaration is a copy the form will own; the lifetime token stops a queued show from touching this object
+    // after the I/O went away. readInputAsync() normally takes the inline path, but the guard keeps the seam honest.
+    const std::weak_ptr<Lifetime> alive = lifetime;
+    static_cast<void>(MainThreadDispatcher::postToMainThread([this, alive, title, sets = std::move(sets)] {
+        if (!alive.expired()) {
+            showArgumentsFormNow(title, sets);
+        }
+    }));
+}
+
+void VisualUserIO::Impl::showArgumentsFormNow(const String& title, const std::vector<CommandParameterSet>& sets)
+{
+    if (arguments_form == nullptr) {
+        // No Qt parent on purpose: the host window may be destroyed while the read is pending, and Qt would take the
+        // wrapper down with it. This object owns the form and dismisses it from endRead().
+        arguments_form = std::make_unique<CommandParameterDialog>(nullptr);
+    }
+    CommandParameterDialog* form = arguments_form.get();
+    form->setDeclaration(title, sets);
+
+    auto widget = std::make_shared<QPointer<QDialog>>(form->impl<QDialog>());
+    {
+        const std::lock_guard lock(read_mutex);
+        if (pending != PendingRead::Arguments) {
+            // Cancelled while the show was queued: no one is waiting for this form any more.
+            return;
+        }
+        arguments_widget = widget;
+    }
+
+    const std::weak_ptr<Lifetime> alive = lifetime;
+    form->askModeless([this, alive](std::optional<CommandArguments> answer) {
+        if (alive.expired()) {
+            return;
+        }
+        if (answer.has_value()) {
+            complete(PendingRead::Arguments, &Impl::arguments_result, std::move(*answer));
+        }
+        else {
+            // Closing the form is a cancellation, the same event that releases a console read on Escape.
+            static_cast<void>(cancelInteraction());
+        }
+    });
 }
 
 void VisualUserIO::Impl::close()
@@ -655,20 +773,29 @@ vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::getDirsAsync(cons
 vn::async::Task<std::optional<vn::appfw::CommandArguments>>
 VisualUserIO::readInputAsync(const String& command, const String& title, std::span<const vn::appfw::CommandParameterSet> sets)
 {
-    // A dialog is a widget, so it runs on the application thread. The GUI entry path is already there and shows the
-    // whole declaration at once; a caller on another thread (a command resumed on a worker) falls back to the console
-    // panel, whose reads marshal themselves one at a time.
+    // A dialog is a widget, so it runs on the application thread, where it now opens MODELessly: the caller keeps its
+    // event loop and resumes when the form answers. A caller on another thread (a command resumed on a worker) falls
+    // back to the console panel, whose reads marshal themselves one at a time.
     if (MainThreadDispatcher::isMainThread() && MainThreadDispatcher::hasEventLoop()) {
-        co_return askCommandInput(MainWindow::current(), title.empty() ? command : title, sets);
+        co_return co_await d->readArguments(title.empty() ? command : title,
+                                            std::vector<CommandParameterSet>(sets.begin(), sets.end()));
     }
     co_return co_await UserIO::readInputAsync(command, title, sets);
 }
 
 void VisualUserIO::Impl::onLineEntered(const String& text)
 {
-    // One snapshot of the slot decides what this line is: an answer to the pending read, or a command.
+    // One snapshot of the slot decides what this line is: an answer to the pending read, or a command. A generated
+    // form answers through its own widget, not this input line, so the line cannot be parsed as its answer. Dispatching
+    // it anyway would start a command whose own read is then refused by this same slot - a failure three steps away
+    // from the cause. Say so here instead, and let the user finish the form.
     const PendingRead kind = pendingRead();
     if (kind != PendingRead::None) {
+        if (kind == PendingRead::Arguments) {
+            appendOnApplicationThread(vn::appfw::translate("appfw", "Finish the parameter form before entering a command"),
+                                      ConsoleMessageType::Warning);
+            return;
+        }
         parseAndComplete(kind, text);
         return;
     }

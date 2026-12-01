@@ -20,8 +20,6 @@
 #include <limits>
 #include <utility>
 
-#include <vine/appfw/UserIO.hpp>
-
 #include "Convert.hpp"
 #include "GuiText.hpp"
 #include "WindowData.hpp"
@@ -378,7 +376,8 @@ struct CommandParameterDialog::Impl : public WindowData {
     int first_parameter_row = 0; ///< First grid row that belongs to the chosen set's parameters.
     int set_index           = 0; ///< Chosen set, into `sets`.
 
-    std::optional<CommandArguments> answer; ///< What confirm() accepted.
+    std::optional<CommandArguments> answer;  ///< What confirm() accepted.
+    AnswerHandler                   handler; ///< Whoever is waiting for this form's one answer; emptied by onFinished().
 };
 
 CommandParameterDialog::CommandParameterDialog(Window* owner)
@@ -427,6 +426,9 @@ CommandParameterDialog::CommandParameterDialog(Window* owner)
 
     QObject::connect(ok, &QPushButton::clicked, root, [this] { confirm(); });
     QObject::connect(cancel, &QPushButton::clicked, root, [this] { impl<QDialog>()->reject(); });
+    // OK, Cancel and the title bar's close button all end the same way. One finish path means the caller's handler is
+    // invoked once whichever way the user leaves the form, and a close triggered by the collector cannot answer twice.
+    QObject::connect(root, &QDialog::finished, root, [this](int result) { onFinished(result); });
 }
 
 CommandParameterDialog::~CommandParameterDialog()
@@ -498,17 +500,35 @@ void CommandParameterDialog::setDeclaration(const String& title, std::vector<Com
     rebuild();
 }
 
-std::optional<CommandArguments> CommandParameterDialog::ask()
+void CommandParameterDialog::askModeless(AnswerHandler handler)
 {
     Impl* data = dptr();
+    data->handler = std::move(handler);
     data->answer.reset();
     if (data->sets.empty()) {
-        return CommandArguments{};
+        // Nothing to ask, but the caller still needs an answer so the no-parameter command runs.
+        data->answer = CommandArguments{};
+        impl<QDialog>()->accept();
+        return;
     }
-    if (exec() != QDialog::Accepted) {
-        return std::nullopt;
+    show();
+}
+
+void CommandParameterDialog::onFinished(int result)
+{
+    Impl*                           data    = dptr();
+    AnswerHandler                   handler = std::exchange(data->handler, AnswerHandler{});
+    std::optional<CommandArguments> answer;
+    if (result == QDialog::Accepted) {
+        answer = data->answer;
     }
-    return data->answer;
+    data->answer.reset();
+
+    // The handler may resume a waiter that closes this form in turn. Taking the handler first makes that re-entry a
+    // no-op instead of a second answer.
+    if (handler) {
+        handler(std::move(answer));
+    }
 }
 
 void CommandParameterDialog::rebuild()
@@ -597,14 +617,6 @@ inline auto CommandParameterDialog::dptr() -> Impl*
 inline auto CommandParameterDialog::dptr() const -> const Impl*
 {
     return static_cast<const Impl*>(UIElement::d);
-}
-
-std::optional<vn::appfw::CommandArguments>
-askCommandInput(Window* owner, const String& title, std::span<const vn::appfw::CommandParameterSet> sets)
-{
-    CommandParameterDialog form(owner);
-    form.setDeclaration(title, std::vector<vn::appfw::CommandParameterSet>(sets.begin(), sets.end()));
-    return form.ask();
 }
 
 VN_APPFWGUI_NS_END

@@ -108,6 +108,7 @@
 #include <vine/progress/ProgressScope.hpp>
 
 #include <vine/async/AsyncEvent.hpp>
+#include <vine/async/DetachedTask.hpp>
 #include <vine/async/Sleep.hpp>
 
 #include <algorithm>
@@ -116,6 +117,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -11573,13 +11575,50 @@ void clickOk(QDialog* dialog)
     ADD_FAILURE() << "表单没有默认按钮";
 }
 
-/// 在一次模态 exec 的事件循环里按下 OK。
+/// 在表单展示后的第一个事件回合按下 OK。
 ///
-/// @param dialog 表单；调用方随后立即 ask()，定时器在它的事件循环里触发。
+/// @param dialog 表单；调用方随后泵事件，定时器在泵里触发。
 void clickOkWhenShown(guifw::CommandParameterDialog& dialog)
 {
     QDialog* root = dialog.impl<QDialog>();
     QTimer::singleShot(0, root, [root] { clickOk(root); });
+}
+
+/// 泵事件直到条件成立：非模态表单用普通事件循环，不再有 exec() 替我们转。
+void pumpUntil(const std::function<bool()>& ready)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!ready() && std::chrono::steady_clock::now() < deadline) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        if (GuiEnv::app != nullptr) {
+            GuiEnv::app->mainThreadDispatcher()->deliverPostedCalls();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+/// 等待一次非模态收集结束，拿到它的答案（可能为空 = 取消）。
+std::optional<vn::appfw::CommandArguments> waitForAnswer(guifw::CommandParameterDialog& dialog)
+{
+    std::optional<vn::appfw::CommandArguments> answer;
+    bool                                       answered = false;
+    dialog.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
+        answer   = std::move(value);
+        answered = true;
+    });
+    pumpUntil([&] { return answered; });
+    return answer;
+}
+
+/// 找到当前最上层的参数表单：非模态表单不再是 activeModalWidget()。
+QDialog* findParameterForm()
+{
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        if (auto* dialog = qobject_cast<QDialog*>(widget); dialog != nullptr && dialog->isVisible()) {
+            return dialog;
+        }
+    }
+    return nullptr;
 }
 
 /// 一个只声明一个参数的参数集。
@@ -11612,7 +11651,7 @@ TEST(CommandParameterDialogTest, TheFormSendsTheDeclaredDefault)
     dialog.setDeclaration(u8"Simplify", { singleSet(ratio) });
 
     clickOkWhenShown(dialog);
-    const auto arguments = dialog.ask();
+    const auto arguments = waitForAnswer(dialog);
     ASSERT_TRUE(arguments.has_value()) << "确定之后应当给出实参";
     ASSERT_EQ(arguments->tokens().size(), 2u);
     EXPECT_EQ(arguments->tokens()[0], vn::String(u8"--ratio"));
@@ -11638,7 +11677,7 @@ TEST(CommandParameterDialogTest, TheFormSendsWhatTheUserTyped)
         clickOk(root);
     });
 
-    const auto arguments = dialog.ask();
+    const auto arguments = waitForAnswer(dialog);
     ASSERT_TRUE(arguments.has_value());
     ASSERT_EQ(arguments->tokens().size(), 2u);
     EXPECT_EQ(arguments->tokens()[0], vn::String(u8"--label"));
@@ -11661,10 +11700,18 @@ TEST(CommandParameterDialogTest, AnEmptyRequiredFieldKeepsTheFormOpen)
     QTimer::singleShot(0, root, [root, &still_open] {
         clickOk(root);
         still_open = root->isVisible();
-        root->reject(); // 用例自己退出模态循环
+        root->reject(); // 用例自己取消
     });
 
-    EXPECT_FALSE(dialog.ask().has_value()) << "取消 ⇒ 没有实参";
+    bool                                       answered = false;
+    std::optional<vn::appfw::CommandArguments> answer;
+    dialog.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
+        answer   = std::move(value);
+        answered = true;
+    });
+    pumpUntil([&] { return answered; });
+    EXPECT_TRUE(answered) << "窗口关闭时也必须给出一次回答";
+    EXPECT_FALSE(answer.has_value()) << "取消 ⇒ 没有实参";
     EXPECT_TRUE(still_open) << "必填项为空时对话框必须还开着";
 }
 
@@ -11680,7 +11727,7 @@ TEST(CommandParameterDialogTest, AnOptionalChoiceWithoutADefaultCanStayUnset)
     dialog.setDeclaration(u8"Export", { singleSet(format) });
 
     clickOkWhenShown(dialog);
-    const auto arguments = dialog.ask();
+    const auto arguments = waitForAnswer(dialog);
     ASSERT_TRUE(arguments.has_value());
     EXPECT_TRUE(arguments->tokens().empty()) << "没选 = 不给这个参数";
 }
@@ -11710,7 +11757,7 @@ TEST(CommandParameterDialogTest, TheChosenSetNamesItself)
         clickOk(root);
     });
 
-    const auto arguments = dialog.ask();
+    const auto arguments = waitForAnswer(dialog);
     ASSERT_TRUE(arguments.has_value());
     ASSERT_EQ(arguments->tokens().size(), 3u);
     EXPECT_EQ(arguments->tokens()[0], vn::String(u8"corners")) << "判别词在最前";
@@ -11752,7 +11799,7 @@ TEST(CommandParameterDialogTest, ASecondDeclarationReplacesTheForm)
     EXPECT_EQ(root->findChildren<QLabel*>().size(), 2) << "消息行 + 参数标签，选择器的标签已删除";
 
     clickOkWhenShown(dialog);
-    const auto arguments = dialog.ask();
+    const auto arguments = waitForAnswer(dialog);
     ASSERT_TRUE(arguments.has_value());
     ASSERT_EQ(arguments->tokens().size(), 2u);
     EXPECT_EQ(arguments->tokens()[1], vn::String(u8"b"));
@@ -11771,19 +11818,12 @@ TEST_F(GuiTest, ACommandItemAsksForTheDeclaredParametersAndRunsThem)
     ASSERT_TRUE(cm->registerCommand<FormProbeCommand>(name));
     FormProbeCommand::received().clear();
 
-    // 表单是模态的：用例就是那个用户，在它的事件循环里点确定。
-    bool saw_form = false;
-    QTimer::singleShot(0, [&saw_form] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if (dialog == nullptr) {
-            return;
-        }
-        saw_form = true;
-        clickOk(dialog);
-    });
-
     guifw::executeCommandFromUi(name);
-    EXPECT_TRUE(saw_form) << "声明了参数的命令要先问";
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr) << "声明了参数的命令要先问";
+    EXPECT_EQ(form->windowModality(), Qt::NonModal) << "收集器不能是模态的";
+    EXPECT_EQ(QApplication::activeModalWidget(), nullptr) << "收集期间主窗口仍然可用";
+    clickOk(form);
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (FormProbeCommand::received().empty() && std::chrono::steady_clock::now() < deadline) {
@@ -11811,16 +11851,8 @@ TEST_F(GuiTest, ACommandWithoutParametersRunsWithoutAForm)
     cm->unregisterCommand(name);
     ASSERT_TRUE(cm->registerCommand<DummyCommand>(name));
 
-    bool saw_form = false;
-    QTimer::singleShot(0, [&saw_form] {
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
-            saw_form = true;
-            dialog->reject();
-        }
-    });
-
     guifw::executeCommandFromUi(name);
-    EXPECT_FALSE(saw_form) << "没有声明就没有表单";
+    EXPECT_EQ(findParameterForm(), nullptr) << "没有声明就没有表单";
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (cm->historyCount() < 1 && std::chrono::steady_clock::now() < deadline) {
@@ -11830,6 +11862,197 @@ TEST_F(GuiTest, ACommandWithoutParametersRunsWithoutAForm)
     ASSERT_GE(cm->historyCount(), 1);
     EXPECT_EQ(cm->historyAt(0)->result.status(), vn::appfw::CommandStatus::Success);
 
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+}
+
+// 空声明不弹窗也照样回答：调用方拿到的是一次空调用，不是"没人应答"。
+TEST(CommandParameterDialogTest, AnEmptyDeclarationAnswersWithoutShowing)
+{
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Nothing", {});
+
+    bool                                       answered = false;
+    std::optional<vn::appfw::CommandArguments> answer;
+    dialog.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
+        answer   = std::move(value);
+        answered = true;
+    });
+    EXPECT_TRUE(answered) << "空声明要立刻回答，否则收集器会永远等下去";
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_TRUE(answer->tokens().empty());
+    EXPECT_FALSE(dialog.impl<QDialog>()->isVisible());
+}
+
+// 关窗是取消：和按 Cancel 一样给一次 nullopt，调用方据此不派发。
+TEST(CommandParameterDialogTest, ClosingTheFormAnswersNullopt)
+{
+    vn::appfw::CommandParameter label;
+    label.name = u8"label";
+    label.kind = vn::appfw::CommandParameterKind::String;
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Close me", { singleSet(label) });
+
+    QDialog* root = dialog.impl<QDialog>();
+    QTimer::singleShot(0, root, [root] { root->reject(); });
+    EXPECT_FALSE(waitForAnswer(dialog).has_value());
+}
+
+// 第二个收集不能抢走第一个的表单：单一交互槽和控制台读取用的是同一条规则。
+TEST_F(GuiTest, ASecondCollectionIsRefusedWhileOneIsOpen)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    vn::appfw::CommandParameter label;
+    label.name          = u8"label";
+    label.kind          = vn::appfw::CommandParameterKind::String;
+    label.default_value = vn::appfw::CommandValue(u8"first");
+    std::vector<vn::appfw::CommandParameterSet> sets{ singleSet(label) };
+
+    bool                                       first_done  = false;
+    bool                                       second_done = false;
+    std::optional<vn::appfw::CommandArguments> first_answer;
+    std::optional<vn::appfw::CommandArguments> second_answer;
+
+    [&]() -> vn::async::DetachedTask {
+        first_answer = co_await io->readInputAsync(u8"first", u8"First", sets);
+        first_done   = true;
+    }();
+    pumpUntil([&] { return findParameterForm() != nullptr; });
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr);
+
+    [&]() -> vn::async::DetachedTask {
+        second_answer = co_await io->readInputAsync(u8"second", u8"Second", sets);
+        second_done   = true;
+    }();
+    pumpUntil([&] { return second_done; });
+    ASSERT_TRUE(second_done) << "被拒绝的读取必须立即结束，不能挂在事件上";
+    EXPECT_FALSE(second_answer.has_value()) << "第二个收集应当被拒绝";
+    EXPECT_EQ(findParameterForm(), form) << "第二个收集不得替换正在等待的表单";
+
+    clickOk(form);
+    pumpUntil([&] { return first_done; });
+    EXPECT_TRUE(first_answer.has_value());
+}
+
+// 宿主关闭时取消读取：命令没派发，表单也收起来，不等用户去点。
+TEST_F(GuiTest, CancellingPendingInputReleasesTheCollector)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    const vn::String name(u8"cancel_collect_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<FormProbeCommand>(name));
+    FormProbeCommand::received().clear();
+
+    guifw::executeCommandFromUi(name);
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr);
+    io->cancelPendingInput();
+
+    EXPECT_FALSE(form->isVisible()) << "取消读取时表单必须收起";
+    for (int turn = 0; turn < 10; ++turn) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        app->mainThreadDispatcher()->deliverPostedCalls();
+    }
+    EXPECT_TRUE(FormProbeCommand::received().empty()) << "取消后不得派发空调用";
+
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+}
+
+// 表单还开着时敲命令：必须在输入行就拦下并说明原因，不能让命令启动后自己的读取被同一个槽拒绝。
+TEST_F(GuiTest, AConsoleCommandIsRefusedWhileTheParameterFormIsOpen)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    const vn::String name(u8"form_wait_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<FormProbeCommand>(name));
+    FormProbeCommand::received().clear();
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
+
+    vn::appfw::CommandParameter label;
+    label.name          = u8"label";
+    label.kind          = vn::appfw::CommandParameterKind::String;
+    label.default_value = vn::appfw::CommandValue(u8"answer");
+    std::vector<vn::appfw::CommandParameterSet> sets{ singleSet(label) };
+
+    bool                                       done   = false;
+    std::optional<vn::appfw::CommandArguments> answer;
+    [&]() -> vn::async::DetachedTask {
+        answer = co_await io->readInputAsync(u8"probe", u8"Probe", sets);
+        done   = true;
+    }();
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr);
+
+    panel.lineEntered.trigger(name);
+    pumpUntil([&] { return output->toPlainText().contains(u8"请先完成参数表单"); });
+    EXPECT_TRUE(FormProbeCommand::received().empty()) << "表单未答完时不得派发命令";
+
+    clickOk(form);
+    pumpUntil([&] { return done; });
+    EXPECT_TRUE(answer.has_value()) << "done=" << done << " visible=" << form->isVisible() << " result=" << form->result()
+                                    << " output=" << output->toPlainText().toStdString();
+
+    bindConsole(app, nullptr);
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+}
+
+// 第二次按钮点击不能启动命令：第一个命令还停在输入读取上，再启动只会让自己的读取被同一个槽拒绝。
+TEST_F(GuiTest, AButtonCannotStartACommandWhileAnotherWaitsForInput)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+    auto* io = app->userIO();
+    ASSERT_NE(io, nullptr);
+
+    const vn::String name(u8"interactiveWait");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<InteractiveWaitCommand>(name));
+    cm->clearHistory();
+    InteractiveWaitCommand::s_parked = false;
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
+
+    guifw::executeCommandFromUi(name);
+    pumpUntil([&] { return InteractiveWaitCommand::s_parked.load(); });
+    ASSERT_TRUE(InteractiveWaitCommand::s_parked.load());
+    ASSERT_EQ(cm->runningCount(), 1);
+
+    guifw::executeCommandFromUi(name);
+    pumpUntil([&] { return output->toPlainText().contains(u8"命令正在执行，请稍候"); });
+    EXPECT_EQ(cm->runningCount(), 1) << "按钮不得在命令等待输入时再启动一次";
+
+    io->cancelPendingInput();
+    EXPECT_TRUE(cm->cancelAllAndWait(std::chrono::seconds(5)));
+    bindConsole(app, nullptr);
     cm->unregisterCommand(name);
     cm->clearHistory();
 }

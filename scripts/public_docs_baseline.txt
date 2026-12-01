@@ -472,8 +472,6 @@ src/fw/appfw/sdk/vine/appfw/UserIO.hpp	brief|UserIO::readInputAsync
 src/fw/appfw/sdk/vine/appfw/UserIO.hpp	param|UserIO::readInputAsync/3
 src/fw/appfw/sdk/vine/appfw/gui/CommandManagerDialog.hpp	brief|CommandManagerDialog::CommandManagerDialog
 src/fw/appfw/sdk/vine/appfw/gui/CommandManagerDialog.hpp	param|CommandManagerDialog::CommandManagerDialog/1
-src/fw/appfw/sdk/vine/appfw/gui/CommandParameterDialog.hpp	brief|askCommandInput
-src/fw/appfw/sdk/vine/appfw/gui/CommandParameterDialog.hpp	param|askCommandInput/3
 src/fw/appfw/sdk/vine/appfw/gui/ConfigWindow.hpp	return|ConfigWindow::config
 src/fw/appfw/sdk/vine/appfw/gui/ConfigWindow.hpp	return|ConfigWindow::registry
 src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp	brief|ConsolePanel::ConsolePanel

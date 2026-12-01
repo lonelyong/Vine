@@ -478,6 +478,10 @@
         <translation>筛选类型 / 来源插件 / 载荷 / 标题 / 来源…</translation>
     </message>
     <message>
+        <source>Finish the parameter form before entering a command</source>
+        <translation>请先完成参数表单，再输入命令</translation>
+    </message>
+    <message>
         <source>Finishing plugin %1</source>
         <translation>正在收尾插件 %1</translation>
     </message>

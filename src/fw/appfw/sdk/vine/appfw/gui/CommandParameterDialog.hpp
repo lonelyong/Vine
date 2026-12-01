@@ -1,7 +1,7 @@
 #pragma once
 
+#include <functional>
 #include <optional>
-#include <span>
 #include <vector>
 
 #include <vine/String.hpp>
@@ -12,7 +12,7 @@
 VN_APPFWGUI_NS_BEGIN
 
 /**
- * @brief A modal form built from a command's declared parameters.
+ * @brief A modeless form built from a command's declared parameters.
  *
  * @details
  * - The declaration is the form: one row per `CommandParameter` of the chosen `CommandParameterSet`, labelled by the
@@ -29,17 +29,30 @@ VN_APPFWGUI_NS_BEGIN
  *   optional parameter keeps its meaning - the command reads `std::nullopt` - instead of becoming an empty string.
  *   A required parameter with no value keeps the dialog open and says so, which is the one check the form performs
  *   itself; the kind's range and the business rules stay with the command and are reported by dispatch.
+ * - The form is MODELESS: `askModeless()` shows it and returns, so the rest of the window stays usable while the user
+ *   fills it in. The answer arrives exactly once through the handler, on accept, cancel or window close. The caller
+ *   owns the form and decides when to destroy it; the form never deletes itself.
  *
- * @note Application (GUI) thread only. `ask()` runs modally and returns after the user answered.
+ * @note Application (GUI) thread only. The form holds no command state and never dispatches anything.
  */
 class VN_APPFW_API CommandParameterDialog : public Window {
     VN_OBJECT_META_DECL;
 
   public:
     /**
+     * @brief Called once with the answer, on the application thread.
+     *
+     * @details `std::nullopt` means the user cancelled or closed the form; empty `CommandArguments` is a real answer
+     *          (a declaration with no parameters has nothing to ask, yet the command still runs).
+     */
+    using AnswerHandler = std::function<void(std::optional<CommandArguments>)>;
+
+    /**
      * @brief Constructs an empty form.
      *
-     * @param owner Owner window the dialog is centred on; may be null for a parentless dialog.
+     * @param owner Owner window the dialog is centred on; may be null for a parentless dialog. A collector that keeps
+     *              the form alive across the owner's lifetime passes null on purpose: Qt would otherwise delete the
+     *              widget - and with it this wrapper - while the read is still waiting.
      */
     explicit CommandParameterDialog(Window* owner = nullptr);
     ~CommandParameterDialog() override;
@@ -60,40 +73,29 @@ class VN_APPFW_API CommandParameterDialog : public Window {
     void setDeclaration(const String& title, std::vector<CommandParameterSet> sets);
 
     /**
-     * @brief Runs the form modally and answers the call it describes.
+     * @brief Shows the form non-modally and answers once through `handler`.
      *
      * @details
-     * - An empty declaration answers an empty `CommandArguments` without showing anything: there is nothing to ask.
+     * - Accept, Cancel and the window's close button all finish the form; the handler runs exactly once and on the
+     *   application thread. A second call replaces the handler of a form that has not been answered yet.
+     * - An empty declaration answers an empty `CommandArguments` immediately without showing anything: there is
+     *   nothing to ask, but the caller still needs an answer to dispatch.
+     * - A required field left blank keeps the form open, so the handler is not called until the row is filled in.
+     * - The form is left alive after answering; hiding and destroying it is the caller's job.
      *
-     * @return The arguments to dispatch, or `std::nullopt` when the user cancelled.
+     * @param handler Called once with the arguments to dispatch, or `std::nullopt` when the user cancelled.
      */
-    std::optional<CommandArguments> ask();
+    void askModeless(AnswerHandler handler);
 
   private:
     void rebuild();
     void confirm();
+    /// The single finish path: OK, Cancel and the close button all come through here, so the handler runs once.
+    void onFinished(int result);
 
     struct Impl;
     Impl*       dptr();
     const Impl* dptr() const;
 };
-
-/**
- * @brief Builds the generated form from a declaration, runs it modally and answers the call it describes.
- *
- * @details
- * - This is the one place a GUI turns a declaration into a dialog, so the synchronous GUI entry
- *   (`gui::executeCommandFromUi()`) and the visual `UserIO::readInputAsync()` share it instead of each building its own
- *   form (G1/G6).
- * - The answer is the text entry's record (the set discriminant unless default, then `--name value`); the caller
- *   dispatches it, and the one validator decides whether it fits.
- *
- * @param owner Owner window the dialog is centred on; may be null.
- * @param title Window title; empty falls back to a generic one.
- * @param sets  Declared parameter sets, in declaration order.
- * @return The arguments, or `std::nullopt` when the user cancelled.
- */
-VN_APPFW_API std::optional<vn::appfw::CommandArguments>
-    askCommandInput(Window* owner, const String& title, std::span<const vn::appfw::CommandParameterSet> sets);
 
 VN_APPFWGUI_NS_END

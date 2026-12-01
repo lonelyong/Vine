@@ -79,11 +79,15 @@ class VN_APPFW_API VisualUserIO : public UserIO {
     virtual vn::async::Task<std::optional<std::filesystem::path>> getDirAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
 
     /**
-     * @brief Collects a command's parameters in a single dialog.
+     * @brief Collects a command's parameters in a single modeless dialog.
      *
      * @details
      * - Overrides the console behaviour of the one "collect the parameters" seam: a windowed host shows the whole
-     *   declaration at once (`CommandParameterDialog`), instead of prompting item by item.
+     *   declaration at once (`CommandParameterDialog`), instead of prompting item by item. A command-bearing control
+     *   and a command resumed on a worker both come through here; neither opens a form of its own.
+     * - The form occupies the same single interaction slot as every other read: a second collection while one is open
+     *   answers `std::nullopt`, and `cancelPendingInput()` (or the application shutting down) releases the waiter and
+     *   closes the form. The caller stays interactive while the form is up - it is not a nested event loop.
      * - Runs on the application thread; a caller on another thread falls back to the console-panel prompts, which
      *   marshal each read themselves.
      */

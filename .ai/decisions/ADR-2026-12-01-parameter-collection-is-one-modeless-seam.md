@@ -1,9 +1,12 @@
 # ADR-2026-12-01: Parameter collection is one modeless seam
 
 - Status: accepted
+- Implementation status: the one-seam / modeless collector half landed on 2026-12-02; the view-pick producer half is
+  not in the tree and has no trigger. T21 was deleted from the backlog because the collector item is done and the
+  view pick was given only as an example of what the modeless seam enables.
 - Date: 2026-12-01
 - Related: `../design/appfw-command-arguments.md` §2.5, §2.11, D14, T19, T20,
-  `../backlog/appfw-command-arguments.md` T19, T20, T21,
+  `../backlog/appfw-command-arguments.md` T19, T20,
   `../design/graphics-architecture.md` §2.5
 
 ## Background
@@ -20,7 +23,8 @@ has two entries into it.
 
 The pieces a view pick needs already exist: `OrbitCameraManipulator::pickAt()` ray-picks a screen point,
 `InputRouter` documents tool selection as its next rule, and `SurfaceWindow::observePresentRecord()` already aims
-pointer queries with the presented camera (design N17).
+pointer queries with the presented camera (design N17). Only the collector half was implemented: the modeless seam
+is in the tree, but no command needs a point picked in the view, so the producer half stays unimplemented.
 
 ## Options
 
@@ -33,18 +37,25 @@ pointer queries with the presented camera (design N17).
 
 ## Decision
 
-- `executeCommandFromUi()` collects through `UserIO::readInputAsync()` and never calls `askCommandInput()` itself. A
+- **Landed**: `executeCommandFromUi()` collects through `UserIO::readInputAsync()` and never builds a form itself. A
   ribbon item and a console line reach the same collector, and the host - not the command - decides how to ask.
-- The visual implementation of `readInputAsync()` is **modeless**: the generated form opens with `open()` and a promise
-  completed by accept or reject. The command stays suspended on the task, and the main window keeps processing input.
-- A generated row's picker affordance is derived from facts the declaration already carries. `File` and `Directory`
-  have dialogs today; `Point3d` gains a "pick in view" affordance. A pick writes canonical `x,y,z` into that row and
-  submission runs the same validator that validates a typed value. No new kind and no second grammar.
-- Tool selection is a rule in `InputRouter`, not a branch in `SceneView`: while a point pick is armed, the next view
-  press routes to `OrbitCameraManipulator::pickAt()` and then disarms. The ray uses the presented camera (N17).
-- Cancellation completes the same task with no arguments, exactly as cancelling the modal form does today.
-- Modality is not the guard against command overlap: `VisualUserIO::onLineEntered()` already refuses a new command while
-  `runningCount() > 0`. The modeless collector does not need to lock the window to preserve that rule.
+- **Landed**: the visual implementation of `readInputAsync()` is **modeless**. `CommandParameterDialog::askModeless()`
+  shows the form and answers once through a handler; `VisualUserIO` owns the form, keeps it in the same single
+  interaction slot as every console read, and resumes the command from the shared `done` event. The click returns
+  while the user fills the form in.
+- **Landed**: cancellation completes the same task with no arguments. Closing the form, `cancelPendingInput()` and
+  host shutdown all release the waiter; the second collection while one is open is refused by the same slot rule.
+- **Landed**: modality is not the guard against command overlap: `VisualUserIO::onLineEntered()` refuses a typed
+  command while `runningCount() > 0`, and `executeCommandFromUi()` applies the same guard to ribbon and Backstage
+  clicks. Without the GUI half, a second click on an Open button starts a command whose own file read is refused by
+  the single slot, which surfaces as a misleading "Command cancelled". The modeless collector does not lock the window
+  to preserve that rule.
+- **Deferred, trigger-gated**: a generated row's picker affordance is derived from facts the declaration already
+  carries. `File` and `Directory` have dialogs today; `Point3d` would gain a "pick in view" affordance writing canonical
+  `x,y,z` into that row, with submission running the same validator. No new kind and no second grammar.
+- **Deferred, trigger-gated**: tool selection would be a rule in `InputRouter`, not a branch in `SceneView`: while a
+  point pick is armed, the next view press routes to `OrbitCameraManipulator::pickAt()` and then disarms, using the
+  presented camera (N17). Without a consumer this would be a tool table with one row - G8 says wait for the trigger.
 
 ## Consequences
 
@@ -53,9 +64,10 @@ pointer queries with the presented camera (design N17).
 - Good: a command can wait for a point from the view while the user still sees and can navigate the scene.
 - Good: the file picker stops being a special case - it and the view picker are both producers of a canonical token.
 - Bad / cost: a modeless collector must be kept alive by the awaiting coroutine and explicitly cancelled when its
-  window or the application goes away. A modal `exec()` made that lifetime implicit.
-- Bad / cost: while collection is open the view is live, so the collection state has to be visible, and a pick-armed
-  press must be distinguishable from an orbit gesture before it is consumed.
+  window or the application goes away. A modal `exec()` made that lifetime implicit. This is paid now: the form has no
+  Qt parent, is owned by `VisualUserIO`, and is dismissed through a QPointer-guarded post from any cancelling thread.
+- Bad / cost (deferred half): while a pick is armed the view stays live, so the collection state has to be visible and
+  a pick-armed press must be distinguishable from an orbit gesture before it is consumed.
 - Scope: T19 (a product-supplied editor panel) stays a separate item. It replaces the whole collector for a command
   whose UI the declaration cannot express; it is not a per-parameter switch between collection paths. T20's
   `Point3dField` is the row this ADR's picker attaches to.
@@ -65,10 +77,13 @@ pointer queries with the presented camera (design N17).
 
 ## Evidence
 
-- `src/fw/appfw/src/gui/CommandParameterDialog.cpp`: `ask()` uses `exec()` - the fact this ADR removes.
-- `src/fw/appfw/src/gui/CommandTarget.cpp`: `executeCommandFromUi()` calls `askCommandInput()` directly for a GUI item.
-- `src/fw/appfw/src/gui/VisualUserIO.cpp`: `readInputAsync()` asks on the main thread, `getPoint3dAsync()` reads a
-  console-line value, and `onLineEntered()` guards on `runningCount()`.
+- `src/fw/appfw/src/gui/CommandParameterDialog.cpp`: `askModeless()` shows the form and `onFinished()` answers once.
+  Before the change, `ask()` used `exec()` - the fact this ADR removes.
+- `src/fw/appfw/src/gui/CommandTarget.cpp`: `executeCommandFromUi()` awaits `UserIO::readInputAsync()` and dispatches
+  from the continuation. Before the change it called `askCommandInput()` directly for a GUI item.
+- `src/fw/appfw/src/gui/VisualUserIO.cpp`: `readArguments()` uses the shared single-read slot; the form is owned by
+  `Impl` and dismissed from `endRead()`. `getPoint3dAsync()` still reads a console-line value, and `onLineEntered()`
+  guards on `runningCount()`.
 - `src/fw/appfw/src/CommandManager.cpp`: the text entry passes `prompt_missing=true`, the programmatic entries do not;
   missing required values are collected through one host-abstracted `readInputAsync()` interaction.
 - `src/viz/graphics/sdk/vine/graphics/InputRouter.hpp`: picking and tool selection are the documented next rule.

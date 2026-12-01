@@ -86,8 +86,16 @@ inline DocumentView* targetView(const vn::appfw::CommandTarget& target)
  * @details
  * - This is the GUI's entry of the invocation matrix (`appfw-command-arguments.md` F12): the target is resolved at
  *   dispatch, the declaration is read from the registration cache (never by instantiating the command), and a
- *   command that declares parameters is asked through a `CommandParameterDialog` built from that declaration, so
- *   the values a click sends are the values the CLI can send. A command that declares none is dispatched as before.
+ *   command that declares parameters is collected through `UserIO::readInputAsync()` - the one seam every prompting
+ *   entry shares. The visual implementation opens a modeless `CommandParameterDialog`; a console host prompts item by
+ *   item. The values a click sends are the values the CLI can send. A command that declares none is dispatched as
+ *   before.
+ * - The call returns while the form is open; the command is dispatched from the read's continuation. The form holds
+ *   the single interaction slot, so a second collection while one is open answers nothing, and host shutdown cancels
+ *   the waiter through `UserIO::cancelPendingInput()`.
+ * - Like the console entry, this one refuses a new command while one is already running. A second click on an Open
+ *   button whose first invocation is still waiting for a file would otherwise start a command whose own read is
+ *   refused by that same slot, ending in "Command cancelled" with no clue what happened.
  * - The arguments the form produces are tokens in the text entry's shape (the set discriminant plus `--name value`),
  *   so the one validator dispatch owns decides whether the call fits - the form keeps no grammar of its own.
  * - Cancelling the form dispatches nothing: an empty call is not what the user meant either.
