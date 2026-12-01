@@ -103,11 +103,13 @@ function(_vn_deploy_private_files target_name short_name private_dir install_dir
     list(REMOVE_DUPLICATES deploy_targets)
 
     # The runtime files: the real file plus the SONAME link the loader asks for (libfoo.so.1, not libfoo.so.1.2.3).
+    # A SONAME link is a POSIX notion; on a DLL platform the module file IS the runtime file, and naming
+    # $<TARGET_SONAME_FILE> there is a generate-time error ("not allowed for DLL target platforms"), not a warning.
     set(deploy_files "")
     foreach(dep IN LISTS deploy_targets)
         list(APPEND deploy_files "$<TARGET_FILE:${dep}>")
         get_target_property(dep_type "${dep}" TYPE)
-        if(dep_type STREQUAL "SHARED_LIBRARY")
+        if(NOT WIN32 AND dep_type STREQUAL "SHARED_LIBRARY")
             list(APPEND deploy_files "$<TARGET_SONAME_FILE:${dep}>")
         endif()
     endforeach()

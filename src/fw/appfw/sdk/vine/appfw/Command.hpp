@@ -428,7 +428,7 @@ struct CommandContext {
  * - `host_capabilities` is a required subset: empty means any host, otherwise every declared bit must be provided.
  * - `interactive` means the command prompts the user; the console implementation answers it from the terminal.
  */
-struct CommandRequirements {
+struct VN_APPFW_API CommandRequirements {
     /// Whether the command needs an open document; implied by a non-empty `document_types`.
     bool needs_document = false;
 

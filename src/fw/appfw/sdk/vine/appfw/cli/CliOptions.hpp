@@ -61,7 +61,7 @@ enum class CliExitCode : int
  * - The run overrides (plugin policy, persistence, paths) are applied by applyTo(), so no other layer re-reads the
  *   flags.
  */
-struct CliInvocation
+struct VN_APPFW_API CliInvocation
 {
     /// Which door this invocation uses.
     CliIntent intent = CliIntent::Repl;
