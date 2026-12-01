@@ -523,9 +523,19 @@ The business those commands call is the product library `vn::MeshStudioCore` (op
   M4).
 - Texture coordinates are not re-parameterised by simplification (`N6`); a textured model needs a high ratio.
 - `export` writes a new file and does not update the document's source; there is no `save` and no undo yet, so a
-  dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5).
-- The ribbon tab is presentation only: no settings page, no simplify/normals parameter dialog beyond the
-  command line's own prompting.
+  dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5). The workbench decision
+  (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of shallow
+  models in `ModelDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
+  command replaces entries instead of mutating a mesh a snapshot shares.
+- The model's structure has no reader: `model->nodes()` is never shown, so parts, per-part visibility and the
+  current selection exist only inside `ModelRenderView` (the picker highlights a part nothing can act on). A
+  Structure panel over the current document's node tree, with selection addressed by model index, is
+  `../backlog/meshstudio.md` M6.
+- The ribbon tab is presentation only: `simplify` and `generate_normals` run at their declared defaults from the
+  GUI, because the declaration has four readers and the GUI's parameter form is not one of them yet
+  (`../backlog/meshstudio.md` M7).
+- There is no measurement readout: no bounding-box size and no per-part figures, although the loader never
+  rescales (`N1`) so the numbers would be the source's own.
 
 ### 9.3 Compatibility / migration
 
@@ -546,7 +556,8 @@ the repository reaches the same I/O through `vn::meshio` directly.
   front-end shape in `app-vntest-cli.md`; ribbon placement in `appfw-ribbon.md`.
 - Decisions: `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`,
-  `.ai/decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
+  `.ai/decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`,
+  `.ai/decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`.
 - Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification,
   save/undo).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
