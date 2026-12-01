@@ -21,13 +21,9 @@ target_link_libraries(MeshStudioCore PUBLIC vn::Models vn::MeshIO vn::Appfw)
 # nothing either way, but a Windows plugin imports these symbols across the DLL boundary.
 target_compile_definitions(MeshStudioCore PRIVATE VN_MESHSTUDIOCORE_LIB)
 
-# The MSVC options vn_add_library() applies to the framework's own code, restated because this target is a plain
-# add_library() and inherits none of them: the SDK headers it compiles against (vn::Models' VN_OBJECT_META) use
-# __VA_OPT__, which MSVC's traditional preprocessor cannot expand - without /Zc:preprocessor the header fails to parse
-# ("syntax error before __VA_OPT__") rather than warning. /utf-8 and /EHsc match the same block for the same reasons.
-if(MSVC)
-    target_compile_options(MeshStudioCore PRIVATE /utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus)
-endif()
+# A product library is not a framework module, so it does not go through vn_add_library(); it still needs the same
+# MSVC options, which are stated once in vn_msvc_compile_options rather than copied here (G1).
+vn_msvc_compile_options(MeshStudioCore)
 
 set_target_properties(MeshStudioCore PROPERTIES
     FOLDER vine/apps
