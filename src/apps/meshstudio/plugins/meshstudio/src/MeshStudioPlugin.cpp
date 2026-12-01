@@ -15,6 +15,7 @@
 #include <vine/meshstudio/ModelDocument.hpp>
 
 #include "MeshFileOpener.hpp"
+#include "MeshStudioBackstage.hpp"
 #include "MeshStudioRibbon.hpp"
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
@@ -44,8 +45,24 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
     installInfoPanel(*app);
     installStructurePanel(*app);
     installRibbon(*app);
+    installBackstage(*app);
 
     co_return;
+}
+
+void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
+{
+    static_cast<void>(context);
+    if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
+        removeMeshStudioBackstage(*wnd, backstage_pages_);
+    }
+    else {
+        // No window left to withdraw from: the wrapper owners still have to go.
+        backstage_pages_.open.reset();
+        backstage_pages_.export_page.reset();
+        backstage_pages_.open_item.reset();
+        backstage_pages_.export_item.reset();
+    }
 }
 
 void MeshStudioPlugin::registerView(vn::appfw::Application& app)
@@ -110,6 +127,16 @@ void MeshStudioPlugin::installRibbon(vn::appfw::Application& app)
     // surface is reached through the command line there.
     if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
         installMeshStudioRibbon(*wnd);
+    }
+}
+
+void MeshStudioPlugin::installBackstage(vn::appfw::Application& app)
+{
+    static_cast<void>(app);
+    // The Backstage belongs to app_shell, which this plugin depends on; a host that built no Backstage leaves the
+    // owners empty, exactly like a host with no ribbon leaves the tab uninstalled.
+    if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
+        backstage_pages_ = installMeshStudioBackstage(*wnd);
     }
 }
 

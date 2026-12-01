@@ -270,6 +270,8 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 F1–F6 are the base layer; F9/F10 add page and item visibility.
 `app_shell` demonstrates command items with two pages (plugins, help), both tagged with a role (Plugins / Help, the help page `Terminal`) and a provider (`app_shell`), so a plugin can anchor its own pages in front of them by role.
 The first real consumer of F7 is the same shell's About page (`setBody(AboutPanel)`, see `appfw-app-info.md`).
+`meshstudio` is the first product contributor of file pages: `Open` and `Export` pages tagged with provider
+`meshstudio` and withdrawn by `removePages("meshstudio")` on unload (see `meshstudio.md` §2.10); this is the group-removal rule (F13) used outside the shell for the first time.
 An item is a `RibbonAction`, so the enabled state, the tooltip and the check state follow the command (see `appfw-command-binding.md`) and the page does not write a second copy.
 
 ### 9.2 Known gaps / backlog

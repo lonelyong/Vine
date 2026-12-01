@@ -1,6 +1,6 @@
-// The product's ribbon contribution: the Mesh tab exists, sits next to the shell's View tab, and names the
-// commands the product registers. The tab is built by the same function the plugin calls at load time, so the
-// cases pin the plugin's own code rather than a restatement of it.
+// The product's ribbon contribution: the Edit tab exists, sits next to the shell's View tab, and names the
+// model-editing commands the product registers. File commands live in the Backstage, not here. The tab is built by
+// the same function the plugin calls at load time, so the cases pin the plugin's own code rather than a restatement.
 //
 // The buttons are command bindings (RibbonButton::setCommand): their enabled state, tooltip and click all come
 // from the command registry, so what this file pins is the structure and the placement - the part a command
@@ -36,7 +36,7 @@ int tabIndex(const guifw::RibbonBar& bar, const guifw::RibbonTab* tab)
 
 } // namespace
 
-TEST(MeshStudioRibbonTest, AddsTheMeshTabAfterTheShellsViewTab)
+TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsViewTab)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* bar = wnd->ribbonBar();
@@ -54,10 +54,11 @@ TEST(MeshStudioRibbonTest, AddsTheMeshTabAfterTheShellsViewTab)
     auto* tab = bar->findTab(u8"meshstudio.tab.mesh");
     ASSERT_NE(tab, nullptr);
     EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
-    EXPECT_EQ(tab->numGroups(), 2);
+    EXPECT_EQ(tab->title(), vn::String(u8"Edit"));
+    EXPECT_EQ(tab->numGroups(), 1) << "file commands moved to the Backstage; the tab only edits the model";
 
-    EXPECT_NE(tab->findGroup(u8"meshstudio.model"), nullptr);
-    EXPECT_NE(tab->findGroup(u8"meshstudio.mesh"), nullptr);
+    EXPECT_EQ(tab->findGroup(u8"meshstudio.model"), nullptr) << "Open / Export no longer sit on the ribbon";
+    ASSERT_NE(tab->findGroup(u8"meshstudio.mesh"), nullptr);
 
     const int view_index = tabIndex(*bar, view_tab);
     const int mesh_index = tabIndex(*bar, tab);

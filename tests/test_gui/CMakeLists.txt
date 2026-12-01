@@ -47,6 +47,9 @@ target_sources(${TEST_NAME}
             # The product's ribbon contribution is an ordinary function (not plugin metadata), so the cases call
             # the same one the plugin's load() calls; that is what makes the tab's placement testable here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp
+            # The file entries live in the shell's Backstage; this installer is likewise an ordinary function the
+            # cases call directly, so the same code that runs in the plugin is what they pin.
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp
             # Its icons, addressed by resource path (see AUTORCC above).
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/res/res.qrc
             # The product's `frame_selection` command: it reads the selection from the view and moves the camera,

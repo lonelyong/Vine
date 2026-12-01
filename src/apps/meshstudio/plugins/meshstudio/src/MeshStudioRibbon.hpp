@@ -11,13 +11,15 @@ namespace vn::meshstudio
 {
 
 /**
- * @brief Adds the product's Mesh tab - its model and processing commands - to the shell's ribbon.
+ * @brief Adds the product's Edit tab - its model-editing commands - to the shell's ribbon.
  *
  * @details
- * - The tab holds command buttons, not code: a button names a command (`open_mesh_file`, `export`, `simplify`,
- *   `generate_normals`) and `CommandManager` then answers whether it can run now, what to say about it and what
+ * - The tab holds command buttons, not code: a button names a command (`simplify`, `generate_normals`,
+ *   `frame_selection`) and `CommandManager` then answers whether it can run now, what to say about it and what
  *   a click does. A processing button is therefore greyed out with its reason while no model document is open,
  *   without this function knowing what a document is.
+ * - File commands are not here: `open_mesh_file` and `export` belong to the shell's file Backstage (see
+ *   MeshStudioBackstage.hpp), so the ribbon tab names what it edits rather than how a document got there.
  * - The tab is placed next to the shell's View tab (`vine.tab.view`), so content work lands before the Plugins
  *   and Help tabs; the placement falls back to the end of the block if that anchor does not exist.
  * - Nothing is built in a host without widgets: the caller only calls this once it has a main window, and the

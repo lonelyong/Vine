@@ -164,6 +164,10 @@
         <translation>打开</translation>
     </message>
     <message>
+        <source>Edit</source>
+        <translation>编辑</translation>
+    </message>
+    <message>
         <source>Export</source>
         <translation>导出</translation>
     </message>

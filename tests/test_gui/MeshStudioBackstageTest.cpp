@@ -1,0 +1,88 @@
+// The product's Backstage contribution: Open and Export are role-ordered pages whose entries are command bindings,
+// and the plugin can withdraw exactly its own pages on unload. The cases call the same installer the plugin calls.
+
+#include <gtest/gtest.h>
+
+#include <memory>
+
+#include <vine/String.hpp>
+#include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/RibbonAction.hpp>
+
+#include "MeshStudioBackstage.hpp"
+
+namespace guifw = vn::appfw::gui;
+
+namespace
+{
+
+/// Logical index of a page in the Backstage, or -1 when it is not there.
+int pageIndex(const guifw::Backstage& backstage, const guifw::BackstagePage* page)
+{
+    for (int index = 0; index < backstage.numPages(); ++index) {
+        if (backstage.pageAt(index) == page) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+} // namespace
+
+TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
+{
+    auto wnd = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd);
+    ASSERT_NE(pages.open, nullptr);
+    ASSERT_NE(pages.export_page, nullptr);
+    ASSERT_NE(pages.open_item, nullptr);
+    ASSERT_NE(pages.export_item, nullptr);
+
+    // Roles, not ids, place file pages before the shell's plugin/help navigation.
+    EXPECT_EQ(pages.open->role(), guifw::BackstagePageRole::Open);
+    EXPECT_EQ(pages.export_page->role(), guifw::BackstagePageRole::Export);
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Open), pages.open.get());
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Export), pages.export_page.get());
+    EXPECT_EQ(pages.open->provider(), vn::String(u8"meshstudio"));
+    EXPECT_EQ(pages.export_page->provider(), vn::String(u8"meshstudio"));
+    EXPECT_LT(pageIndex(*backstage, pages.open.get()), pageIndex(*backstage, pages.export_page.get()));
+
+    ASSERT_EQ(pages.open->numItems(), 1);
+    EXPECT_EQ(pages.open->itemAt(0), pages.open_item.get());
+    EXPECT_EQ(pages.open_item->command(), vn::String(u8"open_mesh_file"));
+    ASSERT_EQ(pages.export_page->numItems(), 1);
+    EXPECT_EQ(pages.export_page->itemAt(0), pages.export_item.get());
+    EXPECT_EQ(pages.export_item->command(), vn::String(u8"export"));
+
+    vn::meshstudio::removeMeshStudioBackstage(*wnd, pages);
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Open), nullptr);
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Export), nullptr);
+    EXPECT_EQ(pages.open, nullptr);
+    EXPECT_EQ(pages.export_page, nullptr);
+    EXPECT_EQ(pages.open_item, nullptr);
+    EXPECT_EQ(pages.export_item, nullptr);
+}
+
+TEST(MeshStudioBackstageTest, WithdrawsOnlyItsOwnPages)
+{
+    auto wnd = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    auto* shell_page = new guifw::BackstagePage();
+    shell_page->setId(u8"vine.backstage.help");
+    shell_page->setRole(guifw::BackstagePageRole::Help);
+    shell_page->setProvider(u8"app_shell");
+    backstage->addPage(shell_page);
+
+    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd);
+    ASSERT_NE(pages.open, nullptr);
+    vn::meshstudio::removeMeshStudioBackstage(*wnd, pages);
+
+    EXPECT_EQ(backstage->numPages(), 1);
+    EXPECT_EQ(backstage->pageAt(0), shell_page) << "the shell's page must survive a plugin unload";
+}

@@ -49,20 +49,13 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window)
     auto* tab = new vn::appfw::gui::RibbonTab();
     tab->setId(u8"meshstudio.tab.mesh");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
-    tab->setTitle(vn::appfw::translate("meshstudio", "Mesh"));
-
-    auto* model_group = new vn::appfw::gui::RibbonGroup();
-    model_group->setId(u8"meshstudio.model");
-    model_group->setTitle(vn::appfw::translate("meshstudio", "Model"));
-    tab->addGroup(model_group);
+    tab->setTitle(vn::appfw::translate("meshstudio", "Edit"));
 
     auto* mesh_group = new vn::appfw::gui::RibbonGroup();
     mesh_group->setId(u8"meshstudio.mesh");
     mesh_group->setTitle(vn::appfw::translate("meshstudio", "Mesh"));
     tab->addGroup(mesh_group);
 
-    addCommandButton(*model_group, vn::appfw::translate("meshstudio", "Open"), u8":/meshstudio/icons/open.svg", u8"open_mesh_file");
-    addCommandButton(*model_group, vn::appfw::translate("meshstudio", "Export"), u8":/meshstudio/icons/export.svg", u8"export");
     addCommandButton(*mesh_group, vn::appfw::translate("meshstudio", "Simplify"), u8":/meshstudio/icons/simplify.svg", u8"simplify");
     addCommandButton(*mesh_group, vn::appfw::translate("meshstudio", "Normals"), u8":/meshstudio/icons/normals.svg", u8"generate_normals");
     addCommandButton(*mesh_group, vn::appfw::translate("meshstudio", "Frame"), u8":/meshstudio/icons/frame.svg", u8"frame_selection");
