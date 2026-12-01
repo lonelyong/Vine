@@ -488,11 +488,20 @@ product-owned Mesh tab beside the shell's View tab, and the console front end is
 
 ### 9.2 Known gaps
 
-- Simplification is vertex clustering, so the ratio is a target rather than an exact count (`D7`); an edge-collapse
-  replacement would land behind the same `ops::simplify()` contract.
+- The operation layer and `ModelDocument` still live inside the product's **content plugin**, header-only, so
+  the console front end and a second product reach the operations only through plugin registration, and the
+  suite compiles the header a second time. Moving them into a product library is decided and tracked as
+  `../backlog/meshstudio.md` M1; the decision and its rejected alternatives are
+  `ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
+- `convert` composes the operation layer rather than the commands, because a child execution inherits its
+  parent's target and a file flow has none; per-step history, progress and cancellation therefore do not
+  exist yet (`../backlog/meshstudio.md` M3).
+- Simplification is vertex clustering, so the ratio is a target rather than an exact count (`D7`); an
+  edge-collapse replacement would land behind the same `ops::simplify()` contract (`../backlog/meshstudio.md`
+  M4).
 - Texture coordinates are not re-parameterised by simplification (`N6`); a textured model needs a high ratio.
 - `export` writes a new file and does not update the document's source; there is no `save` and no undo yet, so a
-  dirty document still closes freely (`N5`).
+  dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5).
 - The ribbon tab is presentation only: no settings page, no simplify/normals parameter dialog beyond the
   command line's own prompting.
 
@@ -514,5 +523,8 @@ the repository reaches the same I/O through `vn::meshio` directly.
 - Host contract: `appfw-app-hosts.md`; command kinds and prompting: `appfw-command-arguments.md`; console
   front-end shape in `app-vntest-cli.md`; ribbon placement in `appfw-ribbon.md`.
 - Decisions: `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`,
-  `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`.
+  `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`,
+  `.ai/decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
+- Open work: `.ai/backlog/meshstudio.md` (the library extraction, the unused `tp::argparse` target, a flow
+  composed of child commands, edge-collapse simplification, save/undo).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
