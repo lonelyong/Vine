@@ -151,6 +151,7 @@ class DeclaredProbeCommand : public vn::appfw::Command {
         const vn::appfw::CommandArguments& args = context->arguments();
         s_record = args.toString();
         s_count  = args.size();
+        s_set    = args.setName();
         s_length = args.value<double>(u8"length");
         s_unit   = args.value<vn::String>(u8"unit").value_or(vn::String{});
         s_first  = args.value<vn::math::Point3d>(u8"first");
@@ -162,6 +163,9 @@ class DeclaredProbeCommand : public vn::appfw::Command {
 
     /// Number of canonical tokens the last execution carried.
     inline static std::size_t s_count = 0;
+
+    /// Spelling the last execution selected, as the declaration named it.
+    inline static vn::String s_set;
 
     /// Converted `length` value, when the invocation provided one.
     inline static std::optional<double> s_length;
@@ -816,12 +820,16 @@ TEST_F(CommandArgumentsManagerTest, ParameterSetDiscriminantSelectsTheSpelling)
         << "a non-default spelling keeps its discriminant in the record";
     ASSERT_TRUE(DeclaredProbeCommand::s_first.has_value());
     EXPECT_DOUBLE_EQ(DeclaredProbeCommand::s_first->z, 0.0);
+
+    // The body reads WHICH spelling ran without re-parsing its own tokens.
+    EXPECT_EQ(DeclaredProbeCommand::s_set, String(u8"corners"));
 }
 
 TEST_F(CommandArgumentsManagerTest, TheDefaultSetNameIsOptionalAndNotRecorded)
 {
     ASSERT_EQ(manager->executeCommandLineAsync(u8"declared_probe 10 20 30").result().status(), vn::appfw::CommandStatus::Success);
     const String bare_record = DeclaredProbeCommand::s_record;
+    EXPECT_EQ(DeclaredProbeCommand::s_set, String(u8"size")) << "a named default set still reports its spelling";
 
     ASSERT_EQ(manager->executeCommandLineAsync(u8"declared_probe size 10 20 30").result().status(), vn::appfw::CommandStatus::Success);
     EXPECT_EQ(DeclaredProbeCommand::s_record, bare_record) << "naming the default set must not change the canonical record";

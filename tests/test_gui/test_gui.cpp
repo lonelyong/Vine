@@ -11650,7 +11650,7 @@ TEST(CommandParameterDialogTest, AnEmptyRequiredFieldKeepsTheFormOpen)
 {
     vn::appfw::CommandParameter path;
     path.name     = u8"output";
-    path.kind     = vn::appfw::CommandParameterKind::OutputFile;
+    path.kind     = vn::appfw::CommandParameterKind::File;
     path.required = true;
 
     guifw::CommandParameterDialog dialog;

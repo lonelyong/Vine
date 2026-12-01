@@ -43,6 +43,85 @@ String extensionBody(const std::vector<String>& extensions)
     return body;
 }
 
+/// Asks for one declared parameter's value through the single-item reads.
+///
+/// The prompt is the declaration's description (falling back to the name), with a Choice's spellings beside it. This is
+/// the console behaviour of readInputAsync(); the visual host overrides the whole collection with a dialog, so this runs
+/// only where "one answer at a time" is the medium.
+///
+/// @param io        User IO the answer is read through.
+/// @param parameter Parameter to ask for.
+/// @return The answer, or std::nullopt when the read was cancelled.
+vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const CommandParameter& parameter)
+{
+    String prompt = parameter.description;
+    if (prompt.empty()) {
+        prompt = String(u8"--") + parameter.name;
+    }
+    if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
+        String choices;
+        for (const String& choice : parameter.choices) {
+            if (!choices.empty()) {
+                choices += u8"|";
+            }
+            choices += choice;
+        }
+        prompt += String(u8" (") + choices + u8")";
+    }
+    prompt += u8": ";
+
+    switch (parameter.kind) {
+    case CommandParameterKind::String:
+    case CommandParameterKind::Choice: {
+        const auto answer = co_await io.getStringAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::Integer: {
+        const auto answer = co_await io.getIntAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::Double: {
+        const auto answer = co_await io.getDoubleAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::Point3d: {
+        const auto answer = co_await io.getPoint3dAsync(prompt);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(*answer);
+    }
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory: {
+        std::optional<std::filesystem::path> answer;
+        if (parameter.kind == CommandParameterKind::Directory) {
+            answer = co_await io.getDirAsync(prompt);
+        }
+        else {
+            UserIO::FileReadOptions options;
+            options.require_existing = parameter.require_existing;
+            options.extensions       = parameter.extensions;
+            answer                   = co_await io.getFileAsync(prompt, options);
+        }
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        const std::u8string text = answer->u8string();
+        co_return CommandValue(String(text.data(), text.size()));
+    }
+    }
+    co_return std::nullopt;
+}
+
 } // namespace
 
 VN_OBJECT_META_IMPL(UserIO, Object);
@@ -93,6 +172,79 @@ vn::async::Task<std::optional<UserIO::PathList>> UserIO::getDirsAsync(const Stri
 {
     VN_LOGW("getDirsAsync() is not implemented by this UserIO; returning nullopt");
     co_return std::nullopt;
+}
+
+vn::async::Task<std::optional<CommandArguments>>
+UserIO::readInputAsync(const String& command, const String& title, std::span<const CommandParameterSet> sets)
+{
+    // The console behaviour of the one "collect the parameters" seam: ask what the caller asked about, one item at a
+    // time. A visual host overrides this with a dialog built from the same declaration.
+    static_cast<void>(command);
+    static_cast<void>(title);
+
+    if (sets.empty()) {
+        co_return CommandArguments{};
+    }
+
+    const CommandParameterSet* set = nullptr;
+    if (sets.size() == 1) {
+        set = &sets.front();
+    }
+    else {
+        for (const CommandParameterSet& candidate : sets) {
+            if (candidate.is_default) {
+                set = &candidate;
+                break;
+            }
+        }
+        if (set == nullptr) {
+            String prompt = translate("appfw", "Parameter set");
+            String names;
+            for (const CommandParameterSet& candidate : sets) {
+                if (!names.empty()) {
+                    names += u8", ";
+                }
+                names += candidate.name;
+            }
+            if (!names.empty()) {
+                prompt += String(u8" (") + names + u8")";
+            }
+            prompt += u8": ";
+            const auto answer = co_await getStringAsync(prompt);
+            if (!answer) {
+                co_return std::nullopt;
+            }
+            for (const CommandParameterSet& candidate : sets) {
+                if (candidate.name.toLower() == answer->trimmed().toLower()) {
+                    set = &candidate;
+                    break;
+                }
+            }
+            if (set == nullptr) {
+                co_return std::nullopt; // An unknown set spelling is a cancelled read, not a silent fallback.
+            }
+        }
+    }
+
+    std::vector<String> tokens;
+    if (!set->is_default && !set->name.empty()) {
+        tokens.push_back(set->name);
+    }
+
+    for (const CommandParameter& parameter : set->parameters) {
+        const std::optional<CommandValue> answer = co_await promptParameter(*this, parameter);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        // An optional text left blank keeps its "absent" meaning instead of becoming an empty string.
+        if (!parameter.required && answer->stringValue() != nullptr && answer->stringValue()->empty()) {
+            continue;
+        }
+        tokens.push_back(String(u8"--") + parameter.name);
+        tokens.push_back(answer->toString());
+    }
+
+    co_return CommandArguments(std::move(tokens));
 }
 
 UserIO::PathCheck UserIO::checkPath(const String& text, const FileReadOptions& options)

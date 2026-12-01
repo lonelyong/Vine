@@ -19,6 +19,8 @@
 #include <limits>
 #include <utility>
 
+#include <vine/appfw/UserIO.hpp>
+
 #include "Convert.hpp"
 #include "GuiText.hpp"
 #include "WindowData.hpp"
@@ -35,8 +37,50 @@ struct ParameterRow {
     QLineEdit*              text       = nullptr; ///< Set for a kind edited as text, a path row's inner edit included.
     QSpinBox*               spin       = nullptr; ///< Set for an integer row.
     QComboBox*              choice     = nullptr; ///< Set for a choice row.
+    QPushButton*            browse     = nullptr; ///< Set for a path row: the button that opens the picker.
     bool                    has_unset  = false;   ///< Whether the choice row offers "not set" (optional, no default).
 };
+
+/// The Qt name filter for a set of extensions, or empty when there are none.
+///
+/// Shares the normalization and the caption with the console picker, so a value chosen here and the same value typed
+/// there describe the same accepted files (one rule, one wording).
+///
+/// @param extensions Accepted extensions, in any spelling "obj" accepts.
+/// @return The filter string, or an empty string when the list names no extension.
+QString qtFilterForExtensions(const std::vector<String>& extensions)
+{
+    QString joined;
+    for (const String& extension : extensions) {
+        QString normalized = Convert::toQString(extension).trimmed();
+        while (normalized.startsWith(u'*')) {
+            normalized = normalized.mid(1);
+        }
+        while (normalized.startsWith(u'.')) {
+            normalized = normalized.mid(1);
+        }
+        if (normalized.isEmpty()) {
+            continue;
+        }
+        if (!joined.isEmpty()) {
+            joined += u' ';
+        }
+        joined += QStringLiteral("*.") + normalized;
+    }
+    if (joined.isEmpty()) {
+        return {};
+    }
+    return translate("appfw", "Supported formats (") + joined + translate("appfw", ");;All files (*)");
+}
+
+/// The filter a path row starts with: the extensions the declaration names.
+///
+/// @param parameter Parameter the row edits.
+/// @return The Qt filter string, or empty when the parameter names no extension.
+QString initialPathFilter(const CommandParameter& parameter)
+{
+    return qtFilterForExtensions(parameter.extensions);
+}
 
 /// The text a row shows as its label: the declaration's description, else the parameter's own name.
 ///
@@ -66,13 +110,15 @@ QString defaultText(const CommandParameter& parameter)
     return parameter.default_value.has_value() ? Convert::toQString(parameter.default_value->toString()) : QString();
 }
 
-/// Builds one path row: the text field plus the button that opens the dialog the kind names.
+/// Builds one path row: the text field plus the button that opens the dialog the parameter's kind and direction name.
 ///
-/// @param parent    Parent widget of the row.
-/// @param parameter Parameter the row edits; its kind picks the dialog.
-/// @param editor    Receives the field widget to place in the form.
-/// @param text      Receives the line edit the value is read from.
-void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& editor, QLineEdit*& text)
+/// @param parent     Parent widget of the row.
+/// @param parameter  Parameter the row edits; its kind picks the dialog, `require_existing` the save/open polarity and
+///                   its extensions the name filter.
+/// @param editor     Receives the field widget to place in the form.
+/// @param text       Receives the line edit the value is read from.
+/// @param browse_out Receives the Browse button, so a linked choice can update its filter.
+void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& editor, QLineEdit*& text, QPushButton*& browse_out)
 {
     auto* row = new QWidget(parent);
     auto* lay = new QHBoxLayout(row);
@@ -83,24 +129,37 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
 
     auto* browse = new QPushButton(translate("appfw", "Browse…"), row);
     browse->setAutoDefault(false);
+    // The current name filter lives on the button, so a linked choice can update it after the rows are built without a
+    // second structure to keep in step.
+    browse->setProperty("vn_filter", initialPathFilter(parameter));
 
-    QObject::connect(browse, &QPushButton::clicked, edit, [edit, kind = parameter.kind, label = rowLabel(parameter)] {
-        QString chosen;
-        switch (kind) {
-        case CommandParameterKind::Directory: chosen = QFileDialog::getExistingDirectory(edit, label, edit->text()); break;
-        case CommandParameterKind::OutputFile: chosen = QFileDialog::getSaveFileName(edit, label, edit->text()); break;
-        default: chosen = QFileDialog::getOpenFileName(edit, label, edit->text()); break;
-        }
-        if (!chosen.isEmpty()) {
-            edit->setText(chosen);
-        }
-    });
+    QObject::connect(browse,
+                     &QPushButton::clicked,
+                     edit,
+                     [edit, kind = parameter.kind, save = !parameter.require_existing, label = rowLabel(parameter), browse] {
+                         const QString filter = browse->property("vn_filter").toString();
+                         QString       chosen;
+                         switch (kind) {
+                         case CommandParameterKind::Directory:
+                             chosen = QFileDialog::getExistingDirectory(edit, label, edit->text());
+                             break;
+                         case CommandParameterKind::File:
+                             chosen = save ? QFileDialog::getSaveFileName(edit, label, edit->text(), filter)
+                                           : QFileDialog::getOpenFileName(edit, label, edit->text(), filter);
+                             break;
+                         default: break;
+                         }
+                         if (!chosen.isEmpty()) {
+                             edit->setText(chosen);
+                         }
+                     });
 
     lay->addWidget(edit, 1);
     lay->addWidget(browse);
 
-    editor = row;
-    text   = edit;
+    editor     = row;
+    text       = edit;
+    browse_out = browse;
 }
 
 /// Builds the row of one parameter: the widget its kind names, pre-filled from its default.
@@ -156,8 +215,7 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter)
         break;
     }
     case CommandParameterKind::File:
-    case CommandParameterKind::OutputFile:
-    case CommandParameterKind::Directory: buildPathRow(parent, parameter, row.editor, row.text); break;
+    case CommandParameterKind::Directory: buildPathRow(parent, parameter, row.editor, row.text, row.browse); break;
     case CommandParameterKind::Choice: {
         auto* combo = new QComboBox(parent);
         // An optional choice with no default may be left unset: that entry is what keeps "absent" expressible, so
@@ -236,7 +294,6 @@ bool readRow(const ParameterRow& row, bool& provided, CommandValue& value, QStri
     switch (parameter.kind) {
     case CommandParameterKind::String:
     case CommandParameterKind::File:
-    case CommandParameterKind::OutputFile:
     case CommandParameterKind::Directory: {
         // Text and a path travel exactly as typed: only the emptiness check above ignores surrounding blanks.
         provided = true;
@@ -474,6 +531,14 @@ inline auto CommandParameterDialog::dptr() -> Impl*
 inline auto CommandParameterDialog::dptr() const -> const Impl*
 {
     return static_cast<const Impl*>(UIElement::d);
+}
+
+std::optional<vn::appfw::CommandArguments>
+askCommandInput(Window* owner, const String& title, std::span<const vn::appfw::CommandParameterSet> sets)
+{
+    CommandParameterDialog form(owner);
+    form.setDeclaration(title, std::vector<vn::appfw::CommandParameterSet>(sets.begin(), sets.end()));
+    return form.ask();
 }
 
 VN_APPFWGUI_NS_END

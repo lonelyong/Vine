@@ -229,9 +229,12 @@ the headless `convert` chain - run the same operations.**
 
 - **What**: a ribbon button runs its command through `vn::appfw::gui::executeCommandFromUi()`, which asks for the
   declared parameters through the framework's generated form: `simplify` asks for its `ratio`, `generate_normals`
-  for its `mode`, `export` for its output path (a save dialog behind Browse), format and encoding. The product
-  contributes only the declaration (`parameterSets()`: name, kind, default, choices, description) and reads
-  `CommandArguments` in its body exactly as the CLI does.
+  for its `mode`, `export` for its output path (a save dialog behind Browse), format and encoding. `export`'s output
+  parameter declares one picker filter per format (`formatFileFilters()` over `ops::formatNames()` and
+  `meshio::formatInfo()`) and names `format` as the choice that retargets it, so choosing a format filters the save
+  dialog and rewrites the typed extension - the same fact that decides what the command writes. The product
+  contributes only the declaration (`parameterSets()`: name, kind, default, choices, description, path filters) and
+  reads `CommandArguments` in its body exactly as the CLI does.
 - **Why**: `G1`, `G7` — the declaration already states name, kind, default and choices for four readers (dispatch,
   usage, the console prompt, completion); a dialog written per command would be a second declaration that drifts.
   `G5` — the values a click sends are the values the CLI can send, so the product states no widget.
@@ -442,8 +445,8 @@ functions (§2.11).
   suite drives the operations without building a window.
 - `C9` `simplify` is deterministic (same mesh and ratio, same result), never increases a mesh's triangle count,
   and leaves a mesh untouched when its grid cannot remove a triangle without destroying it.
-- `C10` A path the command WRITES is declared `CommandParameterKind::OutputFile`, not `File`: the token needs no
-  pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
+- `C10` A path the command WRITES is declared `CommandParameterKind::File` with `require_existing = false`: the token
+  needs no pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
 - `C11` The product's ribbon contribution is placed by id after `vine.tab.view` and the plugin declares
   `app_shell` as a dependency; a button binds a command name and carries no logic of its own.
 - `C12` A selection is a MODEL node index held by the view, never a scene-node pointer: the view re-resolves it
@@ -632,9 +635,9 @@ generated form (§2.14), so a GUI run and a CLI run send the same values.
 
 The product was renamed from `model-viewer` to `meshstudio` (see
 `ADR-2026-12-01-model-viewer-product-is-meshstudio.md`); the CLI is new, so no caller migrates. `export`'s
-`output` parameter and `convert`'s are now declared `OutputFile` (a path the command writes) instead of `File`
-(must exist), which changes the prompt a GUI shows and the usage label, not the token's syntax. A caller outside
-the repository reaches the same I/O through `vn::meshio` directly.
+`output` parameter and `convert`'s are declared `File` with `require_existing = false` (a path the command writes),
+which changes the prompt a GUI shows and the usage label, not the token's syntax. A caller outside the repository
+reaches the same I/O through `vn::meshio` directly.
 
 ## 10. References
 

@@ -15,6 +15,39 @@ namespace vn::meshstudio
 
 VN_OBJECT_META_IMPL(ExportCommand, vn::appfw::Command)
 
+namespace
+{
+
+/**
+ * @brief The output parameter of one format's spelling: the path, restricted to that format's extension.
+ *
+ * @details
+ * - The extension comes from `meshio::formatInfo()`, the same table `ops::formatNames()` iterates, so a format
+ *   added to the exporter is offered here without a second list.
+ *
+ * @param info Static facts of the format this spelling writes.
+ * @return The parameter, ready to place in that spelling's table.
+ */
+vn::appfw::CommandParameter outputParameter(const vn::meshio::MeshFormatInfo& info)
+{
+    using vn::appfw::CommandParameter;
+    using vn::appfw::CommandParameterKind;
+
+    CommandParameter output;
+    output.name             = u8"output";
+    output.kind             = CommandParameterKind::File;
+    output.require_existing = false;
+    output.position         = 0;
+    output.required         = true;
+    output.description      = vn::appfw::translate("meshstudio", "Output mesh file (created or overwritten)");
+    if (info.extension[0] != '\0') {
+        output.extensions.push_back(vn::String::fromUtf8(info.extension));
+    }
+    return output;
+}
+
+} // namespace
+
 vn::String ExportCommand::group() const
 {
     return vn::appfw::translate("meshstudio", "Mesh");
@@ -39,39 +72,36 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
     using vn::appfw::CommandParameterSet;
     using vn::appfw::CommandValue;
 
-    CommandParameterSet set;
-    set.is_default  = true;
-    set.description = description();
+    // One spelling per writable format: the first token names the format, and only the formats that HAVE a
+    // binary/text variant declare `encoding`, so a spelling never offers an option it would ignore.
+    std::vector<CommandParameterSet> sets;
+    for (const vn::String& name : ops::formatNames()) {
+        const vn::meshio::MeshFormatInfo& info = vn::meshio::formatInfo(ops::formatFromName(name));
 
-    CommandParameter output;
-    output.name        = u8"output";
-    output.kind        = CommandParameterKind::OutputFile;
-    output.position    = 0;
-    output.required    = true;
-    output.description = vn::appfw::translate("meshstudio", "Output mesh file (created or overwritten)");
+        CommandParameterSet set;
+        set.name       = name;
+        set.parameters = { outputParameter(info) };
 
-    CommandParameter format;
-    format.name        = u8"format";
-    format.kind        = CommandParameterKind::Choice;
-    format.choices     = ops::formatNames();
-    format.description = vn::appfw::translate("meshstudio", "Output format (defaults to the output file's extension)");
+        if (info.has_encoding) {
+            CommandParameter encoding;
+            encoding.name          = u8"encoding";
+            encoding.kind          = CommandParameterKind::Choice;
+            encoding.choices       = { u8"binary", u8"text" };
+            encoding.default_value = CommandValue(u8"binary");
+            encoding.description   = vn::appfw::translate("meshstudio", "Binary or text output");
+            set.parameters.push_back(std::move(encoding));
+        }
 
-    CommandParameter encoding;
-    encoding.name          = u8"encoding";
-    encoding.kind          = CommandParameterKind::Choice;
-    encoding.choices       = { u8"binary", u8"text" };
-    encoding.default_value = CommandValue(u8"binary");
-    encoding.description   = vn::appfw::translate("meshstudio", "Binary or text output");
-
-    set.parameters = { output, format, encoding };
-    return { set };
+        sets.push_back(std::move(set));
+    }
+    return sets;
 }
 
 std::vector<vn::appfw::CommandOutput> ExportCommand::outputs() const
 {
     vn::appfw::CommandOutput written;
     written.name = u8"output";
-    written.kind = vn::appfw::CommandParameterKind::OutputFile;
+    written.kind = vn::appfw::CommandParameterKind::File;
     return { written };
 }
 
@@ -82,23 +112,22 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
-    const vn::appfw::CommandArguments& args   = context->arguments();
-    const auto                         output = args.value<vn::String>(u8"output");
+    const vn::appfw::CommandArguments& args = context->arguments();
+
+    // The selected spelling IS the target format: `export stl out.x` writes STL because stl was named, not because
+    // the path happened to end in .stl.
+    const vn::meshio::MeshFormat format = ops::formatFromName(args.setName());
+    if (format == vn::meshio::MeshFormat::Unknown) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
+                                           vn::appfw::translate("meshstudio", "Unknown output format"));
+    }
+
+    const auto output = args.value<vn::String>(u8"output");
     if (!output.has_value()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments, vn::appfw::translate("meshstudio", "export needs an output path"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
+                                           vn::appfw::translate("meshstudio", "export needs an output path"));
     }
     const std::filesystem::path path(output->as_std_u8str());
-
-    vn::meshio::MeshFormat format = vn::meshio::MeshFormat::Unknown;
-    if (const auto name = args.value<vn::String>(u8"format"); name.has_value()) {
-        format = ops::formatFromName(*name);
-    }
-    else {
-        format = vn::meshio::formatFromPath(path);
-    }
-    if (format == vn::meshio::MeshFormat::Unknown) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments, vn::appfw::translate("meshstudio", "Unknown output format"));
-    }
 
     bool text = false;
     if (const auto encoding = args.value<vn::String>(u8"encoding"); encoding.has_value()) {

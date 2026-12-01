@@ -251,9 +251,20 @@ String kindLabel(CommandParameterKind kind)
     case CommandParameterKind::File: return String(u8"file");
     case CommandParameterKind::Directory: return String(u8"directory");
     case CommandParameterKind::Choice: return String(u8"choice");
-    case CommandParameterKind::OutputFile: return String(u8"output file");
     }
     return String(u8"value");
+}
+
+/// The text a usage line and an error message use for a parameter: its kind, plus the direction of a path.
+///
+/// @param parameter Parameter to name.
+/// @return A lowercase label; `output file` for a `File` the command writes.
+String parameterTypeLabel(const CommandParameter& parameter)
+{
+    if (parameter.kind == CommandParameterKind::File && !parameter.require_existing) {
+        return String(u8"output file");
+    }
+    return kindLabel(parameter.kind);
 }
 
 /// Converts one text token into the value the declared kind names.
@@ -267,8 +278,7 @@ bool convertToken(const String& token, const CommandParameter& parameter, Comman
     switch (parameter.kind) {
     case CommandParameterKind::String:
     case CommandParameterKind::File:
-    case CommandParameterKind::Directory:
-    case CommandParameterKind::OutputFile: value = CommandValue(token); return true;
+    case CommandParameterKind::Directory: value = CommandValue(token); return true;
     case CommandParameterKind::Integer: {
         int parsed = 0;
         if (!parseIntegerToken(token, parsed)) {
@@ -319,7 +329,6 @@ bool convertTypedValue(const CommandValue& input, const CommandParameter& parame
     case CommandParameterKind::String:
     case CommandParameterKind::File:
     case CommandParameterKind::Directory:
-    case CommandParameterKind::OutputFile:
         if (const String* text = input.stringValue()) {
             value = CommandValue(*text);
             return true;
@@ -506,8 +515,7 @@ bool valueFitsKind(const CommandValue& value, CommandParameterKind kind) noexcep
     case CommandParameterKind::String:
     case CommandParameterKind::File:
     case CommandParameterKind::Directory:
-    case CommandParameterKind::Choice:
-    case CommandParameterKind::OutputFile: return value.stringValue() != nullptr;
+    case CommandParameterKind::Choice: return value.stringValue() != nullptr;
     case CommandParameterKind::Integer: return value.integerValue() != nullptr;
     case CommandParameterKind::Double: return value.doubleValue() != nullptr;
     case CommandParameterKind::Point3d: return value.pointValue() != nullptr;
@@ -568,10 +576,10 @@ String parameterUsage(const CommandParameter& parameter)
 {
     String text;
     if (parameter.position >= 0) {
-        text = String(u8"<") + parameter.name + u8":" + kindLabel(parameter.kind) + u8">";
+        text = String(u8"<") + parameter.name + u8":" + parameterTypeLabel(parameter) + u8">";
     }
     else {
-        text = String(u8"--") + parameter.name + u8" <" + kindLabel(parameter.kind) + u8">";
+        text = String(u8"--") + parameter.name + u8" <" + parameterTypeLabel(parameter) + u8">";
     }
     if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
         String choices;
@@ -782,7 +790,7 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
             }
             CommandValue converted;
             if (!convertTypedValue(value, *parameter, converted)) {
-                return reject(String(u8"parameter --") + name + u8" expects " + kindLabel(parameter->kind));
+                return reject(String(u8"parameter --") + name + u8" expects " + parameterTypeLabel(*parameter));
             }
             provided.push_back({ parameter, converted });
         }
@@ -835,7 +843,7 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
                 }
                 CommandValue converted;
                 if (!convertToken(raw, *parameter, converted)) {
-                    return reject(String(u8"parameter --") + name + u8" expects " + kindLabel(parameter->kind));
+                    return reject(String(u8"parameter --") + name + u8" expects " + parameterTypeLabel(*parameter));
                 }
                 provided.push_back({ parameter, converted });
                 continue;
@@ -855,7 +863,7 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
                 const String& raw = tokens[++index];
                 CommandValue  converted;
                 if (!convertToken(raw, *parameter, converted)) {
-                    return reject(String(u8"parameter --") + parameter->name + u8" expects " + kindLabel(parameter->kind));
+                    return reject(String(u8"parameter --") + parameter->name + u8" expects " + parameterTypeLabel(*parameter));
                 }
                 provided.push_back({ parameter, converted });
                 continue;
@@ -873,7 +881,7 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
             const CommandParameter* parameter = positional[next_positional++];
             CommandValue             converted;
             if (!convertToken(token, *parameter, converted)) {
-                return reject(String(u8"parameter --") + parameter->name + u8" expects " + kindLabel(parameter->kind));
+                return reject(String(u8"parameter --") + parameter->name + u8" expects " + parameterTypeLabel(*parameter));
             }
             provided.push_back({ parameter, converted });
         }
@@ -923,91 +931,8 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
             }
         }
     }
-    result.canonical = CommandArguments(std::move(canonical_tokens), std::move(canonical_values));
+    result.canonical = CommandArguments(std::move(canonical_tokens), std::move(canonical_values), set.name);
     return result;
-}
-
-/// Asks UserIO for one declared parameter's value.
-///
-/// The prompt is the declaration's description (falling back to the parameter name); choices are
-/// listed beside it. A null answer means the host cancelled the read.
-///
-/// @param io        User IO the answer is read through.
-/// @param parameter Parameter to ask for.
-/// @return The answer, or std::nullopt when the read was cancelled.
-vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const CommandParameter& parameter)
-{
-    String prompt = parameter.description;
-    if (prompt.empty()) {
-        prompt = String(u8"--") + parameter.name;
-    }
-    if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
-        String choices;
-        for (const String& choice : parameter.choices) {
-            if (!choices.empty()) {
-                choices += u8"|";
-            }
-            choices += choice;
-        }
-        prompt += String(u8" (") + choices + u8")";
-    }
-    prompt += u8": ";
-
-    switch (parameter.kind) {
-    case CommandParameterKind::String:
-    case CommandParameterKind::Choice: {
-        const auto answer = co_await io.getStringAsync(prompt);
-        if (!answer) {
-            co_return std::nullopt;
-        }
-        co_return CommandValue(*answer);
-    }
-    case CommandParameterKind::Integer: {
-        const auto answer = co_await io.getIntAsync(prompt);
-        if (!answer) {
-            co_return std::nullopt;
-        }
-        co_return CommandValue(*answer);
-    }
-    case CommandParameterKind::Double: {
-        const auto answer = co_await io.getDoubleAsync(prompt);
-        if (!answer) {
-            co_return std::nullopt;
-        }
-        co_return CommandValue(*answer);
-    }
-    case CommandParameterKind::Point3d: {
-        const auto answer = co_await io.getPoint3dAsync(prompt);
-        if (!answer) {
-            co_return std::nullopt;
-        }
-        co_return CommandValue(*answer);
-    }
-    case CommandParameterKind::File:
-    case CommandParameterKind::OutputFile:
-    case CommandParameterKind::Directory: {
-        std::optional<std::filesystem::path> answer;
-        if (parameter.kind == CommandParameterKind::Directory) {
-            answer = co_await io.getDirAsync(prompt);
-        }
-        else if (parameter.kind == CommandParameterKind::OutputFile) {
-            // The path names something the command will CREATE, so the answer is not required to exist; the host may
-            // still ask before overwriting (that is its confirmation, not this declaration's rule).
-            UserIO::FileReadOptions options;
-            options.require_existing = false;
-            answer                   = co_await io.getFileAsync(prompt, options);
-        }
-        else {
-            answer = co_await io.getFileAsync(prompt);
-        }
-        if (!answer) {
-            co_return std::nullopt;
-        }
-        const std::u8string text = answer->u8string();
-        co_return CommandValue(String(text.data(), text.size()));
-    }
-    }
-    co_return std::nullopt;
 }
 
 /// Instantiates a command once to read what the listing needs from it.
@@ -2241,59 +2166,66 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
         if (!registered->parameter_sets.empty() && !validation.ok && prompt_missing) {
             UserIO* io = d->app != nullptr ? d->app->userIO() : nullptr;
             if (io != nullptr && makeCommandContext(d->app, target).interactive) {
-                // Ask only for what is MISSING; a present-but-wrong token is never re-prompted and a
-                // wrong prompt answer is refused on the next validation (N6).
-                for (int pass = 0; pass < 2 && !validation.ok; ++pass) {
-                    std::vector<String> tokens(canonical.tokens().begin(), canonical.tokens().end());
-                    if (validation.set_index < 0) {
-                        String prompt = translate("appfw", "Parameter set");
-                        if (!validation.set_names.empty()) {
-                            prompt += u8" (";
-                            for (std::size_t index = 0; index < validation.set_names.size(); ++index) {
-                                if (index != 0) {
-                                    prompt += u8", ";
-                                }
-                                prompt += validation.set_names[index];
+                std::vector<String> tokens(canonical.tokens().begin(), canonical.tokens().end());
+
+                // 1) No parameter set was named yet: ask which one. This stays a spelling question here because the set
+                //    is not a parameter; it is the grammar the rest of the call is read with.
+                if (validation.set_index < 0) {
+                    String prompt = translate("appfw", "Parameter set");
+                    if (!validation.set_names.empty()) {
+                        prompt += u8" (";
+                        for (std::size_t index = 0; index < validation.set_names.size(); ++index) {
+                            if (index != 0) {
+                                prompt += u8", ";
                             }
-                            prompt += u8")";
+                            prompt += validation.set_names[index];
                         }
-                        prompt += u8": ";
-                        const auto answer = co_await io->getStringAsync(prompt);
-                        if (!answer) {
-                            co_return cancelledResult();
-                        }
-                        tokens.insert(tokens.begin(), *answer);
+                        prompt += u8")";
                     }
-                    else if (!validation.missing_required.empty()) {
-                        const CommandParameterSet& set = registered->parameter_sets[static_cast<std::size_t>(validation.set_index)];
-                        for (const String& missing : validation.missing_required) {
-                            const CommandParameter* parameter = nullptr;
-                            for (const CommandParameter& candidate : set.parameters) {
-                                if (candidate.name == missing) {
-                                    parameter = &candidate;
-                                    break;
-                                }
-                            }
-                            if (parameter == nullptr) {
+                    prompt += u8": ";
+                    const auto answer = co_await io->getStringAsync(prompt);
+                    if (!answer) {
+                        co_return cancelledResult();
+                    }
+                    tokens.insert(tokens.begin(), *answer);
+                    CommandArguments proposed(std::move(tokens));
+                    if (exceedsCommandLineBound(proposed)) {
+                        co_return commandLineTooLongResult(name, registered->parameter_sets);
+                    }
+                    tokens.assign(proposed.tokens().begin(), proposed.tokens().end());
+                    validation = validateInvocation(name, registered->parameter_sets, proposed);
+                }
+
+                // 2) Required parameters are missing: collect them in ONE host-abstracted interaction. A visual host
+                //    shows a dialog for the whole reduced set, a console host prompts them in order - the UserIO
+                //    implementation decides, and this loop never touches a widget. A present-but-wrong token is a
+                //    caller error, so this runs only for the missing case (N6).
+                if (!validation.ok && validation.set_index >= 0 && !validation.missing_required.empty()) {
+                    const CommandParameterSet& set =
+                        registered->parameter_sets[static_cast<std::size_t>(validation.set_index)];
+
+                    CommandParameterSet pending;
+                    pending.is_default = true; // The set is already chosen, so the reader must not add a discriminant.
+                    for (const String& missing : validation.missing_required) {
+                        for (const CommandParameter& candidate : set.parameters) {
+                            if (candidate.name == missing) {
+                                pending.parameters.push_back(candidate);
                                 break;
                             }
-                            const std::optional<CommandValue> answer = co_await promptParameter(*io, *parameter);
-                            if (!answer) {
-                                co_return cancelledResult();
-                            }
-                            tokens.push_back(String(u8"--") + parameter->name);
-                            tokens.push_back(answer->toString());
                         }
                     }
-                    else {
-                        break; // A wrong token is a caller error; asking again would hide it.
-                    }
 
-                    // A prompt answer extends the command line before it becomes the record: the entry
-                    // arguments were bounded before the prompts, so the answers produced here are added to
-                    // that text and the whole line is checked again rather than trusting the terminal or
-                    // the file dialog to stay under the bound.
+                    const std::optional<CommandArguments> collected = co_await io->readInputAsync(
+                        name, commandDescription(name).value_or(name), std::span<const CommandParameterSet>(&pending, 1));
+                    if (!collected) {
+                        co_return cancelledResult();
+                    }
+                    for (const String& token : collected->tokens()) {
+                        tokens.push_back(token);
+                    }
                     CommandArguments proposed(std::move(tokens));
+                    // A prompt answer extends the command line before it becomes the record, so the bound is checked
+                    // again rather than trusting the terminal or the file dialog to stay under it.
                     if (exceedsCommandLineBound(proposed)) {
                         co_return commandLineTooLongResult(name, registered->parameter_sets);
                     }

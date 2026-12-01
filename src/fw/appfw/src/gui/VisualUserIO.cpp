@@ -17,8 +17,10 @@
 #include <vine/appfw/Plugin.hpp>
 #include <vine/appfw/PluginManager.hpp>
 #include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/CommandParameterDialog.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/ConsolePanel.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
 
 #include <vine/async/AsyncEvent.hpp>
 #include <vine/async/DetachedTask.hpp>
@@ -648,6 +650,18 @@ vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::getDirsAsync(cons
     ui.dir_options    = options;
 
     return d->read(Impl::PendingRead::Dirs, std::move(ui), &Impl::paths_result);
+}
+
+vn::async::Task<std::optional<vn::appfw::CommandArguments>>
+VisualUserIO::readInputAsync(const String& command, const String& title, std::span<const vn::appfw::CommandParameterSet> sets)
+{
+    // A dialog is a widget, so it runs on the application thread. The GUI entry path is already there and shows the
+    // whole declaration at once; a caller on another thread (a command resumed on a worker) falls back to the console
+    // panel, whose reads marshal themselves one at a time.
+    if (MainThreadDispatcher::isMainThread() && MainThreadDispatcher::hasEventLoop()) {
+        co_return askCommandInput(MainWindow::current(), title.empty() ? command : title, sets);
+    }
+    co_return co_await UserIO::readInputAsync(command, title, sets);
 }
 
 void VisualUserIO::Impl::onLineEntered(const String& text)

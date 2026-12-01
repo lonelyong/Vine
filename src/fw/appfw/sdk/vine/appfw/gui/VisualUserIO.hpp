@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/appfw_global.hpp>
@@ -76,6 +77,18 @@ class VN_APPFW_API VisualUserIO : public UserIO {
     virtual vn::async::Task<std::optional<std::filesystem::path>> getFileAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
     virtual vn::async::Task<std::optional<PathList>>              getFilesAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
     virtual vn::async::Task<std::optional<std::filesystem::path>> getDirAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
+
+    /**
+     * @brief Collects a command's parameters in a single dialog.
+     *
+     * @details
+     * - Overrides the console behaviour of the one "collect the parameters" seam: a windowed host shows the whole
+     *   declaration at once (`CommandParameterDialog`), instead of prompting item by item.
+     * - Runs on the application thread; a caller on another thread falls back to the console-panel prompts, which
+     *   marshal each read themselves.
+     */
+    virtual vn::async::Task<std::optional<vn::appfw::CommandArguments>>
+        readInputAsync(const String& command, const String& title, std::span<const vn::appfw::CommandParameterSet> sets) override;
     virtual vn::async::Task<std::optional<PathList>>              getDirsAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
 
   private:

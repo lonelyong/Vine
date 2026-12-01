@@ -468,8 +468,12 @@ src/fw/appfw/sdk/vine/appfw/ServiceManager.hpp	param|ServiceManager::service/1
 src/fw/appfw/sdk/vine/appfw/ServiceManager.hpp	return|ServiceManager::registerService
 src/fw/appfw/sdk/vine/appfw/ServiceManager.hpp	return|ServiceManager::service
 src/fw/appfw/sdk/vine/appfw/StartupProgress.hpp	brief|StartupProgress::StartupProgress
+src/fw/appfw/sdk/vine/appfw/UserIO.hpp	brief|UserIO::readInputAsync
+src/fw/appfw/sdk/vine/appfw/UserIO.hpp	param|UserIO::readInputAsync/3
 src/fw/appfw/sdk/vine/appfw/gui/CommandManagerDialog.hpp	brief|CommandManagerDialog::CommandManagerDialog
 src/fw/appfw/sdk/vine/appfw/gui/CommandManagerDialog.hpp	param|CommandManagerDialog::CommandManagerDialog/1
+src/fw/appfw/sdk/vine/appfw/gui/CommandParameterDialog.hpp	brief|askCommandInput
+src/fw/appfw/sdk/vine/appfw/gui/CommandParameterDialog.hpp	param|askCommandInput/3
 src/fw/appfw/sdk/vine/appfw/gui/ConfigWindow.hpp	return|ConfigWindow::config
 src/fw/appfw/sdk/vine/appfw/gui/ConfigWindow.hpp	return|ConfigWindow::registry
 src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp	brief|ConsolePanel::ConsolePanel
@@ -789,8 +793,10 @@ src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	brief|VisualUserIO::VisualUserI
 src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	brief|VisualUserIO::cancelPendingInput
 src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	brief|VisualUserIO::clear
 src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	brief|VisualUserIO::putString
+src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	brief|VisualUserIO::readInputAsync
 src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	brief|VisualUserIO::setCommandManager
 src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	param|VisualUserIO::putString/1
+src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	param|VisualUserIO::readInputAsync/3
 src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp	param|VisualUserIO::setCommandManager/1
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	brief|Window::Window
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	brief|Window::activate

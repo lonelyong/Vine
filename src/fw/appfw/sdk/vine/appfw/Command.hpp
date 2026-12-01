@@ -647,6 +647,9 @@ class VN_APPFW_API CommandExecutionContext {
  * - A declared output (CommandOutput) uses the same kind set; `Choice` is not a valid output kind
  *   because an output has no list to choose from, and a produced value must hold the declared kind
  *   exactly.
+ * - The kind is the VALUE's type and nothing else: a path the command reads and a path it writes are both
+ *   `File`, because both convert from the same text and validate the same way. Whether the file has to exist is
+ *   CommandParameter::require_existing, which is picker policy (see that field).
  * - `std::uint8_t` under the hood: the value crosses the plugin boundary inside a parameter table.
  */
 enum class CommandParameterKind : std::uint8_t
@@ -671,13 +674,6 @@ enum class CommandParameterKind : std::uint8_t
 
     /// One of `choices`, matched case-insensitively; prompted as text.
     Choice,
-
-    /// A file path the command WRITES; prompted with UserIO::getFileAsync() and `require_existing = false`.
-    ///
-    /// A distinct kind rather than a flag on `File`: the direction of the I/O is what a host reads the token for -
-    /// a save dialog is not an open dialog, and the existence check is the opposite way round (a new name is the
-    /// normal answer, an existing one is an overwrite the host may confirm).
-    OutputFile,
 };
 
 /**
@@ -691,6 +687,8 @@ enum class CommandParameterKind : std::uint8_t
  *   `--name value` (or `--name=value`), and by `-s value` when `short_name` is set.
  * - `required` means every call must provide it; a required parameter has no default, and registration
  *   refuses the pair.
+ * - For `File` / `Directory`, `extensions` and `require_existing` describe the picker a host shows; they never
+ *   change validation (the command still decides whether the answer is usable).
  */
 struct CommandParameter
 {
@@ -717,6 +715,16 @@ struct CommandParameter
 
     /// Accepted spellings for CommandParameterKind::Choice, in canonical order; empty otherwise.
     std::vector<String> choices;
+
+    /// Accepted extensions for a `File`/`Directory` picker; empty = no restriction.
+    std::vector<String> extensions;
+
+    /// Whether the file a `File` parameter names must already exist; false = the command creates it.
+    ///
+    /// The DIRECTION of the I/O, and only that: a host reads it to decide which picker to show (a save dialog does
+    /// not demand the file be there, an open dialog does) and to name the value in the usage line. The framework
+    /// never checks it, exactly like `extensions`; a path the command writes is a `File` like any other.
+    bool require_existing{ true };
 };
 
 /**
@@ -753,6 +761,12 @@ struct CommandOutput
  * - A command with one spelling returns one set and need not mark it default: a call with no
  *   discriminant selects it when it is the only set (registration treats a single unnamed set as the
  *   default one).
+ * - A set is a COMPLETE spelling, not a delta on another one: what differs between two spellings is
+ *   stated twice, once per set, so a parameter one spelling does not have is simply absent there. That is
+ *   how a command expresses "these options exist only for this mode" - `meshstudio`'s `export` declares one
+ *   set per writable format, and only the formats that have a binary/text variant declare `encoding`.
+ * - The body reads the spelling the call selected with CommandArguments::setName(); the discriminant is
+ *   also the first token of the canonical record, which is what a replay re-types.
  */
 struct CommandParameterSet
 {

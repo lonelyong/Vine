@@ -39,11 +39,12 @@ std::vector<vn::appfw::CommandParameterSet> ConvertCommand::parameterSets() cons
     input.description = vn::appfw::translate("meshstudio", "Input mesh file");
 
     CommandParameter output;
-    output.name        = u8"output";
-    output.kind        = CommandParameterKind::OutputFile;
-    output.position    = 1;
-    output.required    = true;
-    output.description = vn::appfw::translate("meshstudio", "Output mesh file (created or overwritten)");
+    output.name             = u8"output";
+    output.kind             = CommandParameterKind::File;
+    output.require_existing = false;
+    output.position         = 1;
+    output.required         = true;
+    output.description      = vn::appfw::translate("meshstudio", "Output mesh file (created or overwritten)");
 
     CommandParameter format;
     format.name        = u8"format";
@@ -78,7 +79,7 @@ std::vector<vn::appfw::CommandOutput> ConvertCommand::outputs() const
 {
     vn::appfw::CommandOutput written;
     written.name = u8"output";
-    written.kind = vn::appfw::CommandParameterKind::OutputFile;
+    written.kind = vn::appfw::CommandParameterKind::File;
     return { written };
 }
 

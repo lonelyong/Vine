@@ -33,10 +33,8 @@ void executeCommandFromUi(const String& command)
         return;
     }
 
-    CommandParameterDialog form(window);
-    form.setDeclaration(manager->commandDescription(command).value_or(command), std::move(*sets));
-
-    const std::optional<vn::appfw::CommandArguments> arguments = form.ask();
+    const std::optional<vn::appfw::CommandArguments> arguments =
+        askCommandInput(window, manager->commandDescription(command).value_or(command), *sets);
     if (!arguments.has_value()) {
         // Cancelled: nothing is dispatched, and an empty call is not what the user meant either.
         return;

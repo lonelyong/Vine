@@ -226,7 +226,8 @@ std::optional<T> commandValueAs(const CommandValue& value)
  *   exact inverse of tokenizeCommandLine(), so a recorded invocation can be replayed verbatim.
  * - A declared command receives the canonical form: the parameter-set discriminant first (unless
  *   the set is the default one), then `--name value` in declaration order, defaults included.
- *   The typed values beside it are the same facts in their converted form.
+ *   The typed values beside it are the same facts in their converted form, and setName() is the
+ *   typed read of the discriminant.
  */
 class VN_APPFW_API CommandArguments {
   public:
@@ -240,7 +241,7 @@ class VN_APPFW_API CommandArguments {
     explicit CommandArguments(std::vector<String> tokens);
 
     /**
-     * @brief Builds the validated form dispatch produced: canonical tokens and typed values.
+     * @brief Builds the validated form dispatch produced: canonical tokens, typed values and the set selected.
      *
      * @details
      * - Called by the dispatcher after it validated an invocation against the command's
@@ -248,10 +249,11 @@ class VN_APPFW_API CommandArguments {
      * - `tokens` is the canonical record and `values` the converted values, both in declaration
      *   order.
      *
-     * @param tokens Canonical tokens (C10 of appfw-command-arguments.md).
-     * @param values Converted values, in declaration order.
+     * @param tokens   Canonical tokens (C10 of appfw-command-arguments.md).
+     * @param values   Converted values, in declaration order.
+     * @param set_name Declared name of the selected parameter set; empty when it declares none.
      */
-    CommandArguments(std::vector<String> tokens, std::vector<std::pair<String, CommandValue>> values);
+    CommandArguments(std::vector<String> tokens, std::vector<std::pair<String, CommandValue>> values, String set_name);
 
     /**
      * @brief Builds proposed typed values for a declared command.
@@ -286,6 +288,20 @@ class VN_APPFW_API CommandArguments {
      * @return A view over the values; empty for an undeclared command or one with no values.
      */
     std::span<const std::pair<String, CommandValue>> values() const noexcept;
+
+    /**
+     * @brief Returns the spelling the call selected, as the declaration named it.
+     *
+     * @details
+     * - This is the typed read of the parameter-set discriminant: a command whose sets are separate
+     *   spellings (`export stl ...` / `export ply ...`) reads WHICH spelling ran here, instead of
+     *   re-reading `tokens()` and assuming the first token is a set name.
+     * - Empty for an undeclared command, and for a set that declares no name (the default spelling).
+     * - Dispatch fills it; a record a command builds itself (`CommandArguments(tokens)`) carries none.
+     *
+     * @return The selected set's declared name; empty when the call named no spelling.
+     */
+    const String& setName() const noexcept;
 
     /**
      * @brief Returns a declared parameter's typed value.
@@ -349,6 +365,7 @@ class VN_APPFW_API CommandArguments {
   private:
     std::vector<String>                              tokens_;
     std::vector<std::pair<String, CommandValue>>     values_;
+    String                                           set_name_;
 };
 
 VN_APPFW_NS_END

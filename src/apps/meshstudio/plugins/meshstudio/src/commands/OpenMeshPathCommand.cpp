@@ -6,6 +6,7 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Translation.hpp>
+#include <vine/meshio/MeshLoader.hpp>
 
 #include "ModelPayload.hpp"
 
@@ -40,6 +41,11 @@ std::vector<vn::appfw::CommandParameterSet> OpenMeshPathCommand::parameterSets()
     input.position    = 0;
     input.required    = true;
     input.description = vn::appfw::translate("meshstudio", "Input mesh file");
+    // The picker offers exactly what the loader can read, from the loader's own table, so a filter cannot drift from
+    // what is actually openable.
+    for (const vn::String& extension : vn::meshio::MeshLoader::supportedExtensions()) {
+        input.extensions.push_back(extension);
+    }
 
     set.parameters = { input };
     return { set };

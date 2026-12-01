@@ -228,14 +228,16 @@ CommandArguments::CommandArguments(std::vector<String> tokens)
   : tokens_(std::move(tokens))
 {}
 
-CommandArguments::CommandArguments(std::vector<String> tokens, std::vector<std::pair<String, CommandValue>> values)
+CommandArguments::CommandArguments(std::vector<String> tokens, std::vector<std::pair<String, CommandValue>> values, String set_name)
   : tokens_(std::move(tokens))
   , values_(std::move(values))
+  , set_name_(std::move(set_name))
 {}
 
 CommandArguments CommandArguments::fromValues(std::initializer_list<std::pair<String, CommandValue>> values)
 {
-    return CommandArguments({}, std::vector<std::pair<String, CommandValue>>(values));
+    // A typed proposal names no spelling: it carries values only, and dispatch decides the set.
+    return CommandArguments({}, std::vector<std::pair<String, CommandValue>>(values), String{});
 }
 
 std::span<const String> CommandArguments::tokens() const noexcept
@@ -246,6 +248,11 @@ std::span<const String> CommandArguments::tokens() const noexcept
 std::span<const std::pair<String, CommandValue>> CommandArguments::values() const noexcept
 {
     return values_;
+}
+
+const String& CommandArguments::setName() const noexcept
+{
+    return set_name_;
 }
 
 std::size_t CommandArguments::size() const noexcept

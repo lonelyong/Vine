@@ -3,10 +3,12 @@
 
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
+#include <vine/appfw/Command.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/raw_ptr.hpp>
@@ -275,6 +277,35 @@ class VN_APPFW_API UserIO : public Object {
     {
         return false;
     }
+
+    /**
+     * @brief Collects the parameters of one command from the user, as one interaction.
+     *
+     * @details
+     * - This is the ONE "ask for all parameters" seam: a GUI host shows a single dialog built from the declaration
+     *   (`CommandParameterDialog`), a console host prompts for the parameters the answer still lacks. Which one happens
+     *   is the IMPLEMENTATION's business (a dialog is not an open dialog, a prompt is not a form), so the caller states
+     *   only the declaration and a command body never touches a widget.
+     * - The answer is the arguments to APPEND to the call: the set discriminant (when the set is not the default one)
+     *   plus `--name value` pairs. The caller merges them with what it already has and lets dispatch validate once, so
+     *   this method keeps no grammar of its own.
+     * - The default implementation is the console behaviour: it prompts every parameter of the chosen set that the
+     *   answer does not already carry, in declaration order, through the single-item reads. A host that can present the
+     *   whole set at once overrides it.
+     * - A host shows/asks what the CALLER asked about: `executeCommandFromUi()` passes the full declaration, while the
+     *   dispatcher passes only the parameters still missing. An implementation does not second-guess that.
+     *
+     * @param command Command name, for a dialog title and diagnostics.
+     * @param title   Human-readable title (a description) for a dialog; a host falls back to a generic one when empty.
+     * @param sets    The parameter sets to collect; a caller that already selected the set passes just that one.
+     * @return The arguments to append, or `std::nullopt` when the user cancelled.
+     *
+     * @note Declared after isInteractive() on purpose: appending a virtual keeps the slot indices of implementations
+     *       compiled against an older header. Application (GUI) thread only when a dialog is shown; the implementation
+     *       marshals when it has to.
+     */
+    virtual vn::async::Task<std::optional<CommandArguments>>
+        readInputAsync(const String& command, const String& title, std::span<const CommandParameterSet> sets);
 
     /**
      * @brief Returns the bound command manager.
