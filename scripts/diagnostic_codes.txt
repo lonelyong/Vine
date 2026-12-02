@@ -110,6 +110,8 @@ engine.present.view_foreign           — a view bound to another engine cannot 
 engine.present.no_chain               — a view with no chain has nothing to present: build a chain and adopt it first
 engine.present.pass_unregistered      — the pass named for presentation is not registered on this surface' engine
 engine.shadow.not_built               — shadow-casting lights have no shadow pass (or fewer maps than casters): they are drawn unshadowed
+engine.recipe.msaa_refused            — the built-in recipe's picture cannot be drawn multisampled (its geometry is rasterised once into the G-buffer): build it forward
+engine.recipe.samples_above_limit     — the recipe's sample count is above what the device offers: lower it (see Capabilities::limits.max_samples)
 engine.view.content_mismatch          — the view adopted a pipeline whose passes draw other content: its scene never reaches the surface
 engine.view.content_not_bound         — the view's scene could not be bound to its chain's presenting pass because a frame kept the interval (twice, the second time after waiting): the view keeps drawing the previous scene
 engine.frame.failed                   — the frame's engine half threw: the frame was not drawn, and the report names the exception

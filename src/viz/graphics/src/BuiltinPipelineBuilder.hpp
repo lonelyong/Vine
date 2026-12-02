@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
+#include <vine/graphics/RenderDiagnostic.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -74,6 +76,37 @@ class BuiltinPipelineBuilder {
     /** @brief Declares the optional HUD overlays into @p chain (see addOverlay). */
     bool attachOverlays(PassChain& chain, const BuiltinPipelineDesc& request);
 
+    /** @brief The size an off-screen target this recipe bakes is declared at (see offscreen_width). */
+    struct OffscreenExtent {
+        int width{ 0 };
+        int height{ 0 };
+    };
+
+    /**
+     * @brief Answers the size the Deferred targets and the multisampled Forward picture are built at.
+     *
+     * @details
+     * - ONE rule for every off-screen target a recipe bakes: the request's stated size, else the engine's surface,
+     *   else a fixed 640 x 360 (a chain may be built before a surface exists).
+     *
+     * @param request The build's request (its offscreen_width / offscreen_height are the first answer).
+     * @return The extent in pixels.
+     */
+    [[nodiscard]] OffscreenExtent offscreenExtent(const BuiltinPipelineDesc& request) const;
+
+    /**
+     * @brief Reports one request this build REFUSED (the cause is the recipe's, not the device's).
+     *
+     * @details
+     * - The one place a builder states a coded report, so "a request cannot be assembled" reads the same whichever
+     *   recipe refused it (see EngineDiagnostics' engineProblem, the shape the diagnostic gate scans for).
+     *
+     * @param code    Stable identifier of the cause (`engine.*`, see scripts/diagnostic_codes.txt).
+     * @param message The sentence (it names its subject too).
+     * @param limit   The requested / supported pair, when the cause is a device limit a host acts on.
+     */
+    void reportBuildRefusal(const char8_t* code, String message, std::optional<DiagnosticLimit> limit = std::nullopt) const;
+
     /**
      * @brief Reports the shadow-casting lights this build did NOT honour.
      *
@@ -82,6 +115,8 @@ class BuiltinPipelineBuilder {
      *   a POINT caster (six faces; backlog S6) and a path that has no lit shading to shadow.
      * - Silent when everything asked for was built - a report that fires on a request the chain honoured tells the
      *   host its picture is unshadowed while it is shadowed.
+     * - Silent when the PICTURE shows no shadows at all (BuiltinPipelineDesc::shadows false): that is the host's own
+     *   answer, not a gap.
      */
     void reportRequestedShadows(const BuiltinPipelineDesc& request) const;
 

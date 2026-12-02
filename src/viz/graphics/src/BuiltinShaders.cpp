@@ -109,6 +109,10 @@ std::u8string shadowBindings(std::uint32_t set_index, std::uint32_t map_binding,
  * forward content program): the two differ in how they obtain the fragment's view position, not in
  * what a shadow does to a light, so the text is written once and inserted twice.
  *
+ * THE EDGE IS SMOOTHED HERE, NOT BY MSAA: the term averages a 3 x 3 grid of taps one texel apart, because a shadow
+ * edge is COMPUTED by this shader - a multisampled colour attachment resolves geometry edges, never this one. The
+ * tap spacing comes from `textureSize(vn_shadow_map, 0)`, so the ABI block states nothing extra for it.
+ *
  * The insertion points are INSIDE the loop over the block's directional lights, so the term has to name
  * the light its map belongs to (params.w): a map is produced by ONE light, and scaling every light's
  * term by it makes lights that do not cast lose their contribution wherever that one light is blocked.
@@ -116,34 +120,48 @@ std::u8string shadowBindings(std::uint32_t set_index, std::uint32_t map_binding,
  * went to ambient-only in the shape of the sun's shadow, and a term that ignored the light's identity
  * moves exactly those faces - which is why the parity shadow case asserts they do not move.
  */
-constexpr char8_t shadow_term[] = u8"        if (vn_shadow.params.x > 0.5 && vn_i == int(vn_shadow.params.w))\n"
-                                  u8"        {\n"
-                                  u8"            // Where this fragment lands in the LIGHT's map, and how deep the nearest caster\n"
-                                  u8"            // the map found is. Outside the map's rectangle nothing casts, so the fragment\n"
-                                  u8"            // stays lit: the map only covers what the light camera framed.\n"
-                                  u8"            //\n"
-                                  u8"            // The block's matrix is the SDK's clip convention: x to the right, y UP, z -1 at\n"
-                                  u8"            // the near plane to +1 at the far one (ShaderAbi's clip contract). The MAP is a Vulkan image this renderer\n"
-                                  u8"            // rasterised with the backend's clip fold: v = 0 is the TOP row (world up -\n"
-                                  u8"            // the same fact that makes the G-buffer upright), and the depth is REVERSE-Z\n"
-                                  u8"            // (near = 1, far = 0 - the depth range the pass declared, see DepthRange).\n"
-                                  u8"            // Getting the conversion wrong is not an error anywhere: the picture simply loses\n"
-                                  u8"            // the sun (a z that never matches) or samples a mirrored texel (a v that lands\n"
-                                  u8"            // somewhere else). Each sign has been got wrong once; nothing but a pixel read\n"
-                                  u8"            // can tell, so keep the conversion as the block states it.\n"
-                                  u8"            vec4  vn_light_clip = vn_shadow.viewToLight * vec4(vn_pos, 1.0);\n"
-                                  u8"            vec3  vn_light_uv   = vn_light_clip.xyz / vn_light_clip.w;\n"
-                                  u8"            vec2  vn_map_uv     = vn_light_uv.xy * vec2(0.5, -0.5) + 0.5;\n"
-                                  u8"            float vn_frag       = 1.0 - (vn_light_uv.z * 0.5 + 0.5);\n"
-                                  u8"            if (all(greaterThan(vn_map_uv, vec2(0.0))) && all(lessThan(vn_map_uv, vec2(1.0))))\n"
-                                  u8"            {\n"
-                                  u8"                float vn_caster = texture(vn_shadow_map, vn_map_uv).r;\n"
-                                  u8"                // Reverse-Z: being in FRONT of the caster is a LARGER value, so the bias\n"
-                                  u8"                // that keeps a surface out of its own shadow leans the same way.\n"
-                                  u8"                float vn_lit    = (vn_frag + vn_shadow.params.y) >= vn_caster ? 1.0 : 0.0;\n"
-                                  u8"                vn_ndl *= mix(1.0, vn_lit, clamp(vn_shadow.params.z, 0.0, 1.0));\n"
-                                  u8"            }\n"
-                                  u8"        }";
+constexpr char8_t shadow_term[] =
+    u8"        if (vn_shadow.params.x > 0.5 && vn_i == int(vn_shadow.params.w))\n"
+    u8"        {\n"
+    u8"            // Where this fragment lands in the LIGHT's map, and how deep the nearest caster\n"
+    u8"            // the map found is. Outside the map's rectangle nothing casts, so the fragment\n"
+    u8"            // stays lit: the map only covers what the light camera framed.\n"
+    u8"            //\n"
+    u8"            // The block's matrix is the SDK's clip convention: x to the right, y UP, z -1 at\n"
+    u8"            // the near plane to +1 at the far one (ShaderAbi's clip contract). The MAP is a Vulkan image this renderer\n"
+    u8"            // rasterised with the backend's clip fold: v = 0 is the TOP row (world up -\n"
+    u8"            // the same fact that makes the G-buffer upright), and the depth is REVERSE-Z\n"
+    u8"            // (near = 1, far = 0 - the depth range the pass declared, see DepthRange).\n"
+    u8"            // Getting the conversion wrong is not an error anywhere: the picture simply loses\n"
+    u8"            // the sun (a z that never matches) or samples a mirrored texel (a v that lands\n"
+    u8"            // somewhere else). Each sign has been got wrong once; nothing but a pixel read\n"
+    u8"            // can tell, so keep the conversion as the block states it.\n"
+    u8"            vec4  vn_light_clip = vn_shadow.viewToLight * vec4(vn_pos, 1.0);\n"
+    u8"            vec3  vn_light_uv   = vn_light_clip.xyz / vn_light_clip.w;\n"
+    u8"            vec2  vn_map_uv     = vn_light_uv.xy * vec2(0.5, -0.5) + 0.5;\n"
+    u8"            float vn_frag       = 1.0 - (vn_light_uv.z * 0.5 + 0.5);\n"
+    u8"            if (all(greaterThan(vn_map_uv, vec2(0.0))) && all(lessThan(vn_map_uv, vec2(1.0))))\n"
+    u8"            {\n"
+    u8"                // 3 x 3 PCF: nine taps one texel apart, averaged. ONE compare draws a stepped\n"
+    u8"                // edge, and no amount of multisampling smooths it - the edge is COMPUTED here,\n"
+    u8"                // not resolved with the colour attachment (a multisampled picture smooths\n"
+    u8"                // geometry edges, not shadow edges).\n"
+    u8"                vec2  vn_texel = 1.0 / vec2(textureSize(vn_shadow_map, 0));\n"
+    u8"                float vn_lit   = 0.0;\n"
+    u8"                for (int vn_dy = -1; vn_dy <= 1; ++vn_dy)\n"
+    u8"                {\n"
+    u8"                    for (int vn_dx = -1; vn_dx <= 1; ++vn_dx)\n"
+    u8"                    {\n"
+    u8"                        float vn_caster = texture(vn_shadow_map, vn_map_uv + vec2(float(vn_dx), float(vn_dy)) * vn_texel).r;\n"
+    u8"                        // Reverse-Z: being in FRONT of the caster is a LARGER value, so the bias\n"
+    u8"                        // that keeps a surface out of its own shadow leans the same way.\n"
+    u8"                        vn_lit += (vn_frag + vn_shadow.params.y) >= vn_caster ? 1.0 : 0.0;\n"
+    u8"                    }\n"
+    u8"                }\n"
+    u8"                vn_lit /= 9.0;\n"
+    u8"                vn_ndl *= mix(1.0, vn_lit, clamp(vn_shadow.params.z, 0.0, 1.0));\n"
+    u8"            }\n"
+    u8"        }";
 
 constexpr char8_t shadow_bindings_marker[] = u8"// VN_SHADOW_BINDINGS";
 constexpr char8_t shadow_term_marker[]     = u8"// VN_SHADOW_TERM";

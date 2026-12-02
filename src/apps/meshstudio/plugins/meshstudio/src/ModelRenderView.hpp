@@ -183,9 +183,10 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
  *    才 attach（`RenderControl::init()`："宿主给时机、控件维护会话"）；打开十份文档就真的建十份设备——
  *    没有设备数量上限（旧的 4 设备天花板随参考后端一起退役）；服务不了的那一次 attach 仍**以理由失败**
  *    （`RenderControl` 进 `Failed` 并给出 `failureReason()`）。
- *  - **自带灯与帧率读数**：灯挂在场景上（`scene->addLighting(LightRig::studio())`，没人装就只有后端的常量填充，
- *    画面是一片平色），帧率读数由**控件的查看器预设**提供（`control_->setViewerOptions(... .stats = true)`，
- *    尺寸与比例归链维护）—— 读数归本视图，因为"这一份文档的帧率"就是这一块渲染面的帧率。
+ *  - **自带灯与帧率读数**：灯挂在场景上（`scene->addLighting(LightRig::studio().castsShadow())` —— 主光投影，
+ *    其余同预设；没人装就只有后端的常量填充，画面是一片平色），帧率读数由**控件的查看器预设**提供
+ *    （`control_->setViewerOptions(... .stats = true)`，尺寸与比例归链维护）—— 读数归本视图，因为"这一份文档的帧率"
+ *    就是这一块渲染面的帧率。
  *  - **回答"命令该作用在哪块区"**：本视图实现 `gui::View3D`，`renderControl()` 返回本视图自己的控件（本视图只有
  *    一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件（外壳的"显示模式"命令、`test_plugin` 的实时
  *    渲染演示）不必认识任何具体视图类，也不用去问窗口“谁是当前的”。
@@ -672,8 +673,9 @@ inline void ModelRenderView::addLighting(vn::graphics::Scene& scene)
     }
 
     // 一套 studio 灯（一环境 + 主光 + 补光，方向世界固定）：以前这里手写 25 行，现在是一行 —— 预设的取值与
-    // 原来那三盏一致（环境 0.25、主光 1.0、补光 0.35），所以观感不变。
-    scene.addLighting(vn::graphics::LightRig::studio());
+    // 原来那三盏一致（环境 0.25、主光 1.0、补光 0.35）。**主光投影**由 `castsShadow()` 显式写明：预设本身不投射
+    // （阴影是一条额外的 depth pass），这个产品视图自己选它 —— 见 `LightRig` / `BuiltinPipelineDesc::shadows`。
+    scene.addLighting(vn::graphics::LightRig::studio().castsShadow());
 }
 
 inline void ModelRenderView::buildScene()

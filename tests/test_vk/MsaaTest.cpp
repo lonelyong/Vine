@@ -137,6 +137,32 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
 }
 
 /**
+ * @brief @brief A full-screen COPY program: it samples the source colour at the centre of the picture.
+ *
+ * A FRAGMENT-ONLY program is a whole full-screen program for this backend (the vertex stage is the engine's own, and
+ * the full-screen ABI puts the source's colour attachments at bindings 0..C-1), which is exactly what the built-in
+ * forward recipe's `present` pass draws with (BuiltinShaders::fullscreenCopyProgram).
+ */
+[[nodiscard]] intrusive_ptr<ShaderProgram> makeCopyProgram()
+{
+    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    program->setName(u8"vk_m11_copy");
+    program->addStage(ShaderStage{ ShaderStageType::Fragment,
+                                   String(u8R"(
+#version 450
+layout(binding = 0) uniform sampler2D vn_source;
+layout(location = 0) out vec4 out_color;
+
+void main()
+{
+    out_color = texture(vn_source, vec2(0.5, 0.5));
+}
+)"),
+                                   String(u8"main") });
+    return program;
+}
+
+/**
  * @brief @brief A triangle in clip space that covers the whole viewport, so centre AND corner are inside it.
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeFullScreenTriangle()
@@ -347,6 +373,58 @@ TEST(VkMsaaTest, AMultisampledTargetResolvesTheSamePicture)
             << "the driver rejected an object of the multisampled frame: "
             << std::string(reinterpret_cast<const char*>(message.message.data()), message.message.size());
     }
+
+    backend->shutdown();
+}
+
+TEST(VkMsaaTest, AMultisampledPictureIsWhatTheFullScreenCopyShows)
+{
+    // THE COMPOSITION BuiltinPipelineDesc::samples BUILDS, end to end: an off-screen multisampled picture, shown by one
+    // full-screen copy. `AMultisampledTargetResolvesTheSamePicture` pins the resolve through the READBACK; a copy reaches
+    // the same picture through a different door - the frame's source binding - and that is the door a window sees. A copy
+    // that bound the sample buffers instead of the resolved image, or a resolve that never ran, would leave the
+    // destination holding its clear colour.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const std::uint32_t samples = pictureSamples(backend->capabilities().limits.max_samples);
+    if (samples <= 1U) {
+        GTEST_SKIP() << "this device genuinely reports no multisampling (Capabilities::limits.max_samples is 1)";
+    }
+
+    const intrusive_ptr<RenderTarget>  source      = makeTarget(samples);
+    const intrusive_ptr<RenderTarget>  destination = makeTarget(1U);
+    const intrusive_ptr<Geometry>      geometry    = makeFullScreenTriangle();
+    const intrusive_ptr<ShaderProgram> program     = makeProgram();
+    const intrusive_ptr<ShaderProgram> copy        = makeCopyProgram();
+
+    // A PICTURE IN THE SOURCE first (the constant colour over the clear), then the copy that shows it.
+    ASSERT_EQ(backend->executeFrame(drawingFrame(source.get(), constantDraw(program, geometry)), nullptr), PresentOutcome::Skipped);
+
+    DrawPacket show;
+    show.kind                = DrawKind::Fullscreen;
+    show.view.camera         = identityCamera();
+    show.source              = source.get();
+    show.program             = copy;
+    show.program_description = copy->description();
+    ASSERT_EQ(backend->executeFrame(drawingFrame(destination.get(), std::move(show)), nullptr), PresentOutcome::Skipped);
+
+    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    ASSERT_TRUE(read.ok()) << "the copy's destination was refused: " << static_cast<int>(read.status);
+    ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
+
+    const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    const std::array<int, 4> corner = pixelAt(read.values, 0, 0);
+    printPixel("copy centre", centre);
+    printPixel("copy corner", corner);
+
+    // THE COPY SAMPLED THE RESOLVED PICTURE, not the clear and not a sample buffer only the rasteriser can read.
+    expectFragmentColor(centre, "the copy's centre");
+    expectFragmentColor(corner, "the copy's corner");
+    EXPECT_EQ(backend->diagnosticCount(DiagnosticCategory::ContentSkipped), 0U) << "the copy packet was skipped";
 
     backend->shutdown();
 }

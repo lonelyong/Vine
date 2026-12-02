@@ -127,9 +127,10 @@ struct VN_GRAPHICS_API BackgroundOptions {
  * @details
  * - The description of a built-in pipeline: WHAT to draw (camera, content, optional transparent scene), the ONE
  *   structural choice (path), and the per-pass options of the passes the path and the overlays need.
- * - Shadows are NOT here — a shadow is requested by the LIGHT that casts it (Light::isCastingShadow) and honoured by the
- *   chain that draws that light's content, because a light outlives any one chain and a scene may be drawn by
- *   several (see PassStage::Depth and .ai/design/graphics-rendering.md §2.7).
+ * - Shadows split in TWO: the LIGHT owns the REQUEST (`Light::isCastingShadow` + `ShadowSettings` - which light casts,
+ *   at what resolution, with what bias), because a light outlives any one chain and a scene may be drawn by several;
+ *   the PICTURE owns whether it SHOWS them (`shadows`), because that is a property of this chain's output (see
+ *   PassStage::Depth and .ai/design/graphics-rendering.md §2.7).
  * - THE BUILT-IN SHADOW PIPELINE'S BOUNDARY, in one place: it builds ONE shadow map per chain, for the FIRST enabled
  *   shadow-casting light of `content` whose kind is DIRECTIONAL (orthographic light camera) or SPOT (perspective
  *   light camera, eye at the light). Everything else casts nothing, and the build says which case it was:
@@ -197,13 +198,53 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      */
     ShadingMode mode = ShadingMode::Lit;
 
-    /** @brief Off-screen G-buffer size in pixels for the Deferred path.
+    /**
+     * @brief Whether this picture SHOWS the shadows its lights ask for (see Light::setCastShadow).
+     *
+     * @details
+     * - A SHOW FLAG, NOT A CASTER NOMINATION: the light states which shadow it wants and with what settings; this field
+     *   states whether THIS picture draws shadows at all. `false` builds no shadow pass and nominates no light, so the
+     *   picture is deliberately unshadowed - the answer a view's "shadows" switch gives.
+     * - A SUPPRESSED PICTURE IS NOT A GAP: with `false` none of the three "this shadow was not built" reports fires
+     *   (second caster / point caster / nothing to shade). Reporting a request the picture itself switched off would
+     *   tell the host its picture differs from the one it asked for.
+     * - It is a BUILD decision: a shadow map is a declared INPUT of the pass that samples it, so a structural switch
+     *   is a rebuild, not a live toggle (see PassChain::setPassEnabled's leaf-pass rule).
+     */
+    bool shadows = true;
+
+    /**
+     * @brief Samples per pixel the picture is drawn with (1 = no multisampling; 0 is treated as 1).
+     *
+     * @details
+     * - A FORWARD-PATH FIELD: a multisampled request builds an OFF-SCREEN PICTURE (RGBA8 colour and its own D24 depth)
+     *   whose passes draw the content, the background and the transparent scene, plus a `present` full-screen copy
+     *   that shows the resolved picture in the window - a swap chain's sample count belongs to the platform (see
+     *   RenderTarget::setSamples), so the window itself is never multisampled. The chain then states the pass that
+     *   DRAWS as its picture pass (PassChain::setPicturePass), so a shading mode overrides the pass with geometry
+     *   instead of the copy.
+     * - THE DEFERRED PATH CANNOT EXPRESS IT: geometry is rasterised ONCE into the G-buffer and the lighting pass is
+     *   full-screen, so a resolved G-buffer would average computed colours rather than shade per sample. A Deferred
+     *   request asking for samples is REFUSED with a reason (build answers null); its answers to edge smoothing are a
+     *   2x SSAA composite or a post-process filter (backlog S9). A Deferred request a non-Lit mode builds FORWARD (see
+     *   BuiltinPipeline::effectivePath) IS a forward picture and may be multisampled.
+     * - ASK THE DEVICE FIRST: `Capabilities::limits.max_samples` is the largest count it builds, and the counts are
+     *   powers of two. A count above that limit is refused by this build when the engine already has a device (one
+     *   report naming the limit); a count that is not a sample count at all is refused by the backend, once.
+     * - It sizes the picture the way the Deferred targets are sized (`offscreen_width` / `offscreen_height`, else the
+     *   surface, else 640 x 360), and PassChain::resize() keeps it in step with the surface.
+     * - A BUILD decision like `shadows`: the target's shape is part of every pipeline keyed by it, so changing it is a
+     *   rebuild.
+     */
+    std::uint32_t samples = 1;
+
+    /** @brief Size in pixels of the off-screen targets this recipe bakes (see samples about the rule).
      *
      * @details
      * - 0 (the default) uses the engine's current surface size, falling back to a fixed 640 x 360 when the surface is
-     *   not known yet.
-     * - The host keeps the G-buffer in step with the surface via PassChain::resize() (e.g. from a SceneView
-     *   surface-layout step).
+     *   not known yet. It is the Deferred G-buffer / composite, or the multisampled Forward picture.
+     * - The host keeps them in step with the surface via PassChain::resize() (e.g. from a SceneView surface-layout
+     *   step), which is also why the recipe registers them as named targets.
      */
     int offscreen_width  = 0;
     int offscreen_height = 0;
@@ -293,6 +334,8 @@ class VN_GRAPHICS_API BuiltinPipeline final {
     inline static constexpr const char8_t kGBufferTarget[] = u8"gbuffer";
     /** @brief Name of the off-screen composite target (Deferred path with forward-only content). */
     inline static constexpr const char8_t kCompositeTarget[] = u8"composite";
+    /** @brief Name of the off-screen multisampled picture (Forward path with samples > 1). */
+    inline static constexpr const char8_t kPictureTarget[]   = u8"picture";
 
   public:
     /**
@@ -302,9 +345,10 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      * - The ONE build entry: the request is a value and the result is a handle that owns the registration - dropping
      *   it takes its passes out of the frame (see PassChain). No separate builder object has to be kept alive or
      *   kept in step with the request.
-     * - A build that cannot assemble the requested picture (a Deferred path without camera/content, or one whose
-     *   shading mode needs the geometry pass and therefore builds the forward path) answers per the same rules as
-     *   ever: `effectivePath()` says what will be built, and a refusal answers null after reporting once.
+     * - A build that cannot assemble the requested picture (a Deferred path without camera/content, a Deferred picture
+     *   asked for multisampling, a sample count above the device's limit) answers per the same rules as ever:
+     *   `effectivePath()` says what will be built, and a refusal answers null after reporting once (see `samples` and
+     *   the shadow boundary above).
      * - A REBUILD IS THE SAME SCOPE RESTATED: a host that replaces a view's chain passes the VIEW as @p owner, so the
      *   replacement updates the rows in place (the node, and everything the backend keyed by it, survives) instead of
      *   colliding with the rows the outgoing chain still owns. Without an owner the chain is its own scope - right

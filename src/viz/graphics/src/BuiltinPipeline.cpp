@@ -9,6 +9,7 @@
 #include <vine/graphics/AxisGizmo.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Camera.hpp>
+#include <vine/graphics/Capabilities.hpp>
 #include <vine/graphics/ChainPresets.hpp>
 #include <vine/graphics/FpsOverlay.hpp>
 #include <vine/graphics/FullscreenPass.hpp>
@@ -289,6 +290,36 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
     return declared;
 }
 
+void BuiltinPipelineBuilder::reportBuildRefusal(const char8_t* code, String message, std::optional<DiagnosticLimit> limit) const
+{
+    // No engine, nobody to tell: build() answers null before a recipe runs, so this is the inactive branch rather than
+    // a swallowed report (see engineProblem for the shape the diagnostic gate scans for).
+    if (engine_ == nullptr) {
+        return;
+    }
+    // The value is BUILT first and handed over as one value: the cause is named by this function's caller (the literal
+    // at that call site), and the route only carries what was built (see DiagnosticsHandle::report).
+    const RenderDiagnostic diagnostic =
+        detail::engineProblem(code, vn::graphics::DiagnosticCategory::UnsupportedRequest, std::move(message), String(), std::move(limit));
+    engine_->reportEngineProblem(diagnostic);
+}
+
+BuiltinPipelineBuilder::OffscreenExtent BuiltinPipelineBuilder::offscreenExtent(const BuiltinPipelineDesc& request) const
+{
+    // THE REQUEST FIRST, THEN THE SURFACE, THEN A FIXED SIZE: a chain may be built before a surface exists, so the
+    // last answer is a legal picture rather than nothing (the host's next resize() states the real size).
+    OffscreenExtent extent{ request.offscreen_width, request.offscreen_height };
+    if (extent.width <= 0 || extent.height <= 0) {
+        extent.width  = engine_->areaWidth();
+        extent.height = engine_->areaHeight();
+    }
+    if (extent.width <= 0 || extent.height <= 0) {
+        extent.width  = 640;
+        extent.height = 360;
+    }
+    return extent;
+}
+
 void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& request) const
 {
     // A shadow is asked for by the LIGHT (Light::isCastingShadow + ShadowSettings) - that is where the request lives,
@@ -303,6 +334,12 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
     //
     // A report that fires whenever a request EXISTS - what this did while the deferred path already built the pass -
     // tells the host its picture is unshadowed while it is shadowed, which is worse than saying nothing.
+    //
+    // AND A PICTURE THAT SHOWS NO SHADOWS IS NOT A GAP: BuiltinPipelineDesc::shadows false is the host's answer to the
+    // very request this would report, so a suppressed picture builds nothing and says nothing (see the field).
+    if (!request.shadows) {
+        return;
+    }
     std::size_t buildable       = 0; // enabled casters of a kind the chain CAN build a 2D map for
     std::size_t unrepresentable = 0; // enabled casters no 2D map represents (a point light)
     for (const Scene* scene : { request.content.get(), request.transparent.get() }) {
@@ -323,10 +360,7 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
     }
 
     // The integer goes in as ASCII digits, like every other message in the SDK.
-    const auto report = [this](const std::string& message) {
-        engine_->reportEngineProblem(
-            detail::engineProblem(u8"engine.shadow.not_built", vn::graphics::DiagnosticCategory::UnsupportedRequest, String::fromUtf8(message)));
-    };
+    const auto report = [this](const std::string& message) { reportBuildRefusal(u8"engine.shadow.not_built", String::fromUtf8(message)); };
 
     if (buildable > shadows_built_) {
         const std::string unbuilt = std::to_string(buildable - shadows_built_);
@@ -353,25 +387,29 @@ namespace
 {
 
 /**
- * @brief Finds the light a content scene asks a shadow for.
+ * @brief Finds the light the built-in shadow pass is built for.
  *
  * Single caster per content, as the shadow design fixes it (graphics-rendering.md §2.7 / §6 N8): the
  * FIRST enabled, shadow-casting light of a casting kind is the one the pass is built for, and the rest
  * are reported as unbuilt by reportRequestedShadows().
  *
- * @param content Content scene to scan (may be null).
- * @return A strong handle to the light that casts the shadow, or null when the content asks for none:
- *         the shadow map states whose it is (RenderTarget::setShadowOf) and therefore holds it.
+ * A PICTURE THAT SHOWS NO SHADOWS NOMINATES NOBODY (BuiltinPipelineDesc::shadows): the pass would have no reader, so
+ * the flag is read HERE - the one place a caster is chosen - rather than at each of the two paths that call this.
+ *
+ * @param request The build's request (its content is scanned; its shadows flag decides whether at all).
+ * @return A strong handle to the light that casts the shadow, or null when the content asks for none
+ *         (or the picture shows none): the shadow map states whose it is (RenderTarget::setShadowOf) and
+ *         therefore holds it.
  */
-intrusive_ptr<const Light> requestedShadowLight(raw_ptr<const Scene> content)
+intrusive_ptr<const Light> shadowCaster(const BuiltinPipelineDesc& request)
 {
-    if (content == nullptr) {
+    if (!request.shadows || request.content == nullptr) {
         return nullptr;
     }
     // The kinds that HAVE a pass today: a directional light gets an orthographic light camera, a spot a perspective
     // one taken from its cone. A POINT light has no pass yet (it needs six faces; see backlog S6) and is reported
     // rather than silently ignored.
-    for (const auto& light : content->lights()) {
+    for (const auto& light : request.content->lights()) {
         if (light != nullptr && light->isEnabled() && light->isCastingShadow() && light->hasDirection()) {
             return light; // a strong handle: the map holds its light (RenderTarget::setShadowOf)
         }
@@ -445,13 +483,44 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     if (engine_ == nullptr || request.camera == nullptr) {
         return false;
     }
+    // THE PICTURE'S SHAPE, decided before its rows: samples above 1 bake it off-screen and present it through a copy,
+    // because a window's sample count belongs to the platform and its image set is not the chain's to rebuild (see
+    // RenderTarget::setSamples). One target, one sample count - the passes below draw into it exactly as they draw
+    // into the window otherwise.
+    const std::uint32_t         samples = request.samples < 1U ? 1U : request.samples;
+    intrusive_ptr<RenderTarget> picture;
+    if (samples > 1U) {
+        // ASK THE DEVICE BEFORE ASKING IT TO BUILD: a count above the limit it states is refused here, once, naming
+        // the limit - the alternative is a chain whose picture target the device refuses on every frame. With no
+        // device yet nothing is claimed (Capabilities is all-false) and the device's own refusal, when it builds the
+        // target, is the answer.
+        const Capabilities capabilities = engine_->capabilities();
+        if (engine_->device() != nullptr && samples > capabilities.limits.max_samples) {
+            reportBuildRefusal(u8"engine.recipe.samples_above_limit",
+                               String(u8"this picture was asked for ") + String::number(samples) +
+                                   u8" samples per pixel, above what this device offers (up to " + String::number(capabilities.limits.max_samples) +
+                                   u8"; see Capabilities::limits.max_samples), so it was not built",
+                               DiagnosticLimit{ samples, capabilities.limits.max_samples });
+            return false;
+        }
+        const OffscreenExtent extent = offscreenExtent(request);
+        picture                      = make_intrusive<RenderTarget>();
+        picture->setName(u8"picture");
+        picture->setSize(extent.width, extent.height);
+        // RGBA8 is the window image's own format (graphics-rendering.md 2.14): the copy presents it unchanged, so the
+        // colour the platform draws is the colour every other chain would have put there.
+        picture->attachColor(RenderTarget::ColorFormat::RGBA8);
+        // Its OWN depth: this picture is a whole frame's drawing, and a G-buffer's depth belongs to another chain.
+        picture->attachDepth(RenderTarget::DepthFormat::D24);
+        picture->setSamples(samples);
+    }
     // A shadow-casting light in the content is honoured on this path too, through the SAME pass the
     // deferred path builds (one implementation, one light camera). The map STATES whose shadow it is and how
     // to read it (`RenderTarget::setShadowOf` + `setProducerViewProjection`), the backend resolves that from
     // the declared input and packs the block - the pass model itself has no shadow field (see
     // .ai/design/graphics-rendering.md §2.7).
     intrusive_ptr<RenderTarget> shadow_map;
-    if (intrusive_ptr<const Light> shadow_light = requestedShadowLight(request.content.get()); shadow_light != nullptr) {
+    if (intrusive_ptr<const Light> shadow_light = shadowCaster(request); shadow_light != nullptr) {
         shadow_map = buildShadowPass(pipeline, shadow_light, request);
     }
     // The forward content pass IS the lit result, so it lives at the shading
@@ -462,18 +531,21 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     main_desc.camera     = intrusive_ptr<Camera>(request.camera);
     main_desc.content    = request.content;
     main_desc.layer_mask = request.layer_mask;
+    if (picture != nullptr) {
+        main_desc.target = Target::explicitTarget(picture);
+    }
     if (shadow_map != nullptr) {
         main_desc.inputs = { ImageInput::byTarget(shadow_map) };
     }
     pipeline.addPass(main_desc, String(BuiltinPipeline::kMainRole));
     // THE BACKGROUND, when the request declares one: right after the shaded result and before any forward-only
     // content, so that content blends onto the sky instead of floating over an empty pixel (see backgroundPassDesc).
-    // It draws into the window, against the depth the main pass just wrote.
+    // It draws into the picture (the window without one), against the depth the main pass just wrote.
     if (request.background.has_value()) {
-        pipeline.addPass(backgroundPassDesc(request, nullptr, nullptr), String(BuiltinPipeline::kBackgroundRole));
+        pipeline.addPass(backgroundPassDesc(request, picture, nullptr), String(BuiltinPipeline::kBackgroundRole));
     }
     // Optional transparent content: a depth-on pass stacked right after the
-    // main content in the SAME window render pass, so it occludes against the
+    // main content in the SAME render pass, so it occludes against the
     // opaque depth the main pass just wrote (see PassChain::addOwnedScene).
     if (request.transparent != nullptr) {
         PassDesc transparent_desc;
@@ -487,12 +559,36 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
         // alpha-blend rule) and does not clear.
         transparent_desc.clear_enabled = false;
         transparent_desc.depth_policy    = DepthPolicy::TestOnly;
+        if (picture != nullptr) {
+            transparent_desc.target = Target::explicitTarget(picture);
+        }
         pipeline.addPass(transparent_desc);
         // The chain owns the extra scene from here on (see PassChain::publishContent): the content the HOST owns is
         // the host's to publish, and this one has no other owner.
         pipeline.addOwnedScene(request.transparent);
     }
-    pipeline.setWindowPass(main_desc.name);
+    if (picture == nullptr) {
+        pipeline.setWindowPass(main_desc.name);
+        return true;
+    }
+    // THE COPY THAT SHOWS IT: the window cannot be multisampled, so the picture's resolved colour reaches it through
+    // one full-screen pass - the shape the Deferred recipe uses for its composite (the same program, the same
+    // statement of camera / content / selection on the pass a `presented_view` / `presented_snapshot` query describes).
+    PassDesc present_desc;
+    present_desc.name       = u8"present";
+    present_desc.stage      = PassStage::Present;
+    present_desc.kind       = DrawKind::Fullscreen;
+    present_desc.camera     = intrusive_ptr<Camera>(request.camera);
+    present_desc.content    = request.content;
+    present_desc.layer_mask = request.layer_mask;
+    present_desc.program    = fullscreenCopyProgram();
+    present_desc.inputs     = { ImageInput::byTarget(picture) };
+    pipeline.addPass(present_desc);
+    pipeline.addTarget(String(BuiltinPipeline::kPictureTarget), std::move(picture));
+    pipeline.setWindowPass(present_desc.name);
+    // THE PICTURE IS WHAT DRAWS, the copy only shows it: a shading mode overrides the pass with geometry to shade
+    // (PassChain::setShadingMode reaches picturePass(), not the copy).
+    pipeline.setPicturePass(main_desc.name);
     return true;
 }
 
@@ -530,11 +626,23 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     if (engine_ == nullptr || request.camera == nullptr || request.content == nullptr) {
         return false;
     }
+    // MULTISAMPLING IS NOT EXPRESSIBLE ON THIS PATH, so a request that asks for it is REFUSED instead of drawn at
+    // another count: the geometry is rasterised ONCE into the G-buffer and the lighting pass is full-screen, so
+    // resolving the G-buffer would average COMPUTED colours rather than shade per sample - the edges it smoothed
+    // would be the G-buffer's, not the picture's (see BuiltinPipelineDesc::samples, backlog S9).
+    if (request.samples > 1U) {
+        reportBuildRefusal(u8"engine.recipe.msaa_refused",
+                           String(u8"this picture was asked for ") + String::number(request.samples) +
+                               u8" samples per pixel, and the deferred path cannot draw them: geometry is rasterised once into the "
+                               u8"G-buffer and the lighting pass is full-screen, so a resolved G-buffer is not per-sample shading. "
+                               u8"Build it forward (ShadingPath::Forward) to multisample it (see BuiltinPipelineDesc::samples)");
+        return false;
+    }
     // The light this pipeline must cast a shadow for, if any: the request lives on the LIGHT
     // (Light::isCastingShadow, with its own resolution/bias in ShadowSettings), because a light outlives
     // any one pipeline and a scene may be drawn by several. Single directional light per content,
     // as the shadow design fixes it (graphics-rendering.md §8).
-    intrusive_ptr<const Light> shadow_light = requestedShadowLight(request.content.get());
+    intrusive_ptr<const Light> shadow_light = shadowCaster(request);
 
     // Programs default to the built-in temporary shaders so the preset works
     // out of the box; explicit programs in the options override them.
@@ -549,17 +657,11 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         light_program = shadow_light != nullptr ? shadowedDeferredLightProgram() : deferredLightProgram();
     }
 
-    // G-buffer at the requested / current surface / default size.
-    int width  = request.offscreen_width;
-    int height = request.offscreen_height;
-    if (width <= 0 || height <= 0) {
-        width  = engine_->areaWidth();
-        height = engine_->areaHeight();
-    }
-    if (width <= 0 || height <= 0) {
-        width  = 640;
-        height = 360;
-    }
+    // G-buffer at the requested / current surface / default size - the ONE rule every off-screen target of a recipe
+    // is built at (see offscreenExtent).
+    const OffscreenExtent extent = offscreenExtent(request);
+    const int             width  = extent.width;
+    const int             height = extent.height;
 
     // A host that supplied its own lighting program gets NO shadow pass: the shading is theirs, so
     // a shadow they do not shade would be a pass nobody reads. That gap is REPORTED — once, by

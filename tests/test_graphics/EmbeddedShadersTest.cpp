@@ -453,6 +453,23 @@ TEST(EmbeddedShadersTest, TheShadowTermNamesTheLightItsMapBelongsTo)
     }
 }
 
+TEST(EmbeddedShadersTest, TheShadowTermAveragesATapGridBecauseMultisamplingCannotSmoothIt)
+{
+    // A shadow edge is COMPUTED by the shader, so no multisampled colour attachment resolves it - a multisampled
+    // picture (BuiltinPipelineDesc::samples) smooths geometry edges and leaves the shadow's staircase exactly as it
+    // was. The term therefore averages a 3 x 3 grid of taps one texel apart, and the spacing comes from the map's own
+    // size, so the ABI block states nothing extra for it (VineShadowBlock is a matrix and a vec4).
+    for (const auto& program : { shadowedDeferredLightProgram(), forwardProgram() }) {
+        ASSERT_NE(program, nullptr);
+        ASSERT_GT(program->stageCount(), 0u);
+        const std::string text = program->stage(program->stageCount() - 1u)->source.as_std_str();
+        EXPECT_NE(text.find("textureSize(vn_shadow_map, 0)"), std::string::npos) << "the tap spacing is the map's own";
+        EXPECT_NE(text.find("vn_dy = -1; vn_dy <= 1"), std::string::npos) << "three rows of taps";
+        EXPECT_NE(text.find("vn_dx = -1; vn_dx <= 1"), std::string::npos) << "three taps per row";
+        EXPECT_NE(text.find("/= 9.0"), std::string::npos) << "nine comparisons, averaged";
+    }
+}
+
 TEST(EmbeddedShadersTest, TheForwardProgramDeclaresTheShadowAbiWhereTheContentSetBindsIt)
 {
     // The forward program carries the shadow ABI UNCONDITIONALLY (unlike the deferred lighting

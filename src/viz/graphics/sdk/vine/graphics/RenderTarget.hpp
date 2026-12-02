@@ -210,8 +210,9 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      *     multi-sample attachment for one pass and a single-sample one for another.
      *   - The DEFAULT FRAMEBUFFER is the window's image set and its sample count belongs to the window: a
      *     target that draws into it is single-sample whatever this says. Antialiasing a window is the
-     *     off-screen + present shape the chain presets already use: draw into a multi-sampled off-screen
-     *     target, then present it with the full-screen pass.
+     *     off-screen + present shape the built-in forward recipe states as one field
+     *     (BuiltinPipelineDesc::samples): draw into a multi-sampled off-screen target, then present it with
+     *     the full-screen pass.
      *
      * @note
      * - Read the device's limit before choosing a count: `Capabilities::limits.max_samples` is the largest count the

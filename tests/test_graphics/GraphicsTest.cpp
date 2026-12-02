@@ -4216,14 +4216,18 @@ class MockBackend : public RenderBackend {
     std::uint32_t capability_features                                         = 0;
     /// The LIMITS this double answers (see Capabilities).
     float         capability_max_anisotropy                                   = 1.0F;
+    std::uint32_t capability_max_samples                                      = 1;
     std::uint32_t capability_max_color_attachments                            = 1;
 
     [[nodiscard]] Capabilities capabilities() const noexcept override
     {
-        return Capabilities{ .render_targets = supports_targets,
-                             .features       = Features{ .bits = capability_features },
-                             .limits         = Limits{ .max_anisotropy        = capability_max_anisotropy,
-                                                       .max_color_attachments = capability_max_color_attachments } };
+        return Capabilities{
+            .render_targets = supports_targets,
+            .features       = Features{ .bits = capability_features },
+            .limits         = Limits{ .max_anisotropy        = capability_max_anisotropy,
+                                       .max_samples           = capability_max_samples,
+                                       .max_color_attachments = capability_max_color_attachments }
+        };
     }
 
     /// The pass identities the frame named, in RUN ORDER (see FrameDescription::Pass::pass): what the engine's
@@ -7343,6 +7347,48 @@ TEST(LightTest, ShadowSettingsDefaultsAndSetters)
     EXPECT_FLOAT_EQ(sun->shadowSettings().bias, 0.01f);
 }
 
+TEST(LightRigTest, CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn)
+{
+    // A rig holds DESCRIPTIONS, so the only two things that can decide "this light casts" are the entry's own field and
+    // the rig-level verb that marks the first directional entry. The presets must stay silent: a shadow is a whole
+    // extra depth pass, and a preset that quietly turned it on would decide that for every host that adds it.
+    auto plain = intrusive_ptr<Scene>(new Scene());
+    LightRig::studio().addTo(*plain);
+    ASSERT_EQ(plain->lights().size(), 3u) << "one ambient fill plus a key and a fill light";
+    for (const auto& light : plain->lights()) {
+        EXPECT_FALSE(light->isCastingShadow()) << "a preset that casts nothing leaves the pass out of the picture";
+    }
+
+    // ONE caster, not every directional entry: the built-in shadow pass serves one light (one map per chain), so the
+    // rig marks the light that pass would be built for.
+    auto casting = intrusive_ptr<Scene>(new Scene());
+    LightRig::studio().castsShadow().addTo(*casting);
+    ASSERT_EQ(casting->lights().size(), 3u);
+    int casters = 0;
+    for (const auto& light : casting->lights()) {
+        if (!light->isCastingShadow()) {
+            continue;
+        }
+        ++casters;
+        EXPECT_TRUE(light->hasDirection()) << "only a directional or spot light has a light camera the pass can build";
+    }
+    EXPECT_EQ(casters, 1) << "the first directional entry is the rig's caster, and it is the only one";
+
+    // The single-light preset answers the same way, and the mark can be taken back (the verb is a value, not a latch).
+    LightRig single = LightRig::directionalFromView();
+    single.castsShadow();
+    auto lit = intrusive_ptr<Scene>(new Scene());
+    single.addTo(*lit);
+    ASSERT_EQ(lit->lights().size(), 1u);
+    EXPECT_TRUE(lit->lights().front()->isCastingShadow());
+
+    single.castsShadow(false);
+    auto unlit = intrusive_ptr<Scene>(new Scene());
+    single.addTo(*unlit);
+    ASSERT_EQ(unlit->lights().size(), 1u);
+    EXPECT_FALSE(unlit->lights().front()->isCastingShadow());
+}
+
 namespace
 {
 
@@ -7709,6 +7755,170 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
 
     ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     EXPECT_EQ(reported.size(), 2u) << "the second caster and the point caster are separate reasons";
+}
+
+TEST(PassChainTest, APictureThatShowsNoShadowsBuildsNoneAndSaysNothing)
+{
+    // SHADOWS ARE TWO ANSWERS: the light states which shadow it wants (Light::setCastShadow + ShadowSettings), the
+    // PICTURE states whether it shows shadows at all (BuiltinPipelineDesc::shadows). The default picture shows them, so
+    // a gap is reported in its own words; the suppressed picture builds nothing, nominates nobody, and reports nothing -
+    // telling a host its picture is unshadowed when it ASKED for that would be the one thing a diagnostic must not do.
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    auto sun  = Light::createDirectional();
+    auto fill = Light::createDirectional();
+    sun->setCastShadow(true);
+    fill->setCastShadow(true);
+    content->addLight(sun);
+    content->addLight(fill);
+
+    BuiltinPipelineDesc options;
+    options.camera  = cam.get();
+    options.content = content;
+
+    auto shadowed = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(shadowed, nullptr);
+    EXPECT_NE(shadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "the default picture honours the light's request";
+    ASSERT_EQ(reported.size(), 1u) << "one map per chain: the second caster is the gap it names";
+
+    reported.clear();
+    options.shadows = false;
+    auto unshadowed = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(unshadowed, nullptr) << "a picture that shows no shadows is still a picture";
+    EXPECT_EQ(unshadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "no map, so no pass to fill it";
+    EXPECT_TRUE(reported.empty()) << "the request the picture itself switched off is not a gap";
+    EXPECT_NE(unshadowed->presentingPass(), nullptr) << "the content is still drawn - just without its shadow";
+}
+
+TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
+{
+    // A swap chain's sample count belongs to the platform, so a multisampled forward picture is an OFF-SCREEN target
+    // plus a copy - and the recipe must point the chain at the pass that DRAWS, or a shading mode would land on the
+    // copy (which has one triangle and no geometry to shade).
+    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    backend->capability_max_samples = 4;
+    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    BuiltinPipelineDesc options;
+    options.camera  = cam.get();
+    options.content = content;
+    options.samples = 4;
+
+    auto picture = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(picture, nullptr) << "4 samples is inside what this device offers";
+    EXPECT_TRUE(reported.empty());
+
+    const RenderTarget* const target = picture->target(BuiltinPipeline::kPictureTarget);
+    ASSERT_NE(target, nullptr) << "the recipe publishes the picture it bakes";
+    EXPECT_EQ(target->samples(), 4u) << "the target states the count the request asked for";
+    EXPECT_TRUE(target->hasColor());
+    EXPECT_TRUE(target->hasDepth()) << "the picture is a whole frame's drawing: it needs its own depth, not another's";
+
+    ASSERT_NE(picture->picturePass(), nullptr);
+    ASSERT_NE(picture->presentingPass(), nullptr);
+    EXPECT_EQ(picture->picturePass(), picture->pass(BuiltinPipeline::kMainRole)) << "the pass that draws is the picture";
+    EXPECT_NE(picture->presentingPass(), picture->picturePass()) << "the window cannot be multisampled: a copy shows it";
+    EXPECT_EQ(picture->presentingPass()->renderTarget(), nullptr) << "the copy draws into the window";
+    EXPECT_EQ(picture->picturePass()->renderTarget(), target) << "the pass that draws into the picture owns it";
+
+    // A mode is a per-geometry override, so it has to land on the pass with geometry - not on the copy.
+    ASSERT_TRUE(picture->setShadingMode(ShadingMode::Flat));
+    EXPECT_NE(picture->picturePass()->programOverride(), nullptr);
+    EXPECT_EQ(picture->presentingPass()->programOverride(), nullptr);
+
+    // One sample is the old shape: the window pass IS the picture, and nothing is baked.
+    options.samples    = 1;
+    auto single_sample = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(single_sample, nullptr);
+    EXPECT_TRUE(reported.empty());
+    EXPECT_EQ(single_sample->target(BuiltinPipeline::kPictureTarget), nullptr);
+    EXPECT_EQ(single_sample->presentingPass(), single_sample->pass(BuiltinPipeline::kMainRole));
+}
+
+TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
+{
+    // The deferred path rasterises geometry ONCE into the G-buffer and shades in a full-screen pass, so resolving the
+    // G-buffer would average computed colours rather than shade per sample. The build refuses with a reason instead of
+    // drawing at another count - and a mode that only the geometry pass can express builds FORWARD (effectivePath), so
+    // that request is a forward picture and may be multisampled.
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    BuiltinPipelineDesc deferred;
+    deferred.camera           = cam.get();
+    deferred.content          = content;
+    deferred.path             = ShadingPath::Deferred;
+    deferred.offscreen_width  = 64;
+    deferred.offscreen_height = 64;
+    deferred.samples          = 4;
+
+    EXPECT_EQ(BuiltinPipeline::build(engine.get(), deferred), nullptr) << "a deferred picture cannot shade per sample";
+    ASSERT_EQ(reported.size(), 1u);
+    EXPECT_EQ(reported[0].code, String(u8"engine.recipe.msaa_refused"));
+    EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
+    EXPECT_NE(reported[0].message.find(u8"forward"), vn::String::npos) << "the sentence says what to build instead";
+
+    // The same request whose mode only the geometry pass can express is built for the FORWARD path, and that picture
+    // may be multisampled: the refusal follows the path that is BUILT, not the one that was named.
+    reported.clear();
+    deferred.mode = ShadingMode::Unlit;
+    auto forward  = BuiltinPipeline::build(engine.get(), deferred);
+    ASSERT_NE(forward, nullptr);
+    EXPECT_TRUE(reported.empty());
+    EXPECT_NE(forward->target(BuiltinPipeline::kPictureTarget), nullptr) << "the forward picture was baked and is shown";
+}
+
+TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)
+{
+    // ASK BEFORE ASKING IT TO BUILD: a count above the limit the device states is refused here, once, carrying the pair
+    // a host acts on - instead of leaving a chain whose picture target the device refuses on every frame.
+    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    backend->capability_max_samples = 2;
+    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    BuiltinPipelineDesc options;
+    options.camera  = cam.get();
+    options.content = content;
+    options.samples = 4;
+
+    EXPECT_EQ(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_EQ(reported.size(), 1u);
+    EXPECT_EQ(reported[0].code, String(u8"engine.recipe.samples_above_limit"));
+    EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
+    ASSERT_TRUE(reported[0].limit.has_value()) << "a report about a limit carries the numbers a host acts on";
+    EXPECT_EQ(reported[0].limit->requested, 4u);
+    EXPECT_EQ(reported[0].limit->supported, 2u);
+
+    // The count the device DOES offer builds (the refusal is about the pair, not about multisampling as such).
+    reported.clear();
+    options.samples = 2;
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    EXPECT_TRUE(reported.empty());
 }
 
 /**

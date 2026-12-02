@@ -1,7 +1,7 @@
 # graphics rendering: targets, MSAA, image sources, colour, shading, shadows, background
 
 > **Status**: current
-> **Last verified**: 2026-11-27
+> **Last verified**: 2026-12-02
 > **Scope**: targets, MSAA, image sources, colour space, shading, shadows and the background.
 > **Sources**: `RenderTarget.hpp` / `ImageInput.hpp` / `Sampler.hpp` / `ShaderProgram.hpp` /
 > `ShaderAbi.hpp` / `Light.hpp` / `BuiltinShaders.hpp` / `PassChain.hpp`.
@@ -35,7 +35,11 @@ This file defines the current design of graphics rendering: targets, MSAA, image
 2.4 **Colour goes into types**: `Colorf` linear light, `Color` sRGB encoding, one named pair of conversions.
 2.5 **Shading is a thin interface**: GLSL source + typed entry points; `ShaderAbi` is the only contract between C++ and GLSL.
 2.6 **A shadow is an ordinary pass**: the light declares it, the chain builds a depth-only pass, there is no engine-level shadow subsystem.
-2.7 **Four homes for the shadow**: the request is on the light (`Light::setCastShadow` + `ShadowSettings`), the identity on the image (`RenderTarget::setShadowOf` and `setProducerViewProjection`, the plan only copies it into `CompiledPass::shadow`), the convention in the built-in ABI (`VineShadowBlock` and the shadow terms, an optional variant), the composition in the preset (`BuiltinPipeline`'s recipe). The engine core's `PassDesc` has no shadow field (see D5).
+2.7 **Five statements for the shadow, and each has ONE home**: the REQUEST on the light (`Light::setCastShadow` + `ShadowSettings`: which light, at what resolution, with what bias), the SHOW FLAG on the picture (`BuiltinPipelineDesc::shadows`: whether this chain draws shadows at all), the IDENTITY on the image (`RenderTarget::setShadowOf` and `setProducerViewProjection`, the plan only copies it into `CompiledPass::shadow`), the CONVENTION in the built-in ABI (`VineShadowBlock` and the shadow term, an optional variant) and the COMPOSITION in the recipe (`BuiltinPipeline`). The engine core's `PassDesc` has no shadow field (see D5).
+
+  **The picture says whether it SHOWS them** (`BuiltinPipelineDesc::shadows`, 2026-12-02, backlog `S8`): the light's request is a fact about the CONTENT, which outlives any one chain and may be drawn by two chains that want different shadows. `false` builds no pass, nominates no caster and reports none of the three gaps below - a suppressed picture is an answer, not a hole. It is a build decision: the map is a declared INPUT of the pass that samples it, so switching it is a rebuild, not a live switch (`PassChain::setPassEnabled` is for leaf passes).
+
+  **The edge is smoothed in the TERM** (2026-12-02): the shadow term averages a 3 x 3 grid of taps one texel apart, and the texel comes from `textureSize(vn_shadow_map, 0)` - so the ABI block states nothing extra for it, and the depth bias still applies per comparison. A shadow edge is COMPUTED by the fragment stage, so a multisampled colour attachment cannot resolve it: MSAA smooths geometry edges and leaves the shadow's staircase alone (`N16`).
 
   **The built-in shadow pipeline's capability boundary** (the one `BuiltinPipeline::build` builds, not the pass model's ceiling):
   - **One image**: each chain builds one shadow map, serving **one light** — the first enabled, `isCastingShadow`, buildable directional or spot light in the content. A second casting light gets no map.
@@ -376,6 +380,28 @@ two had already declared the target filled), and the second silenced a report a 
   wiring check reads declarations even for a row that does not run, so an untested shape is still reported). The
   full-screen gate is a PREDICTION about a source that has not resolved yet; `N15` states what it can and cannot know.
 
+2.17 **Anti-aliasing is a FORWARD recipe field, and the deferred recipe refuses it** (`G1` / `G4` / `G8` / `G10`; `S9`,
+2026-12-02): `BuiltinPipelineDesc::samples` (1 = off) states how many samples per pixel the picture is drawn with, and
+the recipe answers in exactly one way per path.
+- **Forward, `samples > 1`**: the chain bakes an OFF-SCREEN picture (RGBA8 colour + its own D24 depth), draws the
+  content, the background and the transparent scene into it, and shows it through one `present` full-screen copy
+  (`fullscreenCopyProgram`). The chain states the DRAWN pass as its picture pass (`PassChain::setPicturePass`), so a
+  shading mode overrides the pass with geometry to shade instead of the one-triangle copy. A window cannot be
+  multisampled: its image set and sample count belong to the platform (`N3`, `RenderTarget::setSamples`).
+- **Deferred**: REFUSED (`engine.recipe.msaa_refused`, build answers null). Geometry is rasterised ONCE into the
+  G-buffer and the lighting pass is full-screen, so resolving the G-buffer would average COMPUTED colours rather than
+  shade per sample. A Deferred request that a non-Lit mode builds FORWARD (`effectivePath`) is a forward picture and IS
+  multisampled - the refusal follows the path that is built, not the one that was named. The deferred answers to edge
+  smoothing are a 2x SSAA composite or a post-process filter (backlog `S9`).
+- **The device is asked first**: a count above `Capabilities::limits.max_samples` is refused at BUILD time
+  (`engine.recipe.samples_above_limit`, carrying the requested / supported pair) when the engine already holds a
+  device. With no device yet nothing is claimed, and the device's own refusal when it builds the target
+  (`vk.target.samples_above_limit`) is the answer - which is also where a number that is not a legal sample count is
+  refused.
+- **Cost, stated rather than assumed**: 4 x at 1080p is about 80 MB of colour + depth attachments, one resolve per pass
+  that writes the picture, and one extra full-screen draw. It is a build decision (the shape is part of every pipeline
+  keyed by it), not a live switch.
+
 ## 3. Features
 
 ### 3.1 Targets
@@ -397,6 +423,7 @@ two had already declared the target filled), and the second silenced a report a 
 | F8 | Depth resolve | The MS image is a depth attachment only; the resolve image is single-sampled, `sample0` is not averaged; a backend that cannot resolve depth refuses "multisampled + sampleable depth", and **borrowed depth + multisampling** is refused by every backend. |
 | F9 | Picture definition | `picture()` / `depthPicture()`: readback, sampling, lending and promotion all go through it. |
 | F10 | Limit | `Capabilities::limits.max_samples` is a **count** (a legal count is a power of two); a count the device cannot build is **refused** (`SamplesUnsupported`, reported once), never lowered. |
+| F32 | Recipe field | `BuiltinPipelineDesc::samples` (forward only; 1 = off): the chain bakes an off-screen multisampled picture (RGBA8 + its own D24) and presents it through a `present` full-screen copy, naming the DRAWN pass as the picture pass; a Deferred request is refused (`engine.recipe.msaa_refused`), and so is a count above the device's limit (2.17). |
 
 ### 3.3 Image sources
 
@@ -428,7 +455,7 @@ two had already declared the target filled), and the second silenced a report a 
 | F21 | Built-in programs | forward / flat / gbuffer / deferred lighting / shadowed; `builtin_<role>.<stage>`. |
 | F22 | ABI | Vertex locations, `VinePushRange` (the 128 B projection + model-view a content draw hands its program, and the whole host-program contract - see `graphics-shader-params.md` §2.8) / `VineDrawBlock` / `VineMaterialBlock` / `VineShadowBlock`. |
 | F23 | Transparency | TWO INPUTS, ONE RULE: the magnitude is the drawable's `opacity` × the material's own alpha × the base map's alpha, and the material's `AlphaMode` says what that product means (Opaque ignores it, Mask thresholds it, Blend uses it as the output alpha) - sorting and shading read the same pair (`graphics-material.md` §2.7). Blending is not a pipeline constant: `blendEnable` is baked false and switched per draw through `VK_EXT_extended_dynamic_state3` (`StateCommands`), and a draw in the transparent queue that authored no blend resolves to the default pair ENABLED (`resolveRenderState(..., transparent)`) - so the classification the sort used is the one that opens the blend. |
-| F24 | Shadows | `Light::setCastShadow` + `ShadowSettings{resolution, bias}`; the light camera is derived by `directionalShadowMatrix` (orthographic) / `spotShadowMatrix` (perspective). **One map per chain, one light (the first buildable directional or spot light)**, point lights unsupported (see 2.7). |
+| F24 | Shadows | `Light::setCastShadow` + `ShadowSettings{resolution, bias}`; `BuiltinPipelineDesc::shadows` is the PICTURE's show flag (off builds no pass and reports no gap). The light camera is derived by `directionalShadowMatrix` (orthographic) / `spotShadowMatrix` (perspective), and the shading term averages a 3 x 3 tap grid. **One map per chain, one light (the first buildable directional or spot light)**, point lights unsupported (see 2.7). |
 | F26 | Line width | `StateNode::setLineWidth` / `RenderPass::setLineWidthOverride`: the width of **line primitives** (`Topology::Lines`), framebuffer pixels, dynamic state (`vkCmdSetLineWidth`) so no rebuild; `wideLines` is a required device feature, the limit is the device's `lineWidthRange` (`Capabilities::limits.max_line_width`), the floor 1.0. It does **not** widen `PolygonMode::Line` wireframe edges. |
 | F29 | Background | `BuiltinPipelineDesc::background` (`BackgroundOptions{map, world_to_map}`): the chain builds the SDK's unit direction box, its material, its scene and its pass; the pass is `skybox` at stage `Transparent` order `-1` (after the shading, before the transparent content), keeps its target, tests depth and writes none. A null map builds the row DISABLED, and `BuiltinPipeline::setBackgroundMap(map)` / `pass(BuiltinPipeline::kBackgroundRole)` are the install and the switch. |
 | F30 | Background program + state | `skyboxProgram()` (direction lookup at the far plane, centred on the eye, scaled to an orthographic window) and `skyboxRenderState()` (`DepthState{test, !write, LessEqual}` + `CullMode::Front`). A host that draws its own sky states both; the chain's background states them for it. |
@@ -464,6 +491,9 @@ two had already declared the target filled), and the second silenced a report a 
 | `ShaderStage{type, source, entryPoint}` | Stage |
 | `attributeLocation()` / `Vine*Block` | ABI |
 | `Light::setCastShadow()` / `isCastingShadow()` / `shadowSettings()` / `setShadowResolution()` / `setShadowBias()` | Light |
+| `LightRig::castsShadow()` / `LightRig::Entry::casts_shadow` | The rig's caster: one verb for "the key light casts", one field for an entry stated by hand (no preset casts on its own) |
+| `BuiltinPipelineDesc::shadows` | Whether the picture shows the shadows its lights ask for (a build decision) |
+| `BuiltinPipelineDesc::samples` / `BuiltinPipeline::kPictureTarget` | Samples per pixel of a forward picture, and the target it bakes (2.17) |
 | `directionalShadowMatrix(light, box, ...)` | Light camera (directional, orthographic) |
 | `spotShadowMatrix(light, box, ...)` | Light camera (spot, perspective, eye at the light position, cone angle = outer cone angle × 1.02) |
 | `RenderTarget::shadowOf()` / `setShadowOf()` | Shadow-target declaration |
@@ -515,7 +545,7 @@ two had already declared the target filled), and the second silenced a report a 
 | N5 | `Sampler` is a cache key: its fields must be finite; NaN makes the cache miss every frame. |
 | N6 | The material's alpha mode and the drawable's opacity are the two halves of one rule: the mode says how alpha is USED, the opacity is its magnitude - never substitute one for the other (`graphics-material.md` N5), and do not read the mode as "the material's own alpha": Opaque ignores the material's alphas, Mask thresholds them, Blend multiplies them into the output. |
 | N7 | Changing one `ShaderAbi` block layout / location means changing C++ and GLSL together. |
-| N8 | Shadow-casting lights are directional and spot (orthographic / perspective light cameras, the same 2D depth map, the same `VineShadowBlock`); **each chain has only one map** — a second casting light gets no map; a point light needs a six-face cube, and `setCastShadow` on a point light builds no pass. The three reasons for not building (second casting light / point light / this path produces no lighting) are reported separately by `BuiltinPipelineBuilder::reportRequestedShadows`, see 2.7 and backlog S6. CSM / PCSS are not done. |
+| N8 | Shadow-casting lights are directional and spot (orthographic / perspective light cameras, the same 2D depth map, the same `VineShadowBlock`); **each chain has only one map** — a second casting light gets no map; a point light needs a six-face cube, and `setCastShadow` on a point light builds no pass. The three reasons for not building (second casting light / point light / this path produces no lighting) are reported separately by `BuiltinPipelineBuilder::reportRequestedShadows`, see 2.7 and backlog S6 — and NONE of them is reported when the picture shows no shadows at all (`BuiltinPipelineDesc::shadows = false`: no pass, no caster, no gap). The map's edge is smoothed by the 3 x 3 tap grid in the shading term, not by multisampling (2.7, `N16`). CSM / PCSS are not done. |
 | N9 | The dynamic state a pipeline declares must cover every item the commands write; an item written but not declared takes the create-info baked value (silently). |
 | N10 | Dynamic state cannot change an enable: switches such as `depthBiasEnable` stay in the pipeline and must be fixed together with the state list, not left to the commands alone. |
 | N11 | Alpha-to-coverage is not stated: a Mask fragment on a multisampled target keeps binary edges. On this backend it is ONE switch (`vkCmdSetAlphaToCoverageEnableEXT`, dynamic under the EDS3 floor), so the obstacle is not the backend - coverage is derived from the fragment's first colour output, which is the material's fact (`graphics-material.md` N6, backlog `T58`). |
@@ -523,6 +553,7 @@ two had already declared the target filled), and the second silenced a report a 
 | N13 | `validatePlan` judges only `ImageInput::byName` entries (a plan has no frame); a target/image identity is judged by the compile that resolves it. Both walk the same `PassDesc::inputs` list, so no input is invisible to one reader and visible to another. |
 | N14 | A background fragment's depth IS the cleared value (`kFarClipZ`) and it writes none: it therefore passes exactly where an empty pixel is still stored, whatever the scene's size or the camera's far plane. |
 | N15 | No declaration-time answer can see a resolved input. A full-screen pass whose declared input a producer does not fill this frame is a writer on paper and announces nothing in fact: the graph carries one superfluous edge (harmless for the picture, and `writesTarget` is never allowed to UNDER-count) while the reader of its target goes unreported. That is the price of deciding an order before any input exists (2.16). |
+| N16 | A shadow edge is COMPUTED by the fragment stage, so a multisampled colour attachment never smooths it: MSAA resolves geometry edges, and the shadow's staircase is smoothed only by the 3 x 3 tap grid in the term (2.7). Turning samples up therefore does not change how soft a shadow looks - and, for the same reason, the tap grid costs nine texture fetches per shadowed fragment whatever the sample count is. |
 
 ## 6. Caveats and Traps
 
@@ -616,6 +647,7 @@ two had already declared the target filled), and the second silenced a report a 
 | T8 | One input list: `PlanTest.TheDescriptionSpellsEveryDeclaredInput` (every identity spelled in one order), `RenderTest.NamedOutputAndInputSlots` (an empty name declares nothing), `RenderPassTest.ObjectTypedOutputAndInputImages` (kinds and declaration order), `OwnedFrameTest.TheOwnedFrameKeepsWhatItsProducersReleased` (a whole target resolves like an imported texture does), `PassChainTest.AShadowThisChainCannotShadeIsReported` (the shadow map appears in the frame table), `PassScheduleTest.AProducerRunsBeforeAConsumerAnnouncedEarlier` (the edge comes from a target identity). |
 | T9 | The background: `VkBackgroundTest.TheBackgroundFollowsTheCameraAndHoldsTheFarPlane` (content 50 units away beats a unit box, and the frame is the map five units from the box's origin), `VkBackgroundTest.AnOrthographicViewKeepsTheShellItsRaysLeaveThrough` (an identity camera never samples the antipodal face), `PassChainTest.ABackgroundIsAChainOwnedPassAboveTheShading` (own scene, own state, row order in the frame table, published by the chain), `PassChainTest.ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap` (the composite, the borrowed depth, the live map switch, the refusal). |
 | T10 | One writer predicate: `PassScheduleTest.TheWriterPredicateIsTheShapeOfTheAnnouncement` (seven pass shapes, `writesTarget()` equals "the announced entry changes its target" including the camera-less clear and the announces-nothing shapes), `PassScheduleTest.AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget` (the order and the resolved wire), `PlanTest.APassThatAnnouncesNothingDoesNotFillItsTarget` (a declared target is not a filled one, and content makes it one), `RenderEngineTest.TheFrameValueIsEveryPassAndEveryDrawTheFrameRan` (a camera-less pass clearing the target a composite samples is ordered first). |
+| T11 | The recipe's shadow switch and multisampling: `PassChainTest.APictureThatShowsNoShadowsBuildsNoneAndSaysNothing` (no pass, no report, the picture still drawn) / `ADeferredPictureRefusesToBeDrawnMultisampled` (the refusal, and a Deferred request built forward for its mode) / `AMultisampledForwardPictureIsBakedAndPresented` (the baked target's count, the copy as the presenting pass, the drawn pass as the picture pass) / `ASampleCountAboveTheDeviceLimitRefusesTheBuild` (the requested / supported pair), `LightRigTest.CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn`, `EmbeddedShadersTest.TheShadowTermAveragesATapGridBecauseMultisamplingCannotSmoothIt`, and the device witness `VkMsaaTest.AMultisampledPictureIsWhatTheFullScreenCopyShows` (the resolved MS picture is what the copy samples). |
 
 ## 9. Status and Evolution
 

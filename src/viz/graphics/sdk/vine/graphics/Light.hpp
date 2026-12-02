@@ -36,9 +36,9 @@ enum class LightType
  * - `resolution` and `bias` are consumed by the renderers that build and sample a shadow map.
  *
  * @note
- * - There is deliberately NO sampling-filter knob: the shadow term does one depth compare (see
- *   ShaderAbi.hpp's VineShadowBlock), so a filter setting would change nothing while reading as if it
- *   did. A filter arrives together with the implementation that honours it, not before.
+ * - There is deliberately NO sampling-filter knob: the shadow term averages a fixed 3 x 3 tap grid
+ *   (BuiltinShaders' shadow term, ShaderAbi.hpp's VineShadowBlock), so a filter setting would read as if it could
+ *   choose something. A variable filter arrives together with the implementation that honours it, not before.
  */
 struct VN_GRAPHICS_API ShadowSettings {
     uint32_t resolution = 1024;   // Shadow-map side length in texels.
@@ -286,6 +286,8 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
      *   DIRECTIONAL or SPOT light of the content it was given (a directional light gets an orthographic light
      *   camera, a spot a perspective one taken from its cone; further casters, and content rendered by passes it
      *   did not create, stay unshadowed and are reported on the host's diagnostic channel).
+     * - The picture decides whether it SHOWS shadows at all: with BuiltinPipelineDesc::shadows false no pass is built
+     *   for any request, and nothing is reported - the request is left standing for the next picture that shows it.
      * - A POINT light has no pass yet (it needs six faces of one shadow - see backlog S6), so setting this on one
      *   has no effect and is reported.
      * - The engine itself schedules nothing: a shadow pass is an ordinary registered pass at

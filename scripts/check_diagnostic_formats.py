@@ -41,7 +41,7 @@ REPORT_NAMES = ("reportDiagnostic", "reportEngineProblem", "noteProblem")
 # The functions that BUILD a diagnostic, so a code stated there is a use even though no report call mentions it. Keyed
 # by the names this tree has; a builder added later belongs in this tuple (the family is "takes the cause, returns or
 # fills the diagnostic", and the registry's other half still catches a code that stops being stated).
-CODE_BUILDER_NAMES = ("deviceDiagnostic", "backendDiagnostic", "targetDiagnostic", "compileProblem", "wiringProblem", "engineProblem", "refuse")
+CODE_BUILDER_NAMES = ("deviceDiagnostic", "backendDiagnostic", "targetDiagnostic", "compileProblem", "wiringProblem", "engineProblem", "reportBuildRefusal", "refuse")
 # Functions whose whole body IS the cause-to-code table (a switch with no `default`), so each `return u8"..."` states a
 # code. Kept apart from the builders because these return the code, not a diagnostic - but the registry's two-way rule
 # is the same one.

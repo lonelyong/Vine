@@ -51,7 +51,7 @@ Both sides need one clear division.
 ### 2.2 The two API layers
 
 **The fast layer** (`RenderControl` / `Viewer`): `viewerOptions()` / `setViewerOptions()` / `setShadingMode()` / `release(view)` / `view()` / `isActive()` / `takeArea()`.
-`ViewerOptions` is a value: `path`, `mode`, `gizmo` / `stats`, `offscreen_width/height`, `layer_mask`.
+`ViewerOptions` is a value: `path`, `mode`, `gizmo` / `stats`, `offscreen_width/height`, `layer_mask`. The graphics recipe's `shadows` and `samples` are NOT fields here yet, and deliberately so: both are chain REBUILDS rather than live switches, so they arrive together with the command that rebuilds (backlog `S8` / `S9`, `N8`).
 
 **The low level** (the graphics SDK): `BuiltinPipeline::build(engine, desc)` for one of the two built-in pictures, or a `PassChain` of the host's own (`addPass` / `apply`); then `view()->setChain(chain)`, `surface()->present(pass)`, `view()->setManipulator(...)`.
 
@@ -198,6 +198,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | N5 | `Presenting` ⟺ a frame is already in the surface; before that the area stays hidden. |
 | N6 | The public surface has one configuration entry: `ViewerOptions` or `PassChain`, not both. |
 | N7 | With no host request the default chain comes from `Viewer::takeArea()`; with a host main pass it is not built. |
+| N8 | `ViewerOptions` states what the VIEWER can turn into a chain, not every field of `BuiltinPipelineDesc`: `shadows` and `samples` are absent because switching either rebuilds the chain (a shadow map is a declared input; the sample count is the picture target's shape), and a rebuild belongs to the command that asks for it (backlog `S8` / `S9`). A host that needs them today builds its own chain (`BuiltinPipeline::build`) and adopts it. |
 
 ## 6. Caveats and Traps
 

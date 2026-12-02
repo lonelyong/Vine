@@ -17,7 +17,7 @@ namespace vn::app_shell
 /// Constants, not scattered literals: the ribbon installs buttons for the same names (see AppShellUi.cpp), so a
 /// rename happens here once. Two dimensions: the pipeline commands switch the structural path, the shading commands
 /// switch a feature of the FORWARD pipeline, and the two planned-feature commands are UI placeholders that refuse
-/// until the graphics layer grows their seam (see .ai/backlog/graphics.md).
+/// until the viewer's request carries their field (see .ai/backlog/graphics.md).
 inline constexpr const char8_t* kShadingModeLitCommand       = u8"set_shading_lit";
 inline constexpr const char8_t* kShadingModeFlatCommand      = u8"set_shading_flat";
 inline constexpr const char8_t* kShadingModeUnlitCommand     = u8"set_shading_unlit";
@@ -342,11 +342,13 @@ class SetPipelineDeferredCommand : public RenderPipelineCommand
  * @brief Common part of the PLANNED-feature commands: the button exists, the operation does not.
  *
  * @details
- * - Shadows and anti-aliasing are stated GOALS, not shipped capabilities: a shadow is requested by the LIGHT today
- *   (`PassChain.hpp`: "Shadows are NOT here"), and anti-aliasing has no chain-level seam at all (a multi-sampled
- *   off-screen target plus its resolve). The two buttons make the planned place visible; they refuse from
- *   availability() AND from the body, with the reason in the tooltip, so nothing pretends to work.
- * - When the seam lands, the command becomes a real one; the name and the button stay.
+ * - Both graphics SEAMS exist (2026-12-02) and neither is a live switch: a shadow map is a declared input of the pass
+ *   that samples it (`BuiltinPipelineDesc::shadows`, and the light asks for it), and multisampling changes the picture's
+ *   own target shape (`BuiltinPipelineDesc::samples`) - so switching either REBUILDS the view's chain. That rebuild is
+ *   what is missing here: the request a viewer carries (`ViewerOptions`) has no field for either yet (backlog `S8` /
+ *   `S9`). The two buttons make the planned place visible; they refuse from availability() AND from the body, with the
+ *   reason in the tooltip, so nothing pretends to work.
+ * - When those fields land, the commands become real ones; the names and the buttons stay.
  */
 class PlannedFeatureCommand : public vn::appfw::Command
 {

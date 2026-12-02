@@ -45,6 +45,25 @@
   `BuiltinPipeline::build` skips the no-op `Lit` restate and answers null instead of a picture it could not express.
   Witnesses: `ChainRegistrationTest.ARoleNamesOnePassAndASecondDeclarationUnderItIsRefused`,
   `ChainRegistrationTest.AnOverlayMayReadANameAPassDeclaredAfterItPublishes`.
+- **Implemented 2026-12-02 (S8 / S9 - the picture's two switches)**: `BuiltinPipelineDesc::shadows` is the PICTURE's show
+  flag while the light keeps the request (`Light::setCastShadow` + `ShadowSettings`): `false` builds no shadow pass,
+  nominates no caster, and reports none of the three gaps (`reportRequestedShadows` returns early) - a suppressed
+  picture is an answer, not a hole. `LightRig::castsShadow()` marks the rig's FIRST directional entry
+  (`Entry::casts_shadow`), no preset casts on its own, and MeshStudio's view opts in (`studio().castsShadow()`). The
+  shadow term now averages a 3 x 3 tap grid whose spacing is `textureSize(vn_shadow_map, 0)`, so `VineShadowBlock` is
+  unchanged - a computed edge is never resolved by MSAA (`graphics-rendering.md` 2.7 / N16).
+  `BuiltinPipelineDesc::samples` (forward only, 1 = off) bakes an off-screen picture (RGBA8 + D24) and shows it through a
+  `present` copy, stating the DRAWN pass as `picturePass`; the Deferred path refuses it (`engine.recipe.msaa_refused`)
+  and a count above the device's limit is refused at build time (`engine.recipe.samples_above_limit`, carrying the
+  requested / supported pair). The baked picture is the named target `BuiltinPipeline::kPictureTarget` (`"picture"`).
+  **Trap**: a bare `RenderEngine` answers `Capabilities{}` (`max_samples` = 1), and a chain is often built BEFORE a
+  device exists - so the recipe's limit pre-check only runs when `engine->device() != nullptr`, and the device's own
+  refusal is the answer otherwise.
+  Witnesses: `PassChainTest.APictureThatShowsNoShadowsBuildsNoneAndSaysNothing` /
+  `ADeferredPictureRefusesToBeDrawnMultisampled` / `AMultisampledForwardPictureIsBakedAndPresented` /
+  `ASampleCountAboveTheDeviceLimitRefusesTheBuild`, `LightRigTest.CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn`,
+  `EmbeddedShadersTest.TheShadowTermAveragesATapGridBecauseMultisamplingCannotSmoothIt`, and on a device
+  `VkMsaaTest.AMultisampledPictureIsWhatTheFullScreenCopyShows`.
 - **One mesh-append vocabulary (private)**: `detail::appendTriangulation` / `detail::appendBox` (`src/MeshAppend.hpp`) copy a `vn::geom::spatial::Triangulationf` into authoring arrays, re-basing the indices and applying a rotation plus offset; `FpsOverlay` (bars) and the axes marker (arrows) therefore read geom's one definition of each solid.
 - **A box, quad or triangle needs no hand-written vertex**: `geometryFromShape()` takes `models::Box` / `QuadMesh` / `TriangleMesh`, tessellates, and states the indexed draw itself; the raw `packAttribute` path is for a custom channel (e.g. a vec3 cube-map texcoord) or an in-place rewrite only.
 - **A coordinate frame is `makeAxesMarker(AxesStyle)`** (`AxesMarker.hpp`): ONE geometry, ONE primitive, arrows told apart by vertex colour (white diffuse material), and a bounded prototype cache keyed on the exact style - every marker of a style reads the same vertex/index/colour buffers, so N markers cost N draws and ONE upload. `axis_mask` is a build parameter; `AxisGizmo` is its first caller (one node, one draw) and adds the shading itself: an ambient floor (0.45) plus a camera-locked key light (0.75) in its own scene, because a HUD scene otherwise gets only the backends' 0.15 ambient fallback and the arrows read as flat silhouettes.

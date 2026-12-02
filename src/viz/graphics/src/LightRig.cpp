@@ -55,6 +55,19 @@ LightRig LightRig::directionalFromView(const vn::math::Vec3d& direction)
     return rig;
 }
 
+LightRig& LightRig::castsShadow(bool cast)
+{
+    // The FIRST directional entry: that is the light the built-in shadow pass would serve (see the header), so one
+    // verb states the whole rig's answer instead of a per-entry index a caller would have to know.
+    for (Entry& entry : lights_) {
+        if (entry.directional) {
+            entry.casts_shadow = cast;
+            break;
+        }
+    }
+    return *this;
+}
+
 void LightRig::addTo(Scene& scene) const
 {
     for (const Entry& entry : lights_) {
@@ -64,6 +77,9 @@ void LightRig::addTo(Scene& scene) const
         }
         light->setColor(entry.color);
         light->setIntensity(entry.intensity);
+        // The entry's own statement, not a rig-wide guess: castsShadow() marks the first directional entry, and an
+        // entry stated by hand says what it means (see Light::setCastShadow).
+        light->setCastShadow(entry.casts_shadow);
         scene.addLight(std::move(light));
     }
 }
