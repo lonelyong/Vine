@@ -341,7 +341,7 @@ src/apps/<id>/
 | --- | --- | --- |
 | `vn_begin_product` | states the product id once for a product root | inherited by its subtree |
 | `vn_add_product` | builds GUI or console front end from the inherited id | subsystem, executable name, install rule |
-| `vn_add_plugin` | builds and installs a content plugin | product root inherited from `vn_begin_product` |
+| `vn_add_plugin` | builds and installs a content plugin; returns the target `vn_plugin_<short_name>` | product root inherited from `vn_begin_product`; the module file keeps `<short_name>` |
 
 ### 4.3 The reference product's own interfaces
 

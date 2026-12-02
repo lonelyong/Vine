@@ -11,9 +11,10 @@
 #                   [PRIVATE_TARGETS <target>...] [PRIVATE_FILES <file>...])
 #
 # @param target_name_var  Name of the variable that receives the plugin target's name; may be "". The target is
-#                         `vn_plugin_<short_name>`, never the short name itself (see the target_naming note below).
+#                         `<VN_PLUGIN_TARGET_PREFIX><short_name>`, never the short name itself (see the note at
+#                         `set(target_name ...)`).
 # @param short_name       The plugin's name: the module file's base name, the plugin root's private directory and the
-#                         name `PluginManager` reports. The CMake target carries the reserved `vn_plugin_` prefix.
+#                         name `PluginManager` reports. The CMake target carries the reserved prefix.
 # @param PRIVATE_TARGETS  Same-tree libraries the plugin loads but does not link (a dlopen'd helper). Copied into the
 #                         plugin's private directory like the derived ones; an SDK-exported target is refused.
 # @param PRIVATE_FILES    Data the plugin owns (shaders, tables): copied into the plugin's private directory.
@@ -140,6 +141,11 @@ function(_vn_deploy_private_files target_name short_name private_dir install_dir
 endfunction()
 
 function(vn_add_plugin target_name_var short_name)
+    if(NOT DEFINED VN_PLUGIN_TARGET_PREFIX)
+        message(FATAL_ERROR
+            "vn_add_plugin(${short_name}): VN_PLUGIN_TARGET_PREFIX is undefined; include VineProductHelper.cmake "
+            "first - it owns the reserved plugin target namespace (apps-product-template.md 2.10)")
+    endif()
     cmake_parse_arguments(ARG "NO_INSTALL" "PRODUCT" "PRIVATE_TARGETS;PRIVATE_FILES" ${ARGN})
     # Inside a product root the domain is the directory's, so PRODUCT is inherited and never repeated (G1). The two
     # directions are checked here rather than trusted: a plugin that names another product would install itself into
@@ -198,14 +204,14 @@ function(vn_add_plugin target_name_var short_name)
     # Resource files
     file(GLOB_RECURSE rc_file_list LIST_DIRECTORIES false *.rc *.qrc)
 
-    # The target is `vn_plugin_<short_name>`, never the short name itself. A front end's executable is named after the
-    # product id or NAME (`bin/meshstudio`), and the ninja generator publishes a file alias for every output basename:
-    # a target spelled `meshstudio` is shadowed by `bin/meshstudio`, so `ninja meshstudio` silently builds the
-    # executable and leaves the plugin stale. The prefix is a reserved namespace - a product id or a front-end NAME may
-    # not start with it (VineProductHelper.cmake) - which keeps the two spellings apart by construction instead of by a
-    # rule each caller has to remember. Consumers use the name this call returns, never the short name
+    # The target is `<VN_PLUGIN_TARGET_PREFIX><short_name>`, never the short name itself. A front end's executable is
+    # named after the product id or NAME (`bin/meshstudio`), and the ninja generator publishes a file alias for every
+    # output basename: a target spelled `meshstudio` is shadowed by `bin/meshstudio`, so `ninja meshstudio` silently
+    # builds the executable and leaves the plugin stale. The prefix is the namespace VineProductHelper.cmake reserves -
+    # a product id or a front-end NAME may not start with it - which keeps the two spellings apart by construction
+    # instead of by a rule each caller has to remember. Consumers use the name this call returns, never the short name
     # (apps-product-template.md 2.10).
-    set(target_name "vn_plugin_${short_name}")
+    set(target_name "${VN_PLUGIN_TARGET_PREFIX}${short_name}")
 
     # MODULE: a loadable DLL that is not linked against (no import library).
     add_library(${target_name} MODULE ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})

@@ -22,6 +22,13 @@
 # The id is handed down as the variable `VN_PRODUCT_ID` in this directory's scope: a subdirectory (and its
 # subdirectories) inherits it, a sibling does not. Nesting is refused - a product root inside another product root
 # would state two domains for the same plugins.
+#
+# The CMake target namespace reserved for content-plugin targets. `vn_add_plugin()` creates every plugin target as
+# `<prefix><short_name>`; a product id or a front-end NAME may not start with it, because the executable file would then
+# carry the same spelling and ninja's output alias would shadow the plugin target. One definition, two rules that must
+# agree - the creator and the refusal read the same string (apps-product-template.md 2.10).
+set(VN_PLUGIN_TARGET_PREFIX "vn_plugin_")
+
 function(vn_begin_product product_id)
     if(DEFINED VN_PRODUCT_ID AND NOT "${VN_PRODUCT_ID}" STREQUAL "")
         message(FATAL_ERROR
@@ -55,10 +62,10 @@ macro(_vn_require_product_id caller product_id)
         message(FATAL_ERROR
             "vn_${caller}(): ID '${product_id}' is not a path-safe product id (lower-case letters, digits, '-' and '_')")
     endif()
-    if("${product_id}" MATCHES "^vn_plugin_")
+    if("${product_id}" MATCHES "^${VN_PLUGIN_TARGET_PREFIX}")
         message(FATAL_ERROR
-            "vn_${caller}(): ID '${product_id}' starts with the reserved target prefix 'vn_plugin_', which "
-            "vn_add_plugin() gives a plugin target; the executable file of that id would keep the same name, and "
+            "vn_${caller}(): ID '${product_id}' starts with the reserved target prefix '${VN_PLUGIN_TARGET_PREFIX}', "
+            "which vn_add_plugin() gives a plugin target; the executable file of that id would keep the same name, and "
             "ninja's output alias would shadow the plugin target (apps-product-template.md 2.10)")
     endif()
     get_property(_vn_plugin_names GLOBAL PROPERTY VN_PLUGIN_SHORT_NAMES)
@@ -146,11 +153,12 @@ function(vn_add_product target kind)
     else()
         set(product_name "${target}")
     endif()
-    if("${product_name}" MATCHES "^vn_plugin_")
+    if("${product_name}" MATCHES "^${VN_PLUGIN_TARGET_PREFIX}")
         message(FATAL_ERROR
-            "vn_add_product(${target}): NAME '${product_name}' starts with the reserved target prefix 'vn_plugin_', "
-            "which vn_add_plugin() gives a plugin target; the executable file would carry the same name, and ninja's "
-            "output alias would shadow the plugin target (apps-product-template.md 2.10)")
+            "vn_add_product(${target}): NAME '${product_name}' starts with the reserved target prefix "
+            "'${VN_PLUGIN_TARGET_PREFIX}', which vn_add_plugin() gives a plugin target; the executable file would "
+            "carry the same name, and ninja's output alias would shadow the plugin target (apps-product-template.md "
+            "2.10)")
     endif()
     set_target_properties(${target} PROPERTIES OUTPUT_NAME ${product_name})
 
