@@ -39,10 +39,14 @@ enum class LightType
  * - There is deliberately NO sampling-filter knob: the shadow term averages a fixed 3 x 3 tap grid
  *   (BuiltinShaders' shadow term, ShaderAbi.hpp's VineShadowBlock), so a filter setting would read as if it could
  *   choose something. A variable filter arrives together with the implementation that honours it, not before.
+ * - `bias` is the CONSTANT half of the comparison's bias: the term adds a second, per-fragment term from the depth
+ *   the receiver sweeps (see BuiltinShaders' shadow term), because a perspective map's reverse-Z depth needs a bias
+ *   that grows with the slope where an orthographic one does not. Nothing here has to be set for that half.
  */
 struct VN_GRAPHICS_API ShadowSettings {
     uint32_t resolution = 1024;   // Shadow-map side length in texels.
-    float    bias       = 0.002f; // Depth bias used to avoid self-shadowing.
+    float    bias       = 0.002f; // Depth bias used to avoid self-shadowing (the constant term; the slope term is fixed).
+    float    strength   = 1.0f;   // How much occlusion dims the light: 1 = fully shadowed, 0 = the map changes nothing.
 };
 
 /**
@@ -73,7 +77,8 @@ struct VN_GRAPHICS_API LightValue {
     double      inner_cone_degrees{ 0.0 };                   // Spot cone's full-strength angle (degrees).
     double      outer_cone_degrees{ 0.0 };                   // Spot cone's zero-strength angle (degrees).
     bool        cast_shadow{ false };                        // Light::isCastingShadow: the switch that makes it a caster.
-    float       shadow_bias{ 0.0F };                         // ShadowSettings::bias: the map comparison's depth bias.
+    float           shadow_bias{ 0.0F };                         // ShadowSettings::bias: the map comparison's constant depth bias.
+    float           shadow_strength{ 1.0F };                     // ShadowSettings::strength: how much an occluded pixel is dimmed.
 };
 
 /**
@@ -321,6 +326,13 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
      *             shadowing).
      */
     void setShadowBias(float bias);
+
+    /** @brief Sets how much occlusion dims this light (see ShadowSettings::strength).
+     *
+     * @param strength 1 (the default) hides the light completely in shadow, 0 leaves the map without effect; values
+     *                 between soften the shadow's darkness.
+     */
+    void setShadowStrength(float strength);
 
     /**
      * @brief Gets this light's numbers as one immutable value (see LightValue).

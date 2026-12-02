@@ -59,8 +59,14 @@
  *      `Lost` as 2u - which a 6u host reads as `Outdated` - and `Refused`/`Failed` as the values one place below what
  *      it means. The move splits one answer into the two facts it was carrying: "the chain no longer matches the
  *      surface, rebuild it and draw into it on the next frame" (no host move) versus "the surface is gone" (re-attach).
+ * 7u - two values a module reads gained a field. `TargetDesc::sampled_depth` says whether a shader may read a target's
+ *      depth, and it decides WHICH IMAGES a target owns: a multisampled target that declares its depth unread keeps only
+ *      its sample buffer (no resolve picture, no depth-resolve feature asked for), so a module built against 6u would
+ *      resolve into a picture the host never created and hand a sample buffer to whoever samples the depth.
+ *      `LightValue::shadow_strength` is appended (the shadow block's strength field stopped being the constant 1 a
+ *      backend wrote): a 6u module reads the shorter value and dims every shadow completely whatever the light states.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 6u
+#define VN_RENDER_BACKEND_ABI_VERSION 7u
 
 VN_GRAPHICS_NS_BEGIN
 

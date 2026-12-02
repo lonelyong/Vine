@@ -73,8 +73,10 @@ struct VN_GRAPHICS_API TargetDesc {
     int         width{ 0 };  // Extent in device pixels (0 = not known yet).
     int         height{ 0 }; // Extent in device pixels (0 = not known yet).
     RenderPassCompatibility shape; // Attachment formats, depth, samples and the pass structure.
+    /// Whether a shader may READ the depth (RenderTarget::setDepthPromotion; false for a target that only draws into it).
+    bool sampled_depth{ false };
 
-    /** @brief Compares extent and shape. */
+    /** @brief Compares extent, shape and whether the depth is read. */
     [[nodiscard]] bool operator==(const TargetDesc& other) const noexcept;
 };
 

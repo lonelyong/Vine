@@ -448,7 +448,7 @@ state of its own.
 | `pass(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup and the switch over a leaf pass |
 | `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
 | `BuiltinPipeline::effectivePath(desc)` | Which chain a request assembles (a Deferred request with a non-Lit mode builds Forward) |
-| `BuiltinPipeline::kMainRole` / `kShadowRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
+| `BuiltinPipeline::kMainRole` / `kShadowRole` / `kTransparentRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
 | `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together) |
 
 ### 4.4 `SceneView` / `RenderArea`

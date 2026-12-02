@@ -4,7 +4,10 @@ VN_GRAPHICS_NS_BEGIN
 
 bool TargetDesc::operator==(const TargetDesc& other) const noexcept
 {
-    return width == other.width && height == other.height && shape == other.shape;
+    // The depth's readability is compared BESIDE the shape, not inside it: it is not a pipeline key (a resolve
+    // attachment is dynamic state), while it does decide which images exist - so a promotion change must rebuild, and
+    // two targets that differ only there must not be treated as the same build.
+    return width == other.width && height == other.height && shape == other.shape && sampled_depth == other.sampled_depth;
 }
 
 TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wanted) noexcept

@@ -19,3 +19,7 @@
 #     answer into the two facts it carried - "the chain stopped matching the surface, rebuild it and draw into it on
 #     the next frame" (no host move) versus "the surface is gone" (re-attach).
 6 e343254f5dabc5ae84b7d37d9d3a36f202f3964e3a6b1d45fb000e4bc4222209
+# 7 - the depth a target's plan states may be READ, and the declaration decides which images exist (`TargetDesc::sampled_depth`;
+#     a 6u module would resolve into a picture nobody created); and `LightValue::shadow_strength` is appended (the shadow
+#     block's strength stopped being a constant). Both are values a module reads by value, so the layouts are the surface.
+7 4fdd3551d338422a7a6c8994a28b09c561f3e6873547eeb5488052b9c56d7e12

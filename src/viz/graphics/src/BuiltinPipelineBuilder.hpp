@@ -95,6 +95,23 @@ class BuiltinPipelineBuilder {
     [[nodiscard]] OffscreenExtent offscreenExtent(const BuiltinPipelineDesc& request) const;
 
     /**
+     * @brief Answers whether the device can build the shape this build is about to bake, reporting the refusal.
+     *
+     * @details
+     * - ONE QUESTION, BOTH TERMS: "can this device build the shape I am about to create" has two answers - the sample
+     *   count and the extent - and a build that pre-checks one field while leaving the other to the backend turns the
+     *   rule into a property of whoever wrote the field (see `Capabilities::limits`). Each term reports its own code
+     *   and its own requested / supported pair, so a host can act on either.
+     * - Nothing is claimed before a device exists: `capabilities()` answers the neutral value until there is one, and
+     *   the backend's own refusal is the answer then (a chain may be built before a surface is up).
+     *
+     * @param extent  The size the off-screen targets would be built at (see offscreenExtent).
+     * @param samples The sample count they would be drawn with (1 for a single-sampled build).
+     * @return true when the device can build that shape (or has not stated one yet); false after reporting why not.
+     */
+    bool validateOffscreenShape(const OffscreenExtent& extent, std::uint32_t samples) const;
+
+    /**
      * @brief Reports one request this build REFUSED (the cause is the recipe's, not the device's).
      *
      * @details

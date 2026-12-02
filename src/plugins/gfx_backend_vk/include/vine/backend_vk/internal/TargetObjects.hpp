@@ -53,8 +53,10 @@ inline constexpr vn::graphics::RenderPassKey kSingleSubpassRenderPass{ 1U };
  *   full-screen draw samples and what `readColorImage` copies - while `multisample_colors` /
  *   `multisample_color_views` are the sample buffers, which nothing samples and nothing reads back. The DEPTH is
  *   resolved the same way into `depth_resolve` / `depth_resolve_view` (`sample0`, so multisampling cannot change the
- *   depth a later pass tests against): `depthPicture()` / `depthPictureView()` name whichever depth image is the
- *   PICTURE - the resolve one on a multisampled target, the attachment itself otherwise - and that is what a shader
+ *   depth a later pass tests against) ONLY WHEN THE DEPTH IS DECLARED READABLE (`TargetDesc::sampled_depth`): a
+ *   sample buffer nobody declared readable keeps no second image and no resolve at all. `depthPicture()` /
+ *   `depthPictureView()` name whichever depth image is the PICTURE - the resolve one on a multisampled target, the
+ *   attachment itself otherwise, and NOTHING when the depth is multisampled and unread - and that is what a shader
  *   samples and what a borrower attaches.
  * - DEPTH-ONLY IS A SHAPE. A target with a depth attachment and no colour attachment is the engine's SHADOW MAP and
  *   builds like any other (the rendering info references no colour attachment, and a fragment's outputs are
@@ -214,16 +216,35 @@ struct TargetObjects {
         return static_cast<VkFormat>(desc.shape.device_depth_format.code);
     }
 
-    /** @brief Answers whether this target's SHAPE resolves its depth (multisampled AND depth-attached). */
+    /**
+     * @brief Answers whether this target RESOLVES its depth: multisampled, depth-attached, and declared readable.
+     *
+     * @details
+     * - The declaration (`TargetDesc::sampled_depth`) is the third term on purpose: a picture nobody reads keeps its
+     *   sample buffer, asks for no depth-resolve feature and resolves nothing when a pass ends, so the capability a
+     *   target needs is the one it actually uses.
+     *
+     * @return true when the record owns a single-sample depth picture (see @ref hasDepthResolve).
+     */
     [[nodiscard]] bool resolvesDepth() const noexcept
     {
-        return isMultisampled() && hasDepth();
+        return isMultisampled() && hasDepth() && desc.sampled_depth;
     }
 
     /** @brief Answers whether this target owns a resolved (single-sample) copy of its multisampled depth. */
     [[nodiscard]] bool hasDepthResolve() const noexcept
     {
         return depth_resolve_view != VK_NULL_HANDLE;
+    }
+
+    /**
+     * @brief Answers whether a READER may name this target's depth: a single-sample image exists (see @ref depthPicture).
+     *
+     * @return true for a single-sampled depth, and for a multisampled one whose declaration asked for a picture.
+     */
+    [[nodiscard]] bool hasDepthPicture() const noexcept
+    {
+        return hasDepth() && (!isMultisampled() || hasDepthResolve());
     }
 
     /** @brief Answers whether this target's depth attachment is ANOTHER target's image (see RenderTarget::shareDepth). */
@@ -329,15 +350,18 @@ struct TargetObjects {
      * @note
      * - A BORROWING TARGET OWNS NO PICTURE and answers `VK_NULL_HANDLE`: the image belongs to the lender, which is
      *   also the target a readback reads (see RenderBackend::readDepthImage) and the one a shader samples.
+     * - A MULTISAMPLED DEPTH NOBODY DECLARED READABLE ANSWERS `VK_NULL_HANDLE` TOO: its sample buffer is not an image a
+     *   sampler or a copy may name (see @ref hasDepthPicture), and answering with it would be the one way a caller
+     *   could bind it anyway.
      */
     [[nodiscard]] VkImage depthPicture() const noexcept
     {
-        return depth_borrowed ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve : depth);
+        return (borrowsDepth() || !hasDepthPicture()) ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve : depth);
     }
     /** @brief Gets the view of @ref depthPicture (what a shader samples and what a LENDER hands to a borrower). */
     [[nodiscard]] VkImageView depthPictureView() const noexcept
     {
-        return depth_borrowed ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve_view : depth_view);
+        return (borrowsDepth() || !hasDepthPicture()) ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve_view : depth_view);
     }
 
     /**

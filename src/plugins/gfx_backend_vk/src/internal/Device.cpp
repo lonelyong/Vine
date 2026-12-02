@@ -1329,7 +1329,8 @@ struct Device::Impl {
             }
             // A MAP THAT BORROWS ITS DEPTH OWNS NO PICTURE, so there is nothing for a shader to read: sampling it would
             // bind a null view with the switch on. The borrower's depth belongs to its lender, which is what the pass
-            // that SAMPLES would have to name instead.
+            // that SAMPLES would have to name instead. A multisampled map declared UNREAD has no picture for the same
+            // reason (see TargetObjects::hasDepthPicture): nothing was resolved into one.
             const VkImageView picture = map_entry->depthPictureView();
             if (picture == VK_NULL_HANDLE) {
                 continue;
@@ -4436,6 +4437,12 @@ vn::graphics::DepthReadback Device::readDepthImage(const vn::graphics::ImageRef&
         if (!peek.shape.depth_format.has_value()) {
             return fail(ReadbackStatus::Invalid);
         }
+        if (peek.shape.samples > 1U && !peek.sampled_depth) {
+            // A MULTISAMPLED DEPTH DECLARED UNREAD HAS NO SINGLE-SAMPLE PICTURE TO COPY (RenderTarget::setDepthPromotion):
+            // the only image is the sample buffer, which no copy may name. The answer is permanent for this declaration,
+            // so it is `Unsupported` rather than `NotReady` and is given before the wait.
+            return fail(ReadbackStatus::Unsupported);
+        }
         if (peek.fresh) {
             return fail(ReadbackStatus::NotReady); // built but never drawn: the depth is UNDEFINED
         }
@@ -4477,6 +4484,9 @@ vn::graphics::DepthReadback Device::readDepthImage(const vn::graphics::ImageRef&
     const std::optional<vn::graphics::RenderTarget::DepthFormat> format = images.desc.shape.depth_format;
     if (!format.has_value()) {
         return fail(ReadbackStatus::Invalid); // no depth attachment at all: the request names nothing
+    }
+    if (!images.hasDepthPicture()) {
+        return fail(ReadbackStatus::Unsupported); // a multisampled depth declared unread: nothing was resolved into a picture
     }
     if (images.fresh.load(std::memory_order_relaxed)) {
         return fail(ReadbackStatus::NotReady); // built but never drawn (see the pre-gate check's note)

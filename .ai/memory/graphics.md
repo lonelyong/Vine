@@ -4016,3 +4016,33 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   shape change for its own batch; array-layer/mip floors hold by construction once the extent is bounded.
 - **Trap**: an upstream doc sentence ("every limit is read") is a CLAIM about all consumers; the way to test it is
   to enumerate the places that BUILD the thing the limit bounds, not the places that already read it.
+
+## S8/S9, round two (2026-12-02): the resolve follows the declaration, and a baked picture is 16F
+
+- **The defect**: `TargetObjects::resolvesDepth()` and `TargetTable`'s refusal keyed the depth resolve on the SHAPE
+  (`multisampled && hasDepth`), while `RenderTarget::setSamples`' own doc keyed it on USE ("a depth a shader samples").
+  So the multisampled forward picture resolved a D24 nobody reads, every pass, and a device with colour multisampling
+  but no depth-resolve mode refused the whole picture (`vk.target.multisampled_depth_unsupported`) over a feature it
+  would not have used.
+- **The fix**: the declaration travels in the plan value - `TargetDesc::sampled_depth` (filled from
+  `RenderTarget::isDepthPromoted()`, part of `operator==` so a flip rebuilds), and `resolvesDepth()` reads it. An unread
+  multisampled depth keeps its sample buffer only: `hasDepthPicture()` is false, `depthPicture()`/`depthPictureView()`
+  answer null (the fullscreen binding and the shadow path already skip a null), `readDepthImage` answers `Unsupported`,
+  and a target that BORROWS from such a lender is refused (`vk.target.borrow_source_unreadable`). `BuiltinPipeline`'s
+  picture sets `setDepthPromotion(false)`.
+- **Second defect, same batch**: the baked pictures were RGBA8, i.e. linear light in 8 bits across an offscreen hop -
+  the exact thing design point 2.14 forbids. Both (`kPictureTarget`, `kCompositeTarget`) are `RGBA16F` now. A comment
+  claiming "RGBA8 is the window image's own format" is the tell: the window's RGBA8 is the sRGB spelling, the offscreen
+  one is UNORM (`TargetObjects.cpp`, `colorFormatOf`).
+- **Also**: the blended pass declares the same shadow map (`kTransparentRole`, a role so a host can hide it), a mode
+  with no light term builds no shadow pass, the bias is constant + `dFdx/dFdy` slope, and `ShadowSettings::strength`
+  stopped being a hard-coded 1 in `ContentDraw::buildShadowBlock`. The deferred role loop had a sentinel bug: an absent
+  background left `background_writer == 1`, which is where the blended pass landed - `kNoWriter` now means "none".
+- **Trap**: `PassChain::pass(String)` is ROLE-keyed, not name-keyed. A test that wants a pass by its declared name gets
+  null (and a segfault if it dereferences); a recipe pass a host must reach needs a role constant, not just a name.
+- **Trap**: a test double that answers `Capabilities{}` says "1 sample, a 1-pixel extent". A build that pre-checks
+  `Limits` (right: the shape is asked before it is made) then refuses every offscreen recipe - the doubles must state
+  the limits a device that draws has (MockBackend gained `capability_max_target_extent`, the GUI stub an override).
+- **Trap**: `dFdx`/`dFdy` are undefined in NON-uniform control flow. The shadow term's branch on
+  `params.x && vn_i == params.w` is uniform per draw; the branch on "is this fragment inside the map's rectangle" is
+  per fragment. The receiver-slope bias therefore lives in the former, never the latter.

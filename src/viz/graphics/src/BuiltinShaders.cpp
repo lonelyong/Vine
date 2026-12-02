@@ -111,7 +111,16 @@ std::u8string shadowBindings(std::uint32_t set_index, std::uint32_t map_binding,
  *
  * THE EDGE IS SMOOTHED HERE, NOT BY MSAA: the term averages a 3 x 3 grid of taps one texel apart, because a shadow
  * edge is COMPUTED by this shader - a multisampled colour attachment resolves geometry edges, never this one. The
- * tap spacing comes from `textureSize(vn_shadow_map, 0)`, so the ABI block states nothing extra for it.
+ * tap spacing comes from `textureSize(vn_shadow_map, 0)`, so the ABI block states nothing extra for it. Nine hard
+ * comparisons put nine steps across the edge and nothing wider than three texels: this removes a STAIRCASE, it is not
+ * a soft shadow (N16).
+ *
+ * THE BIAS HAS TWO HALVES, and the second one is why a constant is not enough: `params.y` is the light's own constant
+ * (what a flat, orthographic receiver needs), and the depth this fragment SWEEPS from one pixel to the next is the
+ * projection's term. A perspective map's reverse-Z depth is z^2-nonlinear, so one constant is metres at its far plane
+ * and micrometres at its near one - acne at one end, a detached shadow at the other. The gradient is the RECEIVER's
+ * (continuous across the surface, unlike the caster's depth), and the branch is uniform per draw (`params` is a
+ * uniform block, `vn_i` a loop constant), so the derivative is well defined.
  *
  * The insertion points are INSIDE the loop over the block's directional lights, so the term has to name
  * the light its map belongs to (params.w): a map is produced by ONE light, and scaling every light's
@@ -140,6 +149,13 @@ constexpr char8_t shadow_term[] =
     u8"            vec3  vn_light_uv   = vn_light_clip.xyz / vn_light_clip.w;\n"
     u8"            vec2  vn_map_uv     = vn_light_uv.xy * vec2(0.5, -0.5) + 0.5;\n"
     u8"            float vn_frag       = 1.0 - (vn_light_uv.z * 0.5 + 0.5);\n"
+    u8"            // The bias is the light's constant PLUS two pixels' worth of the depth the\n"
+    u8"            // receiver sweeps (see the block's note): one constant cannot cover both an\n"
+    u8"            // orthographic fit and a perspective cone's reverse-Z depth. It is computed\n"
+    u8"            // HERE and not inside the map-rectangle test below, because a derivative in\n"
+    u8"            // non-uniform control flow is undefined - this branch is uniform per draw\n"
+    u8"            // (the block is uniform, vn_i is a loop constant), that one is per fragment.\n"
+    u8"            float vn_bias       = vn_shadow.params.y + 2.0 * max(abs(dFdx(vn_frag)), abs(dFdy(vn_frag)));\n"
     u8"            if (all(greaterThan(vn_map_uv, vec2(0.0))) && all(lessThan(vn_map_uv, vec2(1.0))))\n"
     u8"            {\n"
     u8"                // 3 x 3 PCF: nine taps one texel apart, averaged. ONE compare draws a stepped\n"
@@ -155,10 +171,12 @@ constexpr char8_t shadow_term[] =
     u8"                        float vn_caster = texture(vn_shadow_map, vn_map_uv + vec2(float(vn_dx), float(vn_dy)) * vn_texel).r;\n"
     u8"                        // Reverse-Z: being in FRONT of the caster is a LARGER value, so the bias\n"
     u8"                        // that keeps a surface out of its own shadow leans the same way.\n"
-    u8"                        vn_lit += (vn_frag + vn_shadow.params.y) >= vn_caster ? 1.0 : 0.0;\n"
+    u8"                        vn_lit += (vn_frag + vn_bias) >= vn_caster ? 1.0 : 0.0;\n"
     u8"                    }\n"
     u8"                }\n"
     u8"                vn_lit /= 9.0;\n"
+    u8"                // params.z is the light's strength (ShadowSettings::strength): 1 hides it\n"
+    u8"                // completely where the map says occluded, 0 leaves the map without effect.\n"
     u8"                vn_ndl *= mix(1.0, vn_lit, clamp(vn_shadow.params.z, 0.0, 1.0));\n"
     u8"            }\n"
     u8"        }";

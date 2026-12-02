@@ -198,6 +198,11 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
         wanted.shape.depth_format        = target.depthFormat();
         wanted.shape.device_depth_format = vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(depthFormatOf(target.depthFormat())) };
     }
+    // WHETHER ANYBODY MAY READ THE DEPTH IS THE HOST'S STATEMENT, and it travels with the shape because it decides which
+    // IMAGES exist: a multisampled target whose depth is read owns a single-sample picture (the resolve), one that is
+    // never read owns only its sample buffer. This is the field that keeps a picture drawn for humans from asking for
+    // a feature it does not use (see the depth-resolve refusal below and BuiltinPipelineDesc::samples).
+    wanted.sampled_depth = target.hasDepth() && target.isDepthPromoted();
     if (wanted.width > 0 && wanted.height > 0) {
         // A USABLE EXTENT EXISTS: the "unusable extent" episode is over (see ReportOnce). It is a different fact from
         // the sample-count refusals below, so it has an episode of its own.
@@ -263,13 +268,14 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     samples_report_.rearm(); // a target with a count this device builds: the episode is over
     wanted.shape.samples         = requested_samples;
     wanted.shape.render_pass_key = kSingleSubpassRenderPass;
-    // A MULTISAMPLED DEPTH IS RESOLVED, and a device whose modes do not include the one this backend states refuses the
-    // combination (ADR-2026-11-14). `TargetObjects` builds the single-sample picture the rendering instance resolves
-    // into and every reader uses (`depthPicture`: the shadow path samples it), with `sample0` as the mode - so
-    // multisampling cannot change the depth a later pass tests against. `Limits::depth_resolve_supported` is the
-    // device's own answer (`supportedDepthResolveModes`), and a device without that mode genuinely cannot serve this
-    // shape: nothing is created, nothing is drawn, and `readColorImage` answers NotReady.
-    if (requested_samples > 1U && target.hasDepth() && !limits_.depth_resolve_supported) {
+    // A MULTISAMPLED DEPTH IS RESOLVED ONLY WHEN SOMEBODY READS IT, and a device whose modes cannot resolve it refuses
+    // exactly the combination that asks for the resolve (ADR-2026-11-14). `TargetDesc::sampled_depth` is that request:
+    // the target owns a single-sample picture (the resolve, `sample0`, so multisampling cannot change the depth a later
+    // pass tests against) only when a shader may sample it - a picture nobody reads keeps its sample buffer and needs no
+    // feature, no resolve image and no resolve at the end of a pass. `Limits::depth_resolve_supported` is the device's
+    // own answer (`supportedDepthResolveModes`); a device without that mode genuinely cannot serve the READABLE shape:
+    // nothing is created, nothing is drawn, and `readColorImage` answers NotReady.
+    if (requested_samples > 1U && wanted.sampled_depth && !limits_.depth_resolve_supported) {
         if (samples_depth_report_.shouldReport()) {
             if (report_) {
                 report_(targetDiagnostic(target,
@@ -277,9 +283,10 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                                          vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                          u8"vk.target.multisampled_depth_unsupported",
                                          vn::String(u8"vk: a target asks for ") + vn::String::number(requested_samples) +
-                                             u8" samples per pixel and a depth attachment; this device cannot resolve a multisampled depth "
-                                             u8"(its supportedDepthResolveModes does not include sample0), so the target is refused "
-                                             u8"(see Capabilities::limits.max_samples)",
+                                             u8" samples per pixel and a depth attachment it DECLARES READABLE; this device cannot "
+                                             u8"resolve a multisampled depth (its supportedDepthResolveModes does not include sample0), so the "
+                                             u8"target is refused (see Capabilities::limits.max_samples, or declare the depth unread "
+                                             u8"with RenderTarget::setDepthPromotion(false))",
                                          vn::graphics::DiagnosticLimit{ requested_samples, 1U }));
             }
         }
@@ -331,6 +338,25 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
             return nullptr;
         }
         borrow_source_report_.rearm(); // the lender is built here: the episode is over
+        // A LENDER HANDS OUT ITS DEPTH PICTURE, and a multisampled depth nobody declared readable has none: the image it
+        // owns is a sample buffer, which cannot be a single-sample attachment for one pass while it is a multisample one
+        // for another. The repair is the lender's declaration (or a full-screen copy instead of a borrow), so the
+        // sentence names it rather than repeating the earlier "not built" reason.
+        if (!source->second->hasDepthPicture()) {
+            if (borrow_unreadable_report_.shouldReport()) {
+                if (report_) {
+                    report_(targetDiagnostic(target,
+                                             vn::graphics::DiagnosticSeverity::Warning,
+                                             vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                                             u8"vk.target.borrow_source_unreadable",
+                                             vn::String(u8"vk: a target borrows the depth of a multisampled target that declares its depth "
+                                                        u8"unread, so the lender owns no single-sample picture to attach (see "
+                                                        u8"RenderTarget::setDepthPromotion)")));
+                }
+            }
+            return nullptr;
+        }
+        borrow_unreadable_report_.rearm(); // a lender with a picture: the episode is over
         if (lender->width() != target.width() || lender->height() != target.height()) {
             if (borrow_extent_report_.shouldReport()) {
                 if (report_) {
@@ -514,9 +540,10 @@ TargetTable::Peek TargetTable::peek(const Target target) const
     }
     const TargetObjects& images = *found->second;
     Peek                 peek;
-    peek.built = true;
-    peek.fresh = images.fresh.load(std::memory_order_relaxed);
-    peek.shape = images.desc.shape;
+    peek.built         = true;
+    peek.fresh         = images.fresh.load(std::memory_order_relaxed);
+    peek.sampled_depth = images.desc.sampled_depth;
+    peek.shape         = images.desc.shape;
     return peek;
 }
 

@@ -699,6 +699,55 @@ TEST(VkContentTargetTest, AMultisampledTargetsDepthReadsItsResolvePicture)
  * is Invalid too (the image belongs to the lender, so the caller reads the source target), and a COMBINED
  * depth/stencil format is Unsupported (the SDK's readback table has no plain copy for it, whatever frames run).
  */
+/**
+ * @brief A multisampled target that declares its depth UNREAD draws its colour, owns no depth picture, refuses a readback.
+ *
+ * THE DECLARATION IS `RenderTarget::setDepthPromotion(false)`, and it is what a picture drawn for humans uses (see
+ * `BuiltinPipelineDesc::samples`): the sample buffer is a draw target and nothing else. So nothing is resolved at the end
+ * of a pass, the record has no single-sample depth for a reader to name, and a device that can multisample colour but
+ * cannot resolve a depth still draws this target - the feature is asked for only by the shape that uses it. The COLOUR
+ * resolve is untouched: that is what multisampling is for, so the picture is still the averaged one.
+ */
+TEST(VkContentTargetTest, AnUnreadMultisampledDepthDrawsItsColourAndHasNoPicture)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const std::uint32_t samples = std::min<std::uint32_t>(4U, backend->capabilities().limits.max_samples);
+    if (samples <= 1U) {
+        GTEST_SKIP() << "this device offers no multisampling (Capabilities::max_samples is 1)";
+    }
+
+    const intrusive_ptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D32F, samples);
+    const intrusive_ptr<ShaderProgram> program  = makeProgram(kGreenFragment);
+    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
+    target->setDepthPromotion(false);
+
+    AttachmentPolicy clear;
+    clear.color       = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+    clear.clear_depth = true;
+
+    EXPECT_EQ(backend->executeFrame(drawingFrame(target.get(), clear, PassRenderState{}, { commandOf(geometry, program) })),
+              vn::graphics::PresentOutcome::Skipped)
+        << "declaring the depth unread must not stop the target from being built or drawn";
+
+    // THE COLOUR IS THE PICTURE: the colour resolve still happens, so the centre holds the fragment's own green.
+    const ColorReadback colour = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(colour.ok()) << "the colour picture refused: " << static_cast<int>(colour.status);
+    expectPixel(colour.values, 64, 32, 32, { 0, 255, 0, 255 }, "a multisampled colour is resolved whether or not its depth is");
+
+    // AND THE DEPTH HAS NO PICTURE: the only image is the sample buffer, which no copy may name - a permanent answer for
+    // this declaration, so `Unsupported` rather than `NotReady`.
+    EXPECT_EQ(backend->readDepthImage(target.get()).status, ReadbackStatus::Unsupported) << "an unread depth has nothing a reader may copy";
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
 TEST(VkContentTargetTest, DepthReadbackRefusalsKeepTheirReasons)
 {
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });

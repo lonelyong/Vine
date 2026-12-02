@@ -110,8 +110,9 @@ engine.present.view_foreign           — a view bound to another engine cannot 
 engine.present.no_chain               — a view with no chain has nothing to present: build a chain and adopt it first
 engine.present.pass_unregistered      — the pass named for presentation is not registered on this surface' engine
 engine.shadow.not_built               — shadow-casting lights have no shadow pass (or fewer maps than casters): they are drawn unshadowed
-engine.recipe.msaa_refused            — the built-in recipe's picture cannot be drawn multisampled (its geometry is rasterised once into the G-buffer): build it forward
+engine.recipe.samples_refused_on_deferred_path — the built-in recipe's Deferred picture cannot be drawn multisampled (its geometry is rasterised once into the G-buffer): build it forward
 engine.recipe.samples_above_limit     — the recipe's sample count is above what the device offers: lower it (see Capabilities::limits.max_samples)
+engine.recipe.extent_above_limit      — an off-screen target of the recipe is larger than the device builds: lower offscreen_width / offscreen_height (see Capabilities::limits.max_target_extent)
 engine.view.content_mismatch          — the view adopted a pipeline whose passes draw other content: its scene never reaches the surface
 engine.view.content_not_bound         — the view's scene could not be bound to its chain's presenting pass because a frame kept the interval (twice, the second time after waiting): the view keeps drawing the previous scene
 engine.frame.failed                   — the frame's engine half threw: the frame was not drawn, and the report names the exception
@@ -143,6 +144,7 @@ vk.target.samples_not_a_count             — the requested sample count is not 
 vk.target.multisampled_depth_unsupported  — a multisampled target with depth needs Vulkan 1.2's depth resolve
 vk.target.borrow_multisampled             — a multisampled target cannot borrow its depth
 vk.target.borrow_source_missing           — the depth lender was not built (or has no depth); it must render first
+vk.target.borrow_source_unreadable        — the depth lender is multisampled and declares its depth unread, so it owns no single-sample picture to lend
 vk.target.borrow_extent_mismatch          — a borrowed depth must have the same extent as its borrower
 vk.target.size_unknown                    — the target has no usable extent (0 in a dimension)
 vk.target.extent_above_limit              — the declared extent is above what the device allows (limit pair)

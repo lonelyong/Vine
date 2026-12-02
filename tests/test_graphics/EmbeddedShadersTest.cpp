@@ -467,6 +467,13 @@ TEST(EmbeddedShadersTest, TheShadowTermAveragesATapGridBecauseMultisamplingCanno
         EXPECT_NE(text.find("vn_dy = -1; vn_dy <= 1"), std::string::npos) << "three rows of taps";
         EXPECT_NE(text.find("vn_dx = -1; vn_dx <= 1"), std::string::npos) << "three taps per row";
         EXPECT_NE(text.find("/= 9.0"), std::string::npos) << "nine comparisons, averaged";
+        // THE BIAS IS TWO TERMS: the light's constant AND the depth the receiver sweeps. One constant cannot cover both an
+        // orthographic fit and a perspective cone (a reverse-Z depth is z^2-nonlinear there), and the slope is the
+        // receiver's own, so it needs no data from the light.
+        EXPECT_NE(text.find("vn_shadow.params.y + 2.0 * max(abs(dFdx(vn_frag)), abs(dFdy(vn_frag)))"), std::string::npos)
+            << "the bias is the constant plus the receiver's depth slope";
+        // AND THE OCCLUSION IS THE LIGHT'S OWN STRENGTH (ShadowSettings::strength), not a constant the shader invents.
+        EXPECT_NE(text.find("mix(1.0, vn_lit, clamp(vn_shadow.params.z, 0.0, 1.0))"), std::string::npos) << "params.z is the casting light's strength";
     }
 }
 

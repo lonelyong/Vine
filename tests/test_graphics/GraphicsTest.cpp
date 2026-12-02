@@ -4218,6 +4218,10 @@ class MockBackend : public RenderBackend {
     float         capability_max_anisotropy                                   = 1.0F;
     std::uint32_t capability_max_samples                                      = 1;
     std::uint32_t capability_max_color_attachments                            = 1;
+    /// Generous by default for the same reason as `supports_targets`: the double honours every target it is handed, and
+    /// a build that pre-checks `Capabilities::limits::max_target_extent` (see validateOffscreenShape) would otherwise
+    /// refuse every off-screen recipe on a double that never meant to say 1 pixel.
+    std::uint32_t capability_max_target_extent                                = 16384;
 
     [[nodiscard]] Capabilities capabilities() const noexcept override
     {
@@ -4226,7 +4230,8 @@ class MockBackend : public RenderBackend {
             .features       = Features{ .bits = capability_features },
             .limits         = Limits{ .max_anisotropy        = capability_max_anisotropy,
                                        .max_samples           = capability_max_samples,
-                                       .max_color_attachments = capability_max_color_attachments }
+                                       .max_color_attachments = capability_max_color_attachments,
+                                       .max_target_extent     = capability_max_target_extent }
         };
     }
 
@@ -7338,13 +7343,17 @@ TEST(LightTest, ShadowSettingsDefaultsAndSetters)
     const auto& defaults = sun->shadowSettings();
     EXPECT_EQ(defaults.resolution, 1024u);
     EXPECT_FLOAT_EQ(defaults.bias, 0.002f);
+    EXPECT_FLOAT_EQ(defaults.strength, 1.0f) << "a map dims its light completely unless the host says otherwise";
 
     sun->setCastShadow(true);
     EXPECT_TRUE(sun->isCastingShadow());
     sun->setShadowResolution(2048);
     sun->setShadowBias(0.01f);
+    sun->setShadowStrength(0.4f);
     EXPECT_EQ(sun->shadowSettings().resolution, 2048u);
     EXPECT_FLOAT_EQ(sun->shadowSettings().bias, 0.01f);
+    EXPECT_FLOAT_EQ(sun->shadowSettings().strength, 0.4f);
+    EXPECT_FLOAT_EQ(sun->value().shadow_strength, 0.4f) << "the value a frame carries is the light's own strength";
 }
 
 TEST(LightRigTest, CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn)
@@ -7362,7 +7371,7 @@ TEST(LightRigTest, CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn)
     // ONE caster, not every directional entry: the built-in shadow pass serves one light (one map per chain), so the
     // rig marks the light that pass would be built for.
     auto casting = intrusive_ptr<Scene>(new Scene());
-    LightRig::studio().castsShadow().addTo(*casting);
+    LightRig::studio().castShadow().addTo(*casting);
     ASSERT_EQ(casting->lights().size(), 3u);
     int casters = 0;
     for (const auto& light : casting->lights()) {
@@ -7376,13 +7385,13 @@ TEST(LightRigTest, CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn)
 
     // The single-light preset answers the same way, and the mark can be taken back (the verb is a value, not a latch).
     LightRig single = LightRig::directionalFromView();
-    single.castsShadow();
+    single.castShadow();
     auto lit = intrusive_ptr<Scene>(new Scene());
     single.addTo(*lit);
     ASSERT_EQ(lit->lights().size(), 1u);
     EXPECT_TRUE(lit->lights().front()->isCastingShadow());
 
-    single.castsShadow(false);
+    single.castShadow(false);
     auto unlit = intrusive_ptr<Scene>(new Scene());
     single.addTo(*unlit);
     ASSERT_EQ(unlit->lights().size(), 1u);
@@ -7825,7 +7834,12 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
     ASSERT_NE(target, nullptr) << "the recipe publishes the picture it bakes";
     EXPECT_EQ(target->samples(), 4u) << "the target states the count the request asked for";
     EXPECT_TRUE(target->hasColor());
+    EXPECT_EQ(target->colorFormat(0), RenderTarget::ColorFormat::RGBA16F)
+        << "a LIT intermediate that survives a hop to the window is linear half-float (graphics-rendering.md 2.14): "
+           "8-bit linear light bands in the shadow end, which would make antialiasing a change of colour";
     EXPECT_TRUE(target->hasDepth()) << "the picture is a whole frame's drawing: it needs its own depth, not another's";
+    EXPECT_FALSE(target->isDepthPromoted()) << "the copy shows COLOUR: declaring the depth unread is what keeps the picture from asking for (and paying "
+                                               "for) a depth resolve it never uses";
 
     ASSERT_NE(picture->picturePass(), nullptr);
     ASSERT_NE(picture->presentingPass(), nullptr);
@@ -7871,7 +7885,7 @@ TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
 
     EXPECT_EQ(BuiltinPipeline::build(engine.get(), deferred), nullptr) << "a deferred picture cannot shade per sample";
     ASSERT_EQ(reported.size(), 1u);
-    EXPECT_EQ(reported[0].code, String(u8"engine.recipe.msaa_refused"));
+    EXPECT_EQ(reported[0].code, String(u8"engine.recipe.samples_refused_on_deferred_path"));
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
     EXPECT_NE(reported[0].message.find(u8"forward"), vn::String::npos) << "the sentence says what to build instead";
 
@@ -7919,6 +7933,131 @@ TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)
     options.samples = 2;
     ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     EXPECT_TRUE(reported.empty());
+}
+
+TEST(PassChainTest, AnOffscreenShapeAboveTheDeviceLimitsRefusesTheBuild)
+{
+    // ONE RULE FOR BOTH TERMS: the sample count and the extent answer the same question - "can this device build what I
+    // am about to bake" - so both are refused at BUILD time, each with its own code and its own requested / supported
+    // pair. A build that pre-checked one field and left the other to the device would make the rule a property of the
+    // field, and the host would get a chain whose target is refused on every frame instead of an answer.
+    auto backend                          = intrusive_ptr<MockBackend>(new MockBackend());
+    backend->capability_max_samples       = 2;
+    backend->capability_max_target_extent = 512;
+    auto engine                           = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    BuiltinPipelineDesc options;
+    options.camera           = cam.get();
+    options.content          = content;
+    options.path             = ShadingPath::Deferred;
+    options.offscreen_width  = 1024;
+    options.offscreen_height = 1024;
+
+    EXPECT_EQ(BuiltinPipeline::build(engine.get(), options), nullptr) << "the G-buffer and composite cannot exist at this size";
+    ASSERT_EQ(reported.size(), 1u);
+    EXPECT_EQ(reported[0].code, String(u8"engine.recipe.extent_above_limit"));
+    EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
+    ASSERT_TRUE(reported[0].limit.has_value()) << "a report about a limit carries the numbers a host acts on";
+    EXPECT_EQ(reported[0].limit->requested, 1024u);
+    EXPECT_EQ(reported[0].limit->supported, 512u);
+
+    // Inside the ceiling the same request builds: the refusal is about the pair, not about off-screen pictures.
+    reported.clear();
+    options.offscreen_width  = 512;
+    options.offscreen_height = 512;
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    EXPECT_TRUE(reported.empty());
+}
+
+TEST(PassChainTest, APictureWithoutALightTermBuildsNoShadowPass)
+{
+    // A MODE IS A PROGRAM, and Unlit / Normals / Wireframe draw the picture without the light term the map scales. A
+    // depth pass would then be a render nobody samples - so the picture builds none, and says so under the report's
+    // "nothing to shade from" reason rather than leaving the host to wonder why the map is missing.
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    auto sun = Light::createDirectional();
+    sun->setCastShadow(true);
+    content->addLight(sun);
+
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    BuiltinPipelineDesc options;
+    options.camera  = cam.get();
+    options.content = content;
+
+    // Lit (the default) has a reader: the pass is built and the only report is none at all.
+    auto lit = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(lit, nullptr);
+    EXPECT_NE(lit->pass(BuiltinPipeline::kShadowRole), nullptr);
+    EXPECT_TRUE(reported.empty());
+
+    // Unlit has none: no pass, and one report naming the reason.
+    reported.clear();
+    options.mode = ShadingMode::Unlit;
+    auto unlit   = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(unlit, nullptr);
+    EXPECT_EQ(unlit->pass(BuiltinPipeline::kShadowRole), nullptr) << "a map nobody samples is a pass nobody reads";
+    ASSERT_EQ(reported.size(), 1u);
+    EXPECT_EQ(reported[0].code, String(u8"engine.shadow.not_built"));
+    EXPECT_NE(reported[0].message.find(u8"nothing to shade"), vn::String::npos) << "the sentence names the mode as the reason";
+}
+
+TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)
+{
+    // The map is an INPUT of the passes that shade with it, and transparent content is lit by the same forward program:
+    // a pane standing in the opaque scene's shadow has to be dimmed by it. The block switches itself off when the map's
+    // light is not one of the blended scene's (the backend matches it by identity), so declaring the input is safe for
+    // a transparent scene with lights of its own - and required for one that shares the sun.
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto blended = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    auto sun = Light::createDirectional();
+    sun->setCastShadow(true);
+    content->addLight(sun);
+    blended->addLight(sun); // one picture, one sun: the same light object lights both scenes
+
+    BuiltinPipelineDesc options;
+    options.camera      = cam.get();
+    options.content     = content;
+    options.transparent = blended;
+
+    auto forward = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(forward, nullptr);
+    const vn::raw_ptr<RenderPass> forward_shadow = forward->pass(BuiltinPipeline::kShadowRole);
+    ASSERT_NE(forward_shadow, nullptr);
+    const RenderTarget* const map = forward_shadow->renderTarget();
+    ASSERT_NE(map, nullptr) << "the shadow pass draws the map the others sample";
+    const vn::raw_ptr<RenderPass> forward_blend = forward->pass(BuiltinPipeline::kTransparentRole);
+    ASSERT_NE(forward_blend, nullptr);
+    ASSERT_EQ(forward_blend->declaration().inputs.size(), 1u) << "the blended pass declares the map it shades with";
+    EXPECT_EQ(forward_blend->declaration().inputs.front().target(), map) << "the same map, not a second one";
+
+    // The same statement on the deferred recipe's composite, where the blended pass draws over the lit result.
+    options.path             = ShadingPath::Deferred;
+    options.offscreen_width  = 64;
+    options.offscreen_height = 64;
+    auto deferred            = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(deferred, nullptr);
+    const vn::raw_ptr<RenderPass> deferred_shadow = deferred->pass(BuiltinPipeline::kShadowRole);
+    ASSERT_NE(deferred_shadow, nullptr);
+    const vn::raw_ptr<RenderPass> deferred_blend = deferred->pass(BuiltinPipeline::kTransparentRole);
+    ASSERT_NE(deferred_blend, nullptr);
+    ASSERT_EQ(deferred_blend->declaration().inputs.size(), 1u);
+    EXPECT_EQ(deferred_blend->declaration().inputs.front().target(), deferred_shadow->renderTarget());
 }
 
 /**

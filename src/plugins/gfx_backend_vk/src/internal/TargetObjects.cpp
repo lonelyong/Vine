@@ -95,8 +95,8 @@ bool TargetObjects::built() const noexcept
     // A MULTISAMPLED target is not built without its sample buffers: the rendering instance draws into those and
     // resolves them, so a target that lost them has nothing to draw into whatever its resolve images say.
     const bool sample_buffers = !isMultisampled() || multisample_color_views.size() == colorCount();
-    // ... and a multisampled DEPTH is not built without its resolve picture either: the instance resolves into that one,
-    // and it is the image a shader samples (see depthPicture).
+    // ... and a multisampled depth DECLARED READABLE is not built without its resolve picture: the instance resolves
+    // into that one, and it is the image a shader samples (see depthPicture). An unread depth has no picture to miss.
     const bool depth_picture = !resolvesDepth() || hasDepthResolve();
     // A BORROWED depth has no images of its own to check: what it needs is the LENDER's RECORD - the image a barrier
     // names, the view the pass attaches and the layout that image is in all belong to it (see TargetTable::ensure).
@@ -373,11 +373,12 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
             return false;
         }
 
-        // THE DEPTH PICTURE of a multisampled target: the resolve attachment (see TargetObjects::depthPicture). It keeps
-        // every capability a single-sample depth attachment used to have - DEPTH_STENCIL_ATTACHMENT (the pass resolves
-        // into it, a borrower attaches it), SAMPLED (a shader samples it) and TRANSFER_SRC (a readback copies it) - at
-        // one sample per texel.
-        if (resolved) {
+        // THE DEPTH PICTURE of a multisampled target: the resolve attachment (see TargetObjects::depthPicture). It
+        // exists only when the depth is DECLARED READABLE (TargetDesc::sampled_depth): the picture keeps every
+        // capability a single-sample depth attachment used to have - DEPTH_STENCIL_ATTACHMENT (the pass resolves into
+        // it, a borrower attaches it), SAMPLED (a shader samples it) and TRANSFER_SRC (a readback copies it) - at one
+        // sample per texel. A picture nobody reads keeps its sample buffer and creates nothing here.
+        if (resolved && images.desc.sampled_depth) {
             image_create.samples = VK_SAMPLE_COUNT_1_BIT;
             image_create.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             if (!createImage(table, device, allocator, image_create, images.depth_resolve, images.depth_resolve_memory) ||

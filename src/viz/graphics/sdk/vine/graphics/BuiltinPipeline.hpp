@@ -138,8 +138,10 @@ struct VN_GRAPHICS_API BackgroundOptions {
  *   - a POINT caster never casts — its shadow is six faces of one map, which this pipeline does not build
  *     (backlog S6);
  *   - a path that has no lit shading to shadow (the host's own lighting program, or a mode that does not shade)
- *     builds no pass at all.
- *   Each of the three is reported once per build (UnsupportedRequest) rather than leaving a silently unshadowed
+ *     builds no pass at all;
+ *   - a caster of the TRANSPARENT scene casts nothing: the map is rendered from the opaque content, so blended
+ *     content is shadowed BY it and does not cast INTO it.
+ *   Each of the four is reported once per build (UnsupportedRequest) rather than leaving a silently unshadowed
  *   picture; a host that wants per-light shadows composes its own passes (see PassStage::Depth and the design doc
  *   above).
  */
@@ -199,15 +201,18 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
     ShadingMode mode = ShadingMode::Lit;
 
     /**
-     * @brief Whether this picture SHOWS the shadows its lights ask for (see Light::setCastShadow).
+     * @brief Whether this picture DRAWS the shadows its lights ask for (see Light::setCastShadow).
      *
      * @details
      * - A SHOW FLAG, NOT A CASTER NOMINATION: the light states which shadow it wants and with what settings; this field
      *   states whether THIS picture draws shadows at all. `false` builds no shadow pass and nominates no light, so the
      *   picture is deliberately unshadowed - the answer a view's "shadows" switch gives.
-     * - A SUPPRESSED PICTURE IS NOT A GAP: with `false` none of the three "this shadow was not built" reports fires
-     *   (second caster / point caster / nothing to shade). Reporting a request the picture itself switched off would
-     *   tell the host its picture differs from the one it asked for.
+     * - A SUPPRESSED PICTURE IS NOT A GAP: with `false` none of the four "this shadow was not built" reports fires
+     *   (second caster / point caster / nothing to shade / transparent scene). Reporting a request the picture itself
+     *   switched off would tell the host its picture differs from the one it asked for.
+     * - A MODE WITH NO LIGHT TERM (Unlit, Normals, Wireframe) has nothing for a map to scale, so it builds no pass
+     *   either - and says so under "nothing to shade from". Switching such a chain to Lit is a live override, and it
+     *   shades unshadowed: the map is a build decision (rebuild with `mode` to get it).
      * - It is a BUILD decision: a shadow map is a declared INPUT of the pass that samples it, so a structural switch
      *   is a rebuild, not a live toggle (see PassChain::setPassEnabled's leaf-pass rule).
      */
@@ -217,20 +222,27 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      * @brief Samples per pixel the picture is drawn with (1 = no multisampling; 0 is treated as 1).
      *
      * @details
-     * - A FORWARD-PATH FIELD: a multisampled request builds an OFF-SCREEN PICTURE (RGBA8 colour and its own D24 depth)
-     *   whose passes draw the content, the background and the transparent scene, plus a `present` full-screen copy
+     * - A FORWARD-PATH FIELD: a multisampled request builds an OFF-SCREEN PICTURE (linear RGBA16F colour and its own D24
+     *   depth) whose passes draw the content, the background and the transparent scene, plus a `present` full-screen copy
      *   that shows the resolved picture in the window - a swap chain's sample count belongs to the platform (see
      *   RenderTarget::setSamples), so the window itself is never multisampled. The chain then states the pass that
      *   DRAWS as its picture pass (PassChain::setPicturePass), so a shading mode overrides the pass with geometry
      *   instead of the copy.
+     * - THE PICTURE'S DEPTH IS DECLARED UNREAD (`RenderTarget::setDepthPromotion(false)`): the copy shows colour, so no
+     *   depth picture is created, nothing is resolved when a pass ends, and a device with colour multisampling but no
+     *   depth-resolve feature still draws it. The colour is RGBA16F and not RGBA8 for the same reason the G-buffer is:
+     *   a lit intermediate that survives a hop to the window must not be linear light stored in 8 bits, or turning
+     *   antialiasing on would change colour as well as edges (graphics-rendering.md 2.14).
      * - THE DEFERRED PATH CANNOT EXPRESS IT: geometry is rasterised ONCE into the G-buffer and the lighting pass is
      *   full-screen, so a resolved G-buffer would average computed colours rather than shade per sample. A Deferred
-     *   request asking for samples is REFUSED with a reason (build answers null); its answers to edge smoothing are a
-     *   2x SSAA composite or a post-process filter (backlog S9). A Deferred request a non-Lit mode builds FORWARD (see
-     *   BuiltinPipeline::effectivePath) IS a forward picture and may be multisampled.
+     *   request asking for samples is REFUSED with a reason (`engine.recipe.samples_refused_on_deferred_path`; build
+     *   answers null); its answers to edge smoothing are a 2x SSAA composite or a post-process filter (backlog S9). A
+     *   Deferred request a non-Lit mode builds FORWARD (see BuiltinPipeline::effectivePath) IS a forward picture and may
+     *   be multisampled.
      * - ASK THE DEVICE FIRST: `Capabilities::limits.max_samples` is the largest count it builds, and the counts are
      *   powers of two. A count above that limit is refused by this build when the engine already has a device (one
-     *   report naming the limit); a count that is not a sample count at all is refused by the backend, once.
+     *   report naming the limit); a count that is not a sample count at all is refused by the backend, once. The same
+     *   rule checks the extent a build bakes against `Limits::max_target_extent` (`engine.recipe.*_above_limit`).
      * - It sizes the picture the way the Deferred targets are sized (`offscreen_width` / `offscreen_height`, else the
      *   surface, else 640 x 360), and PassChain::resize() keeps it in step with the surface.
      * - A BUILD decision like `shadows`: the target's shape is part of every pipeline keyed by it, so changing it is a
@@ -243,8 +255,11 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      * @details
      * - 0 (the default) uses the engine's current surface size, falling back to a fixed 640 x 360 when the surface is
      *   not known yet. It is the Deferred G-buffer / composite, or the multisampled Forward picture.
-     * - The host keeps them in step with the surface via PassChain::resize() (e.g. from a SceneView surface-layout
-     *   step), which is also why the recipe registers them as named targets.
+     * - THE INITIAL size only: the host keeps the targets in step with the surface via PassChain::resize(), which sizes
+     *   every named target from the surface and the device pixel ratio - so a resolution that must stay smaller than
+     *   the surface is stated by the host on the target, not by this field.
+     * - The recipe registers them as named targets (BuiltinPipeline::kGBufferTarget / kCompositeTarget / kPictureTarget),
+     *   which is what makes "this chain sizes what it draws into" a property of the chain.
      */
     int offscreen_width  = 0;
     int offscreen_height = 0;
@@ -323,6 +338,11 @@ class VN_GRAPHICS_API BuiltinPipeline final {
     inline static constexpr const char8_t kMainRole[] = u8"main";
     /** @brief Role of the depth-only shadow pass (see BuiltinPipelineDesc's shadow boundary). */
     inline static constexpr const char8_t kShadowRole[] = u8"shadow";
+    /** @brief Role of the blended (transparent / overlay) pass, when the request declares one. */
+    ///
+    /// A leaf pass, so a host may switch it off and on without a rebuild (PassChain::setPassEnabled) - which is why it is
+    /// addressable at all: it is the one content pass of a picture a viewer can hide while keeping the opaque scene.
+    inline static constexpr const char8_t kTransparentRole[] = u8"forward_transparent";
     /** @brief Role of the background pass (see BackgroundOptions). */
     inline static constexpr const char8_t kBackgroundRole[] = u8"skybox";
     /** @brief Role of the axis-gizmo HUD pass (see AxisGizmoOptions). */
@@ -346,7 +366,7 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      *   it takes its passes out of the frame (see PassChain). No separate builder object has to be kept alive or
      *   kept in step with the request.
      * - A build that cannot assemble the requested picture (a Deferred path without camera/content, a Deferred picture
-     *   asked for multisampling, a sample count above the device's limit) answers per the same rules as ever:
+     *   asked for multisampling, a shape above the device's own limits) answers per the same rules as ever:
      *   `effectivePath()` says what will be built, and a refusal answers null after reporting once (see `samples` and
      *   the shadow boundary above).
      * - A REBUILD IS THE SAME SCOPE RESTATED: a host that replaces a view's chain passes the VIEW as @p owner, so the

@@ -201,6 +201,12 @@ void Light::setShadowBias(float bias)
     ++revision_;
 }
 
+void Light::setShadowStrength(float strength)
+{
+    shadow_settings_.strength = strength;
+    ++revision_;
+}
+
 std::uint64_t Light::revision() const noexcept
 {
     return revision_;
@@ -225,6 +231,7 @@ LightValue Light::value() const noexcept
     value.outer_cone_degrees = outer_cone_degrees_;
     value.cast_shadow        = cast_shadow_;
     value.shadow_bias        = shadow_settings_.bias;
+    value.shadow_strength    = shadow_settings_.strength;
     return value;
 }
 

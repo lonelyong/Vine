@@ -183,7 +183,7 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
  *    才 attach（`RenderControl::init()`："宿主给时机、控件维护会话"）；打开十份文档就真的建十份设备——
  *    没有设备数量上限（旧的 4 设备天花板随参考后端一起退役）；服务不了的那一次 attach 仍**以理由失败**
  *    （`RenderControl` 进 `Failed` 并给出 `failureReason()`）。
- *  - **自带灯与帧率读数**：灯挂在场景上（`scene->addLighting(LightRig::studio().castsShadow())` —— 主光投影，
+ *  - **自带灯与帧率读数**：灯挂在场景上（`scene->addLighting(LightRig::studio().castShadow())` —— 主光投影，
  *    其余同预设；没人装就只有后端的常量填充，画面是一片平色），帧率读数由**控件的查看器预设**提供
  *    （`control_->setViewerOptions(... .stats = true)`，尺寸与比例归链维护）—— 读数归本视图，因为"这一份文档的帧率"
  *    就是这一块渲染面的帧率。
@@ -673,9 +673,9 @@ inline void ModelRenderView::addLighting(vn::graphics::Scene& scene)
     }
 
     // 一套 studio 灯（一环境 + 主光 + 补光，方向世界固定）：以前这里手写 25 行，现在是一行 —— 预设的取值与
-    // 原来那三盏一致（环境 0.25、主光 1.0、补光 0.35）。**主光投影**由 `castsShadow()` 显式写明：预设本身不投射
+    // 原来那三盏一致（环境 0.25、主光 1.0、补光 0.35）。**主光投影**由 `castShadow()` 显式写明：预设本身不投射
     // （阴影是一条额外的 depth pass），这个产品视图自己选它 —— 见 `LightRig` / `BuiltinPipelineDesc::shadows`。
-    scene.addLighting(vn::graphics::LightRig::studio().castsShadow());
+    scene.addLighting(vn::graphics::LightRig::studio().castShadow());
 }
 
 inline void ModelRenderView::buildScene()

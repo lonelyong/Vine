@@ -128,6 +128,11 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      * @details
      * - False keeps the depth as a plain depth attachment so ANOTHER target can borrow it for a later depth test in
      *   the same frame (see shareDepth); such a depth must not be sampled.
+     * - ON A MULTISAMPLED TARGET IT ALSO DECIDES WHETHER A DEPTH PICTURE EXISTS AT ALL: a readable depth is resolved
+     *   into a single-sample image (which is what a shader samples and a borrower attaches), and an unread one keeps
+     *   only its sample buffer - so the target asks for no depth-resolve feature and resolves nothing when a pass
+     *   ends. The built-in forward recipe declares its multisampled picture that way: a full-screen copy shows its
+     *   colour, and nothing reads its depth.
      * - The deferred G-buffer usually needs its depth only for that later occlusion, so the pipeline builder turns
      *   promotion off when a composite shares it.
      *
@@ -204,8 +209,11 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      *     pass samples, and the pixels a readback answers, are the resolved picture - one colour per pixel,
      *     with geometry edges averaged instead of stepped.
      *   - A DEPTH a shader samples (see setDepthPromotion / shareDepth) has to be a single-sample picture: a
-     *     multi-sampled target RESOLVES its depth into one where the backend can resolve depth, and a backend
-     *     that cannot refuses that target with a diagnostic naming it (it never draws at another count).
+     *     multi-sampled target DECLARED readable owns that picture (the backend resolves the sample buffer into it),
+     *     and a backend that cannot resolve depth refuses that target with a diagnostic naming it (it never draws at
+     *     another count). A target that declares its depth UNREAD builds no such picture: the sample buffer stays a
+     *     draw target, nothing is resolved, and no depth-resolve feature is asked for (this is the built-in forward
+     *     recipe's multisampled picture - a full-screen copy shows its colour and never reads its depth).
      *     A MULTI-SAMPLED TARGET THAT BORROWS a depth is refused by every backend: one depth image cannot be a
      *     multi-sample attachment for one pass and a single-sample one for another.
      *   - The DEFAULT FRAMEBUFFER is the window's image set and its sample count belongs to the window: a

@@ -128,8 +128,9 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   而不是悄悄丢掉（见 `.ai/design/vk-backend.md` §2.22）。
 - `Texture` —— 2D / Cube，按层填充（`setImage()` / `setFaceImage()` / `setLayer()`；编号一律用 `layer` 词汇）。每次填充都会
   `revision()++`，后端据此区分"同一张纹理、新像素"与"同一张纹理、同样像素"（只看指针做不到）。
-- `Light` —— ambient / directional / point / spot，带 `castShadow()` 与 `ShadowSettings{resolution, bias}`（没有 filter
-  字段：阴影 term 自己做 3×3 采样；现状见 §4.3）。`LightRig::castsShadow()` 是灯架的同一个意思（标第一条方向光）。
+- `Light` —— ambient / directional / point / spot，带 `castShadow()` 与 `ShadowSettings{resolution, bias, strength}`
+  （没有 filter 字段：阴影 term 自己做 3×3 采样；`bias` 是**常量那一半**，另一个斜率高差项由 term 按接收面自身的深度
+  梯度算出来，见 §4.3）。`LightRig::castShadow()` 是灯架的同一个意思（标第一条方向光）。
 - `ImageRef` —— **一张图的身份**（某个 target 的某个附件，颜色或深度），pass 接线的对象形式，见 §3.7。
 
 ### 2.4 渲染对象
@@ -591,7 +592,7 @@ BuiltinPipelineDesc options;
 options.content = scene;
 options.camera  = camera.get();
 
-// 结构只有两选：forward / deferred。阴影**有两半** —— 哪盏灯要投影由灯说（`Light::castShadow()`），
+// 结构只有两选：forward / deferred。阴影**有两半** —— 哪盏灯要投影由灯说（`Light::setCastShadow()`），
 // 这张画面要不要显示由配方说（`options.shadows`，默认 true；false 则不建 pass、不挑灯、也不报缺口）。
 // 预设为内容里第一盏可建的方向光/聚光建一条 depth-only 的 shadow pass；第二盏投射灯与点光没有图，会在
 // 诊断通道里各报一条（见 §4.3）。
@@ -991,7 +992,7 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
   `isGizmoVisible()` / `isStatsVisible()`；档由请求记着）。链自己只知道选项说了什么。
 - **灯是场景的，不是面的**：`scene->addLighting(vn::graphics::LightRig::studio())`（零灯只有后端
   `ambient=0.15` 的常量填充 ⇒ 一片平色，看起来像"没装灯"）。预设**不投影**；要投影就标出主光：
-  `LightRig::studio().castsShadow()`（只标第一条方向光，见 §4.3）。
+  `LightRig::studio().castShadow()`（只标第一条方向光，见 §4.3）。
 - **谁呈现这块表面是声明的**（`RenderArea`，见 §3.11）：表只**解析**声明（视图的声明 → 它采纳的那条链的窗口
   pass），它不建任何东西。宿主自建主 pass 时声明自己那条，视图那条就一句都不建（**不采纳就没有默认链**：
   "没有任何声明就建默认链"这条兜底归 appfw 的 `Viewer::takeArea()`）。
@@ -1383,12 +1384,16 @@ scene_rt->setSamples(4);              // 默认 1；0 也当 1（不存在“零
 - **换样本数是换形状**：活目标把 `setSamples` 改成另一个数，下一帧会重建它的图像、帧缓冲与通道；正在被别人借
   深度时不能重建（与 `shareDepth` 那条拒绝同源）。
 - **配方里只需一个字段**：`BuiltinPipelineDesc::samples`（Forward 路径；1 = 关）。`> 1` 时配方自己建上面这种离屏多重
-  采样画面（RGBA8 + 自有 D24），把内容 / 背景 / 透明内容都画进去，再用一条 `present` 全屏拷贝呈现到窗口 —— 窗口本身
-  永远是单采样。链的“画面 pass”仍是**画几何那条**（`setPicturePass`），所以切着色模式打到的是它，不是拷贝。
-  **Deferred 路径拒绝**这个字段（`engine.recipe.msaa_refused`）：几何只栅格化一次进 G-buffer、光照是全屏 pass，解析后的
-  G-buffer 不是逐样本着色；延迟路径的答案是 SSAA 2× 或后处理（backlog `S9`）。设备上限
-  `capabilities().limits.max_samples` 在**构建时**就检查（有设备时；`engine.recipe.samples_above_limit` 带上
-  requested / supported 两个数），超过就返回 null 并报一次。
+  采样画面（线性 **RGBA16F** + 自有 D24），把内容 / 背景 / 透明内容都画进去，再用一条 `present` 全屏拷贝呈现到窗口
+  —— 窗口本身永远是单采样。颜色是 16F 而不是 8 位：这是一张要**跨一次离屏 hop 的受光中间图**，线性光存 8 位会在暗部
+  banding，等于“开抗锯齿”顺带改了颜色（§2.14 那条规则的第二个消费者，另一个是延迟的 composite）。
+  这张图的**深度声明为不可读**（`setDepthPromotion(false)`）：拷贝只显示颜色，所以只建样本缓冲、不做深度解析，也就
+  不向设备要 depth-resolve 特性（`TargetDesc::sampled_depth` 决定解析；阴影图那种真的被采样的深度照旧解析）。链的“画面 pass”仍是**画几何那条**（`setPicturePass`），所以切着色模式打到的是它，不是拷贝。
+  **Deferred 路径拒绝**这个字段（`engine.recipe.samples_refused_on_deferred_path`）：几何只栅格化一次进 G-buffer、光照是
+  全屏 pass，解析后的 G-buffer 不是逐样本着色；延迟路径的答案是 SSAA 2× 或后处理（backlog `S9`）。设备上限在**构建时**
+  就检查（有设备时）：`capabilities().limits.max_samples`（`engine.recipe.samples_above_limit`）与
+  `limits.max_target_extent`（`engine.recipe.extent_above_limit`）各带 requested / supported 两个数，超过就返回 null
+  并报一次 —— “这个设备能不能建我正要建这个形状”是同一个问题，两个项都得问。
 - **代价**：显存与带宽大致随样本数成倍增长，颜色还要每帧多一次全图“读 + 写”（解析）。4× 在 1080p 上已经很可
   观 —— 先量再定，`VN_FRAME_PLAN=1` 与 `frameReport()` 能看每帧时间。
 
@@ -1633,15 +1638,23 @@ shader 本身是**真文件**（`src/viz/graphics/shaders/builtin_skybox.vert/.f
 （几何阶段会替换每个 drawable 自己的程序），所以那对走叠加场景；前向路径则在一个场景里画完，只要一个 sky-only 的覆盖层。
 结论：**一个 `Scene` 对象无法同时服务两条路径，但“词汇表”可以** —— 共享的部分只写一次，路径差异只有一处表达。
 
-**阴影有两半**：**哪盏灯要投影**由灯说（`Light::setCastShadow()` + `ShadowSettings{resolution, bias}`），**这张画面要不要
-显示阴影**由配方说（`BuiltinPipelineDesc::shadows`，默认 true；`false` 不建 pass、不挑灯、也不报"有 caster 没建 pass"，
-因为那是调用方自己要的）。默认灯架**不投影**，要投影就显式标出主光：
-`scene.addLighting(LightRig::studio().castsShadow())`（`castsShadow()` 只标**第一条方向光** —— 一条链只建一张图）。
+**阴影有两半**：**哪盏灯要投影**由灯说（`Light::setCastShadow()` + `ShadowSettings{resolution, bias, strength}`），
+**这张画面要不要显示阴影**由配方说（`BuiltinPipelineDesc::shadows`，默认 true；`false` 不建 pass、不挑灯、也不报"有 caster
+没建 pass"，因为那是调用方自己要的）。默认灯架**不投影**，要投影就显式标出主光：
+`scene.addLighting(LightRig::studio().castShadow())`（`castShadow()` 只标**第一条方向光** —— 一条链只建一张图）。
+不建阴影的理由有**四条**，各报各的：内容里第二个 caster / 内容里的点光 / 这条链没有可着色的受光面（宿主自己的光照程序，
+或 Unlit / Normals / Wireframe 这种没有光项的档）/ **透明场景里的 caster**（图是从不透明内容渲染的，所以混合内容被它
+遮蔽、但投不进它）。
 **两条路径都会**为它建一条 depth-only 的阴影 pass（`PassStage::Depth`，默认 1024²，`directionalShadowMatrix()` 从光那一侧
 框住内容）。内容集合**无条件**声明阴影 ABI（内容 set：材质 0、五个纹理槽 1–5、灯 6、`vn_shadow_map` 7、`VineShadowBlock` 8；
 全屏光照程序把源颜色放在 0..C-1、源深度在 C、灯在 6、阴影对同样是 map / 块），`vn_shadow.params.x` 是开关 ——
 没有可用阴影时程序一次都不采那张图。阴影边缘是**着色器**算出来的，MSAA 解析不到它，所以那个 term 自己平均 **3×3**
-个采样（步长取 `textureSize(vn_shadow_map, 0)`，ABI 块不用加字段）：开抗锯齿不会让阴影更软。宿主自己的程序声明了
+个采样（步长取 `textureSize(vn_shadow_map, 0)`，ABI 块不用加字段）：开抗锯齿不会让阴影更软 —— 九个硬比较只把阶梯
+摊成约三个纹素的九级过渡，**不是软阴影**（再软要旋转泊松 / 硬件比较核，backlog `S8`）。比较的偏移是**两项之和**：灯自己的
+常量 `bias`，加上接收面逐像素扫过的深度（`dFdx`/`dFdy`）—— 透视阴影图的 reverse-Z 深度是 z² 非线性的，一个常量在远端是
+米、近端是微米，不是近端 peter-pan 就是远端 acne。遮蔽强度取**投射灯自己的** `strength`
+（`ShadowSettings::strength`，`params.z`）。透明内容也会带同一张图（`kTransparentRole` 那条 pass 声明它）：站在不透明
+场景阴影里的玻璃会被一起压暗。宿主自己的程序声明了
 `vn_shadow_map` 却没带上它时，会**按 drawable** 报一条 `DiagnosticCategory::UnsupportedRequest`，而不是画出一张"没有阴影
 的阴影"。两个约定不同、且都写在 ABI 里：矩阵是**SDK 裁剪约定**（y 向上、z 0 近 → 1 远），纹理是**后端约定**
 （reverse-Z、near = 1 → far = 0、v = 0 是世界的"上"），着色器里各转一次。判据见

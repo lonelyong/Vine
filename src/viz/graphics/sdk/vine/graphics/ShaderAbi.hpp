@@ -258,13 +258,17 @@ static_assert(offsetof(VineMaterialBlock, flags) == 48U, "std140: the flag row c
  *   program has a shadowed variant that declares it, and the forward program declares it unconditionally and switches
  *   at run time - see BuiltinShaders::shadowBindings).
  * - `params.x` is 1 while a map is bound (a shader must be able to take the unshadowed path with the same text) and 0
- *   otherwise; `y` is the depth bias applied at the comparison; `z` is the shadow strength (0 disables the darkening
- *   without unbinding anything); `w` names which of the block's directional lights the map belongs to, so the map
- *   scales ONE light's term and never every light's (a light that casts none would otherwise lose its contribution
- *   wherever that one light is blocked — see the shadow term).
+ *   otherwise; `y` is the light's CONSTANT depth bias (ShadowSettings::bias - the term adds a per-fragment slope term of
+ *   its own, so `y` is the half a light owns); `z` is the light's shadow strength (ShadowSettings::strength: 1 hides the
+ *   light where the map says occluded, 0 leaves the map without effect, without unbinding anything); `w` names which of
+ *   the block's directional lights the map belongs to, so the map scales ONE light's term and never every light's (a
+ *   light that casts none would otherwise lose its contribution wherever that one light is blocked — see the shadow
+ *   term).
  * - The block says NOTHING about the map's size or filtering: the term averages a 3 x 3 grid and asks the sampler
  *   (`textureSize`) for the texel it steps by, so the nine comparisons share this block's one bias and one strength
- *   and no field had to be added for the grid (see `.ai/design/graphics-rendering.md` 2.7).
+ *   and no field had to be added for the grid (see `.ai/design/graphics-rendering.md` 2.7). The slope half of the bias
+ *   is not a field either: it is the receiver's own depth gradient (`dFdx`/`dFdy` in the term), which is what a
+ *   perspective map needs and what no per-light value could state for it.
  * - THE MATRIX IS IN THE SDK'S CLIP CONVENTION, THE MAP IS NOT: `view_to_light` maps a view-space position to the
  *   SDK's OWN clip space — x right, y up, z in [-1, 1] with -1 at the light's near plane and +1 at its far one (see
  *   Camera; `directionalShadowMatrix` and `spotShadowMatrix` both build `projection * view` in that convention and

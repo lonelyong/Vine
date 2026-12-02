@@ -125,8 +125,8 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
  *   has, and the map's space is where it must be compared. It stays in the SDK's clip convention (y up, z in [-1, 1]):
  *   the shader's own conversion to the map's texel space and reverse-Z depth is the ABI's statement, and a matrix
  *   folded here would be a second one.
- * - `params` is {enabled, the casting light's OWN bias, strength 1, its slot}: the bias comes from `ShadowSettings`
- *   (a private default would be the second answer this ABI exists to prevent), and the SDK has no strength knob yet.
+ * - `params` is {enabled, the casting light's OWN bias, its strength, its slot}: the bias and the strength come from
+ *   `ShadowSettings` (a private default would be the second answer this ABI exists to prevent).
  *
  * @param shadow The map this pass samples (see ContentDraw::ShadowSource), or an empty one for none.
  * @param draw   The draw packet: its camera (the view space to map from) and the lights it announced.
@@ -162,7 +162,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
 
     const vn::math::Mat4d view_to_light = shadow.view_projection * draw.view.camera.view.inverted();
     copyMatrix(view_to_light, block.view_to_light);
-    block.params = { 1.0F, caster->shadow_bias, 1.0F, static_cast<float>(slot) };
+    block.params = { 1.0F, caster->shadow_bias, caster->shadow_strength, static_cast<float>(slot) };
     return block;
 }
 

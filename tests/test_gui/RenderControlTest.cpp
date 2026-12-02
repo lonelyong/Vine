@@ -114,6 +114,25 @@ class StubBackend : public vn::graphics::RenderBackend {
         return up;
     }
 
+    /**
+     * @brief The limits of a device that can build the targets a picture bakes.
+     *
+     * @details
+     * - The base answer is the NEUTRAL one (1 sample, a 1-pixel extent), and a build pre-checks `Capabilities::limits`
+     *   against exactly the shape it is about to create - so a stub that leaves it alone tells the SDK it cannot build a
+     *   640 x 360 G-buffer, and the deferred cases here would be refused before the chain they are about exists.
+     * - Everything else keeps the base answer: these cases are about a control's chain switches, not about what a
+     *   device can do.
+     */
+    [[nodiscard]] vn::graphics::Capabilities capabilities() const noexcept override
+    {
+        vn::graphics::Capabilities capabilities;
+        capabilities.limits.max_samples           = 4;
+        capabilities.limits.max_color_attachments = 8;
+        capabilities.limits.max_target_extent     = 16384;
+        return capabilities;
+    }
+
     vn::graphics::PresentOutcome executeFrame(const vn::graphics::FrameDescription& frame,
                                               vn::graphics::PresentTarget*               present_to = nullptr) override
     {

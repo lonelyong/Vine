@@ -137,9 +137,10 @@ class VN_BACKEND_VK_API TargetTable final {
      *   under the frame gate, where no body runs.
      */
     struct Peek {
-        bool                      built{ false }; ///< The attachments exist (see TargetObjects::built).
-        bool                      fresh{ true };  ///< No pass had drawn into that set when this value was taken.
-        vn::graphics::RenderPassCompatibility shape{}; ///< The shape they were built for; empty when @ref built is false.
+        bool                                  built{ false };         ///< The attachments exist (see TargetObjects::built).
+        bool                                  fresh{ true };          ///< No pass had drawn into that set when this value was taken.
+        bool                                  sampled_depth{ false }; ///< The depth was declared readable (TargetDesc::sampled_depth).
+        vn::graphics::RenderPassCompatibility shape{};                ///< The shape they were built for; empty when @ref built is false.
     };
 
     /**
@@ -329,6 +330,7 @@ class VN_BACKEND_VK_API TargetTable final {
     vn::graphics::ReportOnce samples_depth_report_{};
     vn::graphics::ReportOnce borrow_samples_report_{};
     vn::graphics::ReportOnce borrow_source_report_{};
+    vn::graphics::ReportOnce borrow_unreadable_report_{};
     vn::graphics::ReportOnce borrow_extent_report_{};
     vn::graphics::ReportOnce too_many_colors_report_{};
     vn::graphics::ReportOnce color_format_report_{};
