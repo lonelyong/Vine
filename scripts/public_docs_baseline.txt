@@ -502,7 +502,6 @@ src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	brief|DockPanelManager::Doc
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	brief|DockPanelManager::centralWidget
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	brief|DockPanelManager::count
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	brief|DockPanelManager::findById
-src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	brief|DockPanelManager::panels
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	brief|DockPanelManager::root
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	brief|DockPanelManager::setCentralWidget
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	param|DockPanelManager::findById/1

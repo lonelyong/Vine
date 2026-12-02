@@ -132,7 +132,15 @@ class VN_APPFW_API DockPanelManager final {
     /** Number of managed panels, including a collapsed or closed one; not a visibility count. */
     int count() const;
 
-    /** Managed panels in creation order; a collapsed or closed pane stays registered. Borrowed pointers. */
+    /**
+     * @brief Managed panels in creation order; a collapsed or closed pane stays registered. Borrowed pointers.
+     *
+     * @note The set is derived, not kept: it is the docking library's live panes associated with their wrappers. A pane
+     *       destroyed with its window takes its entry with it - the wrapper destroys itself in that same moment - so
+     *       that path has no unregister call to make. removeDockPanel() is the path for a pane that stays alive: it
+     *       clears the association before deleting the wrapper. Deleting a managed wrapper directly is not an
+     *       alternative - the wrapper owns its container, so its destructor takes the pane with it.
+     */
     std::vector<DockPanel*> panels() const;
 
   private:

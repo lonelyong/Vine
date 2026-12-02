@@ -293,6 +293,8 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - A `DockPanel` wrapper is detached (constructed with no impl), so `attach()` installs the `UIElement` destroyed hook
   through `attachImpl()`: the wrapper self-destructs with its pane when the window goes away. `setId` is fixed after
   registration.
+- The managed set is derived from the live panes' `userData`: a pane destroyed with the window takes its entry with it
+  (nothing to unregister); `removeDockPanel()` clears the association before deleting a wrapper whose pane stays alive.
 
 ## Commands
 
