@@ -10,6 +10,8 @@
 #include <vine/graphics/SceneSnapshotRef.hpp>
 #include <vine/graphics/View.hpp>
 
+#include "PixelGeometry.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
 class PresentTarget;
@@ -100,6 +102,24 @@ struct EngineFrame {
     /// What became of this frame's PICTURE (see PresentOutcome): written by the engine half when the frame is answered,
     /// and what `RenderEngine::presentRecord` hands a host - #Lost is the one answer a host must act on (re-attach).
     PresentOutcome outcome = PresentOutcome::Skipped;
+
+    /**
+     * @brief Gets the surface's DEVICE extent: the size a render target and a viewport are stated in.
+     *
+     * @details
+     * - ONE CONVERSION FOR EVERY READER (`G1` / `G12`): @ref width / @ref height are the LOGICAL surface this frame was
+     *   laid out on, while `Target::extent`, `RenderTarget::setSize` and `Viewport` are DEVICE pixels - so "the frame's
+     *   area" as a target size is this value, and nowhere converts the two by hand.
+     * - IT TRUNCATES, like the host's own scaling (see PixelGeometry.hpp's toDeviceSize): the same rounding
+     *   `PassChain::resize` and the HUD overlays already use, so a transient and a pane of one area cannot disagree by a
+     *   texel.
+     *
+     * @return The device-pixel extent of the frame's area (non-positive when the surface has none).
+     */
+    [[nodiscard]] DeviceSize deviceSize() const noexcept
+    {
+        return toDeviceSize(LogicalSize{ width, height }, PixelRatio{ pixel_ratio });
+    }
 };
 
 } // namespace detail

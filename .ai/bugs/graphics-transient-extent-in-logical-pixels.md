@@ -1,6 +1,9 @@
 # Bug: a transient without an extent is built in logical pixels, while the declaration states device pixels
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-02, review 41 `V3` / batch `R41-1`). `EngineFrame::deviceSize()` is the one
+  logical-to-device conversion of a frame's area (`toDeviceSize`, truncating like the rest of the module), and both
+  `SessionShape::resolveTransientTarget` and `buildFrameValue`'s pass draw size read it - so "the frame's area" means
+  device pixels everywhere a size is stated.
 - **Found**: 2026-12-02
 - **Module**: `src/viz/graphics`
 - **Files**: `src/viz/graphics/src/EngineCompile.cpp` (`SessionShape::resolveTransientTarget`),

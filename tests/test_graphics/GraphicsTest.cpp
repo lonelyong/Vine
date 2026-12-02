@@ -15221,6 +15221,62 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
 }
 
 /**
+ * @brief A transient that states no extent is the frame's area in DEVICE pixels, like every other off-screen size.
+ *
+ * `Target::extent` says DEVICE pixels while `EngineFrame::width` / `height` are the LOGICAL surface the frame was laid
+ * out on, so "the frame's area" has to be converted once - the same truncating conversion (`PixelGeometry.hpp`'s
+ * toDeviceSize) the built-in recipe's off-screen targets and `PassChain::resize` already use. A logical size taken
+ * as a device size halves every texel on a HiDPI surface, and nothing downstream can see it: the picture is soft and
+ * every size comparison still agrees with itself.
+ */
+TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
+{
+    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+    auto area = engine->createArea();
+
+    auto camera = intrusive_ptr<Camera>(new Camera());
+    setupLookAtCamera(*camera);
+    auto scene = intrusive_ptr<Scene>(new Scene());
+
+    PassDesc desc;
+    desc.name    = u8"blur_pass";
+    desc.kind    = DrawKind::Scene;
+    desc.camera  = camera;
+    desc.content = scene;
+    // NO EXTENT: the declaration asks for "the frame's area", whose unit `Target::extent` states as DEVICE pixels.
+    desc.target = vn::graphics::Target::transient(u8"blur");
+    vn::test::registerPassForTest(*engine, desc);
+
+    area->resize(320, 200, 2.0);
+    engine->frame();
+    const vn::raw_ptr<RenderTarget> twice = engine->transientTarget(u8"blur");
+    ASSERT_NE(twice, nullptr) << "the compile built the transient the declaration asked for";
+    EXPECT_EQ(twice->width(), 640) << "a 320-logical-wide frame on a 2:1 surface is 640 device pixels wide";
+    EXPECT_EQ(twice->height(), 400) << "a 200-logical-high frame on a 2:1 surface is 400 device pixels high";
+
+    // THE ROUNDING IS toDeviceSize'S, so a transient and a pane of the same area cannot disagree by a texel: the
+    // conversion truncates (320 * 1.5 and 200 * 1.5 land on whole pixels here; 201 * 1.5 does not).
+    area->resize(320, 200, 1.5);
+    engine->frame();
+    const vn::raw_ptr<RenderTarget> one_and_a_half = engine->transientTarget(u8"blur");
+    ASSERT_NE(one_and_a_half, nullptr);
+    EXPECT_EQ(one_and_a_half->width(), 480);
+    EXPECT_EQ(one_and_a_half->height(), 300);
+
+    area->resize(201, 101, 1.5); // 301.5 x 151.5: the conversion the rest of the module uses truncates
+    engine->frame();
+    const vn::raw_ptr<RenderTarget> fractional = engine->transientTarget(u8"blur");
+    ASSERT_NE(fractional, nullptr);
+    EXPECT_EQ(fractional->width(), 301) << "a transient must round like PassChain::resize / AxisGizmo, not to nearest";
+    EXPECT_EQ(fractional->height(), 151);
+
+    engine->shutdown();
+}
+
+/**
  * @brief A host that publishes a name without a target is told, not ignored.
  *
  * The host-facing half of the same rule: publish() exists so an application can hand a target to

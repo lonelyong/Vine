@@ -323,11 +323,11 @@ void SessionShape::buildFrameValue()
     // lives on the FRAME, so the two halves share no mutable state: this half fills it, the engine half walks it.
     frame_->engine_order.clear();
     // A window pass has no target to read a device-pixel size from. The frame states the surface size (converted
-    // with the surface's pixel ratio, taken when the frame started - see EngineFrame) on every pass;
+    // with the surface's pixel ratio, taken when the frame started - see EngineFrame::deviceSize) on every pass;
     // RenderPass::describe prefers a sub-viewport or the target's own size, so off-screen passes are unaffected.
-    const double pixel_ratio   = frame_->pixel_ratio;
-    const int    device_width  = static_cast<int>(std::lround(static_cast<double>(frame_->width) * pixel_ratio));
-    const int    device_height = static_cast<int>(std::lround(static_cast<double>(frame_->height) * pixel_ratio));
+    const detail::DeviceSize device = frame_->deviceSize();
+    const int               device_width  = device.width;
+    const int               device_height = device.height;
     // Rows and slots are one per index (see compileFrame): the row is the frame's answer about a pass, the slot
     // is the declaration itself.
     //
@@ -501,13 +501,15 @@ void SessionShape::collectPictureShapeMismatches()
 
 void SessionShape::resolveTransientTarget(Slot& slot)
 {
-    // The extent: what the declaration states, or the surface this frame is presenting (a transient is
-    // normally the size of the picture that consumes it). A surface nobody has sized yet is not a reason to
-    // build nothing: a 1x1 target keeps the pass' shape defined until the host reports a size.
-    const Target&         declared = slot.pass->declaration().target;
-    const TransientShape  shape    = declared.shape.value_or(TransientShape{});
-    int                   width    = declared.extent.has_value() ? declared.extent->width : frame_->width;
-    int                   height   = declared.extent.has_value() ? declared.extent->height : frame_->height;
+    // The extent: what the declaration states - DEVICE pixels, like `Target::extent` says - or the frame's area, which
+    // is the surface this frame was laid out on converted to the same unit (see EngineFrame::deviceSize: one
+    // conversion, truncating like every other logical-to-device size in this module). A surface nobody has sized yet is
+    // not a reason to build nothing: a 1x1 target keeps the pass' shape defined until the host reports a size.
+    const Target&        declared = slot.pass->declaration().target;
+    const TransientShape shape    = declared.shape.value_or(TransientShape{});
+    const DeviceSize     frame_extent = frame_->deviceSize();
+    int                  width        = declared.extent.has_value() ? declared.extent->width : frame_extent.width;
+    int                  height       = declared.extent.has_value() ? declared.extent->height : frame_extent.height;
     if (width <= 0 || height <= 0) {
         width  = 1;
         height = 1;
