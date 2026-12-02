@@ -69,7 +69,7 @@ An application is a product declaration: identity, host profile, plugin policy a
 
 - What: `AppConfig` is the single product manifest; `AppInfo` carries the identity, `AppHost` the host profile, `product_id` the plugin domain, `PluginPolicy` the selection and `ConfigPersistence` the storage contract. A product's `main` builds that value, installs process-wide diagnostics, and calls `run()`.
 - Why: boot order, plugin loading, command dispatch, configuration and teardown already belong to the framework. Copying them into every `main.cpp` means every future product re-implements the same six steps and one of them drifts.
-- Boundary: an app declares; the framework runs; a feature is a plugin. If an app needs new behaviour, the answer is a host leaf, a plugin or a framework extension point, not a private copy of the boot sequence.
+- Boundary: an app declares; the framework runs; a feature is a plugin. If an app needs new behaviour, the answer is a host leaf, a plugin or a framework extension point, not a private copy of the boot sequence. The installed-product conventions sit one layer above the framework: `src/apps/common` builds the shared manifest and runs the standard boot (`apps-product-template.md`), so a front end states what it is and calls one function.
 
 ### 2.2 Host capabilities are a host fact, not a plugin gate (G1, G4)
 
@@ -142,7 +142,7 @@ The resolved profiles today and next:
 
 ### 2.11 One product identity, a name per front end (G1, G6)
 
-- What: `vntest` and `vntest-cli` are one product. Both use `AppConfig::name = "Vine"` (process identity and data directory) and both declare `AppConfig::product_id = "vntest"` (one product plugin root); they differ only in `AppInfo::name` - `"Vine Test"` and `"Vine Test CLI"` - which is the display name and the `--version` line. `meshstudio` uses the same process identity and declares its own id. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links and credits; `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
+- What: `vntest` and `vntest-cli` are one product. Both use `AppConfig::name = "Vine"` (process identity and data directory) and both declare `AppConfig::product_id = "vntest"` (one product plugin root); they differ only in `AppInfo::name` - `"Vine Test"` and `"Vine Test CLI"` - which is the display name and the `--version` line. `meshstudio` uses the same process identity and declares its own id. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links, credits, the shell's about logo and the standard build facts (`apps::buildFacts()`); `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. The standard boot is there too: `apps::runGuiFrontEnd()` / `apps::runCliFrontEnd()` install the crash identity and the logging policy and run the host, so a front end is a declaration plus one call (`apps-product-template.md`). Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
 - Why: a plugin installed once should be visible to every front end of its product, so the id cannot be per-executable; a user who disables a plugin in the GUI should not have to disable it again in the CLI. The executable still has to say which front end it is, and that is a display name, not an id. Two mains setting the same version and links is two answers to one question (G1).
 - Boundary: another product (an OEM build, `meshstudio`) declares a different id and changes `AppConfig::name` if it needs its own data; the framework does not special-case the CLI.
 
@@ -807,6 +807,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 - `app_shell/src/commands/ShadingModeCommands.cpp`: the five display-mode commands; `NeedsView` only, with a `gui::View3D` cast as the ability check.
 - `VineProductHelper.cmake`: `vn_begin_product` (the product root's id, inherited by its subtree) and `vn_add_product` (subsystem, name, folder, install rule). `VinePluginHelper.cmake`: `vn_add_plugin` and the root/RUNPATH rule.
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the facts every front end shares.
+- `src/apps/common/vine/apps/ProductRun.hpp`, `src/apps/common/src/ProductRun.cpp`: the standard GUI and console boot the front ends call.
 - `src/apps/vntest/`: the harness product root - `cli/` (console front end), `gui/` (GUI front end) and `plugins/` (`demo_plugin`, `test_plugin`); `src/apps/meshstudio/`: the meshstudio product root - `gui/` (`meshstudio` executable) and `plugins/meshstudio`; `src/plugins/`: the plugins every product loads (`app_shell`, the render backends).
 - `sdk/vine/appfw/cli/CliOptions.hpp`, `CliApplication.hpp`, `CliAppBuilder.hpp`: the CLI surface; `src/cli/CliApplication.cpp`, `CliOptions.cpp`, `CliAppBuilder.cpp`, `CliOutput.cpp`, `CliReplCommand.cpp`: its implementation.
 - `command_export.hpp`: the module command queue behind `VN_DECLARE_COMMAND`, copied into each `CommandManager`.
@@ -846,6 +847,7 @@ The product-identity unit is `src/apps/common` (`apps::productConfig()`, `apps::
 
 - `../decisions/ADR-2026-11-29-command-availability-is-declared.md`: why requirements are metadata and why the command keeps the final check.
 - `../decisions/ADR-2026-11-29-plugin-domain-is-its-root.md`: why a shared plugin is installed once and a product plugin lives in its own root.
+- `apps-product-template.md`: the installed product's composition (manifest, boot, library, content plugin, shell contributions, test seams) and MeshStudio as the reference.
 - `appfw-plugin-system.md` §2.1, §5.1, §7, §9.3: the current discovery and loading contract; its roots and registration sections change with the domains.
 - `appfw-command-binding.md`: the current display rule the binding replaces.
 - `appfw-command-manager.md` §2.1, §4.1: the current pre-dispatch target check.

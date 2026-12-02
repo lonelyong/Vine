@@ -37,15 +37,24 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
     }
 
     registerDocumentSurface(*app);
-    registerView(*app);
 
     if (vn::appfw::StartupProgress* progress = vn::appfw::StartupProgress::current(); progress != nullptr) {
         progress->setLabel(vn::appfw::translate("meshstudio", "Preparing Mesh Studio"));
     }
-    installInfoPanel(*app);
-    installStructurePanel(*app);
-    installRibbon(*app);
-    installBackstage(*app);
+
+    // A capability is a fact about the process, not a test on the objects it happened to build
+    // (appfw-app-hosts.md 2.4). The document surface and the commands exist in every host; a view, a panel, a ribbon
+    // tab and a Backstage page need widgets, and the view additionally needs a render backend because it builds its
+    // own RenderControl. A console run therefore registers the same commands and reaches them through CommandManager.
+    if (app->hasCapability(vn::appfw::HostCapability::Widgets)) {
+        if (app->hasCapability(vn::appfw::HostCapability::Render)) {
+            registerView(*app);
+        }
+        installInfoPanel(*app);
+        installStructurePanel(*app);
+        installRibbon(*app);
+        installBackstage(*app);
+    }
 
     co_return;
 }

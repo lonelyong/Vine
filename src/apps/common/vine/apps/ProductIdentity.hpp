@@ -1,8 +1,11 @@
 #pragma once
 
+#include <vector>
+
 #include <vine/String.hpp>
 
 #include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/AppInfo.hpp>
 
 namespace vn::apps {
 
@@ -39,12 +42,24 @@ struct ProductIdentity {
  * @details
  * - The shared facts live here once: the process name "Vine" (data directory, plugin registrations, user preference),
  *   the version the build system generated, the copyright, the licence, the project links and the credits.
- * - The caller fills `description`, `logo`, `build_facts` and `splash` afterwards when its front end shows more.
+ * - The standard about content comes from here too - the shell's logo and `buildFacts()` - so a front end that shows
+ *   the about page does not repeat either. The caller appends product-specific rows or replaces the logo afterwards.
  *
  * @param identity What distinguishes this front end: display name, product id and description.
  * @return A configuration with the shared identity applied.
  */
 appfw::AppConfig productConfig(const ProductIdentity& identity);
+
+/**
+ * @brief Returns the build facts every GUI front end shows in its about content.
+ *
+ * @details
+ * - One list for every product: the Qt release this build runs, the compiler that built it and the build kind.
+ * - A product appends its own rows (a commit id, a plugin count) to the returned list; it does not build a second one.
+ *
+ * @return "Qt", "Compiler" and "Build" rows in that order.
+ */
+std::vector<appfw::AppInfoRow> buildFacts();
 
 /**
  * @brief Returns the build kind as the about surfaces and the crash identity report it.

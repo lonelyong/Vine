@@ -2,12 +2,32 @@
 
 #include <string>
 
+#include <QCoreApplication>
+
 namespace vn::apps {
 
 namespace {
 
 /// The process name every front end shares: one data directory, one plugin registration set, one user preference.
 constexpr char kProductName[] = "Vine";
+
+/**
+ * @brief The compiler this build used, as one "about" detail value.
+ *
+ * @return Version text of the compiler that compiled this translation unit.
+ */
+String compilerInfo()
+{
+#if defined(_MSC_VER)
+    return String::fromUtf8(("MSVC " + std::to_string(_MSC_VER)).c_str());
+#elif defined(__clang__)
+    return String::fromUtf8(__clang_version__);
+#elif defined(__GNUC__)
+    return String::fromUtf8(__VERSION__);
+#else
+    return u8"unknown";
+#endif
+}
 
 } // namespace
 
@@ -27,7 +47,19 @@ appfw::AppConfig productConfig(const ProductIdentity& identity)
     info.homepage    = String(u8"https://github.com/zuijiuzhou/Vine");
     info.issues_url  = String(u8"https://github.com/zuijiuzhou/Vine/issues");
     info.credits     = String(u8"Qt 6 \nEigen 3 \nwolfSSL \nSARibbon \nDockingPanes \nspdlog \ngtest");
+    // app_shell registers this resource and every product loads it; a product that wants another mark replaces it.
+    info.logo        = ":/icons/about.svg";
+    info.build_facts = buildFacts();
     return config;
+}
+
+std::vector<appfw::AppInfoRow> buildFacts()
+{
+    return {
+        appfw::AppInfoRow{ .label = String(u8"Qt"), .value = String::fromUtf8(qVersion()) },
+        appfw::AppInfoRow{ .label = String(u8"Compiler"), .value = compilerInfo() },
+        appfw::AppInfoRow{ .label = String(u8"Build"), .value = buildKind() },
+    };
 }
 
 String buildKind()

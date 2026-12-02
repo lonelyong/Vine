@@ -43,7 +43,7 @@ related documents**.
 - `graphics-threading.md` — the threading model (**living**): the content side publishes one immutable snapshot with `publish()` and the engine half only reads it; each of the two threads has one writer, the only payloads that cross the boundary are "the published value" and "the completion report", and the bytes are polled through two atomic revisions; the surface belongs to the content thread and the swapchain to the engine thread, and parallelism lives only in the pure values of the derive layer.
 - `vk-backend.md` — **the normative design of `gfx_backend_vk` (direct Vulkan)**: session / one frame / targets / content / memory pool / pipeline cache, `F1–F15` / `C1–C9` / `R1–R6` / `N1–N7` / `P1–P15` / `D1–D6` / `T1–T9`; §9.2 is its gap list.
 
-**appfw (19)**
+**appfw (20)**
 - `appfw-startup-phases.md` — the three startup beats and the startup worker thread.
 - `appfw-startup-splash.md` — the splash frame and startup progress.
 - `appfw-render-surface.md` — render-surface lifetime and the platform fallback.
@@ -61,6 +61,7 @@ related documents**.
 - `appfw-backstage.md` — the application-button event, menu versus Backstage, the top-level overlay window and page navigation.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
 - `appfw-app-hosts.md` — host profiles (kind + capabilities), plugin state/order, shared vs product plugin domains, command requirements and availability, product plugin policy, the CLI host leaf, and the product/app-target contract.
+- `apps-product-template.md` — the installed product's composition: one `AppConfig` declaration, the standard GUI/console boot in `src/apps/common`, the product library, the content plugin, shell contributions by id/role, capability guards and the three test seams; MeshStudio is the reference.
 - `app-vntest-cli.md` — the `vntest-cli` front end: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
 - `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the product library both of them link (`vn::MeshStudioCore`: the operations `convert` / `simplify` / `generateNormals` / `smoothNormals`, `modelBounds` and `ModelDocument`), the Mesh ribbon tab, the structure panel (node tree, per-part visibility, size and selection readouts), selection as a model index, and the operation commands both front ends run.
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.

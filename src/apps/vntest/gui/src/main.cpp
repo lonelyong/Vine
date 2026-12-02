@@ -1,144 +1,30 @@
-﻿#include <cstdio>
-#include <string>
-
-#include <QCoreApplication>
-#include <QElapsedTimer>
-#include <QTimer>
-
-#include <vine/logging/Log.hpp>
-#include <vine/logging/LogSink.hpp>
-
-#include <vine/String.hpp>
-
-#include <vine/crash/CrashHandler.hpp>
+﻿#include <vine/String.hpp>
 
 #include <vine/apps/BuildProductId.hpp>
 #include <vine/apps/ProductIdentity.hpp>
-#include <vine/appfw/AppBuilder.hpp>
-#include <vine/appfw/gui/GuiAppBuilder.hpp>
-#include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/apps/ProductRun.hpp>
 
-namespace fw    = vn::appfw;
-namespace apps  = vn::apps;
-namespace guifw = fw::gui;
+#include <vine/appfw/HostProfile.hpp>
 
-using vn::String;
-
-namespace
-{
-
-/**
- * @brief The compiler this build used, as one "about" detail row.
- *
- * @return Version text of the compiler that compiled this translation unit.
- */
-String compilerInfo()
-{
-#if defined(_MSC_VER)
-    return String::fromUtf8(("MSVC " + std::to_string(_MSC_VER)).c_str());
-#elif defined(__clang__)
-    return String::fromUtf8(__clang_version__);
-#elif defined(__GNUC__)
-    return String::fromUtf8(__VERSION__);
-#else
-    return u8"unknown";
-#endif
-}
-
-} // namespace
+namespace fw   = vn::appfw;
+namespace apps = vn::apps;
 
 int main(int argc, char** argv)
 {
-    // 通过 builder 构建应用：构造函数建身份、Qt 应用对象、UserIO、配置文件与窗口（不 show）；
-    // 数据与配置目录由框架默认推导：<用户数据>/<org>/<app>/{config,logs}，见 Application::dataDirectory()。
-    //
-    // 前端之间共享的身份（进程名 "Vine"、版本、版权、链接、致谢、崩溃身份行）在 src/apps/common 里只写一处；
-    // 这里只声明 GUI 自己的显示名/说明，并补上启动框、logo 与构建事实。
+    // The GUI front end of the test harness product: the shared identity, the about content and the standard boot
+    // (crash identity, application, log file, event loop) come from src/apps/common; this translation unit states
+    // only what THIS front end is. The product id comes from the build (vn_add_product at the product root) and
+    // selects plugins/vine/<id>.
     fw::AppConfig config = apps::productConfig(apps::ProductIdentity{
         .display_name = u8"Vine Test",
-        // 构建给出产品 id（vn_add_product(... ID vntest)）：它同时选中产品插件根 plugins/vine/vntest，本宿主的
-        // 内容插件 demo_plugin / test_plugin 就装在那里；前端不重复写一遍这个 id。
-        .product_id   = String::fromUtf8(apps::kProductId),
+        .product_id   = vn::String::fromUtf8(apps::kProductId),
         .description  = u8"Vine framework GUI test harness",
     });
-    // config.organization 留空以使用框架默认组织名。
-    // config.built_in_plugin_dir 留空以使用默认的自带插件目录；config.plugins.load 默认开，
-    // 插件由框架在启动阶段加载（下面的 run() 里），宿主不用自己调 loadAll()。
-    // 启动框：显示到 startupEnd() 为止，期间报告正在启动/正在加载哪个插件。
-    config.splash.enabled = true;
 
-    // “关于”只有 GUI 展示的内容在应用里声明一次：logo 来自 app_shell 注册的资源，构建事实由本翻译单元汇总。
-    config.info.logo = ":/icons/about.svg"; // 由 app_shell 注册的资源；面板在装配时解析
-    config.info.build_facts = {
-        { u8"Qt", String::fromUtf8(qVersion()) },
-        { u8"编译器", compilerInfo() },
-        { u8"构建", apps::buildKind() },
-    };
+    // A windowed product shows the startup frame, and it has a render backend: the leaf adds Widgets because a
+    // windowed application can build widgets, but a QApplication says nothing about a device (appfw-app-hosts.md 2.3).
+    config.splash.enabled    = true;
+    config.host.capabilities = fw::HostCapability::Render;
 
-    // 崩溃报告属于进程，不属于界面，所以它在 createGuiApplication() 之前装好：此后无论崩在 Qt 初始化、插件加载、
-    // 启动阶段还是渲染循环里，留下的都是同一份报告。
-    // 路径全留空 = 都放在 exe 旁边（<app>_crash.log / <app>_crash.dmp / 同目录的 CrashHandler.exe），因此这里没有
-    // 一行文件系统代码；报告头那一行只带应用身份，因为崩溃模块不认识本应用。
-    {
-        vn::crash::Config crash_config;
-        crash_config.app_name = config.name;
-        crash_config.context  = { apps::crashIdentityLine(config.info) };
-        vn::crash::install(crash_config);
-    }
-
-    auto app = guifw::createGuiApplication(config, argc, argv);
-
-    // 日志落在哪里只有应用知道（控制台 + 数据目录下按日期滚动），所以它归 main —— 而且是**初始化**而不是
-    // 启动阶段的一步：它不进启动框，也不必等界面上屏。数据目录要等应用建好才知道，所以这是最早能放的位置。
-    // 这条规则只受一条约束：任何想进日志的启动动作（包括插件的 load()）都得排在它后面。
-    ::vn::logging::initDefault(::vn::logging::LogConfig{
-        .level = ::vn::logging::LogLevel::Info,
-        .sinks = {
-            ::vn::logging::LogSink::console(),
-            ::vn::logging::LogSink::dailyFile(app->dataDirectory() / "logs" / "vntest.log"),
-        },
-    });
-
-    // 启动期应用线程最长连续占用（`VN_BOOT_TIMING=1`；门禁读这一行）。这是"启动不会把界面卡住"的实测依据：
-    // 现在的形状里，会话 attach（设备/管线）与 warm-up 那一帧都在池上跑，剩下的账是 功能栏+面板 / 取句柄+尺寸 /
-    // 收尾 三段（2026-09-26 实测 74 ms；改成同步形状时它是 414 ms 一整段）。守着它的地方：
-    // 守它的门禁（阈值 `VN_GATE_BOOT_OCCUPANCY_MS`）随参考后端一起删除了；这一行仍是这段占用唯一的实测出口。
-    //
-    // 这一行同时报告那一段"什么时候"发生（`ending ... ms after start`）：门禁变红时，光看一个数分不清是"该上池的
-    // 活干在了线程上"还是"这台机器/这个驱动整体慢"；日志时间戳对上扬弃点就知道它落在启动的哪一段（会话 attach /
-    // 首次 present / 插件加载），诊断不用再重建。附带的偏差：10 ms 定时器本身会把 0–10 ms 算进空转。
-    if (qEnvironmentVariableIsSet("VN_BOOT_TIMING")) {
-        static QElapsedTimer since_start;
-        static qint64        last_tick     = 0;
-        static qint64        worst_gap     = 0;
-        static qint64        worst_gap_end = 0;
-        since_start.start();
-
-        auto* watch = new QTimer(QCoreApplication::instance());
-        watch->setInterval(10);
-        QObject::connect(watch, &QTimer::timeout, QCoreApplication::instance(), [] {
-            const qint64 now = since_start.elapsed();
-            const qint64 gap = now - last_tick;
-            last_tick        = now;
-            if (gap > worst_gap) {
-                worst_gap     = gap;
-                worst_gap_end = now;
-            }
-        });
-        watch->start();
-
-        QTimer::singleShot(1500, QCoreApplication::instance(), [] {
-            // The worst stretch ends at worst_gap_end: the reader lines it up against the boot's own log lines (the
-            // session attach, the surface reaching Presenting, a plugin load) instead of guessing which stage it was.
-            std::fprintf(stderr,
-                         "[boot-timing] application thread max continuous occupancy: %lld ms ending %lld ms after start\n",
-                         static_cast<long long>(worst_gap),
-                         static_cast<long long>(worst_gap_end));
-        });
-    }
-
-    // 剩下的全归框架：run() 先把事件循环跑起来，再由队列里的启动步上屏、等首帧、加载插件
-    // （AppConfig::load_plugins 默认开），最后结束启动阶段（关掉启动框、把主窗口提到前面）。
-    // 这个宿主没有自己的启动工作：有的话就重写 startup() 那一拍（重活再由它自己丢到池上）。
-    return app->run();
+    return apps::runGuiFrontEnd(config, argc, argv);
 }

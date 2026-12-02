@@ -280,4 +280,15 @@ TEST(GuiApplicationConstructionTest, TheBuilderReturnsAFinishedApplication)
     EXPECT_EQ(app->configFile(), app->defaultConfigFile());
 }
 
+TEST(GuiApplicationConstructionTest, TheGuiHostReportsWidgetsAndRender)
+{
+    // The suite's host declares the two facts a GUI product reports: the builder adds Widgets to a configured host, and
+    // the product states Render (appfw-app-hosts.md 2.3). hasCapability() is the one reader a plugin guard and a
+    // command requirement share, so the profile has to be visible through it.
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    EXPECT_TRUE(app->hasCapability(vn::appfw::HostCapability::Widgets));
+    EXPECT_TRUE(app->hasCapability(vn::appfw::HostCapability::Render));
+}
+
 } // namespace

@@ -68,7 +68,9 @@ the headless `convert` chain - run the same operations.**
 - **What**: `src/apps/meshstudio/` holds `core/` (the product library `vn::MeshStudioCore`), `gui/` (the
   `meshstudio` executable), `cli/` (the `meshstudio-cli` executable) and `plugins/meshstudio/` (the product plugin).
   `vn_begin_product(meshstudio)` states the id once; both front ends inherit it and scan
-  `plugins/vine/meshstudio`.
+  `plugins/vine/meshstudio`. Each front end is a declaration over the shared app-support unit
+  (`apps::productConfig`, `apps::runGuiFrontEnd` / `apps::runCliFrontEnd`), so its `main` states only what that front
+  end is; the composition contract is `apps-product-template.md` and MeshStudio is its reference implementation.
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
   executable; and the business both of them run has to be linkable by both, so it cannot live in the plugin either
   (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
@@ -665,6 +667,8 @@ reaches the same I/O through `vn::meshio` directly.
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.
 - Host contract: `appfw-app-hosts.md`; command kinds and prompting: `appfw-command-arguments.md`; console
   front-end shape in `app-vntest-cli.md`; ribbon placement in `appfw-ribbon.md`.
+- The product-template contract this product is the reference for: `apps-product-template.md` (declaration, standard
+  boot, library, content plugin, shell contributions, test seams).
 - Decisions: `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`,

@@ -1,0 +1,535 @@
+# The product template: how a Vine application is composed
+
+> **Status**: living
+> **Last verified**: 2026-12-02
+> **Scope**: the composition contract for a product root under `src/apps/<id>/` - its declaration, its front ends, the product library, the content plugin, the contributions it makes to the shared shell and the test seams it must provide. MeshStudio is the reference implementation. It excludes the framework's host contract (`appfw-app-hosts.md`), each product's business and algorithms (`meshstudio.md`), and the inner design of the shell's components.
+> **Sources**: `src/apps/common`, `src/apps/meshstudio/`, `src/apps/vntest/`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
+> **Backlog**: `../backlog/meshstudio.md` (M5, the editing session), `../backlog/appfw-*.md`
+
+## 1. Overview
+
+### 1.1 Problem and background
+
+MeshStudio is the first product that is complete in every direction: a GUI front end, a console front end, a product
+library, a content plugin, a document type, a view, panels, ribbon and Backstage contributions, and three test seams.
+`robotstudio` and `brepstudio` exist as empty product roots, and the next application is expected to be built from
+MeshStudio's shape rather than from a new framework.
+
+Two different things were being copied as one:
+
+- The **business** - mesh operations, `ModelDocument`, the view and the panels. That is MeshStudio's own vocabulary and
+  must be replaced by the next product's vocabulary.
+- The **mechanism** - the product manifest, the boot sequence, the plugin registration order, the capability guards,
+  the document session and the test seams. That is the same for every product and must be reused, not copied.
+
+Before this page, the mechanism was only half-extracted. `AppConfig` was already the single product manifest, but every
+GUI `main.cpp` repeated the compiler row, the splash switch, the about logo, the crash handler and the log sink, and
+every console `main.cpp` repeated the pre-boot `--version` / `--help` protocol, the crash handler, the log level and the
+exit-code mapping. The two copies had already drifted: one GUI used the product id as the crash report name and the other
+used the process name; only one GUI had the boot-timing probe.
+
+### 1.2 Goals
+
+- One product declaration: `AppConfig`, filled by `apps::productConfig()` from the shared identity unit, read by both
+  front ends and by every about surface.
+- Two thin front ends: each `main.cpp` states only what its own front end is and calls one boot function.
+- One product library: the business is a compiled image every front end and every suite links.
+- One content plugin pattern: register the document surface in every host, build GUI contributions under capabilities,
+  declare commands by name.
+- Contributions through the shared shell, by id and role, never by a copy of the shell.
+- The document session is named as a product responsibility, with its current scope and its gap stated once.
+- Three test seams: the library headless, the shell with widgets, the installed binaries through CTest.
+
+### 1.3 Non-goals
+
+- No project generator or `create-app` command. The directory shape and this page are the template; a generator would be
+  a second shape nobody keeps in step (`G8`).
+- No second product manifest beside `AppConfig` (`G1`).
+- No framework base class called `Product`. The framework owns hosts, plugins, documents and commands; the app-support
+  unit owns the conventions of an installed product (`G2`).
+- No second command system, plugin system, shell, ribbon or Backstage for a product (`G1`, `G8`).
+- No business or algorithm policy in this page; those belong to the product's own design page.
+- No hot reload and no per-product copy of a shared plugin (`appfw-plugin-system.md`).
+- No window or session persistence until a product asks for it (`G8`).
+
+### 1.4 One-paragraph conclusion
+
+**A product is one directory, one `AppConfig` declaration, two thin host leaves, one product library and one content
+plugin; the framework runs the application, the shared shell draws the frame, and the product contributes content and
+commands by id, role and capability.**
+
+```mermaid
+flowchart LR
+    M[AppConfig<br/>identity + host + splash] --> G[GUI front end<br/>runGuiFrontEnd]
+    M --> C[Console front end<br/>runCliFrontEnd]
+    G --> S[Shared shell<br/>app_shell]
+    G --> P[Content plugin]
+    C --> P
+    P --> L[Product library]
+    P --> D[Document type + openers + view]
+    P --> X[Commands]
+```
+
+```text
+src/apps/<id>/
+    CMakeLists.txt          vn_begin_product(<id>)      the id, stated once
+    core/                   product library              the business, no GUI
+    gui/main.cpp            runGuiFrontEnd               one declaration + one call
+    cli/main.cpp            runCliFrontEnd               one declaration + one call
+    plugins/<short-name>/   content plugin               registration + commands
+```
+
+## 2. Design Points
+
+### 2.1 A product is a composition, not a framework layer (G1, G5, G12)
+
+- **What**: `src/apps/<id>/` is the product root. `vn_begin_product(<id>)` states the id once and hands it down as the
+  build variable `VN_PRODUCT_ID`; `vn_add_product()` builds a front end from the inherited id, and `vn_add_plugin()`
+  installs a content plugin under `plugins/vine/<id>`.
+- **Why**: the ownership of a front end and of a content plugin is a fact about a directory, not a string repeated in
+  three build files. The installed layout and the source layout are the same split: `src/apps/<id>/` is
+  `plugins/vine/<id>/` plus that product's executables (`appfw-app-hosts.md` §2.16).
+- **Boundary**: a product composes; it is not another layer of the framework. Its libraries live beside the product
+  (`src/base`, `src/viz`, ...); its front ends and its own plugins live beneath the root. A product that every other
+  product loads is a shared plugin under `src/plugins/`, not a product.
+
+### 2.2 The product manifest is `AppConfig`, and the app-support unit fills what every product shares (G1, G3)
+
+- **What**: `apps::productConfig(ProductIdentity)` returns the `AppConfig` every front end of a product shares:
+  process name "Vine", the build's version, copyright, licence, project links, credits, the shell's about logo and the
+  standard build facts. A front end supplies only its display name, description and - read from the build, never
+  written again - its product id. A product appends its own `AppInfoRow`s or replaces the logo afterwards.
+- **Why**: the manifest already exists; a second `Product` struct would be a second answer to "what is this
+  application" (`G1`). The repeated rows had already drifted between the two GUI mains, which is the cost a shared unit
+  removes rather than checks.
+- **Boundary**: the framework owns `AppConfig` and the application lifecycle; `src/apps/common` owns the conventions
+  every installed product shares; a product owns its name, description, splash switch, `Render` declaration and any
+  extra about facts.
+
+### 2.3 A front end is a declaration plus one boot call (G3, G7)
+
+- **What**: `apps::runGuiFrontEnd(config, argc, argv)` installs the crash identity, builds the GUI application, installs
+  the console and daily-file log sinks under `<data>/logs/<product-id>.log`, installs the `VN_BOOT_TIMING` probe and
+  runs the loop. `apps::runCliFrontEnd(config, argc, argv)` answers `--version` and `--help` before an application
+  exists, installs the crash identity, builds the console host, maps `--quiet` / `--verbose` to the log level and
+  returns the host's exit code, mapping usage errors and uncaught exceptions to `CliExitCode`.
+- **Why**: the boot is a sequence of five steps with an order that matters (crash before Qt, log after the data
+  directory, pre-boot answers before any host). Two copies of an order are two places a future step can land in only
+  one front end (`G7`: the complexity is absorbed once instead of handed to every product).
+- **Boundary**: the helper is the default, not the only shape. A product with genuine boot work either subclasses the
+  host leaf or writes its own `main` and states why; the framework itself still owns `run()` and the startup phases.
+
+### 2.4 The business is a product library (G2, G10, G12)
+
+- **What**: `vn::MeshStudioCore` (`src/apps/meshstudio/core`) holds the mesh operations and `ModelDocument`, is marked
+  `VN_HOST_SHIPPED`, installs into `lib/`, and is linked by the content plugin, both front ends and `test_meshstudio`.
+  It links `vn::Models`, `vn::MeshIO` and `vn::Appfw` (the last because `ModelDocument` derives from `appfw::Document`).
+- **Why**: a plugin is a `MODULE`; no other image can link it, so an algorithm inside one exists only through plugin
+  registration. A product library is one compiled image with one ABI, testable without a window. The decision and the
+  rejected alternatives are `../decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
+- **Boundary**: the library is not a framework SDK module: its headers are in-tree, not installed, with no
+  compatibility promise. It states no GUI type; a suite drives it headless.
+
+### 2.5 The content plugin registers; commands declare (G4, G9)
+
+- **What**: `MeshStudioPlugin::load()` registers the document type, the openers, the view and the commands, then
+  installs the panels, the ribbon tab and the Backstage pages. Each command is a `Command` subclass registered with
+  `VN_DECLARE_COMMAND`, carrying its name, parameter declaration and requirements; every surface binds the command name.
+- **Why**: the document type, its openers and its commands are one artefact - the product's meaning. A command's name
+  is already its identity, its enabled state comes from its requirements, and its parameters come from its declaration,
+  so a button, a Backstage item and a CLI argument all read the same fact (`appfw-command-arguments.md`).
+- **Boundary**: a new operation is one function in the library plus one command class; no central list is edited. The
+  plugin registers; it does not own the operation.
+
+### 2.6 The shared shell owns the frame; the product contributes by id and role (G2, G4, G6)
+
+- **What**: `app_shell` builds the main window, the shell's View/Plugins/Help tabs, the Backstage, the console dock and
+  the open/save/close document commands. A product declares `app_shell` as a plugin dependency and contributes:
+  a ribbon tab placed after `vine.tab.view`, and Backstage pages with a role (`Open`, `Export`) and a provider name so
+  `removePages(provider)` withdraws exactly its own pages.
+- **Why**: the shell is the frame every product shares; copying it would fork the menu, the document host and the
+  command UI. Placement by id/role means a product never depends on load order, and a page's provider is the identity a
+  reload uses to withdraw it (`appfw-backstage.md` §2.9 / F13).
+- **Boundary**: the shell owns the frame and the document host; the product owns its content. A host without a main
+  window builds no frame and reaches the same commands through `CommandManager`.
+
+### 2.7 A capability decides what a plugin builds, not a window cast (G4, G6)
+
+- **What**: a plugin branches on `Application::hasCapability(HostCapability::Widgets)` for panels, ribbon and Backstage,
+  and on `Render` as well for a view that creates a `RenderControl`. The document type, the openers and the commands are
+  registered in every host. Inside a capable host, `MainWindow::current()` is still checked because a test may have no
+  window; it is a runtime detail, not the capability test.
+- **Why**: a console host must keep the commands (they are the product's headless half), while a view has no widget to
+  live in. The capability is the declared fact; a cast to `GuiApplication` or a window test is a convention that cannot
+  be listed or evaluated before load (`appfw-app-hosts.md` §2.4).
+- **Boundary**: the product declares `Render` in its GUI `main` because a `QApplication` says nothing about a backend;
+  the leaf adds `Widgets`. A product without a backend declares `Widgets` only.
+
+### 2.8 The document session is a product mechanism (G1, G4)
+
+- **What**: opening, editing and exporting are in place: a document owns the content, raises its own `changed` signal,
+  reports `isDirty()` and marks the document dirty through `commitChange()`. The type implements the session's remaining
+  half - a source (`DocumentSource`), `save()` and a tighter `canClose()` - and the document owns undo as a stack of
+  shallow models. The shell's `save` and `close_document` commands act on whatever `Document` the dispatch resolved.
+- **Why**: the framework owns identity, lifetime and the open set; the type owns content, saving and undo. Putting the
+  session in the shell would make every document type adapt to one editor policy, and putting it in a command would
+  duplicate the document's state (`appfw-document-model.md` §2.1).
+- **Boundary**: `ModelDocument` has the first half today (open, change, dirty, export as a separate file); save, undo
+  and a refusing `canClose()` are `M5` in `../backlog/meshstudio.md` and the workbench decision
+  `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` §4. A template consumer must not claim a
+  complete editing session before that batch lands.
+
+### 2.9 Tests read the library headless and the shell with widgets (G11)
+
+- **What**: `test_meshstudio` links `vn::MeshStudioCore` and drives the operations and `ModelDocument` without a
+  window. `test_gui` compiles the product plugin's sources (the plugin is not `dlopen`ed in-process), links the same
+  library and drives the ribbon, Backstage, panels, selection and framing. `test_cli` runs an in-process console host
+  against the real plugin tree, and the CTest smokes run the installed binaries and assert the product's command set,
+  version line and plugin layout.
+- **Why**: a business bug must fail without a display, and a surface bug must fail without a real device; one suite for
+  both hides which half broke. The plugin sources are compiled into the GUI suite because the product plugin's view
+  needs the shell's event loop, and `dlopen` would make the failure a plugin-load diagnosis instead of a test.
+- **Boundary**: a test links the library, never a copy of an algorithm; a fixture that needs a window uses the GUI
+  suite, and a headless fixture uses `vn::Appfw` without `Widgets`.
+
+### 2.10 A product's name is its directory; its build target names are a separate namespace (G1, G10)
+
+- **What**: the product id names the plugin domain, the executable file and the data folder; CMake target names are
+  chosen by `vn_add_product` / `vn_add_plugin`. The MeshStudio content plugin's short name is also `meshstudio`, the same
+  spelling as the GUI executable's output name, so ninja's file alias `meshstudio` resolves to `bin/meshstudio` while
+  the plugin's target is reachable through the product directory's `all` target or its install path under
+  `plugins/vine/meshstudio/` (the file name carries the build's debug postfix).
+- **Why**: this is the one place where two namespaces meet, and it is stated instead of being discovered by a developer
+  who builds one target and gets the other artefact. The contract remains sound: CMake resolves `add_dependencies(...,
+  meshstudio)` and `$<TARGET_FILE:meshstudio>` to the plugin, and `all` builds both.
+- **Boundary**: a build script that names one target uses the path or `all`; the template's own verification uses the
+  path target. A future build-helper change may add a distinct target name, but it must keep the plugin's short name
+  (the domain) unchanged.
+
+## 3. Features
+
+### 3.1 Feature Index
+
+| # | Feature | Behaviour | Status |
+| --- | --- | --- | --- |
+| F1 | Product declaration | `AppConfig` from `apps::productConfig()`; front ends add display name, description, id, splash and `Render` | landed |
+| F2 | GUI front end | `apps::runGuiFrontEnd()` installs crash/log/probe and runs the GUI host | landed |
+| F3 | Console front end | `apps::runCliFrontEnd()` answers pre-boot queries, installs crash/log and runs the console host | landed |
+| F4 | Product library | `vn::MeshStudioCore` is the one image the plugin, both front ends and the suites link | landed |
+| F5 | Content plugin | registers the document type, openers, view, panels, ribbon, Backstage and commands | landed |
+| F6 | Shell contributions | ribbon tab by id, Backstage pages by role and provider | landed |
+| F7 | Document session | open, change, dirty and export; save, undo and refusing close are `M5` | partial |
+| F8 | Test seams | core suite, GUI suite, installed CLI smokes | landed |
+| F9 | Capability guards | document surface in every host; view/panels/ribbon/Backstage under `Widgets` / `Render` | landed |
+
+### 3.2 F1 Product declaration
+
+- **Behaviour**: `apps::productConfig()` fills the process identity, version, legal text, links, credits, the shell's
+  logo and the standard build facts; `ProductIdentity` carries the display name, description and the build's product id.
+  A GUI front end sets `config.splash.enabled` and `config.host.capabilities = HostCapability::Render`.
+- **Constraints**: `C1`, `C2`, `N1`.
+- **Requirements**: `R2`.
+- **Acceptance**: `T1`, `T2`, `T3`.
+- **Caveats**: `P3`.
+
+### 3.3 F2/F3 Front ends
+
+- **Behaviour**: `runGuiFrontEnd()` installs the crash identity, creates the GUI host, installs the file log and the
+  boot-timing probe and returns `Application::run()`. `runCliFrontEnd()` answers `--version` / `--help` before any
+  host exists, then installs the crash identity, creates the console host and returns the host's exit code.
+- **Constraints**: `C1`, `C3`.
+- **Requirements**: `R1`, `R2`, `R3`.
+- **Acceptance**: `T1`, `T2`, `T4`, `T5`.
+- **Caveats**: `P1`, `P6`.
+
+### 3.4 F4 Product library
+
+- **Behaviour**: `vn::MeshStudioCore` holds the operations and `ModelDocument`; the content plugin and the front ends
+  link it, and `test_meshstudio` links it without a window.
+- **Constraints**: `C4`.
+- **Requirements**: `R4`.
+- **Acceptance**: `T6`.
+
+### 3.5 F5 Content plugin
+
+- **Behaviour**: `MeshStudioPlugin::load()` registers the `model` document type, the memory and file openers and the
+  view under `Widgets`/`Render`, builds the info and structure panels, the Edit tab and the Open/Export pages under
+  `Widgets`, and lets `VN_DECLARE_COMMAND` register each command. `unload()` withdraws the Backstage pages by provider.
+- **Constraints**: `C5`, `C6`, `N4`.
+- **Requirements**: `R5`, `R6`.
+- **Acceptance**: `T7`, `T8`.
+- **Caveats**: `P2`.
+
+### 3.6 F6 Shell contributions
+
+- **Behaviour**: the Edit tab is placed after `vine.tab.view`; the Open and Export pages carry a role and the provider
+  `meshstudio`, and their entries bind command names. The shell still owns the View/Plugins/Help tabs, the About page
+  and the console dock.
+- **Constraints**: `C7`, `C8`.
+- **Requirements**: `R7`.
+- **Acceptance**: `T9`, `T10`.
+
+### 3.7 F7 Document session
+
+- **Behaviour**: `open_mesh` opens a `model` document; `simplify` and `generate_normals` transform it in memory and
+  announce one content change; `export` writes a new file and leaves the document's source alone. `save`, undo and a
+  refusing `canClose()` are not implemented.
+- **Constraints**: `C9`.
+- **Requirements**: `R8`.
+- **Acceptance**: `T11`.
+- **Caveats**: `P7`.
+
+### 3.8 F8 Test seams
+
+- **Behaviour**: `test_meshstudio` (library, headless), `test_gui` (shell + product plugin sources), `test_cli` and
+  CTest smokes (installed binaries and layout).
+- **Constraints**: `C10`.
+- **Requirements**: `R9`.
+- **Acceptance**: `T2`, `T3`, `T6`, `T9`, `T11`.
+
+### 3.9 F9 Capability guards
+
+- **Behaviour**: the console host loads the same product plugin and reaches the same commands; the view, panels, ribbon
+  and Backstage are built only when the process declares `Widgets` (and `Render` for the view). `--list-commands`
+  reports a GUI-only command as `NotApplicable` with the missing-capability reason in the console.
+- **Constraints**: `C5`, `C6`, `N4`.
+- **Requirements**: `R3`, `R6`.
+- **Acceptance**: `T4`, `T8`.
+
+## 4. Public Interface
+
+### 4.1 Product support (`src/apps/common`, in `vn::apps`)
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `ProductIdentity` | display name, product id, description | what differs between two front ends of one product |
+| `productConfig` | identity -> `AppConfig` with the shared facts filled | add splash / `Render` in the front end |
+| `buildFacts` | Qt, compiler and build kind rows | a product may append rows |
+| `runGuiFrontEnd` | config + argc/argv -> exit code | crash, host, file log, boot probe, loop |
+| `runCliFrontEnd` | config + argc/argv -> exit code | pre-boot queries, crash, host, console log, exit codes |
+
+### 4.2 Build contract (`cmake/`)
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `vn_begin_product` | states the product id once for a product root | inherited by its subtree |
+| `vn_add_product` | builds GUI or console front end from the inherited id | subsystem, executable name, install rule |
+| `vn_add_plugin` | builds and installs a content plugin | product root inherited from `vn_begin_product` |
+
+### 4.3 Reference product (`src/apps/meshstudio`)
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `MeshStudioCore` | the product library: operations + document | linked by the plugin, front ends and suites |
+| `MeshStudioPlugin` | registers the document surface and the GUI contributions | branches on capabilities |
+| `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.view` | command-bound buttons only |
+| `installMeshStudioBackstage` | adds the Open and Export role pages | withdraw by provider `meshstudio` |
+| `ModelDocument` | document type `model`; content change, dirty, export | save/undo are `M5` |
+| `StructurePanel` | the current document's node tree | product panel, no state of its own |
+
+## 5. Constraints, Requirements and Invariants
+
+### 5.1 Constraints
+
+- `C1` A front end's `main` states only its display name, description, splash switch and `Render` bit; version,
+  copyright, licence, links, credits, logo, build facts, crash handler, log sink and boot sequence come from the
+  app-support unit.
+- `C2` A product id is read from the build (`apps::kProductId`), never written as a literal in a front end.
+- `C3` A GUI product declares `Render`; a console product declares no capability. The leaf adds `Widgets`.
+- `C4` A product library is not a framework SDK module: in-tree headers, no install of headers, `VN_HOST_SHIPPED`, and
+  a dependency set of base modules only (no GUI type in its headers).
+- `C5` The document type, the openers and the commands are registered in every host; GUI contributions are created only
+  when the process declares the capability they need.
+- `C6` A view that creates a render control needs `Widgets` and `Render`; a panel, a ribbon tab and a Backstage page
+  need `Widgets`.
+- `C7` A product contributes to the shell by tab id / page role and provider; it does not copy, replace or clear the
+  shell's own tabs and pages.
+- `C8` A ribbon button and a Backstage item bind a command name and carry no logic of their own.
+- `C9` A successful in-memory change calls `ModelDocument::commitChange()` exactly once; save and undo are the
+  document's, not the shell's or a command's.
+- `C10` A test links the product library or compiles the product plugin sources; it never re-implements an operation
+  and never asserts a copy of a constant the build owns.
+
+### 5.2 Requirements
+
+- `R1` `meshstudio-cli --version` and `vntest-cli --version` print the display name, version and build facts and exit 0.
+- `R2` A GUI product's resolved host reports `Widgets` and `Render`; a console product reports no capability.
+- `R3` A console host registers every product command and reports a GUI-only command as `NotApplicable` with the
+  missing capability as the reason.
+- `R4` The product library is one image: the plugin, both front ends and the suites link the same target.
+- `R5` A new operation is one library function plus one command class; no surface, dispatch table or CLI grammar is
+  edited.
+- `R6` `MeshStudioPlugin` builds no view, panel, tab or page in a console host; it registers the same commands there.
+- `R7` The Edit tab is placed after `vine.tab.view`; the Open/Export pages are role-ordered and withdrawn by the
+  `meshstudio` provider.
+- `R8` `open_mesh` opens a `model` document; `simplify` and `generate_normals` announce one change; `export` writes a
+  new file without changing the source. Save, undo and a refusing close are `M5`.
+- `R9` The three test seams run in CI: the library suite without a display, the GUI suite under the test platform, and
+  the installed-binary smokes.
+- `R10` The app-support unit links into a front end only; no framework library depends on it.
+
+### 5.3 Invariants
+
+- `N1` `AppConfig` is the only product manifest; no header, command or plugin carries a second copy of the product's
+  identity.
+- `N2` The crash report and the file log are named after the product id, so the two front ends of one product never
+  overwrite each other's files.
+- `N3` `--version` and `--help` are answered before an application exists: no `QCoreApplication`, configuration read,
+  data directory or crash handler.
+- `N4` A null `MainWindow::current()` inside a widget-capable host means "this process has no window yet" (a test, a
+  very early load); it does not mean the host is not a GUI host.
+- `N5` `buildFacts()` labels are host data, not framework translation text; a product that localizes them replaces the
+  rows, it does not edit the shared unit.
+
+## 6. Caveats and Traps
+
+### 6.1 P1 A new front end copies the old `main.cpp`
+
+- **How it fails**: the copy compiles and looks right, then one front end gains a boot step the other never gets; the
+  two drift in crash identity, log location or the `--version` line, and the difference is only found when a report is
+  missing.
+- **How to detect it**: two `main.cpp` files containing `crash::install`, `initDefault`, `parseCliInvocation` or
+  `qVersion()`.
+- **How to prevent it**: `main` builds `AppConfig` and calls `runGuiFrontEnd` / `runCliFrontEnd`; a deviation is stated
+  in that product's design page with a reason.
+
+### 6.2 P2 A capability checked by a window
+
+- **How it fails**: a plugin builds its view because a `MainWindow` happens to exist, or skips its commands because no
+  window exists in a console run, so the headless half is lost.
+- **How to detect it**: a console host lists no product commands, or a widget host with no main window creates no view.
+- **How to prevent it**: branch on `hasCapability(Widgets)` / `hasCapability(Render)`; keep `MainWindow::current()` only
+  as the inner runtime check for a host that declared the capability.
+
+### 6.3 P3 A GUI product that forgets `Render`
+
+- **How it fails**: the host reports `Widgets` only, a command or a plugin that guards its view on `Render` builds
+  nothing, and the product looks like it has no renderer although a backend is installed.
+- **How to detect it**: `--list-plugins` reports the host capabilities; the GUI's host profile is the declaration, not
+  a guess from the backend registry.
+- **How to prevent it**: set `config.host.capabilities = HostCapability::Render` in the GUI `main` before
+  `runGuiFrontEnd`; the leaf adds `Widgets`.
+
+### 6.4 P4 `ninja meshstudio` builds the executable, not the plugin
+
+- **How it fails**: a developer or script names the content plugin's short name as a build target; ninja resolves the
+  name through the executable's output alias and builds `bin/meshstudio`, so an edit to the plugin is not rebuilt and
+  the next test runs the old module.
+- **How to detect it**: the plugin object's mtime is older than its source after a build; `ninja -t targets` shows
+  `meshstudio: phony bin/meshstudio`.
+- **How to prevent it**: build the product directory's `all` target or the plugin's path under
+  `plugins/vine/meshstudio/` (the file name carries the debug postfix), or run the full build; a product whose plugin
+  short name differs from its executable name does not have this collision.
+
+### 6.5 P5 Two front ends overwrite one crash report
+
+- **How it fails**: a front end passes the process name as the crash report name, so the GUI and the console front end
+  write the same `<process>_crash.log` and the report of the process that actually crashed is replaced.
+- **How to detect it**: the crash file's name does not contain the product id.
+- **How to prevent it**: `runGuiFrontEnd` / `runCliFrontEnd` name the report and the log after the product id.
+
+### 6.6 P6 Pre-boot answers grow a data directory
+
+- **How it fails**: `--version` or `--help` is moved into the host, which reads the configuration and creates
+  `<data>/`; a query on a build machine now mutates the user's home.
+- **How to detect it**: run `--version` with a temporary `HOME` and look for a created data directory (`test_cli` does
+  this).
+- **How to prevent it**: keep the parse and the two answers in `runCliFrontEnd` before `createCliApplication`.
+
+### 6.7 P7 A template that claims the editing session
+
+- **How it fails**: a new product assumes `save`, undo and a dirty close already exist because the document has
+  `isDirty()` and `canClose()`; a user edits, closes, and the result is gone.
+- **How to detect it**: `canClose()` returns true for a dirty document, `source()` is invalid and no command sets
+  `CommandFlags::Undoable`.
+- **How to prevent it**: state the session as `partial` (`F7`), implement it per `M5`, and make the product's design
+  page state the same boundary.
+
+## 7. Rejected Options
+
+| # | Option | Why not | ADR |
+| --- | --- | --- | --- |
+| D1 | A project generator that writes a new product tree | A second shape that must be kept in step with the real one; the directory and this page are the template (`G8`) | none |
+| D2 | A `Product` manifest struct beside `AppConfig` | Two answers to "what is this application"; `AppConfig` already carries identity, host, policy, splash and about (`G1`) | none |
+| D3 | A framework `Product` base class that owns the boot | The framework owns hosts and lifecycle, not installed products; the app-support unit is the right layer (`G2`, `G8`) | none |
+| D4 | Copying `app_shell` into a product | Forks the frame, the document host and the command UI; contributions by id/role already suffice (`G1`, `G5`) | `../decisions/ADR-2026-11-30-a-products-plugins-live-in-its-directory.md` |
+| D5 | Business code in the content plugin | A `MODULE` cannot be linked; an algorithm exists only through registration and every suite would reload the plugin (`G2`, `G10`) | `../decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md` |
+| D6 | A whole-plugin host gate | Loses the headless half of a product; capabilities already express the difference (`G8`, `G5`) | `appfw-app-hosts.md` D11 |
+| D7 | Saving window layout and open documents now | No consumer has asked for it; a template's sample must not invent a setting every product would carry (`G8`) | none |
+| D8 | A second command surface for a product (its own menu/registry) | A command name is already the identity of every button, page item and CLI token (`G1`, `G4`) | none |
+
+## 8. Tests and Acceptance
+
+| # | Criterion | Test case / command |
+| --- | --- | --- |
+| T1 | `meshstudio-cli --version` prints the display name and version and exits 0 | CTest `meshstudio_cli_version` |
+| T2 | `vntest-cli --version` prints the display name and version and exits 0 | CTest `vntest_cli_version` |
+| T3 | Both consoles list the product commands after the boot consolidation | CTest `meshstudio_cli_list_commands`, `vntest_cli_list_commands` |
+| T4 | A console host reports no capability and a GUI-only command as `NotApplicable` | `meshstudio-cli --list-commands`, `test_cli` |
+| T5 | A GUI host's resolved profile is `Widgets` and `Render` when the product declares `Render` | `GuiApplicationConstructionTest.TheGuiHostReportsWidgetsAndRender` |
+| T6 | The product library is one image linked by the plugin, the front ends and the suite | `test_meshstudio`, `meshstudio_product_layout` |
+| T7 | The content plugin loads in the console and registers its commands | `test_cli`, `meshstudio_cli_list_commands` |
+| T8 | The content plugin builds no view/panel/tab/page in a console host | `meshstudio-cli --list-plugins`, GUI suite |
+| T9 | The Edit tab is after the View tab and the Open/Export pages withdraw by provider | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*` |
+| T10 | The product id is read from the build, never a front-end literal | `check_product_ids` |
+| T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
+
+## 9. Status and Evolution
+
+### 9.1 Current Status
+
+The declaration (F1), the two front ends (F2/F3), the product library (F4), the content plugin (F5), the shell
+contributions (F6), the test seams (F8) and the capability guards (F9) are in place. The standard boot lives in
+`src/apps/common` and both products' four front ends are declarations over it; MeshStudio is the reference product and
+`vntest` is the second consumer that keeps the shared unit honest.
+
+### 9.2 Known Gaps and Backlog
+
+- The editing session (`save`, undo, a refusing `canClose()`) is `M5` in `../backlog/meshstudio.md`; until it lands,
+  `F7` is `partial` and `N5` of `meshstudio.md` still holds.
+- Window layout / open-document persistence has no consumer; it stays out of the template (`D7`).
+- The build-target name collision in `P4` is documented, not fixed: a future `vn_add_plugin` change may give the plugin
+  a distinct target name while keeping its short name.
+- A scaffold generator stays rejected (`D1`) until a product is created by someone who cannot read `meshstudio.md`;
+  at that point the trigger is a second template consumer, not this page.
+
+### 9.3 Compatibility and Migration
+
+- `apps::ProductIdentity` and `apps::productConfig()` keep their shape; `buildFacts()` is added and `productConfig()`
+  now fills the logo and the build facts. A front end that set them explicitly may remove its copy (the value is the
+  same).
+- `runGuiFrontEnd` / `runCliFrontEnd` are new; `main.cpp` becomes a declaration. A product with a bespoke boot keeps
+  its own `main`.
+- The GUI front end now declares `Render`; a host profile that previously reported `Widgets` only for a GUI product
+  will report both, which is the documented profile in `appfw-app-hosts.md` §2.3.
+
+## 10. References
+
+### 10.1 Code
+
+- `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the shared identity,
+  build facts and about defaults.
+- `src/apps/common/vine/apps/ProductRun.hpp`, `src/apps/common/src/ProductRun.cpp`: the standard GUI and console boot.
+- `src/apps/meshstudio/gui/main.cpp`, `src/apps/meshstudio/cli/main.cpp`: the reference declarations.
+- `src/apps/meshstudio/core/`, `src/apps/meshstudio/plugins/meshstudio/`: the reference library and content plugin.
+- `src/apps/vntest/`: the second consumer of the shared unit.
+- `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake`: the product and plugin build contract.
+- `tests/test_meshstudio/`, `tests/test_gui/`, `tests/test_cli/`: the three test seams.
+
+### 10.2 Documents and ADRs
+
+- `appfw-app-hosts.md` §2.1, §2.3, §2.4, §2.16: the framework's host contract, capabilities and the product tree.
+- `appfw-document-model.md`: document identity, lifetime, the open set and the view layer.
+- `appfw-plugin-system.md`: discovery, loading, unload order and domains.
+- `appfw-backstage.md` §2.9 / F13, `appfw-ribbon.md`: contribution by id/role and provider withdrawal.
+- `meshstudio.md`: the reference product's own design.
+- `app-vntest-cli.md`: the console front end's contract.
+- `../decisions/ADR-2026-11-30-a-products-plugins-live-in-its-directory.md`.
+- `../decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
+- `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`.
+
+### 10.3 External Sources
+
+- Qt's `QCoreApplication` / `QApplication` split, for "which capability a host leaf structurally guarantees".
+- Visual Studio Code's extension host and Blender's `background` mode, as examples of a product declaration plus a host
+  profile rather than a per-product copy of the boot.

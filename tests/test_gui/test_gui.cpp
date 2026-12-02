@@ -188,7 +188,11 @@ class GuiEnv : public ::testing::Environment {
         // The suite exercises the installed host, so it declares the host's product id: demo_plugin and test_plugin
         // are installed under plugins/vine/<id>, and a process without an id discovers neither (N12).
         config.product_id = vn::String::fromUtf8(VN_TEST_PRODUCT_ID);
-        app               = std::make_unique<TestGuiApplication>(config, 1, argv);
+        // A GUI product declares Render itself; the builder adds Widgets. The suite constructs the leaf directly (to
+        // reach the protected startupEnd hook), so it states both facts here: a QApplication-backed host is a widget
+        // host, and it mirrors the profile a shipped GUI product reports (appfw-app-hosts.md 2.3).
+        config.host.capabilities = vn::appfw::HostCapability::Widgets | vn::appfw::HostCapability::Render;
+        app                      = std::make_unique<TestGuiApplication>(config, 1, argv);
 
         std::filesystem::remove(config_file, ec);
     }

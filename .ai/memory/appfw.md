@@ -108,11 +108,21 @@
   subsystem, install to `bin`); build tree `build/bin/vntest-cli`. The product id comes from the root one directory up
   (`vn_begin_product(vntest)` in `src/apps/vntest/CMakeLists.txt`). Product identity:
   `AppConfig::name = "Vine"` (shared data), `product_id = "vntest"` (the same id the GUI front end inherits), `AppInfo::name = "Vine Test CLI"`.
-- Shared identity lives in `src/apps/common` (`apps::productConfig()`, `apps::buildKind()`,
+- Shared identity lives in `src/apps/common` (`apps::productConfig()`, `apps::buildFacts()`, `apps::buildKind()`,
   `apps::crashIdentityLine()`); it links into both products and takes the version from `PROJECT_VERSION`.
-  `main` supplies only display name, product id and description.
+  `main` supplies only display name, product id, description, splash and the `Render` bit, then calls
+  `apps::runGuiFrontEnd()` or `apps::runCliFrontEnd()`. The console boot (`--version` / `--help` before a host, crash
+  identity, log level, exit codes) is `runCliFrontEnd()`; do not copy it back into a `main`.
+- The crash report and the GUI log are named after the **product id** (`<product-id>_crash.log`,
+  `<data>/logs/<product-id>.log`), so the two front ends of one product never overwrite each other.
+- Product identity/design contract: `../design/apps-product-template.md` (MeshStudio is the reference).
+- Trap: `ninja meshstudio` builds `bin/meshstudio` (the GUI executable), not the content plugin — the plugin's short
+  name and the executable's output name are the same word, and ninja's output alias wins. Build
+  `src/apps/meshstudio/plugins/meshstudio/all` or `plugins/vine/meshstudio/meshstudiod.so`; `all` builds both. Tracked
+  as `M6` in `../backlog/meshstudio.md`.
 - `CliApplication` serves its intent in `started()` (not `startup()`: the boot's progress sink is a foreground host and
-  commands are refused while it is current). `--version` / `--help` are answered in `main` before any `Application`.
+  commands are refused while it is current). `--version` / `--help` are answered in `runCliFrontEnd()` before any
+  `Application`.
 - Parser and help/version text: `sdk/vine/appfw/cli/CliOptions.hpp`; host leaf: `CliApplication.hpp` / `CliAppBuilder.hpp`;
   table/JSON formatting: private `src/cli/CliOutput.hpp`; the REPL is the host command `repl`.
 - Exit codes: 0 success, 1 failed, 2 usage, 3 not applicable, 130 cancelled. Config defaults to `ReadOnly`;
