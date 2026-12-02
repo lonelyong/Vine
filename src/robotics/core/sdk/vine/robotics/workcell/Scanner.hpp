@@ -38,13 +38,13 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      * @brief Camera intrinsics (value type, passed by value).
      */
     struct VN_ROBOTICS_CORE_API CameraIntrinsics {
-        // 分辨率，单位 px
+        /// Resolution, in px.
         double width{}, height{};
-        // 主点，单位 px
+        /// Principal point, in px.
         double center_x{}, center_y{};
-        // 焦距，单位 px
+        /// Focal length, in px.
         double focus_x{}, focus_y{};
-        // 裁剪面
+        /// Near and far clipping plane.
         double near_{}, far_{};
     };
 
@@ -52,13 +52,13 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      * @brief Projector parameters (value type, passed by value).
      */
     struct VN_ROBOTICS_CORE_API ProjectorParams {
-        // 水平/垂直视场角，单位 rad
+        /// Horizontal / vertical field of view, in rad.
         double fov_w{}, fov_h{};
-        // 测量景深范围，单位 mm
+        /// Measurement depth-of-field range, in mm.
         double min_dof{}, max_dof{};
-        // 测量距离，单位 mm
+        /// Measurement distance, in mm.
         double measure_dist{};
-        // 裁剪值
+        /// Crop value.
         double crop_value{ 0.8 };
     };
 
@@ -70,12 +70,12 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      * fixed transform relative to its parent.
      */
     struct VN_ROBOTICS_CORE_API Camera {
-        CameraIntrinsics design_intrinsics;     // 设备定义内参
-        CameraIntrinsics calibrated_intrinsics; // 标定后内参
+        CameraIntrinsics design_intrinsics;     ///< Intrinsics the device definition states.
+        CameraIntrinsics calibrated_intrinsics; ///< Intrinsics after calibration.
 
-        // 坐标系名，对应 TF 树中的 frame（解析期暂存，绑定后 frame 非空）
+        /// Name of the TF-tree frame (kept while parsing; `frame` is non-null once bound).
         String frame_name;
-        // 非拥有：TF 树中相机坐标系
+        /// Borrowed: the camera's frame in the TF tree.
         raw_ptr<kinematics::Frame> frame{};
 
         /**
@@ -93,12 +93,12 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      * frame of the TF tree to query its pose.
      */
     struct VN_ROBOTICS_CORE_API Projector {
-        ProjectorParams design_params;     // 设备定义参数
-        ProjectorParams calibrated_params; // 标定后参数
+        ProjectorParams design_params;     ///< Parameters the device definition states.
+        ProjectorParams calibrated_params; ///< Parameters after calibration.
 
-        // 坐标系名，对应 TF 树中的 frame（解析期暂存，绑定后 frame 非空）
+        /// Name of the TF-tree frame (kept while parsing; `frame` is non-null once bound).
         String frame_name;
-        // 非拥有：TF 树中投影仪坐标系
+        /// Borrowed: the projector's frame in the TF tree.
         raw_ptr<kinematics::Frame> frame{};
 
         /**

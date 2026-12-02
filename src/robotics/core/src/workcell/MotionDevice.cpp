@@ -19,7 +19,7 @@ std::unique_ptr<DeviceData> MotionDeviceData::clone() const
 
 std::unique_ptr<MotionDeviceData> MotionDevice::asMotionData(std::unique_ptr<DeviceData> data)
 {
-    // 定义数据向下转型为 MotionDeviceData; 若为普通 DeviceData 则包装补全
+    // Down-cast the definition data to MotionDeviceData; a plain DeviceData is wrapped to fill in the motion fields.
     auto* const                       raw = data.release();
     std::unique_ptr<MotionDeviceData> motion_data(dynamic_cast<MotionDeviceData*>(raw));
     if (!motion_data) {
@@ -41,10 +41,10 @@ void MotionDevice::init(std::unique_ptr<DeviceData> data)
 
 void MotionDevice::initMotion(std::unique_ptr<MotionDeviceData> data)
 {
-    // 基础构建(连杆/关节/末端视图)
+    // Base construction: the link / joint / end views.
     initDevice(std::move(data));
 
-    // 基础构建失败(如无关节或无末端)则清空运动数据缓存, 使空设备状态一致
+    // A failed base construction (no joints, or no end) clears the motion cache, so an empty device still reads consistently.
     if (!isValid() || !getEnd(0)) {
         kinematics_.reset();
         home_q_              = kinematics::Q{};
@@ -55,16 +55,16 @@ void MotionDevice::initMotion(std::unique_ptr<MotionDeviceData> data)
         return;
     }
 
-    // 目前所有运动设备都按串联链处理: 由基座坐标系到第一个末端建立运动学模型
+    // Every motion device is a serial chain today: the kinematics model runs from the base frame to the first end.
     kinematics_ = std::make_unique<kinematics::SerialKinematics>(baseFrame(), getEnd(0));
 
-    // 从运动学推导运动范围与速度/加速度上限(逐自由度)
+    // Derive the motion range and the speed / acceleration limits (per degree of freedom) from the kinematics.
     lower_bounds_        = kinematics_->lowerBounds();
     upper_bounds_        = kinematics_->upperBounds();
     velocity_limits_     = kinematics_->maxVelocityLimits();
     acceleration_limits_ = kinematics_->maxAccelerationLimits();
 
-    // 默认 Home 位: 取最靠近 0 且在运动范围内的关节状态; 无界关节(lower >= upper)的 Home 就是 0
+    // Default home pose: the joint state closest to 0 that is inside the motion range; an unbounded joint (lower >= upper) homes at 0.
     home_q_ = kinematics::Q{};
     for (std::size_t i = 0; i < lower_bounds_.size(); ++i) {
         double value = 0.0;

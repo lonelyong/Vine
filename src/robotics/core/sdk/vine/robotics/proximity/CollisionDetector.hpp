@@ -116,7 +116,7 @@ class CollisionDetector {
             return;
         }
 
-        // 记录先落位: 接受的对象只有一个写完的落点, 失败路径负责撤掉它
+        // The record lands first: an accepted object has exactly one place to land, and the failure path is what removes it.
         auto        entry    = object_objects_map_.emplace(object, std::vector<vn::intrusive_ptr<CollisionObject>>{});
         auto&       accepted = entry.first->second;
         try {

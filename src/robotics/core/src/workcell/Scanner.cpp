@@ -49,7 +49,7 @@ std::unique_ptr<DeviceData> ScannerData::clone() const
     out->copyBaseFrom(*this);
     for (const auto& cam : cameras) {
         auto c   = std::make_unique<Scanner::Camera>(*cam);
-        c->frame = nullptr; // frame 绑定由设备构建时按 frame_name 重建
+        c->frame = nullptr; // The frame binding is rebuilt from frame_name when the device is constructed.
         out->cameras.push_back(std::move(c));
     }
     for (const auto& proj : projectors) {
@@ -62,7 +62,7 @@ std::unique_ptr<DeviceData> ScannerData::clone() const
 
 std::unique_ptr<ScannerData> Scanner::asScannerData(std::unique_ptr<DeviceData> data)
 {
-    // 定义数据向下转型为 ScannerData; 若为普通 DeviceData 则包装补全
+    // Down-cast the definition data to ScannerData; a plain DeviceData is wrapped to fill in the scanner fields.
     auto* const                  raw = data.release();
     std::unique_ptr<ScannerData> sdata(dynamic_cast<ScannerData*>(raw));
     if (!sdata) {
@@ -84,10 +84,10 @@ void Scanner::init(std::unique_ptr<DeviceData> data)
 
 void Scanner::initScanner(std::unique_ptr<ScannerData> data)
 {
-    // 基础构建(连杆/关节/末端视图), 设备不可变, 仅此一次
+    // Base construction (link / joint / end views); a device is immutable, so this runs once.
     initDevice(std::move(data));
 
-    // 相机/投影仪视图与 frame 绑定(基础构建完成后 TF 树已就绪)
+    // Camera / projector views and their frame bindings (the TF tree is ready once the base construction finished).
     cameras_.clear();
     projectors_.clear();
     if (!this->data()) {
@@ -101,7 +101,7 @@ void Scanner::initScanner(std::unique_ptr<ScannerData> data)
         projectors_.push_back(proj.get());
     }
 
-    // 按 frame_name 重新绑定 frame
+    // Rebind each frame from its frame_name.
     for (auto* const cam : cameras_) {
         if (!cam->frame_name.empty()) {
             cam->frame = findFrameByName(*this, cam->frame_name);

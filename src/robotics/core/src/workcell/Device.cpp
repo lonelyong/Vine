@@ -29,16 +29,16 @@ void Device::init(std::unique_ptr<DeviceData> data)
 
 void Device::initDevice(std::unique_ptr<DeviceData> data)
 {
-    // 先只读地校验新定义: 被拒时设备保持原状, 子类缓存的坐标系(kinematics_、
-    // cameras_)也不会指向被释放的关节帧。
+    // Validate the new definition read-only first: a rejected definition leaves the device as it was, and the frames
+    // the subclass caches (kinematics_, cameras_) never point at released joint frames.
     std::vector<raw_ptr<Link>>  new_links;
     std::vector<raw_ptr<Joint>> new_joints;
     std::vector<raw_ptr<Link>>  new_end_links;
     raw_ptr<Link>               new_base_link{ nullptr };
 
     if (data) {
-        // 每个连杆都是图中的节点: incoming_count 用于找基座并拒绝多父,
-        // outgoing_joints 记录它指向的关节。
+        // Every link is a node of the graph: incoming_count finds the base and refuses a second parent, and
+        // outgoing_joints records the joints it points at.
         std::unordered_map<Link*, std::size_t>         incoming_count;
         std::unordered_map<Link*, std::vector<Joint*>> outgoing_joints;
 
@@ -47,7 +47,7 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
         }
 
         for (const auto& joint : data->joints) {
-            // 关节帧必须尚未挂入坐标系树, 提交阶段的 addChild 才不会中途抛出。
+            // A joint frame must not be attached to the frame tree yet, so the commit phase's addChild cannot throw half-way.
             if (joint->parent()) {
                 throw std::logic_error("Device::initDevice, a joint definition is already attached to a frame.");
             }
@@ -81,14 +81,14 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
         new_links.reserve(data->links.size());
         new_joints.reserve(data->joints.size());
 
-        // 无关节定义没有链: 全部连杆直接挂到 base_frame, 也没有末端。
+        // A definition without joints has no chain: every link hangs directly on base_frame, and there is no end.
         if (data->joints.empty()) {
             for (const auto& link : data->links) {
                 new_links.push_back(link.get());
             }
         }
         else {
-            // BFS 从基座连杆出发, 得到链序并拒绝环/不连通。
+            // BFS from the base link yields the chain order and refuses a cycle or a disconnected graph.
             std::queue<Link*>         queue;
             std::unordered_set<Link*> visited;
             queue.push(new_base_link);
@@ -121,8 +121,9 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
         }
     }
 
-    // 提交: 旧定义即将释放, 先处理所有借用了它坐标系的指针。
-    // 直接挂在旧关节帧上的场景对象移到底座; 底座由 SceneObject 持有, 活过本次重配置。
+    // Commit: the old definition is about to be released, so every pointer that borrowed its frames is handled first.
+    // A scene object hanging directly on an old joint frame moves to the base frame; the base frame belongs to the
+    // SceneObject and outlives this reconfiguration.
     if (workcell_) {
         for (auto* const object : workcell_->objects()) {
             if (object == this) {
@@ -138,7 +139,7 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
         }
     }
 
-    // Frame 析构不会把自己从父坐标系摘除, 所以旧关节要先摘下来, 存活的底座才不残留死指针。
+    // A Frame's destructor does not detach it from its parent, so the old joints are detached first and a surviving frame keeps no dead pointer.
     for (auto* const joint : joints_) {
         if (auto* const parent = joint->parent()) {
             parent->removeChild(joint);
@@ -148,7 +149,7 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
         link->setDevice(nullptr);
     }
 
-    // 新链挂入坐标系树: 基座连杆接底座, 关节接父连杆的基坐标系。
+    // Attach the new chain to the frame tree: the base link to the base frame, each joint to its parent link's base frame.
     if (new_base_link) {
         new_base_link->setParentFrame(base_frame_.get());
         for (auto* const joint : new_joints) {
@@ -164,7 +165,7 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
 
     owned_data_ = std::move(data);
 
-    // 定义数据可指定设备类型(如加载出的 Manipulator/ExternalAxis), 未指定时保留子类默认
+    // The definition may name the device kind (a loaded Manipulator/ExternalAxis); when it does not, the subclass default stands.
     if (owned_data_ && owned_data_->kind != DeviceKind::Other) {
         device_kind_ = owned_data_->kind;
     }
@@ -224,7 +225,7 @@ void DeviceData::copyBaseFrom(const DeviceData& other)
     kind      = other.kind;
     materials = other.materials;
 
-    // 深拷贝连杆并建立 旧->新 映射
+    // Deep-copy the links and build the old -> new map.
     std::unordered_map<const Link*, Link*> link_map;
     links.reserve(other.links.size());
     for (const auto& link : other.links) {
@@ -234,7 +235,7 @@ void DeviceData::copyBaseFrom(const DeviceData& other)
         links.push_back(std::move(clone));
     }
 
-    // 深拷贝关节并重绑父/子连杆
+    // Deep-copy the joints and rebind their parent / child links.
     joints.reserve(other.joints.size());
     for (const auto& joint : other.joints) {
         auto clone = joint->clone();

@@ -27,17 +27,17 @@ VN_ROBOTICS_WORKCELL_NS_BEGIN
  */
 enum class DeviceKind
 {
-    // 机械臂
+    /// Robot arm.
     Manipulator = 1,
-    // 外部轴
+    /// External axis.
     ExternalAxis,
-    // 变位机
+    /// Positioner.
     Positioner,
-    // 扫描仪
+    /// Scanner.
     Scanner,
-    // 工具
+    /// Tool.
     Tool,
-    // 其他类型
+    /// Anything else.
     Other = 255
 };
 
@@ -63,19 +63,19 @@ enum class LengthUnit
  * the IO layer can round-trip them.
  */
 struct VN_ROBOTICS_CORE_API DeviceMetadata {
-    // 身份信息
+    /// Identity of the device: id, its own name, description and serial number.
     String id;
-    String name; // 设备原本名称(非实例名称)
+    String name; // The device's own name (not the instance name).
     String description;
     String sn;
-    // 产品信息
+    /// Product: manufacturer and model.
     String manufacturer;
     String model;
-    // 作者
+    /// Author of the definition.
     String author;
-    // 版本信息
+    /// Version of the definition.
     String version;
-    // 序列化信息
+    /// Serialization: the timestamps, the length unit and the IK solver type travel with the file.
     String                   create_time;
     String                   modified_time;
     LengthUnit               length_unit{ LengthUnit::Millimeter };
@@ -115,7 +115,7 @@ struct VN_ROBOTICS_CORE_API DeviceData {
     std::vector<std::unique_ptr<Joint>> joints;
 
     DeviceData()                                 = default;
-    // 独占所有权, 不可拷贝; 虚析构支持派生定义数据多态
+    // Sole ownership, not copyable; the virtual destructor destroys a derived definition data through the base.
     virtual ~DeviceData()                        = default;
     DeviceData(const DeviceData&)                = delete;
     DeviceData& operator=(const DeviceData&)     = delete;

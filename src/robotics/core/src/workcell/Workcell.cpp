@@ -13,7 +13,7 @@ Workcell::Workcell()
 
 Workcell::~Workcell()
 {
-    // 解除所有对象对工作站的归属
+    // Release every object's ownership link to this workcell.
     for (auto& object : objects_) {
         object->workcell_ = nullptr;
     }
@@ -24,11 +24,11 @@ raw_ptr<SceneObject> Workcell::addObject(std::unique_ptr<SceneObject> object, ra
     if (!object) {
         return nullptr;
     }
-    // 已被其它工作站持有
+    // Already held by another workcell.
     if (object->workcell_) {
         return nullptr;
     }
-    // 名称不能重复(允许空名)
+    // Names are unique; an empty name is allowed.
     if (!object->name().empty() && findObject(object->name())) {
         return nullptr;
     }
@@ -54,7 +54,7 @@ bool Workcell::removeObject(const String& name)
 
     const auto removed = it->get();
 
-    // 将挂载在 removed 子树上的对象重新挂到 removed 的父坐标系(或 world)
+    // Re-parent the objects mounted in removed's subtree onto removed's parent frame (or world).
     const auto reparent_frame = removed->baseFrame()->parent() ? removed->baseFrame()->parent() : world_frame_.get();
     for (const auto& object : objects_) {
         if (object.get() == removed) {
@@ -147,11 +147,11 @@ bool Workcell::changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematic
     if (object->workcell_ != this) {
         return false;
     }
-    // 新父坐标系必须属于本工作站(或为 world), 且不能形成环
+    // The new parent frame must belong to this workcell (or be world) and must not form a cycle.
     if (!isMountableOn(object, new_parent_frame)) {
         return false;
     }
-    // 父级未变化
+    // Parent unchanged.
     if (new_parent_frame == object->baseFrame()->parent()) {
         return true;
     }
@@ -166,12 +166,12 @@ bool Workcell::changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematic
 
 bool Workcell::isMountableOn(raw_ptr<const SceneObject> object, raw_ptr<const kinematics::Frame> frame) const
 {
-    // 父坐标系必须是 world 或本工作站某个对象的坐标系; 外部坐标系会让对象
-    // 挂在一棵本工作站看不见的树上, 并留下悬垂的 parent() 指针。
+    // The parent frame must be world or a frame of an object in this workcell; a foreign frame would mount the object
+    // on a tree this workcell cannot see and leave a dangling parent() pointer.
     if (!frame || (frame != world_frame_.get() && !findObject(frame))) {
         return false;
     }
-    // 防止出现坐标系环: 不能挂到自身或其子树中的坐标系
+    // Refuse a frame cycle: the target must be neither the object's own frame nor one inside its subtree.
     return frame != object->baseFrame() && !object->baseFrame()->isAncestorOf(frame);
 }
 

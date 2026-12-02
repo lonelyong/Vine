@@ -37,7 +37,7 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
         throw std::runtime_error("SerialKinematics::init, the end is not a descendant of the base.");
     }
 
-    // 遍历运动链收集所有坐标系(运动关节 + 固定坐标系), 按链序(base -> end)
+    // Walk the kinematic chain and collect every frame (moving joints plus fixed frames), in chain order (base -> end).
     std::vector<raw_ptr<Frame>> chain;
     std::size_t                 total_dof = 0;
     raw_ptr<Frame>              f         = end;
@@ -51,7 +51,7 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     }
     std::reverse(chain.begin(), chain.end());
 
-    // 收集运动关节(自由度非空的坐标系)
+    // Collect the moving joints: the frames that carry degrees of freedom.
     joints_.clear();
     for (auto* const frame : chain) {
         if (!frame->dofInfos().empty()) {
@@ -69,9 +69,9 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     std::vector<DofInfo> ik_dofs;
     ik_dofs.reserve(total_dof);
 
-    // 从每个关节的 DofInfo 推导运动数据; 相邻运动关节之间穿插的固定坐标系
-    // 变换累积后乘到子关节的 origin 上(轴不变, 因旋转发生在 origin 的局部坐标系内)
-    math::Isometry3d fixed_accum; // 自 base/上一个运动关节到当前坐标系的固定变换
+    // Derive the motion data from each joint's DofInfo; the fixed transforms between two moving joints accumulate and
+    // multiply into the child joint's origin (the axis is unchanged, because the rotation happens in the origin's local frame).
+    math::Isometry3d fixed_accum; // Fixed transform from base / the previous moving joint to the current frame.
     for (const auto* const frame : chain) {
         if (frame->dofInfos().empty()) {
             fixed_accum = fixed_accum * frame->fixedTransform();
@@ -88,22 +88,24 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
             resolutions_.append(effective.type == DofType::RevoluteJoint ? 0.05 : 10.0);
             ik_dofs.push_back(effective);
         }
-        // 该运动关节之后的固定变换重新累积
+        // The fixed transforms after this moving joint start accumulating again.
         fixed_accum = math::Isometry3d{};
     }
     ik_dofs_ = std::move(ik_dofs);
 
-    // 最后一个运动关节到 end 之间的固定变换: solveIK() 的目标是 end 的位姿, 而求解器算到最后一个关节的输出坐标系
+    // Fixed transform from the last moving joint to `end`: solveIK() targets the pose of `end`, while the solver computes
+    // up to the last joint's output frame.
     end_tf_ = fixed_accum;
 
-    // 纯固定链(0 自由度)也建出求解器实例: 类型与实例永远成对, 实例自己报告 isValid()==false
-    // 按基类配置的默认求解器类型创建求解器
+    // A purely fixed chain (0 degrees of freedom) still gets a solver instance: the type and the instance always come as
+    // a pair, and the instance reports isValid() == false itself.
+    // Create the solver for the default solver type the base class holds.
     setIKSolverType(default_ik_solver_type_);
 }
 
 void SerialKinematics::setIKSolverType(IKSolverType type)
 {
-    // 先配置基类的默认求解器类型, 再据此重建底层求解器
+    // Set the base class's default solver type first, then rebuild the underlying solver from it.
     KinematicsBase::setIKSolverType(type);
     switch (default_ik_solver_type_) {
     case IKSolverType::None: ik_solver_.reset(); break;
