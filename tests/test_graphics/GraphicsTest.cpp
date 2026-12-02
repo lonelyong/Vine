@@ -7862,6 +7862,61 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
     EXPECT_EQ(single_sample->presentingPass(), single_sample->pass(BuiltinPipeline::kMainRole));
 }
 
+TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
+{
+    // REVIEW 41 V1's recipe witness: with samples > 1 and both optional scenes stated, the forward picture is ONE
+    // multisampled target drawn by the opaque pass, the background and the transparent content - so "this target is
+    // multisampled" cannot be the answer to "nobody reads these samples again". The pixels are pinned at the device
+    // level (VkMsaaTest.ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew); this case pins that the shipped
+    // recipe IS that shape, which is why the defect was reachable from it and not only from a hand-built frame.
+    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    backend->capability_max_samples = 4;
+    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto overlay = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    BuiltinPipelineDesc options;
+    options.camera      = cam.get();
+    options.content     = content;
+    options.transparent = overlay;
+    // A BACKGROUND WITH NO MAP BUILDS ITS PASS DISABLED (an environment usually arrives late, see BackgroundOptions);
+    // the shape question needs the pass to run, so it is switched on - what it samples is not what this case asks.
+    options.background = BackgroundOptions{};
+    options.samples    = 4;
+
+    auto picture = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(picture, nullptr);
+    ASSERT_TRUE(picture->setPassEnabled(String(BuiltinPipeline::kBackgroundRole), true)) << "the background declares a pass to switch on";
+    ASSERT_TRUE(picture->apply());
+
+    const vn::raw_ptr<RenderTarget> shared = picture->target(BuiltinPipeline::kPictureTarget);
+    ASSERT_NE(shared, nullptr) << "the recipe publishes the picture it bakes";
+    EXPECT_EQ(shared->samples(), 4u);
+
+    const auto written_by = [&](const char8_t* role) {
+        const vn::raw_ptr<RenderPass> pass = picture->pass(String(role));
+        EXPECT_NE(pass, nullptr) << "the recipe states no pass for role " << std::string(reinterpret_cast<const char*>(role));
+        return pass != nullptr ? pass->renderTarget() : nullptr;
+    };
+    EXPECT_EQ(written_by(BuiltinPipeline::kMainRole), shared) << "the opaque pass draws the picture";
+    EXPECT_EQ(written_by(BuiltinPipeline::kBackgroundRole), shared) << "the background is the SECOND pass into the same picture";
+    EXPECT_EQ(written_by(BuiltinPipeline::kTransparentRole), shared) << "and the transparent content is the THIRD";
+
+    // ...and the frame runs them in that order into that one target (the compile's promise, not a second table).
+    engine->frame();
+    std::vector<const RenderTarget*> into_picture;
+    for (const auto& row : engine->frameTable().passes) {
+        if (row.target == shared) {
+            into_picture.push_back(row.target);
+        }
+    }
+    EXPECT_EQ(into_picture.size(), std::size_t{ 3 }) << "three of the frame's passes draw into the one multisampled picture";
+}
+
 TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
 {
     // The deferred path rasterises geometry ONCE into the G-buffer and shades in a full-screen pass, so resolving the

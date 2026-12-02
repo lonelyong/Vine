@@ -6,6 +6,11 @@
   therefore stores its sample buffers (its own layout records too), and the tail's resolve is still the only reader,
   so its `DontCare` store is still earned. No seam field was added: the fact is derived from the compiled frame value,
   because a new `FrameDescription::Pass` field is a layout change and would bump `VN_RENDER_BACKEND_ABI_VERSION`.
+  Witnesses: `AttachmentOpsTest.OnlyTheFramesLastWriterResolvesTheSampleBuffers` (the rule; the old rule reddens it),
+  `AttachmentOpsTest.AResolvedRoleDoesNotStoreItsSampleBuffers` (what the instance states, read through a stub table),
+  `VkMsaaTest.ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew` (the pixels: red corner, triangle centre) and
+  `PassChainTest.TheForwardRecipesThreePassesShareOneMultisampledPicture` (the shipped recipe IS three passes into one
+  picture, so the defect was reachable from it and not only from a hand-built frame).
 - **Residual**: a later FRAME's first pass still LOADs the samples the previous frame's last writer discarded, because
   the load asks `PassTarget::holdsPicture()` (the set's frame-spanning `fresh` flag); that half is backlog `T89`.
 - **Found**: 2026-12-02
