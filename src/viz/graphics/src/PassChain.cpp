@@ -401,19 +401,25 @@ bool PassChain::addPass(const PassDesc& desc, const String& role)
 
 bool PassChain::apply()
 {
+    // THE ROWS ARE THE SHAPE: every committed edit wrote a row (see restate), so the plan is the projection of this
+    // chain's table and nothing has to be read back from the nodes.
+    return commit(nullptr, 0);
+}
+
+bool PassChain::commit(const PassDesc* replacement, std::size_t replace_index)
+{
     if (scope_ == nullptr) {
         scope_ = this; // the constructor states it; this is the belt for a moved-from chain
     }
     if (!registry_.isValid()) {
         return false;
     }
-    // THE ROWS ARE THE SHAPE: every live edit mutated a row (see restate), so the plan is the projection of this
-    // chain's table and nothing has to be read back from the nodes. `PassRegistry::apply` takes the plan as a value,
-    // so the shape a caller stated and the shape the engine holds cannot drift.
+    // `PassRegistry::apply` takes the plan as a value, so the shape a caller stated and the shape the engine holds
+    // cannot drift - and the ONE row `restate` proposes is stated in the plan, not in the table, until it is taken.
     Plan plan;
     plan.passes.reserve(rows_.size());
-    for (const StatedPass& row : rows_) {
-        plan.passes.push_back(row.declaration);
+    for (std::size_t index = 0; index < rows_.size(); ++index) {
+        plan.passes.push_back(replacement != nullptr && index == replace_index ? *replacement : rows_[index].declaration);
     }
     const PlanResult result = registry_.apply(plan, scope_);
     if (!result.applied()) {
@@ -429,12 +435,23 @@ bool PassChain::apply()
 
 bool PassChain::restate(const PassDesc& desc)
 {
-    StatedPass* const row = rowForName(desc.name);
-    if (row == nullptr) {
+    // THE ROW IS WRITTEN ONLY WHEN THE ENGINE TOOK THE SHAPE (`G4`): a row written before the commit would make "false"
+    // mean "refused, but pending", and the next unrelated apply() would publish a change the caller was told had not
+    // happened. The candidate shape is handed over first; the table follows on success.
+    std::size_t index = 0;
+    for (; index < rows_.size(); ++index) {
+        if (rows_[index].declaration.name == desc.name) {
+            break;
+        }
+    }
+    if (index == rows_.size()) {
         return false; // not this chain's row (a host's own rows are edited through applyPlan's scoped form)
     }
-    row->declaration = desc;
-    return apply();
+    if (!commit(&desc, index)) {
+        return false;
+    }
+    rows_[index].declaration = desc;
+    return true;
 }
 
 void PassChain::setWindowPass(const String& name)

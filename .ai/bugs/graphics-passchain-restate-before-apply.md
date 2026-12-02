@@ -1,6 +1,8 @@
 # Bug: PassChain::restate writes the row before apply(), so a refused commit leaves the chain stating a shape the engine does not hold
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-02, review 41 `V4` / batch `R41-1`). `restate` hands the candidate shape over first
+  (`PassChain::commit(replacement, index)` builds the plan from the rows WITH the candidate declaration) and writes the
+  row only when the engine applied it - one writer for a row, no rollback path, and `false` means "nothing happened".
 - **Found**: 2026-12-02
 - **Module**: `src/viz/graphics`
 - **Files**: `src/viz/graphics/src/PassChain.cpp` (`restate`, `apply`, `setPassEnabled`,

@@ -126,6 +126,62 @@ TEST(ChainRegistrationTest, ARoleNamesOnePassAndASecondDeclarationUnderItIsRefus
 }
 
 /*
+ * @brief A refused commit leaves the chain stating the shape the engine holds.
+ *
+ * `restate` used to write the row and then ask the engine: when the plan was refused the caller was told "nothing
+ * happened" while the row carried the change, and a later, unrelated `apply()` (a resize, an overlay edit, the next
+ * commit) published it - a boolean whose answer describes the past while the object describes the future. The rows are
+ * the shape, so the candidate shape is handed over FIRST and the row is written only when the engine took it.
+ */
+TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHolds)
+{
+    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+
+    // A ROW THE ENGINE WILL NOT TAKE: a transient target that names no identity is not a valid Target value, so every
+    // commit of the chain's shape is refused until the row is repaired.
+    const auto breakTheShape = [](PassChain& chain) {
+        PassDesc broken    = overlayDeclaration(u8"broken_pass");
+        broken.target.kind = Target::Kind::Transient; // a transient needs a name (see Target::isValid)
+        EXPECT_TRUE(chain.addPass(broken));
+        EXPECT_FALSE(chain.apply()) << "an invalid target value must be refused";
+    };
+    const auto repairTheShape = [](PassChain& chain) {
+        EXPECT_TRUE(chain.addPass(overlayDeclaration(u8"broken_pass")));
+        EXPECT_TRUE(chain.apply()) << "the repaired shape is valid";
+    };
+
+    // THE SWITCH: `setPassEnabled` is the chain's own caller of restate.
+    {
+        auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+        ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
+        ASSERT_TRUE(chain->apply());
+        breakTheShape(*chain);
+
+        EXPECT_FALSE(chain->setPassEnabled(String(u8"hud"), false)) << "the commit was refused";
+        EXPECT_TRUE(chain->isPassEnabled(String(u8"hud"))) << "the engine still holds the enabled pass";
+
+        repairTheShape(*chain);
+        EXPECT_TRUE(chain->isPassEnabled(String(u8"hud"))) << "a refused switch was published by a later, unrelated apply()";
+    }
+
+    // THE MODE: setShadingMode reaches the same path by the other verb, so a leak there is the same defect.
+    {
+        auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+        ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
+        chain->setWindowPass(String(u8"hud_pass"));
+        ASSERT_TRUE(chain->apply());
+        ASSERT_EQ(chain->pass(String(u8"hud"))->declaration().program_override, nullptr);
+        breakTheShape(*chain);
+
+        EXPECT_FALSE(chain->setShadingMode(ShadingMode::Flat)) << "the commit was refused";
+        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program_override, nullptr) << "the picture pass was not re-programmed";
+
+        repairTheShape(*chain);
+        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program_override, nullptr) << "a refused mode was published by a later apply()";
+    }
+}
+
+/*
  * @brief ONE COMMIT is why an overlay may read a name a pass declared AFTER it.
  *
  * An overlay is a declaration like every other row (see addOverlay), so the plan it lands in is validated as a whole:

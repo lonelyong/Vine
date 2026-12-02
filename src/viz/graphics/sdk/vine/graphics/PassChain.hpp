@@ -1,6 +1,7 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstddef>
 #include <functional>
 #include <vector>
 
@@ -129,6 +130,9 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   (`PassDesc d = pass->declaration();`), change the fields the edit is about, hand it back. The chain applies its
      *   whole shape again, so the engine validates the diff as one plan and the node keeps its identity (and every
      *   backend state keyed by it).
+     * - THE ROW IS WRITTEN ONLY WHEN THE ENGINE TOOK IT (`G4`): the candidate shape is handed over first, so a refused
+     *   commit leaves this chain stating exactly the shape the engine holds - `false` means "nothing happened", and no
+     *   later, unrelated `apply()` can publish the change the caller was told had not been made.
      * - A name this chain did not state answers false and changes nothing: a host that owns its own rows edits them
      *   with `RenderEngine::applyPlan` (the scoped form) instead.
      * - The chain uses it for its own live switches (a leaf pass' enabled flag, see setPassEnabled; and the shading
@@ -485,6 +489,22 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
     const StatedPass* rowForRole(const String& role) const noexcept;
     /** @brief Reports that @p role names no row of this chain, once per episode (see setPassEnabled). */
     void reportUnknownRole(const String& role);
+
+    /**
+     * @brief Hands this chain's shape to the engine, with ONE row optionally replaced by a candidate declaration.
+     *
+     * @details
+     * - ONE COMMIT, TWO CALLERS (`G1`): `apply()` states the rows as they stand and `restate()` states a candidate shape
+     *   - so the plan a live edit is validated against is the shape that would exist, and the row is written afterwards
+     *   (by `restate`) only when the engine took it.
+     * - A row index out of range is `apply()`'s shape (nothing is replaced), which is why the two verbs can share the
+     *   plan-building loop instead of each keeping a copy of it.
+     *
+     * @param replacement    The candidate declaration, or null to state the rows as they stand.
+     * @param replace_index  Which row @p replacement takes the place of.
+     * @return true when the engine applied the plan; false when it is gone or refused it (reported here).
+     */
+    bool commit(const PassDesc* replacement, std::size_t replace_index);
 
     // The engine the passes were registered on, held strongly (see the class
     // comment). Declared with a forward declaration and destroyed by the
