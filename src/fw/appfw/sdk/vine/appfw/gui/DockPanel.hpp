@@ -24,6 +24,17 @@ class VN_APPFW_API DockPanel : public Control {
     void   setTitle(const String& t);
     String title() const;
 
+    /**
+     * @brief Sets the panel's identity before it is registered with a DockPanelManager.
+     *
+     * @details
+     * - The id is what `DockPanelManager::findById()` answers and what a saved layout would key on, so it is claimed
+     *   once: `addDockPanel()` refuses a duplicate and, after registration, a different value here is refused (logged)
+     *   instead of silently splitting the identity from the key.
+     * - An empty id is filled with a generated one by the manager at registration.
+     *
+     * @param i Identity to claim; ignored (with a warning) once the panel is registered and the value differs.
+     */
     void   setId(const String& i);
     String id() const;
 

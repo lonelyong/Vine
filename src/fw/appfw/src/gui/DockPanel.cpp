@@ -3,6 +3,8 @@
 #include <DockingPaneContainer.h>
 #include <DockingPaneManager.h>
 
+#include <vine/logging/Log.hpp>
+
 #include "ControlData.hpp"
 #include "Convert.hpp"
 
@@ -102,7 +104,8 @@ struct DockPanel::Impl : public ControlData {
     DockFeatures features = DockFeatures::None;
     String       title;
     String       id;
-    UIElement*   content = nullptr;
+    UIElement*   content  = nullptr;
+    bool         attached = false; ///< Set by attach(); the id can no longer change after this.
 };
 
 DockPanel::DockPanel()
@@ -157,6 +160,11 @@ String DockPanel::title() const
 
 void DockPanel::setId(const String& i)
 {
+    if (dptr()->attached && i != dptr()->id) {
+        VN_LOGW("DockPanel::setId(): the id is fixed once the panel is registered");
+        return;
+    }
+
     dptr()->id = i;
     auto* c    = impl<itype>();
     if (c)
@@ -203,9 +211,11 @@ void DockPanel::attach(UIObject* container)
     if (!container)
         return;
 
-    auto* dpc          = static_cast<DockingPaneContainer*>(container);
-    UIElement::d->impl = container;
-    setOwnsImpl(true); // DockingPanes owns the container lifetime
+    auto* dpc = static_cast<DockingPaneContainer*>(container);
+    // DockingPanes owns the container lifetime, and the wrapper has to die with it: attachImpl installs the
+    // destroyed hook a detached wrapper (constructed with no impl) otherwise never gets (see UIElement).
+    attachImpl(container, true);
+    dptr()->attached = true;
 
     // Sync previously-set title and id
     if (!dptr()->title.empty())

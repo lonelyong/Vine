@@ -169,13 +169,13 @@ void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app, vn::appfw::
     }
 
     auto* panel = new ModelInfoPanel();
-    auto* dock  = docks->createDockPanel(vn::appfw::translate("meshstudio", "Model information"), panel, vn::appfw::gui::DockAreas::Right);
-    if (dock == nullptr) {
+    // The id is claimed by the registration itself: a duplicate is refused, and the panel cannot be renamed afterwards
+    // (DockPanel::setId), so the identity findById() answers is the one registration was given.
+    if (docks->createDockPanel(kInfoPanelId, vn::appfw::translate("meshstudio", "Model information"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
         // 没挂上就自己删：dock 面板接管内容所有权（DockPanel::setContent），没接管就不能留一个没人拥有的控件。
         delete panel;
         return;
     }
-    dock->setId(kInfoPanelId);
 
     // 挂上之后再接线：面板跟着**当前文档**走，它自己听事件（"面板自己的内容自己听"）。
     if (auto* documents = app.documentManager(); documents != nullptr) {
@@ -197,12 +197,10 @@ void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app, vn::ap
     }
 
     auto* panel = new StructurePanel();
-    auto* dock  = docks->createDockPanel(vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right);
-    if (dock == nullptr) {
+    if (docks->createDockPanel(kStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
         delete panel; // 没接管就不能留一个没人拥有的控件（见 installInfoPanel）。
         return;
     }
-    dock->setId(kStructurePanelId);
 
     // 面板从窗口找回当前文档的视图：选择与显隐是视图状态，面板只是读写它（见 StructurePanel）。
     panel->follow(*documents, window);

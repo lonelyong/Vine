@@ -287,9 +287,12 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 - `DockPanelManager` (on `MainWindow`) IS the registry of live panels: `createDockPanel` / `addDockPanel`,
   `findById` / `findByTitle`, `panels()`, `removeDockPanel` (a closing panel may veto via `onClosing()`), and the
-  window owns them until removed. The panel `id` is the lookup and layout key, so a product prefixes it
-  (`<product>.dock.<name>`). There is no document-type → panel declaration: the panel follows the current document
-  itself.
+  window owns them until removed. The panel `id` is the lookup and layout key; `addDockPanel` refuses a duplicate, a
+  missing `setWindow()`, and an area that is not exactly one side, and returns bool. There is no document-type → panel
+  declaration: the panel follows the current document itself.
+- A `DockPanel` wrapper is detached (constructed with no impl), so `attach()` installs the `UIElement` destroyed hook
+  through `attachImpl()`: the wrapper self-destructs with its pane when the window goes away. `setId` is fixed after
+  registration.
 
 ## Commands
 

@@ -13,6 +13,7 @@
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/UIElement.hpp>
+#include <vine/logging/Log.hpp>
 
 #include "Convert.hpp"
 
@@ -32,6 +33,26 @@ class DockRootWidget final : public UIElement {
     {}
 };
 
+/**
+ * @brief Counts the sides named by a DockAreas value.
+ *
+ * @param area Area flags.
+ * @return 0 for `None`, 1 for exactly one side, more than 1 for a multi-side value.
+ */
+int dockSideCount(DockAreas area)
+{
+    int count = 0;
+    if (testFlag(area, DockAreas::Left))
+        ++count;
+    if (testFlag(area, DockAreas::Top))
+        ++count;
+    if (testFlag(area, DockAreas::Right))
+        ++count;
+    if (testFlag(area, DockAreas::Bottom))
+        ++count;
+    return count;
+}
+
 } // namespace
 
 struct DockPanelManager::Impl {
@@ -40,6 +61,9 @@ struct DockPanelManager::Impl {
 
     /// What was last installed through setCentralWidget(); borrowed, never deleted here.
     UIElement* central = nullptr;
+
+    /// Whether setWindow() accepted a QWidget; add/remove refuse without it.
+    bool window_set = false;
 };
 
 DockPanelManager::DockPanelManager()
@@ -52,27 +76,28 @@ DockPanelManager::~DockPanelManager() = default;
 
 void DockPanelManager::setWindow(UIElement* wnd)
 {
-    // NOTE: d->dockingMgr is created in the ctor, so the old condition
-    // "if (!wnd || d->dockingMgr) return;" always returned early and the
-    // main window was never registered on the DockingPaneManager.
-    if (!wnd || !d->dockingMgr)
+    // qobject_cast, not static_cast: a UIElement whose impl is not a QWidget must not be reinterpreted as one.
+    auto* widget = wnd != nullptr ? qobject_cast<QWidget*>(wnd->impl()) : nullptr;
+    if (widget == nullptr) {
+        VN_LOGW("DockPanelManager::setWindow(): the element has no QWidget implementation; the window is not set");
         return;
-
-    // qobject_cast, not static_cast: a UIElement whose impl is not a QWidget must
-    // not be reinterpreted as one.
-    if (auto* widget = qobject_cast<QWidget*>(wnd->impl())) {
-        d->dockingMgr->setMainWindow(widget);
     }
+
+    d->dockingMgr->setMainWindow(widget);
+    d->window_set = true;
 }
 
 void DockPanelManager::setCentralWidget(UIElement* widget)
 {
-    if (!d->dockingMgr || !widget)
+    if (widget == nullptr)
         return;
 
     if (auto* impl = qobject_cast<QWidget*>(widget->impl())) {
         d->dockingMgr->setClientWidget(impl);
         d->central = widget;
+    }
+    else {
+        VN_LOGW("DockPanelManager::setCentralWidget(): the element has no QWidget implementation; ignored");
     }
 }
 
@@ -83,8 +108,6 @@ raw_ptr<UIElement> DockPanelManager::centralWidget() const
 
 raw_ptr<UIElement> DockPanelManager::root() const
 {
-    if (!d->dockingMgr)
-        return nullptr;
     if (!d->rootElement) {
         d->rootElement = std::make_unique<DockRootWidget>(d->dockingMgr->widget());
         // DockingPanes/QMainWindow owns the central widget, not the wrapper.
@@ -93,33 +116,52 @@ raw_ptr<UIElement> DockPanelManager::root() const
     return d->rootElement.get();
 }
 
-DockPanel* DockPanelManager::createDockPanel(const String& title, DockAreas area)
+DockPanel* DockPanelManager::createDockPanel(const String& id, const String& title, UIElement* content, DockAreas area)
 {
     auto* panel = new DockPanel();
+    if (!id.empty())
+        panel->setId(id);
     if (!title.empty())
         panel->setTitle(title);
-    addDockPanel(panel, area);
+    if (content != nullptr)
+        panel->setContent(content);
+
+    if (!addDockPanel(panel, area)) {
+        delete panel; // refused, so ownership never moved
+        return nullptr;
+    }
     return panel;
 }
 
 DockPanel* DockPanelManager::createDockPanel(const String& title, UIElement* content, DockAreas area)
 {
-    auto* panel = new DockPanel();
-    if (!title.empty())
-        panel->setTitle(title);
-    if (content)
-        panel->setContent(content);
-    addDockPanel(panel, area);
-    return panel;
+    return createDockPanel(String(), title, content, area);
 }
 
-void DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
+DockPanel* DockPanelManager::createDockPanel(const String& title, DockAreas area)
 {
-    if (!panel)
-        return;
+    return createDockPanel(String(), title, nullptr, area);
+}
 
-    if (!d->dockingMgr)
-        return;
+bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
+{
+    if (panel == nullptr)
+        return false;
+
+    if (!d->window_set) {
+        VN_LOGW("DockPanelManager::addDockPanel(): setWindow() has not been called; the panel is not registered");
+        return false;
+    }
+
+    if (dockSideCount(area) != 1) {
+        VN_LOGW("DockPanelManager::addDockPanel(): the area must be exactly one side; the panel is not registered");
+        return false;
+    }
+
+    if (!panel->id().empty() && findById(panel->id()) != nullptr) {
+        VN_LOGW("DockPanelManager::addDockPanel(): the id is already registered; the panel is not registered");
+        return false;
+    }
 
     auto* mgr = d->dockingMgr.get();
 
@@ -162,7 +204,7 @@ void DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         dp = dpc;
     }
     if (!dp)
-        return;
+        return false;
 
     DockingPaneManager::DockPosition pos;
     DockingPaneBase*                 neighbor = nullptr;
@@ -177,8 +219,7 @@ void DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
     else
         pos = DockingPaneManager::dockLeft;
 
-    // Count existing panels in the same area
-    int sameAreaCount = 0;
+    // Find a tab neighbour in the same area, so a second panel joins the first instead of splitting the side.
     for (int i = 0; i < mgr->paneCount(); ++i) {
         auto* other = mgr->pane(i);
         if (other == dp)
@@ -191,9 +232,8 @@ void DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
             // Check if this panel is in the same target area via stored property
             auto areaVar = oc->property("_vn_dockarea");
             if (areaVar.isValid() && areaVar.toInt() == static_cast<int>(area)) {
-                ++sameAreaCount;
-                if (!neighbor)
-                    neighbor = other; // first match = tab neighbour
+                neighbor = other; // first match = tab neighbour
+                break;
             }
         }
     }
@@ -206,6 +246,8 @@ void DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
     // Remember which area this panel belongs to
     if (auto* dpc = qobject_cast<DockingPaneContainer*>(dp))
         dpc->setProperty("_vn_dockarea", static_cast<int>(area));
+
+    return true;
 }
 
 void DockPanelManager::removeDockPanel(DockPanel* panel)
@@ -213,39 +255,35 @@ void DockPanelManager::removeDockPanel(DockPanel* panel)
     if (!panel)
         return;
 
-    if (d->dockingMgr) {
-        auto* dpc = panel->impl<DockingPaneContainer>();
-        if (dpc) {
-            d->dockingMgr->closePane(dpc);
+    auto* dpc = panel->impl<DockingPaneContainer>();
+    if (dpc) {
+        d->dockingMgr->closePane(dpc);
 
-            // If the close actually went through, the pane is now hidden and
-            // no longer referenced by any tabbed container, so the library may
-            // dispose of it: deletePane() schedules that. Ownership has to move with
-            // it - the wrapper must stop deleting the same container, otherwise
-            // UIElement::~UIElement() and the queued delete both free it.
-            //
-            // If the close was vetoed (onClosing() returned false), the pane is
-            // still alive and visible: keep the wrapper (and the pane) untouched so
-            // nothing dangles.
-            if (dpc->state() != DockingPaneBase::Hidden)
-                return;
+        // If the close actually went through, the pane is now hidden and
+        // no longer referenced by any tabbed container, so the library may
+        // dispose of it: deletePane() schedules that. Ownership has to move with
+        // it - the wrapper must stop deleting the same container, otherwise
+        // UIElement::~UIElement() and the queued delete both free it.
+        //
+        // If the close was vetoed (onClosing() returned false), the pane is
+        // still alive and visible: keep the wrapper (and the pane) untouched so
+        // nothing dangles.
+        if (dpc->state() != DockingPaneBase::Hidden)
+            return;
 
-            // The pane's close callback dereferences userData() as a DockPanel, and
-            // closing a tab or a flyout runs it again: it must not outlive the
-            // wrapper.
-            dpc->setUserData(nullptr);
-            panel->setOwnsImpl(false);
+        // The pane's close callback dereferences userData() as a DockPanel, and
+        // closing a tab or a flyout runs it again: it must not outlive the
+        // wrapper.
+        dpc->setUserData(nullptr);
+        panel->setOwnsImpl(false);
 
-            d->dockingMgr->deletePane(dpc);
-        }
+        d->dockingMgr->deletePane(dpc);
     }
     delete panel;
 }
 
 DockPanel* DockPanelManager::findById(const String& id) const
 {
-    if (!d->dockingMgr)
-        return nullptr;
     for (int i = 0; i < d->dockingMgr->paneCount(); ++i) {
         auto* pane = d->dockingMgr->pane(i);
         auto* dpc  = qobject_cast<DockingPaneContainer*>(pane);
@@ -260,8 +298,6 @@ DockPanel* DockPanelManager::findById(const String& id) const
 
 DockPanel* DockPanelManager::findByTitle(const String& title) const
 {
-    if (!d->dockingMgr)
-        return nullptr;
     for (int i = 0; i < d->dockingMgr->paneCount(); ++i) {
         auto* pane = d->dockingMgr->pane(i);
         auto* dpc  = qobject_cast<DockingPaneContainer*>(pane);
@@ -284,8 +320,6 @@ int DockPanelManager::count() const
 std::vector<DockPanel*> DockPanelManager::panels() const
 {
     std::vector<DockPanel*> result;
-    if (!d->dockingMgr)
-        return result;
     for (int i = 0; i < d->dockingMgr->paneCount(); ++i) {
         auto* pane = d->dockingMgr->pane(i);
         auto* dpc  = qobject_cast<DockingPaneContainer*>(pane);

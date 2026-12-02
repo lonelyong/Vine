@@ -4258,6 +4258,88 @@ TEST_F(GuiTest, DockPanel_Area)
     EXPECT_EQ(panelBottom2->dockArea(), guifw::DockAreas::Bottom);
 }
 
+namespace
+{
+
+/// Counts its own destruction, so the wrapper's lifetime can be asserted after the window is gone.
+struct CountingDockPanel : guifw::DockPanel {
+    static inline int destroyed = 0;
+    ~CountingDockPanel() override
+    {
+        ++destroyed;
+    }
+};
+
+} // namespace
+
+// A DockPanel is a detached wrapper (constructed with no native impl), so its lifetime hook has to be installed when the
+// pane is attached. Without it the wrapper outlives the window and d->impl dangles.
+TEST(DockPanelLifetimeTest, TheWrapperDiesWithItsPane)
+{
+    CountingDockPanel::destroyed = 0;
+    {
+        auto window = std::make_unique<guifw::MainWindow>();
+        window->show();
+        QCoreApplication::processEvents();
+
+        auto* mgr = window->dockPanelManager();
+        ASSERT_NE(mgr, nullptr);
+
+        auto* panel = new CountingDockPanel();
+        panel->setId(u8"test.dock.counting");
+        ASSERT_TRUE(mgr->addDockPanel(panel, guifw::DockAreas::Left));
+        EXPECT_EQ(mgr->findById(u8"test.dock.counting"), panel);
+    }
+    EXPECT_EQ(CountingDockPanel::destroyed, 1);
+}
+
+TEST_F(GuiTest, DockPanel_DuplicateIdIsRefused)
+{
+    auto* mgr = wnd->dockPanelManager();
+    ASSERT_NE(mgr, nullptr);
+
+    auto* first = new guifw::DockPanel();
+    first->setId(u8"test.dock.first");
+    ASSERT_TRUE(mgr->addDockPanel(first, guifw::DockAreas::Left));
+
+    auto* second = new guifw::DockPanel();
+    second->setId(u8"test.dock.first");
+    EXPECT_FALSE(mgr->addDockPanel(second, guifw::DockAreas::Right)) << "one identity, one panel";
+    delete second; // refused: ownership never moved
+
+    // The id is fixed at registration: a later change is refused instead of splitting the identity from the lookup key.
+    first->setId(u8"test.dock.renamed");
+    EXPECT_EQ(mgr->findById(u8"test.dock.first"), first);
+    EXPECT_EQ(mgr->findById(u8"test.dock.renamed"), nullptr);
+}
+
+TEST_F(GuiTest, DockPanel_IsRefusedWithoutAWindow)
+{
+    guifw::DockPanelManager standalone;
+
+    auto* panel = new guifw::DockPanel();
+    EXPECT_FALSE(standalone.addDockPanel(panel, guifw::DockAreas::Left));
+    delete panel;
+
+    EXPECT_EQ(standalone.createDockPanel(u8"test.dock.nowhere", u8"Nowhere", nullptr, guifw::DockAreas::Left), nullptr);
+}
+
+TEST_F(GuiTest, DockPanel_AreaMustBeExactlyOneSide)
+{
+    auto* mgr = wnd->dockPanelManager();
+    ASSERT_NE(mgr, nullptr);
+
+    auto* none = new guifw::DockPanel();
+    EXPECT_FALSE(mgr->addDockPanel(none, guifw::DockAreas::None));
+    delete none;
+
+    auto* multi = new guifw::DockPanel();
+    EXPECT_FALSE(mgr->addDockPanel(multi, guifw::DockAreas::Left | guifw::DockAreas::Right));
+    delete multi;
+
+    EXPECT_EQ(mgr->createDockPanel(u8"test.dock.none", u8"None", nullptr, guifw::DockAreas::None), nullptr);
+}
+
 TEST_F(GuiTest, DockPanel_CollapseRestore)
 {
     auto* p = panelLeft;
