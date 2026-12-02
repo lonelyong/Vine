@@ -33,7 +33,9 @@ namespace
 using vn::String;
 namespace fw = vn::appfw;
 
-/// One CLI run's process contract: exit code plus what each stream received.
+/**
+ * @brief One CLI run's process contract: exit code plus what each stream received.
+ */
 struct RunOutcome
 {
     int         code = 0;
@@ -41,7 +43,9 @@ struct RunOutcome
     std::string err;
 };
 
-/// Redirects std::cout/std::cerr for one run; the CLI's results and diagnostics use those streams.
+/**
+ * @brief Redirects std::cout/std::cerr for one run; the CLI's results and diagnostics use those streams.
+ */
 class StreamCapture
 {
   public:
@@ -73,7 +77,9 @@ class StreamCapture
     std::streambuf*    old_err_;
 };
 
-/// The product configuration the console host is tested with: the real plugin tree, shared data identity.
+/**
+ * @brief The product configuration the console host is tested with: the real plugin tree, shared data identity.
+ */
 fw::AppConfig testConfig()
 {
     fw::AppConfig config;
@@ -88,12 +94,14 @@ fw::AppConfig testConfig()
 /// What a test may install on the constructed host before run() starts it (a document type, an open document, ...).
 using CliSetup = std::function<void(fw::Application&)>;
 
-/// Runs the console host in this process with the given tokens.
-///
-/// @param tokens Command line to parse and run.
-/// @param setup  Optional hook run after the host exists and before its boot, so a test can register a document type
-///               or create a document the command under test acts on.
-/// @return Exit code and captured streams.
+/**
+ * @brief Runs the console host in this process with the given tokens.
+ *
+ * @param tokens Command line to parse and run.
+ * @param setup  Optional hook run after the host exists and before its boot, so a test can register a document type
+ *               or create a document the command under test acts on.
+ * @return Exit code and captured streams.
+ */
 RunOutcome runCli(std::vector<String> tokens, const CliSetup& setup = {})
 {
     const fw::CliParseResult parsed = fw::parseCliInvocation(std::span<const String>(tokens));
@@ -121,7 +129,9 @@ RunOutcome runCli(std::vector<String> tokens, const CliSetup& setup = {})
     return outcome;
 }
 
-/// Runs the console host with an initializer-list command line.
+/**
+ * @brief Runs the console host with an initializer-list command line.
+ */
 RunOutcome runCli(std::initializer_list<const char*> tokens, const CliSetup& setup = {})
 {
     std::vector<String> values;
@@ -132,7 +142,9 @@ RunOutcome runCli(std::initializer_list<const char*> tokens, const CliSetup& set
     return runCli(std::move(values), setup);
 }
 
-/// Parses one framework-query document; fails the test when it is not one JSON object.
+/**
+ * @brief Parses one framework-query document; fails the test when it is not one JSON object.
+ */
 QJsonObject parseJson(const std::string& text)
 {
     const QJsonDocument document = QJsonDocument::fromJson(QByteArray::fromStdString(text));
@@ -140,7 +152,9 @@ QJsonObject parseJson(const std::string& text)
     return document.object();
 }
 
-/// Finds one plugin row by name.
+/**
+ * @brief Finds one plugin row by name.
+ */
 QJsonObject pluginRow(const QJsonObject& root, const QString& name)
 {
     for (const QJsonValue& value : root.value("plugins").toArray()) {
@@ -153,7 +167,9 @@ QJsonObject pluginRow(const QJsonObject& root, const QString& name)
     return {};
 }
 
-/// Finds one command row by name.
+/**
+ * @brief Finds one command row by name.
+ */
 QJsonObject commandRow(const QJsonObject& root, const QString& name)
 {
     for (const QJsonValue& value : root.value("commands").toArray()) {
@@ -166,7 +182,9 @@ QJsonObject commandRow(const QJsonObject& root, const QString& name)
     return {};
 }
 
-/// Writes a file with the given bytes.
+/**
+ * @brief Writes a file with the given bytes.
+ */
 void writeFile(const std::filesystem::path& file, const std::string& text)
 {
     std::ofstream stream(file, std::ios::binary | std::ios::trunc);
@@ -174,14 +192,18 @@ void writeFile(const std::filesystem::path& file, const std::string& text)
     stream << text;
 }
 
-/// Reads a file's bytes.
+/**
+ * @brief Reads a file's bytes.
+ */
 std::string readFile(const std::filesystem::path& file)
 {
     std::ifstream stream(file, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
-/// A document a test can save: the source is optional, the write outcome selectable and the calls counted.
+/**
+ * @brief A document a test can save: the source is optional, the write outcome selectable and the calls counted.
+ */
 class TestDocument final : public fw::Document
 {
   public:
@@ -225,14 +247,16 @@ class TestDocument final : public fw::Document
     int* save_calls_;
 };
 
-/// Registers TestDocument through the real registry and creates + selects one: the state a save command acts on.
-///
-/// @param app           Host to install into.
-/// @param has_source    Whether the document is backed by a source a save could write to.
-/// @param save_succeeds Whether the write reports success.
-/// @param dirty         Whether the document starts with unsaved changes.
-/// @param save_calls    Counts Document::save() calls; must outlive the application.
-/// @return true when the type was registered and a document was created and selected.
+/**
+ * @brief Registers TestDocument through the real registry and creates + selects one: the state a save command acts on.
+ *
+ * @param app           Host to install into.
+ * @param has_source    Whether the document is backed by a source a save could write to.
+ * @param save_succeeds Whether the write reports success.
+ * @param dirty         Whether the document starts with unsaved changes.
+ * @param save_calls    Counts Document::save() calls; must outlive the application.
+ * @return true when the type was registered and a document was created and selected.
+ */
 bool installTestDocument(fw::Application& app, bool has_source, bool save_succeeds, bool dirty, int& save_calls)
 {
     fw::DocumentTypeRegistration registration;

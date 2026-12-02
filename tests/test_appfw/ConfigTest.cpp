@@ -22,7 +22,9 @@
 namespace
 {
 
-/// Writes a language setting in the framework's typed-marker JSON, the way ConfigManager::toJson() would.
+/**
+ * @brief Writes a language setting in the framework's typed-marker JSON, the way ConfigManager::toJson() would.
+ */
 void writeLanguageConfig(const std::filesystem::path& file, const char* value)
 {
     std::ofstream out(file, std::ios::binary | std::ios::trunc);

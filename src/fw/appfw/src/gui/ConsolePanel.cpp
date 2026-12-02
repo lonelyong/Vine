@@ -197,25 +197,38 @@ struct ConsolePanel::Impl : public ControlData {
     void appendFormatted(ConsoleMessageType type, const String& text);
     void onTextChanged();
     void updateSuggest();
-    /// Drops the matches and hides the popup: the two are one state, and a stale match list behind a hidden popup would
-    /// re-open on the next keystroke.
+    /**
+     * @brief Drops the matches and hides the popup: the two are one state, and a stale match list behind a hidden popup would re-open on the next keystroke.
+     */
     void clearSuggestions();
     void onEscape();
     void onReturnPressed();
     void onHistoryUp();
     void onHistoryDown();
     void onTab();
-    /// Replaces the word being typed with one candidate, keeping the line (a word is not a command to submit).
+    /**
+     * @brief Replaces the word being typed with one candidate, keeping the line (a word is not a command to submit).
+     */
     void insertWord(const ConsoleWordSuggestion& suggestion);
-    /// Applies the stored ConsoleInputAction to the input line (button and its keyboard shortcut).
+    /**
+     * @brief Applies the stored ConsoleInputAction to the input line (button and its keyboard shortcut).
+     */
     void applyInputAction();
-    /// Shows the accent while the line answers a read and hides it otherwise.
+    /**
+     * @brief Shows the accent while the line answers a read and hides it otherwise.
+     */
     void updateAccent();
-    /// Opens the dialog the current action asks for and writes what was picked into the input line.
+    /**
+     * @brief Opens the dialog the current action asks for and writes what was picked into the input line.
+     */
     void openPicker();
-    /// Writes picked paths into the input line: replacing it for a single answer, appending with ';' for several.
+    /**
+     * @brief Writes picked paths into the input line: replacing it for a single answer, appending with ';' for several.
+     */
     void insertPickedPaths(const std::vector<String>& paths, bool append);
-    /// Repaints the pending underline from the current theme.
+    /**
+     * @brief Repaints the pending underline from the current theme.
+     */
     void updateAccentColor();
 
     ~Impl();

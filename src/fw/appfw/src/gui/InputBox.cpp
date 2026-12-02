@@ -170,7 +170,9 @@ bool readField(InputBox::Field& field, QWidget* editor, QString& error)
 VN_OBJECT_META_IMPL(InputBox, Window)
 
 struct InputBox::Impl : public WindowData {
-    /// One built row of the form.
+    /**
+     * @brief One built row of the form.
+     */
     struct Entry {
         Field*   field;  // Borrowed field definition.
         QWidget* editor; // Editor created for the field.

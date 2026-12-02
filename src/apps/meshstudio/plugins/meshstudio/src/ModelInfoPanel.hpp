@@ -94,7 +94,9 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
         }
     }
 
-    /// 回到"没有当前文档"的状态。
+    /**
+     * @brief 回到"没有当前文档"的状态。
+     */
     void clear()
     {
         type_label_->setText(noneText());
@@ -105,7 +107,11 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
     }
 
   public:
-    /// 面板上五行的当前文本（用例断言它们，而不是去翻 QLabel 的层级）。
+    /**
+     * @brief 面板上五行的当前文本（用例断言它们，而不是去翻 QLabel 的层级）。
+     *
+     * @return 类型标签的文本。
+     */
     QString typeText() const
     {
         return type_label_->text();
@@ -131,7 +137,12 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
         return parts_label_->text();
     }
 
-  private:    /// 把一份文档的类型、标题与规模写进五个标签（当前文档与内容变更都走这里）。
+  private:
+    /**
+     * @brief 把一份文档的类型、标题与规模写进五个标签（当前文档与内容变更都走这里）。
+     *
+     * @param document 要显示的文档；nullptr 表示没有当前文档。
+     */
     void updateLabels(const vn::appfw::Document* document)
     {
         if (document == nullptr) {
@@ -150,7 +161,15 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
         triangles_label_->setText(model != nullptr ? QString::number(static_cast<qulonglong>(model->triangleCount())) : notAModelText());
         parts_label_->setText(model != nullptr ? QString::number(static_cast<qulonglong>(model->partCount())) : notAModelText());
     }
-    /// 加一行"名字 + 值"：名字是静态文本，值是面板要显示的东西。
+    /**
+     * @brief 加一行"名字 + 值"：名字是静态文本，值是面板要显示的东西。
+     *
+     * @param root   新控件的父对象。
+     * @param layout 要加行的网格布局。
+     * @param row    行号；调用后前进一行。
+     * @param name   名字列的文本。
+     * @param value  值列控件。
+     */
     static void addRow(QWidget* root, QGridLayout* layout, int& row, const vn::String& name, QLabel* value)
     {
         auto* caption = new QLabel(textOf(name), root);
@@ -160,7 +179,12 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
         ++row;
     }
 
-    /// vn::String 是 UTF-8 的，按字节交给 Qt 即可。
+    /**
+     * @brief vn::String 是 UTF-8 的，按字节交给 Qt 即可。
+     *
+     * @param text UTF-8 文本。
+     * @return 同一段文本的 QString。
+     */
     static QString textOf(const vn::String& text)
     {
         return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));

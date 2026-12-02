@@ -61,7 +61,9 @@ using vn::graphics::TargetInstance;
 namespace
 {
 
-/// @brief One line of the target-plan table.
+/**
+ * @brief @brief One line of the target-plan table.
+ */
 struct TargetCase {
     const char*  what;
     TargetDesc   current;
@@ -72,7 +74,9 @@ struct TargetCase {
     RepairReason reason;
 };
 
-/// @brief The compatible shape most cases share: one RGBA8 colour attachment, no depth.
+/**
+ * @brief @brief The compatible shape most cases share: one RGBA8 colour attachment, no depth.
+ */
 vn::graphics::RenderPassCompatibility singleColorShape()
 {
     vn::graphics::RenderPassCompatibility shape;
@@ -80,7 +84,9 @@ vn::graphics::RenderPassCompatibility singleColorShape()
     return shape;
 }
 
-/// @brief A shape with a depth attachment, used to move compatibility.
+/**
+ * @brief @brief A shape with a depth attachment, used to move compatibility.
+ */
 vn::graphics::RenderPassCompatibility colorAndDepthShape()
 {
     vn::graphics::RenderPassCompatibility shape = singleColorShape();

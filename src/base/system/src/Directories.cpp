@@ -9,8 +9,9 @@ VN_SYSTEM_NS_BEGIN
 namespace
 {
 
-/// The contract says "no trailing separator"; one place removes the one a platform API added
-/// (GetTempPathW answers with a backslash).
+/**
+ * @brief The contract says "no trailing separator"; one place removes the one a platform API added (GetTempPathW answers with a backslash).
+ */
 String withoutTrailingSeparator(String path)
 {
     while (path.size() > 1) {

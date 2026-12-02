@@ -29,12 +29,12 @@ namespace vn::apps {
 namespace {
 
 /**
- * @brief The identity the process-level services use when they name a file.
+ * @brief Returns the identity the process-level services use when they name a file.
  *
  * @details
- * - A crash report and a log file belong to a PRODUCT, not to one front end: the GUI and the console front end of the
- *   same product share the data directory, so using the application name would make the two overwrite each other's
- *   reports. The product id is the stable, path-safe spelling; a product without one falls back to the process name.
+ * - A crash report and a log file belong to a PRODUCT, not to one front end: the GUI and the console front end of the same
+ *   product share the data directory, so using the application name would make the two overwrite each other's reports.
+ * - The product id is the stable, path-safe spelling; a product without one falls back to the process name.
  *
  * @param config Product manifest.
  * @return The product id, or the process name when no product was declared.
@@ -45,7 +45,7 @@ String processIdentity(const appfw::AppConfig& config)
 }
 
 /**
- * @brief The log file name under `<data>/logs`, derived from the process identity.
+ * @brief Returns the log file name under `<data>/logs`, derived from the process identity.
  *
  * @param config Product manifest.
  * @return `<product-id>.log`, or `<process-name>.log` when no product was declared.
@@ -64,9 +64,9 @@ String logFileName(const appfw::AppConfig& config)
  * @brief Installs the process crash handler before any host object exists.
  *
  * @details
- * - The report is installed first, so a crash in Qt initialization, plugin loading, a startup phase or a render loop
- *   leaves one report with the same identity line. The module stays application-agnostic: it is handed the name and
- *   the line composed here.
+ * - The report is installed first, so a crash in Qt initialization, plugin loading, a startup phase or a render loop leaves
+ *   one report with the same identity line.
+ * - The module stays application-agnostic: it is handed the name and the line composed here.
  *
  * @param config Product manifest.
  */

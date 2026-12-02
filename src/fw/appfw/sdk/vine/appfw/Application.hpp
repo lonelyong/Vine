@@ -35,8 +35,10 @@ class VN_APPFW_API Application : public Object {
     VN_OBJECT_META_DECL;
 
   protected:
-    /// Returns the private data block (see the private ApplicationData): leaves read their state through this, and
-    /// nothing outside the framework can name the type (its header is private and not installed).
+    /**
+     * @brief Returns the private data block (see the private ApplicationData): leaves read their state through this, and nothing outside the framework can name
+     *   the type (its header is private and not installed).
+     */
     ApplicationData*       dptr();
     const ApplicationData* dptr() const;
 
@@ -703,93 +705,104 @@ class VN_APPFW_API Application : public Object {
     virtual vn::async::Task<void> started();
 
   private:
-    /// Walks the boot's beats (startupStart() -> startup() -> startupEnd(), then the serving beat started()); the order
-    /// lives in this one place and it is flat: each beat followed by a return to the application thread reads as a
-    /// sequence under a single `try`.
-    ///
-    /// The phases cannot be bare calls: a phase returning is not a phase being done (the first one waits for what
-    /// the boot puts up to be really on screen), and in an ordinary function "the next statement" means "after the
-    /// previous one returned", so a flat sequence of phases that suspend is not expressible. The coroutine straightens
-    /// "wait for the next phase" into `co_await`: the loop keeps turning while the boot waits, which is what "wait for
-    /// it without holding the message loop" means.
-    ///
-    /// Each phase is followed by a `resumeOnMainThread()`: a phase may finish on another thread (a timer, I/O, the
-    /// host's own work posted to the pool), and both the next phase and the end of this boot belong on the application
-    /// thread. There it is a no-op, so the fast path pays nothing.
-    ///
-    /// An exception out of the boot is not swallowed: a failure in any phase (including one the host's own startup work
-    /// carries up) tears the progress sink down and stops the main loop with a non-zero code (see failStartup()) - a
-    /// failed boot must not leave a half-started application running. That teardown belongs on the application thread
-    /// as well, and `co_await` cannot be written inside a catch handler, so the failing path is padded first and the two
-    /// paths rejoin after the `try`.
-    ///
-    /// A cancellation is not a failure, and both spellings are recognised: the sink's stop token (checked after every
-    /// phase) and the TaskCancelledException the async library throws when work a phase awaits observes that same
-    /// token. An abandoned boot - the loop stopped while a phase was waiting, see bootAbandoned() - stops here without
-    /// calling either exit, because there is no loop left to stop.
-    ///
-    /// `DetachedTask` is not a return value in the usual sense: it is the marker that says "this is a coroutine" (C++
-    /// requires a coroutine function's return type to be a coroutine type) and holds nothing - no value, nothing to
-    /// await. Calling it starts it (eager start) and the frame destroys itself past the last line, which is why it is
-    /// used instead of `Task`: this boot has no owner, so nobody wants its result and nobody may await or destroy it.
-    /// (An exception thrown outside this function's `try` would reach the handler installed with
-    /// vn::async::setDetachedExceptionHandler(), or terminate the process.)
+    /**
+     * @brief Walks the boot's beats (startupStart() -> startup() -> startupEnd(), then the serving beat started()); the order lives in this one place and it is
+     *   flat: each beat followed by a return to the application thread reads as a sequence under a single `try`.
+     *
+     * The phases cannot be bare calls: a phase returning is not a phase being done (the first one waits for what
+     * the boot puts up to be really on screen), and in an ordinary function "the next statement" means "after the
+     * previous one returned", so a flat sequence of phases that suspend is not expressible. The coroutine straightens
+     * "wait for the next phase" into `co_await`: the loop keeps turning while the boot waits, which is what "wait for
+     * it without holding the message loop" means.
+     *
+     * Each phase is followed by a `resumeOnMainThread()`: a phase may finish on another thread (a timer, I/O, the
+     * host's own work posted to the pool), and both the next phase and the end of this boot belong on the application
+     * thread. There it is a no-op, so the fast path pays nothing.
+     *
+     * An exception out of the boot is not swallowed: a failure in any phase (including one the host's own startup work
+     * carries up) tears the progress sink down and stops the main loop with a non-zero code (see failStartup()) - a
+     * failed boot must not leave a half-started application running. That teardown belongs on the application thread
+     * as well, and `co_await` cannot be written inside a catch handler, so the failing path is padded first and the two
+     * paths rejoin after the `try`.
+     *
+     * A cancellation is not a failure, and both spellings are recognised: the sink's stop token (checked after every
+     * phase) and the TaskCancelledException the async library throws when work a phase awaits observes that same
+     * token. An abandoned boot - the loop stopped while a phase was waiting, see bootAbandoned() - stops here without
+     * calling either exit, because there is no loop left to stop.
+     *
+     * `DetachedTask` is not a return value in the usual sense: it is the marker that says "this is a coroutine" (C++
+     * requires a coroutine function's return type to be a coroutine type) and holds nothing - no value, nothing to
+     * await. Calling it starts it (eager start) and the frame destroys itself past the last line, which is why it is
+     * used instead of `Task`: this boot has no owner, so nobody wants its result and nobody may await or destroy it.
+     * (An exception thrown outside this function's `try` would reach the handler installed with
+     * vn::async::setDetachedExceptionHandler(), or terminate the process.)
+     */
     vn::async::DetachedTask startupSequence();
 
-    /// The framework's half of the second beat: loads the plugins when AppConfig::load_plugins asks for it, and returns
-    /// once the load is through.
-    ///
-    /// A step of its own so the virtual stays readable: startup() is the beat a host overrides, and a host's own work
-    /// starts by awaiting it - which is this load. The load reports through PluginManager ("Loading plugins", then one
-    /// label per plugin) and releases what a cancelled or interrupted pass created; it returns early on an abandoned
-    /// boot instead of blaming the plugins for a shutdown.
-    ///
-    /// @return A task that completes once the plugins are loaded, or at once when the configuration disables the load.
+    /**
+     * @brief The framework's half of the second beat: loads the plugins when AppConfig::load_plugins asks for it, and returns once the load is through.
+     *
+     * A step of its own so the virtual stays readable: startup() is the beat a host overrides, and a host's own work
+     * starts by awaiting it - which is this load. The load reports through PluginManager ("Loading plugins", then one
+     * label per plugin) and releases what a cancelled or interrupted pass created; it returns early on an abandoned
+     * boot instead of blaming the plugins for a shutdown.
+     *
+     * @return A task that completes once the plugins are loaded, or at once when the configuration disables the load.
+     */
     vn::async::Task<void> loadPluginsAtBoot();
 
-    /// The boot failed: tears the progress sink down (so nobody keeps reporting into a dead boot) and stops the main
-    /// loop with a non-zero code - run() returns at once, the process exits with that code, and shutdown() still runs
-    /// to the end. **startupEnd() is deliberately skipped**: the boot did not happen, and putting a half-built main
-    /// window on screen would be worse.
+    /**
+     * @brief The boot failed: tears the progress sink down (so nobody keeps reporting into a dead boot) and stops the main loop with a non-zero code - run()
+     *   returns at once, the process exits with that code, and shutdown() still runs to the end. **startupEnd() is deliberately skipped**: the boot did not
+     *   happen, and putting a half-built main window on screen would be worse.
+     */
     void failStartup();
-    /// Whether this boot was asked to stop (a host calling StartupProgress::requestCancel(), or a cancel affordance it
-    /// draws itself - the startup frame has none: it refuses to be closed).
-    ///
-    /// Cancellation is not a failure: the framework looks at it after every phase and before it instantiates each
-    /// plugin, and takes cancelStartup() when it is set.
-    ///
-    /// A phase may also observe the same token through the async library, which reports a stop as a
-    /// TaskCancelledException (`vn::Exception::CANCELLED`); startupSequence() takes that exception as this answer.
-    ///
-    /// @return true when this boot should stop.
+    /**
+     * @brief Whether this boot was asked to stop (a host calling StartupProgress::requestCancel(), or a cancel affordance it draws itself - the startup frame
+     *   has none: it refuses to be closed).
+     *
+     * Cancellation is not a failure: the framework looks at it after every phase and before it instantiates each
+     * plugin, and takes cancelStartup() when it is set.
+     *
+     * A phase may also observe the same token through the async library, which reports a stop as a
+     * TaskCancelledException (`vn::Exception::CANCELLED`); startupSequence() takes that exception as this answer.
+     *
+     * @return true when this boot should stop.
+     */
     bool startupCancelled() const;
 
-    /// Whether this boot was abandoned: shutdown() found it in flight (the loop stopped while a phase was waiting), or
-    /// the application it belongs to is already gone.
-    ///
-    /// Read after every suspension of startupSequence() and after the plugin load: the phases of an abandoned boot must
-    /// not run, because they would report into a closed door and put the main window on screen in an application that is
-    /// being torn down. The identity is compared first, so a detached boot frame that outlived its application reads
-    /// nothing off it - and a use-after-free is exactly what that would be.
-    ///
-    /// @return true when the boot must not go on.
+    /**
+     * @brief Whether this boot was abandoned: shutdown() found it in flight (the loop stopped while a phase was waiting), or the application it belongs to is
+     *   already gone.
+     *
+     * Read after every suspension of startupSequence() and after the plugin load: the phases of an abandoned boot must
+     * not run, because they would report into a closed door and put the main window on screen in an application that is
+     * being torn down. The identity is compared first, so a detached boot frame that outlived its application reads
+     * nothing off it - and a use-after-free is exactly what that would be.
+     *
+     * @return true when the boot must not go on.
+     */
     bool bootAbandoned() const;
 
-    /// Cancels this boot: logs it, unloads the plugins that were already loaded, tears the progress sink down and stops
-    /// the main loop with 0 (cancelling is not failing). The main window never goes up - this is not startupEnd()'s
-    /// path - and nothing that was loaded stays in the process.
+    /**
+     * @brief Cancels this boot: logs it, unloads the plugins that were already loaded, tears the progress sink down and stops the main loop with 0 (cancelling
+     *   is not failing). The main window never goes up - this is not startupEnd()'s path - and nothing that was loaded stays in the process.
+     */
     void cancelStartup();
-    /// Creates the boot's progress sink (idempotent: an existing one is returned). For the startup sequence only - the
-    /// sink's lifetime is the startup phase's, and a host does not create one ahead of time (that would make `isBusy()`
-    /// true before the boot, which refuses every top-level command); report from inside the startup beats instead.
-    ///
-    /// @return The application's progress sink.
+    /**
+     * @brief Creates the boot's progress sink (idempotent: an existing one is returned). For the startup sequence only - the sink's lifetime is the startup
+     *   phase's, and a host does not create one ahead of time (that would make `isBusy()` true before the boot, which refuses every top-level command); report
+     *   from inside the startup beats instead.
+     *
+     * @return The application's progress sink.
+     */
     StartupProgress* beginStartupProgress();
 
-    /// Tears the boot's progress sink down (`complete()` and then destroy). Destroying it rather than only completing
-    /// it is deliberate: a live host would sit on the foreground stack and shadow the progress of every command that
-    /// runs afterwards. Idempotent (nothing happens without a sink), and on a boot that succeeded it runs **after**
-    /// startupEnd().
+    /**
+     * @brief Tears the boot's progress sink down (`complete()` and then destroy). Destroying it rather than only completing it is deliberate: a live host would
+     *   sit on the foreground stack and shadow the progress of every command that runs afterwards. Idempotent (nothing happens without a sink), and on a boot
+     *   that succeeded it runs **after** startupEnd().
+     */
     void endStartupProgress();
 };
 

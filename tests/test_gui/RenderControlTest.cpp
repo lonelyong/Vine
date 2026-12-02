@@ -35,17 +35,21 @@ namespace
 
 using vn::appfw::gui::RenderControl;
 
-/// Backend stub.
-///
-/// The surface lifecycle is about *when* the control attaches, not about pixels, so what the
-/// control asks of the backend is all the test needs: the handle it was handed, the size it was
-/// told, and how often initialize() was called. A stub also makes the failure paths reachable
-/// without a GPU, which is what pins "retries, then gives up" and "never attaches to an empty
-/// surface".
+/**
+ * @brief Backend stub.
+ *
+ * The surface lifecycle is about *when* the control attaches, not about pixels, so what the
+ * control asks of the backend is all the test needs: the handle it was handed, the size it was
+ * told, and how often initialize() was called. A stub also makes the failure paths reachable
+ * without a GPU, which is what pins "retries, then gives up" and "never attaches to an empty
+ * surface".
+ */
 class StubBackend : public vn::graphics::RenderBackend {
   public:
-    /// The WINDOW HALF of the stub (see vn::graphics::RenderDevice::createSurfaceTarget): everything the control
-    /// asks about the surface - the window the target was made for, the size it was told, the presents it drove.
+    /**
+     * @brief The WINDOW HALF of the stub (see vn::graphics::RenderDevice::createSurfaceTarget): everything the control asks about the surface - the window the
+     *   target was made for, the size it was told, the presents it drove.
+     */
     class StubSurface : public vn::graphics::WindowPresentTarget {
       public:
         void setWindowHandle(void* handle) override
@@ -98,8 +102,10 @@ class StubBackend : public vn::graphics::RenderBackend {
         up = false;
     }
 
-    /// Whether this device is up (see RenderDevice::initialized): the CONTROL is its creator, so the attach asks -
-    /// the engine, which only borrows it, never brings it up.
+    /**
+     * @brief Whether this device is up (see RenderDevice::initialized): the CONTROL is its creator, so the attach asks - the engine, which only borrows it,
+     *   never brings it up.
+     */
     [[nodiscard]] bool initialized() const noexcept override
     {
         return up;
@@ -129,9 +135,11 @@ class StubBackend : public vn::graphics::RenderBackend {
         return *this;
     }
 
-    /// Hands out the one window half this stub has (see RenderDevice::createSurfaceTarget): the window the control
-    /// asks for is remembered, so "the target was made for THIS window" is checkable without a GPU. A stub whose
-    /// `presents_nothing` is set answers the way a display-less device does, without a report.
+    /**
+     * @brief Hands out the one window half this stub has (see RenderDevice::createSurfaceTarget): the window the control asks for is remembered, so "the target
+     *   was made for THIS window" is checkable without a GPU. A stub whose `presents_nothing` is set answers the way a display-less device does, without a
+     *   report.
+     */
     [[nodiscard]] vn::raw_ptr<vn::graphics::WindowPresentTarget> createSurfaceTarget(void*                              native_handle,
                                                                                      vn::graphics::SurfaceTargetResult* why = nullptr) override
     {
@@ -177,14 +185,16 @@ class StubBackend : public vn::graphics::RenderBackend {
     std::vector<vn::graphics::PresentTarget*>                           present_targets;
 };
 
-/// Waits until the control's engine has answered the frame it was last asked for.
-///
-/// The host runs the engine half on its own thread by default, so everything a backend stub records about a frame
-/// (how many frames ran, what they drew, which target they presented through) is written THERE. A case that reads
-/// those witnesses says so here first - it is the one explicit wait of the engine (RenderEngine::waitForFrame), and it
-/// is a no-op inline.
-/// @param control The control whose frame to wait for.
-/// @return true when the frame was answered.
+/**
+ * @brief Waits until the control's engine has answered the frame it was last asked for.
+ *
+ * The host runs the engine half on its own thread by default, so everything a backend stub records about a frame
+ * (how many frames ran, what they drew, which target they presented through) is written THERE. A case that reads
+ * those witnesses says so here first - it is the one explicit wait of the engine (RenderEngine::waitForFrame), and it
+ * is a no-op inline.
+ * @param control The control whose frame to wait for.
+ * @return true when the frame was answered.
+ */
 bool settle(RenderControl* control)
 {
     if (control == nullptr || control->engine() == nullptr) {
@@ -193,10 +203,13 @@ bool settle(RenderControl* control)
     return control->engine()->waitForFrame();
 }
 
-/// Pumps the event loop until 'done' holds or 'timeout_ms' elapses.
-/// @param done Predicate to wait for.
-/// @param timeout_ms Upper bound on the wait.
-/// @return true when the predicate held before the timeout.
+/**
+ * @brief Pumps the event loop until 'done' holds or 'timeout_ms' elapses.
+ *
+ * @param done Predicate to wait for.
+ * @param timeout_ms Upper bound on the wait.
+ * @return true when the predicate held before the timeout.
+ */
 bool pumpUntil(const std::function<bool()>& done, int timeout_ms)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -211,11 +224,14 @@ bool pumpUntil(const std::function<bool()>& done, int timeout_ms)
     return done();
 }
 
-/// 记录型操纵器：只回答"哪些事件到了这个视图"。分屏那两条用例用它把**路由**变成可断言的事实 —— 相机怎么动是
-/// OrbitCameraManipulator 自己的用例的事，这里问的是"这条输入到底去了哪一格"。
+/**
+ * @brief 记录型操纵器：只回答"哪些事件到了这个视图"。分屏那两条用例用它把**路由**变成可断言的事实 —— 相机怎么动是 OrbitCameraManipulator 自己的用例的事，这里问的是"这条输入到底去了哪一格"。
+ */
 class RecordingManipulator : public vn::graphics::CameraManipulator {
   public:
-    /// 需要一个相机（基类要它）：用哪个都行 —— 这个双只是"事件到了没有"的记录器，不驱动任何相机。
+    /**
+     * @brief 需要一个相机（基类要它）：用哪个都行 —— 这个双只是"事件到了没有"的记录器，不驱动任何相机。
+     */
     explicit RecordingManipulator(vn::raw_ptr<vn::graphics::Camera> camera)
       : vn::graphics::CameraManipulator(camera)
     {}
@@ -269,7 +285,9 @@ class RecordingManipulator : public vn::graphics::CameraManipulator {
     int resizes{ 0 };
 };
 
-/// Hosts a RenderControl in a window, with a stub backend unless asked not to have one.
+/**
+ * @brief Hosts a RenderControl in a window, with a stub backend unless asked not to have one.
+ */
 class HostedControl {
   public:
     explicit HostedControl(bool with_backend = true)
@@ -302,9 +320,12 @@ class HostedControl {
         window_.show();
     }
 
-    /// Resizes the window the control lives in (the layout then gives the surface the new area).
-    /// @param w New window width.
-    /// @param h New window height.
+    /**
+     * @brief Resizes the window the control lives in (the layout then gives the surface the new area).
+     *
+     * @param w New window width.
+     * @param h New window height.
+     */
     void resizeWindow(int w, int h)
     {
         window_.resize(w, h);

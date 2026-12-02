@@ -54,10 +54,12 @@ using vn::math::Vec3f;
 namespace
 {
 
-/// @brief A view whose clip box is [-1, 1]^3 (identity projection and view), looking down -Z from z = 10.
-///
-/// The test content is authored to sit inside that box, so "is it drawn" needs no camera object: the two sides are
-/// compared on the same view value, which is exactly the input a frame passes both of them.
+/**
+ * @brief @brief A view whose clip box is [-1, 1]^3 (identity projection and view), looking down -Z from z = 10.
+ *
+ * The test content is authored to sit inside that box, so "is it drawn" needs no camera object: the two sides are
+ * compared on the same view value, which is exactly the input a frame passes both of them.
+ */
 View clipBoxView()
 {
     View view;
@@ -65,7 +67,9 @@ View clipBoxView()
     return view;
 }
 
-/// @brief One triangle-list draw, authored directly (positions only, one primitive).
+/**
+ * @brief @brief One triangle-list draw, authored directly (positions only, one primitive).
+ */
 GeometryPtr triangle()
 {
     auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
@@ -74,7 +78,9 @@ GeometryPtr triangle()
     return vn::graphics::geometryFromShape(*mesh);
 }
 
-/// @brief A transform node at @p x, @p y, @p z.
+/**
+ * @brief @brief A transform node at @p x, @p y, @p z.
+ */
 intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
 {
     auto node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
@@ -82,7 +88,9 @@ intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
     return node;
 }
 
-/// @brief Asserts @p actual is @p expected draw for draw, field for field.
+/**
+ * @brief @brief Asserts @p actual is @p expected draw for draw, field for field.
+ */
 void expectSameDrawList(const std::vector<DrawItem>& actual, const std::shared_ptr<const std::vector<DrawItem>>& expected)
 {
     ASSERT_TRUE(expected != nullptr);
@@ -131,7 +139,9 @@ class WorldAnswerLeaf : public Geometry {
     }
 };
 
-/// @brief A root with one two-deep chain and a second leaf beside it: a small articulated assembly.
+/**
+ * @brief @brief A root with one two-deep chain and a second leaf beside it: a small articulated assembly.
+ */
 struct Assembly {
     intrusive_ptr<Group>           root;
     intrusive_ptr<MatrixTransform> arm;

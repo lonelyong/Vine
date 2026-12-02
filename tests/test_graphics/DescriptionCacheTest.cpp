@@ -50,14 +50,18 @@ using vn::math::Vec3f;
 namespace
 {
 
-/// @brief The smallest cached value there is: a revision, so a case can tell two values apart.
+/**
+ * @brief @brief The smallest cached value there is: a revision, so a case can tell two values apart.
+ */
 class Probe final : public vn::RefCounted<Probe> {
   public:
     explicit Probe(const std::uint64_t revision) noexcept
       : revision_(revision)
     {}
 
-    /// @brief The revision this value was built for.
+    /**
+     * @brief @brief The revision this value was built for.
+     */
     [[nodiscard]] std::uint64_t revision() const noexcept
     {
         return revision_;
@@ -67,7 +71,9 @@ class Probe final : public vn::RefCounted<Probe> {
     std::uint64_t revision_;
 };
 
-/// @brief One triangle, so the geometry case describes a real shape rather than an empty one.
+/**
+ * @brief @brief One triangle, so the geometry case describes a real shape rather than an empty one.
+ */
 intrusive_ptr<Geometry> oneTriangle()
 {
     auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());

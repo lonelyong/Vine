@@ -30,7 +30,9 @@ class VN_APPFW_API Control : public UIElement {
     ~Control() override;
 
   public:
-    /// Whether the control is enabled.
+    /**
+     * @brief Whether the control is enabled.
+     */
     void setEnabled(bool on);
 
     /**
@@ -40,7 +42,9 @@ class VN_APPFW_API Control : public UIElement {
      */
     bool isEnabled() const;
 
-    /// Whether the control is visible.
+    /**
+     * @brief Whether the control is visible.
+     */
     void setVisible(bool on);
 
     /**
@@ -49,14 +53,22 @@ class VN_APPFW_API Control : public UIElement {
      * @return true when the native control is visible.
      */
     bool isVisible() const;
-    /// Tooltip text.
+    /**
+     * @brief Tooltip text.
+     */
     void   setTooltip(const String& t);
     String tooltip() const;
-    /// Control width.
+    /**
+     * @brief Control width.
+     */
     int width() const;
-    /// Control height.
+    /**
+     * @brief Control height.
+     */
     int height() const;
-    /// Control size.
+    /**
+     * @brief Control size.
+     */
     Size size() const;
     void setSize(const Size& s);
 

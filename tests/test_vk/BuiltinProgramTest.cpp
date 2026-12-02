@@ -76,7 +76,9 @@ namespace
 
 constexpr int kTargetSize = 64;
 
-/// @brief A 64x64 RGBA8 + D24 target (the shape every device case in this suite uses).
+/**
+ * @brief @brief A 64x64 RGBA8 + D24 target (the shape every device case in this suite uses).
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -87,11 +89,13 @@ constexpr int kTargetSize = 64;
     return target;
 }
 
-/// @brief A triangle in clip space with the channels the engine's vertex stages read.
-///
-/// POSITIONS AND NORMALS ARE ALWAYS FED: the engine's forward vertex stage declares both unconditionally, and a
-/// backend that leaves a declared attribute unfed draws undefined values (validation says so, and the picture would
-/// be the driver's interpretation). The colour and texcoord channels are the variant switches.
+/**
+ * @brief @brief A triangle in clip space with the channels the engine's vertex stages read.
+ *
+ * POSITIONS AND NORMALS ARE ALWAYS FED: the engine's forward vertex stage declares both unconditionally, and a
+ * backend that leaves a declared attribute unfed draws undefined values (validation says so, and the picture would
+ * be the driver's interpretation). The colour and texcoord channels are the variant switches.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle(bool with_colour, bool with_texcoords2, float half_extent = 0.75F)
 {
     const float x = half_extent;
@@ -135,7 +139,9 @@ constexpr int kTargetSize = 64;
     return material;
 }
 
-/// @brief A 1x1 map of one colour (no filtering freedom, so "sampled" is a byte-exact claim).
+/**
+ * @brief @brief A 1x1 map of one colour (no filtering freedom, so "sampled" is a byte-exact claim).
+ */
 [[nodiscard]] intrusive_ptr<Texture2D> makePixel(const std::uint8_t r, const std::uint8_t g, const std::uint8_t b)
 {
     auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
@@ -149,8 +155,10 @@ constexpr int kTargetSize = 64;
     return texture;
 }
 
-/// @brief The engine's UNLIT forward program: the surface colour is the answer, so each case's pixel is the variant's
-///        own evidence (a lighting term would blur "the define arrived" into "the lights were packed").
+/**
+ * @brief @brief The engine's UNLIT forward program: the surface colour is the answer, so each case's pixel is the variant's own evidence (a lighting term would
+ *   blur "the define arrived" into "the lights were packed").
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> unlitProgram()
 {
     auto program = vn::graphics::unlitForwardProgram();
@@ -158,7 +166,9 @@ constexpr int kTargetSize = 64;
     return program;
 }
 
-/// @brief One command of @p geometry through @p program, shaded with @p material.
+/**
+ * @brief @brief One command of @p geometry through @p program, shaded with @p material.
+ */
 [[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program, const intrusive_ptr<Material>& material)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -169,7 +179,9 @@ constexpr int kTargetSize = 64;
     return command;
 }
 
-/// @brief A frame with ONE pass: it clears @p target black and issues @p commands through the identity camera.
+/**
+ * @brief @brief A frame with ONE pass: it clears @p target black and issues @p commands through the identity camera.
+ */
 [[nodiscard]] FrameDescription frameWith(RenderTarget* target, const std::shared_ptr<const std::vector<DrawItem>>& commands)
 {
     CameraSnapshot camera;
@@ -196,14 +208,18 @@ constexpr int kTargetSize = 64;
     return frame;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the builtin target.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the builtin target.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
 }
 
-/// @brief An instance buffer holding ONE column-major identity matrix translated to @p x (16 floats).
+/**
+ * @brief @brief An instance buffer holding ONE column-major identity matrix translated to @p x (16 floats).
+ */
 [[nodiscard]] intrusive_ptr<vn::Buffer<float>> oneInstanceAt(const float x)
 {
     std::vector<float> matrix(16U, 0.0F);
@@ -215,7 +231,9 @@ constexpr int kTargetSize = 64;
     return intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::move(matrix)));
 }
 
-/// @brief The live count of the Streams row, or 0 when the report keeps no such row.
+/**
+ * @brief @brief The live count of the Streams row, or 0 when the report keeps no such row.
+ */
 [[nodiscard]] std::uint32_t streamsLive(const vn::graphics::FrameReport& report)
 {
     if (!report.retention.has_value() || !report.retention->residency.has_value()) {

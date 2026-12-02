@@ -30,7 +30,9 @@ class AboutCommand : public vn::appfw::Command {
         return vn::appfw::CommandFlags::None;
     }
 
-    /// Opens the about dialog: a console host refuses it with MissingHostCapability before the body runs.
+    /**
+     * @brief Opens the about dialog: a console host refuses it with MissingHostCapability before the body runs.
+     */
     vn::appfw::CommandRequirements requirements() const override
     {
         vn::appfw::CommandRequirements value;

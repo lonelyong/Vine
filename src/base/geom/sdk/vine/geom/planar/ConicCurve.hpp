@@ -83,7 +83,9 @@ class ConicCurve : public Curve<T> {
     /// Origin of the frame: the centre of the conic, or its vertex for a parabola.
     Point center;
 
-    /// Unit direction the parameterisation starts from; zero when the conic was built without a usable direction.
+    /**
+     * @brief Unit direction the parameterisation starts from; zero when the conic was built without a usable direction.
+     */
     Vector x_direction{ T(1), T(0) };
 };
 

@@ -58,19 +58,25 @@ constexpr const char* kRegistrationFolder = "installed.d";
 /// File name used when the process has no application name at all.
 constexpr const char* kFallbackAppName = "application";
 
-/// Converts a vn::String (UTF-8) to a QString.
+/**
+ * @brief Converts a vn::String (UTF-8) to a QString.
+ */
 QString toQString(const String& text)
 {
     return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
 }
 
-/// Converts a QString to a filesystem path.
+/**
+ * @brief Converts a QString to a filesystem path.
+ */
 std::filesystem::path toPath(const QString& text)
 {
     return std::filesystem::path(text.toStdU16String());
 }
 
-/// Root that holds the per-user data directories.
+/**
+ * @brief Root that holds the per-user data directories.
+ */
 std::filesystem::path userDataRoot()
 {
     const QString root = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
@@ -127,7 +133,9 @@ class CurrentApplicationSlot {
     CurrentApplicationSlot(const CurrentApplicationSlot&)            = delete;
     CurrentApplicationSlot& operator=(const CurrentApplicationSlot&) = delete;
 
-    /// Keeps the slot: the object was constructed.
+    /**
+     * @brief Keeps the slot: the object was constructed.
+     */
     void commit() noexcept
     {
         application_ = nullptr;

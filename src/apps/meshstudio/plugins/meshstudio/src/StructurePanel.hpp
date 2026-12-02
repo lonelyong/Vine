@@ -129,41 +129,69 @@ class StructurePanel : public vn::appfw::gui::Control {
     }
 
   public:
-    /// 面板行数（按先序遍历：根在前、子在后）。
+    /**
+     * @brief 面板行数（按先序遍历：根在前、子在后）。
+     *
+     * @return 行数。
+     */
     int rowCount() const
     {
         return static_cast<int>(rows_.size());
     }
 
-    /// 第 @p row 行的文本（第 0 列）。
+    /**
+     * @brief 第 @p row 行的文本（第 0 列）。
+     *
+     * @param row 行下标。
+     * @return 该行的文本；越界时为空串。
+     */
     QString rowText(int row) const
     {
         const auto* item = itemAt(row);
         return item != nullptr ? item->text(0) : QString();
     }
 
-    /// 第 @p row 行的三角形数（第 1 列）。
+    /**
+     * @brief 第 @p row 行的三角形数（第 1 列）。
+     *
+     * @param row 行下标。
+     * @return 该行的三角形数文本；越界时为空串。
+     */
     QString rowTriangles(int row) const
     {
         const auto* item = itemAt(row);
         return item != nullptr ? item->text(1) : QString();
     }
 
-    /// 第 @p row 行是否带勾（该模型节点自己的可见标志）。
+    /**
+     * @brief 第 @p row 行是否带勾（该模型节点自己的可见标志）。
+     *
+     * @param row 行下标。
+     * @return true 表示该行带勾；越界时为 false。
+     */
     bool rowChecked(int row) const
     {
         const auto* item = itemAt(row);
         return item != nullptr && item->checkState(0) == Qt::Checked;
     }
 
-    /// 第 @p row 行是否处于选中态（= 视图当前选中的模型节点）。
+    /**
+     * @brief 第 @p row 行是否处于选中态（= 视图当前选中的模型节点）。
+     *
+     * @param row 行下标。
+     * @return true 表示该行被选中；越界时为 false。
+     */
     bool rowSelected(int row) const
     {
         const auto* item = itemAt(row);
         return item != nullptr && item->isSelected();
     }
 
-    /// 模拟用户点击第 @p row 行（选中那个模型节点）。
+    /**
+     * @brief 模拟用户点击第 @p row 行（选中那个模型节点）。
+     *
+     * @param row 行下标。
+     */
     void clickRow(int row)
     {
         if (QTreeWidgetItem* item = itemAt(row)) {
@@ -171,7 +199,12 @@ class StructurePanel : public vn::appfw::gui::Control {
         }
     }
 
-    /// 模拟用户拨动第 @p row 行的勾（显隐那个模型节点）。
+    /**
+     * @brief 模拟用户拨动第 @p row 行的勾（显隐那个模型节点）。
+     *
+     * @param row     行下标。
+     * @param visible true 勾上（显示），false 取消勾（隐藏）。
+     */
     void toggleRow(int row, bool visible)
     {
         if (QTreeWidgetItem* item = itemAt(row)) {
@@ -179,19 +212,29 @@ class StructurePanel : public vn::appfw::gui::Control {
         }
     }
 
-    /// 尺寸读数（模型世界空间的包围盒尺寸，源文件的单位）。
+    /**
+     * @brief 尺寸读数（模型世界空间的包围盒尺寸，源文件的单位）。
+     *
+     * @return 尺寸标签的文本。
+     */
     QString sizeText() const
     {
         return size_label_->text();
     }
 
-    /// 选择读数（当前选中部件的名字，或空状态）。
+    /**
+     * @brief 选择读数（当前选中部件的名字，或空状态）。
+     *
+     * @return 选择标签的文本。
+     */
     QString selectedText() const
     {
         return selected_label_->text();
     }
 
-    /// 回到"没有当前文档"的状态。
+    /**
+     * @brief 回到"没有当前文档"的状态。
+     */
     void clear()
     {
         rebuilding_ = true;
@@ -203,7 +246,11 @@ class StructurePanel : public vn::appfw::gui::Control {
     }
 
   private:
-    /// 当前文档的视图（没有 GUI、不是模型文档、或中央区不是这份文档的视图时为空）。
+    /**
+     * @brief 当前文档的视图（没有 GUI、不是模型文档、或中央区不是这份文档的视图时为空）。
+     *
+     * @return 借用的视图；找不到时为 nullptr。
+     */
     ModelRenderView* currentView() const
     {
         if (window_ == nullptr || document_ == nullptr) {
@@ -218,7 +265,9 @@ class StructurePanel : public vn::appfw::gui::Control {
         return view;
     }
 
-    /// 按当前文档重建行树与读数（也重新接上视图的选择信号）。
+    /**
+     * @brief 按当前文档重建行树与读数（也重新接上视图的选择信号）。
+     */
     void rebuild()
     {
         rebuilding_ = true;
@@ -256,7 +305,15 @@ class StructurePanel : public vn::appfw::gui::Control {
         syncSelection();
     }
 
-    /// 递归加一行及其子树；循环引用在第二次访问处剪断（与 `sceneFromModel` 同一条规则）。
+    /**
+     * @brief 递归加一行及其子树；循环引用在第二次访问处剪断（与 `sceneFromModel` 同一条规则）。
+     *
+     * @param parent  父行；nullptr 表示加在树根。
+     * @param model   节点所在的模型。
+     * @param index   要加的模型节点索引。
+     * @param on_path 当前递归路径上的节点（剪断循环引用用）。
+     * @param view    当前视图；nullptr 时按"全部可见"建行。
+     */
     void addNodeRow(QTreeWidgetItem* parent, const vn::models::Model& model, std::uint32_t index, std::vector<bool>& on_path, const ModelRenderView* view)
     {
         if (index >= model.nodes().size() || on_path[index]) {
@@ -280,7 +337,13 @@ class StructurePanel : public vn::appfw::gui::Control {
         on_path[index] = false;
     }
 
-    /// 一个节点自己画的三角形数（各 entry 之和；子节点不算，它们是别的行）。
+    /**
+     * @brief 一个节点自己画的三角形数（各 entry 之和；子节点不算，它们是别的行）。
+     *
+     * @param model 节点所在的模型。
+     * @param node  要数的节点。
+     * @return 三角形数。
+     */
     static std::size_t nodeTriangles(const vn::models::Model& model, const vn::models::Model::Node& node)
     {
         std::size_t triangles = 0;
@@ -296,7 +359,12 @@ class StructurePanel : public vn::appfw::gui::Control {
         return triangles;
     }
 
-    /// 尺寸文本：`x × y × z`（源单位）；空模型说明是空的。
+    /**
+     * @brief 尺寸文本：`x × y × z`（源单位）；空模型说明是空的。
+     *
+     * @param bounds 模型的包围盒。
+     * @return 给标签用的文本。
+     */
     static vn::String formatSize(const ops::ModelBounds& bounds)
     {
         if (bounds.empty) {
@@ -309,7 +377,12 @@ class StructurePanel : public vn::appfw::gui::Control {
         return vn::String::fromUtf8(text.toUtf8().constData());
     }
 
-    /// 选择读数：选中节点的名字（没有名字时说"未命名"），没选中时说明空状态。
+    /**
+     * @brief 选择读数：选中节点的名字（没有名字时说"未命名"），没选中时说明空状态。
+     *
+     * @param model 当前模型。
+     * @return 给标签用的文本。
+     */
     vn::String selectedName(const vn::models::Model& model) const
     {
         const auto* view = currentView();
@@ -321,7 +394,9 @@ class StructurePanel : public vn::appfw::gui::Control {
         return name.empty() ? vn::String::fromUtf8(unnamedText().toUtf8().constData()) : name;
     }
 
-    /// 行的选中态跟着视图走（选择变化信号、以及每次重建之后）。
+    /**
+     * @brief 行的选中态跟着视图走（选择变化信号、以及每次重建之后）。
+     */
     void syncSelection()
     {
         const auto* view = currentView();

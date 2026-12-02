@@ -32,10 +32,12 @@ using vn::appfw::gui::GuiApplication;
 namespace
 {
 
-/// The counted stage's position, asserted to be one: an indeterminate stage reports no fraction at all.
-///
-/// @param boot Sink to read.
-/// @return The stage's fraction, or 0 when there is none (which the assertion has already reported).
+/**
+ * @brief The counted stage's position, asserted to be one: an indeterminate stage reports no fraction at all.
+ *
+ * @param boot Sink to read.
+ * @return The stage's fraction, or 0 when there is none (which the assertion has already reported).
+ */
 double countedFraction(const StartupProgress& boot)
 {
     const std::optional<double> value = boot.fraction();

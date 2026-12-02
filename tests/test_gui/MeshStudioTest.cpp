@@ -54,7 +54,9 @@
 namespace
 {
 
-/// 用例自己的载荷：内容和插件里那个一样，但要在这里有元数据（一处 IMPL 就够）。
+/**
+ * @brief 用例自己的载荷：内容和插件里那个一样，但要在这里有元数据（一处 IMPL 就够）。
+ */
 struct TestMeshPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -64,7 +66,9 @@ struct TestMeshPayload : public vn::Object {
 
 VN_OBJECT_META_IMPL(TestMeshPayload, vn::Object)
 
-/// 一个**不是模型**的文档：面板该照样报它的类型与标题，三个数则说"不是模型文档"。
+/**
+ * @brief 一个**不是模型**的文档：面板该照样报它的类型与标题，三个数则说"不是模型文档"。
+ */
 class OtherDocument : public vn::appfw::Document {
   public:
     vn::String typeId() const override
@@ -93,7 +97,9 @@ bool registerModelType(vn::appfw::DocumentManager& documents)
     return documents.registerType(registration);
 }
 
-/// 同一个打开器（插件里那两个的简化版：载荷直接带网格）。
+/**
+ * @brief 同一个打开器（插件里那两个的简化版：载荷直接带网格）。
+ */
 bool registerModelOpener(vn::appfw::DocumentManager& documents)
 {
     return documents.registerOpener<TestMeshPayload>({
@@ -102,7 +108,9 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
     });
 }
 
-/// 文件那条路的打开器：和插件登记的是**同一个函数**（header-only，见 MeshFileOpener.hpp）。
+/**
+ * @brief 文件那条路的打开器：和插件登记的是**同一个函数**（header-only，见 MeshFileOpener.hpp）。
+ */
 bool registerMeshFileOpener(vn::appfw::DocumentManager& documents)
 {
     return documents.registerOpener<vn::meshstudio::MeshFilePayload>({
@@ -112,7 +120,9 @@ bool registerMeshFileOpener(vn::appfw::DocumentManager& documents)
     });
 }
 
-/// 一条已经带结构的载荷（多部件模型的用例用）：证明文档/视图吃的不只是"一个网格"。
+/**
+ * @brief 一条已经带结构的载荷（多部件模型的用例用）：证明文档/视图吃的不只是"一个网格"。
+ */
 struct TestModelTreePayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -132,7 +142,9 @@ bool registerModelTreeOpener(vn::appfw::DocumentManager& documents)
     });
 }
 
-/// 开一份模型文档并把它设为当前（"打开就显示这一份"是宿主的策略，用例里这样模拟）。
+/**
+ * @brief 开一份模型文档并把它设为当前（"打开就显示这一份"是宿主的策略，用例里这样模拟）。
+ */
 vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::intrusive_ptr<vn::models::TriangleMesh> mesh)
 {
     TestMeshPayload payload;
@@ -146,7 +158,9 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String
     return document;
 }
 
-/// 几何里存在这一个顶点吗（顺序不保证：加载器会去重顶点、按缓存局部性重排）。
+/**
+ * @brief 几何里存在这一个顶点吗（顺序不保证：加载器会去重顶点、按缓存局部性重排）。
+ */
 bool hasVertex(const vn::graphics::Geometry& geometry, float x, float y, float z)
 {
     const auto* positions = geometry.buffer(0);
@@ -162,7 +176,9 @@ bool hasVertex(const vn::graphics::Geometry& geometry, float x, float y, float z
     return false;
 }
 
-/// 子树里的第一件几何（模型的节点树可能有多层：`sceneFromModel` 每个节点一个容器）。
+/**
+ * @brief 子树里的第一件几何（模型的节点树可能有多层：`sceneFromModel` 每个节点一个容器）。
+ */
 const vn::graphics::Geometry* firstGeometry(const vn::graphics::Node& node)
 {
     if (const auto* geometry = dynamic_cast<const vn::graphics::Geometry*>(&node)) {
@@ -180,7 +196,9 @@ const vn::graphics::Geometry* firstGeometry(const vn::graphics::Node& node)
     return nullptr;
 }
 
-/// 子树里的全部几何（多部件模型：场景里有几个叶子）。
+/**
+ * @brief 子树里的全部几何（多部件模型：场景里有几个叶子）。
+ */
 void collectGeometries(const vn::graphics::Node& node, std::vector<const vn::graphics::Geometry*>& out)
 {
     if (const auto* geometry = dynamic_cast<const vn::graphics::Geometry*>(&node)) {
@@ -196,7 +214,9 @@ void collectGeometries(const vn::graphics::Node& node, std::vector<const vn::gra
     }
 }
 
-/// 一个三角形，平移到 @p cx（两个部件并排，拾取能分清谁是谁）。
+/**
+ * @brief 一个三角形，平移到 @p cx（两个部件并排，拾取能分清谁是谁）。
+ */
 vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, float cx)
 {
     auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
@@ -206,7 +226,9 @@ vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, fl
     return mesh;
 }
 
-/// 两个部件的模型：同一个节点下两个 entry（数据上是两份网格）。
+/**
+ * @brief 两个部件的模型：同一个节点下两个 entry（数据上是两份网格）。
+ */
 vn::intrusive_ptr<vn::models::Model> makeTwoPartModel()
 {
     auto model = vn::make_intrusive<vn::models::Model>();
@@ -226,7 +248,9 @@ vn::intrusive_ptr<vn::models::Model> makeTwoPartModel()
     return model;
 }
 
-/// 两个**节点**的模型（根 + 两个各带一个网格的子节点）：一行一个部件的形状。
+/**
+ * @brief 两个**节点**的模型（根 + 两个各带一个网格的子节点）：一行一个部件的形状。
+ */
 vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
 {
     auto model = vn::make_intrusive<vn::models::Model>();
@@ -979,7 +1003,9 @@ TEST(MeshStudioTest, ThePickManipulatorFramesTheSceneItDraws)
     EXPECT_GT(camera->farPlane(), distance + radius) << "内容不能落在远平面之外";
 }
 
-/// 记录它拿到的目标：命令实例随执行销毁，所以记在静态上（用例自己清零）。
+/**
+ * @brief 记录它拿到的目标：命令实例随执行销毁，所以记在静态上（用例自己清零）。
+ */
 class TargetRecordingCommand final : public vn::appfw::Command {
   public:
     /// 最近一次执行收到的目标。

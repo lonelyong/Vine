@@ -536,7 +536,9 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
     Impl& owner;
 
   public:
-    /// @brief What `create()` refused, so the device can report which object never came up.
+    /**
+     * @brief @brief What `create()` refused, so the device can report which object never came up.
+     */
     enum class CreateRefusal : std::uint8_t
     {
         Ok,            ///< Both objects exist (or already existed).
@@ -553,14 +555,18 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
     FrameDriver& operator=(const FrameDriver&) = delete;
 
   public:
-    /// @brief What one pass walk is FOR (see claimPasses): a recorded frame, or a warm-up's build.
+    /**
+     * @brief @brief What one pass walk is FOR (see claimPasses): a recorded frame, or a warm-up's build.
+     */
     enum class PassMode : std::uint8_t
     {
         Record,  ///< `executeFrame`: acquire the window's image, count what runs, open a rendering instance per pass.
         Prepare, ///< `prepareFrame`: build what a later frame needs, acquiring and presenting nothing.
     };
 
-    /// @brief What a pass walk answered (see claimPasses).
+    /**
+     * @brief @brief What a pass walk answered (see claimPasses).
+     */
     enum class PassWalk : std::uint8_t
     {
         Ready,      ///< At least one pass was claimed (see FrameHead::passes); the window's image, if any, is held.
@@ -572,8 +578,10 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
     PresentOutcome              executeFrame(const FrameDescription& frame, PresentTarget* present_to) override;
     vn::graphics::PrepareReport prepareFrame(const FrameDescription& frame, PresentTarget* present_to) override;
     vn::graphics::FrameReport   frameReport() const noexcept override;
-    /// The default content program is a FRAME setting (see RenderFrameExecutor): this driver keeps its own, so two
-    /// drivers handed out by one device may shade program-less content differently (`C8`).
+    /**
+     * @brief The default content program is a FRAME setting (see RenderFrameExecutor): this driver keeps its own, so two drivers handed out by one device may
+     *   shade program-less content differently (`C8`).
+     */
     void setDefaultContentProgram(vn::intrusive_ptr<const vn::graphics::ShaderProgram> program) override;
 
     /** @brief Creates the objects a frame needs (idempotent; safe again after `destroy()`). */

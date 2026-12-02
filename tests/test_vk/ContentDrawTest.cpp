@@ -266,7 +266,9 @@ void main()
 }
 )";
 
-/// @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
+/**
+ * @brief @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -276,13 +278,17 @@ void main()
     return program;
 }
 
-/// @brief Builds the material-base-colour program.
+/**
+ * @brief @brief Builds the material-base-colour program.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
 {
     return makeProgramWith(kFragmentStage);
 }
 
-/// @brief Builds a program that declares ONE fragment stage: a whole full-screen program and no content program.
+/**
+ * @brief @brief Builds a program that declares ONE fragment stage: a whole full-screen program and no content program.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeFragmentOnlyProgram(const char8_t* fragment_source)
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -291,7 +297,9 @@ void main()
     return program;
 }
 
-/// @brief Builds an opaque material of one colour.
+/**
+ * @brief @brief Builds an opaque material of one colour.
+ */
 [[nodiscard]] intrusive_ptr<vn::graphics::Material> makeMaterial(const Colorf& color)
 {
     auto material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
@@ -299,12 +307,14 @@ void main()
     return material;
 }
 
-/// @brief Builds a triangle in clip space, indexed, as the one command of its geometry.
-///
-/// The z values are 0.5, not 0: the backend renders reverse-Z (the far plane is 0, which is what a depth buffer is
-/// cleared to), and the default pass policy TESTS depth - a fragment at the far plane would fail every comparison.
-///
-/// @param clockwise Author the triangle with its winding reversed, i.e. as the geometry's own BACK (see CullMode).
+/**
+ * @brief @brief Builds a triangle in clip space, indexed, as the one command of its geometry.
+ *
+ * The z values are 0.5, not 0: the backend renders reverse-Z (the far plane is 0, which is what a depth buffer is
+ * cleared to), and the default pass policy TESTS depth - a fragment at the far plane would fail every comparison.
+ *
+ * @param clockwise Author the triangle with its winding reversed, i.e. as the geometry's own BACK (see CullMode).
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle(bool clockwise = false)
 {
     std::vector<float> positions{
@@ -328,12 +338,14 @@ void main()
     return geometry;
 }
 
-/// @brief Builds a quad that fills the clip-space picture and is SYMMETRIC about x = 0, with per-vertex normals.
-///
-/// The symmetry is what makes a mirror witness possible: the placement `scale(-1, 1, 1)` maps the quad's covered
-/// pixels onto themselves, so both placements can be sampled at the SAME pixel.
-///
-/// @param normals_away Author the normals as `-z` instead of `+z`, i.e. as a surface whose far side faces the light.
+/**
+ * @brief @brief Builds a quad that fills the clip-space picture and is SYMMETRIC about x = 0, with per-vertex normals.
+ *
+ * The symmetry is what makes a mirror witness possible: the placement `scale(-1, 1, 1)` maps the quad's covered
+ * pixels onto themselves, so both placements can be sampled at the SAME pixel.
+ *
+ * @param normals_away Author the normals as `-z` instead of `+z`, i.e. as a surface whose far side faces the light.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeFillingQuad(bool normals_away = false)
 {
     const float nz       = normals_away ? -1.0F : 1.0F;
@@ -382,15 +394,17 @@ void main()
     return geometry;
 }
 
-/// @brief The filling quad with an AUTHORED normal of its own (the geometry is only the coverage fixture).
-///
-/// The authored normal is deliberately independent of the quad's plane: what a vertex stage transforms is the
-/// attribute, and a direction with a component on every axis a placement can scale separately is what makes a
-/// non-uniform scale visible in the pixel.
-///
-/// @param nx X component of the authored normal.
-/// @param ny Y component of the authored normal.
-/// @param nz Z component of the authored normal.
+/**
+ * @brief @brief The filling quad with an AUTHORED normal of its own (the geometry is only the coverage fixture).
+ *
+ * The authored normal is deliberately independent of the quad's plane: what a vertex stage transforms is the
+ * attribute, and a direction with a component on every axis a placement can scale separately is what makes a
+ * non-uniform scale visible in the pixel.
+ *
+ * @param nx X component of the authored normal.
+ * @param ny Y component of the authored normal.
+ * @param nz Z component of the authored normal.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeFillingQuadWithNormal(float nx, float ny, float nz)
 {
     auto geometry = makeFillingQuad(false);
@@ -400,10 +414,12 @@ void main()
     return geometry;
 }
 
-/// @brief Builds a program from the ENGINE'S OWN forward vertex stage and the normal probe fragment.
-///
-/// The stage is taken from the shipped program rather than from a copy of its text: what this program draws with is
-/// byte-for-byte the vertex stage `forwardProgram()` ships, so a change there cannot leave the probe behind.
+/**
+ * @brief @brief Builds a program from the ENGINE'S OWN forward vertex stage and the normal probe fragment.
+ *
+ * The stage is taken from the shipped program rather than from a copy of its text: what this program draws with is
+ * byte-for-byte the vertex stage `forwardProgram()` ships, so a change there cannot leave the probe behind.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeNormalProbeProgram()
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -420,7 +436,9 @@ void main()
     return program;
 }
 
-/// @brief A 64x64 RGBA8 + D24 target.
+/**
+ * @brief @brief A 64x64 RGBA8 + D24 target.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -431,7 +449,9 @@ void main()
     return target;
 }
 
-/// @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+/**
+ * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -442,7 +462,9 @@ void main()
     return camera;
 }
 
-/// @brief A frame with ONE pass that clears @p target and issues @p draw.
+/**
+ * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
@@ -462,7 +484,9 @@ void main()
     return frame;
 }
 
-/// @brief A frame with ONE pass that clears NOTHING and issues @p draw (the full-screen-pass shape).
+/**
+ * @brief @brief A frame with ONE pass that clears NOTHING and issues @p draw (the full-screen-pass shape).
+ */
 [[nodiscard]] FrameDescription fullscreenFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
@@ -482,7 +506,9 @@ void main()
     return frame;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;

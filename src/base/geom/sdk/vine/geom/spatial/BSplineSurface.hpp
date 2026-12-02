@@ -54,7 +54,9 @@ class BSplineSurface : public BoundedSurface<T> {
     using WeightArray       = std::vector<T>;
 
   public:
-    /// Constructs a patch without data, which `isValid()` reports as unusable.
+    /**
+     * @brief Constructs a patch without data, which `isValid()` reports as unusable.
+     */
     BSplineSurface() = default;
 
     /**

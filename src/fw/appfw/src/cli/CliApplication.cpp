@@ -51,7 +51,9 @@ VN_OBJECT_META_IMPL(CliApplication, Application)
 namespace
 {
 
-/// Returns the executable name for usage messages; a fixture without argv[0] falls back to the product's display name.
+/**
+ * @brief Returns the executable name for usage messages; a fixture without argv[0] falls back to the product's display name.
+ */
 String programName(const ApplicationData& data, const String& fallback)
 {
     if (data.argc <= 0 || data.argv == nullptr || data.argv[0] == nullptr) {
@@ -63,7 +65,9 @@ String programName(const ApplicationData& data, const String& fallback)
     return name.empty() ? fallback : name;
 }
 
-/// Writes one result text to stdout, adding the newline the caller may have omitted.
+/**
+ * @brief Writes one result text to stdout, adding the newline the caller may have omitted.
+ */
 void writeStdout(const String& text)
 {
     std::cout << text.as_std_str();
@@ -73,14 +77,18 @@ void writeStdout(const String& text)
     std::cout.flush();
 }
 
-/// Writes a usage diagnostic and the hint, as the process contract expects (exit code 2 follows).
+/**
+ * @brief Writes a usage diagnostic and the hint, as the process contract expects (exit code 2 follows).
+ */
 void writeUsageError(const String& program, const String& error)
 {
     std::cerr << program.as_std_str() << ": " << error.as_std_str() << '\n';
     std::cerr << "Try '" << program.as_std_str() << " --help' for more information." << std::endl;
 }
 
-/// Maps a command result to the process exit code (R8).
+/**
+ * @brief Maps a command result to the process exit code (R8).
+ */
 CliExitCode exitCodeFor(CommandStatus status)
 {
     switch (status) {
@@ -93,7 +101,9 @@ CliExitCode exitCodeFor(CommandStatus status)
     return CliExitCode::Failed;
 }
 
-/// Builds the listing header facts from the running application.
+/**
+ * @brief Builds the listing header facts from the running application.
+ */
 CliListingContext listingContext(const Application& app)
 {
     CliListingContext context;

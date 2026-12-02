@@ -46,7 +46,9 @@ namespace
 constexpr const char8_t* kShownType = u8"view_test";       // 登记了视图的类型
 constexpr const char8_t* kBlindType = u8"view_test_blind"; // 没登记视图的类型
 
-/// 用例文档：报一个类型 id，标题固定，方便断言"显示的是哪一份"。
+/**
+ * @brief 用例文档：报一个类型 id，标题固定，方便断言"显示的是哪一份"。
+ */
 class TestDocument : public vn::appfw::Document {
   public:
     explicit TestDocument(vn::String type_id)
@@ -72,7 +74,9 @@ class TestDocument : public vn::appfw::Document {
     vn::String type_id_;
 };
 
-/// 拒绝关闭的用例文档：浮动窗口的 X 必须走管理器，管理器则尊重 canClose()。
+/**
+ * @brief 拒绝关闭的用例文档：浮动窗口的 X 必须走管理器，管理器则尊重 canClose()。
+ */
 class VetoDocument final : public TestDocument {
   public:
     explicit VetoDocument(vn::String type_id)
@@ -85,7 +89,9 @@ class VetoDocument final : public TestDocument {
     }
 };
 
-/// 用例载荷：框架只按类型匹配，这里只要有个能造文档的载荷。
+/**
+ * @brief 用例载荷：框架只按类型匹配，这里只要有个能造文档的载荷。
+ */
 struct TestPayload final : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -94,13 +100,17 @@ struct TestPayload final : public vn::Object {
 
 VN_OBJECT_META_IMPL(TestPayload, vn::Object)
 
-/// 视图的记账本：造过几份、销毁过几份。
+/**
+ * @brief 视图的记账本：造过几份、销毁过几份。
+ */
 struct ViewBook {
     int created   = 0;
     int destroyed = 0;
 };
 
-/// 用例视图：带自己的状态（被激活过几次），用来钉"按实例缓存 ⇒ 状态还在"。
+/**
+ * @brief 用例视图：带自己的状态（被激活过几次），用来钉"按实例缓存 ⇒ 状态还在"。
+ */
 class TestView final : public vn::appfw::gui::DocumentView {
   public:
     TestView(vn::appfw::Document& document, ViewBook& book)
@@ -132,7 +142,9 @@ class TestView final : public vn::appfw::gui::DocumentView {
     ViewBook* book_ = nullptr;
 };
 
-/// 登记一个文档类型 + 一个只会造这一种文档的打开器（refine 按载荷里的 id 认领）。
+/**
+ * @brief 登记一个文档类型 + 一个只会造这一种文档的打开器（refine 按载荷里的 id 认领）。
+ */
 bool registerType(vn::appfw::DocumentManager& documents, const char8_t* type_id)
 {
     vn::appfw::DocumentTypeRegistration registration;
@@ -148,7 +160,9 @@ bool registerType(vn::appfw::DocumentManager& documents, const char8_t* type_id)
     });
 }
 
-/// 打开一份文档（类型由载荷里的 id 决定）。
+/**
+ * @brief 打开一份文档（类型由载荷里的 id 决定）。
+ */
 vn::appfw::Document* openDocument(vn::appfw::DocumentManager& documents, const char8_t* type_id)
 {
     TestPayload payload;
@@ -156,7 +170,9 @@ vn::appfw::Document* openDocument(vn::appfw::DocumentManager& documents, const c
     return documents.open(&payload);
 }
 
-/// 登记一个只造“拒绝关闭”文档的类型（浮动窗口的关闭路径用它）。
+/**
+ * @brief 登记一个只造“拒绝关闭”文档的类型（浮动窗口的关闭路径用它）。
+ */
 bool registerVetoType(vn::appfw::DocumentManager& documents, const char8_t* type_id)
 {
     vn::appfw::DocumentTypeRegistration registration;
@@ -172,20 +188,26 @@ bool registerVetoType(vn::appfw::DocumentManager& documents, const char8_t* type
     });
 }
 
-/// 当前那份视图，取不回 TestView 时是空（工厂只造 TestView，所以这里是在断言这件事）。
+/**
+ * @brief 当前那份视图，取不回 TestView 时是空（工厂只造 TestView，所以这里是在断言这件事）。
+ */
 TestView* shownView(vn::appfw::gui::CentralDocumentHost& host)
 {
     return dynamic_cast<TestView*>(host.currentView());
 }
 
-/// 宿主自己的 tab 条（宿主根控件是容器的子控件，不是公开 API：用例直接看它）。
+/**
+ * @brief 宿主自己的 tab 条（宿主根控件是容器的子控件，不是公开 API：用例直接看它）。
+ */
 QTabBar* tabStrip(vn::appfw::gui::CentralDocumentHost& host)
 {
     auto* root = host.impl<QWidget>();
     return root != nullptr ? root->findChild<QTabBar*>() : nullptr;
 }
 
-/// 说明页上那句话（把页里的所有 QLabel 拼起来），没有说明页时返回空。
+/**
+ * @brief 说明页上那句话（把页里的所有 QLabel 拼起来），没有说明页时返回空。
+ */
 QString messageOnPage(vn::appfw::gui::UIElement* page)
 {
     if (page == nullptr) {
@@ -203,7 +225,9 @@ QString messageOnPage(vn::appfw::gui::UIElement* page)
     return text;
 }
 
-/// 恢复进程共享的应用 palette：主题用例改了它，就算断言中途退出也不能留给后面的用例。
+/**
+ * @brief 恢复进程共享的应用 palette：主题用例改了它，就算断言中途退出也不能留给后面的用例。
+ */
 struct PaletteRestorer {
     QPalette original = qApp->palette();
 
@@ -214,10 +238,12 @@ struct PaletteRestorer {
     }
 };
 
-/// 两窗格的用例视图：一块区里两块 3D 区，**哪一块算数由视图自己回答**（用户最后在那块里干活）。
-///
-/// 框架不建窗格注册表、不做焦点路由（appfw-render-view.md §6.4）：视图想切哪块就改自己这个指针，命令每次派发
-/// 读到的就是它 —— 这也是“多窗格时框架不用改”这句话的可执行版本。
+/**
+ * @brief 两窗格的用例视图：一块区里两块 3D 区，**哪一块算数由视图自己回答**（用户最后在那块里干活）。
+ *
+ * 框架不建窗格注册表、不做焦点路由（appfw-render-view.md §6.4）：视图想切哪块就改自己这个指针，命令每次派发
+ * 读到的就是它 —— 这也是“多窗格时框架不用改”这句话的可执行版本。
+ */
 class TwoPaneView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
   public:
     TwoPaneView(vn::appfw::Document& document, ViewBook& book)
@@ -244,22 +270,28 @@ class TwoPaneView final : public vn::appfw::gui::DocumentView, public vn::appfw:
         return this;
     }
 
-    /// @return 用户最后在里面干活的那一块（框架只搬家，不猜）。
+    /**
+     * @return 用户最后在里面干活的那一块（框架只搬家，不猜）。
+     */
     vn::appfw::gui::RenderControl* renderControl() const override
     {
         return panes_[active_];
     }
 
-    /// 用户在这块里干活（真视图会在获得焦点/被点击时这么做）。
-    ///
-    /// @param index 0 或 1。
+    /**
+     * @brief 用户在这块里干活（真视图会在获得焦点/被点击时这么做）。
+     *
+     * @param index 0 或 1。
+     */
     void usePane(int index)
     {
         active_ = index;
     }
 
-    /// @param index 0 或 1。
-    /// @return 那一块的控件。
+    /**
+     * @param index 0 或 1。
+     * @return 那一块的控件。
+     */
     vn::appfw::gui::RenderControl* pane(int index) const
     {
         return panes_[index];
@@ -273,8 +305,9 @@ class TwoPaneView final : public vn::appfw::gui::DocumentView, public vn::appfw:
 
 } // namespace
 
-/// 3D 区是**能力接口**：cast 成功就是有，失败就是没有；多窗格时由视图回答用哪一块。
-/// 这正是命令那侧唯一的判据（`dynamic_cast<gui::View3D*>(gui::targetView(target))`）。
+/**
+ * @brief 3D 区是**能力接口**：cast 成功就是有，失败就是没有；多窗格时由视图回答用哪一块。 这正是命令那侧唯一的判据（`dynamic_cast<gui::View3D*>(gui::targetView(target))`）。
+ */
 TEST(DocumentViewTest, The3DAreaIsAnAbilityInterface)
 {
     TestDocument document{ vn::String(kShownType) };

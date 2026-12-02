@@ -74,7 +74,9 @@ CornerList strip(std::size_t count)
     return list;
 }
 
-/// Every primitive id a ray visits in @p tree, in visit order.
+/**
+ * @brief Every primitive id a ray visits in @p tree, in visit order.
+ */
 std::vector<std::uint32_t> visitedBy(const vn::geom::spatial::Bvh<double>& tree, const vn::geom::spatial::Rayd& ray)
 {
     std::vector<std::uint32_t> ids;

@@ -59,7 +59,9 @@ class VN_BACKEND_VK_API ResidencyClaims final {
     /// @brief Who is building or using an entry: a frame driver's id, as the DEVICE's clock mints it.
     using FrameDriverId = vn::graphics::FrameDriverId;
 
-    /// @brief What the table knows about a key.
+    /**
+     * @brief @brief What the table knows about a key.
+     */
     enum class State : std::uint8_t
     {
         Absent,    ///< Nobody has it and nobody is building it.
@@ -118,7 +120,9 @@ class VN_BACKEND_VK_API ResidencyClaims final {
         std::uint64_t   token_{ 0 };
     };
 
-    /// @brief What one @ref admit answered: what this driver may do with the key, and the ticket when it may build.
+    /**
+     * @brief @brief What one @ref admit answered: what this driver may do with the key, and the ticket when it may build.
+     */
     struct Decision {
         enum class Kind : std::uint8_t
         {
@@ -204,7 +208,9 @@ class VN_BACKEND_VK_API ResidencyClaims final {
   private:
     friend class Claim;
 
-    /// @brief What one live key remembers: its state, the driver building it and that claim's token.
+    /**
+     * @brief @brief What one live key remembers: its state, the driver building it and that claim's token.
+     */
     struct Entry {
         State         state{ State::Absent };
         FrameDriverId owner{ 0 };

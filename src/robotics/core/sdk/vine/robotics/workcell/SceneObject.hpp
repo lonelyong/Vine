@@ -175,7 +175,9 @@ class VN_ROBOTICS_CORE_API SceneObject : public vn::Object, public vn::INameable
     }
 
   protected:
-    /// Creates the base frame and registers it in the frame registry.
+    /**
+     * @brief Creates the base frame and registers it in the frame registry.
+     */
     SceneObject()
       : base_frame_(std::make_unique<kinematics::Frame>())
     {

@@ -193,7 +193,9 @@ class VN_LOGGING_API Logger {
     void critical(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
   private:
-    /// Formats and writes one record; every failure is swallowed and reported once.
+    /**
+     * @brief Formats and writes one record; every failure is swallowed and reported once.
+     */
     template <typename... Args>
     void writeFormatted(LogLevel level, const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 

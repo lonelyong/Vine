@@ -38,7 +38,9 @@ class RegistrationOwnerScope {
         }
     }
 
-    /// Restores the registration owner the scope replaced.
+    /**
+     * @brief Restores the registration owner the scope replaced.
+     */
     ~RegistrationOwnerScope()
     {
         if (manager_ != nullptr) {

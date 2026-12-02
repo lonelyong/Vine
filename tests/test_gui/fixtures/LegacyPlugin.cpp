@@ -21,7 +21,9 @@ extern "C" const vn::appfw::PluginInfo* vinePluginQuery()
     return &s_info;
 }
 
-/// Never reached: the host refuses the library before it creates an instance.
+/**
+ * @brief Never reached: the host refuses the library before it creates an instance.
+ */
 extern "C" vn::appfw::Plugin* vinePluginCreate()
 {
     return nullptr;

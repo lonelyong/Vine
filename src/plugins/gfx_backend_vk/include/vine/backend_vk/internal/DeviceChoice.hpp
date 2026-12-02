@@ -34,7 +34,9 @@ struct DeviceOffer {
     bool          color_blend_equation{ false };    ///< `extendedDynamicState3ColorBlendEquation`.
 };
 
-/// @brief Why a candidate cannot serve a session: the floor that stopped it (see @ref candidateRefusal).
+/**
+ * @brief @brief Why a candidate cannot serve a session: the floor that stopped it (see @ref candidateRefusal).
+ */
 enum class FloorRefusal : std::uint8_t
 {
     None,          ///< The device meets every floor: it may serve a session.

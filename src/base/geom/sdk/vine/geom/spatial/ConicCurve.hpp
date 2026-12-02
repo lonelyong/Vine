@@ -46,7 +46,9 @@ class ConicCurve : public Curve<T> {
     using typename Curve<T>::Vector;
 
   public:
-    /// Constructs the unit circle in the plane `z = 0`, with its frame at the origin.
+    /**
+     * @brief Constructs the unit circle in the plane `z = 0`, with its frame at the origin.
+     */
     constexpr ConicCurve() = default;
 
   protected:
@@ -109,10 +111,14 @@ class ConicCurve : public Curve<T> {
     /// Origin of the frame: the centre of the conic, or its vertex for a parabola.
     Point center;
 
-    /// Unit normal of the plane the conic lies in; zero when the conic was built without a usable normal.
+    /**
+     * @brief Unit normal of the plane the conic lies in; zero when the conic was built without a usable normal.
+     */
     Vector normal{ T(0), T(0), T(1) };
 
-    /// Unit in-plane direction the parameterisation starts from.
+    /**
+     * @brief Unit in-plane direction the parameterisation starts from.
+     */
     Vector x_direction{ T(1), T(0), T(0) };
 };
 

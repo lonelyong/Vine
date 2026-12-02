@@ -229,7 +229,9 @@ void expectSameGeometry(std::span<const Triangle> actual, std::span<const Triang
     }
 }
 
-/// The merged entry states it records no texture coordinates, so a comparison against it ignores them on both sides.
+/**
+ * @brief The merged entry states it records no texture coordinates, so a comparison against it ignores them on both sides.
+ */
 void stripTexcoords(std::vector<Triangle>& triangles)
 {
     for (Triangle& triangle : triangles) {
@@ -239,7 +241,9 @@ void stripTexcoords(std::vector<Triangle>& triangles)
     }
 }
 
-/// The same, for a format that cannot spell vertex colours.
+/**
+ * @brief The same, for a format that cannot spell vertex colours.
+ */
 void stripColors(std::vector<Triangle>& triangles)
 {
     for (Triangle& triangle : triangles) {
@@ -388,7 +392,9 @@ const vn::Colorf& baseColorOf(const vn::models::Material& material)
     }
 }
 
-/// The options every test here wants: no scaling, so positions can be compared with the source.
+/**
+ * @brief The options every test here wants: no scaling, so positions can be compared with the source.
+ */
 MeshLoader::Options noScaling()
 {
     return MeshLoader::Options{ .scale_mode = MeshLoader::ScaleMode::Disabled };

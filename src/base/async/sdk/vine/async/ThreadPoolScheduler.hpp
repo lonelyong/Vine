@@ -112,14 +112,18 @@ class ThreadPoolScheduler {
             claim_ = std::move(claim);
         }
 
-        /// Drops the claim: the hop landed, so nothing is left to withdraw.
+        /**
+         * @brief Drops the claim: the hop landed, so nothing is left to withdraw.
+         */
         void await_resume() noexcept
         {
             claim_.reset();
         }
 
       private:
-        /// One queued resume: who to resume, and whether the awaiter took it back.
+        /**
+         * @brief One queued resume: who to resume, and whether the awaiter took it back.
+         */
         struct Claim {
             std::mutex              mutex;
             std::coroutine_handle<> waiter{};

@@ -27,7 +27,9 @@ constexpr int kScrollBarWidth{ 8 };
 constexpr int kWindowWidth{ 900 };
 constexpr int kWindowHeight{ 640 };
 
-/// @brief Whether the byte at @p index starts a UTF-8 sequence rather than continuing one.
+/**
+ * @brief @brief Whether the byte at @p index starts a UTF-8 sequence rather than continuing one.
+ */
 bool isSequenceStart(char byte) noexcept
 {
     return (static_cast<unsigned char>(byte) & 0xC0) != 0x80;
@@ -80,7 +82,9 @@ struct Opener
     bool                     trust_spawn{ false };
 };
 
-/// @brief The UNC path Windows uses to reach a WSL path, e.g. `\\wsl.localhost\Ubuntu\tmp\x`.
+/**
+ * @brief @brief The UNC path Windows uses to reach a WSL path, e.g. `\\wsl.localhost\Ubuntu\tmp\x`.
+ */
 std::string wslUncPath(const std::string& path)
 {
     const char* distro = std::getenv("WSL_DISTRO_NAME");
@@ -194,7 +198,9 @@ bool launch(const std::vector<std::string>& command, bool trust_spawn) noexcept
     return true;
 }
 
-/// @brief Percent-encodes @p text for a `mailto:` URL, keeping CRLF readable as a line break.
+/**
+ * @brief @brief Percent-encodes @p text for a `mailto:` URL, keeping CRLF readable as a line break.
+ */
 std::string percentEncode(const std::string& text)
 {
     std::string encoded;
@@ -217,7 +223,9 @@ std::string percentEncode(const std::string& text)
     return encoded;
 }
 
-/// @brief Splits text into lines, accepting both line endings.
+/**
+ * @brief @brief Splits text into lines, accepting both line endings.
+ */
 std::vector<std::string> splitLines(const std::string& text)
 {
     std::vector<std::string> lines;
@@ -237,7 +245,9 @@ std::vector<std::string> splitLines(const std::string& text)
     return lines;
 }
 
-/// @brief The directory part of @p path, without the trailing slash; empty when @p path has none.
+/**
+ * @brief @brief The directory part of @p path, without the trailing slash; empty when @p path has none.
+ */
 std::string directoryOf(const std::string& path)
 {
     const std::size_t slash = path.find_last_of('/');
@@ -281,7 +291,9 @@ class Dialog
                 const std::string& report_text,
                 const std::string& mailto);
 
-    /// @brief Serves events until the user closes the window.
+    /**
+     * @brief @brief Serves events until the user closes the window.
+     */
     void run();
 
   private:

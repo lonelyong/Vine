@@ -79,7 +79,9 @@ using vn::graphics::Topology;
 
 constexpr int kTargetSize = 32;
 
-/// @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
+/**
+ * @brief @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
@@ -101,7 +103,9 @@ constexpr int kTargetSize = 32;
     return geometry;
 }
 
-/// @brief A 32x32 RGBA8 + D24 target (the pass' depth policy tests, so the target carries depth).
+/**
+ * @brief @brief A 32x32 RGBA8 + D24 target (the pass' depth policy tests, so the target carries depth).
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -112,7 +116,9 @@ constexpr int kTargetSize = 32;
     return target;
 }
 
-/// @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+/**
+ * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -123,7 +129,9 @@ constexpr int kTargetSize = 32;
     return camera;
 }
 
-/// @brief A program that ignores every block and writes @p colour: the only difference between the two drivers.
+/**
+ * @brief @brief A program that ignores every block and writes @p colour: the only difference between the two drivers.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> solidProgram(const char8_t* name, const char8_t* fragment_body)
 {
     constexpr const char8_t* kVertex = u8R"(
@@ -166,7 +174,9 @@ void main()
 )");
 }
 
-/// @brief One scene draw with one command that names NO program: the driver's default is what shades it.
+/**
+ * @brief @brief One scene draw with one command that names NO program: the driver's default is what shades it.
+ */
 [[nodiscard]] DrawPacket programlessDraw(const intrusive_ptr<Geometry>& geometry)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
@@ -179,7 +189,9 @@ void main()
     return draw;
 }
 
-/// @brief One scene draw whose command names @p material (and no program: the driver's default shades it).
+/**
+ * @brief @brief One scene draw whose command names @p material (and no program: the driver's default shades it).
+ */
 [[nodiscard]] DrawPacket materialDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<Material>& material)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
@@ -195,7 +207,9 @@ void main()
     return draw;
 }
 
-/// @brief A material with a complete 1x1 base-colour texture: its first frame records an upload, which is the point.
+/**
+ * @brief @brief A material with a complete 1x1 base-colour texture: its first frame records an upload, which is the point.
+ */
 [[nodiscard]] intrusive_ptr<Material> texturedMaterial(const char8_t* name)
 {
     auto material = intrusive_ptr<Material>(new Material());
@@ -214,7 +228,9 @@ void main()
     return material;
 }
 
-/// @brief A frame with ONE pass whose draw packets are issued in order (a good draw, then a refusing one).
+/**
+ * @brief @brief A frame with ONE pass whose draw packets are issued in order (a good draw, then a refusing one).
+ */
 [[nodiscard]] FrameDescription drawingFrameWith(RenderTarget* target, std::vector<DrawPacket> draws)
 {
     FrameDescription frame;
@@ -234,7 +250,9 @@ void main()
     return frame;
 }
 
-/// @brief One frame with ONE pass that clears @p target to @p colour and draws nothing.
+/**
+ * @brief @brief One frame with ONE pass that clears @p target to @p colour and draws nothing.
+ */
 [[nodiscard]] FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
 {
     FrameDescription frame;
@@ -253,7 +271,9 @@ void main()
     return frame;
 }
 
-/// @brief One scene draw that NAMES its program (so the frame records it without a default program).
+/**
+ * @brief @brief One scene draw that NAMES its program (so the frame records it without a default program).
+ */
 [[nodiscard]] DrawPacket programDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
@@ -269,7 +289,9 @@ void main()
     return draw;
 }
 
-/// @brief A frame with ONE pass that clears @p target and issues @p draw.
+/**
+ * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
@@ -289,7 +311,9 @@ void main()
     return frame;
 }
 
-/// @brief The centre pixel as RGBA bytes.
+/**
+ * @brief @brief The centre pixel as RGBA bytes.
+ */
 [[nodiscard]] std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
 {
     const std::size_t offset = (static_cast<std::size_t>(kTargetSize / 2) * kTargetSize + kTargetSize / 2) * 4U;
@@ -297,7 +321,9 @@ void main()
              static_cast<int>(pixels[offset + 3U]) };
 }
 
-/// @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
+/**
+ * @brief @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
+ */
 [[nodiscard]] std::optional<vn::graphics::ResidencyRow> rowOf(const vn::graphics::FrameReport& report, const vn::graphics::ResidencyKind kind)
 {
     if (!report.retention.has_value() || !report.retention->residency.has_value()) {

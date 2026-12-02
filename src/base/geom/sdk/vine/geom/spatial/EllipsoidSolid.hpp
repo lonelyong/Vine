@@ -37,7 +37,9 @@ class EllipsoidSolid final : public Solid<T> {
     T radius_z{ T(0) };
 
   public:
-    /// Constructs the degenerate ellipsoid, which `isValid()` refuses.
+    /**
+     * @brief Constructs the degenerate ellipsoid, which `isValid()` refuses.
+     */
     EllipsoidSolid() = default;
 
     /**

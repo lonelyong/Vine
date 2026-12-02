@@ -28,7 +28,11 @@ class FrameSelectionCommand : public vn::appfw::Command {
 
     vn::String description() const override;
 
-    /// A view command changes no content: it moves the camera, so it is not Undoable and takes no foreground.
+    /**
+     * @brief A view command changes no content: it moves the camera, so it is not Undoable and takes no foreground.
+     *
+     * @return `CommandFlags::None`.
+     */
     vn::appfw::CommandFlags flags() const override
     {
         return vn::appfw::CommandFlags::None;

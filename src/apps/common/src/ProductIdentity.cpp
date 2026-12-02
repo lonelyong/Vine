@@ -12,7 +12,7 @@ namespace {
 constexpr char kProductName[] = "Vine";
 
 /**
- * @brief The compiler this build used, as one "about" detail value.
+ * @brief Returns the compiler this build used, as one "about" detail value.
  *
  * @return Version text of the compiler that compiled this translation unit.
  */

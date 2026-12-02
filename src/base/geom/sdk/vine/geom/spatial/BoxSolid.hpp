@@ -41,7 +41,9 @@ class BoxSolid final : public Solid<T> {
     T half_z{ T(0) };
 
   public:
-    /// Constructs the degenerate box (all extents 0), which `isValid()` refuses.
+    /**
+     * @brief Constructs the degenerate box (all extents 0), which `isValid()` refuses.
+     */
     BoxSolid() = default;
 
     /**

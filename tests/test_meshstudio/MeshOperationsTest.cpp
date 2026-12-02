@@ -47,7 +47,9 @@ class MeshOperationsTest : public ::testing::Test {
         std::filesystem::remove_all(root_, ignored);
     }
 
-    /// Writes the one-triangle OBJ the cases start from and returns its path.
+    /**
+     * @brief Writes the one-triangle OBJ the cases start from and returns its path.
+     */
     std::filesystem::path writeTriangleObj() const
     {
         const std::filesystem::path path = root_ / "triangle.obj";
@@ -138,13 +140,15 @@ TEST_F(MeshOperationsTest, ReportsAnUnreadableInput)
 namespace
 {
 
-/// Builds a `cells x cells` grid in the XZ plane as one indexed triangle mesh sold as a single-entry model.
-///
-/// The winding is chosen so every face normal points at +Y: a normals case can then check a direction instead of
-/// "some unit vector", which is what makes a swapped corner order visible.
-///
-/// @param cells Cells per axis; the mesh has (cells + 1)² vertices and 2·cells² triangles.
-/// @return The model, ready for the operations.
+/**
+ * @brief Builds a `cells x cells` grid in the XZ plane as one indexed triangle mesh sold as a single-entry model.
+ *
+ * The winding is chosen so every face normal points at +Y: a normals case can then check a direction instead of
+ * "some unit vector", which is what makes a swapped corner order visible.
+ *
+ * @param cells Cells per axis; the mesh has (cells + 1)² vertices and 2·cells² triangles.
+ * @return The model, ready for the operations.
+ */
 vn::intrusive_ptr<vn::models::Model> makePlaneModel(std::size_t cells)
 {
     auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
@@ -180,7 +184,9 @@ vn::intrusive_ptr<vn::models::Model> makePlaneModel(std::size_t cells)
     return model;
 }
 
-/// The first mesh of a model, or nullptr when the model holds none.
+/**
+ * @brief The first mesh of a model, or nullptr when the model holds none.
+ */
 vn::models::Mesh* firstMesh(const vn::models::Model& model)
 {
     if (model.meshes().empty()) {

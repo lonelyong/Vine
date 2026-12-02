@@ -34,7 +34,9 @@ class CylinderSolid final : public Solid<T> {
     T half_height{ T(0) };
 
   public:
-    /// Constructs the degenerate cylinder, which `isValid()` refuses.
+    /**
+     * @brief Constructs the degenerate cylinder, which `isValid()` refuses.
+     */
     CylinderSolid() = default;
 
     /**

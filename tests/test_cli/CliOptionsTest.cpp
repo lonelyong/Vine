@@ -24,7 +24,9 @@ using vn::appfw::CliInvocation;
 using vn::appfw::CliParseResult;
 using vn::appfw::ConfigPersistence;
 
-/// Parses a token list written as UTF-8 literals.
+/**
+ * @brief Parses a token list written as UTF-8 literals.
+ */
 CliParseResult parse(std::initializer_list<const char*> tokens)
 {
     std::vector<String> values;
@@ -35,7 +37,9 @@ CliParseResult parse(std::initializer_list<const char*> tokens)
     return vn::appfw::parseCliInvocation(std::span<const String>(values));
 }
 
-/// Returns a diagnostic an EXPECT can stream.
+/**
+ * @brief Returns a diagnostic an EXPECT can stream.
+ */
 std::string text(const String& value)
 {
     return value.as_std_str();

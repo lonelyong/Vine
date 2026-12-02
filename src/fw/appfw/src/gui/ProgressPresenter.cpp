@@ -60,17 +60,19 @@ struct ProgressPresenter::Impl : public ControlData {
     bool                                  progress_seen = false;
     bool                                  hide_pending  = false;
 
-    /// Redraws on every progress state change, whichever thread reported it.
-    ///
-    /// The registry is written by the operation, which reports from whatever thread it runs on,
-    /// while the widgets may only be touched on the application thread. Notifications that arrive
-    /// on the application thread redraw inline - that is the common case, and going through the
-    /// event loop would only delay it - and the rest are posted to the native widget. Posting to
-    /// the widget (rather than to the application) is what makes the posted call safe: Qt drops a
-    /// queued call whose receiver has been destroyed, and this presenter is destroyed with its
-    /// widget, so the call can neither outlive the widgets nor run after `self` is gone.
-    ///
-    /// @param data State to redraw.
+    /**
+     * @brief Redraws on every progress state change, whichever thread reported it.
+     *
+     * The registry is written by the operation, which reports from whatever thread it runs on,
+     * while the widgets may only be touched on the application thread. Notifications that arrive
+     * on the application thread redraw inline - that is the common case, and going through the
+     * event loop would only delay it - and the rest are posted to the native widget. Posting to
+     * the widget (rather than to the application) is what makes the posted call safe: Qt drops a
+     * queued call whose receiver has been destroyed, and this presenter is destroyed with its
+     * widget, so the call can neither outlive the widgets nor run after `self` is gone.
+     *
+     * @param data State to redraw.
+     */
     static void onHostsChanged(Impl* data)
     {
         auto* const root = static_cast<QWidget*>(data->impl);

@@ -164,7 +164,9 @@ class FrameRunner {
     [[nodiscard]] bool busy() const;
 
   private:
-    /// The runner's one life fact (see accepting / onRunnerThread / stop).
+    /**
+     * @brief The runner's one life fact (see accepting / onRunnerThread / stop).
+     */
     enum class State : std::uint8_t
     {
         Inline,   ///< No thread at all: jobs run on the caller's thread.
@@ -173,10 +175,14 @@ class FrameRunner {
         Stopped,  ///< The thread was joined: an inline runner from here on.
     };
 
-    /// @brief The engine thread's body: wait for a job, run it, tell the waiter it is done.
+    /**
+     * @brief @brief The engine thread's body: wait for a job, run it, tell the waiter it is done.
+     */
     void loop();
 
-    /// @brief Runs a job on the calling thread and counts it (the inline path).
+    /**
+     * @brief @brief Runs a job on the calling thread and counts it (the inline path).
+     */
     void runHere(const Job& job);
 
   private:

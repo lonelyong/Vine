@@ -16,13 +16,17 @@ VN_APPFW_NS_BEGIN
 namespace detail
 {
 
-/// Converts a framework string to the Qt text the `QString::arg` overloads take.
+/**
+ * @brief Converts a framework string to the Qt text the `QString::arg` overloads take.
+ */
 inline QString toQtString(const String& value)
 {
     return QString::fromUtf8(reinterpret_cast<const char*>(value.data()), static_cast<int>(value.size()));
 }
 
-/// Converts formatter output back to a framework string.
+/**
+ * @brief Converts formatter output back to a framework string.
+ */
 inline String fromQtString(const QString& value)
 {
     const QByteArray bytes = value.toUtf8();

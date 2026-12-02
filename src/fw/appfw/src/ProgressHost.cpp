@@ -20,10 +20,12 @@ std::vector<ProgressHost*> s_active;
 /// The foreground stack: nested LongRunning hosts, outermost first.
 std::vector<ProgressHost*> s_foreground_stack;
 
-/// Removes this host from the foreground stack if present.
-///
-/// @param host Host to remove.
-/// @return true if the host was in the stack.
+/**
+ * @brief Removes this host from the foreground stack if present.
+ *
+ * @param host Host to remove.
+ * @return true if the host was in the stack.
+ */
 bool removeFromForegroundStack(ProgressHost* host)
 {
     auto it = std::find(s_foreground_stack.begin(), s_foreground_stack.end(), host);
@@ -40,9 +42,11 @@ bool removeFromForegroundStack(ProgressHost* host)
 /// do that by pointer: the host can be destroyed on another thread. The number is relayed in Snapshot::id.
 std::atomic<std::uint64_t> s_next_host_id{ 1 };
 
-/// Returns the next host identity.
-///
-/// @return A number no other host of this process has.
+/**
+ * @brief Returns the next host identity.
+ *
+ * @return A number no other host of this process has.
+ */
 std::uint64_t nextHostId() noexcept
 {
     return s_next_host_id.fetch_add(1, std::memory_order_relaxed);

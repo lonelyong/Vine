@@ -68,10 +68,12 @@ using vn::math::Vec3f;
 namespace
 {
 
-/// @brief One frame whose single pass draws one view of @p scene, as `RenderPass::describe` produces it.
-///
-/// The pass states the view and the store says whose publication answers it - exactly the two steps a frame's
-/// content half performs (see detail::bindSceneDraws).
+/**
+ * @brief @brief One frame whose single pass draws one view of @p scene, as `RenderPass::describe` produces it.
+ *
+ * The pass states the view and the store says whose publication answers it - exactly the two steps a frame's
+ * content half performs (see detail::bindSceneDraws).
+ */
 FrameDescription describedFrame(RenderPass& pass, const intrusive_ptr<Scene>& scene, PublicationStore& store)
 {
     PassDraw description;
@@ -84,7 +86,9 @@ FrameDescription describedFrame(RenderPass& pass, const intrusive_ptr<Scene>& sc
     return frame;
 }
 
-/// @brief The commands the frame's one draw packet collected (empty when it collected nothing).
+/**
+ * @brief @brief The commands the frame's one draw packet collected (empty when it collected nothing).
+ */
 const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 {
     static const std::vector<DrawItem> kNone;
@@ -95,7 +99,9 @@ const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
     return commands != nullptr ? *commands : kNone;
 }
 
-/// @brief A two-stage program whose text says which revision it is (the stage source is the witness).
+/**
+ * @brief @brief A two-stage program whose text says which revision it is (the stage source is the witness).
+ */
 intrusive_ptr<ShaderProgram> programWhoseTextSays(const char8_t* text)
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -104,7 +110,9 @@ intrusive_ptr<ShaderProgram> programWhoseTextSays(const char8_t* text)
     return program;
 }
 
-/// @brief One triangle, so the frame has a real draw to collect.
+/**
+ * @brief @brief One triangle, so the frame has a real draw to collect.
+ */
 intrusive_ptr<Geometry> oneTriangle()
 {
     auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());

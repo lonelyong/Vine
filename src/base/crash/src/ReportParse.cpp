@@ -5,7 +5,9 @@
 VN_CRASH_NS_BEGIN
 namespace {
 
-/// @brief Copies @p text into a fixed field, always terminated and never splitting a UTF-8 sequence.
+/**
+ * @brief @brief Copies @p text into a fixed field, always terminated and never splitting a UTF-8 sequence.
+ */
 void copyField(char* out, std::size_t capacity, std::string_view text) noexcept
 {
     if (capacity == 0) {
@@ -21,7 +23,9 @@ void copyField(char* out, std::size_t capacity, std::string_view text) noexcept
     out[count] = '\0';
 }
 
-/// @brief Removes the separator spaces a key/value line leaves in front of its value.
+/**
+ * @brief @brief Removes the separator spaces a key/value line leaves in front of its value.
+ */
 std::string_view skipSpaces(std::string_view text) noexcept
 {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
@@ -30,7 +34,9 @@ std::string_view skipSpaces(std::string_view text) noexcept
     return text;
 }
 
-/// @brief Splits off the next space-separated token of @p rest and advances it past that token.
+/**
+ * @brief @brief Splits off the next space-separated token of @p rest and advances it past that token.
+ */
 std::string_view takeToken(std::string_view& rest) noexcept
 {
     rest                = skipSpaces(rest);
@@ -40,7 +46,9 @@ std::string_view takeToken(std::string_view& rest) noexcept
     return token;
 }
 
-/// @brief Parses a hexadecimal number, with or without the `0x` prefix.
+/**
+ * @brief @brief Parses a hexadecimal number, with or without the `0x` prefix.
+ */
 bool parseHex(std::string_view text, std::uint64_t& value) noexcept
 {
     if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
@@ -69,7 +77,9 @@ bool parseHex(std::string_view text, std::uint64_t& value) noexcept
     return true;
 }
 
-/// @brief Parses a decimal number, including the leading `-` the image index uses for "no image".
+/**
+ * @brief @brief Parses a decimal number, including the leading `-` the image index uses for "no image".
+ */
 bool parseDecimal(std::string_view text, long long& value) noexcept
 {
     if (text.empty()) {
@@ -93,7 +103,9 @@ bool parseDecimal(std::string_view text, long long& value) noexcept
     return true;
 }
 
-/// @brief Whether @p line is the magic line of a report version this reader understands.
+/**
+ * @brief @brief Whether @p line is the magic line of a report version this reader understands.
+ */
 bool hasKnownHeader(std::string_view line) noexcept
 {
     std::string_view rest    = line;

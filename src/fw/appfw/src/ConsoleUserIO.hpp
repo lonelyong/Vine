@@ -44,8 +44,10 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     void clear() override;
     void cancelPendingInput() override;
 
-    /// True when stdin is a terminal; a pipe or a redirected stream answers false, so a prompting command is refused
-    /// with a reason instead of waiting for input that will never arrive.
+    /**
+     * @brief True when stdin is a terminal; a pipe or a redirected stream answers false, so a prompting command is refused with a reason instead of waiting for
+     *   input that will never arrive.
+     */
     bool isInteractive() const override;
 
     /**
@@ -93,13 +95,15 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     vn::async::Task<std::optional<PathList>>              getDirsAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
 
   private:
-    /// State shared with the background reader thread. Both sides hold it through a
-    /// shared_ptr, so the thread may still be blocked in std::getline after the
-    /// ConsoleUserIO is gone without touching it.
+    /**
+     * @brief State shared with the background reader thread. Both sides hold it through a shared_ptr, so the thread may still be blocked in std::getline after
+     *   the ConsoleUserIO is gone without touching it.
+     */
     struct StdinReader;
 
-    /// Releases the interaction slot however the awaiting read ends, including a
-    /// coroutine frame that is destroyed before it ever resumed.
+    /**
+     * @brief Releases the interaction slot however the awaiting read ends, including a coroutine frame that is destroyed before it ever resumed.
+     */
     struct ReadScope {
         ConsoleUserIO* self;
 
@@ -109,27 +113,38 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
         }
     };
 
-    /// Claims the interaction slot, starting the reader thread on first use; false when another read is
-    /// already waiting or when the destructor already closed the I/O.
+    /**
+     * @brief Claims the interaction slot, starting the reader thread on first use; false when another read is already waiting or when the destructor already
+     *   closed the I/O.
+     */
     bool beginRead();
-    /// Releases the interaction slot.
+    /**
+     * @brief Releases the interaction slot.
+     */
     void endRead() noexcept;
-    /// Waits for the next line of stdin; std::nullopt when the read was cancelled
-    /// or the stream ended.
+    /**
+     * @brief Waits for the next line of stdin; std::nullopt when the read was cancelled or the stream ended.
+     */
     vn::async::Task<std::optional<String>> readLineAsync(const String& prompt);
-    /// Reads one line and checks it as a single path; a refusal is printed and ends the
-    /// read (no re-prompt: a script has nothing to retype).
+    /**
+     * @brief Reads one line and checks it as a single path; a refusal is printed and ends the read (no re-prompt: a script has nothing to retype).
+     */
     vn::async::Task<std::optional<std::filesystem::path>> readPathAsync(const String& prompt, const FileReadOptions& options, bool directory);
-    /// Reads one line and checks it as one or more ';'-separated paths, with the same
-    /// report-and-stop behaviour.
+    /**
+     * @brief Reads one line and checks it as one or more ';'-separated paths, with the same report-and-stop behaviour.
+     */
     vn::async::Task<std::optional<PathList>> readPathsAsync(const String& prompt, const FileReadOptions& options);
-    /// Writes one line of output.
-    ///
-    /// Non-virtual on purpose: the progress reporter is a member, so it is still
-    /// writing while the rest of this object is being destroyed - a virtual call
-    /// there would dispatch to UserIO::putString(), which is pure.
+    /**
+     * @brief Writes one line of output.
+     *
+     * Non-virtual on purpose: the progress reporter is a member, so it is still
+     * writing while the rest of this object is being destroyed - a virtual call
+     * there would dispatch to UserIO::putString(), which is pure.
+     */
     void writeLine(const String& str);
-    /// Writes one progress line to the stream this instance selected (stdout by default).
+    /**
+     * @brief Writes one progress line to the stream this instance selected (stdout by default).
+     */
     void writeProgressLine(const String& str);
 
   private:

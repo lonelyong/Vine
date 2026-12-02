@@ -25,7 +25,9 @@ using vn::backend_vk::DeviceOffer;
 using vn::backend_vk::FloorRefusal;
 using vn::backend_vk::queueWritesTimestamps;
 
-/// @brief The offer of a device that meets every floor (each case below changes exactly one fact).
+/**
+ * @brief @brief The offer of a device that meets every floor (each case below changes exactly one fact).
+ */
 [[nodiscard]] DeviceOffer capableOffer()
 {
     DeviceOffer offer;

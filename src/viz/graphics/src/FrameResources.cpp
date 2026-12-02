@@ -14,10 +14,12 @@ namespace detail
 namespace
 {
 
-/// @brief Whether two declared transient shapes describe the same target.
-///
-/// A shape is what the target is BUILT from, so a difference here is a different target rather than an edit to
-/// this one: the attachment set cannot change under a built target (see RenderTarget).
+/**
+ * @brief @brief Whether two declared transient shapes describe the same target.
+ *
+ * A shape is what the target is BUILT from, so a difference here is a different target rather than an edit to
+ * this one: the attachment set cannot change under a built target (see RenderTarget).
+ */
 bool sameTransientShape(const TransientShape& left, const TransientShape& right) noexcept
 {
     return left.colors == right.colors && left.depth == right.depth && left.depth_promotion == right.depth_promotion;

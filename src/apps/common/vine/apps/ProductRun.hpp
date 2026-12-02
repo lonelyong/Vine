@@ -12,20 +12,19 @@ namespace vn::apps {
  *   `gui::createGuiApplication()`, point the process log at `<data>/logs/<product-id>.log` and run it.
  * - The caller declares the product (identity, splash, `Render` capability, about facts) and calls this once; the
  *   sequence inside is framework-owned, so a second front end cannot order it differently (G1, G3).
- * - The boot-timing probe (`VN_BOOT_TIMING=1`) is installed here because it measures this sequence, not any product
- *   feature.
- *
- * @param config Product manifest; must name the application, and its `product_id` selects the plugin domain and the
- *               log file name. The GUI leaf adds `Widgets`; the product states `Render` itself when it has a backend.
- * @param argc   Argument count, as main() received it.
- * @param argv   Argument vector, as main() received it.
- * @return The process exit code from `Application::run()`.
+ * - The boot-timing probe (`VN_BOOT_TIMING=1`) is installed here because it measures this sequence, not any product feature.
  *
  * @warning
  * - The crash handler belongs to the process and is installed BEFORE the host exists, so a crash during Qt
  *   initialization, plugin loading or the first frame leaves the same report.
  * - The log sink needs the application's data directory, so it is installed after construction: anything that logs
  *   during construction cannot reach the file sink.
+ *
+ * @param config Product manifest; must name the application, and its `product_id` selects the plugin domain and the log file name.
+ *               The GUI leaf adds `Widgets`; the product states `Render` itself when it has a backend.
+ * @param argc   Argument count, as main() received it.
+ * @param argv   Argument vector, as main() received it.
+ * @return The process exit code from `Application::run()`.
  */
 int runGuiFrontEnd(const appfw::AppConfig& config, int argc, char** argv);
 

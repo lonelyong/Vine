@@ -46,13 +46,17 @@ class DetachedTask {
             return {};
         }
 
-        /// Start the body immediately (no explicit resume needed).
+        /**
+         * @brief Start the body immediately (no explicit resume needed).
+         */
         std::suspend_never initial_suspend() noexcept
         {
             return {};
         }
 
-        /// Do not suspend at completion: the frame destroys itself.
+        /**
+         * @brief Do not suspend at completion: the frame destroys itself.
+         */
         std::suspend_never final_suspend() noexcept
         {
             return {};

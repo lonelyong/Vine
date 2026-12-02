@@ -35,16 +35,20 @@ VN_BREP_NS_BEGIN
 namespace
 {
 
-/// The axis cylinder and cone are built around.
-///
-/// The backend grows these solids from the axis origin along +Z, while the primitives are centered on the origin, so
-/// the axis starts at the -height/2 face.
+/**
+ * @brief The axis cylinder and cone are built around.
+ *
+ * The backend grows these solids from the axis origin along +Z, while the primitives are centered on the origin, so
+ * the axis starts at the -height/2 face.
+ */
 gp_Ax2 centeredZAxis(double half_height)
 {
     return gp_Ax2(gp_Pnt(0.0, 0.0, -half_height), gp_Dir(0.0, 0.0, 1.0));
 }
 
-/// Builds a box spanning [-hx, hx] x [-hy, hy] x [-hz, hz], the space the analytic box describes.
+/**
+ * @brief Builds a box spanning [-hx, hx] x [-hy, hy] x [-hz, hz], the space the analytic box describes.
+ */
 TopoDS_Shape solidOf(const vn::geom::spatial::BoxSolidf& box)
 {
     const auto half_x = static_cast<double>(box.half_x);
@@ -55,13 +59,17 @@ TopoDS_Shape solidOf(const vn::geom::spatial::BoxSolidf& box)
     return BRepPrimAPI_MakeBox(corner, half_x * 2.0, half_y * 2.0, half_z * 2.0).Shape();
 }
 
-/// Builds a sphere of the given radius, already centered on the origin.
+/**
+ * @brief Builds a sphere of the given radius, already centered on the origin.
+ */
 TopoDS_Shape solidOf(const vn::geom::spatial::SphereSolidf& sphere)
 {
     return BRepPrimAPI_MakeSphere(static_cast<double>(sphere.radius)).Shape();
 }
 
-/// Builds a cylinder spanning [-h/2, h/2] on +Z, the space the analytic cylinder describes.
+/**
+ * @brief Builds a cylinder spanning [-h/2, h/2] on +Z, the space the analytic cylinder describes.
+ */
 TopoDS_Shape solidOf(const vn::geom::spatial::CylinderSolidf& cylinder)
 {
     const auto radius = static_cast<double>(cylinder.radius);
@@ -70,7 +78,9 @@ TopoDS_Shape solidOf(const vn::geom::spatial::CylinderSolidf& cylinder)
     return BRepPrimAPI_MakeCylinder(centeredZAxis(height / 2.0), radius, height).Shape();
 }
 
-/// Builds a cone with its base at -h/2 and its apex at +h/2 on +Z, the space the analytic cone describes.
+/**
+ * @brief Builds a cone with its base at -h/2 and its apex at +h/2 on +Z, the space the analytic cone describes.
+ */
 TopoDS_Shape solidOf(const vn::geom::spatial::ConeSolidf& cone)
 {
     const auto radius = static_cast<double>(cone.base_radius);
@@ -79,10 +89,12 @@ TopoDS_Shape solidOf(const vn::geom::spatial::ConeSolidf& cone)
     return BRepPrimAPI_MakeCone(centeredZAxis(height / 2.0), radius, 0.0, height).Shape();
 }
 
-/// Builds an axis-aligned ellipsoid centered on the origin.
-///
-/// The backend has no tri-axial ellipsoid: a unit sphere is scaled onto the three semi-axes, which turns its face into
-/// a B-spline, so the solid matches the ellipsoid only within the transform's tolerance.
+/**
+ * @brief Builds an axis-aligned ellipsoid centered on the origin.
+ *
+ * The backend has no tri-axial ellipsoid: a unit sphere is scaled onto the three semi-axes, which turns its face into
+ * a B-spline, so the solid matches the ellipsoid only within the transform's tolerance.
+ */
 TopoDS_Shape solidOf(const vn::geom::spatial::EllipsoidSolidf& ellipsoid)
 {
     const auto radius_x = static_cast<double>(ellipsoid.radius_x);
@@ -98,7 +110,9 @@ TopoDS_Shape solidOf(const vn::geom::spatial::EllipsoidSolidf& ellipsoid)
     return scaled.Shape();
 }
 
-/// Builds the solid the primitive describes.
+/**
+ * @brief Builds the solid the primitive describes.
+ */
 TopoDS_Shape buildSolid(const vn::models::Primitive& primitive)
 {
     // The dispatch visits the closed set of modelling primitives: each subclass hands over its own analytic solid, and a

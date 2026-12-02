@@ -272,7 +272,9 @@ class FrameGate
     }
 
   private:
-    /// One entry the calling thread holds: which gate, and which side of it.
+    /**
+     * @brief One entry the calling thread holds: which gate, and which side of it.
+     */
     struct Entry {
         const FrameGate* gate;   ///< The gate; null for an unused slot.
         bool             shared; ///< Which side was entered.

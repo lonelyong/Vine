@@ -22,7 +22,9 @@
 namespace
 {
 
-/// 进程级 marshaller，由 GuiEnv 创建的 Application 提供。
+/**
+ * @brief 进程级 marshaller，由 GuiEnv 创建的 Application 提供。
+ */
 vn::appfw::MainThreadDispatcher* mainDispatcher()
 {
     auto* app = vn::appfw::Application::current();
@@ -62,7 +64,9 @@ class PingEvent : public vn::EventArgs {
 };
 VN_OBJECT_META_IMPL(PingEvent, vn::EventArgs)
 
-/// 事件类实现接口（含接口继承接口）。
+/**
+ * @brief 事件类实现接口（含接口继承接口）。
+ */
 class TaggedEvent : public vn::EventArgs, public ITaggedEx {
   public:
     VN_OBJECT_META_DECL;
@@ -79,14 +83,18 @@ class TaggedEvent : public vn::EventArgs, public ITaggedEx {
 };
 VN_OBJECT_META_IMPL(TaggedEvent, vn::EventArgs, ITaggedEx)
 
-/// 基类已实现 ITagged，派生类元数据又列了一遍（合法但冗余：接口经多条路径可达）。
+/**
+ * @brief 基类已实现 ITagged，派生类元数据又列了一遍（合法但冗余：接口经多条路径可达）。
+ */
 class TaggedDerivedEvent : public TaggedEvent {
   public:
     VN_OBJECT_META_DECL;
 };
 VN_OBJECT_META_IMPL(TaggedDerivedEvent, TaggedEvent, ITagged)
 
-/// 多接口（共享父接口 ITagged）：验证访问顺序与去重。
+/**
+ * @brief 多接口（共享父接口 ITagged）：验证访问顺序与去重。
+ */
 class ILeft : public ITagged {
     VN_DECLARE_INTERFACE(ILeft)
 
@@ -905,7 +913,9 @@ TEST(EventBusTest, GracefulResultAfterPlainShutdownDoesNotClaimDrainedWork)
 namespace
 {
 
-/// 析构时再次发起关停：挂在订阅闭包上，闭包随关停回收被销毁。
+/**
+ * @brief 析构时再次发起关停：挂在订阅闭包上，闭包随关停回收被销毁。
+ */
 class ShutdownOnDestroy {
   public:
     explicit ShutdownOnDestroy(vn::appfw::EventBus* bus)

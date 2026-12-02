@@ -62,7 +62,9 @@ class VN_ROBOTICS_CORE_API SerialKinematics : public KinematicsBase {
     void setIKSolverType(IKSolverType type) override;
 
   private:
-    /// Builds the chain model and picks the default IK solver.
+    /**
+     * @brief Builds the chain model and picks the default IK solver.
+     */
     void init(raw_ptr<Frame> base, raw_ptr<Frame> end);
 
   private:

@@ -212,7 +212,9 @@ async::Task<void> sleepInEnvironment(std::chrono::milliseconds duration, std::at
     finished.store(true, std::memory_order_release);
 }
 
-/// Waits (bounded) for a flag another thread sets.
+/**
+ * @brief Waits (bounded) for a flag another thread sets.
+ */
 bool waitForFlag(const std::atomic<bool>& flag, std::chrono::milliseconds budget)
 {
     const auto deadline = std::chrono::steady_clock::now() + budget;
@@ -222,7 +224,9 @@ bool waitForFlag(const std::atomic<bool>& flag, std::chrono::milliseconds budget
     return flag.load(std::memory_order_acquire);
 }
 
-/// Waits (bounded) for an atomic value another thread stores.
+/**
+ * @brief Waits (bounded) for an atomic value another thread stores.
+ */
 bool waitForValue(const std::atomic<int>& value, int expected, std::chrono::milliseconds budget)
 {
     const auto deadline = std::chrono::steady_clock::now() + budget;
@@ -355,9 +359,10 @@ struct IllegalAwaiter {
 
 static_assert(!async::Awaitable<IllegalAwaiter>);
 
-/// await_suspend must not return a reference to a handle: the language allows
-/// only void, bool or a coroutine_handle value (clang rejects this form, g++
-/// currently accepts it, so rejecting it keeps the concept portable).
+/**
+ * @brief await_suspend must not return a reference to a handle: the language allows only void, bool or a coroutine_handle value (clang rejects this form, g++
+ *   currently accepts it, so rejecting it keeps the concept portable).
+ */
 struct ReferenceReturningAwaiter {
     bool await_ready() const noexcept
     {
@@ -372,8 +377,9 @@ struct ReferenceReturningAwaiter {
 
 static_assert(!async::Awaitable<ReferenceReturningAwaiter>);
 
-/// await_ready only has to convert contextually to bool, exactly as co_await
-/// requires, so a returning-int awaiter is legal (measured on clang and g++).
+/**
+ * @brief await_ready only has to convert contextually to bool, exactly as co_await requires, so a returning-int awaiter is legal (measured on clang and g++).
+ */
 struct ContextualBoolAwaiter {
     int await_ready() const noexcept
     {
@@ -389,7 +395,9 @@ struct ContextualBoolAwaiter {
 
 static_assert(async::Awaitable<ContextualBoolAwaiter>);
 
-/// Scheduler whose schedule() returns a Task instead of a bare awaiter.
+/**
+ * @brief Scheduler whose schedule() returns a Task instead of a bare awaiter.
+ */
 struct TaskReturningScheduler {
     async::Task<void> schedule()
     {
@@ -586,7 +594,9 @@ async::DetachedTask cvWaiterDetached(async::AsyncMutex& mutex, async::AsyncCondi
     mutex.unlock();
 }
 
-/// Waits once and counts the wake; eager, so it is registered and parked when the call returns.
+/**
+ * @brief Waits once and counts the wake; eager, so it is registered and parked when the call returns.
+ */
 async::DetachedTask cvWaitCount(async::AsyncMutex& mutex, async::AsyncConditionVariable& cv, std::atomic<int>& woken)
 {
     co_await mutex.lock();
@@ -626,7 +636,9 @@ async::Task<void> cvWaitFlag(async::AsyncMutex& mutex, async::AsyncConditionVari
     mutex.unlock();
 }
 
-/// Waits while the predicate is false, re-registering after every wake (the std::condition_variable loop).
+/**
+ * @brief Waits while the predicate is false, re-registering after every wake (the std::condition_variable loop).
+ */
 async::DetachedTask cvWaitWhileFalse(async::AsyncMutex& mutex, async::AsyncConditionVariable& cv, const std::atomic<bool>& ready, std::atomic<int>& wakes, std::atomic<bool>& finished)
 {
     co_await mutex.lock();
@@ -918,7 +930,9 @@ struct PostedResume {
     {}
 };
 
-/// Task whose only step is posted for another loop to run: on its own it can never finish.
+/**
+ * @brief Task whose only step is posted for another loop to run: on its own it can never finish.
+ */
 async::Task<int> postedStepProbe(std::coroutine_handle<>* slot, bool* reached)
 {
     co_await PostedResume{ slot };
@@ -926,14 +940,18 @@ async::Task<int> postedStepProbe(std::coroutine_handle<>* slot, bool* reached)
     co_return 5;
 }
 
-/// Same, but the posted step throws, so the failure happens inside the pump as well.
+/**
+ * @brief Same, but the posted step throws, so the failure happens inside the pump as well.
+ */
 async::Task<void> postedFailureProbe(std::coroutine_handle<>* slot)
 {
     co_await PostedResume{ slot };
     throw std::runtime_error("posted step failed");
 }
 
-/// Task that finishes on whatever thread sleepFor() resumes it on, so the pump runs in the meantime.
+/**
+ * @brief Task that finishes on whatever thread sleepFor() resumes it on, so the pump runs in the meantime.
+ */
 async::Task<int> sleepThenAnswer(std::chrono::milliseconds delay)
 {
     co_await async::sleepFor(delay);
@@ -1885,7 +1903,9 @@ TEST(TypedWhenAnyTest, VariadicReturnsFirst)
     EXPECT_EQ(std::move(task).result(), 2);
 }
 
-/// Returns 7 after sleeping in its own environment, recording how that sleep ended.
+/**
+ * @brief Returns 7 after sleeping in its own environment, recording how that sleep ended.
+ */
 async::Task<int> sleepThenSeven(std::chrono::milliseconds duration, std::atomic<bool>& cancelled, std::atomic<bool>& finished)
 {
     const std::stop_token inherited = co_await async::currentStopToken();
@@ -1899,7 +1919,9 @@ async::Task<int> sleepThenSeven(std::chrono::milliseconds duration, std::atomic<
     co_return 7;
 }
 
-/// Returns 7 after a plain event is set: it never reads its environment token.
+/**
+ * @brief Returns 7 after a plain event is set: it never reads its environment token.
+ */
 async::Task<int> valueFromEvent(async::AsyncEvent& release, std::atomic<bool>& finished)
 {
     co_await release;
@@ -2016,7 +2038,9 @@ TEST(WhenLifetimeTest, AStopAndWaitWinnerAndItsLastLoserBothWakeAParkedDriver)
     SUCCEED();
 }
 
-/// A coroutine that parks at initial_suspend, so a test holds a real, live frame handle.
+/**
+ * @brief A coroutine that parks at initial_suspend, so a test holds a real, live frame handle.
+ */
 struct ParkProbe {
     struct promise_type {
         [[nodiscard]]
@@ -3124,14 +3148,17 @@ namespace
 {
 
 #if defined(__GNUC__) || defined(__clang__)
-/// Opaque barrier: the pointer escapes into inline asm, so the compiler cannot
-/// prove the padding unused and has to keep it inside the coroutine frame.
+/**
+ * @brief Opaque barrier: the pointer escapes into inline asm, so the compiler cannot prove the padding unused and has to keep it inside the coroutine frame.
+ */
 void keepFramePaddingAlive(const void* p, std::size_t n) noexcept
 {
     asm volatile("" : : "r"(p), "r"(n) : "memory");
 }
 #else
-/// Best effort elsewhere: touch both ends of the padding.
+/**
+ * @brief Best effort elsewhere: touch both ends of the padding.
+ */
 void keepFramePaddingAlive(const void* p, std::size_t n) noexcept
 {
     const volatile unsigned char* bytes = static_cast<const volatile unsigned char*>(p);
@@ -3140,9 +3167,10 @@ void keepFramePaddingAlive(const void* p, std::size_t n) noexcept
 }
 #endif
 
-/// Coroutine-frame padding: a frame this large is served by its own mmap'ed
-/// chunk, so resuming it after destruction faults on the unmapped page instead
-/// of quietly reading freed-but-mapped memory.
+/**
+ * @brief Coroutine-frame padding: a frame this large is served by its own mmap'ed chunk, so resuming it after destruction faults on the unmapped page instead
+ *   of quietly reading freed-but-mapped memory.
+ */
 struct FramePadding {
     std::array<unsigned char, 256 * 1024> bytes{};
 };
@@ -3208,7 +3236,9 @@ namespace
 {
 
 #if defined(__linux__)
-/// Number of OS threads this process currently has (Linux: /proc/self/task).
+/**
+ * @brief Number of OS threads this process currently has (Linux: /proc/self/task).
+ */
 long osThreadCount()
 {
     long count = 0;
@@ -3438,16 +3468,19 @@ async::Task<ThrowingMove> throwingMoveTask()
     co_return ThrowingMove{};
 }
 
-/// Pushes one value and counts the pushes that completed; the count is what a bound is visible in.
+/**
+ * @brief Pushes one value and counts the pushes that completed; the count is what a bound is visible in.
+ */
 async::Task<void> pushAndCount(async::AsyncQueue<int>& queue, int value, std::atomic<int>& completed)
 {
     co_await queue.push(value);
     completed.fetch_add(1, std::memory_order_release);
 }
 
-/// Waiter container whose registration always fails, so the no-throw path can be exercised.
-/// Awaiter whose await_suspend throws: the language catches it, resumes the coroutine and rethrows at
-/// the co_await, which is why the waiter lists register directly instead of capturing a failure.
+/**
+ * @brief Waiter container whose registration always fails, so the no-throw path can be exercised. Awaiter whose await_suspend throws: the language catches it,
+ *   resumes the coroutine and rethrows at the co_await, which is why the waiter lists register directly instead of capturing a failure.
+ */
 struct ThrowingSuspend {
     bool await_ready() const noexcept
     {
@@ -3469,7 +3502,9 @@ async::Task<int> awaitThrowingSuspend()
     co_return 1;
 }
 
-/// Awaiter whose await_suspend result is none of the three forms the language allows.
+/**
+ * @brief Awaiter whose await_suspend result is none of the three forms the language allows.
+ */
 struct IllegalSuspendResult {
     bool await_ready() const noexcept
     {
@@ -3485,7 +3520,9 @@ struct IllegalSuspendResult {
     {}
 };
 
-/// Type that is not awaitable at all.
+/**
+ * @brief Type that is not awaitable at all.
+ */
 struct NotAwaitable {};
 
 // The Awaitable concept accepts what co_await accepts - including the module's own awaitables,
@@ -3593,7 +3630,9 @@ TEST(AsyncQueueTest, ABoundedQueueNeverHoldsMoreThanItsCapacity)
 // automatically, so a task nobody handed a token to behaves exactly as before.
 // ---------------------------------------------------------------------------
 
-/// Reads its own environment token and hands it back through the out parameter.
+/**
+ * @brief Reads its own environment token and hands it back through the out parameter.
+ */
 async::Task<void> readEnvironment(std::optional<std::stop_token>& seen)
 {
     seen = co_await async::currentStopToken();
@@ -3675,7 +3714,9 @@ TEST(TaskTest, WhenAllStopAndWaitOnCancellationAsksAndWaits)
     EXPECT_LT(elapsed, std::chrono::milliseconds(1000)) << "the child was asked to stop, so the wait is its wind-down and not its deadline";
 }
 
-/// Waits on a plain event and never reads its environment token: a child StopAndWait cannot ask to stop.
+/**
+ * @brief Waits on a plain event and never reads its environment token: a child StopAndWait cannot ask to stop.
+ */
 async::Task<void> childThatIgnoresItsToken(async::AsyncEvent& release, std::atomic<bool>& finished)
 {
     co_await release;
@@ -3872,7 +3913,9 @@ TEST(ScopeTest, ADetachedScopeLeavesItsChildrenAlone)
 namespace
 {
 
-/// Holds the lock through a guard across cv.wait; the guard overload keeps ownership honest.
+/**
+ * @brief Holds the lock through a guard across cv.wait; the guard overload keeps ownership honest.
+ */
 async::Task<void> guardWaiter(async::AsyncMutex& mutex, async::AsyncConditionVariable& cv, std::atomic<bool>& woken)
 {
     auto guard = co_await async::lockAsync(mutex);
@@ -3880,7 +3923,9 @@ async::Task<void> guardWaiter(async::AsyncMutex& mutex, async::AsyncConditionVar
     woken.store(true, std::memory_order_release);
 }
 
-/// Move-constructible, but neither default-constructible nor move-assignable.
+/**
+ * @brief Move-constructible, but neither default-constructible nor move-assignable.
+ */
 struct MoveOnlyValue {
     explicit MoveOnlyValue(int v)
       : value(v)
@@ -3893,14 +3938,18 @@ struct MoveOnlyValue {
     int value;
 };
 
-/// Parks on a full bounded queue until a popper frees room.
+/**
+ * @brief Parks on a full bounded queue until a popper frees room.
+ */
 async::Task<void> blockedProducer(async::AsyncQueue<int>& queue, int value, std::atomic<bool>& pushed)
 {
     co_await queue.push(value);
     pushed.store(true, std::memory_order_release);
 }
 
-/// Sleeps briefly, then pops - which is what frees a slot for the parked producer.
+/**
+ * @brief Sleeps briefly, then pops - which is what frees a slot for the parked producer.
+ */
 async::Task<int> delayedPop(async::AsyncQueue<int>& queue)
 {
     co_await async::sleepFor(std::chrono::milliseconds(5));

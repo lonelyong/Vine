@@ -61,7 +61,9 @@ using vn::geom::spatial::TrimmedCurved;
 using vn::math::Point3d;
 using vn::math::Vec3d;
 
-/// The curve interface is a class template, so membership is asked per precision.
+/**
+ * @brief The curve interface is a class template, so membership is asked per precision.
+ */
 static_assert(std::is_base_of_v<vn::geom::spatial::Curve<double>, LineCurved>);
 static_assert(std::is_base_of_v<vn::geom::spatial::Curve<double>, CircleCurved>);
 static_assert(std::is_base_of_v<vn::geom::spatial::ConicCurve<double>, CircleCurved>);
@@ -69,30 +71,42 @@ static_assert(std::is_base_of_v<vn::geom::spatial::ConicCurve<double>, EllipseCu
 static_assert(std::is_base_of_v<vn::geom::spatial::ConicCurve<double>, HyperbolaCurved>);
 static_assert(std::is_base_of_v<vn::geom::spatial::ConicCurve<double>, ParabolaCurved>);
 
-/// `BezierCurve` and `BSplineCurve` answer all ten curve properties, so they are concrete values.
+/**
+ * @brief `BezierCurve` and `BSplineCurve` answer all ten curve properties, so they are concrete values.
+ */
 static_assert(!std::is_abstract_v<vn::geom::spatial::BezierCurve<double>>);
 static_assert(!std::is_abstract_v<vn::geom::spatial::BSplineCurve<double>>);
 
-/// `OffsetCurve` answers all of them now: its second derivative comes from the basis' third, through the capability.
+/**
+ * @brief `OffsetCurve` answers all of them now: its second derivative comes from the basis' third, through the capability.
+ */
 static_assert(!std::is_abstract_v<vn::geom::spatial::OffsetCurve<double>>);
 
-/// `Ray` is deliberately not a curve: it is copied per intersection query and stays a plain value.
+/**
+ * @brief `Ray` is deliberately not a curve: it is copied per intersection query and stays a plain value.
+ */
 static_assert(!std::is_base_of_v<vn::geom::spatial::Curve<double>, Rayd>);
 static_assert(std::is_trivially_copyable_v<Rayd>);
 
 static_assert(std::is_base_of_v<vn::geom::spatial::Surface<double>, Planed>);
 
-/// The surface interface is abstract and the two implemented sheets answer it.
+/**
+ * @brief The surface interface is abstract and the two implemented sheets answer it.
+ */
 static_assert(std::is_abstract_v<vn::geom::spatial::Surface<double>>);
 static_assert(!std::is_abstract_v<Planed>);
 static_assert(!std::is_abstract_v<SphericalSurfaced>);
 
-/// A surface is either an unbounded analytic sheet or a bounded patch; the implemented ones sit under the right one.
+/**
+ * @brief A surface is either an unbounded analytic sheet or a bounded patch; the implemented ones sit under the right one.
+ */
 static_assert(std::is_base_of_v<vn::geom::spatial::ElementarySurface<double>, Planed>);
 static_assert(std::is_base_of_v<vn::geom::spatial::ElementarySurface<double>, SphericalSurfaced>);
 static_assert(!std::is_base_of_v<vn::geom::spatial::BoundedSurface<double>, Planed>);
 
-/// The axis-symmetric elementary surfaces carry a `Placement` value: the frame is a value type, not a base class.
+/**
+ * @brief The axis-symmetric elementary surfaces carry a `Placement` value: the frame is a value type, not a base class.
+ */
 static_assert(std::is_base_of_v<vn::geom::spatial::ElementarySurface<double>, CylindricalSurfaced>);
 static_assert(std::is_base_of_v<vn::geom::spatial::ElementarySurface<double>, ConicalSurfaced>);
 static_assert(std::is_base_of_v<vn::geom::spatial::ElementarySurface<double>, ToroidalSurfaced>);
@@ -101,10 +115,11 @@ static_assert(!std::is_abstract_v<ConicalSurfaced>);
 static_assert(!std::is_abstract_v<ToroidalSurfaced>);
 static_assert(!std::is_default_constructible_v<CylindricalSurfaced>);
 
-/// A default-constructed sheet only exists when its default is meaningful geometry or a recognisable empty state: the
-/// sphere defaults to a radius-1 sheet and an empty patch to something `isValid()` refuses, while a plane or an axis
-/// surface has no defensible default at all - "a unit cylinder" would look perfectly legal while carrying no caller
-/// input.
+/**
+ * @brief A default-constructed sheet only exists when its default is meaningful geometry or a recognisable empty state: the sphere defaults to a radius-1 sheet
+ *   and an empty patch to something `isValid()` refuses, while a plane or an axis surface has no defensible default at all - "a unit cylinder" would look
+ *   perfectly legal while carrying no caller input.
+ */
 static_assert(!std::is_default_constructible_v<Planed>);
 static_assert(!std::is_default_constructible_v<ConicalSurfaced>);
 static_assert(!std::is_default_constructible_v<ToroidalSurfaced>);
@@ -112,43 +127,58 @@ static_assert(std::is_default_constructible_v<SphericalSurfaced>);
 static_assert(std::is_default_constructible_v<BezierSurfaced>);
 static_assert(std::is_default_constructible_v<BSplineSurfaced>);
 
-/// The `Placement` value type is three vectors and nothing else.
+/**
+ * @brief The `Placement` value type is three vectors and nothing else.
+ */
 static_assert(sizeof(vn::geom::spatial::Placement<double>) == 3 * sizeof(Point3d));
 static_assert(std::is_trivially_copyable_v<vn::geom::spatial::Placement<double>>);
 
-/// The rectangular trim is a bounded view over a basis surface, like `TrimmedCurve` over a basis curve.
+/**
+ * @brief The rectangular trim is a bounded view over a basis surface, like `TrimmedCurve` over a basis curve.
+ */
 static_assert(std::is_base_of_v<vn::geom::spatial::BoundedSurface<double>, RectangularTrimmedSurfaced>);
 static_assert(!std::is_abstract_v<RectangularTrimmedSurfaced>);
 
-/// The two patch surfaces answer the surface interface now: the net, the degrees and the knots are their data model.
+/**
+ * @brief The two patch surfaces answer the surface interface now: the net, the degrees and the knots are their data model.
+ */
 static_assert(std::is_base_of_v<vn::geom::spatial::BoundedSurface<double>, BezierSurfaced>);
 static_assert(std::is_base_of_v<vn::geom::spatial::BoundedSurface<double>, BSplineSurfaced>);
 static_assert(!std::is_abstract_v<BezierSurfaced>);
 static_assert(!std::is_abstract_v<BSplineSurfaced>);
 
-/// A parametric shape is one modeling class holding an analytic solid: the five bodies are kinds of `Solid`, not five
-/// modeling classes, and the shape is a `Shape` rather than a surface or a curve.
+/**
+ * @brief A parametric shape is one modeling class holding an analytic solid: the five bodies are kinds of `Solid`, not five modeling classes, and the shape is
+ *   a `Shape` rather than a surface or a curve.
+ */
 static_assert(std::is_base_of_v<vn::models::Shape, Primitive>);
 static_assert(!std::is_base_of_v<vn::geom::spatial::Surface<double>, Primitive>);
 static_assert(!std::is_base_of_v<vn::geom::spatial::Curve<double>, Primitive>);
 
-/// The analytic solid is a family plus a closed set of values: `Solid<T>` is the interface (abstract, no state) and the
-/// five kinds are its values.
+/**
+ * @brief The analytic solid is a family plus a closed set of values: `Solid<T>` is the interface (abstract, no state) and the five kinds are its values.
+ */
 static_assert(std::is_abstract_v<vn::geom::spatial::Solidf>);
 static_assert(std::is_base_of_v<vn::geom::spatial::Solidf, vn::geom::spatial::BoxSolidf>);
 static_assert(!std::is_abstract_v<vn::geom::spatial::BoxSolidf>);
 static_assert(std::is_same_v<decltype(vn::geom::spatial::BoxSolidf{}.half_x), float>);
 static_assert(!std::is_same_v<vn::geom::spatial::BoxSolidf, vn::geom::spatial::BoxSolidd>);
 
-/// The unbounded spherical sheet is the surface counterpart: it is a surface, not a modeling primitive.
+/**
+ * @brief The unbounded spherical sheet is the surface counterpart: it is a surface, not a modeling primitive.
+ */
 static_assert(std::is_base_of_v<vn::geom::spatial::Surface<double>, SphericalSurfaced>);
 static_assert(!std::is_base_of_v<vn::models::Primitive, SphericalSurfaced>);
 
-/// A curve is not a surface: the two families do not overlap.
+/**
+ * @brief A curve is not a surface: the two families do not overlap.
+ */
 static_assert(!std::is_base_of_v<vn::geom::spatial::Surface<double>, LineCurved>);
 
-/// Empty-base optimisation still keeps the value types the size of their own members; the two evaluable curves pay
-/// one vptr for the interface, which is why the hot `Ray` is not one of them.
+/**
+ * @brief Empty-base optimisation still keeps the value types the size of their own members; the two evaluable curves pay one vptr for the interface, which is
+ *   why the hot `Ray` is not one of them.
+ */
 static_assert(sizeof(Rayd) == 2 * sizeof(Point3d));
 static_assert(sizeof(SphericalSurfaced) == sizeof(Point3d) + sizeof(double) + sizeof(void*));
 static_assert(sizeof(Planed) == 2 * sizeof(Point3d) + sizeof(void*));
@@ -158,23 +188,31 @@ static_assert(sizeof(EllipseCurved) == 3 * sizeof(Point3d) + 2 * sizeof(double) 
 static_assert(sizeof(HyperbolaCurved) == 3 * sizeof(Point3d) + 2 * sizeof(double) + sizeof(void*));
 static_assert(sizeof(ParabolaCurved) == 3 * sizeof(Point3d) + sizeof(double) + sizeof(void*));
 
-/// The axis surfaces differ from the sphere only by the frame they store, and that frame is three vectors.
+/**
+ * @brief The axis surfaces differ from the sphere only by the frame they store, and that frame is three vectors.
+ */
 static_assert(sizeof(CylindricalSurfaced) == 3 * sizeof(Point3d) + sizeof(double) + sizeof(void*));
 static_assert(sizeof(ConicalSurfaced) == 3 * sizeof(Point3d) + 2 * sizeof(double) + sizeof(void*));
 static_assert(sizeof(ToroidalSurfaced) == 3 * sizeof(Point3d) + 2 * sizeof(double) + sizeof(void*));
 
-/// The interface is the contract, so validity is askable through it: a caller holding `const Curve<T>&` or
-/// `const Surface<T>&` must not have to know the concrete type to find out whether the state is usable.
+/**
+ * @brief The interface is the contract, so validity is askable through it: a caller holding `const Curve<T>&` or `const Surface<T>&` must not have to know the
+ *   concrete type to find out whether the state is usable.
+ */
 static_assert(std::is_same_v<decltype(std::declval<const vn::geom::spatial::Curve<double>&>().isValid()), bool>);
 static_assert(std::is_same_v<decltype(std::declval<const vn::geom::spatial::Surface<double>&>().isValid()), bool>);
 
-/// Continuity is a ladder ordered by smoothness, so `>=` answers "at least this smooth".
+/**
+ * @brief Continuity is a ladder ordered by smoothness, so `>=` answers "at least this smooth".
+ */
 static_assert(vn::geom::Continuity::CN > vn::geom::Continuity::C2);
 static_assert(vn::geom::Continuity::C1 > vn::geom::Continuity::G1);
 static_assert(vn::geom::Continuity::G1 > vn::geom::Continuity::C0);
 
-/// `OffsetCurve` leaves one answer pure - the second derivative needs the basis' third derivative - so this stub
-/// supplies exactly that one and lets the implemented point, velocity and domain answers be exercised.
+/**
+ * @brief `OffsetCurve` leaves one answer pure - the second derivative needs the basis' third derivative - so this stub supplies exactly that one and lets the
+ *   implemented point, velocity and domain answers be exercised.
+ */
 struct OffsetStub : vn::geom::spatial::OffsetCurved {
     using Base = vn::geom::spatial::OffsetCurved;
     using Base::Base;
@@ -1074,8 +1112,10 @@ TEST(GeometryKinds, aSphericalSheetClosesOnlyAroundItsAxis)
     EXPECT_EQ(as_surface.continuity(), vn::geom::Continuity::CN);
 }
 
-/// The promises `Curve<T>` itself makes, asked of every implementation instead of one type at a time: a curve that
-/// answers `isPeriodic()` without a period, or a reversal that is not an involution, breaks every caller at once.
+/**
+ * @brief The promises `Curve<T>` itself makes, asked of every implementation instead of one type at a time: a curve that answers `isPeriodic()` without a
+ *   period, or a reversal that is not an involution, breaks every caller at once.
+ */
 template <vn::math::FP T>
 void expectCurveInvariants(const vn::geom::spatial::Curve<T>& curve)
 {
@@ -1141,8 +1181,10 @@ void expectCurveInvariants(const vn::geom::spatial::Curve<T>& curve)
     }
 }
 
-/// The surface counterpart: the domain is ordered, a periodic direction repeats with its own period, closure and the
-/// period value are the surface's own answers, and both partial derivatives exist inside a finite rectangle.
+/**
+ * @brief The surface counterpart: the domain is ordered, a periodic direction repeats with its own period, closure and the period value are the surface's own
+ *   answers, and both partial derivatives exist inside a finite rectangle.
+ */
 template <vn::math::FP T>
 void expectSurfaceInvariants(const vn::geom::spatial::Surface<T>& surface)
 {
@@ -1204,9 +1246,10 @@ void expectSurfaceInvariants(const vn::geom::spatial::Surface<T>& surface)
     }
 }
 
-/// Builds one instance of every curve implementation at precision @p T and asks each of them the interface's own
-/// promises. The library exports both precisions (ADR-2026-11-04-geometry-precision-and-instantiation), so a sweep
-/// that only ran in `double` would leave the float instantiations unchecked.
+/**
+ * @brief Builds one instance of every curve implementation at precision @p T and asks each of them the interface's own promises. The library exports both
+ *   precisions (ADR-2026-11-04-geometry-precision-and-instantiation), so a sweep that only ran in `double` would leave the float instantiations unchecked.
+ */
 template <vn::math::FP T>
 void sweepCurves()
 {
@@ -1249,7 +1292,9 @@ TEST(GeometryKinds, everyCurveKeepsTheInterfacePromisesInFloat)
     sweepCurves<float>();
 }
 
-/// Every space curve answers a third derivative, and it agrees with differentiating the second one numerically.
+/**
+ * @brief Every space curve answers a third derivative, and it agrees with differentiating the second one numerically.
+ */
 TEST(GeometryKinds, everySpaceCurveAnswersItsThirdDerivative)
 {
     const Point3d origin(0.0, 0.0, 0.0);
@@ -1308,7 +1353,9 @@ TEST(GeometryKinds, everySpaceCurveAnswersItsThirdDerivative)
     EXPECT_EQ(parabola.thirdDerivative(1.1).length(), 0.0);
 }
 
-/// The space offset answers its second derivative exactly, and reports what the basis lets it answer.
+/**
+ * @brief The space offset answers its second derivative exactly, and reports what the basis lets it answer.
+ */
 TEST(GeometryKinds, theSpaceOffsetAnswersASecondDerivativeExactly)
 {
     const Point3d origin(0.0, 0.0, 0.0);
@@ -1351,7 +1398,9 @@ TEST(GeometryKinds, theSpaceOffsetAnswersASecondDerivativeExactly)
     }
 }
 
-/// The offset of an offset needs the basis' fourth derivative, so it reports one order and refuses the second.
+/**
+ * @brief The offset of an offset needs the basis' fourth derivative, so it reports one order and refuses the second.
+ */
 TEST(GeometryKinds, anOffsetOfAnOffsetStopsAtTheVelocity)
 {
     const Point3d origin(0.0, 0.0, 0.0);
@@ -1370,7 +1419,9 @@ TEST(GeometryKinds, anOffsetOfAnOffsetStopsAtTheVelocity)
     EXPECT_NEAR((twice.evaluate(1.0) - origin).length(), 1.25, 1e-12);
 }
 
-/// The surface counterpart of `sweepCurves()`, at the same two precisions.
+/**
+ * @brief The surface counterpart of `sweepCurves()`, at the same two precisions.
+ */
 template <vn::math::FP T>
 void sweepSurfaces()
 {

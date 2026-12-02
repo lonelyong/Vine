@@ -24,9 +24,10 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Views a String's UTF-8 bytes without allocating.
-/// The calls that use it sit inside catch blocks, where an allocation or a logger failure would
-/// turn a handled subscriber failure into a std::terminate().
+/**
+ * @brief Views a String's UTF-8 bytes without allocating. The calls that use it sit inside catch blocks, where an allocation or a logger failure would turn a
+ *   handled subscriber failure into a std::terminate().
+ */
 std::string_view toUtf8View(const String& s) noexcept
 {
     return { reinterpret_cast<const char*>(s.data()), s.size() };
@@ -86,19 +87,25 @@ class SubscriptionState {
       , tag_(std::move(tag))
     {}
 
-    /// Unique within the subscription's channel, i.e. within one event type.
+    /**
+     * @brief Unique within the subscription's channel, i.e. within one event type.
+     */
     std::size_t id() const noexcept
     {
         return id_;
     }
 
-    /// Delivery thread the subscriber asked for.
+    /**
+     * @brief Delivery thread the subscriber asked for.
+     */
     SubscriptionThreadMode mode() const noexcept
     {
         return mode_;
     }
 
-    /// Free-form label the subscriber passed to subscribe(); may be empty.
+    /**
+     * @brief Free-form label the subscriber passed to subscribe(); may be empty.
+     */
     const String& tag() const noexcept
     {
         return tag_;
@@ -127,9 +134,10 @@ class SubscriptionState {
     std::atomic<bool>            active_{ true };
 };
 
-/// Logs a subscriber failure - the only report when no hook is installed - and
-/// hands it to the installed hook. Never throws: the observation path must not
-/// become a new failure source.
+/**
+ * @brief Logs a subscriber failure - the only report when no hook is installed - and hands it to the installed hook. Never throws: the observation path must
+ *   not become a new failure source.
+ */
 void reportFailure(const std::shared_ptr<const EventBusErrorHandler>& handler,
                    const std::shared_ptr<SubscriptionState>&          state,
                    const std::shared_ptr<const Object>&               event,
@@ -168,11 +176,13 @@ void reportFailure(const std::shared_ptr<const EventBusErrorHandler>& handler,
     }
 }
 
-/// Delivers one event to one subscription and contains whatever the handler does.
-///
-/// Never throws, so one bad subscriber cannot break a publish and the subscribers
-/// after it still run. The event is never null: publish() refuses an empty one
-/// before it plans anything.
+/**
+ * @brief Delivers one event to one subscription and contains whatever the handler does.
+ *
+ * Never throws, so one bad subscriber cannot break a publish and the subscribers
+ * after it still run. The event is never null: publish() refuses an empty one
+ * before it plans anything.
+ */
 void deliver(const std::shared_ptr<SubscriptionState>&          state,
              const std::shared_ptr<const Object>&               event,
              const std::shared_ptr<const EventBusErrorHandler>& error_handler,
@@ -202,20 +212,25 @@ class PendingDelivery {
       , error_handler_(std::move(error_handler))
     {}
 
-    /// The subscription to deliver to, or nullptr once nothing owns it any more.
+    /**
+     * @brief The subscription to deliver to, or nullptr once nothing owns it any more.
+     */
     std::shared_ptr<SubscriptionState> lockState() const noexcept
     {
         return state_.lock();
     }
 
-    /// The event; never null, because publish() refuses an empty one before it
-    /// plans anything.
+    /**
+     * @brief The event; never null, because publish() refuses an empty one before it plans anything.
+     */
     const std::shared_ptr<const Object>& event() const noexcept
     {
         return event_;
     }
 
-    /// The failure hook that was installed when the delivery was parked.
+    /**
+     * @brief The failure hook that was installed when the delivery was parked.
+     */
     const std::shared_ptr<const EventBusErrorHandler>& errorHandler() const noexcept
     {
         return error_handler_;
@@ -306,8 +321,9 @@ class DeliveryTask {
     DeliveryTask(const DeliveryTask&)            = delete;
     DeliveryTask& operator=(const DeliveryTask&) = delete;
 
-    /// Delivers unless the subscription is gone or the bus dropped the delivery;
-    /// never throws.
+    /**
+     * @brief Delivers unless the subscription is gone or the bus dropped the delivery; never throws.
+     */
     void run() noexcept
     {
         const auto pending = pending_.lock();
@@ -326,17 +342,19 @@ class DeliveryTask {
     const std::weak_ptr<PendingDelivery>    pending_;
 };
 
-/// Parks one delivery in the event loop.
-///
-/// The task keeps only the registry and its own delivery alive, so it neither
-/// references nor keeps alive the bus: shutdown() releases the event by dropping
-/// the delivery from the registry, and a task that is still queued then runs as
-/// a no-op.
-///
-/// @param registry      Registry owned by the bus the delivery belongs to.
-/// @param state         Subscription to deliver to; observed weakly.
-/// @param event         Event to deliver; never null (see publish()).
-/// @param error_handler Failure hook installed when the delivery was parked.
+/**
+ * @brief Parks one delivery in the event loop.
+ *
+ * The task keeps only the registry and its own delivery alive, so it neither
+ * references nor keeps alive the bus: shutdown() releases the event by dropping
+ * the delivery from the registry, and a task that is still queued then runs as
+ * a no-op.
+ *
+ * @param registry      Registry owned by the bus the delivery belongs to.
+ * @param state         Subscription to deliver to; observed weakly.
+ * @param event         Event to deliver; never null (see publish()).
+ * @param error_handler Failure hook installed when the delivery was parked.
+ */
 void parkDelivery(const std::shared_ptr<DeliveryRegistry>&           registry,
                   const std::shared_ptr<SubscriptionState>&          state,
                   const std::shared_ptr<const Object>&               event,
@@ -352,13 +370,15 @@ void parkDelivery(const std::shared_ptr<DeliveryRegistry>&           registry,
     }
 }
 
-/// The subscriptions of one event type, in subscription order.
-///
-/// Two locks, two facts: Impl::channels_mutex decides which channels exist - only
-/// subscribe() inserts into the map, so only it needs the exclusive lock - and a
-/// channel's mutex decides its own list. The channel lock is always taken while the
-/// map lock is held, so the order is fixed and there is no cycle; that is also what
-/// lets two concurrent publications reap the same list without racing.
+/**
+ * @brief The subscriptions of one event type, in subscription order.
+ *
+ * Two locks, two facts: Impl::channels_mutex decides which channels exist - only
+ * subscribe() inserts into the map, so only it needs the exclusive lock - and a
+ * channel's mutex decides its own list. The channel lock is always taken while the
+ * map lock is held, so the order is fixed and there is no cycle; that is also what
+ * lets two concurrent publications reap the same list without racing.
+ */
 class EventChannel {
   public:
     /// Registers a subscription and hands the cancelled entries to the caller,
@@ -366,11 +386,15 @@ class EventChannel {
     std::shared_ptr<SubscriptionState>
     subscribe(SubscriptionState::Handler handler, SubscriptionThreadMode mode, String tag, std::vector<std::shared_ptr<SubscriptionState>>& garbage);
 
-    /// Appends a snapshot of the live subscriptions; cancelled entries are reaped
-    /// into garbage so that the caller destroys their closures outside every lock.
+    /**
+     * @brief Appends a snapshot of the live subscriptions; cancelled entries are reaped into garbage so that the caller destroys their closures outside every
+     *   lock.
+     */
     void collect(std::vector<std::shared_ptr<SubscriptionState>>& out, std::vector<std::shared_ptr<SubscriptionState>>& garbage);
 
-    /// Deactivates every subscription and moves the entries to garbage.
+    /**
+     * @brief Deactivates every subscription and moves the entries to garbage.
+     */
     void takeAll(std::vector<std::shared_ptr<SubscriptionState>>& garbage);
 
   private:
@@ -443,7 +467,9 @@ class StopGate {
     /// A wait bound; `Deadline::max()` waits without one.
     using Deadline = std::chrono::steady_clock::time_point;
 
-    /// What a stop request found.
+    /**
+     * @brief What a stop request found.
+     */
     enum class Order
     {
         Perform,   // this call performs the stop and must then call finish()
@@ -492,7 +518,9 @@ class StopGate {
         Ticket(const Ticket&)            = delete;
         Ticket& operator=(const Ticket&) = delete;
 
-        /// false when the gate was already stopping: the call must do nothing.
+        /**
+         * @brief false when the gate was already stopping: the call must do nothing.
+         */
         bool admitted() const noexcept
         {
             return admitted_;
@@ -503,14 +531,17 @@ class StopGate {
         bool            admitted_ = false;
     };
 
-    /// true from the moment the stop begins, i.e. already while a graceful stop is
-    /// still draining.
+    /**
+     * @brief true from the moment the stop begins, i.e. already while a graceful stop is still draining.
+     */
     bool isStopping() const noexcept
     {
         return stopping_.load(std::memory_order_acquire);
     }
 
-    /// The result the last completed stop reported; meaningful after Order::Completed.
+    /**
+     * @brief The result the last completed stop reported; meaningful after Order::Completed.
+     */
     bool result() const noexcept
     {
         std::lock_guard lock(mutex_);
@@ -583,8 +614,10 @@ class StopGate {
     }
 
   private:
-    /// Lifecycle of the gate: Running admits calls, Stopping refuses new ones while
-    /// the stop in progress drains, Stopped means no caller is inside any more.
+    /**
+     * @brief Lifecycle of the gate: Running admits calls, Stopping refuses new ones while the stop in progress drains, Stopped means no caller is inside any
+     *   more.
+     */
     enum class State
     {
         Running,
@@ -592,21 +625,30 @@ class StopGate {
         Stopped,
     };
 
-    /// Admitted calls this thread holds on one gate.
+    /**
+     * @brief Admitted calls this thread holds on one gate.
+     */
     struct ThreadCall {
         const StopGate* gate;
         int             depth;
     };
 
-    /// The gates this thread is inside, one entry each; an entry disappears when
-    /// its depth returns to zero, so no stale key can outlive its gate.
+    /**
+     * @brief The gates this thread is inside, one entry each; an entry disappears when its depth returns to zero, so no stale key can outlive its gate.
+     */
     static std::vector<ThreadCall>& threadCalls() noexcept;
 
-    /// Records one admitted call of this thread; may allocate.
+    /**
+     * @brief Records one admitted call of this thread; may allocate.
+     */
     void enterThreadCall();
-    /// Drops one admitted call of this thread.
+    /**
+     * @brief Drops one admitted call of this thread.
+     */
     void leaveThreadCall() noexcept;
-    /// Admitted calls this thread holds on this gate (0 when it holds none).
+    /**
+     * @brief Admitted calls this thread holds on this gate (0 when it holds none).
+     */
     int threadCallDepth() const noexcept;
 
     mutable std::mutex      mutex_;
@@ -662,7 +704,9 @@ int StopGate::threadCallDepth() const noexcept
 
 } // namespace
 
-/// Token state: owns the subscription and cancels it when the handle dies.
+/**
+ * @brief Token state: owns the subscription and cancels it when the handle dies.
+ */
 struct Subscription::Control {
     explicit Control(std::shared_ptr<SubscriptionState> state) noexcept
       : state_(std::move(state))
@@ -732,23 +776,30 @@ struct EventBus::Impl {
     mutable std::mutex                          error_mutex;
     std::shared_ptr<const EventBusErrorHandler> error_handler; // guarded by error_mutex
 
-    /// Installs (or clears) the error handler.
+    /**
+     * @brief Installs (or clears) the error handler.
+     */
     void setErrorHandler(EventBusErrorHandler handler);
 
-    /// The installed handler, or nullptr; the snapshot stays valid if it is later
-    /// replaced.
+    /**
+     * @brief The installed handler, or nullptr; the snapshot stays valid if it is later replaced.
+     */
     std::shared_ptr<const EventBusErrorHandler> currentErrorHandler() const;
 
-    /// Snapshots the subscriptions that match event, most derived type first (see
-    /// EventBus::publish()); reaped handler closures are destroyed here, outside
-    /// every lock.
+    /**
+     * @brief Snapshots the subscriptions that match event, most derived type first (see EventBus::publish()); reaped handler closures are destroyed here,
+     *   outside every lock.
+     */
     void collectPlan(const Object& event, std::vector<std::shared_ptr<SubscriptionState>>& plan);
 
-    /// Cancels every subscription, then drops the deliveries that are still parked.
+    /**
+     * @brief Cancels every subscription, then drops the deliveries that are still parked.
+     */
     void cancelSubscriptions();
 
-    /// Runs the parked deliveries until the deadline; false when they could not all
-    /// run, so nothing may claim they did.
+    /**
+     * @brief Runs the parked deliveries until the deadline; false when they could not all run, so nothing may claim they did.
+     */
     bool drainPendingDeliveries(MainThreadDispatcher* dispatcher, StopGate::Deadline deadline);
 };
 

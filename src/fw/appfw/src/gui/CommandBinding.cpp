@@ -18,11 +18,13 @@ namespace detail
 namespace
 {
 
-/// Puts a refusal under the command's description, so a greyed item explains itself instead of only naming itself.
-///
-/// @param description The command's own description (may be empty).
-/// @param availability The answer the command gave for this context.
-/// @return The text the item should carry.
+/**
+ * @brief Puts a refusal under the command's description, so a greyed item explains itself instead of only naming itself.
+ *
+ * @param description The command's own description (may be empty).
+ * @param availability The answer the command gave for this context.
+ * @return The text the item should carry.
+ */
 String tooltipText(const String& description, const CommandAvailability& availability)
 {
     if (availability.available || availability.detail.empty()) {

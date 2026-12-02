@@ -22,7 +22,9 @@ using vn::geom::spatial::LineCurved;
 using vn::math::Point3d;
 using vn::math::Vec3d;
 
-/// The same line projection at both precisions the library exports.
+/**
+ * @brief The same line projection at both precisions the library exports.
+ */
 template <vn::math::FP T>
 void checkLineFootAtBothPrecisions()
 {

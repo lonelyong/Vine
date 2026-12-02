@@ -46,7 +46,9 @@ class SphericalSurface : public ElementarySurface<T> {
     using Vector     = vn::math::Vector3<T>;
 
   public:
-    /// Constructs the unit sphere surface at the origin.
+    /**
+     * @brief Constructs the unit sphere surface at the origin.
+     */
     constexpr SphericalSurface() = default;
 
     /**

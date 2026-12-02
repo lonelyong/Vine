@@ -6,7 +6,9 @@ VN_APPFWGUI_NS_BEGIN
 
 
 
-/// Buttons shown in the box: a single button or a preset combination.
+/**
+ * @brief Buttons shown in the box: a single button or a preset combination.
+ */
 enum class MessageBoxButton : uint32_t
 {
     None   = 0,      // No buttons.
@@ -23,7 +25,9 @@ enum class MessageBoxButton : uint32_t
 
 VN_ENABLE_ENUM_FLAGS(MessageBoxButton);
 
-/// Icon displayed in the box.
+/**
+ * @brief Icon displayed in the box.
+ */
 enum class MessageBoxIcon : uint8_t
 {
     None,        // No icon.
@@ -76,18 +80,28 @@ class VN_APPFW_API MessageBox : public Window {
     ~MessageBox() override;
 
   public:
-    /// Message text shown in the box.
+    /**
+     * @brief Message text shown in the box.
+     */
     void   setText(const String& text);
     String text() const;
-    /// Icon displayed in the box.
+    /**
+     * @brief Icon displayed in the box.
+     */
     void           setIcon(MessageBoxIcon icon);
     MessageBoxIcon icon() const;
-    /// Which buttons the box offers (a single preset).
+    /**
+     * @brief Which buttons the box offers (a single preset).
+     */
     void             setButtons(MessageBoxButton buttons);
     MessageBoxButton buttons() const;
-    /// Single button activated by pressing Enter.
+    /**
+     * @brief Single button activated by pressing Enter.
+     */
     void setDefaultButton(MessageBoxButton button);
-    /// Whether an explicit default button has been set.
+    /**
+     * @brief Whether an explicit default button has been set.
+     */
     bool hasDefaultButton() const;
 
   public:

@@ -25,7 +25,9 @@
 namespace
 {
 
-/// 用例用的文档类型：dirty 可设、能数出"析构过几次"，并且能在事件里被读。
+/**
+ * @brief 用例用的文档类型：dirty 可设、能数出"析构过几次"，并且能在事件里被读。
+ */
 class TestDocument : public vn::appfw::Document {
   public:
     TestDocument(vn::String type_id, bool dirty, int* destroyed)
@@ -67,7 +69,9 @@ class TestDocument : public vn::appfw::Document {
     int*       destroyed_ = nullptr;
 };
 
-/// 一个"脏了也能关"的类型：只有它覆写 canClose()（基类的默认是 !isDirty()）。
+/**
+ * @brief 一个"脏了也能关"的类型：只有它覆写 canClose()（基类的默认是 !isDirty()）。
+ */
 class AlwaysCloseableDocument : public TestDocument {
   public:
     using TestDocument::TestDocument;
@@ -80,9 +84,9 @@ class AlwaysCloseableDocument : public TestDocument {
 
 constexpr const char8_t* kType = u8"test";
 
-/// 打开载荷：调用方与类型之间的**私有协议**。派生 Object 只为了一件事：它的 Type 就是登记用的键
-/// （和 EventBus 的订阅同一形状），框架从不看内容。代价是它不再是聚合体（有虚函数），所以用例里的值构造
-/// 要么逐字段赋值、要么走下面的 makePayload()。
+/**
+ * @brief 打开载荷：调用方与类型之间的**私有协议**。派生 Object 只为了一件事：它的 Type 就是登记用的键 （和 EventBus 的订阅同一形状），框架从不看内容。代价是它不再是聚合体（有虚函数），所以用例里的值构造 要么逐字段赋值、要么走下面的 makePayload()。
+ */
 struct TestPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -90,21 +94,27 @@ struct TestPayload : public vn::Object {
     vn::String locator; // 调用方带来的“地址”（真实场景里是 Vfs 的 locator 之类），空 = 没有。
 };
 
-/// 第二种载荷：用来钉“没人登记过这种载荷”。
+/**
+ * @brief 第二种载荷：用来钉“没人登记过这种载荷”。
+ */
 struct OtherPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
     int id = 0;
 };
 
-/// 载荷也能派生：注册一种类型 = 接受它以及它的派生（和 EventBus 投递事件一个规矩）。
+/**
+ * @brief 载荷也能派生：注册一种类型 = 接受它以及它的派生（和 EventBus 投递事件一个规矩）。
+ */
 struct BasePayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
     int base = 0;
 };
 
-/// 更具体的载荷：基类打开器接得住它（拿到的是 `BasePayload&`），但**更具体的登记先试**。
+/**
+ * @brief 更具体的载荷：基类打开器接得住它（拿到的是 `BasePayload&`），但**更具体的登记先试**。
+ */
 struct DerivedPayload : public BasePayload {
     VN_OBJECT_META_DECL;
 
@@ -117,7 +127,9 @@ VN_OBJECT_META_IMPL(OtherPayload, vn::Object)
 VN_OBJECT_META_IMPL(BasePayload, vn::Object)
 VN_OBJECT_META_IMPL(DerivedPayload, BasePayload)
 
-/// 载荷的字段赋値式工厂：派生 Object 之后它不再是聚合体，指定初始化器（.value = …）不再可用。
+/**
+ * @brief 载荷的字段赋値式工厂：派生 Object 之后它不再是聚合体，指定初始化器（.value = …）不再可用。
+ */
 TestPayload makePayload(int value, vn::String locator = vn::String())
 {
     TestPayload payload;
@@ -129,7 +141,9 @@ TestPayload makePayload(int value, vn::String locator = vn::String())
 /// 拷贝计数放在文件级可变变量上（不是载荷的成员）：挪动/返回载荷不会把计数挪走，只有真的拷一份才会加。
 int s_payload_copies = 0;
 
-/// 一个会计数的载荷：用来钉“**框架不替任何人拷贝载荷**”。
+/**
+ * @brief 一个会计数的载荷：用来钉“**框架不替任何人拷贝载荷**”。
+ */
 struct CountedPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -141,7 +155,9 @@ struct CountedPayload : public vn::Object {
       : value(v)
     {}
 
-    /// 只有拷贝构造计数：框架要是偷偷留了一份，就正好在这里露出来。
+    /**
+     * @brief 只有拷贝构造计数：框架要是偷偷留了一份，就正好在这里露出来。
+     */
     CountedPayload(const CountedPayload& other)
       : vn::Object(other)
       , value(other.value)
@@ -152,7 +168,9 @@ struct CountedPayload : public vn::Object {
 
 VN_OBJECT_META_IMPL(CountedPayload, vn::Object)
 
-/// 一个会记下来源、并且真的能 save() 的类型：钉住 source()/save() 这条线。
+/**
+ * @brief 一个会记下来源、并且真的能 save() 的类型：钉住 source()/save() 这条线。
+ */
 class SavingDocument : public TestDocument {
   public:
     SavingDocument(vn::String type_id, int* saves)
@@ -169,7 +187,9 @@ class SavingDocument : public TestDocument {
         return true;
     }
 
-    /// 真实类型在自己的 open 工厂里调 setSource()（protected）；用例用它模拟那一步。
+    /**
+     * @brief 真实类型在自己的 open 工厂里调 setSource()（protected）；用例用它模拟那一步。
+     */
     void adoptSource(vn::appfw::DocumentSource source)
     {
         setSource(std::move(source));
@@ -179,7 +199,9 @@ class SavingDocument : public TestDocument {
     int* saves_ = nullptr;
 };
 
-/// 一个注册项：id + 显示名 + 一个造 TestDocument 的工厂（dirty / 析构计数器可配）。
+/**
+ * @brief 一个注册项：id + 显示名 + 一个造 TestDocument 的工厂（dirty / 析构计数器可配）。
+ */
 vn::appfw::DocumentTypeRegistration testTypeRegistration(bool dirty, int* destroyed, const vn::String& type_id = kType)
 {
     vn::appfw::DocumentTypeRegistration registration;
@@ -195,7 +217,9 @@ bool registerTestType(vn::appfw::DocumentManager& manager, bool dirty, int* dest
     return manager.registerType(testTypeRegistration(dirty, destroyed));
 }
 
-/// 一个标题可设的文档：查找用例需要“同名 / 标题恰好是另一个类型 id”这类情形。
+/**
+ * @brief 一个标题可设的文档：查找用例需要“同名 / 标题恰好是另一个类型 id”这类情形。
+ */
 class NamedDocument final : public vn::appfw::Document {
   public:
     NamedDocument(vn::String type_id, vn::String title)
@@ -223,7 +247,9 @@ class NamedDocument final : public vn::appfw::Document {
     vn::String title_;
 };
 
-/// 登记一个工厂只建 NamedDocument（标题固定）的类型。
+/**
+ * @brief 登记一个工厂只建 NamedDocument（标题固定）的类型。
+ */
 bool registerNamedType(vn::appfw::DocumentManager& manager, const vn::String& type_id, const vn::String& title)
 {
     vn::appfw::DocumentTypeRegistration registration;

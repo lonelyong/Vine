@@ -22,8 +22,10 @@ std::string_view toUtf8View(const String& s) noexcept
     return { reinterpret_cast<const char*>(s.data()), s.size() };
 }
 
-/// Fires one event without letting a handler's exception reach the manager (a handler is user code: see the class
-/// note, and CommandManager for the same wrapper).
+/**
+ * @brief Fires one event without letting a handler's exception reach the manager (a handler is user code: see the class note, and CommandManager for the same
+ *   wrapper).
+ */
 void fireEvent(Event<DocumentManager, DocumentEventArgs>& event, DocumentManager& owner, DocumentEventArgs& args)
 {
     try {
@@ -37,7 +39,9 @@ void fireEvent(Event<DocumentManager, DocumentEventArgs>& event, DocumentManager
     }
 }
 
-/// One registered type: what to show for it, who registered it and how to make one.
+/**
+ * @brief One registered type: what to show for it, who registered it and how to make one.
+ */
 struct DocumentType {
     String                     display_name;
     String                     description;
@@ -46,7 +50,9 @@ struct DocumentType {
     std::function<Document*()> create; // May be empty: a type that can only be opened.
 };
 
-/// How specific a registered payload type is: its depth in its own chain (Object::desc() is 0).
+/**
+ * @brief How specific a registered payload type is: its depth in its own chain (Object::desc() is 0).
+ */
 std::size_t payloadDepth(TypeId payload_type) noexcept
 {
     // Only ancestors of a payload can match it (see the match in open()), so the deeper the registered type, the
@@ -58,7 +64,9 @@ std::size_t payloadDepth(TypeId payload_type) noexcept
     return depth;
 }
 
-/// One registered opener: the payload type it takes, how it is ordered, and how it builds a document.
+/**
+ * @brief One registered opener: the payload type it takes, how it is ordered, and how it builds a document.
+ */
 struct Opener {
     String                                          type_id;
     TypeId                                          payload_type;      // The key: the payload's own type metadata.
@@ -103,7 +111,9 @@ struct DocumentManager::Impl {
         return std::find_if(documents.begin(), documents.end(), [document](const std::unique_ptr<Document>& held) { return held.get() == document; });
     }
 
-    /// 一个文档进集合的唯一入口：create() 与 openPayload() 都把校验过的实例交给它（保证两者的行为一致）。
+    /**
+     * @brief 一个文档进集合的唯一入口：create() 与 openPayload() 都把校验过的实例交给它（保证两者的行为一致）。
+     */
     Document* adopt(std::unique_ptr<Document> created, const String& type_id, const String& origin);
 };
 
@@ -221,8 +231,10 @@ Document* DocumentManager::open(raw_ptr<const Object> payload)
     // in the unlikely case of two modules having ended up with two Type objects for the same payload type.
     const Type* payload_type = payload->getType();
 
-    /// A candidate is an INDEX into d->openers, never a pointer into it: user code runs below (refine, open), and
-    /// registerOpener() appends to that vector, which reallocates it and would leave a pointer dangling mid-call.
+    /**
+     * @brief A candidate is an INDEX into d->openers, never a pointer into it: user code runs below (refine, open), and registerOpener() appends to that
+     *   vector, which reallocates it and would leave a pointer dangling mid-call.
+     */
     struct Candidate {
         std::size_t order;
         int         score;

@@ -50,7 +50,9 @@ struct ConsoleUserIO::StdinReader {
     bool                  cancelled = false; // The waiting read was cancelled.
     vn::async::AsyncEvent line_ready;        // A line arrived, or the stream ended.
 
-    /// Moves the outcome of one blocking read into this state and wakes the reader.
+    /**
+     * @brief Moves the outcome of one blocking read into this state and wakes the reader.
+     */
     void push(std::string line, bool at_eof, bool broken)
     {
         {

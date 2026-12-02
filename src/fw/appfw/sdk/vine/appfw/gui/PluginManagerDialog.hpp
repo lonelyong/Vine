@@ -34,34 +34,48 @@ class VN_APPFW_API PluginManagerDialog : public Window {
     ~PluginManagerDialog() override;
 
   public:
-    /// Rebuilds the plugin list from the manager (the discovery list as it is now).
+    /**
+     * @brief Rebuilds the plugin list from the manager (the discovery list as it is now).
+     */
     void refresh();
 
   private:
-    /// Walks the plugin locations again, then rebuilds the list.
-    ///
-    /// The difference from refresh(): a scan is what notices a registration file or a library that appeared or
-    /// disappeared, while refresh() only re-reads the state of what was already discovered.
+    /**
+     * @brief Walks the plugin locations again, then rebuilds the list.
+     *
+     * The difference from refresh(): a scan is what notices a registration file or a library that appeared or
+     * disappeared, while refresh() only re-reads the state of what was already discovered.
+     */
     void rescanAndRefresh();
 
-    /// Opens a file picker and loads the selected plugin library.
+    /**
+     * @brief Opens a file picker and loads the selected plugin library.
+     */
     void loadPlugin();
 
-    /// Opens a picker and registers the selected plugin location.
-    ///
-    /// @param scope     Scope to register in: PluginScope::User needs no privileges,
-    ///                  PluginScope::AllUsers needs administrator rights.
-    /// @param directory true: pick a directory of libraries; false: pick one library file. One native picker cannot
-    ///                  return both, and PluginManager::installPlugin() accepts either location.
+    /**
+     * @brief Opens a picker and registers the selected plugin location.
+     *
+     * @param scope     Scope to register in: PluginScope::User needs no privileges,
+     *                  PluginScope::AllUsers needs administrator rights.
+     * @param directory true: pick a directory of libraries; false: pick one library file. One native picker cannot
+     *                  return both, and PluginManager::installPlugin() accepts either location.
+     */
     void installPlugin(vn::appfw::PluginScope scope, bool directory);
 
-    /// Removes the registered location the selected plugin was discovered from.
+    /**
+     * @brief Removes the registered location the selected plugin was discovered from.
+     */
     void uninstallSelectedPlugin();
 
-    /// Enables or disables the selected plugin and persists the preference.
+    /**
+     * @brief Enables or disables the selected plugin and persists the preference.
+     */
     void togglePluginEnabled();
 
-    /// Fills the right-hand detail page for the given plugin (empty hides it).
+    /**
+     * @brief Fills the right-hand detail page for the given plugin (empty hides it).
+     */
     void showDetail(const vn::String& name);
 
   private:

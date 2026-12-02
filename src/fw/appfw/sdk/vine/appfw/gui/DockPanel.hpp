@@ -75,7 +75,9 @@ class VN_APPFW_API DockPanel : public Control {
     void restore();
 
   protected:
-    /// Override to intercept close. Return false to veto.
+    /**
+     * @brief Override to intercept close. Return false to veto.
+     */
     virtual bool onClosing();
 
   private:

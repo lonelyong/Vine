@@ -54,16 +54,18 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
       , options_(options)
     {}
 
-    /// Arms a wakeup at 'delay' from now, then picks up in afterWakeup().
-    ///
-    /// One-shot, never periodic: the reporter wakes exactly when a line is due, and an operation
-    /// that reports nothing while it runs costs one wakeup per show delay and nothing else. Static
-    /// because the frame outlives the caller and keeps the state alive by itself.
-    ///
-    /// @param impl State to wake up.
-    /// @param generation Generation the state had when the wakeup was armed; a stale one is a
-    ///                   no-op, which is how stop() silences a wakeup that is already in flight.
-    /// @param delay How long to sleep before reporting back.
+    /**
+     * @brief Arms a wakeup at 'delay' from now, then picks up in afterWakeup().
+     *
+     * One-shot, never periodic: the reporter wakes exactly when a line is due, and an operation
+     * that reports nothing while it runs costs one wakeup per show delay and nothing else. Static
+     * because the frame outlives the caller and keeps the state alive by itself.
+     *
+     * @param impl State to wake up.
+     * @param generation Generation the state had when the wakeup was armed; a stale one is a
+     *                   no-op, which is how stop() silences a wakeup that is already in flight.
+     * @param delay How long to sleep before reporting back.
+     */
     static vn::async::DetachedTask wakeupAfter(std::shared_ptr<Impl> impl, std::uint64_t generation, WakeupDelay delay)
     {
         co_await vn::async::sleepFor(delay);
@@ -71,7 +73,9 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
         impl->afterWakeup(generation);
     }
 
-    /// Handles one change notification; runs on whichever thread changed the state.
+    /**
+     * @brief Handles one change notification; runs on whichever thread changed the state.
+     */
     void onChanged()
     {
         Refresh update;
@@ -88,12 +92,14 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
         arm(update.delay);
     }
 
-    /// Picks up after a wakeup; runs on the shared timer thread.
-    ///
-    /// The state is re-checked rather than trusted: the wakeup may have been armed before the
-    /// operation ended, or belongs to a reporter that has been stopped since.
-    ///
-    /// @param generation Generation the wakeup was armed for.
+    /**
+     * @brief Picks up after a wakeup; runs on the shared timer thread.
+     *
+     * The state is re-checked rather than trusted: the wakeup may have been armed before the
+     * operation ended, or belongs to a reporter that has been stopped since.
+     *
+     * @param generation Generation the wakeup was armed for.
+     */
     void afterWakeup(std::uint64_t generation)
     {
         Refresh update;
@@ -110,7 +116,9 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
         arm(update.delay);
     }
 
-    /// What one reconciliation found: the line that is due, and when to look again.
+    /**
+     * @brief What one reconciliation found: the line that is due, and when to look again.
+     */
     struct Refresh {
         /// Line to write, if one is due; empty when the printed state is current.
         std::optional<String> line;
@@ -119,13 +127,15 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
         std::optional<WakeupDelay> delay;
     };
 
-    /// Reconciles the printed line with the registry.
-    ///
-    /// Produces the line instead of writing it: the caller writes it after releasing the state lock, so a
-    /// slow sink cannot hold up a progress report or a stop().
-    ///
-    /// @param now Current time.
-    /// @return The line that is due, if any, and when to look again.
+    /**
+     * @brief Reconciles the printed line with the registry.
+     *
+     * Produces the line instead of writing it: the caller writes it after releasing the state lock, so a
+     * slow sink cannot hold up a progress report or a stop().
+     *
+     * @param now Current time.
+     * @return The line that is due, if any, and when to look again.
+     */
     Refresh refresh(std::chrono::steady_clock::time_point now)
     {
         const auto current = ProgressHost::currentSnapshot();
@@ -181,12 +191,14 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
         return Refresh{ lineFor(percent, label), std::nullopt };
     }
 
-    /// Starts a wakeup for 'delay' unless one is already in flight.
-    ///
-    /// The task is created after the lock is released: a wakeup whose delay is already up may run
-    /// on the timer thread at once, and it needs the same lock to look at the state.
-    ///
-    /// @param delay How long to wait, or nothing when no wakeup is needed.
+    /**
+     * @brief Starts a wakeup for 'delay' unless one is already in flight.
+     *
+     * The task is created after the lock is released: a wakeup whose delay is already up may run
+     * on the timer thread at once, and it needs the same lock to look at the state.
+     *
+     * @param delay How long to wait, or nothing when no wakeup is needed.
+     */
     void arm(const std::optional<WakeupDelay>& delay)
     {
         if (!delay) {
@@ -206,13 +218,15 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
         wakeupAfter(shared_from_this(), generation, *delay);
     }
 
-    /// Writes one line through the sink, outside every state lock.
-    ///
-    /// The write gate is what keeps "nothing is written once stop() returns" true now that the sink runs
-    /// outside the state lock: stop() takes the same gate after it flipped the flag, so a write that is
-    /// already running finishes before stop() returns, and one that starts later sees the flag.
-    ///
-    /// @param line Line to write; nothing when no line is due.
+    /**
+     * @brief Writes one line through the sink, outside every state lock.
+     *
+     * The write gate is what keeps "nothing is written once stop() returns" true now that the sink runs
+     * outside the state lock: stop() takes the same gate after it flipped the flag, so a write that is
+     * already running finishes before stop() returns, and one that starts later sees the flag.
+     *
+     * @param line Line to write; nothing when no line is due.
+     */
     void write(const std::optional<String>& line)
     {
         if (!line) {

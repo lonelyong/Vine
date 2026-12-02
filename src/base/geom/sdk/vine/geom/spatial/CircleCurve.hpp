@@ -47,7 +47,9 @@ class CircleCurve : public ConicCurve<T> {
     using ConicCurve<T>::yAxis;
 
   public:
-    /// Constructs a unit circle at the origin in the XY plane.
+    /**
+     * @brief Constructs a unit circle at the origin in the XY plane.
+     */
     constexpr CircleCurve() = default;
 
     /**

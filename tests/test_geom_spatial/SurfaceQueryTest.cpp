@@ -35,7 +35,9 @@ using vn::math::Vec3d;
 /// The distances in these cases are exact integers, so a projection that only lands near the minimum is visible.
 constexpr double kPlaneTolerance = 1e-8;
 
-/// The same ray through a sphere at both precisions the library exports.
+/**
+ * @brief The same ray through a sphere at both precisions the library exports.
+ */
 template <vn::math::FP T>
 void checkSphereRayAtBothPrecisions()
 {

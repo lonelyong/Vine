@@ -28,7 +28,9 @@ using vn::math::Vec3f;
 namespace
 {
 
-/// @brief A triangle-list leaf at @p x (one primitive, positions only).
+/**
+ * @brief @brief A triangle-list leaf at @p x (one primitive, positions only).
+ */
 GeometryPtr triangleAt(double x)
 {
     auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());

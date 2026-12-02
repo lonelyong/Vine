@@ -46,7 +46,9 @@ VN_OBJECT_META_IMPL(Backstage, Window)
 namespace
 {
 
-/// @brief Converts the framework's UTF-16 string to Qt.
+/**
+ * @brief @brief Converts the framework's UTF-16 string to Qt.
+ */
 QString toQString(const String& text)
 {
     return QString::fromStdU16String(text.toUtf16());
@@ -58,7 +60,9 @@ constexpr int kRailWidth = 240;
 /// @brief Row height of one navigation entry or one command row; fixed so both columns share a rhythm.
 constexpr int kNavRowHeight = 40;
 
-/// @brief Icon slot of one navigation row, one command row and the rail's back button.
+/**
+ * @brief @brief Icon slot of one navigation row, one command row and the rail's back button.
+ */
 const QSize kRailIconSize(20, 20);
 
 /// @brief Cap of the item column inside a page.
@@ -310,7 +314,9 @@ class BackstageWindow final : public QWidget {
     /// @brief Fired after the window was hidden.
     std::function<void()> hidden;
 
-    /// @brief Places and sizes the window over the main window's client area.
+    /**
+     * @brief @brief Places and sizes the window over the main window's client area.
+     */
     void syncToMainWindow()
     {
         if (main_window_ == nullptr || !main_window_->isVisible()) {
@@ -477,7 +483,9 @@ class BackstageWindow final : public QWidget {
 } // namespace
 
 struct BackstagePage::Impl : public ControlData {
-    /// One added item: its action (identity) and the button the page built for it.
+    /**
+     * @brief One added item: its action (identity) and the button the page built for it.
+     */
     struct ItemEntry {
         RibbonAction* action  = nullptr;
         QToolButton*  button  = nullptr;
@@ -774,7 +782,9 @@ inline auto BackstagePage::dptr() const -> const Impl*
 namespace
 {
 
-/// One registered page: the logical model the navigation and the content stack are derived from.
+/**
+ * @brief One registered page: the logical model the navigation and the content stack are derived from.
+ */
 struct PageEntry {
     BackstagePage*       page     = nullptr;
     QListWidgetItem*     nav_item = nullptr;
@@ -784,13 +794,17 @@ struct PageEntry {
     bool                 visible = true;
 };
 
-/// @brief Whether the page must stay in the terminal suffix.
+/**
+ * @brief @brief Whether the page must stay in the terminal suffix.
+ */
 bool isTerminal(const BackstagePage* page)
 {
     return page != nullptr && testFlag(page->policy(), BackstagePagePolicy::Terminal);
 }
 
-/// @brief Index of the first terminal page, or the list size when there is none.
+/**
+ * @brief @brief Index of the first terminal page, or the list size when there is none.
+ */
 int terminalBegin(const std::vector<PageEntry>& placed)
 {
     for (int i = 0; i < (int)placed.size(); ++i) {
@@ -801,14 +815,16 @@ int terminalBegin(const std::vector<PageEntry>& placed)
     return (int)placed.size();
 }
 
-/// @brief Append index for a role: role-bearing pages sort by role value among themselves.
-///
-/// Role-less pages are transparent for this scan: a role only orders against other roles.
-///
-/// @param placed         Already placed entries.
-/// @param role           Role of the page being placed, or None.
-/// @param terminal_begin Index of the first terminal page.
-/// @return Insertion index in [0, terminal_begin].
+/**
+ * @brief @brief Append index for a role: role-bearing pages sort by role value among themselves.
+ *
+ * Role-less pages are transparent for this scan: a role only orders against other roles.
+ *
+ * @param placed         Already placed entries.
+ * @param role           Role of the page being placed, or None.
+ * @param terminal_begin Index of the first terminal page.
+ * @return Insertion index in [0, terminal_begin].
+ */
 int appendIndexForRole(const std::vector<PageEntry>& placed, BackstagePageRole role, int terminal_begin)
 {
     if (role == BackstagePageRole::None) {
@@ -827,21 +843,25 @@ int appendIndexForRole(const std::vector<PageEntry>& placed, BackstagePageRole r
     return terminal_begin;
 }
 
-/// @brief Where a page goes in the current logical order, and why.
+/**
+ * @brief @brief Where a page goes in the current logical order, and why.
+ */
 struct Resolved {
     int                  index  = -1;
     BackstagePlaceStatus status = BackstagePlaceStatus::Placed;
 };
 
-/// @brief Resolves one page against the pages placed before it (registration order).
-///
-/// This is the rule RibbonBar resolves tabs with, applied to pages: anchors only look backwards, so
-/// the resolution is a single pass and cannot form a cycle.
-///
-/// @param placed    Entries placed so far, in logical order.
-/// @param page      Page being placed.
-/// @param placement Placement request of that page.
-/// @return The insertion index and the status to report.
+/**
+ * @brief @brief Resolves one page against the pages placed before it (registration order).
+ *
+ * This is the rule RibbonBar resolves tabs with, applied to pages: anchors only look backwards, so
+ * the resolution is a single pass and cannot form a cycle.
+ *
+ * @param placed    Entries placed so far, in logical order.
+ * @param page      Page being placed.
+ * @param placement Placement request of that page.
+ * @return The insertion index and the status to report.
+ */
 Resolved resolvePage(const std::vector<PageEntry>& placed, const BackstagePage* page, const BackstagePlacement& placement)
 {
     if (isTerminal(page)) {
@@ -922,7 +942,9 @@ struct Backstage::Impl : public WindowData {
     QLabel*          title          = nullptr;
     EventArgs        args;
 
-    /// @return The index of @p page in the stable page order, or -1.
+    /**
+     * @return The index of @p page in the stable page order, or -1.
+     */
     int indexOf(const BackstagePage* page) const
     {
         for (size_t i = 0; i < pages.size(); ++i) {
@@ -933,7 +955,9 @@ struct Backstage::Impl : public WindowData {
         return -1;
     }
 
-    /// @brief Picks the next visible page after @p from (wrapping), or clears the selection.
+    /**
+     * @brief @brief Picks the next visible page after @p from (wrapping), or clears the selection.
+     */
     void selectNextVisible(int from)
     {
         const int count = (int)pages.size();

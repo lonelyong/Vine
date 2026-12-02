@@ -50,7 +50,9 @@ enum class TypeKind
 
 class VN_CORE_API Type final {
   private:
-    /// Distinguishes the constructor only the registry may call (see obtain()); it skips the lookup by design.
+    /**
+     * @brief Distinguishes the constructor only the registry may call (see obtain()); it skips the lookup by design.
+     */
     struct RegisteredTag
     {};
 

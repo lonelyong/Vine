@@ -32,13 +32,17 @@ using vn::system::Process;
 namespace
 {
 
-/// The UTF-8 bytes of a String, for gtest messages and std::string comparisons only.
+/**
+ * @brief The UTF-8 bytes of a String, for gtest messages and std::string comparisons only.
+ */
 std::string narrow(const String& text)
 {
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 }
 
-/// The spelling a log or a test message prints for a kind.
+/**
+ * @brief The spelling a log or a test message prints for a kind.
+ */
 const char* kindText(DiskKind kind)
 {
     switch (kind) {

@@ -49,8 +49,10 @@ class HeadlessBackend : public RenderBackend {
         ok = up = false;
     }
 
-    /// A BORROWED device is up unless a case says otherwise (see RenderDevice::initialized): an engine attaches
-    /// to a device its creator brought up, and never brings one up itself.
+    /**
+     * @brief A BORROWED device is up unless a case says otherwise (see RenderDevice::initialized): an engine attaches to a device its creator brought up, and
+     *   never brings one up itself.
+     */
     [[nodiscard]] bool initialized() const noexcept override
     {
         return up;
@@ -61,7 +63,9 @@ class HeadlessBackend : public RenderBackend {
         return *this;
     }
 
-    /// The answer that makes this device windowless, counted: it presents nothing, through anything.
+    /**
+     * @brief The answer that makes this device windowless, counted: it presents nothing, through anything.
+     */
     [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(void* native_handle, SurfaceTargetResult* why = nullptr) override
     {
         ++targets_asked;
@@ -85,8 +89,10 @@ class HeadlessBackend : public RenderBackend {
         return present_to != nullptr ? present_to->present() : PresentOutcome::Skipped;
     }
 
-    /// The warm-up half of the frame contract (see RenderFrameExecutor::prepareFrame): it records the value it was
-    /// handed - which is what the case compares - and says nothing was executed.
+    /**
+     * @brief The warm-up half of the frame contract (see RenderFrameExecutor::prepareFrame): it records the value it was handed - which is what the case
+     *   compares - and says nothing was executed.
+     */
     [[nodiscard]] PrepareReport prepareFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr) override
     {
         ++prepares;
@@ -101,7 +107,9 @@ class HeadlessBackend : public RenderBackend {
     void setRenderTarget(RenderTarget*) override
     {}
 
-    /// A content release is a device announcement: this double records it like the real backend dispatches it.
+    /**
+     * @brief A content release is a device announcement: this double records it like the real backend dispatches it.
+     */
     bool releaseContent(raw_ptr<const vn::Object> content) override
     {
         if (content == nullptr) {
@@ -112,7 +120,9 @@ class HeadlessBackend : public RenderBackend {
         return true;
     }
 
-    /// Answers the capability the frame path is driven by: this double honours every target it is handed.
+    /**
+     * @brief Answers the capability the frame path is driven by: this double honours every target it is handed.
+     */
     [[nodiscard]] Capabilities capabilities() const noexcept override
     {
         return Capabilities{ .render_targets = true };
@@ -158,7 +168,9 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
         up = false;
     }
 
-    /// Whether this device is up (see RenderDevice::initialized): its creator brings it up, the engine borrows it.
+    /**
+     * @brief Whether this device is up (see RenderDevice::initialized): its creator brings it up, the engine borrows it.
+     */
     [[nodiscard]] bool initialized() const noexcept override
     {
         return up;
@@ -202,7 +214,9 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
     void setRenderTarget(RenderTarget*) override
     {}
 
-    /// This device presents (it has a window half) and honours the targets a pass names.
+    /**
+     * @brief This device presents (it has a window half) and honours the targets a pass names.
+     */
     [[nodiscard]] Capabilities capabilities() const noexcept override
     {
         return Capabilities{ .render_targets = true, .presentation = true };
@@ -304,8 +318,9 @@ class FleetBackend : public RenderBackend {
         up = false;
     }
 
-    /// Whether this device is up (see RenderDevice::initialized): one device, several engines - none of them drives
-    /// this.
+    /**
+     * @brief Whether this device is up (see RenderDevice::initialized): one device, several engines - none of them drives this.
+     */
     [[nodiscard]] bool initialized() const noexcept override
     {
         return up;

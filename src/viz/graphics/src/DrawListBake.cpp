@@ -14,26 +14,30 @@ namespace detail
 namespace
 {
 
-/// @brief ONE leaf's own bound as the node states it, and the frame it stated it in.
-///
-/// @details
-/// - The engine's leaf answers in its own frame (`Geometry::subtreeBounds`), and so does any node that can; that box is
-///   what every ancestor is folded from, and it survives a placement edit untouched.
-/// - A leaf the engine cannot see inside (a Geometry subclass that places itself in ways only it knows) answers in
-///   WORLD space only. That answer is kept as a value and the FOLD converts it (see foldRow) - it cannot be converted
-///   here, because the row's own placement is what the fold computes.
-/// - A leaf that cannot state a bound at all is UNCULLABLE rather than contributing an empty box, which would quietly
-///   drop everything above it.
+/**
+ * @brief @brief ONE leaf's own bound as the node states it, and the frame it stated it in.
+ *
+ * @details
+ * - The engine's leaf answers in its own frame (`Geometry::subtreeBounds`), and so does any node that can; that box is
+ *   what every ancestor is folded from, and it survives a placement edit untouched.
+ * - A leaf the engine cannot see inside (a Geometry subclass that places itself in ways only it knows) answers in
+ *   WORLD space only. That answer is kept as a value and the FOLD converts it (see foldRow) - it cannot be converted
+ *   here, because the row's own placement is what the fold computes.
+ * - A leaf that cannot state a bound at all is UNCULLABLE rather than contributing an empty box, which would quietly
+ *   drop everything above it.
+ */
 struct LeafBox {
     std::optional<Aabbd> local{};            ///< The answer in the leaf's own frame, when it stated one there.
     std::optional<Aabbd> world{};            ///< The answer in world space, when that is the only frame it can use.
     bool                 unbounded{ false }; ///< No box can be trusted for this leaf.
 };
 
-/// @brief Reads @p node's own bound.
-///
-/// @param node The leaf to read.
-/// @return The box and the frame it was stated in (see LeafBox).
+/**
+ * @brief @brief Reads @p node's own bound.
+ *
+ * @param node The leaf to read.
+ * @return The box and the frame it was stated in (see LeafBox).
+ */
 LeafBox readLeafBox(const Node& node)
 {
     Aabbd local = Aabbd::empty();
@@ -47,15 +51,17 @@ LeafBox readLeafBox(const Node& node)
     return LeafBox{ std::nullopt, world, false };
 }
 
-/// @brief Writes @p box into @p body and says whether that changed anything the fold depends on.
-///
-/// @details
-/// - It writes only the body side. The resolved box is the FOLD's derivation (see foldRow), which is what keeps
-///   `Row::resolved` a value with one writer.
-///
-/// @param body The leaf's own body facts.
-/// @param box  The bound read from the node.
-/// @return true when the own box or its cullability moved, so the rows above it have to be folded again.
+/**
+ * @brief @brief Writes @p box into @p body and says whether that changed anything the fold depends on.
+ *
+ * @details
+ * - It writes only the body side. The resolved box is the FOLD's derivation (see foldRow), which is what keeps
+ *   `Row::resolved` a value with one writer.
+ *
+ * @param body The leaf's own body facts.
+ * @param box  The bound read from the node.
+ * @return true when the own box or its cullability moved, so the rows above it have to be folded again.
+ */
 bool recordLeafBox(RowOwn::Body& body, const LeafBox& box)
 {
     if (body.local_box == box.local && body.world_box == box.world && body.unbounded == box.unbounded) {
@@ -67,19 +73,21 @@ bool recordLeafBox(RowOwn::Body& body, const LeafBox& box)
     return true;
 }
 
-/// @brief Stores the fold's answer for one row, moving the row's serial only when the answer actually moved.
-///
-/// @details
-/// - THE ONLY WAY THE RESOLVED SIDE IS WRITTEN, which is what makes `Row::resolved_serial` truthful: a row whose
-///   re-fold produced the same facts keeps the number it was published with, so its chunk can be shared - and a row
-///   whose facts moved gets a new one, so its chunk cannot (see `SceneSnapshot::makeSceneSnapshot`).
-/// - Comparing BEFORE storing is the point, not an optimisation: the incremental path re-derives a whole subtree for
-///   one edit, and most of that subtree usually did not move. Without the comparison a single edit would cost the
-///   sharing of every chunk it touched.
-///
-/// @param bake The table the answer belongs to (its counter numbers the rows).
-/// @param row  The row to store into.
-/// @param next The facts the fold just derived; consumed.
+/**
+ * @brief @brief Stores the fold's answer for one row, moving the row's serial only when the answer actually moved.
+ *
+ * @details
+ * - THE ONLY WAY THE RESOLVED SIDE IS WRITTEN, which is what makes `Row::resolved_serial` truthful: a row whose
+ *   re-fold produced the same facts keeps the number it was published with, so its chunk can be shared - and a row
+ *   whose facts moved gets a new one, so its chunk cannot (see `SceneSnapshot::makeSceneSnapshot`).
+ * - Comparing BEFORE storing is the point, not an optimisation: the incremental path re-derives a whole subtree for
+ *   one edit, and most of that subtree usually did not move. Without the comparison a single edit would cost the
+ *   sharing of every chunk it touched.
+ *
+ * @param bake The table the answer belongs to (its counter numbers the rows).
+ * @param row  The row to store into.
+ * @param next The facts the fold just derived; consumed.
+ */
 void storeResolved(SceneBake& bake, Row& row, ResolvedRow&& next) noexcept
 {
     if (row.resolved == next) {
@@ -89,11 +97,13 @@ void storeResolved(SceneBake& bake, Row& row, ResolvedRow&& next) noexcept
     row.resolved_serial = bake.next_serial++;
 }
 
-/// @brief Replays the fold for one row given what it inherits, and recurses into its children.
-///
-/// @param bake   The table being folded.
-/// @param index  The row to fold (the root of the subtree being re-derived).
-/// @param parent What the row inherits: the PARENT's resolved row, verbatim (see ResolvedRow).
+/**
+ * @brief @brief Replays the fold for one row given what it inherits, and recurses into its children.
+ *
+ * @param bake   The table being folded.
+ * @param index  The row to fold (the root of the subtree being re-derived).
+ * @param parent What the row inherits: the PARENT's resolved row, verbatim (see ResolvedRow).
+ */
 void foldDown(SceneBake& bake, std::uint32_t index, const ResolvedRow& parent)
 {
     Row& row = bake.rows[index];
@@ -137,16 +147,18 @@ void foldDown(SceneBake& bake, std::uint32_t index, const ResolvedRow& parent)
     }
 }
 
-/// @brief Recomputes ONE row's boxes and union from its children's rows, which must already be folded.
-///
-/// @details
-/// - A box climbs: a row's own box is its leaf answer or the union of its children's, so the fold is bottom-up and
-///   stops nowhere in particular. Keeping the one-row step separate is what lets an edit re-derive the EDITED subtree
-///   in full and then walk the ancestors, each with this step alone (see resolveSubtree) - instead of re-walking the
-///   ancestors' whole subtrees, which is what a per-frame edit would pay on a robot leg.
-///
-/// @param bake  The table containing @p index.
-/// @param index The row to re-derive (its children are read, never written).
+/**
+ * @brief @brief Recomputes ONE row's boxes and union from its children's rows, which must already be folded.
+ *
+ * @details
+ * - A box climbs: a row's own box is its leaf answer or the union of its children's, so the fold is bottom-up and
+ *   stops nowhere in particular. Keeping the one-row step separate is what lets an edit re-derive the EDITED subtree
+ *   in full and then walk the ancestors, each with this step alone (see resolveSubtree) - instead of re-walking the
+ *   ancestors' whole subtrees, which is what a per-frame edit would pay on a robot leg.
+ *
+ * @param bake  The table containing @p index.
+ * @param index The row to re-derive (its children are read, never written).
+ */
 void foldRow(SceneBake& bake, std::uint32_t index)
 {
     const std::uint32_t end = bake.rows[index].links.end;
@@ -206,7 +218,9 @@ void foldRow(SceneBake& bake, std::uint32_t index)
     storeResolved(bake, row, std::move(next));
 }
 
-/// @brief Recomputes one subtree's boxes and layer unions bottom-up.
+/**
+ * @brief @brief Recomputes one subtree's boxes and layer unions bottom-up.
+ */
 void foldUp(SceneBake& bake, std::uint32_t index)
 {
     const std::uint32_t end = bake.rows[index].links.end;
@@ -218,19 +232,21 @@ void foldUp(SceneBake& bake, std::uint32_t index)
     foldRow(bake, index);
 }
 
-/// @brief Reads @p node's own facts: the row's half of the fold, and the only place a node is read for one.
-///
-/// @details
-/// - A FRESH VALUE, never a merge: the caller stores it as it is, so a field added to `RowOwn` can never survive an
-///   edit because somebody forgot to extend a reset list.
-/// - A drawable's draws are resolved here - its per-primitive material and program, the visible instance range -
-///   because this is the one place the geometry is read: a publication then carries the answer and never touches the
-///   live object.
-/// - The leaf's bound is read here too (see readLeafBox); a container states none, because its box is the union the
-///   fold derives from its children.
-///
-/// @param node The node to read.
-/// @return The node's own facts (see RowOwn).
+/**
+ * @brief @brief Reads @p node's own facts: the row's half of the fold, and the only place a node is read for one.
+ *
+ * @details
+ * - A FRESH VALUE, never a merge: the caller stores it as it is, so a field added to `RowOwn` can never survive an
+ *   edit because somebody forgot to extend a reset list.
+ * - A drawable's draws are resolved here - its per-primitive material and program, the visible instance range -
+ *   because this is the one place the geometry is read: a publication then carries the answer and never touches the
+ *   live object.
+ * - The leaf's bound is read here too (see readLeafBox); a container states none, because its box is the union the
+ *   fold derives from its children.
+ *
+ * @param node The node to read.
+ * @return The node's own facts (see RowOwn).
+ */
 RowOwn readRowOwn(const Node& node)
 {
     RowOwn own;

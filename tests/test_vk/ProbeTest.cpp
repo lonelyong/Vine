@@ -106,7 +106,9 @@ void main()
     return program;
 }
 
-/// @brief Builds a triangle in clip space, indexed, as the one primitive of its geometry.
+/**
+ * @brief @brief Builds a triangle in clip space, indexed, as the one primitive of its geometry.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
@@ -128,7 +130,9 @@ void main()
     return geometry;
 }
 
-/// @brief A frame with ONE window pass (target null = the default framebuffer the frame is presented through).
+/**
+ * @brief @brief A frame with ONE window pass (target null = the default framebuffer the frame is presented through).
+ */
 [[nodiscard]] FrameDescription windowFrame()
 {
     const intrusive_ptr<ShaderProgram> program  = makeProgram();
@@ -165,8 +169,10 @@ void main()
     return frame;
 }
 
-/// @brief Runs @p frame until it presents (a freshly mapped window's first acquires may answer Lost while the
-///        surface settles), or answers the last outcome after @p attempts frames.
+/**
+ * @brief @brief Runs @p frame until it presents (a freshly mapped window's first acquires may answer Lost while the surface settles), or answers the last
+ *   outcome after @p attempts frames.
+ */
 [[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::raw_ptr<vn::graphics::WindowPresentTarget> target, int attempts)
 {
     PresentOutcome outcome = PresentOutcome::Lost;

@@ -238,23 +238,29 @@ QColor consoleLineColor(QPlainTextEdit* output, const QString& needle)
 /// 一条捕获到的日志行：级别 + 文本。
 using CapturedLine = std::pair<vn::logging::LogLevel, std::string>;
 
-/// 日志行的落地点。
-///
-/// 只追加、不清理：logging 没有“摘掉 sink”的接口，所以 sink 挂上就留到进程结束。
-/// 用例记住起点下标，只看自己那一段（`mark()` / `since()`）。
+/**
+ * @brief 日志行的落地点。
+ *
+ * 只追加、不清理：logging 没有“摘掉 sink”的接口，所以 sink 挂上就留到进程结束。
+ * 用例记住起点下标，只看自己那一段（`mark()` / `since()`）。
+ */
 struct LogCapture {
     std::mutex                mutex;
     std::vector<CapturedLine> lines;
 
-    /// @return 当前已捕获的行数，作为“我这段从这里开始”的起点。
+    /**
+     * @return 当前已捕获的行数，作为“我这段从这里开始”的起点。
+     */
     std::size_t mark()
     {
         std::lock_guard<std::mutex> lock(mutex);
         return lines.size();
     }
 
-    /// @param from 起点下标（来自 mark()）。
-    /// @return 从起点到现在的那些行。
+    /**
+     * @param from 起点下标（来自 mark()）。
+     * @return 从起点到现在的那些行。
+     */
     std::vector<CapturedLine> since(std::size_t from)
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -262,14 +268,18 @@ struct LogCapture {
     }
 };
 
-/// @return 进程级的日志捕获缓冲区（只建不挂，挂载在 attachLogCapture() 里）。
+/**
+ * @return 进程级的日志捕获缓冲区（只建不挂，挂载在 attachLogCapture() 里）。
+ */
 LogCapture& logLines()
 {
     static LogCapture capture;
     return capture;
 }
 
-/// 把日志捕获接到 VN_LOG* 宏写入的那个 logger 上（幂等：只挂一次）。
+/**
+ * @brief 把日志捕获接到 VN_LOG* 宏写入的那个 logger 上（幂等：只挂一次）。
+ */
 void attachLogCapture()
 {
     static const bool attached = [] {
@@ -695,7 +705,9 @@ VN_OBJECT_META_IMPL(NestedProgressCommand, vn::appfw::Command)
 constexpr const char8_t* kRibbonStateTypeWithView = u8"ribbon_state_with_view";
 constexpr const char8_t* kRibbonStateTypeBlind    = u8"ribbon_state_blind";
 
-/// 只报类型 id 的最小文档：绑定用例只关心"当前目标有没有文档/视图"。
+/**
+ * @brief 只报类型 id 的最小文档：绑定用例只关心"当前目标有没有文档/视图"。
+ */
 class RibbonStateDocument final : public vn::appfw::Document {
   public:
     explicit RibbonStateDocument(vn::String type_id)
@@ -721,7 +733,9 @@ class RibbonStateDocument final : public vn::appfw::Document {
     vn::String type_id_;
 };
 
-/// 带一块渲染区的用例视图：绑定用例只问“它是不是 `View3D`”，控件本身没有挂进任何控件树。
+/**
+ * @brief 带一块渲染区的用例视图：绑定用例只问“它是不是 `View3D`”，控件本身没有挂进任何控件树。
+ */
 class RibbonProbeView final : public guifw::DocumentView, public guifw::View3D {
   public:
     explicit RibbonProbeView(vn::appfw::Document& document)
@@ -757,7 +771,9 @@ class RibbonProbeView final : public guifw::DocumentView, public guifw::View3D {
 // （G11：失败要指对责任方）。
 // ---------------------------------------------------------------------------
 
-/// @brief 有界地处理事件，直到 @p done 为真或 @p timeout_ms 用完。
+/**
+ * @brief @brief 有界地处理事件，直到 @p done 为真或 @p timeout_ms 用完。
+ */
 template <typename Predicate>
 bool pumpUntil(Predicate done, int timeout_ms = 200)
 {
@@ -768,24 +784,28 @@ bool pumpUntil(Predicate done, int timeout_ms = 200)
     return done();
 }
 
-/// @brief 点坐标的 "(x, y)" 文本，用于失败信息（QPoint 没有给 std::ostream 的 operator<<）。
-///
-/// @param point 要写的点。
-/// @return "(x, y)"。
+/**
+ * @brief @brief 点坐标的 "(x, y)" 文本，用于失败信息（QPoint 没有给 std::ostream 的 operator<<）。
+ *
+ * @param point 要写的点。
+ * @return "(x, y)"。
+ */
 QString pointText(const QPoint& point)
 {
     return QStringLiteral("(%1, %2)").arg(point.x()).arg(point.y());
 }
 
-/// @brief 把顶层窗口挪到 @p target，并观察一小段时间，确认窗口管理器没有把它改回去。
-///
-/// @details
-/// - `QWidget::move()` 会先乐观地写好 `pos()`，所以紧随其后的读数证明不了任何事；拒绝这次放置的
-///   窗口管理器会用 ConfigureNotify 把它改回来（本机 WSLg 正是如此），因此判定要放在事件跑过一圈之后。
-///
-/// @param window 要放置的顶层窗口。
-/// @param target 期望落在的 frame 左上角。
-/// @return 窗口确实停在 @p target 时为 true。
+/**
+ * @brief @brief 把顶层窗口挪到 @p target，并观察一小段时间，确认窗口管理器没有把它改回去。
+ *
+ * @details
+ * - `QWidget::move()` 会先乐观地写好 `pos()`，所以紧随其后的读数证明不了任何事；拒绝这次放置的
+ *   窗口管理器会用 ConfigureNotify 把它改回来（本机 WSLg 正是如此），因此判定要放在事件跑过一圈之后。
+ *
+ * @param window 要放置的顶层窗口。
+ * @param target 期望落在的 frame 左上角。
+ * @return 窗口确实停在 @p target 时为 true。
+ */
 bool placeWindowExactly(QWidget* window, const QPoint& target)
 {
     window->move(target);
@@ -1076,7 +1096,9 @@ TEST_F(GuiTest, RibbonBar_QuickAccess)
 namespace
 {
 
-/// 逻辑顺序里的下标（找不到 = -1），用于断言放置结果。
+/**
+ * @brief 逻辑顺序里的下标（找不到 = -1），用于断言放置结果。
+ */
 int ribbonTabIndex(guifw::RibbonBar* bar, guifw::RibbonTab* tab)
 {
     for (int i = 0; i < bar->numTabs(); ++i) {
@@ -4574,14 +4596,17 @@ TEST_F(GuiTest, DockPanel_PinnedFlyoutIsAnchoredToDockArea)
 namespace
 {
 
-/// 把“焦点落到了谁身上”直接告诉库：Tab 组与标题栏都订阅 `QApplication::focusChanged`，
-/// 而用例不能依赖测试平台真的把窗口激活（offscreen / 远程桌面下这不可靠）。
+/**
+ * @brief 把“焦点落到了谁身上”直接告诉库：Tab 组与标题栏都订阅 `QApplication::focusChanged`， 而用例不能依赖测试平台真的把窗口激活（offscreen / 远程桌面下这不可靠）。
+ */
 void sendFocusChange(QWidget* from, QWidget* to)
 {
     QMetaObject::invokeMethod(qApp, "focusChanged", Qt::DirectConnection, Q_ARG(QWidget*, from), Q_ARG(QWidget*, to));
 }
 
-/// 按类名找库内部的 Tab 组容器（它的头文件不进测试目标，只认 QWidget）。
+/**
+ * @brief 按类名找库内部的 Tab 组容器（它的头文件不进测试目标，只认 QWidget）。
+ */
 QWidget* findTabbedGroup(QWidget* root)
 {
     for (QWidget* w : root->findChildren<QWidget*>()) {
@@ -4720,7 +4745,9 @@ TEST(DockGeometryTest, KeepTitleBarReachableDoesNotMoveChildWidgets)
 namespace
 {
 
-/// 泵送 Qt 事件循环一段时长（用于驱动 QTimer 轮询）。
+/**
+ * @brief 泵送 Qt 事件循环一段时长（用于驱动 QTimer 轮询）。
+ */
 void pumpEventsFor(int ms)
 {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
@@ -5054,7 +5081,9 @@ TEST(ConsoleProgressReporterTest, ConsoleUserIOPrintsTheProgressOfAForegroundOpe
 // 一个已经析构的测试对象就是测试自己的 UB；碰静态对象则永远安全。
 class ScriptedStdinBuf : public std::streambuf {
   public:
-    /// 追加可读数据并唤醒阻塞中的读线程。
+    /**
+     * @brief 追加可读数据并唤醒阻塞中的读线程。
+     */
     void feed(const std::string& text)
     {
         {
@@ -5064,7 +5093,9 @@ class ScriptedStdinBuf : public std::streambuf {
         cv_.notify_all();
     }
 
-    /// 数据读完（且不再追加）后给出 EOF：std::getline 以失败收尾，读线程退出。
+    /**
+     * @brief 数据读完（且不再追加）后给出 EOF：std::getline 以失败收尾，读线程退出。
+     */
     void set_eof()
     {
         {
@@ -5074,7 +5105,9 @@ class ScriptedStdinBuf : public std::streambuf {
         cv_.notify_all();
     }
 
-    /// 回到"无数据、无 EOF"（每个用例开头）。
+    /**
+     * @brief 回到"无数据、无 EOF"（每个用例开头）。
+     */
     void reset()
     {
         std::lock_guard lock(mutex_);
@@ -5082,7 +5115,9 @@ class ScriptedStdinBuf : public std::streambuf {
         eof_ = false;
     }
 
-    /// 等到至少 count 个线程卡在取字符上（卡住 ⇒ 读线程确实跑起来了）。
+    /**
+     * @brief 等到至少 count 个线程卡在取字符上（卡住 ⇒ 读线程确实跑起来了）。
+     */
     bool waitBlockedAtLeast(int count, std::chrono::milliseconds timeout)
     {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -5099,15 +5134,18 @@ class ScriptedStdinBuf : public std::streambuf {
         return blocked_ >= count;
     }
 
-    /// EOF 已交给某个读线程的次数；比之前多 1 ⇒ 该线程已从 getline 出来，
-    /// 此后不会再碰这个缓冲（可以安全拆测试对象）。
+    /**
+     * @brief EOF 已交给某个读线程的次数；比之前多 1 ⇒ 该线程已从 getline 出来， 此后不会再碰这个缓冲（可以安全拆测试对象）。
+     */
     int eofReturns()
     {
         std::lock_guard lock(mutex_);
         return eof_returns_;
     }
 
-    /// 等到 EOF 至少再多交付一次（有界，避免用例挂死）。
+    /**
+     * @brief 等到 EOF 至少再多交付一次（有界，避免用例挂死）。
+     */
     bool waitEofDelivered(int previous_count, std::chrono::milliseconds timeout)
     {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -5149,9 +5187,9 @@ class ScriptedStdinBuf : public std::streambuf {
     char                    ch_{ 0 };
 };
 
-/// 进程级脚本 stdin：首次调用把 std::cin 接到脚本缓冲上，并解开 cin→cout 的 tie
-/// （后台线程每次 getline 都会 flush 它，而用例同时把 cout 抓到字符串流里——
-/// 解开 tie 就没有两线程同写一个流的竞争）。
+/**
+ * @brief 进程级脚本 stdin：首次调用把 std::cin 接到脚本缓冲上，并解开 cin→cout 的 tie （后台线程每次 getline 都会 flush 它，而用例同时把 cout 抓到字符串流里—— 解开 tie 就没有两线程同写一个流的竞争）。
+ */
 ScriptedStdinBuf& scriptedStdin()
 {
     static ScriptedStdinBuf buf;
@@ -5164,7 +5202,9 @@ ScriptedStdinBuf& scriptedStdin()
     return buf;
 }
 
-/// 在临时目录里造一个用例专属目录（名字带序号，重复跑与并行跑都不冲突）。
+/**
+ * @brief 在临时目录里造一个用例专属目录（名字带序号，重复跑与并行跑都不冲突）。
+ */
 std::filesystem::path makeTempCaseDir(const char* tag)
 {
     static std::atomic<int> counter{ 0 };
@@ -5176,14 +5216,18 @@ std::filesystem::path makeTempCaseDir(const char* tag)
     return dir;
 }
 
-/// 造一个非空文件：路径读只关心"在不在、叫什么名"，内容无关。
+/**
+ * @brief 造一个非空文件：路径读只关心"在不在、叫什么名"，内容无关。
+ */
 void touchFile(const std::filesystem::path& path)
 {
     std::ofstream out(path, std::ios::binary);
     out << "vine";
 }
 
-/// 路径的 UTF-8 字节：脚本 stdin 与 vn::String 都按 UTF-8 走。
+/**
+ * @brief 路径的 UTF-8 字节：脚本 stdin 与 vn::String 都按 UTF-8 走。
+ */
 std::string narrow(const std::filesystem::path& path)
 {
     const std::u8string text = path.u8string();
@@ -7546,7 +7590,9 @@ TEST_F(GuiTest, CommandManager_NestedSyncExecuteCommandDoesNotDeadlock)
 namespace
 {
 
-/// 在插件状态列表里按名字查找，未找到返回 nullptr。
+/**
+ * @brief 在插件状态列表里按名字查找，未找到返回 nullptr。
+ */
 const vn::appfw::PluginEntry* findPluginEntry(const std::vector<vn::appfw::PluginEntry>& entries, const vn::String& name)
 {
     for (const auto& entry : entries) {
@@ -7557,13 +7603,17 @@ const vn::appfw::PluginEntry* findPluginEntry(const std::vector<vn::appfw::Plugi
     return nullptr;
 }
 
-/// 把 vn::String 转成 std::string，用于在 JSON 文本里查找子串。
+/**
+ * @brief 把 vn::String 转成 std::string，用于在 JSON 文本里查找子串。
+ */
 std::string toUtf8(const vn::String& text)
 {
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 }
 
-/// 在注册列表里按 id 查找，未找到返回 nullptr。
+/**
+ * @brief 在注册列表里按 id 查找，未找到返回 nullptr。
+ */
 const vn::appfw::PluginRegistration* findRegistration(const std::vector<vn::appfw::PluginRegistration>& registrations, const vn::String& id)
 {
     for (const auto& registration : registrations) {
@@ -7574,9 +7624,11 @@ const vn::appfw::PluginRegistration* findRegistration(const std::vector<vn::appf
     return nullptr;
 }
 
-/// Finds a plugin library in the tree the host scans: the shared root, then the product roots one level below it.
-/// A plugin's root is the build's fact (vn_add_plugin PRODUCT), so the lookup follows the tree instead of naming a
-/// product in the test - and a plugin that moved roots is still found, which keeps the skip guard honest (N12).
+/**
+ * @brief Finds a plugin library in the tree the host scans: the shared root, then the product roots one level below it. A plugin's root is the build's fact
+ *   (vn_add_plugin PRODUCT), so the lookup follows the tree instead of naming a product in the test - and a plugin that moved roots is still found, which keeps
+ *   the skip guard honest (N12).
+ */
 std::filesystem::path findPluginLibrary(const char* stem)
 {
     const auto matches = [stem](const std::filesystem::path& path) {
@@ -7604,7 +7656,9 @@ std::filesystem::path findPluginLibrary(const char* stem)
     return {};
 }
 
-/// 临时改 PluginManager::builtInPluginDirectory()，离开作用域自动还原（断言失败也不漏还原）。
+/**
+ * @brief 临时改 PluginManager::builtInPluginDirectory()，离开作用域自动还原（断言失败也不漏还原）。
+ */
 class BuiltInPluginDirectoryScope {
   public:
     explicit BuiltInPluginDirectoryScope(const std::filesystem::path& dir)
@@ -7618,7 +7672,9 @@ class BuiltInPluginDirectoryScope {
         restore();
     }
 
-    /// 提前还原真实目录（随后的 rescan() 才看到真实插件树）；幂等。
+    /**
+     * @brief 提前还原真实目录（随后的 rescan() 才看到真实插件树）；幂等。
+     */
     void restore()
     {
         if (!restored_) {
@@ -7635,16 +7691,19 @@ class BuiltInPluginDirectoryScope {
     bool                  restored_{ false };
 };
 
-/// 把插件库拷到程序目录之外，再走真实的安装路径（拷进 <数据>/plugins/<id> 并注册为"当前用户安装"），
-/// 并把程序目录临时换成空目录。
-///
-/// 用来自出一个真实的用户安装场景：沙箱里的插件都是 PluginScope::User，因此可以禁用/卸载；析构时
-/// 卸载并反安装、删目录、还原程序目录（断言失败也不漏）。一份库 = 一次安装：安装是"装一个插件"，
-/// 所以这里逐个安装，而不是把一个目录整体注册。
+/**
+ * @brief 把插件库拷到程序目录之外，再走真实的安装路径（拷进 <数据>/plugins/<id> 并注册为"当前用户安装"）， 并把程序目录临时换成空目录。
+ *
+ * 用来自出一个真实的用户安装场景：沙箱里的插件都是 PluginScope::User，因此可以禁用/卸载；析构时
+ * 卸载并反安装、删目录、还原程序目录（断言失败也不漏）。一份库 = 一次安装：安装是"装一个插件"，
+ * 所以这里逐个安装，而不是把一个目录整体注册。
+ */
 class UserPluginSandbox {
   public:
-    /// @param stems     内置树里按文件名前缀找到的插件（Debug 构建的库名带 d 后缀）。
-    /// @param libraries 额外的库文件（依赖链/环等夹具），和 stems 一样先拷进源目录再安装。
+    /**
+     * @param stems     内置树里按文件名前缀找到的插件（Debug 构建的库名带 d 后缀）。
+     * @param libraries 额外的库文件（依赖链/环等夹具），和 stems 一样先拷进源目录再安装。
+     */
     UserPluginSandbox(vn::appfw::PluginManager* manager, const std::vector<const char*>& stems, const std::vector<std::filesystem::path>& libraries = {})
       : manager_(manager)
     {
@@ -7724,20 +7783,26 @@ class UserPluginSandbox {
     UserPluginSandbox(const UserPluginSandbox&)            = delete;
     UserPluginSandbox& operator=(const UserPluginSandbox&) = delete;
 
-    /// 沙箱的源目录（安装前的拷贝所在，等于"用户自己手里那份"）。
+    /**
+     * @brief 沙箱的源目录（安装前的拷贝所在，等于"用户自己手里那份"）。
+     */
     const std::filesystem::path& directory() const
     {
         return directory_;
     }
 
-    /// 第一条安装的注册 id；没有安装成功时为空（用例用它确认安装这一半成功）。
+    /**
+     * @brief 第一条安装的注册 id；没有安装成功时为空（用例用它确认安装这一半成功）。
+     */
     const vn::String& registration() const
     {
         static const vn::String kNone;
         return registrations_.empty() ? kNone : registrations_.front();
     }
 
-    /// 已安装的插件模块（bundle 里那一份），按源库文件名前缀查找；未安装返回空。
+    /**
+     * @brief 已安装的插件模块（bundle 里那一份），按源库文件名前缀查找；未安装返回空。
+     */
     std::filesystem::path installedLibrary(const char* stem) const
     {
         for (const auto& [source, installed] : installed_) {
@@ -7761,8 +7826,9 @@ class UserPluginSandbox {
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>>  installed_;
 };
 
-/// 进程内的宿主跳过列表作用域：构造时替换，析构时恢复，避免用例之间互相影响。
-/// 注意 skipList() 返回的是内部列表的视图，必须先拷贝再 setSkipList()。
+/**
+ * @brief 进程内的宿主跳过列表作用域：构造时替换，析构时恢复，避免用例之间互相影响。 注意 skipList() 返回的是内部列表的视图，必须先拷贝再 setSkipList()。
+ */
 class SkipListScope {
   public:
     explicit SkipListScope(std::vector<vn::String> names)
@@ -7783,8 +7849,9 @@ class SkipListScope {
     std::vector<vn::String> saved_;
 };
 
-/// 产品 id 作用域：它决定产品插件根 `plugins/vine/<id>` 与产品注册根
-/// `products/<id>/installed.d`，是进程级事实（Application 构造时设置）；用例临时改、退出时还原。
+/**
+ * @brief 产品 id 作用域：它决定产品插件根 `plugins/vine/<id>` 与产品注册根 `products/<id>/installed.d`，是进程级事实（Application 构造时设置）；用例临时改、退出时还原。
+ */
 class ProductIdScope {
   public:
     explicit ProductIdScope(const vn::String& product_id)
@@ -7805,7 +7872,9 @@ class ProductIdScope {
     vn::String saved_;
 };
 
-/// 把一个真实插件库拷进目标目录，返回拷贝后的路径；找不到源库时返回空。
+/**
+ * @brief 把一个真实插件库拷进目标目录，返回拷贝后的路径；找不到源库时返回空。
+ */
 std::filesystem::path copyPluginLibrary(const char* stem, const std::filesystem::path& target)
 {
     const auto library = findPluginLibrary(stem);
@@ -7819,7 +7888,9 @@ std::filesystem::path copyPluginLibrary(const char* stem, const std::filesystem:
     return ec ? std::filesystem::path{} : copy;
 }
 
-/// 返回多个同名候选（赢家在前、Shadowed 副本在后），用于验证优先级。
+/**
+ * @brief 返回多个同名候选（赢家在前、Shadowed 副本在后），用于验证优先级。
+ */
 std::vector<const vn::appfw::PluginEntry*> pluginEntriesNamed(const std::vector<vn::appfw::PluginEntry>& entries, const vn::String& name)
 {
     std::vector<const vn::appfw::PluginEntry*> matches;
@@ -7834,8 +7905,9 @@ std::vector<const vn::appfw::PluginEntry*> pluginEntriesNamed(const std::vector<
 constexpr char8_t s_shell_plugin[]     = u8"app_shell";   // 被依赖的插件
 constexpr char8_t s_dependent_plugin[] = u8"test_plugin"; // 依赖 app_shell 的插件
 
-/// 插件测试需要真实插件库（Debug 构建的文件名带 d 后缀，如 app_shelld.so）；
-/// 没有构建插件时跳过，而不是失败或空跑。
+/**
+ * @brief 插件测试需要真实插件库（Debug 构建的文件名带 d 后缀，如 app_shelld.so）； 没有构建插件时跳过，而不是失败或空跑。
+ */
 bool builtInPluginDirectoryReady()
 {
     // The same lookup the sandbox uses, so a plugin that lives in the product root still counts as built instead of
@@ -9936,10 +10008,12 @@ TEST_F(GuiTest, CommandManager_PendingUserInputBlocksDrainUntilCancelled)
 namespace
 {
 
-/// 只为把基类受保护的校验摊在桌面上（测试不开生产口：子类里转一手就够了）。
-///
-/// 用转发函数而不是 `using`：`using` 会把三个重载一起拉进来，而其中一个（带 directory 参数的那个）是私有的，
-/// 于是"并非所有重载都可访问"。转发只挑得出的那一份。
+/**
+ * @brief 只为把基类受保护的校验摊在桌面上（测试不开生产口：子类里转一手就够了）。
+ *
+ * 用转发函数而不是 `using`：`using` 会把三个重载一起拉进来，而其中一个（带 directory 参数的那个）是私有的，
+ * 于是"并非所有重载都可访问"。转发只挑得出的那一份。
+ */
 struct PathCheckProbe : vn::appfw::UserIO {
     static PathCheck check(const vn::String& text, const vn::appfw::UserIO::FileReadOptions& options)
     {
@@ -9972,13 +10046,17 @@ struct PathCheckProbe : vn::appfw::UserIO {
     }
 };
 
-/// 路径的 UTF-8 文本形式（用户就是这样打进来的）。
+/**
+ * @brief 路径的 UTF-8 文本形式（用户就是这样打进来的）。
+ */
 vn::String pathText(const std::filesystem::path& path)
 {
     return vn::String(path.u8string());
 }
 
-/// Qt 文本 → vn::String（面板写进输入行与信号里的是同一串 UTF-8 字节）。
+/**
+ * @brief Qt 文本 → vn::String（面板写进输入行与信号里的是同一串 UTF-8 字节）。
+ */
 vn::String fromQString(const QString& text)
 {
     const QByteArray bytes = text.toUtf8();
@@ -11412,7 +11490,9 @@ TEST_F(GuiTest, CommandManager_ExclusiveCommandsAreSerialized)
 namespace
 {
 
-/// 面板用例用的文档类型：最小实现，dirty 由构造参数给。
+/**
+ * @brief 面板用例用的文档类型：最小实现，dirty 由构造参数给。
+ */
 class PanelDocument : public vn::appfw::Document {
   public:
     explicit PanelDocument(bool dirty)
@@ -11438,7 +11518,9 @@ class PanelDocument : public vn::appfw::Document {
     bool dirty_ = false;
 };
 
-/// 面板用例用的打开载荷：框架只按它的 C++ 类型（它的元数据）匹配，内容是什么由用例与类型自己约定。
+/**
+ * @brief 面板用例用的打开载荷：框架只按它的 C++ 类型（它的元数据）匹配，内容是什么由用例与类型自己约定。
+ */
 struct PanelPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -11549,12 +11631,16 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
 namespace
 {
 
-/// 表单用例的探针命令：声明一个参数集，把收到的实参记下来，好断言“表单送出的正是这些值”。
+/**
+ * @brief 表单用例的探针命令：声明一个参数集，把收到的实参记下来，好断言“表单送出的正是这些值”。
+ */
 class FormProbeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
   public:
-    /// @return 最近一次执行收到的实参（用例自己清空/读取）。
+    /**
+     * @return 最近一次执行收到的实参（用例自己清空/读取）。
+     */
     static std::vector<vn::String>& received()
     {
         static std::vector<vn::String> tokens;
@@ -11604,9 +11690,11 @@ class FormProbeCommand : public vn::appfw::Command {
 
 VN_OBJECT_META_IMPL(FormProbeCommand, vn::appfw::Command)
 
-/// 按下表单的默认按钮（OK），也就是“用户点了确定”。
-///
-/// @param dialog 表单。
+/**
+ * @brief 按下表单的默认按钮（OK），也就是“用户点了确定”。
+ *
+ * @param dialog 表单。
+ */
 void clickOk(QDialog* dialog)
 {
     ASSERT_NE(dialog, nullptr);
@@ -11619,16 +11707,20 @@ void clickOk(QDialog* dialog)
     ADD_FAILURE() << "表单没有默认按钮";
 }
 
-/// 在表单展示后的第一个事件回合按下 OK。
-///
-/// @param dialog 表单；调用方随后泵事件，定时器在泵里触发。
+/**
+ * @brief 在表单展示后的第一个事件回合按下 OK。
+ *
+ * @param dialog 表单；调用方随后泵事件，定时器在泵里触发。
+ */
 void clickOkWhenShown(guifw::CommandParameterDialog& dialog)
 {
     QDialog* root = dialog.impl<QDialog>();
     QTimer::singleShot(0, root, [root] { clickOk(root); });
 }
 
-/// 泵事件直到条件成立：非模态表单用普通事件循环，不再有 exec() 替我们转。
+/**
+ * @brief 泵事件直到条件成立：非模态表单用普通事件循环，不再有 exec() 替我们转。
+ */
 void pumpUntil(const std::function<bool()>& ready)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -11641,7 +11733,9 @@ void pumpUntil(const std::function<bool()>& ready)
     }
 }
 
-/// 等待一次非模态收集结束，拿到它的答案（可能为空 = 取消）。
+/**
+ * @brief 等待一次非模态收集结束，拿到它的答案（可能为空 = 取消）。
+ */
 std::optional<vn::appfw::CommandArguments> waitForAnswer(guifw::CommandParameterDialog& dialog)
 {
     std::optional<vn::appfw::CommandArguments> answer;
@@ -11654,7 +11748,9 @@ std::optional<vn::appfw::CommandArguments> waitForAnswer(guifw::CommandParameter
     return answer;
 }
 
-/// 找到当前最上层的参数表单：非模态表单不再是 activeModalWidget()。
+/**
+ * @brief 找到当前最上层的参数表单：非模态表单不再是 activeModalWidget()。
+ */
 QDialog* findParameterForm()
 {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
@@ -11665,12 +11761,14 @@ QDialog* findParameterForm()
     return nullptr;
 }
 
-/// 一个只声明一个参数的参数集。
-///
-/// @param parameter 这个参数。
-/// @param name      判别词；空 = 默认集且无名。
-/// @param is_default 是否默认集。
-/// @return 这个参数集。
+/**
+ * @brief 一个只声明一个参数的参数集。
+ *
+ * @param parameter 这个参数。
+ * @param name      判别词；空 = 默认集且无名。
+ * @param is_default 是否默认集。
+ * @return 这个参数集。
+ */
 vn::appfw::CommandParameterSet singleSet(const vn::appfw::CommandParameter& parameter, vn::String name = {}, bool is_default = true)
 {
     vn::appfw::CommandParameterSet set;

@@ -31,7 +31,9 @@ using vn::appfw::PluginEntry;
 using vn::appfw::PluginScope;
 using vn::appfw::PluginState;
 
-/// Builds one plugin row with every fact the listing reports.
+/**
+ * @brief Builds one plugin row with every fact the listing reports.
+ */
 PluginEntry pluginEntry()
 {
     PluginEntry entry;
@@ -48,7 +50,9 @@ PluginEntry pluginEntry()
     return entry;
 }
 
-/// Builds the listing context both formats print.
+/**
+ * @brief Builds the listing context both formats print.
+ */
 CliListingContext context()
 {
     CliListingContext value;
@@ -61,7 +65,9 @@ CliListingContext context()
     return value;
 }
 
-/// Parses a listing document; fails the current test when it is not one JSON object.
+/**
+ * @brief Parses a listing document; fails the current test when it is not one JSON object.
+ */
 QJsonObject parseObject(const String& json)
 {
     const QJsonDocument document = QJsonDocument::fromJson(QByteArray::fromStdString(json.as_std_str()));

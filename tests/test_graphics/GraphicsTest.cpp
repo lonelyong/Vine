@@ -2046,10 +2046,12 @@ TEST(RayIntersectionTest, SceneQuery)
 namespace
 {
 
-/// @brief A whole-instance stream holding @p count column-major identity matrices.
-///
-/// @param count Instances to build.
-/// @return Storage whose slices cover whole matrices.
+/**
+ * @brief @brief A whole-instance stream holding @p count column-major identity matrices.
+ *
+ * @param count Instances to build.
+ * @return Storage whose slices cover whole matrices.
+ */
 intrusive_ptr<vn::Buffer<float>> identityInstances(std::size_t count)
 {
     std::vector<float> values(count * static_cast<std::size_t>(kInstanceMatrixComponents), 0.0f);
@@ -2527,7 +2529,9 @@ TEST(MaterialTest, TheRevisionMovesWhenAShadingValueChanges)
 namespace
 {
 
-/// @brief Collects the commands of a scene rooted at @p root.
+/**
+ * @brief @brief Collects the commands of a scene rooted at @p root.
+ */
 std::vector<DrawItem> commandsOf(const intrusive_ptr<Node>& root, Camera& camera)
 {
     Scene scene;
@@ -4029,9 +4033,10 @@ TEST(RenderTargetTest, MultipleColorAttachments)
  */
 class MockBackend : public RenderBackend {
   public:
-    /// The WINDOW HALF of this double (see RenderDevice::createSurfaceTarget): what the engine forwarded to the
-    /// target (a window announcement, a size) and the presents it drove. Frame cases count the present through it,
-    /// and a double that wants no window half at all flips `has_surface` below.
+    /**
+     * @brief The WINDOW HALF of this double (see RenderDevice::createSurfaceTarget): what the engine forwarded to the target (a window announcement, a size)
+     *   and the presents it drove. Frame cases count the present through it, and a double that wants no window half at all flips `has_surface` below.
+     */
     class MockSurface : public WindowPresentTarget {
       public:
         void setWindowHandle(void* handle) override
@@ -4074,8 +4079,9 @@ class MockBackend : public RenderBackend {
     /// by an engine, so a double that stands for a device its creator brought up is up from the start.
     bool up = true;
 
-    /// Emits one diagnostic through the backend contract (test hook for the
-    /// engine's sink pass-through; reportDiagnostic is protected).
+    /**
+     * @brief Emits one diagnostic through the backend contract (test hook for the engine's sink pass-through; reportDiagnostic is protected).
+     */
     void emitDiagnostic(DiagnosticSeverity severity, DiagnosticCategory category, const vn::String& message)
     {
         reportDiagnostic(severity, category, message);
@@ -4105,7 +4111,9 @@ class MockBackend : public RenderBackend {
         return &surface_half;
     }
 
-    /// The frame half of this double is the double itself (see RenderDevice::executor).
+    /**
+     * @brief The frame half of this double is the double itself (see RenderDevice::executor).
+     */
     [[nodiscard]] RenderFrameExecutor& executor() override
     {
         return *this;
@@ -4149,9 +4157,10 @@ class MockBackend : public RenderBackend {
         return true;
     }
 
-    /// The lifecycle of the BORROWED device (see RenderDevice::initialized): a double is up unless a case says
-    /// otherwise, because an engine attaches to a device its creator brought up and never brings one up itself.
-    /// A case that wants the "not up" report flips `up` before the attach.
+    /**
+     * @brief The lifecycle of the BORROWED device (see RenderDevice::initialized): a double is up unless a case says otherwise, because an engine attaches to a
+     *   device its creator brought up and never brings one up itself. A case that wants the "not up" report flips `up` before the attach.
+     */
     [[nodiscard]] bool initialized() const noexcept override
     {
         return up;
@@ -4233,11 +4242,12 @@ class MockBackend : public RenderBackend {
     int                         frames_executed = 0;
     std::vector<PresentTarget*> present_targets;
 
-    /// THE FRAME, WALKED BY THIS DOUBLE (see RenderFrameExecutor::executeFrame): one entry per pass, in run order -
-    /// the identity, the order, the resolved inputs, then everything the pass issues (its target, the viewport /
-    /// clear / state it stated, and each of its draws with the lights that belong to it). Every witness below is
-    /// filled from HERE, which is what makes the other cases' assertions ("the backend was handed this clear",
-    /// "this camera drew") read as "the engine's frame value said so".
+    /**
+     * @brief THE FRAME, WALKED BY THIS DOUBLE (see RenderFrameExecutor::executeFrame): one entry per pass, in run order - the identity, the order, the resolved
+     *   inputs, then everything the pass issues (its target, the viewport / clear / state it stated, and each of its draws with the lights that belong to it).
+     *   Every witness below is filled from HERE, which is what makes the other cases' assertions ("the backend was handed this clear", "this camera drew") read
+     *   as "the engine's frame value said so".
+     */
     PresentOutcome executeFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr) override
     {
         ++frames_executed;
@@ -4263,7 +4273,9 @@ class MockBackend : public RenderBackend {
     }
 
   private:
-    /// @brief Records one pass' own facts and its draw packets (the inside of the walk above).
+    /**
+     * @brief @brief Records one pass' own facts and its draw packets (the inside of the walk above).
+     */
     void consume(const PassDraw& description)
     {
         target_history.push_back(description.target);
@@ -4300,10 +4312,12 @@ class MockBackend : public RenderBackend {
         }
     }
 
-    /// @brief Records one content draw packet's commands (the scene kind of the two).
-    ///
-    /// The pass' program override is applied here, exactly as a real backend applies it (see PassDraw::program_override
-    /// and FrameRecorder::render): the commands handed over are the shared list the engine collected, never a rewrite.
+    /**
+     * @brief @brief Records one content draw packet's commands (the scene kind of the two).
+     *
+     * The pass' program override is applied here, exactly as a real backend applies it (see PassDraw::program_override
+     * and FrameRecorder::render): the commands handed over are the shared list the engine collected, never a rewrite.
+     */
     void consumeCommands(const std::vector<DrawItem>& commands, const CameraSnapshot& camera, const ShaderProgram* program_override)
     {
         ++render_calls;
@@ -5248,7 +5262,9 @@ TEST(RenderEngineTest, EngineStartsEmpty)
 namespace
 {
 
-/// @brief A manipulator that only records which call it received: the router's half of the contract, in isolation.
+/**
+ * @brief @brief A manipulator that only records which call it received: the router's half of the contract, in isolation.
+ */
 class RecordingManipulator : public CameraManipulator {
   public:
     explicit RecordingManipulator(Camera* camera)
@@ -7228,7 +7244,9 @@ TEST(SceneTest, LightSlots)
 namespace
 {
 
-/// @brief A pass whose whole behaviour is `describe()`: the one extension point a subclass has.
+/**
+ * @brief @brief A pass whose whole behaviour is `describe()`: the one extension point a subclass has.
+ */
 class DescribeOnlyPass : public RenderPass {
   public:
     bool describe(Scene* scene, PassDraw& out) override
@@ -11486,16 +11504,19 @@ TEST(SceneTest, ALeafThatOnlyAnswersInWorldSpaceStillCulls)
 namespace
 {
 
-/// @brief A camera that sees world x in [3.5, 7.5] and y in [-1.5, 2.5] - the region the invalidation
-/// firewalls below move content into (a unit triangle at the origin is out of view for it). The ortho
-/// bounds are CAMERA space, and the eye sits at x = 5.5, so the visible world window is x ~ [3.5, 7.5].
+/**
+ * @brief @brief A camera that sees world x in [3.5, 7.5] and y in [-1.5, 2.5] - the region the invalidation firewalls below move content into (a unit triangle
+ *   at the origin is out of view for it). The ortho bounds are CAMERA space, and the eye sits at x = 5.5, so the visible world window is x ~ [3.5, 7.5].
+ */
 void pointCameraAtX5(Camera& camera)
 {
     camera.lookAt(Vec3d(5.5, 0.5, 5.0), Vec3d(5.5, 0.5, 0.0), Vec3d(0.0, 1.0, 0.0));
     camera.setOrthographic(-2.0, 2.0, -2.0, 2.0, 0.5, 100.0);
 }
 
-/// @brief Sums Node::cacheStats().bounds_recomputes over @p node's subtree (the per-node bounds cache's witness).
+/**
+ * @brief @brief Sums Node::cacheStats().bounds_recomputes over @p node's subtree (the per-node bounds cache's witness).
+ */
 std::uint32_t sumBoundsRecomputes(const Node* node)
 {
     std::uint32_t total = node->cacheStats().bounds_recomputes;
@@ -11507,8 +11528,10 @@ std::uint32_t sumBoundsRecomputes(const Node* node)
     return total;
 }
 
-/// @brief A node whose placement lives OUTSIDE the engine's setters - the case Node::invalidateBounds()
-/// exists for: the node announces its own changes through the hook.
+/**
+ * @brief @brief A node whose placement lives OUTSIDE the engine's setters - the case Node::invalidateBounds() exists for: the node announces its own changes
+ *   through the hook.
+ */
 class ShiftedGroup : public Group {
   public:
     void setShift(double x) noexcept
@@ -13282,7 +13305,9 @@ TEST(RenderEngineTest, AnOutOfDateChainReAnnouncesTheSizeOnTheNextFrame)
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
 }
 
-/// @brief A backend whose frame body throws, to pin "a frame is answered even then" (see RenderEngine::frame).
+/**
+ * @brief @brief A backend whose frame body throws, to pin "a frame is answered even then" (see RenderEngine::frame).
+ */
 class ThrowingFrameBackend : public MockBackend {
   public:
     PresentOutcome executeFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr) override
@@ -13468,18 +13493,22 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     EXPECT_EQ(backend->frames_executed, 11) << "every frame reached the device exactly once, whichever thread drove it";
 }
 
-/// @brief A backend that stops INSIDE a frame until the test lets it go.
-///
-/// @details
-/// - The only way to make "a frame is being recorded" a deterministic fact: every question about what may happen while
-///   the engine thread is busy needs a frame that cannot finish on its own.
+/**
+ * @brief @brief A backend that stops INSIDE a frame until the test lets it go.
+ *
+ * @details
+ * - The only way to make "a frame is being recorded" a deterministic fact: every question about what may happen while
+ *   the engine thread is busy needs a frame that cannot finish on its own.
+ */
 class GatedBackend : public MockBackend {
   public:
-    /// @brief Arms the gate: from now on a frame stops inside executeFrame until release().
-    ///
-    /// @details
-    /// - ARMED EXPLICITLY, because a frame is not always somebody else's: an inline frame IS the caller's own call, so a
-    ///   gate that is always on would block the very thread that would release it.
+    /**
+     * @brief @brief Arms the gate: from now on a frame stops inside executeFrame until release().
+     *
+     * @details
+     * - ARMED EXPLICITLY, because a frame is not always somebody else's: an inline frame IS the caller's own call, so a
+     *   gate that is always on would block the very thread that would release it.
+     */
     void arm()
     {
         const std::lock_guard<std::mutex> lock(gate);

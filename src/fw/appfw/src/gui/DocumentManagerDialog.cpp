@@ -25,7 +25,9 @@ VN_APPFWGUI_NS_BEGIN
 namespace
 {
 
-/// Joins a list of names for one table cell (an empty list reads as a dash, not as a blank).
+/**
+ * @brief Joins a list of names for one table cell (an empty list reads as a dash, not as a blank).
+ */
 QString joinOrDash(const std::vector<String>& names)
 {
     if (names.empty()) {
@@ -44,7 +46,9 @@ QString joinOrDash(const std::vector<String>& names)
     return joined;
 }
 
-/// The source of a document as one cell: "scheme:address", or a dash when it is backed by nothing.
+/**
+ * @brief The source of a document as one cell: "scheme:address", or a dash when it is backed by nothing.
+ */
 QString sourceText(const vn::appfw::DocumentSource& source)
 {
     if (!source.valid()) {

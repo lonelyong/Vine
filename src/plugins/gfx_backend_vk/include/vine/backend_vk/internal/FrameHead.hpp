@@ -79,7 +79,9 @@ struct ShadowSource {
  */
 class FrameHead final {
   public:
-    /// @brief One texture slot as the head resolved it: the view and the sampler it is read with.
+    /**
+     * @brief @brief One texture slot as the head resolved it: the view and the sampler it is read with.
+     */
     struct SlotBinding {
         VkImageView view{ VK_NULL_HANDLE }; ///< The uploaded image's view, or the 1x1 stand-in.
         VkSampler   sampler{ VK_NULL_HANDLE };
@@ -172,7 +174,9 @@ class FrameHead final {
         }
     };
 
-    /// @brief ONE PASS of the frame, in the order the frame states them.
+    /**
+     * @brief @brief ONE PASS of the frame, in the order the frame states them.
+     */
     struct Pass {
         /// The pass' facts, filled where the frame CLAIMS what it will run (see Device::FrameDriver::claimPasses): the
         /// frame entry (its name and declared inputs), the draw it carries, and WHERE IT DRAWS as one value. ONE PASS,

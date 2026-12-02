@@ -29,7 +29,9 @@ VN_APPFWGUI_NS_BEGIN
 namespace
 {
 
-/// One built row: the parameter it edits and the widget that holds the answer.
+/**
+ * @brief One built row: the parameter it edits and the widget that holds the answer.
+ */
 struct ParameterRow {
     const CommandParameter* parameter = nullptr; ///< Borrowed from the dialog's copy of the declaration.
     QWidget*                editor     = nullptr; ///< The field widget; owned by the form's container.
@@ -40,13 +42,15 @@ struct ParameterRow {
     bool                    has_unset  = false;   ///< Whether the choice row offers "not set" (optional, no default).
 };
 
-/// The Qt name filter for a set of extensions, or empty when there are none.
-///
-/// Shares the normalization and the caption with the console picker, so a value chosen here and the same value typed
-/// there describe the same accepted files (one rule, one wording).
-///
-/// @param extensions Accepted extensions, in any spelling "obj" accepts.
-/// @return The filter string, or an empty string when the list names no extension.
+/**
+ * @brief The Qt name filter for a set of extensions, or empty when there are none.
+ *
+ * Shares the normalization and the caption with the console picker, so a value chosen here and the same value typed
+ * there describe the same accepted files (one rule, one wording).
+ *
+ * @param extensions Accepted extensions, in any spelling "obj" accepts.
+ * @return The filter string, or an empty string when the list names no extension.
+ */
 QString qtFilterForExtensions(const std::vector<String>& extensions)
 {
     QString joined;
@@ -72,38 +76,46 @@ QString qtFilterForExtensions(const std::vector<String>& extensions)
     return translate("appfw", "Supported formats (") + joined + translate("appfw", ");;All files (*)");
 }
 
-/// The filter a path row starts with: the extensions the declaration names.
-///
-/// @param parameter Parameter the row edits.
-/// @return The Qt filter string, or empty when the parameter names no extension.
+/**
+ * @brief The filter a path row starts with: the extensions the declaration names.
+ *
+ * @param parameter Parameter the row edits.
+ * @return The Qt filter string, or empty when the parameter names no extension.
+ */
 QString initialPathFilter(const CommandParameter& parameter)
 {
     return qtFilterForExtensions(parameter.extensions);
 }
 
-/// The text a row shows as its label: the declaration's description, else the parameter's own name.
-///
-/// @param parameter Parameter the row edits.
-/// @return The label.
+/**
+ * @brief The text a row shows as its label: the declaration's description, else the parameter's own name.
+ *
+ * @param parameter Parameter the row edits.
+ * @return The label.
+ */
 QString rowLabel(const CommandParameter& parameter)
 {
     return Convert::toQString(parameter.description.empty() ? parameter.name : parameter.description);
 }
 
-/// Names the problem of one row, so the message says which field it is about.
-///
-/// @param parameter Parameter the row edits.
-/// @param problem   What is wrong with the row's value.
-/// @return The two parts, separated by a colon.
+/**
+ * @brief Names the problem of one row, so the message says which field it is about.
+ *
+ * @param parameter Parameter the row edits.
+ * @param problem   What is wrong with the row's value.
+ * @return The two parts, separated by a colon.
+ */
 QString rowProblem(const CommandParameter& parameter, const QString& problem)
 {
     return rowLabel(parameter) + translate("appfw", ": ") + problem;
 }
 
-/// The text a parameter's default writes into its row; empty when it declares none.
-///
-/// @param parameter Parameter the row edits.
-/// @return The canonical spelling of the default (CommandValue::toString()), or an empty string.
+/**
+ * @brief The text a parameter's default writes into its row; empty when it declares none.
+ *
+ * @param parameter Parameter the row edits.
+ * @return The canonical spelling of the default (CommandValue::toString()), or an empty string.
+ */
 QString defaultText(const CommandParameter& parameter)
 {
     return parameter.default_value.has_value() ? Convert::toQString(parameter.default_value->toString()) : QString();
@@ -112,14 +124,16 @@ QString defaultText(const CommandParameter& parameter)
 /// The smallest width an OK / Cancel button keeps, so the pair lines up as one block.
 constexpr int kButtonWidth = 88;
 
-/// Deletes every cell of the grid from `first_row` down, leaving the rows above it alone.
-///
-/// @details
-/// - The set selector occupies the rows above `first_row` and must survive a rebuild: changing it is what triggers the
-///   rebuild, and deleting the sender mid-signal would be a use-after-free.
-///
-/// @param grid      Grid whose parameter rows are replaced.
-/// @param first_row First row that belongs to the parameters.
+/**
+ * @brief Deletes every cell of the grid from `first_row` down, leaving the rows above it alone.
+ *
+ * @details
+ * - The set selector occupies the rows above `first_row` and must survive a rebuild: changing it is what triggers the
+ *   rebuild, and deleting the sender mid-signal would be a use-after-free.
+ *
+ * @param grid      Grid whose parameter rows are replaced.
+ * @param first_row First row that belongs to the parameters.
+ */
 void clearRowsFrom(QGridLayout& grid, int first_row)
 {
     // A row index captured first: taking items out shrinks what rowCount() reports.
@@ -137,18 +151,20 @@ void clearRowsFrom(QGridLayout& grid, int first_row)
     }
 }
 
-/// Builds one path row: the text field plus the button that opens the dialog the parameter's kind and direction name.
-///
-/// @details
-/// - The field and the button are two widgets of the row, not one widget holding both: the form puts the field in its
-///   field column and the button in the trailing one, so this row's field ends where every other field ends.
-///
-/// @param parent     Parent widget of the row.
-/// @param parameter  Parameter the row edits; its kind picks the dialog, `require_existing` the save/open polarity and
-///                   its extensions the name filter.
-/// @param editor     Receives the field widget to place in the form.
-/// @param text       Receives the line edit the value is read from.
-/// @param browse_out Receives the Browse button, so a linked choice can update its filter.
+/**
+ * @brief Builds one path row: the text field plus the button that opens the dialog the parameter's kind and direction name.
+ *
+ * @details
+ * - The field and the button are two widgets of the row, not one widget holding both: the form puts the field in its
+ *   field column and the button in the trailing one, so this row's field ends where every other field ends.
+ *
+ * @param parent     Parent widget of the row.
+ * @param parameter  Parameter the row edits; its kind picks the dialog, `require_existing` the save/open polarity and
+ *                   its extensions the name filter.
+ * @param editor     Receives the field widget to place in the form.
+ * @param text       Receives the line edit the value is read from.
+ * @param browse_out Receives the Browse button, so a linked choice can update its filter.
+ */
 void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& editor, QLineEdit*& text, QPushButton*& browse_out)
 {
     auto* edit = new QLineEdit(parent);
@@ -187,11 +203,13 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
     browse_out = browse;
 }
 
-/// Builds the row of one parameter: the widget its kind names, pre-filled from its default.
-///
-/// @param parent    Parent widget of the row.
-/// @param parameter Parameter the row edits.
-/// @return The row, with the editor fields it uses set.
+/**
+ * @brief Builds the row of one parameter: the widget its kind names, pre-filled from its default.
+ *
+ * @param parent    Parent widget of the row.
+ * @param parameter Parameter the row edits.
+ * @return The row, with the editor fields it uses set.
+ */
 ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter)
 {
     ParameterRow row;
@@ -267,19 +285,21 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter)
     return row;
 }
 
-/// Reads one row back as the value it holds.
-///
-/// @details
-/// - An empty field answers "not provided" rather than an empty string, so an absent optional parameter keeps its
-///   meaning; a required one is refused here, because the form is the place that knows the field was left blank.
-/// - The text of a number and of a point is converted into a typed value, which the arguments carry through
-///   CommandValue::toString(): what the command receives is exactly what the row showed.
-///
-/// @param row      Row to read.
-/// @param provided Receives whether the row holds a value at all.
-/// @param value    Receives the value when the row holds one.
-/// @param error    Receives the problem when the row's text cannot be read as its kind.
-/// @return true when the row is readable, false when the message should be shown instead.
+/**
+ * @brief Reads one row back as the value it holds.
+ *
+ * @details
+ * - An empty field answers "not provided" rather than an empty string, so an absent optional parameter keeps its
+ *   meaning; a required one is refused here, because the form is the place that knows the field was left blank.
+ * - The text of a number and of a point is converted into a typed value, which the arguments carry through
+ *   CommandValue::toString(): what the command receives is exactly what the row showed.
+ *
+ * @param row      Row to read.
+ * @param provided Receives whether the row holds a value at all.
+ * @param value    Receives the value when the row holds one.
+ * @param error    Receives the problem when the row's text cannot be read as its kind.
+ * @return true when the row is readable, false when the message should be shown instead.
+ */
 bool readRow(const ParameterRow& row, bool& provided, CommandValue& value, QString& error)
 {
     const CommandParameter& parameter = *row.parameter;

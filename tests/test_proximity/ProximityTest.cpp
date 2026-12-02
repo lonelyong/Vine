@@ -25,7 +25,9 @@ namespace
 
 using namespace vn::robotics::proximity;
 
-/// Mock geometry backend; the real one is FCL-backed and skipped here.
+/**
+ * @brief Mock geometry backend; the real one is FCL-backed and skipped here.
+ */
 class MockGeometry : public CollisionGeometry {
   public:
     bool buildFromShape(const vn::intrusive_ptr<const vn::models::Shape>& shape) override
@@ -43,7 +45,9 @@ class MockGeometry : public CollisionGeometry {
     bool valid_{ false };
 };
 
-/// Mock collision object; a real backend overrides computeWorldTransform().
+/**
+ * @brief Mock collision object; a real backend overrides computeWorldTransform().
+ */
 class MockCollisionObject : public CollisionObject {
   public:
     explicit MockCollisionObject(const vn::intrusive_ptr<CollisionGeometry>& geometry)
@@ -56,7 +60,9 @@ class MockCollisionObject : public CollisionObject {
     }
 };
 
-/// Mock detector; a real backend implements the do* hooks with FCL.
+/**
+ * @brief Mock detector; a real backend implements the do* hooks with FCL.
+ */
 class MockDetector : public CollisionDetector {
   protected:
     bool doAddCollisionObject(CollisionObject*) override
@@ -93,7 +99,9 @@ class MockDetector : public CollisionDetector {
     }
 };
 
-/// Mock geometry manager; the real one is FCL-backed and skipped here.
+/**
+ * @brief Mock geometry manager; the real one is FCL-backed and skipped here.
+ */
 class MockGeometryManager : public CollisionGeometryManager {
   public:
     vn::intrusive_ptr<CollisionGeometry> createCollisionGeometry(const vn::intrusive_ptr<const vn::models::Shape>& shape) const override
@@ -113,7 +121,9 @@ class MockGeometryManager : public CollisionGeometryManager {
     }
 };
 
-/// Mock detector that records the bodies it holds and can fail on a chosen add.
+/**
+ * @brief Mock detector that records the bodies it holds and can fail on a chosen add.
+ */
 class TrackingDetector : public CollisionDetector {
   public:
     /// Number of doEndUpdate() calls so far.
@@ -172,7 +182,9 @@ class TrackingDetector : public CollisionDetector {
     int add_calls_{ 0 };
 };
 
-/// Creates one mock collision body.
+/**
+ * @brief Creates one mock collision body.
+ */
 vn::intrusive_ptr<CollisionObject> makeCollisionObject()
 {
     vn::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
@@ -180,7 +192,9 @@ vn::intrusive_ptr<CollisionObject> makeCollisionObject()
     return vn::intrusive_ptr<CollisionObject>(new MockCollisionObject(geometry));
 }
 
-/// Returns a fixed frame with a pure translation.
+/**
+ * @brief Returns a fixed frame with a pure translation.
+ */
 vn::math::Isometry3d translated(const vn::math::Vec3d& offset)
 {
     vn::math::Isometry3d tf;

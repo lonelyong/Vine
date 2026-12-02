@@ -133,7 +133,9 @@ class VN_GRAPHICS_API DeviceClock {
     [[nodiscard]] std::uint64_t completedSubmission() const noexcept;
 
   private:
-    /// Recomputes the watermark from the unproven submissions, and moves it forward only.
+    /**
+     * @brief Recomputes the watermark from the unproven submissions, and moves it forward only.
+     */
     void updateWatermark() noexcept;
 
     FrameTimeline              timeline_;

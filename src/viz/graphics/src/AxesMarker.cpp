@@ -31,14 +31,18 @@ constexpr std::size_t kMaxPrototypes = 32;
 /// The smallest radius a surface is built from; below it a cone or a cylinder is a degenerate solid.
 constexpr double kSmallestRadius = 1.0e-4;
 
-/// One marker's streams, the style they were built for, and the material every marker made from them states.
+/**
+ * @brief One marker's streams, the style they were built for, and the material every marker made from them states.
+ */
 struct Prototype {
     AxesStyle         style;
     GeometryPtr       geometry;
     MaterialValuesPtr material;
 };
 
-/// One arrow's two parts, tessellated once in the arrow's own +Z frame and reused by all three axes.
+/**
+ * @brief One arrow's two parts, tessellated once in the arrow's own +Z frame and reused by all three axes.
+ */
 struct ArrowParts {
     vn::geom::spatial::Triangulationf shaft;
     vn::geom::spatial::Triangulationf tip;

@@ -116,13 +116,17 @@ void main()
 /// @brief The fragment stage's colour in packed RGBA8 (0.2 / 0.4 / 0.6 are exact in UNORM8).
 constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
 
-/// @brief The sample count the picture cases ask for: four, or the largest the device offers when that is lower.
+/**
+ * @brief @brief The sample count the picture cases ask for: four, or the largest the device offers when that is lower.
+ */
 [[nodiscard]] std::uint32_t pictureSamples(const std::uint32_t max_samples) noexcept
 {
     return std::min<std::uint32_t>(4U, max_samples);
 }
 
-/// @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
+/**
+ * @brief @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -132,7 +136,9 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
     return program;
 }
 
-/// @brief A triangle in clip space that covers the whole viewport, so centre AND corner are inside it.
+/**
+ * @brief @brief A triangle in clip space that covers the whole viewport, so centre AND corner are inside it.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeFullScreenTriangle()
 {
     auto geometry = intrusive_ptr<Geometry>(new Geometry());
@@ -145,7 +151,9 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
     return geometry;
 }
 
-/// @brief A 64x64 RGBA8 + D24 target drawn with @p samples samples per pixel.
+/**
+ * @brief @brief A 64x64 RGBA8 + D24 target drawn with @p samples samples per pixel.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const std::uint32_t samples)
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -157,7 +165,9 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
     return target;
 }
 
-/// @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+/**
+ * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -168,7 +178,9 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
     return camera;
 }
 
-/// @brief One scene draw of the full-screen triangle through @p program.
+/**
+ * @brief @brief One scene draw of the full-screen triangle through @p program.
+ */
 [[nodiscard]] DrawPacket constantDraw(const intrusive_ptr<ShaderProgram>& program, const intrusive_ptr<Geometry>& geometry)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -185,7 +197,9 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
     return draw;
 }
 
-/// @brief A frame with ONE pass that clears @p target and issues @p draw.
+/**
+ * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
@@ -206,20 +220,26 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
     return frame;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
 }
 
-/// @brief Prints a pixel under the test's own prefix.
+/**
+ * @brief @brief Prints a pixel under the test's own prefix.
+ */
 void printPixel(const char* label, const std::array<int, 4>& pixel)
 {
     std::printf("[vk-msaa] %s: r=%d g=%d b=%d a=%d\n", label, pixel[0], pixel[1], pixel[2], pixel[3]);
 }
 
-/// @brief Asserts that @p pixel is the fragment stage's colour (the UNORM conversion may round by one).
+/**
+ * @brief @brief Asserts that @p pixel is the fragment stage's colour (the UNORM conversion may round by one).
+ */
 void expectFragmentColor(const std::array<int, 4>& pixel, const char* label)
 {
     for (std::size_t channel = 0; channel < kFragmentColor.size(); ++channel) {

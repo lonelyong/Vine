@@ -86,7 +86,9 @@ enum class PlanRefusal : std::uint8_t
  *   return value is the programmatic half of the same fact.
  */
 struct VN_GRAPHICS_API PlanResult {
-    /// The answer (see the struct's own note for what each one means).
+    /**
+     * @brief The answer (see the struct's own note for what each one means).
+     */
     enum class Outcome : std::uint8_t
     {
         Applied, // The plan was valid and is now the engine's shape.

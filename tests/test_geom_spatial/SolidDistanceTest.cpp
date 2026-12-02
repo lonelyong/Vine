@@ -26,7 +26,9 @@ using vn::math::Point3d;
 using vn::math::Point3f;
 using vn::math::Vec3d;
 
-/// The nearest point is the query itself inside a solid, and the distance is zero there.
+/**
+ * @brief The nearest point is the query itself inside a solid, and the distance is zero there.
+ */
 template <typename Projection>
 void expectInside(const Projection& projection, const Point3d& query)
 {
@@ -35,7 +37,9 @@ void expectInside(const Projection& projection, const Point3d& query)
     EXPECT_LT((projection->point - query).length(), 1e-12);
 }
 
-/// The same sphere projection at both precisions the library exports.
+/**
+ * @brief The same sphere projection at both precisions the library exports.
+ */
 template <vn::math::FP T>
 void checkSphereProjectionAtBothPrecisions()
 {

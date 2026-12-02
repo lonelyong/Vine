@@ -6,11 +6,13 @@
 VN_CRASH_NS_BEGIN
 namespace {
 
-/// @brief One text line being assembled.
-///
-/// @details
-/// - A fixed buffer rather than a string: this code runs inside a crashing process, where the heap and the CRT's locks are
-///   exactly what may be broken.
+/**
+ * @brief @brief One text line being assembled.
+ *
+ * @details
+ * - A fixed buffer rather than a string: this code runs inside a crashing process, where the heap and the CRT's locks are
+ *   exactly what may be broken.
+ */
 class Line
 {
   public:
@@ -67,12 +69,14 @@ class Line
     std::size_t size_{ 0 };
 };
 
-/// @brief Line-accumulating writer that never emits a partial line.
-///
-/// @details
-/// - Writing stops at the first line that does not fit, so the result is a *prefix* of the full report. Dropping only the
-///   line that overflows and continuing would let a short frame line in after the image table it refers to was cut - a
-///   report that reads fine and lies about which module a frame belongs to.
+/**
+ * @brief @brief Line-accumulating writer that never emits a partial line.
+ *
+ * @details
+ * - Writing stops at the first line that does not fit, so the result is a *prefix* of the full report. Dropping only the
+ *   line that overflows and continuing would let a short frame line in after the image table it refers to was cut - a
+ *   report that reads fine and lies about which module a frame belongs to.
+ */
 class Writer
 {
   public:
@@ -104,7 +108,9 @@ class Writer
     bool            stopped_{ false };
 };
 
-/// @brief Writes `"<key> <value>"` as one line, skipping the line entirely when the value is empty.
+/**
+ * @brief @brief Writes `"<key> <value>"` as one line, skipping the line entirely when the value is empty.
+ */
 void keyed(Writer& writer, std::string_view key, const char* value) noexcept
 {
     if (value == nullptr || value[0] == '\0') {

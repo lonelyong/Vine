@@ -73,7 +73,9 @@ class FramePump {
      */
     class Build {
       public:
-        /// Why a build was not entered (`refusal()` answers it; an owning build answers #None).
+        /**
+         * @brief Why a build was not entered (`refusal()` answers it; an owning build answers #None).
+         */
         enum class Refusal : std::uint8_t
         {
             None,       ///< The build owns the interval.
@@ -339,12 +341,18 @@ class FramePump {
     /// is about the caller, and the flag above says nothing about it. Same idiom as `FrameGate`'s entry stack, built
     /// without a lock and without an `atomic<std::thread::id>` (whose generic implementation may spin).
     inline static thread_local const FramePump* s_building_{ nullptr };
-    /// Takes the interval for the calling thread without waiting; false when this thread or another already holds it.
+    /**
+     * @brief Takes the interval for the calling thread without waiting; false when this thread or another already holds it.
+     */
     [[nodiscard]] bool claimInterval() noexcept;
-    /// Takes the interval for a build (or another interval verb), or answers why the entry was refused with nothing
-    /// taken. #Build::Refusal::None means the CALLER now holds it and must release it (see Build).
+    /**
+     * @brief Takes the interval for a build (or another interval verb), or answers why the entry was refused with nothing taken. #Build::Refusal::None means
+     *   the CALLER now holds it and must release it (see Build).
+     */
     [[nodiscard]] Build::Refusal takeInterval() noexcept;
-    /// Ends the calling thread's ownership of the interval (the one place `compiling_` is cleared; see ~Build).
+    /**
+     * @brief Ends the calling thread's ownership of the interval (the one place `compiling_` is cleared; see ~Build).
+     */
     void releaseInterval() noexcept;
     /// A frame was handed to the engine thread and has not been answered (set by submit, cleared by publishAnswer).
     std::atomic<bool> answering_{ false };

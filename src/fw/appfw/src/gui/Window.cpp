@@ -82,7 +82,9 @@ class PaintWatcher : public QObject {
     }
 
   private:
-    /// Watches one object; children it gains afterwards arrive through the notice above.
+    /**
+     * @brief Watches one object; children it gains afterwards arrive through the notice above.
+     */
     void watchObject(QObject& object)
     {
         object.installEventFilter(this);
@@ -94,11 +96,13 @@ class PaintWatcher : public QObject {
     bool painted_{ false };
 };
 
-/// Watches a window's widget tree for its first paint.
-///
-/// @param native      Top-level widget of the window, or null for a window without one.
-/// @param first_paint Signal to trigger on that first paint.
-/// @return A watcher the caller owns, or null when there is no widget to watch.
+/**
+ * @brief Watches a window's widget tree for its first paint.
+ *
+ * @param native      Top-level widget of the window, or null for a window without one.
+ * @param first_paint Signal to trigger on that first paint.
+ * @return A watcher the caller owns, or null when there is no widget to watch.
+ */
 PaintWatcher* makePaintWatcher(QWidget* native, vn::Signal<>& first_paint)
 {
     if (native == nullptr) {

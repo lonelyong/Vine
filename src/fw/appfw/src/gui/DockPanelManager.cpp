@@ -22,7 +22,9 @@ VN_APPFWGUI_NS_BEGIN
 namespace
 {
 
-/// Minimal UIElement wrapper around the docking manager's root QWidget.
+/**
+ * @brief Minimal UIElement wrapper around the docking manager's root QWidget.
+ */
 class DockRootWidget final : public UIElement {
   public:
     explicit DockRootWidget(UIObject* impl)

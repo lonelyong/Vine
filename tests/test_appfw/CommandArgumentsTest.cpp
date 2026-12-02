@@ -29,27 +29,33 @@ namespace
 using vn::String;
 using vn::appfw::CommandArguments;
 
-/// Splits a line and returns the tokens, so each assertion reads as "this line means these tokens".
-///
-/// @param line Text to split.
-/// @return The tokens.
+/**
+ * @brief Splits a line and returns the tokens, so each assertion reads as "this line means these tokens".
+ *
+ * @param line Text to split.
+ * @return The tokens.
+ */
 std::vector<String> split(const char8_t* line)
 {
     return vn::appfw::tokenizeCommandLine(String(line));
 }
 
-/// Builds a text of exactly @p size characters, so a length boundary can be hit exactly.
-///
-/// @param size Number of 'x' characters.
-/// @return The text.
+/**
+ * @brief Builds a text of exactly @p size characters, so a length boundary can be hit exactly.
+ *
+ * @param size Number of 'x' characters.
+ * @return The text.
+ */
 String longText(std::size_t size)
 {
     return String(std::u8string(size, u8'x'));
 }
 
-/// Asserts that the canonical text of the tokens splits back into exactly those tokens.
-///
-/// @param original Tokens to round-trip.
+/**
+ * @brief Asserts that the canonical text of the tokens splits back into exactly those tokens.
+ *
+ * @param original Tokens to round-trip.
+ */
 void expectRoundTrip(const std::vector<String>& original)
 {
     const CommandArguments    args(original);
@@ -62,7 +68,9 @@ void expectRoundTrip(const std::vector<String>& original)
     }
 }
 
-/// Records what the execution carried, so the entry points can be compared.
+/**
+ * @brief Records what the execution carried, so the entry points can be compared.
+ */
 class ArgsProbeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -96,8 +104,10 @@ class ArgsProbeCommand : public vn::appfw::Command {
     inline static std::size_t s_count = 0;
 };
 
-/// A command with a declaration: one default set with positional and named parameters, plus a second
-/// spelling that takes two points. It records what the carrier held when it ran.
+/**
+ * @brief A command with a declaration: one default set with positional and named parameters, plus a second spelling that takes two points. It records what the
+ *   carrier held when it ran.
+ */
 class DeclaredProbeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -177,7 +187,9 @@ class DeclaredProbeCommand : public vn::appfw::Command {
     inline static std::optional<vn::math::Point3d> s_first;
 };
 
-/// A command whose declaration breaks one rule of C11; `s_variant` selects which one.
+/**
+ * @brief A command whose declaration breaks one rule of C11; `s_variant` selects which one.
+ */
 class InvalidDeclarationCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -230,7 +242,9 @@ class InvalidDeclarationCommand : public vn::appfw::Command {
     inline static int s_variant = 0;
 };
 
-/// Counts its constructions, so a case can prove that a listing or help path never instantiates a command.
+/**
+ * @brief Counts its constructions, so a case can prove that a listing or help path never instantiates a command.
+ */
 class CountingProbeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -273,7 +287,9 @@ class CountingProbeCommand : public vn::appfw::Command {
     inline static int s_constructions = 0;
 };
 
-/// Runs one registered child by name with the arguments a case sets, and returns the child's result untouched.
+/**
+ * @brief Runs one registered child by name with the arguments a case sets, and returns the child's result untouched.
+ */
 class ChildParentCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -306,7 +322,9 @@ class ChildParentCommand : public vn::appfw::Command {
     inline static CommandArguments s_args{};
 };
 
-/// Re-enters itself through the typed child overload, so the chain's depth budget is the only limit.
+/**
+ * @brief Re-enters itself through the typed child overload, so the chain's depth budget is the only limit.
+ */
 class TypedSelfNestingCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -333,7 +351,9 @@ class TypedSelfNestingCommand : public vn::appfw::Command {
     }
 };
 
-/// Produces the outputs it declares; `s_variant` selects a conforming or a broken result.
+/**
+ * @brief Produces the outputs it declares; `s_variant` selects a conforming or a broken result.
+ */
 class OutputProbeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -402,7 +422,9 @@ class OutputProbeCommand : public vn::appfw::Command {
     inline static int s_variant = 0;
 };
 
-/// A command whose output declaration breaks one rule; `s_variant` selects which one.
+/**
+ * @brief A command whose output declaration breaks one rule; `s_variant` selects which one.
+ */
 class InvalidOutputDeclarationCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -446,7 +468,9 @@ class InvalidOutputDeclarationCommand : public vn::appfw::Command {
     inline static int s_variant = 0;
 };
 
-/// Runs `output_probe` and turns its declared `count` into its own declared output.
+/**
+ * @brief Runs `output_probe` and turns its declared `count` into its own declared output.
+ */
 class OutputRelayCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 

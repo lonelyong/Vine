@@ -18,7 +18,9 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Language part of a tag, lower-cased: "zh_CN" -> "zh", "en-US" -> "en".
+/**
+ * @brief Language part of a tag, lower-cased: "zh_CN" -> "zh", "en-US" -> "en".
+ */
 String languagePart(const String& tag)
 {
     String part;
@@ -32,8 +34,10 @@ String languagePart(const String& tag)
     return part.toLower();
 }
 
-/// The tag the system language maps to. Chinese gets the catalog; every other language takes the English source text
-/// (a system we do not translate must not be shown a third language's catalog).
+/**
+ * @brief The tag the system language maps to. Chinese gets the catalog; every other language takes the English source text (a system we do not translate must
+ *   not be shown a third language's catalog).
+ */
 String systemLanguageTag()
 {
 #if defined(_WIN32)
@@ -47,7 +51,9 @@ String systemLanguageTag()
 #endif
 }
 
-/// Converts a QString (already in UTF-8) to a framework String.
+/**
+ * @brief Converts a QString (already in UTF-8) to a framework String.
+ */
 String fromUtf8(const QByteArray& bytes)
 {
     return String::fromUtf8(std::string_view(bytes.constData(), static_cast<size_t>(bytes.size())));

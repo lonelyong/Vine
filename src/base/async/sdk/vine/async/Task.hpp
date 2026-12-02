@@ -122,7 +122,9 @@ class ValueAwaiter {
  */
 struct StopTokenRequest {};
 
-/// Writes the environment of a task that has not started yet; see withStopToken().
+/**
+ * @brief Writes the environment of a task that has not started yet; see withStopToken().
+ */
 struct TaskEnvironment {
     /**
      * @brief Stores a stop token in a task's promise, before its body runs.
@@ -437,7 +439,9 @@ class [[nodiscard]] Task {
             return {};
         }
 
-        /// If the body throws, stash the exception so await_resume can rethrow it.
+        /**
+         * @brief If the body throws, stash the exception so await_resume can rethrow it.
+         */
         void unhandled_exception() noexcept
         {
             exception = std::current_exception();
@@ -570,7 +574,9 @@ class [[nodiscard]] Task {
      */
     class Awaiter {
       public:
-        /// Takes ownership of the task's frame handle (moved in by operator co_await).
+        /**
+         * @brief Takes ownership of the task's frame handle (moved in by operator co_await).
+         */
         explicit Awaiter(handle_type h) noexcept
           : handle_(h)
         {}
@@ -578,7 +584,9 @@ class [[nodiscard]] Task {
         Awaiter(const Awaiter&)            = delete;
         Awaiter& operator=(const Awaiter&) = delete;
 
-        /// Transfers the frame handle, leaving the source awaiter empty.
+        /**
+         * @brief Transfers the frame handle, leaving the source awaiter empty.
+         */
         Awaiter(Awaiter&& other) noexcept
           : handle_(std::exchange(other.handle_, {}))
         {}
@@ -673,7 +681,9 @@ class [[nodiscard]] Task {
         }
 
       private:
-        /// Destroys the owned frame, leaving the awaiter empty.
+        /**
+         * @brief Destroys the owned frame, leaving the awaiter empty.
+         */
         void destroy() noexcept
         {
             if (handle_) {
@@ -706,7 +716,9 @@ class [[nodiscard]] Task {
     }
 
   private:
-    /// Destroys the owned frame, leaving the task empty.
+    /**
+     * @brief Destroys the owned frame, leaving the task empty.
+     */
     void destroy() noexcept
     {
         if (handle_) {

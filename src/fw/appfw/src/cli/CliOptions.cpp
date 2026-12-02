@@ -21,13 +21,17 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Converts an SDK string to a QString without copying through std::string.
+/**
+ * @brief Converts an SDK string to a QString without copying through std::string.
+ */
 QString toQString(const String& text)
 {
     return QString::fromUtf8(text.std_str_view().data(), static_cast<int>(text.size()));
 }
 
-/// Wraps a UTF-8 byte array from Qt back into an SDK string.
+/**
+ * @brief Wraps a UTF-8 byte array from Qt back into an SDK string.
+ */
 String fromQByteArray(const QByteArray& bytes)
 {
     return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));

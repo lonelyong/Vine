@@ -723,7 +723,9 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     [[nodiscard]] std::optional<std::span<const std::byte>>
     copyImageToHost(ReadbackStaging& staging, VkImage image, VkImageAspectFlags aspect, ImageLayout current, VkExtent3D extent);
 
-    /// The frame driver this device owns (see the class note): it holds the command machinery and the gate.
+    /**
+     * @brief The frame driver this device owns (see the class note): it holds the command machinery and the gate.
+     */
     class FrameDriver;
 
     struct Impl;

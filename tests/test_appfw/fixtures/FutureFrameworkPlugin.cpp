@@ -10,7 +10,9 @@
 namespace
 {
 
-/// 一个只有"被加载就炸"这一条行为的全局对象。
+/**
+ * @brief 一个只有"被加载就炸"这一条行为的全局对象。
+ */
 struct PoisonPill {
     PoisonPill() { std::abort(); }
 };

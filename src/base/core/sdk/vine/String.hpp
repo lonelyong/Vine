@@ -1829,12 +1829,14 @@ class VN_CORE_API String final {
     }
 
   private:
-    /// Storage, and the layout assumption behind as_std_str().
-    ///
-    /// The two instantiations are the same template over one-byte character types; the asserts
-    /// below make a future divergence a compile error instead of silent memory corruption.
-    /// They are a tripwire, not a proof: the reinterpretation in as_std_str() stays a reliance
-    /// on the implementation, verified by the layout-fingerprint test in StringTest.
+    /**
+     * @brief Storage, and the layout assumption behind as_std_str().
+     *
+     * The two instantiations are the same template over one-byte character types; the asserts
+     * below make a future divergence a compile error instead of silent memory corruption.
+     * They are a tripwire, not a proof: the reinterpretation in as_std_str() stays a reliance
+     * on the implementation, verified by the layout-fingerprint test in StringTest.
+     */
     static_assert(sizeof(char) == sizeof(char8_t), "as_std_str() requires char and char8_t to have the same size");
     static_assert(sizeof(std::u8string) == sizeof(std::string), "as_std_str() requires equal string object sizes");
     static_assert(alignof(std::u8string) == alignof(std::string), "as_std_str() requires equal string object alignments");

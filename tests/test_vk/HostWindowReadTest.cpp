@@ -143,7 +143,9 @@ namespace
 constexpr int kWidth  = 64;
 constexpr int kHeight = 48;
 
-/// @brief Paints the whole client area with @p colour, the way a host that draws with GDI would.
+/**
+ * @brief @brief Paints the whole client area with @p colour, the way a host that draws with GDI would.
+ */
 void fill(HWND window, COLORREF colour)
 {
     const HDC dc = GetDC(window);

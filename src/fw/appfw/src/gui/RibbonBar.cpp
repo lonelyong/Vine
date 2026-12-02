@@ -25,7 +25,9 @@ VN_OBJECT_META_IMPL(RibbonBar, Control)
 namespace
 {
 
-/// One registered tab: the logical model the physical SARibbon order is derived from.
+/**
+ * @brief One registered tab: the logical model the physical SARibbon order is derived from.
+ */
 struct TabEntry
 {
     RibbonTab*        tab       = nullptr;
@@ -34,13 +36,17 @@ struct TabEntry
     RibbonPlaceStatus status    = RibbonPlaceStatus::Placed;
 };
 
-/// @brief Whether the tab must stay in the terminal suffix.
+/**
+ * @brief @brief Whether the tab must stay in the terminal suffix.
+ */
 bool isTerminal(const RibbonTab* tab)
 {
     return tab != nullptr && testFlag(tab->policy(), RibbonTabPolicy::Terminal);
 }
 
-/// @brief Index of the first terminal tab, or the list size when there is none.
+/**
+ * @brief @brief Index of the first terminal tab, or the list size when there is none.
+ */
 int terminalBegin(const std::vector<TabEntry>& placed)
 {
     for (int i = 0; i < (int)placed.size(); ++i) {
@@ -51,14 +57,16 @@ int terminalBegin(const std::vector<TabEntry>& placed)
     return (int)placed.size();
 }
 
-/// @brief Append index for a role: role-bearing tabs sort by role value among themselves.
-///
-/// Role-less tabs are transparent for this scan: a role only orders against other roles.
-///
-/// @param placed         Already placed entries.
-/// @param role           Role of the tab being placed, or None.
-/// @param terminal_begin Index of the first terminal tab.
-/// @return Insertion index in [0, terminal_begin].
+/**
+ * @brief @brief Append index for a role: role-bearing tabs sort by role value among themselves.
+ *
+ * Role-less tabs are transparent for this scan: a role only orders against other roles.
+ *
+ * @param placed         Already placed entries.
+ * @param role           Role of the tab being placed, or None.
+ * @param terminal_begin Index of the first terminal tab.
+ * @return Insertion index in [0, terminal_begin].
+ */
 int appendIndexForRole(const std::vector<TabEntry>& placed, RibbonTabRole role, int terminal_begin)
 {
     if (role == RibbonTabRole::None) {
@@ -77,22 +85,26 @@ int appendIndexForRole(const std::vector<TabEntry>& placed, RibbonTabRole role, 
     return terminal_begin;
 }
 
-/// @brief Where a tab goes in the current logical order, and why.
+/**
+ * @brief @brief Where a tab goes in the current logical order, and why.
+ */
 struct Resolved
 {
     int               index  = -1;
     RibbonPlaceStatus status = RibbonPlaceStatus::Placed;
 };
 
-/// @brief Resolves one tab against the tabs placed before it (registration order).
-///
-/// Anchors only look backwards: a tab registered later cannot be an anchor, so the resolution
-/// is a single pass and cannot form a cycle.
-///
-/// @param placed    Entries placed so far, in logical order.
-/// @param tab       Tab being placed.
-/// @param placement Placement request of that tab.
-/// @return The insertion index and the status to report.
+/**
+ * @brief @brief Resolves one tab against the tabs placed before it (registration order).
+ *
+ * Anchors only look backwards: a tab registered later cannot be an anchor, so the resolution
+ * is a single pass and cannot form a cycle.
+ *
+ * @param placed    Entries placed so far, in logical order.
+ * @param tab       Tab being placed.
+ * @param placement Placement request of that tab.
+ * @return The insertion index and the status to report.
+ */
 Resolved resolveTab(const std::vector<TabEntry>& placed, const RibbonTab* tab, const RibbonPlacement& placement)
 {
     if (isTerminal(tab)) {
@@ -173,7 +185,9 @@ struct RibbonBar::Impl : public ControlData {
         delete application_menu;
     }
 
-    /// @brief Index of a tab in the logical order, or -1.
+    /**
+     * @brief @brief Index of a tab in the logical order, or -1.
+     */
     int indexOf(const RibbonTab* tab) const
     {
         for (int i = 0; i < (int)entries.size(); ++i) {

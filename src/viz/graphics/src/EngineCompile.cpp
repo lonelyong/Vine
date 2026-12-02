@@ -41,13 +41,15 @@ namespace
 /// shared camera between a pane and a square target is most of one.
 constexpr double kShapeTolerance = 0.02;
 
-/// @brief The shape of the picture an orthographic camera's projection is built for.
-///
-/// An orthographic camera's window carries its own shape and its aspect is not read at all (see Camera), so the
-/// rectangle it draws into is measured against the window.
-///
-/// @param camera Camera to read.
-/// @return The window's width / height, or 1.0 for a window with no area.
+/**
+ * @brief @brief The shape of the picture an orthographic camera's projection is built for.
+ *
+ * An orthographic camera's window carries its own shape and its aspect is not read at all (see Camera), so the
+ * rectangle it draws into is measured against the window.
+ *
+ * @param camera Camera to read.
+ * @return The window's width / height, or 1.0 for a window with no area.
+ */
 double orthographicShape(const Camera& camera) noexcept
 {
     const double height = camera.orthographicTop() - camera.orthographicBottom();
@@ -55,19 +57,23 @@ double orthographicShape(const Camera& camera) noexcept
     return (height > 0.0 && width > 0.0) ? width / height : 1.0;
 }
 
-/// @brief Converts SDK-built ASCII digits to the string type a message is assembled from.
-///
-/// @param text ASCII text (the SDK's messages carry every number as digits).
-/// @return The same text as a u8 string.
+/**
+ * @brief @brief Converts SDK-built ASCII digits to the string type a message is assembled from.
+ *
+ * @param text ASCII text (the SDK's messages carry every number as digits).
+ * @return The same text as a u8 string.
+ */
 std::u8string toU8(const std::string& text)
 {
     return std::u8string(text.begin(), text.end());
 }
 
-/// @brief Formats a picture shape for a report.
-///
-/// @param shape Width / height of the picture.
-/// @return The shape as digits, e.g. "1.78:1".
+/**
+ * @brief @brief Formats a picture shape for a report.
+ *
+ * @param shape Width / height of the picture.
+ * @return The shape as digits, e.g. "1.78:1".
+ */
 std::string shapeText(double shape)
 {
     char buffer[32] = {};

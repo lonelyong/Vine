@@ -63,7 +63,9 @@ constexpr std::size_t triangleCountOf(std::size_t corners, Topology topology) no
 class TriangleStream
 {
   public:
-    /// An empty stream: no positions, no corners, nothing to index.
+    /**
+     * @brief An empty stream: no positions, no corners, nothing to index.
+     */
     TriangleStream() noexcept = default;
 
     /**

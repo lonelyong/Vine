@@ -56,10 +56,12 @@ QString joinStrings(const std::vector<String>& list)
     return result.isEmpty() ? QStringLiteral("—") : result;
 }
 
-/// Returns the discovery entry a row key names, or nullptr when unknown.
-///
-/// A winning plugin is keyed by its name; a shadowed copy or an unusable library is keyed by its library path, because
-/// several rows can share one name.
+/**
+ * @brief Returns the discovery entry a row key names, or nullptr when unknown.
+ *
+ * A winning plugin is keyed by its name; a shadowed copy or an unusable library is keyed by its library path, because
+ * several rows can share one name.
+ */
 const vn::appfw::PluginEntry* findEntry(const std::vector<vn::appfw::PluginEntry>& entries, const String& key)
 {
     for (const auto& entry : entries) {
@@ -75,16 +77,20 @@ const vn::appfw::PluginEntry* findEntry(const std::vector<vn::appfw::PluginEntry
     return nullptr;
 }
 
-/// Converts a vn::String (UTF-8) to a filesystem path.
+/**
+ * @brief Converts a vn::String (UTF-8) to a filesystem path.
+ */
 std::filesystem::path toPath(const String& text)
 {
     return std::filesystem::path(std::u8string(text));
 }
 
-/// Returns the registration a plugin library was discovered through, or nullptr.
-///
-/// A registration points either at the library file itself or at a directory
-/// that holds it (see PluginManager::installPlugin).
+/**
+ * @brief Returns the registration a plugin library was discovered through, or nullptr.
+ *
+ * A registration points either at the library file itself or at a directory
+ * that holds it (see PluginManager::installPlugin).
+ */
 const vn::appfw::PluginRegistration* findRegistration(const std::vector<vn::appfw::PluginRegistration>& registrations, const std::filesystem::path& library)
 {
     for (const auto& registration : registrations) {
@@ -96,7 +102,9 @@ const vn::appfw::PluginRegistration* findRegistration(const std::vector<vn::appf
     return nullptr;
 }
 
-/// Returns the scope of a plugin as shown in the detail page.
+/**
+ * @brief Returns the scope of a plugin as shown in the detail page.
+ */
 QString scopeLabel(vn::appfw::PluginScope scope)
 {
     switch (scope) {
@@ -107,7 +115,9 @@ QString scopeLabel(vn::appfw::PluginScope scope)
     return translate("appfw", "Unknown");
 }
 
-/// Renders a list row as inactive, for a plugin that will not run.
+/**
+ * @brief Renders a list row as inactive, for a plugin that will not run.
+ */
 void greyOut(QListWidgetItem* item)
 {
     QFont font = item->font();
@@ -124,11 +134,13 @@ void greyOut(QListWidgetItem* item)
 constexpr const char* kDefaultPluginIconSvg =
     R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#5b8def" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/><path d="M10 3v3.5M14 3v3.5M10 17.5V21M14 17.5V21M3 10h3.5M3 14h3.5M17.5 10H21M17.5 14H21"/></g></svg>)SVG";
 
-/// Renders an inline SVG at the given logical size.
-///
-/// Returns a null pixmap when the source is not a usable SVG, so the caller can
-/// fall back to the default icon; that keeps a broken icon of a third-party
-/// plugin from showing up as an empty row in the list.
+/**
+ * @brief Renders an inline SVG at the given logical size.
+ *
+ * Returns a null pixmap when the source is not a usable SVG, so the caller can
+ * fall back to the default icon; that keeps a broken icon of a third-party
+ * plugin from showing up as an empty row in the list.
+ */
 QPixmap renderSvgIcon(const QString& svg, int size)
 {
     QSvgRenderer renderer(svg.toUtf8());
@@ -221,7 +233,9 @@ QString stateExplanation(const vn::appfw::PluginEntry* entry)
     return translate("appfw", "Unknown state.");
 }
 
-/// Returns the stylesheet of the state badge for a plugin.
+/**
+ * @brief Returns the stylesheet of the state badge for a plugin.
+ */
 QString badgeStyle(const vn::appfw::PluginEntry* entry)
 {
     // Explicit colors on purpose: the badge has to read as a state in both the

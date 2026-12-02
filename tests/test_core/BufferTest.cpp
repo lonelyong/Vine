@@ -21,7 +21,9 @@ using namespace vn;
 namespace
 {
 
-/// @brief A trivially copyable element, standing in for a vertex.
+/**
+ * @brief @brief A trivially copyable element, standing in for a vertex.
+ */
 struct Vec3 {
     float x = 0.0f;
     float y = 0.0f;

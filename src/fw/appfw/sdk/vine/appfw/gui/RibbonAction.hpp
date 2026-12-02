@@ -25,17 +25,27 @@ class VN_APPFW_API RibbonAction : public UIElement {
     virtual ~RibbonAction();
 
   public:
-    /// Sets the action text.
+    /**
+     * @brief Sets the action text.
+     */
     void setText(const String& t);
-    /// Gets the action text.
+    /**
+     * @brief Gets the action text.
+     */
     String text() const;
 
-    /// Sets the action icon (bridged via Icon, no Qt exposed).
+    /**
+     * @brief Sets the action icon (bridged via Icon, no Qt exposed).
+     */
     void setIcon(const Icon& ic);
-    /// Gets the action icon.
+    /**
+     * @brief Gets the action icon.
+     */
     Icon icon() const;
 
-    /// Sets the tooltip text.
+    /**
+     * @brief Sets the tooltip text.
+     */
     void   setTooltip(const String& t);
     String tooltip() const;
 
@@ -56,7 +66,9 @@ class VN_APPFW_API RibbonAction : public UIElement {
      */
     bool isEnabled() const;
 
-    /// Sets whether the action is checkable (toggle state).
+    /**
+     * @brief Sets whether the action is checkable (toggle state).
+     */
     void setCheckable(bool on);
 
     /**
@@ -66,7 +78,9 @@ class VN_APPFW_API RibbonAction : public UIElement {
      */
     bool isCheckable() const;
 
-    /// Sets whether the action is checked (requires checkable(true) first).
+    /**
+     * @brief Sets whether the action is checked (requires checkable(true) first).
+     */
     void setChecked(bool on);
 
     /**
@@ -77,7 +91,9 @@ class VN_APPFW_API RibbonAction : public UIElement {
     bool isChecked() const;
 
   public:
-    /// Binds a user custom data pointer (the framework does not manage its lifetime).
+    /**
+     * @brief Binds a user custom data pointer (the framework does not manage its lifetime).
+     */
     void  setData(void* dptr);
     void* data() const;
 
@@ -94,7 +110,9 @@ class VN_APPFW_API RibbonAction : public UIElement {
      * @param command Registered command (or alias) name, or empty for "not a command action".
      */
     void setCommand(const String& command);
-    /// Gets the configured command name.
+    /**
+     * @brief Gets the configured command name.
+     */
     String command() const;
 
     /**

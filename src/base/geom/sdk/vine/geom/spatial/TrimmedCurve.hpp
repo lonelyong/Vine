@@ -231,13 +231,17 @@ class TrimmedCurve : public BoundedCurve<T> {
     }
 
   private:
-    /// True when the trim covers the basis' whole natural range.
+    /**
+     * @brief True when the trim covers the basis' whole natural range.
+     */
     [[nodiscard]] bool spansWholeRange() const
     {
         return first_parameter <= basis_curve->firstParameter() && last_parameter >= basis_curve->lastParameter();
     }
 
-    /// True when the trim covers at least one full period of the periodic basis.
+    /**
+     * @brief True when the trim covers at least one full period of the periodic basis.
+     */
     [[nodiscard]] bool spansWholePeriod() const
     {
         return last_parameter - first_parameter >= basis_curve->period();

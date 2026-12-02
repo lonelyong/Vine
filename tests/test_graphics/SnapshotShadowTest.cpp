@@ -43,7 +43,9 @@ using vn::math::Vec3f;
 namespace
 {
 
-/// @brief The clip box [-1, 1]^3, eye on +Z: the view both the source and the Scene are asked with.
+/**
+ * @brief @brief The clip box [-1, 1]^3, eye on +Z: the view both the source and the Scene are asked with.
+ */
 View clipBoxView()
 {
     View view;
@@ -51,7 +53,9 @@ View clipBoxView()
     return view;
 }
 
-/// @brief One triangle-list draw (positions only, one primitive).
+/**
+ * @brief @brief One triangle-list draw (positions only, one primitive).
+ */
 GeometryPtr triangle()
 {
     auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
@@ -60,7 +64,9 @@ GeometryPtr triangle()
     return vn::graphics::geometryFromShape(*mesh);
 }
 
-/// @brief A transform node at @p x, @p y, @p z.
+/**
+ * @brief @brief A transform node at @p x, @p y, @p z.
+ */
 intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
 {
     auto node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
@@ -68,7 +74,9 @@ intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
     return node;
 }
 
-/// @brief A small articulated assembly whose edits cover every shadow-relevant row field.
+/**
+ * @brief @brief A small articulated assembly whose edits cover every shadow-relevant row field.
+ */
 struct Assembly {
     intrusive_ptr<Group>           root;
     intrusive_ptr<MatrixTransform> arm;
@@ -97,7 +105,9 @@ Assembly makeAssembly()
     return assembly;
 }
 
-/// @brief Asserts the published source's list and the Scene's direct list are field-exact for @p view.
+/**
+ * @brief @brief Asserts the published source's list and the Scene's direct list are field-exact for @p view.
+ */
 void expectSourceAgrees(SnapshotSource& source, const Scene& scene, const View& view, const char* what)
 {
     const auto actual   = source.collectDrawItems(view);

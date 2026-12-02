@@ -24,12 +24,14 @@ constexpr VkFormat kDepthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
 /// @brief How long an acquire waits for the presentation engine before the frame is skipped (see WindowTarget::acquire).
 constexpr std::uint64_t kAcquireTimeoutNanoseconds = 1'000'000'000ULL;
 
-/// @brief How well one surface format pair fits this backend: 2 = 8-bit sRGB, 1 = some sRGB colour space, 0 = anything.
-///
-/// THE PASSES WRITE LINEAR AND THE TARGET FORMAT CARRIES THE TRANSFER FUNCTION (see `RenderTarget::ColorFormat` and
-/// `ADR-2026-11-26-linear-light-is-encoded-by-the-target-format`): an off-screen 8-bit target stores linear bytes and
-/// nothing encodes into it, so a window is the one place that encoding can happen - an `*_SRGB` pair is what puts the
-/// same linear light on screen at the right brightness. A surface that offers none still presents in what it lists.
+/**
+ * @brief @brief How well one surface format pair fits this backend: 2 = 8-bit sRGB, 1 = some sRGB colour space, 0 = anything.
+ *
+ * THE PASSES WRITE LINEAR AND THE TARGET FORMAT CARRIES THE TRANSFER FUNCTION (see `RenderTarget::ColorFormat` and
+ * `ADR-2026-11-26-linear-light-is-encoded-by-the-target-format`): an off-screen 8-bit target stores linear bytes and
+ * nothing encodes into it, so a window is the one place that encoding can happen - an `*_SRGB` pair is what puts the
+ * same linear light on screen at the right brightness. A surface that offers none still presents in what it lists.
+ */
 [[nodiscard]] constexpr int formatRank(const VkSurfaceFormatKHR offered) noexcept
 {
     if (offered.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {

@@ -54,7 +54,9 @@ using vn::math::Vec3f;
 namespace
 {
 
-/// @brief A frame value whose one pass draws one view of @p content (the shape RenderPass::describe produces).
+/**
+ * @brief @brief A frame value whose one pass draws one view of @p content (the shape RenderPass::describe produces).
+ */
 FrameDescription onePassFrame(const vn::graphics::DrawListSource& content){
     CameraSnapshot camera;
     camera.present    = true;
@@ -79,7 +81,9 @@ FrameDescription onePassFrame(const vn::graphics::DrawListSource& content){
     return frame;
 }
 
-/// @brief Two triangles, one of them under a transform: enough that a wrong fold shows up in a matrix.
+/**
+ * @brief @brief Two triangles, one of them under a transform: enough that a wrong fold shows up in a matrix.
+ */
 intrusive_ptr<Group> twoLeafAssembly()
 {
     auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
@@ -98,7 +102,9 @@ intrusive_ptr<Group> twoLeafAssembly()
     return root;
 }
 
-/// @brief Collects the commands of the frame's one draw.
+/**
+ * @brief @brief Collects the commands of the frame's one draw.
+ */
 const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 {
     static const std::vector<DrawItem> kNone;
@@ -109,7 +115,9 @@ const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
     return commands != nullptr ? *commands : kNone;
 }
 
-/// @brief Asserts two command lists are the same picture, field for field.
+/**
+ * @brief @brief Asserts two command lists are the same picture, field for field.
+ */
 void expectSamePicture(const std::vector<DrawItem>& actual, const std::vector<DrawItem>& expected)
 {
     ASSERT_EQ(actual.size(), expected.size());

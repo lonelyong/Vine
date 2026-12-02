@@ -15,7 +15,9 @@ VN_OBJECT_META_IMPL(RibbonGroup, Control)
 namespace
 {
 
-/// Item size -> panel row proportion
+/**
+ * @brief Item size -> panel row proportion
+ */
 SARibbonPanelItem::RowProportion rowProportionFor(RibbonItemSize s)
 {
     switch (s) {

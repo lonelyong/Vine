@@ -12,7 +12,9 @@ namespace {
 
 constexpr const char* kAddr2line{ "addr2line" };
 
-/// @brief Quotes @p text so a POSIX shell passes it through unchanged.
+/**
+ * @brief @brief Quotes @p text so a POSIX shell passes it through unchanged.
+ */
 std::string shellQuote(const std::string& text)
 {
     std::string quoted = "'";
@@ -28,7 +30,9 @@ std::string shellQuote(const std::string& text)
     return quoted;
 }
 
-/// @brief What running the symbolizer produced.
+/**
+ * @brief @brief What running the symbolizer produced.
+ */
 struct CommandResult
 {
     std::string output;        ///< Standard output, collected in full.
@@ -63,7 +67,9 @@ CommandResult runCommand(const std::string& command)
     return result;
 }
 
-/// @brief Splits @p text into lines, dropping the line endings.
+/**
+ * @brief @brief Splits @p text into lines, dropping the line endings.
+ */
 std::vector<std::string> splitLines(const std::string& text)
 {
     std::vector<std::string> lines;
@@ -83,7 +89,9 @@ std::vector<std::string> splitLines(const std::string& text)
     return lines;
 }
 
-/// @brief Whether an `addr2line` location line carries a real file and line, rather than its `??:0` placeholder.
+/**
+ * @brief @brief Whether an `addr2line` location line carries a real file and line, rather than its `??:0` placeholder.
+ */
 bool hasLocation(const std::string& location)
 {
     if (location.size() < 2 || location.rfind("??", 0) == 0) {

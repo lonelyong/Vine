@@ -91,7 +91,9 @@ namespace
 
 constexpr int kTargetSize = 64;
 
-/// @brief The camera both passes draw through: identities, so clip space IS the picture.
+/**
+ * @brief @brief The camera both passes draw through: identities, so clip space IS the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -101,7 +103,9 @@ constexpr int kTargetSize = 64;
     return camera;
 }
 
-/// @brief The 64x64 RGBA8 + D24 target the picture is read from.
+/**
+ * @brief @brief The 64x64 RGBA8 + D24 target the picture is read from.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeColorTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -112,7 +116,9 @@ constexpr int kTargetSize = 64;
     return target;
 }
 
-/// @brief A 64x64 DEPTH-ONLY target that states whose map it is and how to read it (the engine's shadow-map shape).
+/**
+ * @brief @brief A 64x64 DEPTH-ONLY target that states whose map it is and how to read it (the engine's shadow-map shape).
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeShadowMap(const intrusive_ptr<Light>& light)
 {
     auto map = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -126,12 +132,14 @@ constexpr int kTargetSize = 64;
     return map;
 }
 
-/// @brief A light that travels along -z, so a surface facing +z is fully lit (`vnEvaluateLight` negates the direction).
-///
-/// @note The quads below face +z and wind counter-clockwise in the picture, which the SDK calls FRONT. That pairing was
-///       briefly "fixed" the other way while the backend's front-face constant was inverted (review 17); the constant is
-///       measured now (`VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace`), so this fixture is back to the content
-///       a well-formed author would write.
+/**
+ * @brief @brief A light that travels along -z, so a surface facing +z is fully lit (`vnEvaluateLight` negates the direction).
+ *
+ * @note The quads below face +z and wind counter-clockwise in the picture, which the SDK calls FRONT. That pairing was
+ *       briefly "fixed" the other way while the backend's front-face constant was inverted (review 17); the constant is
+ *       measured now (`VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace`), so this fixture is back to the content
+ *       a well-formed author would write.
+ */
 [[nodiscard]] intrusive_ptr<Light> makeCastingLight()
 {
     auto light = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, -1.0));
@@ -167,7 +175,9 @@ makeQuad(float x0, float x1, float z)
     return geometry;
 }
 
-/// @brief One command: @p geometry through @p program, shaded with @p material.
+/**
+ * @brief @brief One command: @p geometry through @p program, shaded with @p material.
+ */
 [[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry,
                                       const intrusive_ptr<ShaderProgram>& program,
                                       const intrusive_ptr<Material>& material)
@@ -180,7 +190,9 @@ makeQuad(float x0, float x1, float z)
     return command;
 }
 
-/// @brief One scene draw packet: @p commands through the identity camera, optionally announcing @p lights.
+/**
+ * @brief @brief One scene draw packet: @p commands through the identity camera, optionally announcing @p lights.
+ */
 [[nodiscard]] DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands,
                                         vn::graphics::LightSetPtr                         lights = nullptr)
 {
@@ -192,7 +204,9 @@ makeQuad(float x0, float x1, float z)
     return draw;
 }
 
-/// @brief A full-screen quad at depth @p z that CARRIES UVs: a Mask material's silhouette is read through them.
+/**
+ * @brief @brief A full-screen quad at depth @p z that CARRIES UVs: a Mask material's silhouette is read through them.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeUvQuad(float z)
 {
     auto geometry = intrusive_ptr<Geometry>(new Geometry());
@@ -257,7 +271,9 @@ makeQuad(float x0, float x1, float z)
     return geometry;
 }
 
-/// @brief A 4x1 base-colour map whose ALPHA is opaque on the left half and clear on the right (a cut-out's shape).
+/**
+ * @brief @brief A 4x1 base-colour map whose ALPHA is opaque on the left half and clear on the right (a cut-out's shape).
+ */
 [[nodiscard]] intrusive_ptr<Texture2D> makeCutOutMap()
 {
     auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(4, 1, vn::imaging::PixelFormat::Rgba8Unorm));
@@ -274,10 +290,12 @@ makeQuad(float x0, float x1, float z)
     return map;
 }
 
-/// @brief A depth-only map whose DEPTH CAN BE READ BACK.
-///
-/// @note D24 is combined depth/stencil - the backend refuses to copy it as plain depth (see
-///       `VkContentTargetTest`), so a case that judges the map by its texels states a format it can read.
+/**
+ * @brief @brief A depth-only map whose DEPTH CAN BE READ BACK.
+ *
+ * @note D24 is combined depth/stencil - the backend refuses to copy it as plain depth (see
+ *       `VkContentTargetTest`), so a case that judges the map by its texels states a format it can read.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeReadableMap()
 {
     auto map = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -308,7 +326,9 @@ void useDepthProgram(PassDraw& pass)
     pass.program_override_description                = depth_program->description();
 }
 
-/// @brief One DEPTH-ONLY pass: @p commands into @p map, through the engine's depth program, under @p selection.
+/**
+ * @brief @brief One DEPTH-ONLY pass: @p commands into @p map, through the engine's depth program, under @p selection.
+ */
 [[nodiscard]] FrameDescription depthFrame(vn::graphics::RenderPass* pass, RenderTarget* map, std::vector<DrawItem> commands, PassSelection selection)
 {
     FrameDescription       frame;
@@ -330,7 +350,9 @@ void useDepthProgram(PassDraw& pass)
     return frame;
 }
 
-/// @brief What a case's two-pass frame is made of.
+/**
+ * @brief @brief What a case's two-pass frame is made of.
+ */
 struct Scene {
     intrusive_ptr<RenderTarget>   target;    // The picture that is read back.
     intrusive_ptr<RenderTarget>   map;       // The shadow map (built here, but only DECLARED when `declared` is true).
@@ -343,7 +365,9 @@ struct Scene {
     intrusive_ptr<vn::graphics::RenderPass> main_pass;   // Pass identity of the shading pass.
 };
 
-/// @brief Builds the scene (one caster, one receiver, everything stated in clip space).
+/**
+ * @brief @brief Builds the scene (one caster, one receiver, everything stated in clip space).
+ */
 [[nodiscard]] Scene makeScene()
 {
     Scene scene;
@@ -421,20 +445,26 @@ struct Scene {
     return frame;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the scene's colour target.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the scene's colour target.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
 }
 
-/// @brief The luminance the shading wrote (green is enough: the material is white, so all three channels move together).
+/**
+ * @brief @brief The luminance the shading wrote (green is enough: the material is white, so all three channels move together).
+ */
 [[nodiscard]] int lumAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     return pixelAt(pixels, x, y)[1];
 }
 
-/// @brief Runs @p frame and reads the scene's colour attachment 0 back.
+/**
+ * @brief @brief Runs @p frame and reads the scene's colour attachment 0 back.
+ */
 [[nodiscard]] std::vector<std::uint8_t> runAndRead(vn::graphics::RenderBackend& backend, const FrameDescription& frame, RenderTarget* target)
 {
     (void)backend.executeFrame(frame, nullptr);

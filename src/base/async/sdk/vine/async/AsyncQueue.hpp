@@ -117,7 +117,9 @@ class WakePeerAndContinue {
     {}
 
   private:
-    /// Hand-off shared with the posted action: the queue state plus this coroutine's registration.
+    /**
+     * @brief Hand-off shared with the posted action: the queue state plus this coroutine's registration.
+     */
     struct HandOff {
         /**
          * @brief Binds one hand-off to its queue state and waiter list.
@@ -139,7 +141,9 @@ class WakePeerAndContinue {
         std::coroutine_handle<>             waiter{};
     };
 
-    /// Runs on the timer thread: wake one peer, then resume this operation if it is still alive.
+    /**
+     * @brief Runs on the timer thread: wake one peer, then resume this operation if it is still alive.
+     */
     static void run(void* p) noexcept
     {
         auto& hand_off = *static_cast<HandOff*>(p);

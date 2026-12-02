@@ -47,7 +47,9 @@ class HyperbolaCurve : public ConicCurve<T> {
     using ConicCurve<T>::yAxis;
 
   public:
-    /// Constructs the unit hyperbola in the XY plane.
+    /**
+     * @brief Constructs the unit hyperbola in the XY plane.
+     */
     constexpr HyperbolaCurve() = default;
 
     /**

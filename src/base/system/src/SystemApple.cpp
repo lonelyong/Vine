@@ -36,7 +36,9 @@ String fromLocal(const char* text)
     return String::fromLocal8Bit(text);
 }
 
-/// Reads one `sysctl` value into @p out; returns false when the key is absent on this machine.
+/**
+ * @brief Reads one `sysctl` value into @p out; returns false when the key is absent on this machine.
+ */
 bool sysctlValue(const char* key, void* out, std::size_t size)
 {
     std::size_t length = size;

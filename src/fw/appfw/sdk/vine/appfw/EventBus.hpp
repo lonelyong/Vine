@@ -208,8 +208,9 @@ class VN_APPFW_API EventBus {
      */
     ~EventBus();
 
-    /// A bus is one object per owner: a copy or a move would split the admission state
-    /// it exists to coordinate.
+    /**
+     * @brief A bus is one object per owner: a copy or a move would split the admission state it exists to coordinate.
+     */
     EventBus(const EventBus&)            = delete;
     EventBus& operator=(const EventBus&) = delete;
     EventBus(EventBus&&)                 = delete;

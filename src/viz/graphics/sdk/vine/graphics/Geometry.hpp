@@ -1090,7 +1090,9 @@ class VN_GRAPHICS_API Geometry : public Node {
         constexpr bool operator==(const TriangleIndexKey&) const noexcept = default;
     };
 
-    /// One draw's tree cache slot: the tree and the key it was proved to describe. A null tree is an empty slot.
+    /**
+     * @brief One draw's tree cache slot: the tree and the key it was proved to describe. A null tree is an empty slot.
+     */
     struct TriangleTreeSlot {
         TriangleIndexKey          key{};
         std::shared_ptr<const Bvh> tree{};

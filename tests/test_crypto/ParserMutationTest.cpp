@@ -141,14 +141,18 @@ MutantOutcome runMutants(const std::vector<std::byte>& original, Parse parse, Ch
     return outcome;
 }
 
-/// One RSA key per process: generating it again for each test would dominate the run time.
+/**
+ * @brief One RSA key per process: generating it again for each test would dominate the run time.
+ */
 const RsaKey& sharedRsaKey()
 {
     static const RsaKey key = RsaKey::generate(2048);
     return key;
 }
 
-/// One ECC key per process, for the same reason.
+/**
+ * @brief One ECC key per process, for the same reason.
+ */
 const EccKey& sharedEccKey()
 {
     static const EccKey key = EccKey::generate(EccKey::Curve::kP256);

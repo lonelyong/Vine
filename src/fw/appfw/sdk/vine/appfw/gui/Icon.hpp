@@ -31,13 +31,19 @@ class VN_APPFW_API Icon {
     ~Icon();
 
   public:
-    /// The underlying QIcon (read-only).
+    /**
+     * @brief The underlying QIcon (read-only).
+     */
     const QIcon& value() const;
 
-    /// Whether the icon is null.
+    /**
+     * @brief Whether the icon is null.
+     */
     bool isNull() const;
 
-    /// Implicitly converts to QIcon.
+    /**
+     * @brief Implicitly converts to QIcon.
+     */
     operator QIcon() const;
 
   private:

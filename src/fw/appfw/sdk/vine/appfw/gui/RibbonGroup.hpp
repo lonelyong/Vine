@@ -31,9 +31,13 @@ class VN_APPFW_API RibbonGroup : public Control {
     virtual ~RibbonGroup();
 
   public:
-    /// Sets the group title.
+    /**
+     * @brief Sets the group title.
+     */
     void setTitle(const String& t);
-    /// Gets the group title.
+    /**
+     * @brief Gets the group title.
+     */
     String title() const;
 
     /**
@@ -55,18 +59,25 @@ class VN_APPFW_API RibbonGroup : public Control {
     String id() const;
 
   public:
-    /// Adds a button (row proportion chosen automatically by button size:
-    /// large occupies a full row / medium two rows / small one row).
+    /**
+     * @brief Adds a button (row proportion chosen automatically by button size: large occupies a full row / medium two rows / small one row).
+     */
     void addButton(RibbonButton* b);
-    /// Removes a button (detaches it from the panel; the underlying control
-    /// is released later).
+    /**
+     * @brief Removes a button (detaches it from the panel; the underlying control is released later).
+     */
     void removeButton(RibbonButton* b);
-    /// Adds a generic control container (any native control; row proportion
-    /// same as addButton).
+    /**
+     * @brief Adds a generic control container (any native control; row proportion same as addButton).
+     */
     void addControl(Control* w, RibbonItemSize size);
-    /// Removes a generic control container.
+    /**
+     * @brief Removes a generic control container.
+     */
     void removeControl(Control* w);
-    /// Adds a separator between buttons.
+    /**
+     * @brief Adds a separator between buttons.
+     */
     void addSeparator();
 
   public:
@@ -78,17 +89,24 @@ class VN_APPFW_API RibbonGroup : public Control {
      */
     void                  setLayoutMode(RibbonPanelLayoutMode m);
     RibbonPanelLayoutMode layoutMode() const;
-    /// Sets whether the panel expands horizontally (for expandable controls
-    /// such as Gallery).
+    /**
+     * @brief Sets whether the panel expands horizontally (for expandable controls such as Gallery).
+     */
     void setExpanding(bool on);
     bool expanding() const;
-    /// Sets whether the user may right-click to customize the panel.
+    /**
+     * @brief Sets whether the user may right-click to customize the panel.
+     */
     void setCanCustomize(bool on);
     bool canCustomize() const;
-    /// Panel-level large-button icon size (batch setting).
+    /**
+     * @brief Panel-level large-button icon size (batch setting).
+     */
     void setLargeIconSize(const Size& s);
     Size largeIconSize() const;
-    /// Panel-level small-button icon size (batch setting).
+    /**
+     * @brief Panel-level small-button icon size (batch setting).
+     */
     void setSmallIconSize(const Size& s);
     Size smallIconSize() const;
     /**

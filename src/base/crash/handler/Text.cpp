@@ -16,7 +16,9 @@ namespace {
 
 #if defined(_WIN32)
 
-/// @brief Converts a UTF-8 path to the UTF-16 spelling the Win32 file APIs take.
+/**
+ * @brief @brief Converts a UTF-8 path to the UTF-16 spelling the Win32 file APIs take.
+ */
 std::wstring toWidePath(const std::string& path)
 {
     if (path.empty()) {
@@ -33,7 +35,9 @@ std::wstring toWidePath(const std::string& path)
 
 #else
 
-/// @brief Converts a UTF-16 path to the UTF-8 spelling the POSIX file APIs take.
+/**
+ * @brief @brief Converts a UTF-16 path to the UTF-8 spelling the POSIX file APIs take.
+ */
 std::string toNarrowPath(const std::wstring& path)
 {
     return path.empty() ? std::string{} : std::filesystem::path{ path }.string();

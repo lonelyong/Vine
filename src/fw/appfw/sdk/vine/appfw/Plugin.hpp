@@ -260,7 +260,9 @@ constexpr std::uint32_t pluginInfoBlobCrc32(std::span<const std::byte> bytes) no
     return ~crc;
 }
 
-/// Bytes one length-prefixed UTF-8 field occupies: a u32 length and the text itself.
+/**
+ * @brief Bytes one length-prefixed UTF-8 field occupies: a u32 length and the text itself.
+ */
 constexpr std::size_t pluginInfoBlobTextBytes(std::u8string_view text) noexcept
 {
     return sizeof(std::uint32_t) + text.size();
@@ -298,7 +300,9 @@ consteval std::size_t pluginInfoBlobSize(std::u8string_view uuid,
     return size;
 }
 
-/// Appends one little-endian u32 (the blob is defined in bytes, so its layout cannot depend on the machine).
+/**
+ * @brief Appends one little-endian u32 (the blob is defined in bytes, so its layout cannot depend on the machine).
+ */
 consteval void appendPluginInfoBlobU32(std::vector<std::byte>& out, std::uint32_t value)
 {
     out.push_back(static_cast<std::byte>(value & 0xFFu));
@@ -307,7 +311,9 @@ consteval void appendPluginInfoBlobU32(std::vector<std::byte>& out, std::uint32_
     out.push_back(static_cast<std::byte>((value >> 24u) & 0xFFu));
 }
 
-/// Appends one length-prefixed UTF-8 field.
+/**
+ * @brief Appends one length-prefixed UTF-8 field.
+ */
 consteval void appendPluginInfoBlobText(std::vector<std::byte>& out, std::u8string_view text)
 {
     appendPluginInfoBlobU32(out, static_cast<std::uint32_t>(text.size()));
@@ -425,13 +431,17 @@ struct FrameworkVersion
     std::u8string_view prerelease{};        ///< Prerelease identifiers without the leading '-'; borrowed.
 };
 
-/// Returns whether @p unit is an ASCII decimal digit.
+/**
+ * @brief Returns whether @p unit is an ASCII decimal digit.
+ */
 constexpr bool isVersionDigit(char8_t unit) noexcept
 {
     return unit >= u8'0' && unit <= u8'9';
 }
 
-/// Returns whether @p unit may appear in a prerelease or build identifier (`[0-9A-Za-z-]`).
+/**
+ * @brief Returns whether @p unit may appear in a prerelease or build identifier (`[0-9A-Za-z-]`).
+ */
 constexpr bool isVersionIdentifierCharacter(char8_t unit) noexcept
 {
     return isVersionDigit(unit) || (unit >= u8'A' && unit <= u8'Z') || (unit >= u8'a' && unit <= u8'z') || unit == u8'-';
@@ -577,7 +587,9 @@ constexpr bool isValidVersionIdentifiers(std::u8string_view identifiers, bool re
     return std::optional<FrameworkVersion>(version);
 }
 
-/// Returns whether @p identifier is non-empty and all digits (a numeric prerelease identifier).
+/**
+ * @brief Returns whether @p identifier is non-empty and all digits (a numeric prerelease identifier).
+ */
 constexpr bool isNumericVersionIdentifier(std::u8string_view identifier) noexcept
 {
     if (identifier.empty()) {
@@ -591,7 +603,9 @@ constexpr bool isNumericVersionIdentifier(std::u8string_view identifier) noexcep
     return true;
 }
 
-/// Returns the next dot-separated identifier of @p text and advances @p cursor past it.
+/**
+ * @brief Returns the next dot-separated identifier of @p text and advances @p cursor past it.
+ */
 constexpr std::u8string_view nextVersionIdentifier(std::u8string_view text, std::size_t& cursor) noexcept
 {
     const std::size_t begin = cursor;
@@ -662,7 +676,9 @@ constexpr int comparePrerelease(std::u8string_view lhs, std::u8string_view rhs) 
     return lhs_cursor >= lhs.size() ? -1 : 1; // A shorter set of identifiers sorts lower.
 }
 
-/// Maps a three-way comparison sign to std::strong_ordering.
+/**
+ * @brief Maps a three-way comparison sign to std::strong_ordering.
+ */
 constexpr std::strong_ordering versionOrdering(int sign) noexcept
 {
     return sign < 0 ? std::strong_ordering::less : (sign > 0 ? std::strong_ordering::greater : std::strong_ordering::equal);

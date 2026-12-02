@@ -44,7 +44,9 @@ VN_OBJECT_META_IMPL(HeadlessBootPlugin, Plugin)
 namespace
 {
 
-/// 应用线程上真占住 CPU 一段（留给“这里必须在这条线程上”的活；当前没有用例用它，保留是为了下一条钉子有地方挂）。
+/**
+ * @brief 应用线程上真占住 CPU 一段（留给“这里必须在这条线程上”的活；当前没有用例用它，保留是为了下一条钉子有地方挂）。
+ */
 [[maybe_unused]] void busyOnApplicationThread(int milliseconds)
 {
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);

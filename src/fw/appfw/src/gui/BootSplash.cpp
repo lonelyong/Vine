@@ -56,14 +56,16 @@ constexpr int kSpinnerStepDegrees = 30;
 /// Length of the drawn arc, in degrees: a moving segment reads as motion, a full ring would not.
 constexpr int kSpinnerSweepDegrees = 100;
 
-/// The frame: a frameless top-level window that draws its own rounded panel.
-///
-/// Painting the panel (instead of styling the widget) is what keeps the frame readable on both themes: the colours come
-/// from the palette, so the frame follows the application theme like every other window.
-///
-/// It does not close on request: the boot's face is the framework's to take down (startupEnd() destroys it), and a frame
-/// the user dismissed while the load goes on would leave the screen empty until the main window comes up. Nothing to do
-/// with the cancellation machinery - that one is reachable from a host, not from here.
+/**
+ * @brief The frame: a frameless top-level window that draws its own rounded panel.
+ *
+ * Painting the panel (instead of styling the widget) is what keeps the frame readable on both themes: the colours come
+ * from the palette, so the frame follows the application theme like every other window.
+ *
+ * It does not close on request: the boot's face is the framework's to take down (startupEnd() destroys it), and a frame
+ * the user dismissed while the load goes on would leave the screen empty until the main window comes up. Nothing to do
+ * with the cancellation machinery - that one is reachable from a host, not from here.
+ */
 class SplashWindow : public QWidget {
   public:
     explicit SplashWindow(QWidget* parent = nullptr)
@@ -89,16 +91,18 @@ class SplashWindow : public QWidget {
     }
 };
 
-/// The startup frame's busy indicator: an arc that keeps turning.
-///
-/// The frame deliberately shows no percentage: nobody can know how far a boot has come (see StartupProgress - the
-/// stages that have not started yet have no known length), so what it shows instead is that something is happening.
-/// The indicator runs from construction until the frame is destroyed: the boot is over when the framework takes the
-/// frame down, not when a report stops arriving.
-///
-/// It turns on the application thread's timer, so it advances whenever the event loop gets a turn - which the boot now
-/// grants it repeatedly (the session attach, its warm-up frame and the content load all run on the pool). A stretch that
-/// does hold the thread simply leaves the last frame on screen.
+/**
+ * @brief The startup frame's busy indicator: an arc that keeps turning.
+ *
+ * The frame deliberately shows no percentage: nobody can know how far a boot has come (see StartupProgress - the
+ * stages that have not started yet have no known length), so what it shows instead is that something is happening.
+ * The indicator runs from construction until the frame is destroyed: the boot is over when the framework takes the
+ * frame down, not when a report stops arriving.
+ *
+ * It turns on the application thread's timer, so it advances whenever the event loop gets a turn - which the boot now
+ * grants it repeatedly (the session attach, its warm-up frame and the content load all run on the pool). A stretch that
+ * does hold the thread simply leaves the last frame on screen.
+ */
 class Spinner : public QWidget {
   public:
     explicit Spinner(QWidget* parent = nullptr)
@@ -115,7 +119,9 @@ class Spinner : public QWidget {
         timer_.start();
     }
 
-    /// @brief Reports whether it is turning; a still indicator would be a picture that claims nothing is happening.
+    /**
+     * @brief @brief Reports whether it is turning; a still indicator would be a picture that claims nothing is happening.
+     */
     [[nodiscard]] bool isRunning() const noexcept
     {
         return timer_.isActive();
@@ -142,7 +148,9 @@ class Spinner : public QWidget {
     int    angle_ = 0;
 };
 
-/// Loads the logo scaled into the frame's logo box, keeping its aspect ratio; a null pixmap when it cannot be read.
+/**
+ * @brief Loads the logo scaled into the frame's logo box, keeping its aspect ratio; a null pixmap when it cannot be read.
+ */
 QPixmap loadLogo(const std::filesystem::path& file)
 {
     const QString path = QString::fromStdU16String(file.u16string());
@@ -181,10 +189,12 @@ QPixmap loadLogo(const std::filesystem::path& file)
     return pixmap.scaled(QSize(kLogoSize, kLogoSize), Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
-/// Moves a frame of its own size to the centre of the primary screen.
-///
-/// The primary screen is the right one for a boot: there is no user-chosen monitor yet, and a frame on a monitor that
-/// happens to hold the pointer would appear behind the main window.
+/**
+ * @brief Moves a frame of its own size to the centre of the primary screen.
+ *
+ * The primary screen is the right one for a boot: there is no user-chosen monitor yet, and a frame on a monitor that
+ * happens to hold the pointer would appear behind the main window.
+ */
 void centerOnPrimaryScreen(QWidget* widget)
 {
     const QScreen* screen = QGuiApplication::primaryScreen();
@@ -216,13 +226,15 @@ struct BootSplash::Impl : public WindowData {
     /// Status line as last reported, before elision.
     QString status;
 
-    /// Applies the frame's identity: title, subtitle and logo.
-    ///
-    /// Empty fields are hidden rather than left as blank rows, so a frame configured with nothing but its progress
-    /// still looks deliberate. A null logo pixmap (missing or unreadable file) is treated as "no logo" for the same
-    /// reason: a boot must not fail over its decoration.
-    ///
-    /// @param config Appearance of the frame.
+    /**
+     * @brief Applies the frame's identity: title, subtitle and logo.
+     *
+     * Empty fields are hidden rather than left as blank rows, so a frame configured with nothing but its progress
+     * still looks deliberate. A null logo pixmap (missing or unreadable file) is treated as "no logo" for the same
+     * reason: a boot must not fail over its decoration.
+     *
+     * @param config Appearance of the frame.
+     */
     void applyConfig(const SplashConfig& config)
     {
         const QString title_text = config.title.empty() ? QCoreApplication::applicationName() : Convert::toQString(config.title);
@@ -237,15 +249,17 @@ struct BootSplash::Impl : public WindowData {
         logo->setVisible(!logo_pixmap.isNull());
     }
 
-    /// Redraws on every progress state change, whichever thread reported it.
-    ///
-    /// Notifications that arrive on the application thread are handled inline, and the frame is repainted right there:
-    /// the boot reports from that thread, so this is the common case, and the report would otherwise only be painted
-    /// after the boot it describes had already finished. Posting to the native widget (rather than to the application)
-    /// is what makes the other case safe: Qt drops a queued call whose receiver has been destroyed, and this frame is
-    /// destroyed with its widget.
-    ///
-    /// @param data State to redraw.
+    /**
+     * @brief Redraws on every progress state change, whichever thread reported it.
+     *
+     * Notifications that arrive on the application thread are handled inline, and the frame is repainted right there:
+     * the boot reports from that thread, so this is the common case, and the report would otherwise only be painted
+     * after the boot it describes had already finished. Posting to the native widget (rather than to the application)
+     * is what makes the other case safe: Qt drops a queued call whose receiver has been destroyed, and this frame is
+     * destroyed with its widget.
+     *
+     * @param data State to redraw.
+     */
     static void onStartupChanged(Impl* data)
     {
         auto* const root = static_cast<QWidget*>(data->impl);

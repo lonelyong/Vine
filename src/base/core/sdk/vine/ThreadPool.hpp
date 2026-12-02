@@ -103,7 +103,9 @@ class VN_CORE_API ThreadPool {
   private:
     struct Impl;
 
-    /// The queue push enqueue() reports a refusal from; true when the pool took the task.
+    /**
+     * @brief The queue push enqueue() reports a refusal from; true when the pool took the task.
+     */
     bool pushTask(std::function<void()> task);
 
     std::unique_ptr<Impl> d;

@@ -68,7 +68,9 @@ class VN_MODELS_API Shape : public vn::Object, public vn::RefCounted<Shape>, pub
     VN_OBJECT_META_DECL;
 
   protected:
-    /// Protected so Shape cannot be instantiated directly.
+    /**
+     * @brief Protected so Shape cannot be instantiated directly.
+     */
     Shape();
 
   public:

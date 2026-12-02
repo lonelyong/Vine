@@ -31,7 +31,9 @@ class SphereSolid final : public Solid<T> {
     T radius{ T(0) };
 
   public:
-    /// Constructs the degenerate sphere (radius 0), which `isValid()` refuses.
+    /**
+     * @brief Constructs the degenerate sphere (radius 0), which `isValid()` refuses.
+     */
     SphereSolid() = default;
 
     /**

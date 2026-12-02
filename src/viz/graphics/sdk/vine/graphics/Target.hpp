@@ -70,7 +70,9 @@ struct VN_GRAPHICS_API TransientShape {
  *   triple could state two of them at once, which is why every reader needed a precedence rule.
  */
 struct VN_GRAPHICS_API Target {
-    /// Which form this target takes; it says which fields below are meaningful.
+    /**
+     * @brief Which form this target takes; it says which fields below are meaningful.
+     */
     enum class Kind : std::uint8_t
     {
         Window,    // The frame's presenting surface (no target object).
@@ -121,19 +123,25 @@ struct VN_GRAPHICS_API Target {
         return value;
     }
 
-    /// @brief Gets whether this states the window (draws into the frame's presenting surface).
+    /**
+     * @brief @brief Gets whether this states the window (draws into the frame's presenting surface).
+     */
     [[nodiscard]] bool isWindow() const noexcept
     {
         return kind == Kind::Window;
     }
 
-    /// @brief Gets whether this states an explicit target.
+    /**
+     * @brief @brief Gets whether this states an explicit target.
+     */
     [[nodiscard]] bool isExplicit() const noexcept
     {
         return kind == Kind::Explicit;
     }
 
-    /// @brief Gets whether this declares a transient target by identity.
+    /**
+     * @brief @brief Gets whether this declares a transient target by identity.
+     */
     [[nodiscard]] bool isTransient() const noexcept
     {
         return kind == Kind::Transient;

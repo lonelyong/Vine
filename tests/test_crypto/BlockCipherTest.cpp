@@ -60,13 +60,17 @@ std::string toHex(std::span<const std::byte> bytes)
     return out;
 }
 
-/// NIST SP 800-38A F.2.1: AES-128 key, four plaintext blocks.
+/**
+ * @brief NIST SP 800-38A F.2.1: AES-128 key, four plaintext blocks.
+ */
 std::vector<std::byte> nistKey()
 {
     return fromHex("2b7e151628aed2a6abf7158809cf4f3c");
 }
 
-/// NIST SP 800-38A F.2.1: the shared plaintext.
+/**
+ * @brief NIST SP 800-38A F.2.1: the shared plaintext.
+ */
 std::vector<std::byte> nistPlaintext()
 {
     return fromHex("6bc1bee22e409f96e93d7e117393172a"

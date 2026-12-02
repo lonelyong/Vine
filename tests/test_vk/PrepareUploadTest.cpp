@@ -116,7 +116,9 @@ void main()
 }
 )";
 
-/// @brief Everything one textured frame needs, held together so the frame's borrowed pointers stay valid.
+/**
+ * @brief @brief Everything one textured frame needs, held together so the frame's borrowed pointers stay valid.
+ */
 struct TexturedScene {
     intrusive_ptr<RenderTarget>  target;
     intrusive_ptr<ShaderProgram> program;
@@ -126,7 +128,9 @@ struct TexturedScene {
     FrameDescription             frame;
 };
 
-/// @brief A 64x64 RGBA8 + D24 target.
+/**
+ * @brief @brief A 64x64 RGBA8 + D24 target.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -137,7 +141,9 @@ struct TexturedScene {
     return target;
 }
 
-/// @brief The two-stage program whose fragment half samples the first texture slot.
+/**
+ * @brief @brief The two-stage program whose fragment half samples the first texture slot.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeTextureProgram()
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -147,7 +153,9 @@ struct TexturedScene {
     return program;
 }
 
-/// @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
+/**
+ * @brief @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
@@ -172,7 +180,9 @@ struct TexturedScene {
     return geometry;
 }
 
-/// @brief A 1x1 RGBA8 texture whose single texel is @ref kTextureColour, installed as the base-colour slot.
+/**
+ * @brief @brief A 1x1 RGBA8 texture whose single texel is @ref kTextureColour, installed as the base-colour slot.
+ */
 [[nodiscard]] intrusive_ptr<Texture2D> makeTexture()
 {
     auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
@@ -187,7 +197,9 @@ struct TexturedScene {
     return texture;
 }
 
-/// @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+/**
+ * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -198,7 +210,9 @@ struct TexturedScene {
     return camera;
 }
 
-/// @brief Builds the scene both cases prepare: one off-screen target and one draw whose material samples a texture.
+/**
+ * @brief @brief Builds the scene both cases prepare: one off-screen target and one draw whose material samples a texture.
+ */
 [[nodiscard]] TexturedScene makeTexturedScene()
 {
     TexturedScene scene;
@@ -240,7 +254,9 @@ struct TexturedScene {
     return scene;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;

@@ -158,7 +158,9 @@ class OptionalNumericValueEditor : public QStackedWidget {
     QPushButton*      clear_button_;
 };
 
-/// The visible hint on a row whose new value only takes effect after a restart; empty for every other row.
+/**
+ * @brief The visible hint on a row whose new value only takes effect after a restart; empty for every other row.
+ */
 QString restartMarker(const ConfigItem& item)
 {
     if (!item.restartRequired())
@@ -166,8 +168,10 @@ QString restartMarker(const ConfigItem& item)
     return QStringLiteral(" (") + translate("appfw", "takes effect after restart") + QLatin1Char(')');
 }
 
-/// Shows or hides the restart notice. It asks the application, not this window: the fact belongs to the run, so two
-/// windows agree and a window opened later still reports a change made earlier.
+/**
+ * @brief Shows or hides the restart notice. It asks the application, not this window: the fact belongs to the run, so two windows agree and a window opened
+ *   later still reports a change made earlier.
+ */
 void updateRestartNotice(QLabel* banner)
 {
     const Application* app = Application::current();
@@ -420,7 +424,9 @@ void writeEditorValue(QWidget* widget, const ConfigManager& config, const Config
 VN_OBJECT_META_IMPL(ConfigWindow, Window)
 
 struct ConfigWindow::Impl : public WindowData {
-    /// One editable item: the editor widget and the ConfigManager key it shows.
+    /**
+     * @brief One editable item: the editor widget and the ConfigManager key it shows.
+     */
     struct Editor {
         QWidget* widget = nullptr;
         String   key;

@@ -130,7 +130,9 @@ void main()
 }
 )";
 
-/// @brief Everything one drawn frame needs, held so a test can release any piece of it by name.
+/**
+ * @brief @brief Everything one drawn frame needs, held so a test can release any piece of it by name.
+ */
 struct Content {
     intrusive_ptr<ShaderProgram>                  program;
     intrusive_ptr<Geometry>                       geometry;
@@ -138,7 +140,9 @@ struct Content {
     intrusive_ptr<const vn::Buffer<std::uint32_t>> indices;  // The primitive's index stream.
 };
 
-/// @brief Builds the two-stage program every content case shades with.
+/**
+ * @brief @brief Builds the two-stage program every content case shades with.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -148,13 +152,17 @@ struct Content {
     return program;
 }
 
-/// @brief Builds the material-base-colour program.
+/**
+ * @brief @brief Builds the material-base-colour program.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
 {
     return makeProgramWith(kFragmentStage);
 }
 
-/// @brief An opaque material of one colour.
+/**
+ * @brief @brief An opaque material of one colour.
+ */
 [[nodiscard]] intrusive_ptr<vn::graphics::Material> makeMaterial(const Colorf& color)
 {
     auto material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
@@ -162,7 +170,9 @@ struct Content {
     return material;
 }
 
-/// @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
+/**
+ * @brief @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
+ */
 [[nodiscard]] Content makeContent()
 {
     Content content;
@@ -183,7 +193,9 @@ struct Content {
     return content;
 }
 
-/// @brief A 64x64 RGBA8 + D24 target.
+/**
+ * @brief @brief A 64x64 RGBA8 + D24 target.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -194,7 +206,9 @@ struct Content {
     return target;
 }
 
-/// @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+/**
+ * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -205,7 +219,9 @@ struct Content {
     return camera;
 }
 
-/// @brief A scene draw of @p content under @p material (or the default material when null).
+/**
+ * @brief @brief A scene draw of @p content under @p material (or the default material when null).
+ */
 [[nodiscard]] DrawPacket sceneDraw(const Content& content, const intrusive_ptr<vn::graphics::Material>& material)
 {
     DrawItem command(content.geometry, material, vn::math::Mat4d{});
@@ -226,7 +242,9 @@ struct Content {
     return draw;
 }
 
-/// @brief A frame with ONE pass that clears @p target and issues @p draw.
+/**
+ * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
@@ -246,7 +264,9 @@ struct Content {
     return frame;
 }
 
-/// @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
+/**
+ * @brief @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
+ */
 [[nodiscard]] std::optional<ResidencyRow> rowOf(const FrameReport& report, ResidencyKind kind)
 {
     if (!report.retention.has_value() || !report.retention->residency.has_value()) {
@@ -260,7 +280,9 @@ struct Content {
     return std::nullopt;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;

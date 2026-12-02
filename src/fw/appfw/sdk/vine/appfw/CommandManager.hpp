@@ -962,12 +962,16 @@ class VN_APPFW_API CommandManager {
   private:
     class Context;
 
-    /// One command chain: its running commands and the source that cancels them.
+    /**
+     * @brief One command chain: its running commands and the source that cancels them.
+     */
     struct Chain;
 
     struct Impl;
 
-    /// Whether an execution starts a chain of its own or joins its parent's.
+    /**
+     * @brief Whether an execution starts a chain of its own or joins its parent's.
+     */
     enum class ChainScope
     {
         /// Fresh chain: becomes the foreground chain and is subject to the gate.
@@ -985,29 +989,34 @@ class VN_APPFW_API CommandManager {
     vn::async::Task<CommandResult>
     executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain> chain, ChainScope scope, const CommandTarget& target, CommandArguments args);
 
-    /// Runs a registered command by name on a task that owns its own copy of the name and the arguments.
-    ///
-    /// A coroutine parameter is copied into the frame when the coroutine is called, so
-    /// this is what makes the lazy task of executeCommandAsync(const String&) safe to
-    /// await after the caller's arguments are gone.
-    ///
-    /// @param name Command or alias name, owned by the returned task.
-    /// @param args Arguments to carry, owned by the returned task.
-    /// @param target What the dispatch resolved for this execution.
-    /// @param prompt_missing Whether a missing required parameter may be asked for (text entry only).
-    /// @return A lazy task yielding the execution outcome.
+    /**
+     * @brief Runs a registered command by name on a task that owns its own copy of the name and the arguments.
+     *
+     * A coroutine parameter is copied into the frame when the coroutine is called, so
+     * this is what makes the lazy task of executeCommandAsync(const String&) safe to
+     * await after the caller's arguments are gone.
+     *
+     * @param name Command or alias name, owned by the returned task.
+     * @param args Arguments to carry, owned by the returned task.
+     * @param target What the dispatch resolved for this execution.
+     * @param prompt_missing Whether a missing required parameter may be asked for (text entry only).
+     * @return A lazy task yielding the execution outcome.
+     */
     vn::async::Task<CommandResult> executeNamedCommand(String name, CommandArguments args, const CommandTarget& target, bool prompt_missing);
 
-    /// Returns a strong reference to the foreground chain, or an empty pointer when
-    /// nothing ran yet. Taken under the manager mutex and handed out by value, so the
-    /// caller works on it without holding the lock.
+    /**
+     * @brief Returns a strong reference to the foreground chain, or an empty pointer when nothing ran yet. Taken under the manager mutex and handed out by
+     *   value, so the caller works on it without holding the lock.
+     */
     std::shared_ptr<Chain> foregroundChain() const;
 
-    /// One registered command, copied out under the registry lock.
-    ///
-    /// The declaration is copied with it: validating an invocation happens BEFORE the command is
-    /// instantiated (C8), so the dispatcher must be able to read the grammar without holding the
-    /// lock across the factory call.
+    /**
+     * @brief One registered command, copied out under the registry lock.
+     *
+     * The declaration is copied with it: validating an invocation happens BEFORE the command is
+     * instantiated (C8), so the dispatcher must be able to read the grammar without holding the
+     * lock across the factory call.
+     */
     struct RegisteredCommandSnapshot
     {
         /// Factory creating a fresh instance; never empty.
@@ -1020,27 +1029,31 @@ class VN_APPFW_API CommandManager {
         std::vector<CommandParameterSet> parameter_sets;
     };
 
-    /// Copies one registered command out of the registry, resolving aliases.
-    ///
-    /// @param name Command or alias name.
-    /// @return The snapshot, or `std::nullopt` when the name does not resolve to a registered command.
+    /**
+     * @brief Copies one registered command out of the registry, resolving aliases.
+     *
+     * @param name Command or alias name.
+     * @return The snapshot, or `std::nullopt` when the name does not resolve to a registered command.
+     */
     [[nodiscard]] std::optional<RegisteredCommandSnapshot> lookupRegisteredCommand(const String& name) const;
 
-    /// Runs a registered command by name: validates its arguments and may ask for missing ones.
-    ///
-    /// @details
-    /// - The declaration is validated before the factory runs, so a malformed invocation answers
-    ///   CommandStatus::InvalidArguments with no instance, no history entry and no event.
-    /// - `prompt_missing` is true only for the text entry: an interactive host is asked for the
-    ///   values a declared command is missing, and only a cancellation stops the dispatch.
-    ///
-    /// @param name           Command or alias name; owned by the returned task.
-    /// @param args           Arguments to validate; owned by the returned task.
-    /// @param chain          Parent chain for a nested run, or an empty pointer for a top-level one.
-    /// @param scope          Whether the run starts a chain or joins its parent's.
-    /// @param target         What the dispatch resolved.
-    /// @param prompt_missing Whether a missing required parameter may be asked for (text entry only).
-    /// @return A lazy task yielding the execution outcome.
+    /**
+     * @brief Runs a registered command by name: validates its arguments and may ask for missing ones.
+     *
+     * @details
+     * - The declaration is validated before the factory runs, so a malformed invocation answers
+     *   CommandStatus::InvalidArguments with no instance, no history entry and no event.
+     * - `prompt_missing` is true only for the text entry: an interactive host is asked for the
+     *   values a declared command is missing, and only a cancellation stops the dispatch.
+     *
+     * @param name           Command or alias name; owned by the returned task.
+     * @param args           Arguments to validate; owned by the returned task.
+     * @param chain          Parent chain for a nested run, or an empty pointer for a top-level one.
+     * @param scope          Whether the run starts a chain or joins its parent's.
+     * @param target         What the dispatch resolved.
+     * @param prompt_missing Whether a missing required parameter may be asked for (text entry only).
+     * @return A lazy task yielding the execution outcome.
+     */
     vn::async::Task<CommandResult> executeRegisteredCommand(String            name,
                                                            CommandArguments  args,
                                                            std::shared_ptr<Chain> chain,

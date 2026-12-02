@@ -31,7 +31,9 @@ using vn::geom::spatial::SphereSolidd;
 using vn::math::Point3d;
 using vn::math::Vec3d;
 
-/// Every reported normal faces back towards the ray, exactly as `RayHit` defines.
+/**
+ * @brief Every reported normal faces back towards the ray, exactly as `RayHit` defines.
+ */
 template <typename Hits, typename Ray>
 void expectNormalsFaceTheRay(const Hits& hits, const Ray& ray)
 {
@@ -40,7 +42,9 @@ void expectNormalsFaceTheRay(const Hits& hits, const Ray& ray)
     }
 }
 
-/// The same sphere crossing at both precisions the library exports.
+/**
+ * @brief The same sphere crossing at both precisions the library exports.
+ */
 template <vn::math::FP T>
 void checkSphereAtBothPrecisions()
 {

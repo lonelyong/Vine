@@ -26,7 +26,9 @@ namespace
 /// @brief Edge length of the logo in the identity row.
 constexpr int kLogoSize = 48;
 
-/// @brief Style of a secondary line: follows the theme's mid colour instead of pinning one.
+/**
+ * @brief @brief Style of a secondary line: follows the theme's mid colour instead of pinning one.
+ */
 QString secondaryStyle()
 {
     return QStringLiteral("color: palette(mid);");
@@ -67,7 +69,9 @@ struct AboutPanel::Impl : public ControlData {
     QVBoxLayout* links             = nullptr;
     QLabel*      credits           = nullptr;
 
-    /// @brief Drops everything that came from the previous info (facts, links, credits).
+    /**
+     * @brief @brief Drops everything that came from the previous info (facts, links, credits).
+     */
     void clearDetails()
     {
         while (rows != nullptr && rows->rowCount() > 0) {
@@ -86,7 +90,9 @@ struct AboutPanel::Impl : public ControlData {
         }
     }
 
-    /// @brief Pushes the current info into the widget tree.
+    /**
+     * @brief @brief Pushes the current info into the widget tree.
+     */
     void applyContent()
     {
         if (name_label != nullptr) {

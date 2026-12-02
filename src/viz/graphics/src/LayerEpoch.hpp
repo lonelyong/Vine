@@ -25,7 +25,9 @@ namespace detail
  */
 inline std::atomic<std::uint64_t> g_layer_epoch{ 0 };
 
-/// @brief Announces that a resolved-layer-affecting change happened (see g_layer_epoch).
+/**
+ * @brief @brief Announces that a resolved-layer-affecting change happened (see g_layer_epoch).
+ */
 inline void announceLayerChange() noexcept
 {
     g_layer_epoch.fetch_add(1, std::memory_order_relaxed);

@@ -49,7 +49,9 @@ namespace detail
  */
 class DrawListMemo {
   public:
-    /// One view's collected list.
+    /**
+     * @brief One view's collected list.
+     */
     struct Entry {
         Mat4d   view_proj;
         Vec3d   eye;

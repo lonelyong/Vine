@@ -15,7 +15,9 @@ namespace
 using vn::appfw::detail::compareFrameworkVersions;
 using vn::appfw::detail::parseFrameworkVersion;
 
-/// 比较两个版本文本：-1 / 0 / 1，解析失败时返回 99（用例不该走到这里）。
+/**
+ * @brief 比较两个版本文本：-1 / 0 / 1，解析失败时返回 99（用例不该走到这里）。
+ */
 int order(const char8_t* lhs, const char8_t* rhs)
 {
     const auto left  = parseFrameworkVersion(lhs);

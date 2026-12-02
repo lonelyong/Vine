@@ -31,11 +31,13 @@ namespace
 /// Key under which a pane remembers the area it should dock back to.
 constexpr const char* kAreaProperty = "_vn_dockarea";
 
-/// Maps a dock area to the position DockingPanes expects.
-///
-/// @param area     Remembered area.
-/// @param fallback Position to use when the area is not one of the four sides.
-/// @return The matching dock position.
+/**
+ * @brief Maps a dock area to the position DockingPanes expects.
+ *
+ * @param area     Remembered area.
+ * @param fallback Position to use when the area is not one of the four sides.
+ * @return The matching dock position.
+ */
 DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneManager::DockPosition fallback)
 {
     switch (area) {
@@ -47,10 +49,12 @@ DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneMana
     }
 }
 
-/// Reads the area a pane remembers as its dock home.
-///
-/// @param container Pane container to query.
-/// @return The remembered area, or DockAreas::None when none was recorded.
+/**
+ * @brief Reads the area a pane remembers as its dock home.
+ *
+ * @param container Pane container to query.
+ * @return The remembered area, or DockAreas::None when none was recorded.
+ */
 DockAreas rememberedDockArea(DockingPaneContainer* container)
 {
     const QVariant area = container->property(kAreaProperty);
@@ -60,13 +64,15 @@ DockAreas rememberedDockArea(DockingPaneContainer* container)
     return static_cast<DockAreas>(area.toInt());
 }
 
-/// Records where the pane currently sits, so docking it back later returns it there.
-///
-/// The library never refreshes the remembered area, and a pane can be moved to
-/// another side by dragging it, so this has to run while the pane is still docked:
-/// at that moment dockPositionOf() is the only truth, and after detaching it is gone.
-///
-/// @param container Pane container to update.
+/**
+ * @brief Records where the pane currently sits, so docking it back later returns it there.
+ *
+ * The library never refreshes the remembered area, and a pane can be moved to
+ * another side by dragging it, so this has to run while the pane is still docked:
+ * at that moment dockPositionOf() is the only truth, and after detaching it is gone.
+ *
+ * @param container Pane container to update.
+ */
 void rememberDockArea(DockingPaneContainer* container)
 {
     if (container == nullptr) {

@@ -154,7 +154,9 @@ class VN_APPFW_API ConsolePanel : public Control {
     vn::Signal<> escapePressed;
 
   private:
-    /// Applies the ConsoleTheme matching the current application theme.
+    /**
+     * @brief Applies the ConsoleTheme matching the current application theme.
+     */
     void applyAppTheme();
 
     struct Impl;

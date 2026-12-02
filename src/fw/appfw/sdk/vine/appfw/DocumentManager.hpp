@@ -384,7 +384,9 @@ class VN_APPFW_API DocumentManager {
     bool close(Document* document);
 
   private:
-    /// Non-template tail of registerOpener<Payload>(): the template restores the payload type inside both callbacks.
+    /**
+     * @brief Non-template tail of registerOpener<Payload>(): the template restores the payload type inside both callbacks.
+     */
     bool addOpener(TypeId                                          payload_type,
                    const String&                                   type_id,
                    int                                             priority,

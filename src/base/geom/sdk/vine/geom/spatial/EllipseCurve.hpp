@@ -50,7 +50,9 @@ class EllipseCurve : public ConicCurve<T> {
     using ConicCurve<T>::yAxis;
 
   public:
-    /// Constructs the unit circle in the XY plane, which is the degenerate ellipse used as a default.
+    /**
+     * @brief Constructs the unit circle in the XY plane, which is the degenerate ellipse used as a default.
+     */
     constexpr EllipseCurve() = default;
 
     /**

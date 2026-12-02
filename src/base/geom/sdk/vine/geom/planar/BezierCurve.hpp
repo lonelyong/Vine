@@ -53,7 +53,9 @@ class BezierCurve : public Curve<T> {
     using WeightArray = std::vector<T>;
 
   public:
-    /// Constructs the curve without poles, which `isValid()` reports as unusable.
+    /**
+     * @brief Constructs the curve without poles, which `isValid()` reports as unusable.
+     */
     BezierCurve() = default;
 
     /**
@@ -384,7 +386,9 @@ class BezierCurve : public Curve<T> {
     }
 
   private:
-    /// One pole in homogeneous coordinates: the point scaled by its weight, plus the weight itself.
+    /**
+     * @brief One pole in homogeneous coordinates: the point scaled by its weight, plus the weight itself.
+     */
     struct Homogeneous {
         T x{ T(0) };
         T y{ T(0) };

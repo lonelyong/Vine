@@ -90,7 +90,9 @@ class VN_APPFW_API CommandParameterDialog : public Window {
   private:
     void rebuild();
     void confirm();
-    /// The single finish path: OK, Cancel and the close button all come through here, so the handler runs once.
+    /**
+     * @brief The single finish path: OK, Cancel and the close button all come through here, so the handler runs once.
+     */
     void onFinished(int result);
 
     struct Impl;

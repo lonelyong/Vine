@@ -26,20 +26,26 @@ QString toQString(const std::filesystem::path& path)
     return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
 }
 
-/// Through the UTF-8 bytes, so a non-ASCII install path is not mangled by the platform's narrow code page.
+/**
+ * @brief Through the UTF-8 bytes, so a non-ASCII install path is not mangled by the platform's narrow code page.
+ */
 std::filesystem::path toPath(const QString& text)
 {
     const QByteArray bytes = text.toUtf8();
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(bytes.constData()), static_cast<std::size_t>(bytes.size())));
 }
 
-/// `<context>_<locale>.qm`: one naming rule for Qt, the framework and every plugin.
+/**
+ * @brief `<context>_<locale>.qm`: one naming rule for Qt, the framework and every plugin.
+ */
 QString catalogFileName(const QString& context, const QString& locale)
 {
     return context + QLatin1Char('_') + locale + QStringLiteral(".qm");
 }
 
-/// The places one module's catalog can be: beside the module first, then inside the module's own resources.
+/**
+ * @brief The places one module's catalog can be: beside the module first, then inside the module's own resources.
+ */
 QStringList moduleCandidates(const QString& context, const QString& locale, const QString& directory)
 {
     const QString file = catalogFileName(context, locale);

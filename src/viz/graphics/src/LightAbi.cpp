@@ -10,7 +10,9 @@ VN_GRAPHICS_NS_BEGIN
 namespace
 {
 
-/// @brief The view-space basis of a camera: the rows of its world -> view rotation.
+/**
+ * @brief @brief The view-space basis of a camera: the rows of its world -> view rotation.
+ */
 struct ViewAxes {
     double right[3]{};    // +x of view space, in world coordinates.
     double up[3]{};       // +y of view space.

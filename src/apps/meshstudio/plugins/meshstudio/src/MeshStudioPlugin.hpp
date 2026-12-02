@@ -44,26 +44,54 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
   public:
     vn::async::Task<void> load(vn::appfw::PluginLoadContext* context) override;
 
-    /// 随着插件卸载撤回本产品的 Backstage 页，别留下指向已注销命令的条目。
+    /**
+     * @brief 随着插件卸载撤回本产品的 Backstage 页，别留下指向已注销命令的条目。
+     *
+     * @param context 本次卸载的上下文。
+     */
     void unload(vn::appfw::PluginLoadContext* context) override;
 
   private:
-    /// 登记文档类型与两个打开器（不碰 UI）。
+    /**
+     * @brief 登记文档类型与两个打开器（不碰 UI）。
+     *
+     * @param app 宿主应用。
+     */
     void registerDocumentSurface(vn::appfw::Application& app);
 
-    /// 登记"文档类型 → 视图"（只有 GUI 宿主才有视图注册表）。
+    /**
+     * @brief 登记"文档类型 → 视图"（只有 GUI 宿主才有视图注册表）。
+     *
+     * @param app 宿主应用。
+     */
     void registerView(vn::appfw::Application& app);
 
-    /// 建模型信息面板并挂到右侧 dock；没有主窗口（无头运行）时什么也不做。
+    /**
+     * @brief 建模型信息面板并挂到右侧 dock；没有主窗口（无头运行）时什么也不做。
+     *
+     * @param app 宿主应用。
+     */
     void installInfoPanel(vn::appfw::Application& app);
 
-    /// 建结构面板（当前文档的节点树 + 显隐 + 选择读数）并挂到右侧 dock；没有主窗口时什么也不做。
+    /**
+     * @brief 建结构面板（当前文档的节点树 + 显隐 + 选择读数）并挂到右侧 dock；没有主窗口时什么也不做。
+     *
+     * @param app 宿主应用。
+     */
     void installStructurePanel(vn::appfw::Application& app);
 
-    /// 往 Ribbon 加本产品的 Edit tab；没有主窗口（无头运行）时什么也不做。
+    /**
+     * @brief 往 Ribbon 加本产品的 Edit tab；没有主窗口（无头运行）时什么也不做。
+     *
+     * @param app 宿主应用。
+     */
     void installRibbon(vn::appfw::Application& app);
 
-    /// 往外壳 Backstage 加本产品的 Open / Export 页；没有窗口或没有 Backstage 时什么也不做。
+    /**
+     * @brief 往外壳 Backstage 加本产品的 Open / Export 页；没有窗口或没有 Backstage 时什么也不做。
+     *
+     * @param app 宿主应用。
+     */
     void installBackstage(vn::appfw::Application& app);
 
     /// Backstage 页的拥有者；页 widget 由 Backstage 持有，这里持有包装对象直到卸载。

@@ -147,8 +147,9 @@ class VN_BACKEND_VK_API ReadbackStaging final
     [[nodiscard]] std::span<const std::byte> bytes() const noexcept;
 
   private:
-    /// Releases the pool (with its command buffer), the fence, the buffer's slice and the buffer (each null-checked;
-    /// idempotent).
+    /**
+     * @brief Releases the pool (with its command buffer), the fence, the buffer's slice and the buffer (each null-checked; idempotent).
+     */
     void release() noexcept;
 
     const VolkDeviceTable* table_{ nullptr };

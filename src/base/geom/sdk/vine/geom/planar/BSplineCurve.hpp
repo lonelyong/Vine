@@ -55,7 +55,9 @@ class BSplineCurve : public Curve<T> {
     using WeightArray       = std::vector<T>;
 
   public:
-    /// Constructs the curve without data, which `isValid()` reports as unusable.
+    /**
+     * @brief Constructs the curve without data, which `isValid()` reports as unusable.
+     */
     BSplineCurve() = default;
 
     /**

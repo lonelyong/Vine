@@ -89,15 +89,21 @@ class ShadingModeCommand : public vn::appfw::Command
         return vn::appfw::CommandFlags::NeedsView;
     }
 
-    /// Runs the change: sets the target view's chain to the mode (see the class note for the guards and the chain).
+    /**
+     * @brief Runs the change: sets the target view's chain to the mode (see the class note for the guards and the chain).
+     */
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 
   protected:
-    /// The mode this command sets.
+    /**
+     * @brief The mode this command sets.
+     */
     virtual vn::graphics::ShadingMode mode() const = 0;
 };
 
-/// Solid: full lighting (the default).
+/**
+ * @brief Solid: full lighting (the default).
+ */
 class SetShadingLitCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
@@ -116,7 +122,9 @@ class SetShadingLitCommand : public ShadingModeCommand
     }
 };
 
-/// Flat: the same lighting, with per-face normals (a shape is visible even without vertex normals).
+/**
+ * @brief Flat: the same lighting, with per-face normals (a shape is visible even without vertex normals).
+ */
 class SetShadingFlatCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
@@ -135,7 +143,9 @@ class SetShadingFlatCommand : public ShadingModeCommand
     }
 };
 
-/// Unlit: only the surface colour (material / texture / vertex colour), no lighting term.
+/**
+ * @brief Unlit: only the surface colour (material / texture / vertex colour), no lighting term.
+ */
 class SetShadingUnlitCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
@@ -154,7 +164,9 @@ class SetShadingUnlitCommand : public ShadingModeCommand
     }
 };
 
-/// Normals: view-space normals as colour (blue faces the camera).
+/**
+ * @brief Normals: view-space normals as colour (blue faces the camera).
+ */
 class SetShadingNormalsCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;
@@ -173,7 +185,9 @@ class SetShadingNormalsCommand : public ShadingModeCommand
     }
 };
 
-/// Wireframe: only the triangle edges, in the unlit surface colour.
+/**
+ * @brief Wireframe: only the triangle edges, in the unlit surface colour.
+ */
 class SetShadingWireframeCommand : public ShadingModeCommand
 {
     VN_OBJECT_META_DECL;

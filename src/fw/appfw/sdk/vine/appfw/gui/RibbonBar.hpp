@@ -73,7 +73,9 @@ class VN_APPFW_API RibbonBar : public Control {
      */
     RibbonTab* findTab(RibbonTabRole role) const;
 
-    /// Appends an application menu item (top-left File button).
+    /**
+     * @brief Appends an application menu item (top-left File button).
+     */
     void appendApplicationMenu(RibbonAction* mi);
 
     /**
@@ -138,31 +140,46 @@ class VN_APPFW_API RibbonBar : public Control {
      * @return true when the application button is visible.
      */
     bool applicationButtonVisible() const;
-    /// Application button icon.
+    /**
+     * @brief Application button icon.
+     */
     void setApplicationIcon(const Icon& ic);
     Icon applicationIcon() const;
-    /// Application button text.
+    /**
+     * @brief Application button text.
+     */
     void   setApplicationText(const String& t);
     String applicationText() const;
 
   public:
-    /// Appends a quick access action (left of the title bar; its QAction is
-    /// owned by the quick access bar).
+    /**
+     * @brief Appends a quick access action (left of the title bar; its QAction is owned by the quick access bar).
+     */
     void addQuickAccessItem(RibbonAction* item);
-    /// Inserts a separator in the quick access bar.
+    /**
+     * @brief Inserts a separator in the quick access bar.
+     */
     void addQuickAccessSeparator();
-    /// Whether the quick access bar is visible.
+    /**
+     * @brief Whether the quick access bar is visible.
+     */
     void setQuickAccessVisible(bool on);
     bool quickAccessVisible() const;
 
   public:
-    /// Sets the Ribbon global style (row count x loose/compact).
+    /**
+     * @brief Sets the Ribbon global style (row count x loose/compact).
+     */
     void        setRibbonStyle(RibbonStyle s);
     RibbonStyle ribbonStyle() const;
-    /// Collapses/expands the Ribbon (minimized mode).
+    /**
+     * @brief Collapses/expands the Ribbon (minimized mode).
+     */
     void setMinimumMode(bool on);
     bool minimumMode() const;
-    /// Globally shows/hides all panel titles.
+    /**
+     * @brief Globally shows/hides all panel titles.
+     */
     void setPanelTitleVisible(bool on);
     bool panelTitleVisible() const;
     /**

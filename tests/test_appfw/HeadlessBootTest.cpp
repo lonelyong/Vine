@@ -61,15 +61,17 @@
 namespace
 {
 
-/// 造一个**新的**空暂存目录：每个用例都要有自己的插件目录，不能复用。
-///
-/// 插件库是进程生命期的（DynamicLibraryLoader 故意不卸载它们，见它的析构），所以一个库被加载过之后，
-/// Windows 就再不许删或替换那个文件了——复用同一个路径会让下一个用例的拷贝拿到 sharing violation
-/// （`The process cannot access the file because it is being used by another process`）。每次换个名字，
-/// 每个目录只写一次；旧目录留在 temp 里（库还映射着，删不掉）。
-///
-/// @param stem Directory name stem, suffixed with a per-call counter.
-/// @return The freshly created, empty directory.
+/**
+ * @brief 造一个**新的**空暂存目录：每个用例都要有自己的插件目录，不能复用。
+ *
+ * 插件库是进程生命期的（DynamicLibraryLoader 故意不卸载它们，见它的析构），所以一个库被加载过之后，
+ * Windows 就再不许删或替换那个文件了——复用同一个路径会让下一个用例的拷贝拿到 sharing violation
+ * （`The process cannot access the file because it is being used by another process`）。每次换个名字，
+ * 每个目录只写一次；旧目录留在 temp 里（库还映射着，删不掉）。
+ *
+ * @param stem Directory name stem, suffixed with a per-call counter.
+ * @return The freshly created, empty directory.
+ */
 std::filesystem::path freshPluginDirectory(const std::string& stem)
 {
     static std::atomic<unsigned> dir_counter{ 0 };
@@ -83,9 +85,11 @@ std::filesystem::path freshPluginDirectory(const std::string& stem)
     return dir;
 }
 
-/// 把夹具插件摆进一个空目录，返回那个目录：`loadAll()` 只会扫到它。
-///
-/// @return The directory holding nothing but the fixture plugin.
+/**
+ * @brief 把夹具插件摆进一个空目录，返回那个目录：`loadAll()` 只会扫到它。
+ *
+ * @return The directory holding nothing but the fixture plugin.
+ */
 std::filesystem::path bootPluginDirectory()
 {
     const std::filesystem::path fixture = VN_HEADLESS_BOOT_PLUGIN;
@@ -97,9 +101,11 @@ std::filesystem::path bootPluginDirectory()
     return dir;
 }
 
-/// 把两份夹具插件（**同一个 uuid**、两个名字）摆进一个空目录，返回那个目录。
-///
-/// @return The directory holding the two fixtures that claim one identity.
+/**
+ * @brief 把两份夹具插件（**同一个 uuid**、两个名字）摆进一个空目录，返回那个目录。
+ *
+ * @return The directory holding the two fixtures that claim one identity.
+ */
 std::filesystem::path twinPluginDirectory()
 {
     const std::filesystem::path dir = freshPluginDirectory("vn_test_appfw_twins");
@@ -113,9 +119,11 @@ std::filesystem::path twinPluginDirectory()
     return dir;
 }
 
-/// 抓住 logger 上的 warning 行。
-///
-/// 行容器由 sink 的 lambda 持有（shared_ptr），所以用例结束后 sink 再被调用也不会悬垂。
+/**
+ * @brief 抓住 logger 上的 warning 行。
+ *
+ * 行容器由 sink 的 lambda 持有（shared_ptr），所以用例结束后 sink 再被调用也不会悬垂。
+ */
 struct WarningCapture {
     std::shared_ptr<std::vector<std::string>> lines = std::make_shared<std::vector<std::string>>();
 
@@ -131,8 +139,11 @@ struct WarningCapture {
     }
 };
 
-/// @brief Attaches a warning capture to the logger the VN_LOG* macros write to.
-/// @return The capture, to assert on.
+/**
+ * @brief @brief Attaches a warning capture to the logger the VN_LOG* macros write to.
+ *
+ * @return The capture, to assert on.
+ */
 [[nodiscard]] WarningCapture captureWarnings()
 {
     WarningCapture capture;
@@ -144,9 +155,10 @@ struct WarningCapture {
     return capture;
 }
 
-/// 有自己启动工作的无头宿主：第二拍先让框架把插件加载完（`co_await Application::startup()`），再把重活丢到线程池上
-/// 并等它——框架不再替宿主拥有线程（`run(work)` 那个重载已删），宿主的写法就是这一条：`vn::async::run()` 把同步的
-/// 重活送到别的线程，`co_await` 它挂起这一拍，主循环因此一直是自由的。
+/**
+ * @brief 有自己启动工作的无头宿主：第二拍先让框架把插件加载完（`co_await Application::startup()`），再把重活丢到线程池上 并等它——框架不再替宿主拥有线程（`run(work)` 那个重载已删），宿主的写法就是这一条：`vn::async::run()` 把同步的
+ *   重活送到别的线程，`co_await` 它挂起这一拍，主循环因此一直是自由的。
+ */
 class WorkingHostApplication : public vn::appfw::Application {
   public:
     using Application::Application;
@@ -154,7 +166,9 @@ class WorkingHostApplication : public vn::appfw::Application {
     /// 收尾是 protected（只有 `run()` 那条路径调它）：用例要能直接调，才能量"线程/时机不对会怎样"。
     using Application::shutdown;
 
-    /// 第二拍：框架的插件加载照旧先来，然后是宿主的活。
+    /**
+     * @brief 第二拍：框架的插件加载照旧先来，然后是宿主的活。
+     */
     vn::async::Task<void> startup() override
     {
         co_await Application::startup();
@@ -288,9 +302,11 @@ TEST(HeadlessBootTest, TheBootReportsItsProgressAndLoadsThePluginsWithoutAWindow
     EXPECT_FALSE(app->pluginManager()->isLoaded(u8"headless_boot_plugin"));
 }
 
-/// 宿主的启动工作拗异常：启动期异常是**致命的** —— 收起上报口，以非零码停掉主循环，run() 带着它返回。
-///
-/// （插件的 `loadAll()` 返回 false 那种"某个插件没装上"不在此列：应用照样启动，只记一条告警。）
+/**
+ * @brief 宿主的启动工作拗异常：启动期异常是**致命的** —— 收起上报口，以非零码停掉主循环，run() 带着它返回。
+ *
+ * （插件的 `loadAll()` 返回 false 那种"某个插件没装上"不在此列：应用照样启动，只记一条告警。）
+ */
 TEST(HeadlessBootTest, AFailingStartupWorkEndsTheProcess)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -316,11 +332,13 @@ TEST(HeadlessBootTest, AFailingStartupWorkEndsTheProcess)
     EXPECT_FALSE(app->isBusy());
 }
 
-/// A host whose second phase waits on something that observes this boot's token.
-///
-/// The async library spells "the user asked to stop" as `TaskCancelledException` (see async::sleepFor()), so this is
-/// the shape of a host that honours `StartupProgress::stopToken()` instead of polling it: the cancellation arrives as
-/// an exception, and the boot has to treat that as a cancellation - not as a failure.
+/**
+ * @brief A host whose second phase waits on something that observes this boot's token.
+ *
+ * The async library spells "the user asked to stop" as `TaskCancelledException` (see async::sleepFor()), so this is
+ * the shape of a host that honours `StartupProgress::stopToken()` instead of polling it: the cancellation arrives as
+ * an exception, and the boot has to treat that as a cancellation - not as a failure.
+ */
 class TokenWaitingHostApplication : public vn::appfw::Application {
   public:
     using Application::Application;
@@ -346,7 +364,9 @@ class TokenWaitingHostApplication : public vn::appfw::Application {
     }
 };
 
-/// A cancellation that reaches the driver as an exception is a cancellation: exit code 0, and no last phase.
+/**
+ * @brief A cancellation that reaches the driver as an exception is a cancellation: exit code 0, and no last phase.
+ */
 TEST(HeadlessBootTest, ACancelledWaitEndsTheBootWithoutCallingItAFailure)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -380,7 +400,9 @@ TEST(HeadlessBootTest, ACancelledWaitEndsTheBootWithoutCallingItAFailure)
     EXPECT_FALSE(app->isBusy());
 }
 
-/// A host whose second phase parks on a wait the loop can end under it.
+/**
+ * @brief A host whose second phase parks on a wait the loop can end under it.
+ */
 class AbandonedBootApplication : public vn::appfw::Application {
   public:
     using Application::Application;
@@ -407,8 +429,10 @@ class AbandonedBootApplication : public vn::appfw::Application {
     }
 };
 
-/// The loop stops while a phase is waiting: the boot is abandoned - its reporting door is closed by shutdown() and the
-/// phases still to come are skipped, so no main window goes up in an application that is being torn down.
+/**
+ * @brief The loop stops while a phase is waiting: the boot is abandoned - its reporting door is closed by shutdown() and the phases still to come are skipped,
+ *   so no main window goes up in an application that is being torn down.
+ */
 TEST(HeadlessBootTest, ALoopStopDuringAPhaseLeavesNoReportingDoorAndSkipsTheRest)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -450,8 +474,10 @@ TEST(HeadlessBootTest, ALoopStopDuringAPhaseLeavesNoReportingDoorAndSkipsTheRest
     EXPECT_FALSE(app->isBusy());
 }
 
-/// One Application per process: the managers and the static registries reach it through `Application::current()`, so a
-/// second one would make every one of those reads ambiguous - and the refusal has to say that, not hand out a bare code.
+/**
+ * @brief One Application per process: the managers and the static registries reach it through `Application::current()`, so a second one would make every one of
+ *   those reads ambiguous - and the refusal has to say that, not hand out a bare code.
+ */
 TEST(HeadlessBootTest, ASecondApplicationInOneProcessIsRefusedWithAReadableReason)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -483,8 +509,10 @@ TEST(HeadlessBootTest, ASecondApplicationInOneProcessIsRefusedWithAReadableReaso
     EXPECT_EQ(vn::appfw::Application::current(), first.get());
 }
 
-/// `exit()` from another thread while no loop is running does nothing: a worker that finishes early must not end a boot
-/// nobody has started yet. The request is dropped and reported, not queued for the loop run() is about to start.
+/**
+ * @brief `exit()` from another thread while no loop is running does nothing: a worker that finishes early must not end a boot nobody has started yet. The
+ *   request is dropped and reported, not queued for the loop run() is about to start.
+ */
 TEST(HeadlessBootTest, AnExitFromAnotherThreadBeforeTheLoopRunsIsIgnored)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -523,7 +551,9 @@ TEST(HeadlessBootTest, AnExitFromAnotherThreadBeforeTheLoopRunsIsIgnored)
     EXPECT_TRUE(warnings.contains("while no loop is running")) << "the dropped request is reported, not silently swallowed";
 }
 
-/// 叶子自己收场的宿主：取消的启动**不该**跑到最后一拍（那一拍是"撤掉启动的脸、把主窗端出来"）。
+/**
+ * @brief 叶子自己收场的宿主：取消的启动**不该**跑到最后一拍（那一拍是"撤掉启动的脸、把主窗端出来"）。
+ */
 class CancellingHostApplication : public vn::appfw::Application {
   public:
     using Application::Application;
@@ -538,8 +568,9 @@ class CancellingHostApplication : public vn::appfw::Application {
     }
 };
 
-/// 用户/宿主请求取消启动：**不是失败**（进程以 0 退出，不是启动失败那个 1），但也不是启动成功——
-/// 已经装上的插件要卸掉（插件在 load() 里建的东西不能留在进程里），上报口收起，最后一拍不跑。
+/**
+ * @brief 用户/宿主请求取消启动：**不是失败**（进程以 0 退出，不是启动失败那个 1），但也不是启动成功—— 已经装上的插件要卸掉（插件在 load() 里建的东西不能留在进程里），上报口收起，最后一拍不跑。
+ */
 TEST(HeadlessBootTest, ACancelledBootEndsCleanlyWithoutFinishingTheBoot)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -580,7 +611,9 @@ TEST(HeadlessBootTest, ACancelledBootEndsCleanlyWithoutFinishingTheBoot)
         << "环境里的令牌必须就是被取消的那一个，而不是一个碰巧存在的空令牌";
 }
 
-/// 叶子自己的启动拍可以异步：`co_await` 一个定时器，启动照常往前走。
+/**
+ * @brief 叶子自己的启动拍可以异步：`co_await` 一个定时器，启动照常往前走。
+ */
 class AwaitingPhaseApplication : public vn::appfw::Application {
   public:
     using Application::Application;
@@ -588,14 +621,17 @@ class AwaitingPhaseApplication : public vn::appfw::Application {
     /// 第二拍进来时是否已经在应用线程上（由测试读）。
     std::atomic<bool> second_phase_on_main{ false };
 
-    /// 第一拍：等 150 ms 再回去，模拟"叶子有自己的异步准备"（等设备、等文件、等网络）。
-    /// 它**故意在定时器线程上结束、不自己回主线程**：把控制权拉回应用线程是框架的责任。
+    /**
+     * @brief 第一拍：等 150 ms 再回去，模拟"叶子有自己的异步准备"（等设备、等文件、等网络）。 它**故意在定时器线程上结束、不自己回主线程**：把控制权拉回应用线程是框架的责任。
+     */
     vn::async::Task<void> startupStart() override
     {
         co_await vn::async::sleepFor(std::chrono::milliseconds(150));
     }
 
-    /// 第二拍：进来时应该已经在应用线程上（框架在上一拍之后垫了一次 `resumeOnMainThread()`）。
+    /**
+     * @brief 第二拍：进来时应该已经在应用线程上（框架在上一拍之后垫了一次 `resumeOnMainThread()`）。
+     */
     vn::async::Task<void> startup() override
     {
         second_phase_on_main.store(vn::appfw::MainThreadDispatcher::isMainThread());
@@ -603,10 +639,12 @@ class AwaitingPhaseApplication : public vn::appfw::Application {
     }
 };
 
-/// 叶子等自己的东西时，主循环必须还在转：忙等的一拍会把定时器的最大间隔拉到那一拍的长度。
-///
-/// 这条同时钉住两件事：①"每拍都不许占住消息循环"（比"只有工作那一段不占"更强）；②叶子可以写出自己的
-/// 异步拍（不用碰延续管道）。
+/**
+ * @brief 叶子等自己的东西时，主循环必须还在转：忙等的一拍会把定时器的最大间隔拉到那一拍的长度。
+ *
+ * 这条同时钉住两件事：①"每拍都不许占住消息循环"（比"只有工作那一段不占"更强）；②叶子可以写出自己的
+ * 异步拍（不用碰延续管道）。
+ */
 TEST(HeadlessBootTest, ALeafPhaseCanWaitWithoutBlockingTheLoop)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -649,10 +687,12 @@ TEST(HeadlessBootTest, ALeafPhaseCanWaitWithoutBlockingTheLoop)
     EXPECT_EQ(vn::appfw::StartupProgress::current(), nullptr) << "叶子自己等待的那一拍跑完后，启动要照常走完（上报口收起）";
 }
 
-/// 同步门（`loadAll()`）里插件把重活丢到池上、再回应用线程：等的时候必须派发"回应用线程"那条投递，否则死锁。
-///
-/// 这就是 `MainThreadDispatcher::runToCompletion()` 存在的理由：`.result()` 只阻塞、不派发，而钩子回来的那一步正是一条已投递的
-/// 调用。用例没有循环在跑（它自己调同步门），所以这条投递只能由同步门派发；变异（把门改成只阻塞的 `Task::result()`）会挂死在这里。
+/**
+ * @brief 同步门（`loadAll()`）里插件把重活丢到池上、再回应用线程：等的时候必须派发"回应用线程"那条投递，否则死锁。
+ *
+ * 这就是 `MainThreadDispatcher::runToCompletion()` 存在的理由：`.result()` 只阻塞、不派发，而钩子回来的那一步正是一条已投递的
+ * 调用。用例没有循环在跑（它自己调同步门），所以这条投递只能由同步门派发；变异（把门改成只阻塞的 `Task::result()`）会挂死在这里。
+ */
 TEST(HeadlessBootTest, TheSynchronousDoorLoadsAPluginThatComesBackToTheApplicationThread)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -681,9 +721,11 @@ TEST(HeadlessBootTest, TheSynchronousDoorLoadsAPluginThatComesBackToTheApplicati
     EXPECT_FALSE(app->pluginManager()->isLoaded(u8"headless_boot_plugin"));
 }
 
-/// 两个插件声明同一个身份（同 uuid、不同名字）：两个都照常被发现与加载，但日志点名。
-///
-/// 名字不同，所以除了 uuid 没有任何检查会发现它们是同一个插件——这正是 uuid 存在的理由。
+/**
+ * @brief 两个插件声明同一个身份（同 uuid、不同名字）：两个都照常被发现与加载，但日志点名。
+ *
+ * 名字不同，所以除了 uuid 没有任何检查会发现它们是同一个插件——这正是 uuid 存在的理由。
+ */
 TEST(HeadlessBootTest, TwoPluginsClaimingOneIdentityAreBothFoundAndReported)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -712,7 +754,9 @@ TEST(HeadlessBootTest, TwoPluginsClaimingOneIdentityAreBothFoundAndReported)
     EXPECT_TRUE(app->pluginManager()->unloadAll());
 }
 
-/// 注册文件里的 name/uuid 与库里的不符：身份以**库**为准 ⇒ 照常加载，日志两条警告点名注册文件。
+/**
+ * @brief 注册文件里的 name/uuid 与库里的不符：身份以**库**为准 ⇒ 照常加载，日志两条警告点名注册文件。
+ */
 TEST(HeadlessBootTest, ARegistrationThatDisagreesWithItsLibraryIsReportedAndTheLibraryWins)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -771,8 +815,9 @@ TEST(HeadlessBootTest, ARegistrationThatDisagreesWithItsLibraryIsReportedAndTheL
     EXPECT_TRUE(app->pluginManager()->unloadAll());
 }
 
-/// 收尾必须发生在应用线程上：插件正是在 `unload()` 里拆自己的窗口与图形对象。用错线程要留下一条警告 ——
-/// **只警告不拒绝**（调用者可能有自己的理由，而"拒绝收尾"比"不干净的收尾"更糟）。
+/**
+ * @brief 收尾必须发生在应用线程上：插件正是在 `unload()` 里拆自己的窗口与图形对象。用错线程要留下一条警告 —— **只警告不拒绝**（调用者可能有自己的理由，而"拒绝收尾"比"不干净的收尾"更糟）。
+ */
 TEST(HeadlessBootTest, ShutdownFromAnotherThreadIsReportedAndStillRuns)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -798,8 +843,9 @@ TEST(HeadlessBootTest, ShutdownFromAnotherThreadIsReportedAndStillRuns)
     EXPECT_TRUE(app->eventBus()->shutdownGracefully(std::chrono::milliseconds(10)));
 }
 
-/// 文档类型记下的 owner 来自**宿主的一个标签**（`Application::registrationOwner()`）：插件加载器在插件注册前后设它，
-/// 于是每个注册表不必各留一份相同的事实，管理器面板也能说清“这类文档是谁提供的”。
+/**
+ * @brief 文档类型记下的 owner 来自**宿主的一个标签**（`Application::registrationOwner()`）：插件加载器在插件注册前后设它， 于是每个注册表不必各留一份相同的事实，管理器面板也能说清“这类文档是谁提供的”。
+ */
 TEST(HeadlessBootTest, ARegisteredDocumentTypeRecordsTheRegistrationOwnerTag)
 {
     QStandardPaths::setTestModeEnabled(true);

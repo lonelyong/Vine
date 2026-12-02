@@ -60,7 +60,9 @@ constexpr int kTargetSize = 32;
     return pass;
 }
 
-/// @brief One frame with TWO passes, each clearing its own target: two spans the report must tell apart.
+/**
+ * @brief @brief One frame with TWO passes, each clearing its own target: two spans the report must tell apart.
+ */
 [[nodiscard]] FrameDescription twoPassFrame(const intrusive_ptr<RenderPass>& first,
                                             RenderTarget*                     first_target,
                                             const intrusive_ptr<RenderPass>&  second,

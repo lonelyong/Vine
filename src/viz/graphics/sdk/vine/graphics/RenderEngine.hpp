@@ -79,7 +79,9 @@ class PresentTarget;
  *   (`graphics-frame-pipeline.md` F12), which carries the snapshot, view, poses and diagnostics a host queries with.
  */
 struct VN_GRAPHICS_API FrameCallOutcome {
-    /// What became of the call (see the struct's own note).
+    /**
+     * @brief What became of the call (see the struct's own note).
+     */
     enum class Status : std::uint8_t
     {
         Ran,       // Compiled and answered before the call returned (no frame thread).
@@ -150,7 +152,9 @@ struct VN_GRAPHICS_API FrameCallOutcome {
  *   happened" without deciding whether to retry - the same reasoning `ContentBindOutcome` carries.
  */
 struct VN_GRAPHICS_API FrameThreadingOutcome {
-    /// What became of the call (see the struct's own note).
+    /**
+     * @brief What became of the call (see the struct's own note).
+     */
     enum class Status : std::uint8_t
     {
         Applied,          // The mode is the one asked for (it changed, or it already was that).
@@ -1294,7 +1298,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     FrameContext                           frame_context_{};
     std::chrono::steady_clock::time_point   last_frame_tick_{};
     bool                                    frame_tick_taken_ = false;
-    /// Takes the frame clock's one reading and records the interval since the previous one (see frameContext).
+    /**
+     * @brief Takes the frame clock's one reading and records the interval since the previous one (see frameContext).
+     */
     void advanceFrameClock() noexcept;
     // The one area this engine drives, its announced size and the target a frame presents through: OWNED by the
     // surface ledger, because a 1:1 relation needs one of its two ends to own it. The engine reads a target from it -
@@ -1326,23 +1332,25 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     /// The episode of "shutdown() was asked from inside a frame (or beside one)" (see shutdown).
     ReportOnce shutdown_episode_;
 
-    /// @brief Decides whether a session-shape change may be applied now, and answers the gate that keeps it so.
-    ///
-    /// @details
-    /// - THE ONE PLACE THE RULE IS SPELLED OUT (design graphics-threading.md 2.12, C20): the pass slots, the resources
-    ///   table and the backend's retained state are what a compile walks - the content half's, inline and on the frame
-    ///   thread alike - so a change that lands inside either half is REFUSED rather than applied to a list something is
-    ///   already reading.
-    /// - WHY IT ANSWERS A LOCK AND NOT A BOOL (`G1`): the decision and the change must be one step. A bare "may I?"
-    ///   that the caller then acts on lets a compile begin between the two, which is exactly the window the old
-    ///   runner-based predicate left open. The gate is the pump's phase lock, so a frame cannot start building between
-    ///   the answer and the apply.
-    /// - Private on purpose: it is the engine's own guard, not a question a host asks.
-    /// - ONE REPORT PER EPISODE: a host that forgot to wait hears it the first time; an accepted change re-arms it, so a
-    ///   second, separate mistake still speaks.
-    ///
-    /// @param verb Name of the refused call, for the sentence.
-    /// @return The gate to hold while applying (empty: refused, and the episode has been reported if it should speak).
+    /**
+     * @brief @brief Decides whether a session-shape change may be applied now, and answers the gate that keeps it so.
+     *
+     * @details
+     * - THE ONE PLACE THE RULE IS SPELLED OUT (design graphics-threading.md 2.12, C20): the pass slots, the resources
+     *   table and the backend's retained state are what a compile walks - the content half's, inline and on the frame
+     *   thread alike - so a change that lands inside either half is REFUSED rather than applied to a list something is
+     *   already reading.
+     * - WHY IT ANSWERS A LOCK AND NOT A BOOL (`G1`): the decision and the change must be one step. A bare "may I?"
+     *   that the caller then acts on lets a compile begin between the two, which is exactly the window the old
+     *   runner-based predicate left open. The gate is the pump's phase lock, so a frame cannot start building between
+     *   the answer and the apply.
+     * - Private on purpose: it is the engine's own guard, not a question a host asks.
+     * - ONE REPORT PER EPISODE: a host that forgot to wait hears it the first time; an accepted change re-arms it, so a
+     *   second, separate mistake still speaks.
+     *
+     * @param verb Name of the refused call, for the sentence.
+     * @return The gate to hold while applying (empty: refused, and the episode has been reported if it should speak).
+     */
     [[nodiscard]] std::optional<std::unique_lock<std::mutex>> beginShapeChange(const char* verb);
     /// A frame whose engine half finished on the frame thread and whose per-pass cost still has to reach the plan.
     /// The pump keeps this (see detail::FramePump): the plan is the content half's, so it is written at the one moment

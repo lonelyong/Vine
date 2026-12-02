@@ -19,7 +19,9 @@ using vn::intrusive_ptr;
 namespace
 {
 
-/// @brief A material with every value stated, so "inherited" and "overridden" are distinguishable.
+/**
+ * @brief @brief A material with every value stated, so "inherited" and "overridden" are distinguishable.
+ */
 intrusive_ptr<Material> makeStatedMaterial()
 {
     auto material = vn::make_intrusive<Material>();

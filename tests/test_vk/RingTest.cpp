@@ -157,7 +157,9 @@ void main()
     return program;
 }
 
-/// @brief One frame with one pass clearing @p target and drawing @p commands.
+/**
+ * @brief @brief One frame with one pass clearing @p target and drawing @p commands.
+ */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, std::shared_ptr<const std::vector<DrawItem>> commands)
 {
     DrawPacket draw;

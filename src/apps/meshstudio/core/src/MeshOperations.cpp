@@ -124,14 +124,21 @@ namespace detail
 /// One triangle's three corner indices into a mesh's vertex arrays.
 using Corners = std::array<std::uint32_t, 3>;
 
-/// Orders a corner triple so two triangles with the same corners share one key.
+/**
+ * @brief Orders a corner triple so two triangles with the same corners share one key.
+ *
+ * @param corners The three corner indices of one triangle.
+ * @return The same triple in ascending order.
+ */
 inline Corners sortedCorners(Corners corners)
 {
     std::sort(corners.begin(), corners.end());
     return corners;
 }
 
-/// Hash for the triangle key that deduplicates overlapping triangles of one cluster.
+/**
+ * @brief Hash for the triangle key that deduplicates overlapping triangles of one cluster.
+ */
 struct CornersHash {
     std::size_t operator()(const Corners& corners) const noexcept
     {
@@ -144,19 +151,35 @@ struct CornersHash {
     }
 };
 
-/// Widens a float position into the double accumulator the geometry math uses.
+/**
+ * @brief Widens a float position into the double accumulator the geometry math uses.
+ *
+ * @param value The float position.
+ * @return The same position in double precision.
+ */
 inline vn::math::Vec3d widen(const vn::math::Vec3f& value)
 {
     return vn::math::Vec3d(value.x, value.y, value.z);
 }
 
-/// Narrows an accumulated vector back to the mesh's float storage.
+/**
+ * @brief Narrows an accumulated vector back to the mesh's float storage.
+ *
+ * @param value The accumulated vector.
+ * @return The same vector in float precision.
+ */
 inline vn::math::Vec3f narrow(const vn::math::Vec3d& value)
 {
     return vn::math::Vec3f(static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z));
 }
 
-/// The area vector of one triangle: its unnormalised normal, whose length is twice the triangle's area.
+/**
+ * @brief The area vector of one triangle: its unnormalised normal, whose length is twice the triangle's area.
+ *
+ * @param mesh    The mesh the corners index into.
+ * @param corners The three corner indices of one triangle.
+ * @return The area vector in double precision.
+ */
 inline vn::math::Vec3d areaVector(const vn::models::Mesh& mesh, const Corners& corners)
 {
     const auto            positions = mesh.positions();
@@ -257,14 +280,22 @@ constexpr std::size_t kMinClusterResolution = 2;
 /// Beyond this the grid is finer than any saved mesh needs, and the cell table would only cost memory.
 constexpr std::size_t kMaxClusterResolution = 4096;
 
-/// The box a clustering grid divides, and how many cells per axis it uses.
+/**
+ * @brief The box a clustering grid divides, and how many cells per axis it uses.
+ */
 struct ClusterGrid {
     std::size_t     resolution{ kMinClusterResolution };
     vn::math::Vec3d origin{};
     vn::math::Vec3d extent{};
 };
 
-/// The grid that spans @p mesh's vertices at @p resolution cells per axis.
+/**
+ * @brief The grid that spans @p mesh's vertices at @p resolution cells per axis.
+ *
+ * @param mesh       The mesh whose vertices the grid spans.
+ * @param resolution Cells per axis; clamped to the resolution bounds.
+ * @return The grid.
+ */
 inline ClusterGrid makeGrid(const vn::models::Mesh& mesh, std::size_t resolution)
 {
     ClusterGrid grid;
@@ -287,7 +318,13 @@ inline ClusterGrid makeGrid(const vn::models::Mesh& mesh, std::size_t resolution
     return grid;
 }
 
-/// The cell a position falls in, as one key of the grid.
+/**
+ * @brief The cell a position falls in, as one key of the grid.
+ *
+ * @param grid     The grid the key is expressed in.
+ * @param position The position to place.
+ * @return The cell key: `(x * resolution + y) * resolution + z`.
+ */
 inline std::uint64_t cellKey(const ClusterGrid& grid, const vn::math::Vec3f& position)
 {
     const auto axis = [&grid](double value, double origin, double extent) -> std::size_t {
@@ -318,7 +355,13 @@ struct ClusterAssignment {
     std::size_t                count{ 0 };
 };
 
-/// Assigns every vertex of @p mesh to a cell of @p grid.
+/**
+ * @brief Assigns every vertex of @p mesh to a cell of @p grid.
+ *
+ * @param mesh The mesh whose vertices are assigned.
+ * @param grid The grid the assignment is made in.
+ * @return The cluster of every vertex, numbered in first-seen order.
+ */
 inline ClusterAssignment assignClusters(const vn::models::Mesh& mesh, const ClusterGrid& grid)
 {
     ClusterAssignment assignment;
@@ -339,7 +382,13 @@ inline ClusterAssignment assignClusters(const vn::models::Mesh& mesh, const Clus
     return assignment;
 }
 
-/// Appends the triangles @p assignment keeps: collapsed ones (two corners in one cluster) and repeats are dropped.
+/**
+ * @brief Appends the triangles @p assignment keeps: collapsed ones (two corners in one cluster) and repeats are dropped.
+ *
+ * @param mesh       The mesh the triangles come from.
+ * @param assignment The cluster of every vertex.
+ * @param triangles  Output: the kept triangles, appended in source order.
+ */
 inline void appendClusteredTriangles(const vn::models::Mesh& mesh, const ClusterAssignment& assignment, std::vector<Corners>& triangles)
 {
     // Two source triangles can land on the same three clusters; one copy is what a mesh draws.
@@ -363,7 +412,13 @@ inline void appendClusteredTriangles(const vn::models::Mesh& mesh, const Cluster
     }
 }
 
-/// The clustered triangle count of one resolution, which is what the resolution search compares.
+/**
+ * @brief The clustered triangle count of one resolution, which is what the resolution search compares.
+ *
+ * @param mesh       The mesh to cluster.
+ * @param resolution Cells per axis.
+ * @return The number of triangles the clustered mesh keeps.
+ */
 inline std::size_t countClusteredTriangles(const vn::models::Mesh& mesh, std::size_t resolution)
 {
     const ClusterGrid       grid       = makeGrid(mesh, resolution);
@@ -373,7 +428,13 @@ inline std::size_t countClusteredTriangles(const vn::models::Mesh& mesh, std::si
     return triangles.size();
 }
 
-/// The resolution whose clustered triangle count is closest to @p target; a tie keeps the finer grid.
+/**
+ * @brief The resolution whose clustered triangle count is closest to @p target; a tie keeps the finer grid.
+ *
+ * @param mesh   The mesh to cluster.
+ * @param target The triangle budget the caller asked for.
+ * @return The resolution to cluster at.
+ */
 inline std::size_t chooseResolution(const vn::models::Mesh& mesh, std::size_t target)
 {
     // A surface covers about resolution² cells and each cell about two triangles, so sqrt(target) is the estimate;
@@ -399,14 +460,22 @@ inline std::size_t chooseResolution(const vn::models::Mesh& mesh, std::size_t ta
     return best_resolution;
 }
 
-/// A mesh reduced to the vertices and triangles a cluster assignment keeps.
+/**
+ * @brief A mesh reduced to the vertices and triangles a cluster assignment keeps.
+ */
 struct ClusteredMesh {
     vn::models::Vec3fArray     positions;
     std::vector<Corners>       triangles;
     std::vector<std::uint32_t> representatives;
 };
 
-/// Clusters @p mesh's geometry: positions are averaged per cell, one cluster becoming one vertex.
+/**
+ * @brief Clusters @p mesh's geometry: positions are averaged per cell, one cluster becoming one vertex.
+ *
+ * @param mesh       The mesh to cluster.
+ * @param assignment The cluster of every vertex.
+ * @return The clustered geometry.
+ */
 inline ClusteredMesh clusterTriangles(const vn::models::Mesh& mesh, const ClusterAssignment& assignment)
 {
     ClusteredMesh                clustered;

@@ -44,7 +44,9 @@ using detail::vertexFormatOf;
 using vn::graphics::ProgramVariant;
 using vn::graphics::variantOf;
 
-/// @brief One stream buffer a cache entry gave up, with the pool range it was bound into (see ContentCaches' releases).
+/**
+ * @brief @brief One stream buffer a cache entry gave up, with the pool range it was bound into (see ContentCaches' releases).
+ */
 struct DoomedStreamBuffer {
     VkBuffer    buffer{ VK_NULL_HANDLE };
     MemorySlice memory{};
@@ -70,7 +72,9 @@ struct ContentCaches::Impl {
     std::atomic<std::uint64_t>  acquisitions{ 0 };
     std::atomic<std::uint64_t>  waits{ 0 };
 
-    /// @brief The program cache's key: one TEXT (its identity and revision are the pointer) under one VARIANT.
+    /**
+     * @brief @brief The program cache's key: one TEXT (its identity and revision are the pointer) under one VARIANT.
+     */
     struct ProgramKey {
         const vn::graphics::ShaderProgramDescription* description{ nullptr };
         std::uint32_t                                 variant{ 0 }; // see ProgramVariant::bits
@@ -87,7 +91,9 @@ struct ContentCaches::Impl {
         }
     };
 
-    /// @brief The hash a program cache needs (pointer and variant, mixed once).
+    /**
+     * @brief @brief The hash a program cache needs (pointer and variant, mixed once).
+     */
     struct ProgramKeyHash {
         /**
          * @brief Hashes @p key.

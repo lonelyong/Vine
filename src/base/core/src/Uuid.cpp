@@ -14,7 +14,9 @@ VN_CORE_NS_BEGIN
 namespace
 {
 
-/// Fills 16 bytes with cryptographically random data.
+/**
+ * @brief Fills 16 bytes with cryptographically random data.
+ */
 bool fillRandom(std::array<std::uint8_t, 16>& out)
 {
 #if defined(_WIN32)
@@ -30,7 +32,9 @@ bool fillRandom(std::array<std::uint8_t, 16>& out)
 #endif
 }
 
-/// Converts one hex character to its value; returns false if invalid.
+/**
+ * @brief Converts one hex character to its value; returns false if invalid.
+ */
 bool hexValue(char8_t c, std::uint8_t& out)
 {
     if (c >= u8'0' && c <= u8'9') {

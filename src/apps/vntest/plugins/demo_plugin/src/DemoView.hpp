@@ -51,21 +51,31 @@ class DemoView final : public vn::appfw::gui::DocumentView, public vn::appfw::gu
     }
 
   public:
-    /// @return 本视图自己（连带它自己的渲染控件）：一实例一页。
+    /**
+     * @brief 本视图自己（连带它自己的渲染控件）：一实例一页。
+     *
+     * @return 本视图。
+     */
     vn::appfw::gui::UIElement* content() override
     {
         return this;
     }
 
-    /// 上屏：首次造骨架，并把"建会话 + 开内容"安排到**下一拍**（见 activate 的注释）。
+    /**
+     * @brief 上屏：首次造骨架，并把"建会话 + 开内容"安排到**下一拍**（见 activate 的注释）。
+     */
     void activate() override;
 
-    /// 下屏：没有窗口级状态要收（会话与场景留着，切回来就接着用）。
+    /**
+     * @brief 下屏：没有窗口级状态要收（会话与场景留着，切回来就接着用）。
+     */
     void deactivate() override;
 
-    /// @brief `gui::View3D` 的实现：本视图只有一个窗格，就是它自己的渲染控件。
-    ///
-    /// @return 控件；生命周期与本视图相同。
+    /**
+     * @brief `gui::View3D` 的实现：本视图只有一个窗格，就是它自己的渲染控件。
+     *
+     * @return 控件；生命周期与本视图相同。
+     */
     vn::appfw::gui::RenderControl* renderControl() const override
     {
         return control_;

@@ -26,32 +26,54 @@ class VN_APPFW_API Window : public Control {
     ~Window() override;
 
   public:
-    /// Window title.
+    /**
+     * @brief Window title.
+     */
     void   setWindowTitle(const String& t);
     String windowTitle() const;
-    /// Window modality (setWindowModality).
+    /**
+     * @brief Window modality (setWindowModality).
+     */
     void setModal(bool on);
-    /// Whether the window is modal (windowModality).
+    /**
+     * @brief Whether the window is modal (windowModality).
+     */
     bool modal() const;
-    /// Shows the window (non-modal).
+    /**
+     * @brief Shows the window (non-modal).
+     */
     void show();
-    /// Closes the window.
+    /**
+     * @brief Closes the window.
+     */
     void close();
-    /// Runs modally (blocks until closed), returns the dialog result code.
+    /**
+     * @brief Runs modally (blocks until closed), returns the dialog result code.
+     */
     int exec();
-    /// Sets the window size (in pixels).
+    /**
+     * @brief Sets the window size (in pixels).
+     */
     void resize(int w, int h);
 
   public:
-    /// Window state (minimized/maximized/normal).
+    /**
+     * @brief Window state (minimized/maximized/normal).
+     */
     void        setWindowState(WindowState state);
     WindowState windowState() const;
-    /// Initial window position (currently only recorded; applied on show as needed).
+    /**
+     * @brief Initial window position (currently only recorded; applied on show as needed).
+     */
     void            setStartupPosition(StartupPosition position);
     StartupPosition startupPosition() const;
-    /// Activates the window (brings it to the foreground).
+    /**
+     * @brief Activates the window (brings it to the foreground).
+     */
     void activate();
-    /// Whether the window is active.
+    /**
+     * @brief Whether the window is active.
+     */
     bool isActive() const;
 
     /**

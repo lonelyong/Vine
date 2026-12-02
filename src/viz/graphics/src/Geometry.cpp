@@ -274,7 +274,9 @@ std::size_t Geometry::colorCount() const
 namespace
 {
 
-/// @brief Whether two primitives describe the same draw (an assignment that changes nothing).
+/**
+ * @brief @brief Whether two primitives describe the same draw (an assignment that changes nothing).
+ */
 bool samePrimitive(const Primitive& a, const Primitive& b) noexcept
 {
     return a.topology == b.topology && a.indices.values.get() == b.indices.values.get() && a.indices.first == b.indices.first &&

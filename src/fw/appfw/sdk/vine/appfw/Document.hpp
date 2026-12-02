@@ -29,9 +29,11 @@ struct VN_APPFW_API DocumentSource {
     /// The rest of the address; its meaning belongs to the scheme and to the document type.
     String address;
 
-    /// @brief Reports whether this source names anything.
-    ///
-    /// @return true when the document is backed by something a save could write to.
+    /**
+     * @brief @brief Reports whether this source names anything.
+     *
+     * @return true when the document is backed by something a save could write to.
+     */
     bool valid() const noexcept
     {
         return !scheme.empty();

@@ -91,7 +91,9 @@ namespace
 
 constexpr int kTargetSize = 64;
 
-/// @brief The camera both passes draw through: identities, so clip space IS the picture.
+/**
+ * @brief @brief The camera both passes draw through: identities, so clip space IS the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -102,10 +104,12 @@ constexpr int kTargetSize = 64;
     return camera;
 }
 
-/// @brief A triangle in clip space at depth 0.5, with the view-space normal the G-buffer writer stores.
-///
-/// The z is 0.5 and not 0: the backend renders reverse-Z (the far plane is 0, which is what a depth buffer is cleared
-/// to) and the default pass policy TESTS depth, so a fragment at the far plane would fail every comparison.
+/**
+ * @brief @brief A triangle in clip space at depth 0.5, with the view-space normal the G-buffer writer stores.
+ *
+ * The z is 0.5 and not 0: the backend renders reverse-Z (the far plane is 0, which is what a depth buffer is cleared
+ * to) and the default pass policy TESTS depth, so a fragment at the far plane would fail every comparison.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
     auto geometry = intrusive_ptr<Geometry>(new Geometry());
@@ -124,7 +128,9 @@ constexpr int kTargetSize = 64;
     return geometry;
 }
 
-/// @brief The material the G-buffer projects: the engine's default surface, so the factors are the block's defaults.
+/**
+ * @brief @brief The material the G-buffer projects: the engine's default surface, so the factors are the block's defaults.
+ */
 [[nodiscard]] intrusive_ptr<Material> makeMaterial()
 {
     auto material = intrusive_ptr<Material>(new Material());
@@ -137,7 +143,9 @@ constexpr int kTargetSize = 64;
     return material;
 }
 
-/// @brief The 64x64 RGBA8 + D24 target the lit picture (and each copy) is read from.
+/**
+ * @brief @brief The 64x64 RGBA8 + D24 target the lit picture (and each copy) is read from.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeColorTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -148,7 +156,9 @@ constexpr int kTargetSize = 64;
     return target;
 }
 
-/// @brief What both cases share: the targets, the drawable and the SDK's three programs.
+/**
+ * @brief @brief What both cases share: the targets, the drawable and the SDK's three programs.
+ */
 struct Scene {
     intrusive_ptr<RenderTarget>  gbuffer;         // The canonical four-attachment G-buffer (ChainPresets).
     intrusive_ptr<RenderTarget>  result;          // The lit composite that is read back.
@@ -158,7 +168,9 @@ struct Scene {
     intrusive_ptr<ShaderProgram> light_program;   // defaultDeferredLightProgram().
 };
 
-/// @brief Builds the scene.
+/**
+ * @brief @brief Builds the scene.
+ */
 [[nodiscard]] Scene makeScene()
 {
     Scene scene;
@@ -171,7 +183,9 @@ struct Scene {
     return scene;
 }
 
-/// @brief One scene draw packet: the triangle through the G-buffer program, shaded with the scene's material.
+/**
+ * @brief @brief One scene draw packet: the triangle through the G-buffer program, shaded with the scene's material.
+ */
 [[nodiscard]] DrawPacket gbufferDraw(const Scene& scene)
 {
     DrawItem command(scene.geometry, nullptr, vn::math::Mat4d{});
@@ -190,11 +204,13 @@ struct Scene {
     return draw;
 }
 
-/// @brief The G-buffer pass: the scene draw into the canonical target, every attachment cleared.
-///
-/// The clear states attachment 0's colour only and leaves `extra_colors` EMPTY on purpose: attachments 1..3 are then
-/// cleared to transparent black, which is the G-buffer's own "nothing was drawn here" (attachment 3's alpha is the
-/// lighting program's write mask, so the default is part of the contract rather than an omission).
+/**
+ * @brief @brief The G-buffer pass: the scene draw into the canonical target, every attachment cleared.
+ *
+ * The clear states attachment 0's colour only and leaves `extra_colors` EMPTY on purpose: attachments 1..3 are then
+ * cleared to transparent black, which is the G-buffer's own "nothing was drawn here" (attachment 3's alpha is the
+ * lighting program's write mask, so the default is part of the contract rather than an omission).
+ */
 [[nodiscard]] FrameDescription::Pass gbufferEntry(const Scene& scene)
 {
     FrameDescription::Pass entry;
@@ -213,7 +229,9 @@ struct Scene {
     return entry;
 }
 
-/// @brief The one ambient light the lighting call announces (the analytic fill the deferred program multiplies by).
+/**
+ * @brief @brief The one ambient light the lighting call announces (the analytic fill the deferred program multiplies by).
+ */
 [[nodiscard]] LightValue ambientLight()
 {
     LightValue light;
@@ -224,10 +242,12 @@ struct Scene {
     return light;
 }
 
-/// @brief The frame: the G-buffer pass, then the deferred lighting pass that samples it.
-///
-/// The lighting pass DECLARES the G-buffer as an input (`FrameDescription::Pass::inputs`) and names it as the full-screen
-/// draw's source - the two halves of one statement, and the one this backend reads the sampled attachments from.
+/**
+ * @brief @brief The frame: the G-buffer pass, then the deferred lighting pass that samples it.
+ *
+ * The lighting pass DECLARES the G-buffer as an input (`FrameDescription::Pass::inputs`) and names it as the full-screen
+ * draw's source - the two halves of one statement, and the one this backend reads the sampled attachments from.
+ */
 [[nodiscard]] FrameDescription deferredFrame(const Scene& scene)
 {
     FrameDescription frame;
@@ -260,7 +280,9 @@ struct Scene {
     return frame;
 }
 
-/// @brief A frame with ONE pass that clears @p destination and copies one attachment of @p source into it.
+/**
+ * @brief @brief A frame with ONE pass that clears @p destination and copies one attachment of @p source into it.
+ */
 [[nodiscard]] FrameDescription copyFrame(RenderTarget* source, RenderTarget* destination, const intrusive_ptr<ShaderProgram>& program)
 {
     FrameDescription frame;
@@ -289,14 +311,18 @@ struct Scene {
     return frame;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
 }
 
-/// @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by the caller).
+/**
+ * @brief @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by the caller).
+ */
 [[nodiscard]] int byteOf(float value)
 {
     return static_cast<int>(value * 255.0F + 0.5F);
@@ -327,8 +353,10 @@ layout(location = 0) out vec4 out_color;
 void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 )";
 
-/// @brief A positions-only triangle in clip space at depth 0.5 (the near half under reverse-Z, so a TestAndWrite pass
-///        accepts it against the cleared far plane - see makeTriangle).
+/**
+ * @brief @brief A positions-only triangle in clip space at depth 0.5 (the near half under reverse-Z, so a TestAndWrite pass accepts it against the cleared far
+ *   plane - see makeTriangle).
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makePlainTriangle()
 {
     auto geometry = intrusive_ptr<Geometry>(new Geometry());
@@ -347,8 +375,10 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return geometry;
 }
 
-/// @brief The 64x64 RGBA8 target with NO depth attachment: its picture set is its one colour attachment, so the
-///        first binding after it is the first free slot a full-screen import can take.
+/**
+ * @brief @brief The 64x64 RGBA8 target with NO depth attachment: its picture set is its one colour attachment, so the first binding after it is the first free
+ *   slot a full-screen import can take.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeColorOnlyTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -358,7 +388,9 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return target;
 }
 
-/// @brief The 64x64 RGBA8 + D32F target the depth picture is read from (D32F is the depth format a readback decodes).
+/**
+ * @brief @brief The 64x64 RGBA8 + D32F target the depth picture is read from (D32F is the depth format a readback decodes).
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeDepthSourceTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -369,8 +401,10 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return target;
 }
 
-/// @brief A 1x1 RGBA8 texture whose texel is opaque GREEN: a colour neither the clear (black), the 1x1 stand-in
-///        (white) nor a depth sample (red only) can produce, so "the import was bound" is one byte-exact claim.
+/**
+ * @brief @brief A 1x1 RGBA8 texture whose texel is opaque GREEN: a colour neither the clear (black), the 1x1 stand-in (white) nor a depth sample (red only) can
+ *   produce, so "the import was bound" is one byte-exact claim.
+ */
 [[nodiscard]] intrusive_ptr<vn::graphics::Texture2D> makeImportedTexture()
 {
     auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
@@ -385,8 +419,10 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return texture;
 }
 
-/// @brief The scene pass that BUILDS a full-screen source: it clears the target and draws one depth-writing triangle
-///        into it (a target no pass has drawn into has no picture set to sample).
+/**
+ * @brief @brief The scene pass that BUILDS a full-screen source: it clears the target and draws one depth-writing triangle into it (a target no pass has drawn
+ *   into has no picture set to sample).
+ */
 [[nodiscard]] FrameDescription::Pass writerEntry(RenderTarget* source)
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -420,8 +456,10 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return writer;
 }
 
-/// @brief ONE full-screen pass copying a sampler binding of @p source into @p destination, with @p texture DECLARED
-///        as an imported input - the resolved form `ImageInput::byTexture` becomes for a frame.
+/**
+ * @brief @brief ONE full-screen pass copying a sampler binding of @p source into @p destination, with @p texture DECLARED as an imported input - the resolved
+ *   form `ImageInput::byTexture` becomes for a frame.
+ */
 [[nodiscard]] FrameDescription::Pass importCopyPass(RenderTarget*                       source,
                                                     RenderTarget*                       destination,
                                                     const intrusive_ptr<ShaderProgram>& program,
@@ -433,9 +471,10 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     return copy;
 }
 
-/// @brief A 2x2 RGBA8 texture whose texel 0 is RED and whose other three are GREEN: sampling it OUTSIDE [0, 1]
-///        distinguishes the declared address mode (ClampToEdge reads an edge texel) from the backend's default
-///        (Repeat wraps to texel 0).
+/**
+ * @brief @brief A 2x2 RGBA8 texture whose texel 0 is RED and whose other three are GREEN: sampling it OUTSIDE [0, 1] distinguishes the declared address mode
+ *   (ClampToEdge reads an edge texel) from the backend's default (Repeat wraps to texel 0).
+ */
 [[nodiscard]] intrusive_ptr<vn::graphics::Texture2D> makeEdgeTexture()
 {
     auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
@@ -459,11 +498,13 @@ layout(location = 0) out vec4 out_color;
 void main() { out_color = texture(vn_import_map, vec2(1.25, 1.25)); }
 )";
 
-/// @brief One frame that writes DEPTH into @p source and then copies one sampler binding of it into @p destination.
-///
-/// The pass spells the rasterisation facts a depth write needs (a TestAndWrite policy and a clear), and the copy is
-/// the SDK's own plain-copy program with the binding stated in its text - the full-screen ABI's "binding N reads the
-/// source's attachment N".
+/**
+ * @brief @brief One frame that writes DEPTH into @p source and then copies one sampler binding of it into @p destination.
+ *
+ * The pass spells the rasterisation facts a depth write needs (a TestAndWrite policy and a clear), and the copy is
+ * the SDK's own plain-copy program with the binding stated in its text - the full-screen ABI's "binding N reads the
+ * source's attachment N".
+ */
 [[nodiscard]] FrameDescription depthCopyFrame(RenderTarget* source, RenderTarget* destination, int binding)
 {
     FrameDescription frame;

@@ -111,7 +111,9 @@ struct RegisteredCommand {
     bool enabled{ true };
 };
 
-/// What the listing reports about a command, probed once when it is registered.
+/**
+ * @brief What the listing reports about a command, probed once when it is registered.
+ */
 struct ListingMetadata {
     String                           group;
     String                           description;
@@ -123,36 +125,38 @@ struct ListingMetadata {
     String declaration_problem;
 };
 
-/// Views a String's UTF-8 bytes without allocating.
-/// Several log calls sit inside catch blocks and inside detached coroutines, where
-/// an allocation or a logger failure would turn a handled error into a
-/// std::terminate(). Logging guarantees the second half (see Logger: no level
-/// function, log() or defaultLogger() call throws); passing a view instead of a
-/// std::string keeps this side allocation-free as well.
+/**
+ * @brief Views a String's UTF-8 bytes without allocating. Several log calls sit inside catch blocks and inside detached coroutines, where an allocation or a
+ *   logger failure would turn a handled error into a std::terminate(). Logging guarantees the second half (see Logger: no level function, log() or
+ *   defaultLogger() call throws); passing a view instead of a std::string keeps this side allocation-free as well.
+ */
 std::string_view toUtf8View(const String& s) noexcept
 {
     return { reinterpret_cast<const char*>(s.data()), s.size() };
 }
 
-/// Compares two strings ignoring ASCII case.
-///
-/// The rule for a parameter-set discriminant and for a choice: both are typed by a person in the
-/// console and written by a script in a command line, and refusing `Size` in one place and
-/// accepting it in the other would be a second, unwritten rule.
-///
-/// @param left  First string.
-/// @param right Second string.
-/// @return true when they differ only by case.
+/**
+ * @brief Compares two strings ignoring ASCII case.
+ *
+ * The rule for a parameter-set discriminant and for a choice: both are typed by a person in the
+ * console and written by a script in a command line, and refusing `Size` in one place and
+ * accepting it in the other would be a second, unwritten rule.
+ *
+ * @param left  First string.
+ * @param right Second string.
+ * @return true when they differ only by case.
+ */
 bool equalsIgnoreCase(const String& left, const String& right)
 {
     return left.toLower() == right.toLower();
 }
 
-/// Whether a token starts like a negative number (or a negative point), which is a VALUE when the
-/// awaited positional parameter is numeric.
-///
-/// @param token Token to inspect.
-/// @return true for `-1`, `-.5`, `-1,-2,-3`.
+/**
+ * @brief Whether a token starts like a negative number (or a negative point), which is a VALUE when the awaited positional parameter is numeric.
+ *
+ * @param token Token to inspect.
+ * @return true for `-1`, `-.5`, `-1,-2,-3`.
+ */
 bool looksLikeNumber(const String& token)
 {
     if (token.size() < 2 || token[0] != u8'-') {
@@ -162,24 +166,27 @@ bool looksLikeNumber(const String& token)
     return (next >= u8'0' && next <= u8'9') || next == u8'.';
 }
 
-/// Whether a kind reads numbers, which is what makes a leading-dash token a value instead of an
-/// unknown option.
-///
-/// @param kind Kind to test.
-/// @return true for Integer, Double and Point3d.
+/**
+ * @brief Whether a kind reads numbers, which is what makes a leading-dash token a value instead of an unknown option.
+ *
+ * @param kind Kind to test.
+ * @return true for Integer, Double and Point3d.
+ */
 bool isNumericKind(CommandParameterKind kind)
 {
     return kind == CommandParameterKind::Integer || kind == CommandParameterKind::Double || kind == CommandParameterKind::Point3d;
 }
 
-/// Parses the WHOLE token as an integer.
-///
-/// String::toInt() stops at the first non-digit, which would accept `10abc`; a caller-typed token
-/// is either a value or an error, never a prefix of one.
-///
-/// @param token Token to convert.
-/// @param value Receives the number when the token is a whole number.
-/// @return true when the whole token is an integer in range.
+/**
+ * @brief Parses the WHOLE token as an integer.
+ *
+ * String::toInt() stops at the first non-digit, which would accept `10abc`; a caller-typed token
+ * is either a value or an error, never a prefix of one.
+ *
+ * @param token Token to convert.
+ * @param value Receives the number when the token is a whole number.
+ * @return true when the whole token is an integer in range.
+ */
 bool parseIntegerToken(const String& token, int& value)
 {
     const std::string text = token.as_std_str();
@@ -196,11 +203,13 @@ bool parseIntegerToken(const String& token, int& value)
     return true;
 }
 
-/// Parses the WHOLE token as a finite number.
-///
-/// @param token Token to convert.
-/// @param value Receives the number when the token is a finite number.
-/// @return true when the whole token parsed and is finite.
+/**
+ * @brief Parses the WHOLE token as a finite number.
+ *
+ * @param token Token to convert.
+ * @param value Receives the number when the token is a finite number.
+ * @return true when the whole token parsed and is finite.
+ */
 bool parseDoubleToken(const String& token, double& value)
 {
     const std::string text = token.trimmed().as_std_str();
@@ -216,11 +225,13 @@ bool parseDoubleToken(const String& token, double& value)
     return true;
 }
 
-/// Parses `x,y,z`, the same syntax UserIO::getPoint3dAsync() collects.
-///
-/// @param token Token to convert.
-/// @param point Receives the point when the token holds exactly three finite numbers.
-/// @return true when the token is a well-formed point.
+/**
+ * @brief Parses `x,y,z`, the same syntax UserIO::getPoint3dAsync() collects.
+ *
+ * @param token Token to convert.
+ * @param point Receives the point when the token holds exactly three finite numbers.
+ * @return true when the token is a well-formed point.
+ */
 bool parsePointToken(const String& token, math::Point3d& point)
 {
     const std::vector<String> parts = token.split(u8',');
@@ -237,10 +248,12 @@ bool parsePointToken(const String& token, math::Point3d& point)
     return true;
 }
 
-/// The text a usage line and an error message use for a kind.
-///
-/// @param kind Kind to name.
-/// @return A lowercase label.
+/**
+ * @brief The text a usage line and an error message use for a kind.
+ *
+ * @param kind Kind to name.
+ * @return A lowercase label.
+ */
 String kindLabel(CommandParameterKind kind)
 {
     switch (kind) {
@@ -255,10 +268,12 @@ String kindLabel(CommandParameterKind kind)
     return String(u8"value");
 }
 
-/// The text a usage line and an error message use for a parameter: its kind, plus the direction of a path.
-///
-/// @param parameter Parameter to name.
-/// @return A lowercase label; `output file` for a `File` the command writes.
+/**
+ * @brief The text a usage line and an error message use for a parameter: its kind, plus the direction of a path.
+ *
+ * @param parameter Parameter to name.
+ * @return A lowercase label; `output file` for a `File` the command writes.
+ */
 String parameterTypeLabel(const CommandParameter& parameter)
 {
     if (parameter.kind == CommandParameterKind::File && !parameter.require_existing) {
@@ -267,12 +282,14 @@ String parameterTypeLabel(const CommandParameter& parameter)
     return kindLabel(parameter.kind);
 }
 
-/// Converts one text token into the value the declared kind names.
-///
-/// @param token     Token as typed.
-/// @param parameter Declaration the token is read against.
-/// @param value     Receives the converted value.
-/// @return true when the token fits the kind; false is a caller error.
+/**
+ * @brief Converts one text token into the value the declared kind names.
+ *
+ * @param token     Token as typed.
+ * @param parameter Declaration the token is read against.
+ * @param value     Receives the converted value.
+ * @return true when the token fits the kind; false is a caller error.
+ */
 bool convertToken(const String& token, const CommandParameter& parameter, CommandValue& value)
 {
     switch (parameter.kind) {
@@ -315,14 +332,16 @@ bool convertToken(const String& token, const CommandParameter& parameter, Comman
     return false;
 }
 
-/// Converts a caller-supplied typed value into the declared kind.
-///
-/// An integer is accepted for a number (widening loses nothing); every other kind has to match.
-///
-/// @param input     Value the caller proposed.
-/// @param parameter Declaration the value is read against.
-/// @param value     Receives the converted value.
-/// @return true when the value fits the kind; false is a caller error.
+/**
+ * @brief Converts a caller-supplied typed value into the declared kind.
+ *
+ * An integer is accepted for a number (widening loses nothing); every other kind has to match.
+ *
+ * @param input     Value the caller proposed.
+ * @param parameter Declaration the value is read against.
+ * @param value     Receives the converted value.
+ * @return true when the value fits the kind; false is a caller error.
+ */
 bool convertTypedValue(const CommandValue& input, const CommandParameter& parameter, CommandValue& value)
 {
     switch (parameter.kind) {
@@ -370,22 +389,26 @@ bool convertTypedValue(const CommandValue& input, const CommandParameter& parame
     return false;
 }
 
-/// Whether a declaration name is spelled the way every declaration name must be: one token, no leading dash.
-///
-/// One rule for a parameter set, a parameter and an output name (C11, C15), so a name a usage line shows is
-/// always a name a command line could have carried.
-///
-/// @param name Name to check.
-/// @return true when the name can be typed as one token.
+/**
+ * @brief Whether a declaration name is spelled the way every declaration name must be: one token, no leading dash.
+ *
+ * One rule for a parameter set, a parameter and an output name (C11, C15), so a name a usage line shows is
+ * always a name a command line could have carried.
+ *
+ * @param name Name to check.
+ * @return true when the name can be typed as one token.
+ */
 bool isDeclarationName(const String& name) noexcept
 {
     return !name.empty() && name[0] != u8'-' && name.find_first_of(u8" \t\r\n\"") == String::npos;
 }
 
-/// Checks a declaration the probe read: the rules of C11.
-///
-/// @param sets Declaration to check.
-/// @return What is wrong, or an empty string when the declaration is valid.
+/**
+ * @brief Checks a declaration the probe read: the rules of C11.
+ *
+ * @param sets Declaration to check.
+ * @return What is wrong, or an empty string when the declaration is valid.
+ */
 String declarationProblem(const std::vector<CommandParameterSet>& sets)
 {
     std::size_t default_count = 0;
@@ -477,10 +500,12 @@ String declarationProblem(const std::vector<CommandParameterSet>& sets)
     return {};
 }
 
-/// Checks a command's output declaration: the static half of C15.
-///
-/// @param outputs Declaration to check.
-/// @return What is wrong, or an empty string when the declaration is valid.
+/**
+ * @brief Checks a command's output declaration: the static half of C15.
+ *
+ * @param outputs Declaration to check.
+ * @return What is wrong, or an empty string when the declaration is valid.
+ */
 String outputDeclarationProblem(std::span<const CommandOutput> outputs)
 {
     std::vector<String> names;
@@ -499,16 +524,18 @@ String outputDeclarationProblem(std::span<const CommandOutput> outputs)
     return {};
 }
 
-/// Whether a produced value holds exactly the declared kind.
-///
-/// Exact, not convertible: an output has one author - the command - writing both the declaration and the value,
-/// so an integer produced for a declared number is the command contradicting itself, not a convenience for a
-/// caller (a typed PARAMETER value widens an integer to a number because the caller and the declaration are
-/// different authors).
-///
-/// @param value Produced value.
-/// @param kind  Declared kind.
-/// @return true when the value holds the kind.
+/**
+ * @brief Whether a produced value holds exactly the declared kind.
+ *
+ * Exact, not convertible: an output has one author - the command - writing both the declaration and the value,
+ * so an integer produced for a declared number is the command contradicting itself, not a convenience for a
+ * caller (a typed PARAMETER value widens an integer to a number because the caller and the declaration are
+ * different authors).
+ *
+ * @param value Produced value.
+ * @param kind  Declared kind.
+ * @return true when the value holds the kind.
+ */
 bool valueFitsKind(const CommandValue& value, CommandParameterKind kind) noexcept
 {
     switch (kind) {
@@ -523,10 +550,12 @@ bool valueFitsKind(const CommandValue& value, CommandParameterKind kind) noexcep
     return false;
 }
 
-/// The text an output problem uses for the value the command actually produced.
-///
-/// @param value Produced value.
-/// @return A readable description, "no value" included.
+/**
+ * @brief The text an output problem uses for the value the command actually produced.
+ *
+ * @param value Produced value.
+ * @return A readable description, "no value" included.
+ */
 String producedValueLabel(const CommandValue& value)
 {
     switch (value.kind()) {
@@ -539,11 +568,13 @@ String producedValueLabel(const CommandValue& value)
     return String(u8"a value");
 }
 
-/// Checks one run's result against the command's declared outputs.
-///
-/// @param declared Outputs the command declares.
-/// @param produced Values the result carries.
-/// @return What is wrong, or an empty string when declaration and result agree.
+/**
+ * @brief Checks one run's result against the command's declared outputs.
+ *
+ * @param declared Outputs the command declares.
+ * @param produced Values the result carries.
+ * @return What is wrong, or an empty string when declaration and result agree.
+ */
 String outputsProblem(std::span<const CommandOutput> declared, std::span<const std::pair<String, CommandValue>> produced)
 {
     if (const String problem = outputDeclarationProblem(declared); !problem.empty()) {
@@ -568,10 +599,12 @@ String outputsProblem(std::span<const CommandOutput> declared, std::span<const s
     return {};
 }
 
-/// Formats one declared parameter for the usage line.
-///
-/// @param parameter Parameter to describe.
-/// @return A token such as `--length <number>` or `<x,y,z>?`.
+/**
+ * @brief Formats one declared parameter for the usage line.
+ *
+ * @param parameter Parameter to describe.
+ * @return A token such as `--length <number>` or `<x,y,z>?`.
+ */
 String parameterUsage(const CommandParameter& parameter)
 {
     String text;
@@ -608,10 +641,12 @@ String parameterUsage(const CommandParameter& parameter)
 /// second per-parameter rule (D12 of appfw-command-arguments.md).
 constexpr std::size_t kMaxCommandLineLength = 8192;
 
-/// Answers whether one invocation's argument text exceeds kMaxCommandLineLength.
-///
-/// @param args What the entry carried.
-/// @return true when the invocation must be refused before validation.
+/**
+ * @brief Answers whether one invocation's argument text exceeds kMaxCommandLineLength.
+ *
+ * @param args What the entry carried.
+ * @return true when the invocation must be refused before validation.
+ */
 bool exceedsCommandLineBound(const CommandArguments& args) noexcept
 {
     std::size_t text_length = 0;
@@ -630,37 +665,45 @@ bool exceedsCommandLineBound(const CommandArguments& args) noexcept
     return false;
 }
 
-/// Appends the generated usage to a problem description.
-///
-/// @param problem      What is wrong with the invocation.
-/// @param command_name Command the usage belongs to.
-/// @param sets         Declaration the usage is generated from.
-/// @return The two parts, separated by a newline.
+/**
+ * @brief Appends the generated usage to a problem description.
+ *
+ * @param problem      What is wrong with the invocation.
+ * @param command_name Command the usage belongs to.
+ * @param sets         Declaration the usage is generated from.
+ * @return The two parts, separated by a newline.
+ */
 String withUsage(const String& problem, const String& command_name, const std::vector<CommandParameterSet>& sets)
 {
     return problem + u8"\n" + commandUsageText(command_name, sets);
 }
 
-/// The problem text for an invocation whose command line exceeds kMaxCommandLineLength.
-///
-/// @return The translated problem, with the bound spelled out.
+/**
+ * @brief The problem text for an invocation whose command line exceeds kMaxCommandLineLength.
+ *
+ * @return The translated problem, with the bound spelled out.
+ */
 String commandLineTooLongProblem()
 {
     return formatQt(translate("appfw", "command line is longer than %1 characters"),
                     String::fromUtf8(std::to_string(kMaxCommandLineLength)));
 }
 
-/// Builds the refusal for an invocation whose command line exceeds kMaxCommandLineLength.
-///
-/// @param command_name Command the usage belongs to.
-/// @param sets         Declaration the usage is generated from.
-/// @return `InvalidArguments` with the problem and the generated usage.
+/**
+ * @brief Builds the refusal for an invocation whose command line exceeds kMaxCommandLineLength.
+ *
+ * @param command_name Command the usage belongs to.
+ * @param sets         Declaration the usage is generated from.
+ * @return `InvalidArguments` with the problem and the generated usage.
+ */
 CommandResult commandLineTooLongResult(const String& command_name, const std::vector<CommandParameterSet>& sets)
 {
     return CommandResult(CommandStatus::InvalidArguments, withUsage(commandLineTooLongProblem(), command_name, sets));
 }
 
-/// What one invocation's validation produced.
+/**
+ * @brief What one invocation's validation produced.
+ */
 struct DeclarationValidation {
     /// Whether the invocation fits the declaration.
     bool ok = true;
@@ -681,19 +724,21 @@ struct DeclarationValidation {
     String message;
 };
 
-/// Validates one invocation against a declaration: the ONE function both carriers go through.
-///
-/// @details
-/// - Selects the parameter set (an explicit discriminant, then the default set, then the only set).
-/// - Reads named tokens (`--name value`, `--name=value`, `-s value`), positional tokens and `--` the
-///   same way, then fills defaults and refuses whatever is left invalid.
-/// - A typed call (`fromValues`) skips the token grammar; its values are checked against the same
-///   kinds and the same required/default rules.
-///
-/// @param command_name Command the invocation names (used in the usage text only).
-/// @param sets         Declaration to validate against; must not be empty.
-/// @param input        What the entry point carried.
-/// @return The outcome; a canonical carrier when ok, a problem plus usage otherwise.
+/**
+ * @brief Validates one invocation against a declaration: the ONE function both carriers go through.
+ *
+ * @details
+ * - Selects the parameter set (an explicit discriminant, then the default set, then the only set).
+ * - Reads named tokens (`--name value`, `--name=value`, `-s value`), positional tokens and `--` the
+ *   same way, then fills defaults and refuses whatever is left invalid.
+ * - A typed call (`fromValues`) skips the token grammar; its values are checked against the same
+ *   kinds and the same required/default rules.
+ *
+ * @param command_name Command the invocation names (used in the usage text only).
+ * @param sets         Declaration to validate against; must not be empty.
+ * @param input        What the entry point carried.
+ * @return The outcome; a canonical carrier when ok, a problem plus usage otherwise.
+ */
 DeclarationValidation validateInvocation(const String& command_name, const std::vector<CommandParameterSet>& sets, const CommandArguments& input)
 {
     DeclarationValidation result;
@@ -935,16 +980,18 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
     return result;
 }
 
-/// Instantiates a command once to read what the listing needs from it.
-///
-/// The probe runs outside every lock, and a factory that returns nothing or throws still registers the command - just
-/// without metadata - because its constructor may need services that are not up yet at load time. A declaration that IS
-/// read but does not satisfy the rules is refused by the caller instead: a grammar that cannot be checked can only
-/// produce wrong calls (C11).
-///
-/// @param name    Registered name; used by the diagnostics only.
-/// @param factory Factory to probe.
-/// @return The metadata the listing caches; empty when the probe produced no instance.
+/**
+ * @brief Instantiates a command once to read what the listing needs from it.
+ *
+ * The probe runs outside every lock, and a factory that returns nothing or throws still registers the command - just
+ * without metadata - because its constructor may need services that are not up yet at load time. A declaration that IS
+ * read but does not satisfy the rules is refused by the caller instead: a grammar that cannot be checked can only
+ * produce wrong calls (C11).
+ *
+ * @param name    Registered name; used by the diagnostics only.
+ * @param factory Factory to probe.
+ * @return The metadata the listing caches; empty when the probe produced no instance.
+ */
 ListingMetadata listingMetadata(const String& name, const std::function<Command*()>& factory)
 {
     ListingMetadata metadata;
@@ -979,15 +1026,17 @@ ListingMetadata listingMetadata(const String& name, const std::function<Command*
     return metadata;
 }
 
-/// Builds the failure message of a command that cannot be started by name.
-///
-/// The console prints this text verbatim, so it names the command and says what the
-/// user can do about it instead of being a developer-facing code.
-///
-/// @param name     Command (or alias) name that was refused.
-/// @param disabled true when the command is registered but disabled, false when the
-///                 name is not registered at all.
-/// @return The message to put in the Failed result.
+/**
+ * @brief Builds the failure message of a command that cannot be started by name.
+ *
+ * The console prints this text verbatim, so it names the command and says what the
+ * user can do about it instead of being a developer-facing code.
+ *
+ * @param name     Command (or alias) name that was refused.
+ * @param disabled true when the command is registered but disabled, false when the
+ *                 name is not registered at all.
+ * @return The message to put in the Failed result.
+ */
 String refusalMessage(const String& name, bool disabled)
 {
     if (disabled) {
@@ -996,23 +1045,29 @@ String refusalMessage(const String& name, bool disabled)
     return formatQt(translate("appfw", "The command \"%1\" is not registered."), name);
 }
 
-/// The Cancelled result reported for a cancellation.
+/**
+ * @brief The Cancelled result reported for a cancellation.
+ */
 CommandResult cancelledResult()
 {
     return CommandResult(CommandStatus::Cancelled, translate("appfw", "Command cancelled"));
 }
 
-/// The Failed result carrying a message.
+/**
+ * @brief The Failed result carrying a message.
+ */
 CommandResult failedResult(String message)
 {
     return CommandResult(CommandStatus::Failed, std::move(message));
 }
 
-/// Builds the Failed result reported when a command throws.
-///
-/// The what() text is copied inside a try: building the result must not throw out of
-/// a catch block, and an exception without a description still leaves a message the
-/// UI can show.
+/**
+ * @brief Builds the Failed result reported when a command throws.
+ *
+ * The what() text is copied inside a try: building the result must not throw out of
+ * a catch block, and an exception without a description still leaves a message the
+ * UI can show.
+ */
 CommandResult failedResultFromException(const std::exception& e)
 {
     try {
@@ -1026,16 +1081,18 @@ CommandResult failedResultFromException(const std::exception& e)
     return failedResult(String(u8"command threw an exception"));
 }
 
-/// Runs a top-level execution path and turns everything it throws into a result.
-///
-/// Callers are UI event handlers and detached tasks, where an escaping exception
-/// would end the process instead of reaching anybody who could handle it, so this is
-/// the single place where that policy lives. The body is awaited here, which means the
-/// closure is copied into this coroutine's frame (the safe form of a coroutine
-/// lambda: see the caveat in async_global.hpp).
-///
-/// @param body Coroutine producing the outcome; called once, immediately.
-/// @return The outcome, or the Failed/Cancelled result of whatever it threw.
+/**
+ * @brief Runs a top-level execution path and turns everything it throws into a result.
+ *
+ * Callers are UI event handlers and detached tasks, where an escaping exception
+ * would end the process instead of reaching anybody who could handle it, so this is
+ * the single place where that policy lives. The body is awaited here, which means the
+ * closure is copied into this coroutine's frame (the safe form of a coroutine
+ * lambda: see the caveat in async_global.hpp).
+ *
+ * @param body Coroutine producing the outcome; called once, immediately.
+ * @return The outcome, or the Failed/Cancelled result of whatever it threw.
+ */
 template <typename Body>
 vn::async::Task<CommandResult> runGuarded(Body body)
 {
@@ -1064,15 +1121,17 @@ vn::async::Task<CommandResult> runGuarded(Body body)
 /// Exclusive takeover and shutdown ever run it.
 constexpr auto kDrainPollInterval = std::chrono::milliseconds{ 5 };
 
-/// Fires one CommandManager event, logging whatever a handler throws.
-///
-/// Event handlers are user code, and nothing above a command (a UI handler, a
-/// detached task) is required to catch: a throwing listener must not be able to
-/// abort the command or tear down the process.
-///
-/// @param event Event to fire (executing or executed).
-/// @param owner Manager firing it.
-/// @param args  Notification arguments.
+/**
+ * @brief Fires one CommandManager event, logging whatever a handler throws.
+ *
+ * Event handlers are user code, and nothing above a command (a UI handler, a
+ * detached task) is required to catch: a throwing listener must not be able to
+ * abort the command or tear down the process.
+ *
+ * @param event Event to fire (executing or executed).
+ * @param owner Manager firing it.
+ * @param args  Notification arguments.
+ */
 template <typename EventType, typename ArgsType>
 void fireEvent(EventType& event, CommandManager& owner, ArgsType& args)
 {
@@ -1087,21 +1146,25 @@ void fireEvent(EventType& event, CommandManager& owner, ArgsType& args)
     }
 }
 
-/// Fires commandsChanged(), which every registry and alias mutation reports.
-///
-/// Call it with no lock held: a handler is user code and may call back into the
-/// manager (that is exactly what a completion refresh does).
+/**
+ * @brief Fires commandsChanged(), which every registry and alias mutation reports.
+ *
+ * Call it with no lock held: a handler is user code and may call back into the
+ * manager (that is exactly what a completion refresh does).
+ */
 void fireCommandsChanged(CommandManager& manager)
 {
     EventArgs args;
     fireEvent(manager.commandsChanged, manager, args);
 }
 
-/// Logs a finished execution at the level matching its outcome.
-///
-/// "The request does not apply here" is a normal outcome - the user asked for something
-/// the current context has nothing for - so it is logged as information, not as an error
-/// (the command set a message saying what was missing).
+/**
+ * @brief Logs a finished execution at the level matching its outcome.
+ *
+ * "The request does not apply here" is a normal outcome - the user asked for something
+ * the current context has nothing for - so it is logged as information, not as an error
+ * (the command set a message saying what was missing).
+ */
 void logOutcome(const Command& command, const CommandResult& result)
 {
     if (result.succeeded()) {
@@ -1122,12 +1185,14 @@ void logOutcome(const Command& command, const CommandResult& result)
     }
 }
 
-/// Adds or removes a name from a disabled list.
-///
-/// @param list     Disabled names to update.
-/// @param name     Name to add or remove.
-/// @param disabled true to disable the name, false to enable it.
-/// @return true when the list changed and therefore has to be persisted.
+/**
+ * @brief Adds or removes a name from a disabled list.
+ *
+ * @param list     Disabled names to update.
+ * @param name     Name to add or remove.
+ * @param disabled true to disable the name, false to enable it.
+ * @return true when the list changed and therefore has to be persisted.
+ */
 bool updateDisabledList(std::vector<String>& list, const String& name, bool disabled)
 {
     const auto it = std::ranges::find(list, name);
@@ -1144,18 +1209,20 @@ bool updateDisabledList(std::vector<String>& list, const String& name, bool disa
     return true;
 }
 
-/// Hands a user-visible message to the thread that owns the UI.
-///
-/// A command that awaited a timer or an asynchronous read finishes on the thread
-/// that completed it, so a report must never reach userIO() directly: the GUI
-/// UserIO appends to a QWidget, which only the application thread may touch. This
-/// mirrors what ConsoleLogRouter does with log records. The message is delivered
-/// inline when the caller already runs on the application thread, or when there is
-/// no event loop to marshal onto, so console ordering is unchanged on the common
-/// path.
-///
-/// @param app     Application owning the UserIO; must outlive the call.
-/// @param message Message to show; an empty message is ignored.
+/**
+ * @brief Hands a user-visible message to the thread that owns the UI.
+ *
+ * A command that awaited a timer or an asynchronous read finishes on the thread
+ * that completed it, so a report must never reach userIO() directly: the GUI
+ * UserIO appends to a QWidget, which only the application thread may touch. This
+ * mirrors what ConsoleLogRouter does with log records. The message is delivered
+ * inline when the caller already runs on the application thread, or when there is
+ * no event loop to marshal onto, so console ordering is unchanged on the common
+ * path.
+ *
+ * @param app     Application owning the UserIO; must outlive the call.
+ * @param message Message to show; an empty message is ignored.
+ */
 void reportToUser(Application& app, const String& message)
 {
     if (message.empty()) {
@@ -1233,22 +1300,34 @@ String commandUsageText(const String& command_name, std::span<const CommandParam
  * never replaced, so a token handed out earlier always stays valid.
  */
 struct CommandManager::Chain {
-    /// Registers a command that starts running on this chain.
+    /**
+     * @brief Registers a command that starts running on this chain.
+     */
     void enter(Command* command);
 
-    /// Unregisters a command that finished from the chain's stack.
+    /**
+     * @brief Unregisters a command that finished from the chain's stack.
+     */
     void leaveStack(Command* command);
 
-    /// Unregisters a finished run; the chain is thus done once none is left.
+    /**
+     * @brief Unregisters a finished run; the chain is thus done once none is left.
+     */
     void leaveChain();
 
-    /// Returns the number of commands of this chain that have not finished yet.
+    /**
+     * @brief Returns the number of commands of this chain that have not finished yet.
+     */
     int liveRuns() const;
 
-    /// Returns the number of commands currently on the chain's stack.
+    /**
+     * @brief Returns the number of commands currently on the chain's stack.
+     */
     int stackSize() const;
 
-    /// Returns the innermost running command, or nullptr when idle.
+    /**
+     * @brief Returns the innermost running command, or nullptr when idle.
+     */
     Command* innermost() const;
 
     /// Commands of this chain that are running, innermost last (guarded by mutex).
@@ -1392,7 +1471,9 @@ struct CommandManager::Impl {
      */
     void pruneChains();
 
-    /// How a bounded drain wait ended.
+    /**
+     * @brief How a bounded drain wait ended.
+     */
     enum class DrainOutcome
     {
         Drained,  // Every chain finished within the bound.
@@ -1400,7 +1481,9 @@ struct CommandManager::Impl {
         Cancelled // A "stop everything" request invalidated the wait.
     };
 
-    /// How a takeover ended.
+    /**
+     * @brief How a takeover ended.
+     */
     enum class TakeOverOutcome
     {
         TakenOver,     // Nothing is left running, the new command may start.
@@ -1425,21 +1508,25 @@ struct CommandManager::Impl {
     vn::async::Task<DrainOutcome>
     waitChainsDrained(std::vector<std::shared_ptr<Chain>> chains, std::chrono::milliseconds timeout, std::optional<std::uint64_t> generation = std::nullopt);
 
-    /// Returns a strong reference to every chain that has not ended yet.
-    ///
-    /// Must not be called with mutex held. Entries whose chain already ended are
-    /// dropped first, so the result is bounded by the number of live chains.
-    ///
-    /// @return Snapshot of the live chains.
+    /**
+     * @brief Returns a strong reference to every chain that has not ended yet.
+     *
+     * Must not be called with mutex held. Entries whose chain already ended are
+     * dropped first, so the result is bounded by the number of live chains.
+     *
+     * @return Snapshot of the live chains.
+     */
     std::vector<std::shared_ptr<Chain>> collectLiveChains();
 
-    /// Requests cancellation of every live chain.
-    ///
-    /// This is the "stop everything" primitive: it bumps cancel_generation first (a
-    /// takeover waiting for chains to unwind belongs to the set of things that
-    /// stops) and then requests a stop on every live chain.
-    ///
-    /// @return The chains that were live when the request was made.
+    /**
+     * @brief Requests cancellation of every live chain.
+     *
+     * This is the "stop everything" primitive: it bumps cancel_generation first (a
+     * takeover waiting for chains to unwind belongs to the set of things that
+     * stops) and then requests a stop on every live chain.
+     *
+     * @return The chains that were live when the request was made.
+     */
     std::vector<std::shared_ptr<Chain>> cancelLiveChains();
 
     /**
@@ -1495,7 +1582,9 @@ struct CommandManager::Impl {
      */
     CommandResult report(CommandManager& owner, Command& command, const CommandArguments& args, CommandResult result);
 
-    /// Appends the execution to the bounded history; best effort.
+    /**
+     * @brief Appends the execution to the bounded history; best effort.
+     */
     void recordHistory(const Command& command, const CommandArguments& args, const CommandResult& result);
 
     /// Application that owns this manager (non-owning).

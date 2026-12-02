@@ -28,8 +28,10 @@ using vn::appfw::gui::CommandCompleter;
 using vn::appfw::gui::ConsoleCommandEntry;
 using vn::appfw::gui::ConsoleWordCompletion;
 
-/// The declaration the cases complete against: a default `size` set with a positional number, a
-/// short-named Choice, a File and a Directory parameter, plus a `corners` set with positional points.
+/**
+ * @brief The declaration the cases complete against: a default `size` set with a positional number, a short-named Choice, a File and a Directory parameter,
+ *   plus a `corners` set with positional points.
+ */
 ConsoleCommandEntry boxEntry()
 {
     ConsoleCommandEntry entry;
@@ -57,13 +59,17 @@ ConsoleCommandEntry boxEntry()
     return entry;
 }
 
-/// Whether the completion holds a suggestion whose text equals `text`.
+/**
+ * @brief Whether the completion holds a suggestion whose text equals `text`.
+ */
 bool hasSuggestion(const ConsoleWordCompletion& completion, const String& text)
 {
     return std::ranges::any_of(completion.suggestions, [&text](const auto& suggestion) { return suggestion.text == text; });
 }
 
-/// Runs one completion over an entry set holding boxEntry().
+/**
+ * @brief Runs one completion over an entry set holding boxEntry().
+ */
 ConsoleWordCompletion completeBox(const char8_t* line)
 {
     CommandCompleter completer;

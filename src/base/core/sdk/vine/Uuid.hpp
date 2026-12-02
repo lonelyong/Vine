@@ -17,7 +17,9 @@ VN_CORE_NS_BEGIN
  */
 class VN_CORE_API Uuid {
   public:
-    /// Constructs the null (all-zero) UUID.
+    /**
+     * @brief Constructs the null (all-zero) UUID.
+     */
     Uuid() = default;
 
     /**

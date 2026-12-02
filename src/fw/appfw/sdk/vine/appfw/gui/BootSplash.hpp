@@ -78,7 +78,9 @@ class VN_APPFW_API BootSplash : public Window {
     bool isBusyIndicatorRunning() const;
 
   private:
-    /// Redraws the frame from the startup progress sink; application thread only.
+    /**
+     * @brief Redraws the frame from the startup progress sink; application thread only.
+     */
     void refresh();
 
     struct Impl;

@@ -19,13 +19,17 @@ using vn::math::Vec3d;
 
 constexpr double kTolerance = 1e-9;
 
-/// The unit box at the origin, the shape every box case below is written against.
+/**
+ * @brief The unit box at the origin, the shape every box case below is written against.
+ */
 Aabbd unitBox()
 {
     return Aabbd(Point3d(-1.0, -1.0, -1.0), Point3d(1.0, 1.0, 1.0));
 }
 
-/// A ray from a point along a direction; the direction is normalized by the point's constructor.
+/**
+ * @brief A ray from a point along a direction; the direction is normalized by the point's constructor.
+ */
 Rayd rayFrom(double ox, double oy, double oz, double dx, double dy, double dz)
 {
     return Rayd(Point3d(ox, oy, oz), Vec3d(dx, dy, dz));

@@ -26,7 +26,9 @@ namespace
 
 namespace fs = std::filesystem;
 
-/// 每次调用都返回一个新的空目录：扫描只会看到本用例摆进去的夹具。
+/**
+ * @brief 每次调用都返回一个新的空目录：扫描只会看到本用例摆进去的夹具。
+ */
 fs::path freshPluginDirectory(const std::string& stem)
 {
     static std::atomic<unsigned> dir_counter{ 0 };
@@ -39,7 +41,9 @@ fs::path freshPluginDirectory(const std::string& stem)
     return dir;
 }
 
-/// 把一份夹具库摆进一个空目录，返回那个目录。
+/**
+ * @brief 把一份夹具库摆进一个空目录，返回那个目录。
+ */
 fs::path directoryWith(const fs::path& library)
 {
     const fs::path  dir = freshPluginDirectory("vn_test_plugin_blob");
@@ -49,7 +53,9 @@ fs::path directoryWith(const fs::path& library)
     return dir;
 }
 
-/// 读整个文件。
+/**
+ * @brief 读整个文件。
+ */
 std::vector<std::byte> readFile(const fs::path& file)
 {
     std::ifstream stream(file, std::ios::binary);
@@ -70,7 +76,9 @@ void writeFile(const fs::path& file, const std::vector<std::byte>& bytes)
     EXPECT_TRUE(stream.good());
 }
 
-/// 在库文件的一份副本里改写块头里的 ABI 版本（魔数之后的第二个 u32），返回副本的路径。
+/**
+ * @brief 在库文件的一份副本里改写块头里的 ABI 版本（魔数之后的第二个 u32），返回副本的路径。
+ */
 fs::path copyWithAbiVersion(const fs::path& library, std::uint32_t abi_version)
 {
     std::vector<std::byte> bytes = readFile(library);
@@ -91,7 +99,9 @@ fs::path copyWithAbiVersion(const fs::path& library, std::uint32_t abi_version)
     return dir;
 }
 
-/// 扫一遍目录，返回发现的插件行。
+/**
+ * @brief 扫一遍目录，返回发现的插件行。
+ */
 std::vector<vn::appfw::PluginEntry> scan(const fs::path& directory)
 {
     vn::appfw::PluginManager manager;

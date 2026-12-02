@@ -157,7 +157,9 @@ struct MemoryAllocator::Impl {
         }
     };
 
-    /// @brief One `VkDeviceMemory`: the allocator's unit of allocation, a resource's unit of binding is a slice of it.
+    /**
+     * @brief @brief One `VkDeviceMemory`: the allocator's unit of allocation, a resource's unit of binding is a slice of it.
+     */
     struct Block {
         std::uint32_t      id{ 0 };           // The allocator's own id (slices carry it; never reused).
         VkDeviceMemory     memory{ VK_NULL_HANDLE };
@@ -177,7 +179,9 @@ struct MemoryAllocator::Impl {
     std::vector<std::unique_ptr<Block>> blocks{};
     std::uint32_t                     next_block_id{ 1 };
 
-    /// @brief Gets the pool's numbers WITH the lock held (the caller owns it; see @c lock).
+    /**
+     * @brief @brief Gets the pool's numbers WITH the lock held (the caller owns it; see @c lock).
+     */
     [[nodiscard]] MemoryStats statsLocked() const noexcept
     {
         // THE ROOM NUMBERS ARE WALKED, NOT MAINTAINED: `stats` is asked by a report or a test, never per allocation, and
@@ -196,7 +200,9 @@ struct MemoryAllocator::Impl {
         return out;
     }
 
-    /// @brief Answers whether the pool can allocate WITH the lock held (the caller owns it).
+    /**
+     * @brief @brief Answers whether the pool can allocate WITH the lock held (the caller owns it).
+     */
     [[nodiscard]] bool openedLocked() const noexcept
     {
         return table != nullptr && device != VK_NULL_HANDLE;

@@ -54,7 +54,9 @@ class BezierSurface : public BoundedSurface<T> {
     using WeightArray = std::vector<T>;
 
   public:
-    /// Constructs a patch without poles, which `isValid()` reports as unusable.
+    /**
+     * @brief Constructs a patch without poles, which `isValid()` reports as unusable.
+     */
     BezierSurface() = default;
 
     /**

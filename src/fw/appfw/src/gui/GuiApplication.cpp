@@ -86,11 +86,13 @@ namespace
 /// the host's startup work from running.
 constexpr int kFirstPaintDeadlineMs = 300;
 
-/// The window a boot puts on screen: the startup frame, when the configuration enables one. The main window is NOT
-/// among them - it is shown by startupEnd(), so that the user never sees a window that is still growing its ribbon.
-///
-/// @param d Application data.
-/// @return The startup frame, or nullptr when the boot shows nothing.
+/**
+ * @brief The window a boot puts on screen: the startup frame, when the configuration enables one. The main window is NOT among them - it is shown by
+ *   startupEnd(), so that the user never sees a window that is still growing its ribbon.
+ *
+ * @param d Application data.
+ * @return The startup frame, or nullptr when the boot shows nothing.
+ */
 Window* startupWindow(GuiApplicationData* d)
 {
     return static_cast<Window*>(d->boot_splash.get());
@@ -254,7 +256,9 @@ class AwaitStartupFrame {
       , frame_(frame)
     {}
 
-    /// Nothing to wait for when the window system painted it already (some platforms paint from show()).
+    /**
+     * @brief Nothing to wait for when the window system painted it already (some platforms paint from show()).
+     */
     [[nodiscard]] bool await_ready() const noexcept
     {
         return frame_->hasPainted();
@@ -277,7 +281,9 @@ class AwaitStartupFrame {
     {}
 
   private:
-    /// The one way out: whichever source arrives first ends the wait, and only here.
+    /**
+     * @brief The one way out: whichever source arrives first ends the wait, and only here.
+     */
     void wake()
     {
         const std::coroutine_handle<> handle = std::exchange(handle_, {});

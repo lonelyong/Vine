@@ -145,10 +145,14 @@ class TimerService {
     TimerService(const TimerService&)            = delete;
     TimerService& operator=(const TimerService&) = delete;
 
-    /// Timer thread body: wait for the earliest deadline, then wake one waiter.
+    /**
+     * @brief Timer thread body: wait for the earliest deadline, then wake one waiter.
+     */
     void run() noexcept;
 
-    /// Starts the worker thread on first use; the caller must hold mutex_.
+    /**
+     * @brief Starts the worker thread on first use; the caller must hold mutex_.
+     */
     void ensureWorkerLocked();
 
     std::mutex              mutex_;
@@ -415,7 +419,9 @@ class SleepAwaiter {
     }
 
   private:
-    /// Stop-callback body: asks the service to wake this wait early.
+    /**
+     * @brief Stop-callback body: asks the service to wake this wait early.
+     */
     struct AbortRequest {
         std::shared_ptr<TimerNode> node;
 

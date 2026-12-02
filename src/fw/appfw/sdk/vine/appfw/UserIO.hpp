@@ -327,7 +327,9 @@ class VN_APPFW_API UserIO : public Object {
         String                message;     // Why it was refused; empty when ok.
     };
 
-    /// Outcome of checking one text that may hold several paths (one per ';').
+    /**
+     * @brief Outcome of checking one text that may hold several paths (one per ';').
+     */
     struct PathLineCheck {
         bool     ok{ false }; // True when every entry passed and at least one was there.
         PathList paths;       // The paths, valid only when ok.

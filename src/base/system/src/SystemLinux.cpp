@@ -48,9 +48,10 @@ std::string trimmed(std::string text)
     return text.substr(begin, end - begin + 1);
 }
 
-/// Reads one line of a sysfs/procfs file, trimmed: the kernel pads fixed-width fields with spaces
-/// ("Virtual Disk    " is the real spelling of a sysfs disk model), and a caller should not have to
-/// know that.
+/**
+ * @brief Reads one line of a sysfs/procfs file, trimmed: the kernel pads fixed-width fields with spaces ("Virtual Disk " is the real spelling of a sysfs disk
+ *   model), and a caller should not have to know that.
+ */
 std::string readLine(const std::filesystem::path& path)
 {
     std::ifstream file(path);
@@ -62,8 +63,9 @@ std::string readLine(const std::filesystem::path& path)
     return trimmed(line);
 }
 
-/// True for a whole block device `/sys/block` reports that is not a virtual device and not a volume
-/// a mapper assembled out of other devices.
+/**
+ * @brief True for a whole block device `/sys/block` reports that is not a virtual device and not a volume a mapper assembled out of other devices.
+ */
 bool isStorageDevice(const std::string& name)
 {
     static constexpr const char* kVirtualPrefixes[] = { "loop", "ram", "zram", "fd" };
@@ -80,15 +82,17 @@ bool isNumeric(const std::string& text)
     return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-/// The distribution's version string, read from the `os-release` file the specification names.
-///
-/// @details
-/// - `/etc/os-release` is the file a system owns; `/usr/lib/os-release` is the fallback the same
-///   specification names for a system that generates the first one, so both are tried in that order.
-/// - `PRETTY_NAME` is preferred ("Ubuntu 24.04.1 LTS"), then `NAME` with `VERSION_ID`, then
-///   `VERSION_ID` alone: a distribution that publishes only one of them still answers.
-/// - A missing or unreadable file ends the search with an empty answer, which the shared caller
-///   reports as "unknown".
+/**
+ * @brief The distribution's version string, read from the `os-release` file the specification names.
+ *
+ * @details
+ * - `/etc/os-release` is the file a system owns; `/usr/lib/os-release` is the fallback the same
+ *   specification names for a system that generates the first one, so both are tried in that order.
+ * - `PRETTY_NAME` is preferred ("Ubuntu 24.04.1 LTS"), then `NAME` with `VERSION_ID`, then
+ *   `VERSION_ID` alone: a distribution that publishes only one of them still answers.
+ * - A missing or unreadable file ends the search with an empty answer, which the shared caller
+ *   reports as "unknown".
+ */
 String distributionVersion()
 {
     static constexpr const char* kPaths[] = { "/etc/os-release", "/usr/lib/os-release" };
@@ -377,8 +381,10 @@ std::vector<std::pair<String, String>> environmentVariables()
 namespace
 {
 
-/// An absolute value of @p name, or an empty string: the XDG specification says a relative value is
-/// invalid and must be ignored, and an empty one means "not set".
+/**
+ * @brief An absolute value of @p name, or an empty string: the XDG specification says a relative value is invalid and must be ignored, and an empty one means
+ *   "not set".
+ */
 String absoluteVariable(const char* name)
 {
     const char* value = std::getenv(name);

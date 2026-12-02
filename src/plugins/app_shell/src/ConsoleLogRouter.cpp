@@ -29,21 +29,24 @@ std::shared_ptr<std::atomic<bool>>& consoleLogState()
     return s_state;
 }
 
-/// Sink installed by installConsoleLogSink().
-///
-/// The sink is intentionally leaked (heap-allocated, never freed): the default
-/// logger owns a copy of it, and destroying a FunctionSink (which holds a user
-/// callback capturing application objects) during static teardown crashes when
-/// background logging threads race the logger destruction. Keeping it alive for
-/// the process lifetime mirrors the previous plugin-member lifetime.
+/**
+ * @brief Sink installed by installConsoleLogSink().
+ *
+ * The sink is intentionally leaked (heap-allocated, never freed): the default
+ * logger owns a copy of it, and destroying a FunctionSink (which holds a user
+ * callback capturing application objects) during static teardown crashes when
+ * background logging threads race the logger destruction. Keeping it alive for
+ * the process lifetime mirrors the previous plugin-member lifetime.
+ */
 logging::LogSink*& installedConsoleSink()
 {
     static logging::LogSink* s_sink = nullptr;
     return s_sink;
 }
 
-/// ConfigManager::changed connection installed by installConsoleLogSink(); assigning to it
-/// cancels whatever was installed before.
+/**
+ * @brief ConfigManager::changed connection installed by installConsoleLogSink(); assigning to it cancels whatever was installed before.
+ */
 vn::Connection& installedConfigHandler()
 {
     static vn::Connection s_subscription;

@@ -13,7 +13,9 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// "stl" / ".stl" / "*.stl" ⇒ "stl": one spelling to match with, and one to build patterns from.
+/**
+ * @brief "stl" / ".stl" / "*.stl" ⇒ "stl": one spelling to match with, and one to build patterns from.
+ */
 String normalizeExtension(const String& text)
 {
     String value = text.trimmed().toLower();
@@ -26,7 +28,9 @@ String normalizeExtension(const String& text)
     return value;
 }
 
-/// The accepted extensions as ".stl .obj" (whitespace separated, empties dropped); empty when there are none.
+/**
+ * @brief The accepted extensions as ".stl .obj" (whitespace separated, empties dropped); empty when there are none.
+ */
 String extensionBody(const std::vector<String>& extensions)
 {
     String body;
@@ -43,15 +47,17 @@ String extensionBody(const std::vector<String>& extensions)
     return body;
 }
 
-/// Asks for one declared parameter's value through the single-item reads.
-///
-/// The prompt is the declaration's description (falling back to the name), with a Choice's spellings beside it. This is
-/// the console behaviour of readInputAsync(); the visual host overrides the whole collection with a dialog, so this runs
-/// only where "one answer at a time" is the medium.
-///
-/// @param io        User IO the answer is read through.
-/// @param parameter Parameter to ask for.
-/// @return The answer, or std::nullopt when the read was cancelled.
+/**
+ * @brief Asks for one declared parameter's value through the single-item reads.
+ *
+ * The prompt is the declaration's description (falling back to the name), with a Choice's spellings beside it. This is
+ * the console behaviour of readInputAsync(); the visual host overrides the whole collection with a dialog, so this runs
+ * only where "one answer at a time" is the medium.
+ *
+ * @param io        User IO the answer is read through.
+ * @param parameter Parameter to ask for.
+ * @return The answer, or std::nullopt when the read was cancelled.
+ */
 vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const CommandParameter& parameter)
 {
     String prompt = parameter.description;

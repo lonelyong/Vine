@@ -24,7 +24,9 @@ VN_CRASH_NS_BEGIN
 namespace detail {
 namespace {
 
-/// @brief Everything @ref install resolved, in the shape the crash path needs: plain buffers, no allocation, no lookups.
+/**
+ * @brief @brief Everything @ref install resolved, in the shape the crash path needs: plain buffers, no allocation, no lookups.
+ */
 struct Resolved
 {
     char        app[Report::kAppChars]{};

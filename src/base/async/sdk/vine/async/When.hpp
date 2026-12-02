@@ -424,7 +424,9 @@ class WhenChild {
     WhenChild(const WhenChild&)            = delete;
     WhenChild& operator=(const WhenChild&) = delete;
 
-    /// Binds the shared state and starts driving the sub-task.
+    /**
+     * @brief Binds the shared state and starts driving the sub-task.
+     */
     void start(std::shared_ptr<WhenState> state) noexcept
     {
         assert(handle_);
@@ -815,7 +817,9 @@ class WhenAnyChild {
             return {};
         }
 
-        /// A value that cannot be moved into the frame is reported as this child's failure.
+        /**
+         * @brief A value that cannot be moved into the frame is reported as this child's failure.
+         */
         void return_value(T value)
         {
             try {
@@ -868,7 +872,9 @@ class WhenAnyChild {
     WhenAnyChild(const WhenAnyChild&)            = delete;
     WhenAnyChild& operator=(const WhenAnyChild&) = delete;
 
-    /// Binds the shared state and starts driving the sub-task.
+    /**
+     * @brief Binds the shared state and starts driving the sub-task.
+     */
     void start(std::shared_ptr<WhenAnyState<T>> state) noexcept
     {
         handle_.promise().state = std::move(state);

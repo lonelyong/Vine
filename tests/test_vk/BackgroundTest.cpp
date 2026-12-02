@@ -106,7 +106,9 @@ constexpr std::array<int, 4> kContent{ 0, 255, 0, 255 };
 /// @brief 60 degrees in radians: `vn::math::perspective` takes the vertical field of view in radians.
 constexpr double kFovY = 1.04719755119659758;
 
-/// @brief A 64x64 RGBA8 + D24 target: the depth attachment is what the background's test needs.
+/**
+ * @brief @brief A 64x64 RGBA8 + D24 target: the depth attachment is what the background's test needs.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -117,7 +119,9 @@ constexpr double kFovY = 1.04719755119659758;
     return target;
 }
 
-/// @brief A camera whose matrices are identities: every vertex keeps w = 1, which is the ORTHOGRAPHIC shape.
+/**
+ * @brief @brief A camera whose matrices are identities: every vertex keeps w = 1, which is the ORTHOGRAPHIC shape.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -127,7 +131,9 @@ constexpr double kFovY = 1.04719755119659758;
     return camera;
 }
 
-/// @brief A perspective camera standing five units back from the world origin, looking at it.
+/**
+ * @brief @brief A perspective camera standing five units back from the world origin, looking at it.
+ */
 [[nodiscard]] CameraSnapshot perspectiveCamera()
 {
     CameraSnapshot camera;
@@ -138,7 +144,9 @@ constexpr double kFovY = 1.04719755119659758;
     return camera;
 }
 
-/// @brief A cube map whose six faces are six different colours, so a sampled pixel says WHICH face was chosen.
+/**
+ * @brief @brief A cube map whose six faces are six different colours, so a sampled pixel says WHICH face was chosen.
+ */
 [[nodiscard]] intrusive_ptr<vn::graphics::CubeMap> makeCubeMap()
 {
     constexpr int                              kFaceSize = 4;
@@ -154,11 +162,13 @@ constexpr double kFovY = 1.04719755119659758;
     return cube;
 }
 
-/// @brief The unit DIRECTION BOX the chain's builder makes: positions plus a three-scalar texcoord carrying the corner
-///        vector the fragment stage samples the map with.
-///
-/// @note The winding is the tessellation's ("counter-clockwise seen from outside"), which is the convention CullMode
-///       speaks about - the reason this test builds the box instead of writing vertices by hand.
+/**
+ * @brief @brief The unit DIRECTION BOX the chain's builder makes: positions plus a three-scalar texcoord carrying the corner vector the fragment stage samples
+ *   the map with.
+ *
+ * @note The winding is the tessellation's ("counter-clockwise seen from outside"), which is the convention CullMode
+ *       speaks about - the reason this test builds the box instead of writing vertices by hand.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeDirectionBox()
 {
     const vn::geom::spatial::Triangulationf box = vn::geom::spatial::tessellateSolid(vn::geom::spatial::BoxSolidf{ 1.0F, 1.0F, 1.0F });
@@ -173,7 +183,9 @@ constexpr double kFovY = 1.04719755119659758;
     return geometry;
 }
 
-/// @brief A quad facing +Z (the camera), fifty units in front of the eye, large enough to cover the centre of the frame.
+/**
+ * @brief @brief A quad facing +Z (the camera), fifty units in front of the eye, large enough to cover the centre of the frame.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeQuad()
 {
     constexpr float kHalf   = 15.0F;
@@ -218,7 +230,9 @@ void main()
 }
 )";
 
-/// @brief The solid content program (see the two stages above).
+/**
+ * @brief @brief The solid content program (see the two stages above).
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeSolidProgram()
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -228,7 +242,9 @@ void main()
     return program;
 }
 
-/// @brief The BACKGROUND command: the SDK's box, program and state, exactly as a host or the chain states them.
+/**
+ * @brief @brief The BACKGROUND command: the SDK's box, program and state, exactly as a host or the chain states them.
+ */
 [[nodiscard]] DrawItem backgroundCommand(const intrusive_ptr<Geometry>& box, const intrusive_ptr<vn::graphics::CubeMap>& cube)
 {
     const intrusive_ptr<ShaderProgram> program = vn::graphics::skyboxProgram();
@@ -246,7 +262,9 @@ void main()
     return command;
 }
 
-/// @brief The CONTENT command: the quad through the solid program, with no authored state (the pass decides).
+/**
+ * @brief @brief The CONTENT command: the quad through the solid program, with no authored state (the pass decides).
+ */
 [[nodiscard]] DrawItem contentCommand(const intrusive_ptr<Geometry>& quad, const intrusive_ptr<ShaderProgram>& program)
 {
     auto material = intrusive_ptr<Material>(new Material());
@@ -260,7 +278,9 @@ void main()
     return command;
 }
 
-/// @brief One scene pass that clears to @p kClear and issues @p commands through @p camera.
+/**
+ * @brief @brief One scene pass that clears to @p kClear and issues @p commands through @p camera.
+ */
 [[nodiscard]] FrameDescription backgroundFrame(RenderTarget* target, const CameraSnapshot& camera, std::vector<DrawItem> commands)
 {
     auto list = std::make_shared<std::vector<DrawItem>>(std::move(commands));
@@ -288,7 +308,9 @@ void main()
     return frame;
 }
 
-/// @brief The pixel at (@p x, @p y) of a read-back frame, as rgba.
+/**
+ * @brief @brief The pixel at (@p x, @p y) of a read-back frame, as rgba.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;

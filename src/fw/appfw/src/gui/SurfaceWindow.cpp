@@ -284,15 +284,18 @@ struct SurfaceWindow::Impl {
     /// For the lifecycle log lines (construction -> attach -> first frame).
     std::chrono::steady_clock::time_point created_at{};
 
-    /// The bit a button owns in held_buttons: None carries no button, so it owns none.
+    /**
+     * @brief The bit a button owns in held_buttons: None carries no button, so it owns none.
+     */
     static unsigned bitFor(vn::window::MouseButton button)
     {
         const auto index = static_cast<unsigned>(button);
         return index == 0u ? 0u : 1u << (index - 1u);
     }
 
-    /// The view one button's drag was captured from: null when that button is not dragging a view (or nothing
-    /// claimed the point under its press).
+    /**
+     * @brief The view one button's drag was captured from: null when that button is not dragging a view (or nothing claimed the point under its press).
+     */
     vn::graphics::SceneView* captureFor(vn::window::MouseButton button) const
     {
         const auto index = static_cast<std::size_t>(button);
@@ -302,9 +305,10 @@ struct SurfaceWindow::Impl {
         return captured_views[index].get();
     }
 
-    /// The view the drag in flight belongs to: where an event that carries no button of its own - a pointer move,
-    /// a key - goes. The most recent press' capture when that button is still held, else whichever drag is still
-    /// in flight, else nothing (the caller then routes by position).
+    /**
+     * @brief The view the drag in flight belongs to: where an event that carries no button of its own - a pointer move, a key - goes. The most recent press'
+     *   capture when that button is still held, else whichever drag is still in flight, else nothing (the caller then routes by position).
+     */
     vn::graphics::SceneView* dragTarget() const
     {
         if (vn::graphics::SceneView* const recent = captureFor(last_press); recent != nullptr) {

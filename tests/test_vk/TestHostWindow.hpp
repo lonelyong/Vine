@@ -418,9 +418,10 @@ class TestHostWindow {
  */
 class TestDisplay {
   public:
-    /// Declared because the deleted copy constructor beside it is a user-declared constructor, which
-    /// otherwise suppresses the implicit default one - a fact the Win32 half above does not share
-    /// (it deletes nothing), so the omission only broke the build on Linux.
+    /**
+     * @brief Declared because the deleted copy constructor beside it is a user-declared constructor, which otherwise suppresses the implicit default one - a
+     *   fact the Win32 half above does not share (it deletes nothing), so the omission only broke the build on Linux.
+     */
     TestDisplay() = default;
 
     /**

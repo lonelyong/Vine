@@ -10,22 +10,26 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Whether a character separates tokens.
-///
-/// Only ASCII whitespace separates: the line comes from a console or a process command line,
-/// where any other separator has to be quoted anyway.
-///
-/// @param ch Character to test.
-/// @return true when ch separates tokens outside quotes.
+/**
+ * @brief Whether a character separates tokens.
+ *
+ * Only ASCII whitespace separates: the line comes from a console or a process command line,
+ * where any other separator has to be quoted anyway.
+ *
+ * @param ch Character to test.
+ * @return true when ch separates tokens outside quotes.
+ */
 bool isSeparator(char8_t ch) noexcept
 {
     return ch == u8' ' || ch == u8'\t' || ch == u8'\r' || ch == u8'\n';
 }
 
-/// Whether a token has to be quoted to survive tokenizeCommandLine() unchanged.
-///
-/// @param token Token to test.
-/// @return true for an empty token or one holding whitespace or a quote.
+/**
+ * @brief Whether a token has to be quoted to survive tokenizeCommandLine() unchanged.
+ *
+ * @param token Token to test.
+ * @return true for an empty token or one holding whitespace or a quote.
+ */
 bool needsQuoting(const String& token) noexcept
 {
     if (token.empty()) {
@@ -40,14 +44,16 @@ bool needsQuoting(const String& token) noexcept
     return false;
 }
 
-/// Appends one token to the canonical text, quoting it when it must be.
-///
-/// The escaping is the inverse of tokenizeCommandLine(): a run of n backslashes before a quote
-/// becomes 2n+1 backslashes plus the quote, and backslashes before the closing quote are doubled,
-/// so the Windows C runtime rules recover the original token.
-///
-/// @param out   Text being built.
-/// @param token Token to append.
+/**
+ * @brief Appends one token to the canonical text, quoting it when it must be.
+ *
+ * The escaping is the inverse of tokenizeCommandLine(): a run of n backslashes before a quote
+ * becomes 2n+1 backslashes plus the quote, and backslashes before the closing quote are doubled,
+ * so the Windows C runtime rules recover the original token.
+ *
+ * @param out   Text being built.
+ * @param token Token to append.
+ */
 void appendToken(String& out, const String& token)
 {
     if (!needsQuoting(token)) {

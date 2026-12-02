@@ -23,7 +23,9 @@
 namespace
 {
 
-/// 上报当前相位。启动期没有上报口（无头启动、或启动已经结束）时是空操作，所以调用处不必判断。
+/**
+ * @brief 上报当前相位。启动期没有上报口（无头启动、或启动已经结束）时是空操作，所以调用处不必判断。
+ */
 void reportPhase(const vn::String& text)
 {
     if (vn::appfw::StartupProgress* progress = vn::appfw::StartupProgress::current(); progress != nullptr) {
@@ -31,12 +33,14 @@ void reportPhase(const vn::String& text)
     }
 }
 
-/// Names the render backend this application runs its render surfaces on.
-///
-/// THE APPLICATION NAMES ITS BACKEND. The registry answers what is installed; asking it for "the first one" would
-/// pick by the ALPHABET, so a newly installed plugin could switch every window's renderer without a line changing
-/// here (G4). This also lets another installed backend run in a normal build: `VN_RENDER_BACKEND=<name>`.
-/// Runs before any window or document exists: a document's view attaches when it is shown.
+/**
+ * @brief Names the render backend this application runs its render surfaces on.
+ *
+ * THE APPLICATION NAMES ITS BACKEND. The registry answers what is installed; asking it for "the first one" would
+ * pick by the ALPHABET, so a newly installed plugin could switch every window's renderer without a line changing
+ * here (G4). This also lets another installed backend run in a normal build: `VN_RENDER_BACKEND=<name>`.
+ * Runs before any window or document exists: a document's view attaches when it is shown.
+ */
 void chooseRenderBackend()
 {
     vn::String name(u8"vk");
@@ -46,11 +50,13 @@ void chooseRenderBackend()
     vn::appfw::gui::RenderControl::setDefaultBackendName(name);
 }
 
-/// Opens the document named on the command line (`--open <type-id>`), if one was asked for.
-///
-/// Goes through the SAME path the user's own command goes through (`DocumentManager::create`), not through anything
-/// shell-specific, so a type that has no create factory simply is not openable this way. The host follows the
-/// document manager's `currentChanged`, so the window takes no part in the open.
+/**
+ * @brief Opens the document named on the command line (`--open <type-id>`), if one was asked for.
+ *
+ * Goes through the SAME path the user's own command goes through (`DocumentManager::create`), not through anything
+ * shell-specific, so a type that has no create factory simply is not openable this way. The host follows the
+ * document manager's `currentChanged`, so the window takes no part in the open.
+ */
 void openDocumentFromCommandLine()
 {
     const char* const* argv = vn::appfw::Application::current() != nullptr ? vn::appfw::Application::current()->argv() : nullptr;

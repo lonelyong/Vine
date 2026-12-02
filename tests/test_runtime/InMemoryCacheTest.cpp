@@ -19,8 +19,9 @@ using vn::runtime::InMemoryCache;
 namespace
 {
 
-/// Copy-constructible but neither copy- nor move-assignable: set() must not require
-/// assignment, so replacing an entry cannot go through insert_or_assign.
+/**
+ * @brief Copy-constructible but neither copy- nor move-assignable: set() must not require assignment, so replacing an entry cannot go through insert_or_assign.
+ */
 struct CopyOnly {
     int value{ 0 };
 
@@ -32,7 +33,9 @@ struct CopyOnly {
     CopyOnly& operator=(CopyOnly&&)      = delete;
 };
 
-/// The value of an Ok outcome; asserts the status first so a miss fails loudly.
+/**
+ * @brief The value of an Ok outcome; asserts the status first so a miss fails loudly.
+ */
 template <class TValue>
 std::optional<TValue> valueOf(CacheOutcome<TValue> outcome)
 {
@@ -40,7 +43,9 @@ std::optional<TValue> valueOf(CacheOutcome<TValue> outcome)
     return outcome.value;
 }
 
-/// The answer of a boolean operation; asserts that the operation ran.
+/**
+ * @brief The answer of a boolean operation; asserts that the operation ran.
+ */
 bool answerOf(CacheOutcome<bool> outcome)
 {
     EXPECT_TRUE(outcome.ok());

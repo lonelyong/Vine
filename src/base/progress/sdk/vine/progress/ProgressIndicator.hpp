@@ -114,7 +114,9 @@ class VN_PROGRESS_API ProgressIndicator {
   private:
     void increment(double step);
 
-    /// Calls the installed position callback, if there is one.
+    /**
+     * @brief Calls the installed position callback, if there is one.
+     */
     void announce();
 
     /**

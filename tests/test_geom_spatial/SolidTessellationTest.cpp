@@ -47,7 +47,9 @@ PositionKey keyOf(const Vec3f& position)
              std::llround(static_cast<double>(position.z) * 10000.0) };
 }
 
-/// Asserts that every index names a stored vertex and that every geometric edge is shared by exactly two triangles.
+/**
+ * @brief Asserts that every index names a stored vertex and that every geometric edge is shared by exactly two triangles.
+ */
 void expectClosed(const Triangulationf& triangles)
 {
     ASSERT_EQ(triangles.indices.size() % 3u, 0u);
@@ -76,7 +78,9 @@ void expectClosed(const Triangulationf& triangles)
     }
 }
 
-/// Asserts that every normal is a unit vector and points away from the origin, which is inside every tested solid.
+/**
+ * @brief Asserts that every normal is a unit vector and points away from the origin, which is inside every tested solid.
+ */
 void expectOutwardUnitNormals(const Triangulationf& triangles)
 {
     ASSERT_EQ(triangles.normals.size(), triangles.positions.size());

@@ -33,15 +33,18 @@ VN_APPFWGUI_NS_BEGIN
 namespace
 {
 
-/// vn::String is UTF-8, so the bytes are what Qt wants.
+/**
+ * @brief vn::String is UTF-8, so the bytes are what Qt wants.
+ */
 QString qtText(const String& text)
 {
     return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
 }
 
-/// The page a CentralDocumentHost shows when the central area cannot show the current document: no current document,
-/// a type without a registered view, or a document that is floating in its own window. It exists so that "nothing
-/// here" is explained rather than shown as an empty area.
+/**
+ * @brief The page a CentralDocumentHost shows when the central area cannot show the current document: no current document, a type without a registered view, or
+ *   a document that is floating in its own window. It exists so that "nothing here" is explained rather than shown as an empty area.
+ */
 class MessagePage final : public Control {
   public:
     explicit MessagePage(QWidget* parent = nullptr)
@@ -288,13 +291,17 @@ class FloatingDocumentWindow final : public QWidget {
 VN_OBJECT_META_IMPL(CentralDocumentHost, Control)
 
 struct CentralDocumentHost::Impl : public ControlData {
-    /// One open document: its tab, its view (built lazily) and, while floated, the window holding its page.
+    /**
+     * @brief One open document: its tab, its view (built lazily) and, while floated, the window holding its page.
+     */
     struct Entry {
         vn::appfw::Document*                    document = nullptr;
         std::unique_ptr<DocumentView>           view;
         std::unique_ptr<FloatingDocumentWindow> window;
 
-        /// @return The page widget of the view, or nullptr when the view has none / was never built.
+        /**
+         * @return The page widget of the view, or nullptr when the view has none / was never built.
+         */
         QWidget* page() const
         {
             if (view == nullptr) {
@@ -368,7 +375,9 @@ struct CentralDocumentHost::Impl : public ControlData {
         return -1;
     }
 
-    /// Adds a tab for a document that just entered the open set (no view is built here: views stay lazy).
+    /**
+     * @brief Adds a tab for a document that just entered the open set (no view is built here: views stay lazy).
+     */
     void addTab(vn::appfw::Document& document)
     {
         if (tabs == nullptr || findEntry(document) != nullptr) {
@@ -397,7 +406,9 @@ struct CentralDocumentHost::Impl : public ControlData {
         syncTabSelection(documents != nullptr ? documents->current() : nullptr);
     }
 
-    /// Removes a document's tab, its view and its floating window.
+    /**
+     * @brief Removes a document's tab, its view and its floating window.
+     */
     void removeTab(vn::appfw::Document& document)
     {
         const int index = indexOf(&document);
@@ -449,7 +460,9 @@ struct CentralDocumentHost::Impl : public ControlData {
         syncTabSelection(documents != nullptr ? documents->current() : nullptr);
     }
 
-    /// Destroys the view and the page of an entry (the page is a widget, so it is deleted explicitly).
+    /**
+     * @brief Destroys the view and the page of an entry (the page is a widget, so it is deleted explicitly).
+     */
     void releaseEntry(Entry& entry)
     {
         QWidget* const page = entry.page();
@@ -464,7 +477,9 @@ struct CentralDocumentHost::Impl : public ControlData {
         delete page;
     }
 
-    /// Selects the tab of a document (or clears the selection when it has none) without feeding the signal back.
+    /**
+     * @brief Selects the tab of a document (or clears the selection when it has none) without feeding the signal back.
+     */
     void syncTabSelection(const vn::appfw::Document* document)
     {
         if (tabs == nullptr) {
@@ -480,7 +495,9 @@ struct CentralDocumentHost::Impl : public ControlData {
         tabs->setCurrentIndex(index);
     }
 
-    /// Keeps every surface that shows a title in step with the document: the tab text and a floating window's bar.
+    /**
+     * @brief Keeps every surface that shows a title in step with the document: the tab text and a floating window's bar.
+     */
     void syncTabTitles()
     {
         for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -502,7 +519,9 @@ struct CentralDocumentHost::Impl : public ControlData {
         }
     }
 
-    /// @return The one message page, built on first use.
+    /**
+     * @return The one message page, built on first use.
+     */
     QWidget* messagePage()
     {
         if (message == nullptr) {
@@ -511,9 +530,11 @@ struct CentralDocumentHost::Impl : public ControlData {
         return static_cast<QWidget*>(message->impl());
     }
 
-    /// Puts a page (a view's content or the message page) up, taking it into the stack the first time.
-    ///
-    /// @param page Page to show; ignored when there is no stack.
+    /**
+     * @brief Puts a page (a view's content or the message page) up, taking it into the stack the first time.
+     *
+     * @param page Page to show; ignored when there is no stack.
+     */
     void showPage(QWidget* page)
     {
         if (stack == nullptr || page == nullptr) {
@@ -526,9 +547,11 @@ struct CentralDocumentHost::Impl : public ControlData {
         stack->setCurrentWidget(page);
     }
 
-    /// Puts the message page up and says @p text. Only called once the central area is the host's.
-    ///
-    /// @param text What to say (UTF-8).
+    /**
+     * @brief Puts the message page up and says @p text. Only called once the central area is the host's.
+     *
+     * @param text What to say (UTF-8).
+     */
     void showMessage(const String& text)
     {
         QWidget* const page = messagePage();

@@ -297,17 +297,23 @@ class AsyncReaderWriterLock {
     void enqueueWriter(WriterAwaiter& a) noexcept;
     void dequeueWriter(WriterAwaiter& a) noexcept;
 
-    /// Waiters to resume after a release, collected under mutex_.
+    /**
+     * @brief Waiters to resume after a release, collected under mutex_.
+     */
     struct WakeBatch {
         WriterAwaiter* writer{ nullptr };
         /// true when queued readers were granted and must be resumed.
         bool wake_readers{ false };
     };
 
-    /// Detaches one queued writer or all queued readers; mutex_ must be held.
+    /**
+     * @brief Detaches one queued writer or all queued readers; mutex_ must be held.
+     */
     WakeBatch takeWaitersLocked() noexcept;
 
-    /// Resumes a WakeBatch; locks mutex_ only to pop one granted reader at a time.
+    /**
+     * @brief Resumes a WakeBatch; locks mutex_ only to pop one granted reader at a time.
+     */
     void resume(WakeBatch batch) noexcept;
 
     std::mutex     mutex_{};

@@ -45,7 +45,9 @@ VN_DEFINE_MODULE_COMMAND_QUEUE()
 namespace
 {
 
-/// The payload this case opens a model with: the plugin's openers forward to the same ModelDocument constructor.
+/**
+ * @brief The payload this case opens a model with: the plugin's openers forward to the same ModelDocument constructor.
+ */
 struct DisplayMeshPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -87,7 +89,9 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String
     return document;
 }
 
-/// A document whose view has NO 3D area: the type is deliberately not "model", and the view is a plain DocumentView.
+/**
+ * @brief A document whose view has NO 3D area: the type is deliberately not "model", and the view is a plain DocumentView.
+ */
 class PlainDocument : public vn::appfw::Document {
   public:
     vn::String typeId() const override
@@ -106,7 +110,9 @@ class PlainDocument : public vn::appfw::Document {
     }
 };
 
-/// A view that presents but derives no `gui::View3D`: the cast is how the command learns there is no area.
+/**
+ * @brief A view that presents but derives no `gui::View3D`: the cast is how the command learns there is no area.
+ */
 class PlainView : public vn::appfw::gui::DocumentView {
   public:
     explicit PlainView(PlainDocument& document)

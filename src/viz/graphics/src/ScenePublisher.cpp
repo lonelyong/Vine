@@ -40,10 +40,12 @@ namespace detail
 
 namespace
 {
-/// @brief Bumps every bounds stamp in @p node's subtree (a scene-level invalidation).
-///
-/// One call per scene edit is rare enough that the O(nodes x depth) propagation invalidateBounds()
-/// performs per node is not worth a second bump path.
+/**
+ * @brief @brief Bumps every bounds stamp in @p node's subtree (a scene-level invalidation).
+ *
+ * One call per scene edit is rare enough that the O(nodes x depth) propagation invalidateBounds()
+ * performs per node is not worth a second bump path.
+ */
 void invalidateBoundsUnder(Node& node)
 {
     node.invalidateBounds();

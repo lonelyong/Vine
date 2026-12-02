@@ -255,7 +255,9 @@ struct MeshArrays {
     std::uint64_t                                      vertex_count{ 0 };
     std::uint64_t                                      triangle_count{ 0 };
 
-    /// Whether this holds a mesh that can be written: positions and at least one triangle.
+    /**
+     * @brief Whether this holds a mesh that can be written: positions and at least one triangle.
+     */
     [[nodiscard]] bool valid() const noexcept
     {
         return positions != nullptr && vertex_count != 0 && triangle_count != 0;
@@ -476,7 +478,9 @@ class MeshBinSource final : public vn::io::DataSource {
     }
 
   private:
-    /// One array of the file, as it is written.
+    /**
+     * @brief One array of the file, as it is written.
+     */
     struct Block {
         const void*   data{ nullptr };
         std::uint64_t bytes{ 0 };

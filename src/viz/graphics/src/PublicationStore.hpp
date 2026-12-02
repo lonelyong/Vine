@@ -144,7 +144,9 @@ class PublicationStore {
     [[nodiscard]] std::uint64_t memoStores() const noexcept;
 
   private:
-    /// @brief One publication's source, owned by the store.
+    /**
+     * @brief @brief One publication's source, owned by the store.
+     */
     struct Publication {
         /// The scene the publication belongs to: its HANDLE, so a recycled address is a different key.
         SceneId content{};
@@ -155,20 +157,28 @@ class PublicationStore {
         std::uint64_t                   last_used_frame{ 0 };
     };
 
-    /// @brief One scene's explicit override (see bindSnapshot / unbindSnapshot).
+    /**
+     * @brief @brief One scene's explicit override (see bindSnapshot / unbindSnapshot).
+     */
     struct Binding {
         /// The scene the override belongs to: its HANDLE, so a recycled address cannot inherit it.
         SceneId          content{};
         SceneSnapshotRef snapshot{};
     };
 
-    /// @brief The source of @p scene's @p snapshot, attaching one when this store has not seen it yet.
+    /**
+     * @brief @brief The source of @p scene's @p snapshot, attaching one when this store has not seen it yet.
+     */
     [[nodiscard]] SnapshotSource* sourceForLocked(Scene& scene, const SceneSnapshotRef& snapshot);
 
-    /// @brief The publication record of the scene @p content has at @p revision, or null.
+    /**
+     * @brief @brief The publication record of the scene @p content has at @p revision, or null.
+     */
     [[nodiscard]] Publication* publicationOfLocked(SceneId content, std::uint64_t revision) noexcept;
 
-    /// @brief The override bound for the scene @p content has, or null.
+    /**
+     * @brief @brief The override bound for the scene @p content has, or null.
+     */
     [[nodiscard]] const Binding* bindingOfLocked(SceneId content) const noexcept;
 
   private:

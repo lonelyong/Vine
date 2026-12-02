@@ -21,19 +21,31 @@ class DemoDocument final : public vn::appfw::Document {
     static constexpr const char8_t* kTypeId = u8"demo";
 
   public:
-    /// @return 类型 id。
+    /**
+     * @brief 类型 id。
+     *
+     * @return 登记与查找都用它的 id。
+     */
     vn::String typeId() const override
     {
         return kTypeId;
     }
 
-    /// @return 固定标题（演示场景没有名字可言）。
+    /**
+     * @brief 固定标题（演示场景没有名字可言）。
+     *
+     * @return 演示场景的标题。
+     */
     vn::String title() const override
     {
         return u8"演示场景";
     }
 
-    /// @return false：演示场景没有可改的东西。
+    /**
+     * @brief 演示场景没有可改的东西。
+     *
+     * @return 恒为 false。
+     */
     bool isDirty() const override
     {
         return false;

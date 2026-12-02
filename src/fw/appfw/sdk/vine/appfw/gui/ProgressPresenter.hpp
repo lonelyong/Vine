@@ -42,7 +42,9 @@ class VN_APPFW_API ProgressPresenter : public Control {
     bool isBusy() const;
 
   private:
-    /// Redraws the bar from the registry; application thread only.
+    /**
+     * @brief Redraws the bar from the registry; application thread only.
+     */
     void refresh();
 
     struct Impl;

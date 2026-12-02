@@ -302,12 +302,14 @@ class VN_APPFW_API ProgressHost {
     String label() const;
 
   private:
-    /// Builds the value a presenter reads; the caller holds the registry lock.
-    ///
-    /// Taking the label mutex here is the one nesting this class has (registry -> label), which is safe
-    /// because nothing takes the label mutex before the registry one.
-    ///
-    /// @return This host as a value snapshot.
+    /**
+     * @brief Builds the value a presenter reads; the caller holds the registry lock.
+     *
+     * Taking the label mutex here is the one nesting this class has (registry -> label), which is safe
+     * because nothing takes the label mutex before the registry one.
+     *
+     * @return This host as a value snapshot.
+     */
     Snapshot snapshotLocked() const;
 
     // stop_source_ is declared first so the indicator can bind to its token.

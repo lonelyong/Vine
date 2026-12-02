@@ -55,7 +55,9 @@ struct RibbonButton::Impl : public ControlData {
     /// Keeps the button in step with the command setCommand() names (enabled/tooltip/checked).
     detail::CommandBinding binding;
 
-    /// Drop-down menu entry (ordered): item == nullptr means a separator.
+    /**
+     * @brief Drop-down menu entry (ordered): item == nullptr means a separator.
+     */
     struct Entry {
         RibbonAction* item = nullptr;
     };

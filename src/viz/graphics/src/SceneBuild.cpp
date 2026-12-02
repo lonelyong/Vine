@@ -24,14 +24,15 @@ VN_GRAPHICS_NS_BEGIN
 namespace
 {
 
-/// The perceived roughness a Blinn-Phong exponent corresponds to (graphics-material.md §3.6): the standard
-/// Blinn-Phong -> GGX mapping, stated once here because this file is the ONLY place a Phong source becomes an
-/// engine material.
-///
-/// - `n = 0` (a highlight with no falloff) is fully rough, and a mirrored surface (an exponent in the thousands)
-///   approaches 0; the engine adds no clamp of its own, because a shader clamps what it draws.
-/// - The M1 shading bridge inverts this exact formula, so an imported asset keeps the highlight width the source
-///   gave it while the real BRDF is still to come.
+/**
+ * @brief The perceived roughness a Blinn-Phong exponent corresponds to (graphics-material.md §3.6): the standard Blinn-Phong -> GGX mapping, stated once here
+ *   because this file is the ONLY place a Phong source becomes an engine material.
+ *
+ * - `n = 0` (a highlight with no falloff) is fully rough, and a mirrored surface (an exponent in the thousands)
+ *   approaches 0; the engine adds no clamp of its own, because a shader clamps what it draws.
+ * - The M1 shading bridge inverts this exact formula, so an imported asset keeps the highlight width the source
+ *   gave it while the real BRDF is still to come.
+ */
 [[nodiscard]] float roughnessFromShininess(float shininess) noexcept
 {
     const float exponent = std::max(shininess, 0.0F);
@@ -54,7 +55,9 @@ struct Conversion {
     std::unordered_map<const vn::models::Material*, MaterialPtr> materials;
     std::vector<bool>                                              on_path;
 
-    /// @brief Builds one node and its subtree, or returns null for a reference that cannot be built.
+    /**
+     * @brief @brief Builds one node and its subtree, or returns null for a reference that cannot be built.
+     */
     NodePtr node(std::uint32_t index)
     {
         if (index >= model.nodes().size() || on_path[index]) {
@@ -138,7 +141,9 @@ struct Conversion {
         return group;
     }
 
-    /// @brief Answers the graphics material for one source material, converting it once.
+    /**
+     * @brief @brief Answers the graphics material for one source material, converting it once.
+     */
     MaterialPtr sharedMaterial(const vn::models::Material& source)
     {
         const auto found = materials.find(&source);

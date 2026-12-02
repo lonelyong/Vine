@@ -74,10 +74,12 @@ using vn::backend_vk::ResidencyClaims;
 
 constexpr int kTargetSize = 32;
 
-/// @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
-///
-/// @param vertex_count How many vec3 positions the buffer holds; the first three are the triangle (the index span
-///                     reads those, so a bigger stream only makes the upload bigger - see the refused-build case).
+/**
+ * @brief @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
+ *
+ * @param vertex_count How many vec3 positions the buffer holds; the first three are the triangle (the index span
+ *                     reads those, so a bigger stream only makes the upload bigger - see the refused-build case).
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle(const std::size_t vertex_count = 3U)
 {
     std::vector<float> positions((vertex_count < 3U ? 3U : vertex_count) * 3U, 0.0F);
@@ -105,7 +107,9 @@ constexpr int kTargetSize = 32;
     return geometry;
 }
 
-/// @brief A 32x32 RGBA8 target (no depth: these cases are about streams, not about the depth policy).
+/**
+ * @brief @brief A 32x32 RGBA8 target (no depth: these cases are about streams, not about the depth policy).
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -115,7 +119,9 @@ constexpr int kTargetSize = 32;
     return target;
 }
 
-/// @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+/**
+ * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -126,7 +132,9 @@ constexpr int kTargetSize = 32;
     return camera;
 }
 
-/// @brief A program that ignores every block and writes red: the picture says "this frame drew" and nothing else.
+/**
+ * @brief @brief A program that ignores every block and writes red: the picture says "this frame drew" and nothing else.
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> redProgram()
 {
     constexpr const char8_t* kVertex = u8R"(
@@ -153,7 +161,9 @@ void main()
     return program;
 }
 
-/// @brief One scene draw that NAMES its program (no default program, so the frame is self-contained).
+/**
+ * @brief @brief One scene draw that NAMES its program (no default program, so the frame is self-contained).
+ */
 [[nodiscard]] DrawPacket programDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
@@ -169,7 +179,9 @@ void main()
     return draw;
 }
 
-/// @brief A frame with ONE pass into @p target: a clear, then @p draw when it is engaged.
+/**
+ * @brief @brief A frame with ONE pass into @p target: a clear, then @p draw when it is engaged.
+ */
 [[nodiscard]] FrameDescription passFrame(RenderTarget* target, std::optional<DrawPacket> draw)
 {
     FrameDescription frame;
@@ -201,7 +213,9 @@ void main()
     return passFrame(target, std::move(draw));
 }
 
-/// @brief The centre pixel as RGBA bytes.
+/**
+ * @brief @brief The centre pixel as RGBA bytes.
+ */
 [[nodiscard]] std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
 {
     const std::size_t offset = (static_cast<std::size_t>(kTargetSize / 2) * kTargetSize + kTargetSize / 2) * 4U;
@@ -209,7 +223,9 @@ void main()
              static_cast<int>(pixels[offset + 3U]) };
 }
 
-/// @brief Asserts the centre pixel is the red the program writes.
+/**
+ * @brief @brief Asserts the centre pixel is the red the program writes.
+ */
 void expectRed(const std::vector<std::uint8_t>& pixels, const char* what)
 {
     const std::array<int, 4> centre = centreOf(pixels);

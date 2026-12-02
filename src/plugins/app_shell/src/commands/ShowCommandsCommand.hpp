@@ -30,7 +30,9 @@ class ShowCommandsCommand : public vn::appfw::Command {
         return vn::appfw::CommandFlags::None;
     }
 
-    /// Opens a dialog: a console host refuses it with MissingHostCapability before the body runs.
+    /**
+     * @brief Opens a dialog: a console host refuses it with MissingHostCapability before the body runs.
+     */
     vn::appfw::CommandRequirements requirements() const override
     {
         vn::appfw::CommandRequirements value;

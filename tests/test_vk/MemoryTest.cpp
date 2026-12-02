@@ -72,7 +72,9 @@ constexpr int kTargetSize = 64;
     return target;
 }
 
-/// @brief One frame with one pass clearing @p target and drawing nothing (a clear is a frame a target must exist for).
+/**
+ * @brief @brief One frame with one pass clearing @p target and drawing nothing (a clear is a frame a target must exist for).
+ */
 [[nodiscard]] FrameDescription clearingFrame(RenderTarget* target)
 {
     FrameDescription frame;
@@ -88,7 +90,9 @@ constexpr int kTargetSize = 64;
     return frame;
 }
 
-/// @brief One frame with one pass clearing @p target and drawing one textured triangle.
+/**
+ * @brief @brief One frame with one pass clearing @p target and drawing one textured triangle.
+ */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, std::shared_ptr<const std::vector<DrawItem>> commands)
 {
     FrameDescription frame;
@@ -180,13 +184,15 @@ void main()
     return program;
 }
 
-/// @brief A target too large for the blocks the pool already has open: serving it needs a NEW block.
-///
-/// WHY THE SIZE MATTERS. `vkAllocateMemory` runs when the pool creates a BLOCK, not when it carves a slice - so a
-/// failure case has to ask for something the open blocks cannot hold. 4096x4096 RGBA8 is 64 MiB, which is the pool's
-/// largest first-fill block, and the frame's uniform ring has already taken part of it: the request cannot fit, so the
-/// next allocation is a block creation, which is the only moment the injected failure can be produced. (On an
-/// integrated device both usages resolve to ONE memory type, so size is the only lever there is.)
+/**
+ * @brief @brief A target too large for the blocks the pool already has open: serving it needs a NEW block.
+ *
+ * WHY THE SIZE MATTERS. `vkAllocateMemory` runs when the pool creates a BLOCK, not when it carves a slice - so a
+ * failure case has to ask for something the open blocks cannot hold. 4096x4096 RGBA8 is 64 MiB, which is the pool's
+ * largest first-fill block, and the frame's uniform ring has already taken part of it: the request cannot fit, so the
+ * next allocation is a block creation, which is the only moment the injected failure can be produced. (On an
+ * integrated device both usages resolve to ONE memory type, so size is the only lever there is.)
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTargetNeedingANewBlock(const char8_t* name)
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -357,7 +363,9 @@ TEST(VkMemoryPoolTest, AReadbackGivesItsStagingBytesBack)
 namespace
 {
 
-/// @brief A device to open an allocator against: the case skips (never fails) on a machine with no Vulkan device.
+/**
+ * @brief @brief A device to open an allocator against: the case skips (never fails) on a machine with no Vulkan device.
+ */
 struct AllocationDevice {
     vn::intrusive_ptr<vn::graphics::RenderBackend> backend;
     vn::backend_vk::MemoryAllocator               allocator;
@@ -404,7 +412,9 @@ struct AllocationDevice {
         }
     }
 
-    /// @brief A requirement set every memory type of this device can serve (the caller states only size and alignment).
+    /**
+     * @brief @brief A requirement set every memory type of this device can serve (the caller states only size and alignment).
+     */
     [[nodiscard]] static VkMemoryRequirements requirement(const VkDeviceSize size, const VkDeviceSize alignment) noexcept
     {
         VkMemoryRequirements requirements{};
@@ -427,12 +437,14 @@ struct AllocationDevice {
 /// @brief The ceiling the buffer cases fabricate: small enough to reach with a real device, real memory and a real pool.
 constexpr VkDeviceSize kFabricatedBufferCeiling = 1024U * 1024U;
 
-/// @brief An allocator opened on the fixture's device against a FABRICATED memory shape.
-///
-/// THE DEVICE IS REAL, THE FACTS ARE NOT: a healthy machine states a heap and a single-allocation ceiling far above
-/// anything a case would request, so the two ceilings the pool enforces cannot be reached through the real shape. The
-/// pool reads only the properties it was opened with, and every block creation goes through the recording creator -
-/// a case therefore never hands the real driver an allocation.
+/**
+ * @brief @brief An allocator opened on the fixture's device against a FABRICATED memory shape.
+ *
+ * THE DEVICE IS REAL, THE FACTS ARE NOT: a healthy machine states a heap and a single-allocation ceiling far above
+ * anything a case would request, so the two ceilings the pool enforces cannot be reached through the real shape. The
+ * pool reads only the properties it was opened with, and every block creation goes through the recording creator -
+ * a case therefore never hands the real driver an allocation.
+ */
 struct FabricatedPool
 {
     FabricatedPool(const AllocationDevice& device,

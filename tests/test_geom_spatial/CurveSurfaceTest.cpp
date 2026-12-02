@@ -36,16 +36,20 @@ using vn::geom::spatial::ToroidalSurfaced;
 using vn::math::Point3d;
 using vn::math::Vec3d;
 
-/// A `signedValue()` overload is what makes a surface usable here: the search is a root find on it. This assertion
-/// keeps the two in step - a new analytic surface has to provide one before it can be intersected.
+/**
+ * @brief A `signedValue()` overload is what makes a surface usable here: the search is a root find on it. This assertion keeps the two in step - a new analytic
+ *   surface has to provide one before it can be intersected.
+ */
 static_assert(requires(const Planed& plane, const Point3d& point) { vn::geom::spatial::signedValue(plane, point); });
 static_assert(requires(const SphericalSurfaced& ball, const Point3d& point) { vn::geom::spatial::signedValue(ball, point); });
 static_assert(requires(const CylindricalSurfaced& tube, const Point3d& point) { vn::geom::spatial::signedValue(tube, point); });
 static_assert(requires(const ConicalSurfaced& cone, const Point3d& point) { vn::geom::spatial::signedValue(cone, point); });
 static_assert(requires(const ToroidalSurfaced& ring, const Point3d& point) { vn::geom::spatial::signedValue(ring, point); });
 
-/// The same line-through-a-torus case at both precisions the library exports: the crossings are at x = +-2 and +-4,
-/// so their count, their order and their positions are all checkable without a second formula.
+/**
+ * @brief The same line-through-a-torus case at both precisions the library exports: the crossings are at x = +-2 and +-4, so their count, their order and their
+ *   positions are all checkable without a second formula.
+ */
 template <vn::math::FP T>
 void checkLineThroughTorus()
 {
@@ -299,7 +303,9 @@ TEST(CurveSurfaceProjection, aCrossingAtASingularParameterLineIsNotReported)
 namespace
 {
 
-/// The same patch crossing at both precisions the library exports.
+/**
+ * @brief The same patch crossing at both precisions the library exports.
+ */
 template <vn::math::FP T>
 void checkPatchCrossingAtBothPrecisions()
 {

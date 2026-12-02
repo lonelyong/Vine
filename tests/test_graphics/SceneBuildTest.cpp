@@ -42,7 +42,9 @@ using vn::graphics::sceneFromModel;
 namespace
 {
 
-/// @brief One triangle, named, ready to be put in a model entry.
+/**
+ * @brief @brief One triangle, named, ready to be put in a model entry.
+ */
 vn::intrusive_ptr<TriangleMesh> makeTriangle(const char8_t* name)
 {
     auto mesh = vn::make_intrusive<TriangleMesh>();
@@ -52,7 +54,9 @@ vn::intrusive_ptr<TriangleMesh> makeTriangle(const char8_t* name)
     return mesh;
 }
 
-/// @brief The first Geometry under @p node (the conversion attaches a node's own parts before its children).
+/**
+ * @brief @brief The first Geometry under @p node (the conversion attaches a node's own parts before its children).
+ */
 const Geometry* firstGeometry(const Group& group)
 {
     for (const auto& child : group.children()) {

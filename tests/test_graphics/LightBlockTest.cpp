@@ -28,7 +28,9 @@ using namespace vn::graphics;
 namespace
 {
 
-/// @brief One announced light as the frame remembers it (the plan's own type).
+/**
+ * @brief @brief One announced light as the frame remembers it (the plan's own type).
+ */
 LightValue makeLight(LightType type, double r, double g, double b, float intensity, bool enabled = true)
 {
     LightValue light;
@@ -39,7 +41,9 @@ LightValue makeLight(LightType type, double r, double g, double b, float intensi
     return light;
 }
 
-/// @brief A camera at +Z looking at the origin, up +Y: its view matrix is the world's own axes.
+/**
+ * @brief @brief A camera at +Z looking at the origin, up +Y: its view matrix is the world's own axes.
+ */
 CameraSnapshot cameraAtPlusZ()
 {
     CameraSnapshot camera;
@@ -49,7 +53,9 @@ CameraSnapshot cameraAtPlusZ()
     return camera;
 }
 
-/// @brief A camera at the origin looking along +X, up +Y: its right is world +Z and its backward world -X.
+/**
+ * @brief @brief A camera at the origin looking along +X, up +Y: its right is world +Z and its backward world -X.
+ */
 CameraSnapshot cameraLookingAlongPlusX()
 {
     CameraSnapshot camera;

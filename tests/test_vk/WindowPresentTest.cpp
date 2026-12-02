@@ -93,16 +93,18 @@ namespace
 constexpr int kWindowWidth  = 128;
 constexpr int kWindowHeight = 96;
 
-/// @brief Paints the whole window white WITHOUT the backend: the instrument check that runs before a frame.
-///
-/// @details
-/// - X11 fills a rectangle through a GC on the test's own connection; Win32 fills through GDI, the same call the
-///   fixture's own case makes.
-/// - WHITE is one of the three colours this file uses, and it is deliberately one whose red and blue bytes are
-///   equal: a Win32 read hands back the surface's own order (blue-green-red for a GDI window, the swapchain's for
-///   a Vulkan one), so a symmetric colour reads the same either way.
-/// - A desktop that cannot show the test this fill cannot show it a presented frame either, which is what makes
-///   the result a SKIP condition rather than a failure.
+/**
+ * @brief @brief Paints the whole window white WITHOUT the backend: the instrument check that runs before a frame.
+ *
+ * @details
+ * - X11 fills a rectangle through a GC on the test's own connection; Win32 fills through GDI, the same call the
+ *   fixture's own case makes.
+ * - WHITE is one of the three colours this file uses, and it is deliberately one whose red and blue bytes are
+ *   equal: a Win32 read hands back the surface's own order (blue-green-red for a GDI window, the swapchain's for
+ *   a Vulkan one), so a symmetric colour reads the same either way.
+ * - A desktop that cannot show the test this fill cannot show it a presented frame either, which is what makes
+ *   the result a SKIP condition rather than a failure.
+ */
 void paintInstrument(TestDisplay& display, TestHostWindow& window)
 {
 #if defined(_WIN32)
@@ -198,17 +200,19 @@ void main()
     return camera;
 }
 
-/// @brief A frame with ONE window pass (target null) that clears MAGENTA and draws the green triangle.
-///
-/// @details
-/// - The clear is magenta rather than the old red for one reason: it has to be told apart from the triangle's green
-///   on a Win32 read that hands the surface's own byte order back, and magenta (red and blue loud, green quiet) is
-///   the same under either order while red is not.
-/// - It is also not the colour a window shows on its own (black on X11, the class background on Win32), so a corner
-///   that reads magenta is the PASS' clear and not an untouched window.
-///
-/// @param clear The pass' clear colour; magenta by default, and a two-window case passes its own so the windows
-///              carry pictures that cannot be confused (see TwoWindowsOnOneDeviceKeepTheirOwnPictures).
+/**
+ * @brief @brief A frame with ONE window pass (target null) that clears MAGENTA and draws the green triangle.
+ *
+ * @details
+ * - The clear is magenta rather than the old red for one reason: it has to be told apart from the triangle's green
+ *   on a Win32 read that hands the surface's own byte order back, and magenta (red and blue loud, green quiet) is
+ *   the same under either order while red is not.
+ * - It is also not the colour a window shows on its own (black on X11, the class background on Win32), so a corner
+ *   that reads magenta is the PASS' clear and not an untouched window.
+ *
+ * @param clear The pass' clear colour; magenta by default, and a two-window case passes its own so the windows
+ *              carry pictures that cannot be confused (see TwoWindowsOnOneDeviceKeepTheirOwnPictures).
+ */
 [[nodiscard]] FrameDescription windowFrame(Colorf clear = Colorf(1.0F, 0.0F, 1.0F, 1.0F))
 {
     const intrusive_ptr<ShaderProgram> program  = makeProgram();
@@ -239,8 +243,10 @@ void main()
     return frame;
 }
 
-/// @brief Runs @p frame until it presents (a freshly created swapchain's first acquires may answer Lost while the
-///        surface settles), or answers the last outcome after @p attempts frames.
+/**
+ * @brief @brief Runs @p frame until it presents (a freshly created swapchain's first acquires may answer Lost while the surface settles), or answers the last
+ *   outcome after @p attempts frames.
+ */
 [[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::raw_ptr<vn::graphics::WindowPresentTarget> target, int attempts)
 {
     PresentOutcome outcome = PresentOutcome::Lost;

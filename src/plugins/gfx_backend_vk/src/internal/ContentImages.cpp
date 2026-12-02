@@ -121,11 +121,13 @@ namespace
 } // namespace
 
 struct ContentImages::Impl {
-    /// @brief One uploaded texture revision.
-    ///
-    /// THE ENTRY IS THE SHAREABLE UNIT (see ParkFn): the table owns one, and every frame that resolved its view holds
-    /// one too - so a release can erase the table's share while a recording frame keeps reading the image, and the park
-    /// destroys them when neither is left and the submission watermark has passed.
+    /**
+     * @brief @brief One uploaded texture revision.
+     *
+     * THE ENTRY IS THE SHAREABLE UNIT (see ParkFn): the table owns one, and every frame that resolved its view holds
+     * one too - so a release can erase the table's share while a recording frame keeps reading the image, and the park
+     * destroys them when neither is left and the submission watermark has passed.
+     */
     struct Entry {
         vn::intrusive_ptr<const vn::graphics::Texture> texture; // Held so the key (its address) cannot be recycled.
         std::uint64_t                                 revision{ 0 };

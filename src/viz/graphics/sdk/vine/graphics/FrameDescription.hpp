@@ -100,9 +100,10 @@ struct AttachmentPolicy {
     {}
 
     /** @brief A policy that clears ONLY the depth: a HUD that wants a clean depth for its own draws. */
-    ///
-    /// The spelling of the second dimension alone (see the class note): the colour the pass is drawn over is KEPT, so
-    /// the pass occludes itself against its own depth without ever washing out the picture underneath.
+    /**
+     * @brief The spelling of the second dimension alone (see the class note): the colour the pass is drawn over is KEPT, so the pass occludes itself against
+     *   its own depth without ever washing out the picture underneath.
+     */
     [[nodiscard]] static AttachmentPolicy depthOnly() noexcept
     {
         AttachmentPolicy policy;

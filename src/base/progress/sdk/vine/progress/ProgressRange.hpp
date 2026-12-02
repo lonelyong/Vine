@@ -70,7 +70,9 @@ class VN_PROGRESS_API ProgressRange {
      */
     void steal(ProgressRange&& other) noexcept;
 
-    /// Leaves the handle empty without reporting anything.
+    /**
+     * @brief Leaves the handle empty without reporting anything.
+     */
     void clear() noexcept;
 
   public:

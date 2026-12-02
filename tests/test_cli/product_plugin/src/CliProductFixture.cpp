@@ -17,7 +17,9 @@
 
 VN_APPFW_NS_BEGIN
 
-/// The plugin class: no commands, no services; the deployment rule is the subject.
+/**
+ * @brief The plugin class: no commands, no services; the deployment rule is the subject.
+ */
 class CliProductFixture : public Plugin {
     VN_OBJECT_META_DECL;
 };

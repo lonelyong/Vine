@@ -39,9 +39,11 @@ class VN_GRAPHICS_API LightRig {
         bool            directional{ false }; // true: directional along @ref direction; false: ambient.
         vn::math::Vec3d direction{};          // Travel direction in world space (directional entries only).
 
-        /// @brief Returns whether this entry's direction is usable (a directional light pointing nowhere lights
-        /// nothing).
-        /// @return true when @ref direction is non-zero.
+        /**
+         * @brief @brief Returns whether this entry's direction is usable (a directional light pointing nowhere lights nothing).
+         *
+         * @return true when @ref direction is non-zero.
+         */
         bool hasDirection() const noexcept
         {
             return direction.length() > 0.0;

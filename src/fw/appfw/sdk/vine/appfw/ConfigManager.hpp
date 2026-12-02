@@ -25,7 +25,9 @@ class VN_APPFW_API ConfigChangedEventArgs : public EventArgs {
 
   public:
     explicit ConfigChangedEventArgs(const String& key);
-    /// The key that changed.
+    /**
+     * @brief The key that changed.
+     */
     const String& key() const;
 
   private:
@@ -74,11 +76,17 @@ class VN_APPFW_API ConfigManager {
     Event<ConfigManager, ConfigChangedEventArgs> changed;
 
   public:
-    /// Whether the given key exists.
+    /**
+     * @brief Whether the given key exists.
+     */
     bool contains(const String& key) const;
-    /// Removes the given non-empty key; an empty key is rejected with a warning.
+    /**
+     * @brief Removes the given non-empty key; an empty key is rejected with a warning.
+     */
     void remove(const String& key);
-    /// Clears all configuration.
+    /**
+     * @brief Clears all configuration.
+     */
     void clear();
 
   public:
@@ -133,7 +141,9 @@ class VN_APPFW_API ConfigManager {
      */
     int                getInt(const String& key, int fallback) const;
 
-    /// Stores a finite double; non-finite values are rejected with a warning.
+    /**
+     * @brief Stores a finite double; non-finite values are rejected with a warning.
+     */
     void setDouble(const String& key, double value);
     /**
      * @brief Reads the stored double or this application's matching item default.
@@ -161,12 +171,16 @@ class VN_APPFW_API ConfigManager {
     void             setIntArray(const String& key, const std::vector<int>& values);
     std::vector<int> getIntArray(const String& key) const;
 
-    /// Stores an array of finite doubles; any non-finite element rejects the whole write with a warning.
+    /**
+     * @brief Stores an array of finite doubles; any non-finite element rejects the whole write with a warning.
+     */
     void                setDoubleArray(const String& key, const std::vector<double>& values);
     std::vector<double> getDoubleArray(const String& key) const;
 
   public:
-    /// Exports to a JSON string (typed-marker format, lossless round-trip).
+    /**
+     * @brief Exports to a JSON string (typed-marker format, lossless round-trip).
+     */
     String toJson() const;
 
     /**
@@ -180,17 +194,22 @@ class VN_APPFW_API ConfigManager {
      * @return The values as they are now.
      */
     ConfigSnapshot snapshot() const;
-    /// Replaces the whole configuration from a JSON string; fires changed with
-    /// an empty key when the values differ. Returns false when the text is not
-    /// a JSON object; malformed entries and empty keys are ignored and logged.
+    /**
+     * @brief Replaces the whole configuration from a JSON string; fires changed with an empty key when the values differ. Returns false when the text is not a
+     *   JSON object; malformed entries and empty keys are ignored and logged.
+     */
     bool loadJson(const String& json);
-    /// Saves to a file (UTF-8 JSON).
-    ///
-    /// The write goes to a temporary file next to path that is renamed over it,
-    /// so a failure never leaves a truncated file behind; the parent directory
-    /// must exist. Returns true only when the data reached the file.
+    /**
+     * @brief Saves to a file (UTF-8 JSON).
+     *
+     * The write goes to a temporary file next to path that is renamed over it,
+     * so a failure never leaves a truncated file behind; the parent directory
+     * must exist. Returns true only when the data reached the file.
+     */
     bool save(const String& path) const;
-    /// Loads from a file (as loadJson()).
+    /**
+     * @brief Loads from a file (as loadJson()).
+     */
     bool load(const String& path);
 
   private:

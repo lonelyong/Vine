@@ -173,11 +173,13 @@ class VN_APPFW_API GuiApplication : public Application {
     vn::async::Task<void> startupStart() override;
 
   private:
-    /// Creates what the application is made of: the startup frame when \a splash enables it, then the main window with
-    /// the framework's progress bar in its status bar. Called by the constructor once the Qt application object and the
-    /// user IO are up; nothing here is shown - the frame goes up in startupStart(), the window in startupEnd().
-    ///
-    /// @param splash Startup frame configuration; a disabled frame creates none.
+    /**
+     * @brief Creates what the application is made of: the startup frame when \a splash enables it, then the main window with the framework's progress bar in
+     *   its status bar. Called by the constructor once the Qt application object and the user IO are up; nothing here is shown - the frame goes up in
+     *   startupStart(), the window in startupEnd().
+     *
+     * @param splash Startup frame configuration; a disabled frame creates none.
+     */
     void createWindows(const SplashConfig& splash);
 
     void applyTheme(Theme theme);

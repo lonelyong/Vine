@@ -70,13 +70,17 @@ struct BvhTopologyView
     /// The tree's height, the root being depth 0.
     unsigned depth{ 0 };
 
-    /// How many primitives this shape covers: one entry per primitive in @ref order.
+    /**
+     * @brief How many primitives this shape covers: one entry per primitive in @ref order.
+     */
     [[nodiscard]] std::size_t primitiveCount() const noexcept
     {
         return order.size();
     }
 
-    /// Whether the shape states nothing at all; an unbuilt tree's shape reports this.
+    /**
+     * @brief Whether the shape states nothing at all; an unbuilt tree's shape reports this.
+     */
     [[nodiscard]] bool empty() const noexcept
     {
         return nodes.empty() || order.empty();
@@ -106,13 +110,17 @@ struct BvhTopology
     /// The tree's height, the root being depth 0.
     unsigned depth{ 0 };
 
-    /// How many primitives this shape covers: one entry per primitive in @ref order.
+    /**
+     * @brief How many primitives this shape covers: one entry per primitive in @ref order.
+     */
     [[nodiscard]] std::size_t primitiveCount() const noexcept
     {
         return order.size();
     }
 
-    /// Borrows this shape: the form a reader, a writer and a restore pass all pass around.
+    /**
+     * @brief Borrows this shape: the form a reader, a writer and a restore pass all pass around.
+     */
     [[nodiscard]] BvhTopologyView view() const noexcept
     {
         return BvhTopologyView{ nodes, order, depth };

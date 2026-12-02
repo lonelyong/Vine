@@ -115,33 +115,58 @@ class ModelDocument : public vn::appfw::Document {
         return name_;
     }
 
-    /// 命令改过内容即为脏（文档自己是信号源）；视图/面板据此知道要刷新。
+    /**
+     * @brief 命令改过内容即为脏；文档自己是信号源，视图与面板据此知道要刷新。
+     *
+     * @return true 表示内容自上次提交后改过。
+     */
     bool isDirty() const override
     {
         return dirty_;
     }
 
-    /// 查看器没有写回来源的路径（save 未实现），所以脏文档仍然可以关闭：内存里的结果只靠显式导出保留，
-    /// 拒绝关闭会把用户困住。将来有了 save/undo 再收紧这里。
+    /**
+     * @brief 查看器没有写回来源的路径（save 未实现），所以脏文档仍然可以关闭。
+     *
+     * @details
+     * - 内存里的结果只靠显式导出保留，拒绝关闭会把用户困住；将来有了 save/undo 再收紧这里。
+     *
+     * @return 恒为 true：当前没有"未保存就不能关"的理由。
+     */
     bool canClose() const override
     {
         return true;
     }
 
   public:
-    /// 顶点数（面板显示的第一个数）：模型里各 entry 的顶点数之和；没有模型时是 0。
+    /**
+     * @brief 顶点数（面板显示的第一个数）：模型里各 entry 的顶点数之和。
+     *
+     * @return 顶点总数；没有模型时是 0。
+     */
     std::size_t vertexCount() const
     {
         return vertices_;
     }
 
-    /// 三角形数（面板显示的第二个数）：模型里各三角网格 entry 的三角形数之和；没有模型时是 0。
+    /**
+     * @brief 三角形数（面板显示的第二个数）：模型里各三角网格 entry 的三角形数之和。
+     *
+     * @return 三角形总数；没有模型时是 0。
+     */
     std::size_t triangleCount() const
     {
         return triangles_;
     }
 
-    /// 部件数（面板的第三个数）：模型里可画的 entry 个数（同一网格挂两个节点算一个部件 —— 它是一份数据）。
+    /**
+     * @brief 部件数（面板的第三个数）：模型里可画的 entry 个数。
+     *
+     * @details
+     * - 同一网格挂两个节点算一个部件 —— 它是一份数据。
+     *
+     * @return 部件数；没有模型时是 0。
+     */
     std::size_t partCount() const
     {
         return parts_;
@@ -193,7 +218,17 @@ class ModelDocument : public vn::appfw::Document {
     }
 
   private:
-    /// 数一遍模型的规模（按 entry 算，不按节点引用算：同一网格挂两个节点仍是一份数据）。
+    /**
+     * @brief 数一遍模型的规模（按 entry 算，不按节点引用算）。
+     *
+     * @details
+     * - 同一网格挂两个节点仍是一份数据，所以只数 entry。
+     *
+     * @param model     要数的模型；nullptr 时三个输出都置 0。
+     * @param vertices  输出：顶点数。
+     * @param triangles 输出：三角形数。
+     * @param parts     输出：部件数。
+     */
     static void count(const vn::models::Model* model, std::size_t& vertices, std::size_t& triangles, std::size_t& parts)
     {
         vertices  = 0;

@@ -42,17 +42,21 @@ vn::appfw::AppConfig testConfig()
     return config;
 }
 
-/// Writes a language setting in the framework's typed-marker JSON, the way ConfigManager::toJson() would.
+/**
+ * @brief Writes a language setting in the framework's typed-marker JSON, the way ConfigManager::toJson() would.
+ */
 void writeLanguageConfig(const std::filesystem::path& file, const char* value)
 {
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out << R"({"general":{"language":{"type":"string","value":")" << value << R"("}}})";
 }
 
-/// 一个只放"构造就抛"夹具的空目录：`loadAll()` 只会扫到它。
-///
-/// 每次换一个目录名：插件库是进程生命期的（DynamicLibraryLoader 故意不卸载它们），复用路径会让下一次拷贝撞上
-/// "文件仍被映射"。
+/**
+ * @brief 一个只放"构造就抛"夹具的空目录：`loadAll()` 只会扫到它。
+ *
+ * 每次换一个目录名：插件库是进程生命期的（DynamicLibraryLoader 故意不卸载它们），复用路径会让下一次拷贝撞上
+ * "文件仍被映射"。
+ */
 std::filesystem::path throwingPluginDirectory()
 {
     static std::atomic<unsigned> dir_counter{ 0 };
@@ -69,10 +73,12 @@ std::filesystem::path throwingPluginDirectory()
     return dir;
 }
 
-/// 一个放夹具插件副本 + 一份同名松散 `<context>_<locale>.qm` 的空目录：钉"模块旁的文件优先于模块内嵌"。
-///
-/// @param loose_qm Catalog to place beside the library, under the name the loader looks for.
-/// @return The freshly created directory holding both files.
+/**
+ * @brief 一个放夹具插件副本 + 一份同名松散 `<context>_<locale>.qm` 的空目录：钉"模块旁的文件优先于模块内嵌"。
+ *
+ * @param loose_qm Catalog to place beside the library, under the name the loader looks for.
+ * @return The freshly created directory holding both files.
+ */
 std::filesystem::path pluginDirectoryWithLooseCatalog(const std::filesystem::path& loose_qm)
 {
     static std::atomic<unsigned> dir_counter{ 0 };

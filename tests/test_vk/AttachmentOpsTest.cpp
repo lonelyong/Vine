@@ -35,7 +35,9 @@ namespace
 
 constexpr std::size_t kColors = 3U;
 
-/// @brief Calls the rule with the storage a recorder owns (see `resolveAttachmentOps`).
+/**
+ * @brief @brief Calls the rule with the storage a recorder owns (see `resolveAttachmentOps`).
+ */
 [[nodiscard]] PassAttachmentOps decide(const bool preserve, const AttachmentPolicy* policy, std::array<ResolvedAttachment, kColors>& storage)
 {
     return resolveAttachmentOps(preserve, policy, storage, storage.size());

@@ -29,7 +29,9 @@ using vn::io::IoError;
 namespace
 {
 
-/// Whether this build has a backend. The tests below state the contract for both builds instead of assuming one.
+/**
+ * @brief Whether this build has a backend. The tests below state the contract for both builds instead of assuming one.
+ */
 bool hasBackend()
 {
     return !BrepLoader::supportedExtensions().empty();

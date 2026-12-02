@@ -81,7 +81,9 @@ void writeTriangleStl(const std::filesystem::path& path)
     out.write(reinterpret_cast<const char*>(&attr), sizeof attr);
 }
 
-/// Scale-disabled options, so a round trip compares the geometry the file holds.
+/**
+ * @brief Scale-disabled options, so a round trip compares the geometry the file holds.
+ */
 MeshLoader::Options noScaling()
 {
     return MeshLoader::Options{ .scale_mode = MeshLoader::ScaleMode::Disabled };

@@ -34,17 +34,27 @@ class VN_APPFW_API RibbonButton : public Control {
     ~RibbonButton() override;
 
   public:
-    /// Sets the button text.
+    /**
+     * @brief Sets the button text.
+     */
     void setText(const String& t);
-    /// Gets the button text.
+    /**
+     * @brief Gets the button text.
+     */
     String text() const;
 
-    /// Sets the button icon (bridged via Icon, no Qt exposed).
+    /**
+     * @brief Sets the button icon (bridged via Icon, no Qt exposed).
+     */
     void setIcon(const Icon& ic);
-    /// Gets the button icon.
+    /**
+     * @brief Gets the button icon.
+     */
     Icon icon() const;
 
-    /// Sets whether the button is checkable (toggle state).
+    /**
+     * @brief Sets whether the button is checkable (toggle state).
+     */
     void setCheckable(bool on);
 
     /**
@@ -54,7 +64,9 @@ class VN_APPFW_API RibbonButton : public Control {
      */
     bool isCheckable() const;
 
-    /// Sets whether the button is checked (requires setCheckable(true) first).
+    /**
+     * @brief Sets whether the button is checked (requires setCheckable(true) first).
+     */
     void setChecked(bool on);
 
     /**
@@ -80,10 +92,14 @@ class VN_APPFW_API RibbonButton : public Control {
      */
     void              setStyle(RibbonButtonStyle s);
     RibbonButtonStyle style() const;
-    /// Sets the large-button icon size (used with setButtonSize(Large)).
+    /**
+     * @brief Sets the large-button icon size (used with setButtonSize(Large)).
+     */
     void setLargeIconSize(const Size& s);
     Size largeIconSize() const;
-    /// Sets the small-button icon size.
+    /**
+     * @brief Sets the small-button icon size.
+     */
     void setSmallIconSize(const Size& s);
     Size smallIconSize() const;
     /**
@@ -103,27 +119,42 @@ class VN_APPFW_API RibbonButton : public Control {
     void setIconRightText(bool on);
     bool iconRightText() const;
 
-    /// Appends a drop-down item (builds a QMenu and attaches it to the button,
-    /// InstantPopup).
+    /**
+     * @brief Appends a drop-down item (builds a QMenu and attaches it to the button, InstantPopup).
+     */
     void addDropDownItem(RibbonAction* item);
-    /// Removes a drop-down item (returns its QAction ownership).
+    /**
+     * @brief Removes a drop-down item (returns its QAction ownership).
+     */
     void removeDropDownItem(RibbonAction* item);
-    /// Clears all drop-down items (including separators).
+    /**
+     * @brief Clears all drop-down items (including separators).
+     */
     void clearDropDownItems();
-    /// Inserts a separator at the end of the drop-down menu (not counted as an item).
+    /**
+     * @brief Inserts a separator at the end of the drop-down menu (not counted as an item).
+     */
     void addSeparator();
-    /// Number of drop-down items (excluding separators).
+    /**
+     * @brief Number of drop-down items (excluding separators).
+     */
     size_t dropDownItemCount() const;
-    /// Gets the item by drop-down index (excludes separators; out of range
-    /// returns nullptr).
+    /**
+     * @brief Gets the item by drop-down index (excludes separators; out of range returns nullptr).
+     */
     RibbonAction* dropDownItemAt(size_t i) const;
-    /// Total entry count (including separators), used with removeDropDownEntryAt.
+    /**
+     * @brief Total entry count (including separators), used with removeDropDownEntryAt.
+     */
     size_t dropDownEntryCount() const;
-    /// Removes by total entry index (items/separators counted uniformly,
-    /// 0-based; out of range is ignored).
+    /**
+     * @brief Removes by total entry index (items/separators counted uniformly, 0-based; out of range is ignored).
+     */
     void removeDropDownEntryAt(size_t i);
 
-    /// Binds a user custom data pointer (the framework does not manage its lifetime).
+    /**
+     * @brief Binds a user custom data pointer (the framework does not manage its lifetime).
+     */
     void  setData(void* dptr);
     void* data() const;
 
@@ -140,7 +171,9 @@ class VN_APPFW_API RibbonButton : public Control {
      * @param command Registered command (or alias) name, or empty for "not a command button".
      */
     void setCommand(const String& command);
-    /// Gets the configured command name.
+    /**
+     * @brief Gets the configured command name.
+     */
     String command() const;
 
     /**

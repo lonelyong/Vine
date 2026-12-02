@@ -18,31 +18,41 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Converts an SDK string to a QString.
+/**
+ * @brief Converts an SDK string to a QString.
+ */
 QString toQString(const String& text)
 {
     return QString::fromUtf8(text.std_str_view().data(), static_cast<int>(text.size()));
 }
 
-/// Converts a Qt byte array to an SDK string.
+/**
+ * @brief Converts a Qt byte array to an SDK string.
+ */
 String fromQByteArray(const QByteArray& bytes)
 {
     return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
 }
 
-/// Copies an SDK string into a std::string for the text tables.
+/**
+ * @brief Copies an SDK string into a std::string for the text tables.
+ */
 std::string toStdString(const String& text)
 {
     return std::string(text.std_str_view());
 }
 
-/// Copies a path into a std::string as UTF-8.
+/**
+ * @brief Copies a path into a std::string as UTF-8.
+ */
 std::string pathText(const std::filesystem::path& path)
 {
     return String(path.u8string()).as_std_str();
 }
 
-/// Returns the lower-case spelling of a host kind.
+/**
+ * @brief Returns the lower-case spelling of a host kind.
+ */
 std::string hostKindName(HostKind kind)
 {
     switch (kind) {
@@ -55,7 +65,9 @@ std::string hostKindName(HostKind kind)
     return "unspecified";
 }
 
-/// Appends the capability spellings a bitmask holds.
+/**
+ * @brief Appends the capability spellings a bitmask holds.
+ */
 void appendCapabilities(HostCapability capabilities, std::vector<std::string>& names)
 {
     if (testFlag(capabilities, HostCapability::Widgets)) {
@@ -66,7 +78,9 @@ void appendCapabilities(HostCapability capabilities, std::vector<std::string>& n
     }
 }
 
-/// Returns the capability spellings as a JSON array.
+/**
+ * @brief Returns the capability spellings as a JSON array.
+ */
 QJsonArray capabilitiesJson(HostCapability capabilities)
 {
     std::vector<std::string> names;
@@ -79,13 +93,17 @@ QJsonArray capabilitiesJson(HostCapability capabilities)
     return array;
 }
 
-/// Returns the lower-case spelling of a plugin domain.
+/**
+ * @brief Returns the lower-case spelling of a plugin domain.
+ */
 std::string domainName(PluginDomain domain)
 {
     return domain == PluginDomain::Product ? "product" : "shared";
 }
 
-/// Returns the lower-case spelling of an install scope.
+/**
+ * @brief Returns the lower-case spelling of an install scope.
+ */
 std::string scopeName(PluginScope scope)
 {
     switch (scope) {
@@ -96,7 +114,9 @@ std::string scopeName(PluginScope scope)
     return "builtin";
 }
 
-/// Returns the stable spelling of a plugin state.
+/**
+ * @brief Returns the stable spelling of a plugin state.
+ */
 std::string stateName(PluginState state)
 {
     switch (state) {
@@ -113,7 +133,9 @@ std::string stateName(PluginState state)
     return "discovered";
 }
 
-/// Returns the stable spelling of an availability reason; empty for "available".
+/**
+ * @brief Returns the stable spelling of an availability reason; empty for "available".
+ */
 std::string reasonName(CommandAvailabilityReason reason)
 {
     switch (reason) {
@@ -131,7 +153,9 @@ std::string reasonName(CommandAvailabilityReason reason)
     return {};
 }
 
-/// Returns the execution flags as a list of spellings.
+/**
+ * @brief Returns the execution flags as a list of spellings.
+ */
 std::vector<std::string> flagNames(CommandFlags flags)
 {
     std::vector<std::string> names;
@@ -153,7 +177,9 @@ std::vector<std::string> flagNames(CommandFlags flags)
     return names;
 }
 
-/// Joins spellings with ", "; empty input answers "none".
+/**
+ * @brief Joins spellings with ", "; empty input answers "none".
+ */
 std::string joinOrNone(const std::vector<std::string>& names)
 {
     if (names.empty()) {
@@ -170,7 +196,9 @@ std::string joinOrNone(const std::vector<std::string>& names)
     return text;
 }
 
-/// Pads a text to a column width (bytes; the listing's vocabulary is ASCII).
+/**
+ * @brief Pads a text to a column width (bytes; the listing's vocabulary is ASCII).
+ */
 std::string padded(std::string_view text, std::size_t width)
 {
     std::string cell(text);
@@ -180,7 +208,9 @@ std::string padded(std::string_view text, std::size_t width)
     return cell;
 }
 
-/// Renders the requirement facts as one line.
+/**
+ * @brief Renders the requirement facts as one line.
+ */
 std::string requirementsText(const CommandRequirements& requirements)
 {
     std::vector<std::string> parts;
@@ -209,7 +239,9 @@ std::string requirementsText(const CommandRequirements& requirements)
     return joinOrNone(parts);
 }
 
-/// Renders the declared availability as "yes" or "no (reason: detail)".
+/**
+ * @brief Renders the declared availability as "yes" or "no (reason: detail)".
+ */
 std::string availabilityText(const CommandAvailability& availability)
 {
     if (availability.available) {
@@ -226,10 +258,12 @@ std::string availabilityText(const CommandAvailability& availability)
     return text;
 }
 
-/// Appends the generated usage block, indenting every line so a second parameter set stays part of its row.
-///
-/// @param text  Text to append to.
-/// @param usage Usage text generated by commandUsageText().
+/**
+ * @brief Appends the generated usage block, indenting every line so a second parameter set stays part of its row.
+ *
+ * @param text  Text to append to.
+ * @param usage Usage text generated by commandUsageText().
+ */
 void appendUsageBlock(std::string& text, const String& usage)
 {
     std::size_t begin = 0;
@@ -248,7 +282,9 @@ void appendUsageBlock(std::string& text, const String& usage)
     }
 }
 
-/// Builds the context header shared by both listings.
+/**
+ * @brief Builds the context header shared by both listings.
+ */
 std::string listingHeader(const CliListingContext& context, const char* count_label, std::size_t count)
 {
     std::string text;
@@ -265,7 +301,9 @@ std::string listingHeader(const CliListingContext& context, const char* count_la
     return text;
 }
 
-/// Appends the two plugin roots to a text header.
+/**
+ * @brief Appends the two plugin roots to a text header.
+ */
 void appendPluginRoots(std::string& text, const CliListingContext& context)
 {
     if (!context.plugin_directory.empty()) {
@@ -276,7 +314,9 @@ void appendPluginRoots(std::string& text, const CliListingContext& context)
     }
 }
 
-/// Builds the plugin-listing JSON document.
+/**
+ * @brief Builds the plugin-listing JSON document.
+ */
 QJsonObject pluginListingRoot(const CliListingContext& context)
 {
     QJsonObject root;
@@ -298,7 +338,9 @@ QJsonObject pluginListingRoot(const CliListingContext& context)
     return root;
 }
 
-/// Builds the command-listing JSON document without the rows.
+/**
+ * @brief Builds the command-listing JSON document without the rows.
+ */
 QJsonObject commandListingRoot(const CliListingContext& context)
 {
     QJsonObject root;

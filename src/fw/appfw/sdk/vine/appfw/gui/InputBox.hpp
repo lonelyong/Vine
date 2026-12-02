@@ -43,7 +43,9 @@ class VN_APPFW_API InputBox : public Window {
     VN_OBJECT_META_DECL;
 
   public:
-    /// The kind of editor used for a field.
+    /**
+     * @brief The kind of editor used for a field.
+     */
     enum class Kind
     {
         String, // Single-line text editor (QLineEdit).
@@ -52,7 +54,9 @@ class VN_APPFW_API InputBox : public Window {
         Index   // Drop-down list (QComboBox).
     };
 
-    /// Common base of every concrete field definition.
+    /**
+     * @brief Common base of every concrete field definition.
+     */
     struct Field {
         Kind   kind;               // Editor kind; matches the concrete derived type.
         String label;              // Row label shown left of the editor.

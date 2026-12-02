@@ -59,7 +59,9 @@ std::string toHex(std::span<const std::byte> bytes)
     return out;
 }
 
-/// Repeats one byte, which is how RFC 5869 writes its inputs.
+/**
+ * @brief Repeats one byte, which is how RFC 5869 writes its inputs.
+ */
 std::vector<std::byte> repeat(std::byte value, std::size_t count)
 {
     return std::vector<std::byte>(count, value);

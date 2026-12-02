@@ -72,7 +72,9 @@ struct BrokenOrderBuild
     }
 };
 
-/// A tree over thirty-two primitives, enough for a real split.
+/**
+ * @brief A tree over thirty-two primitives, enough for a real split.
+ */
 Bvh<double> makeTree()
 {
     Bvh<double> tree;
@@ -83,7 +85,9 @@ Bvh<double> makeTree()
     return tree;
 }
 
-/// Collects the ids an overlap query reports, sorted.
+/**
+ * @brief Collects the ids an overlap query reports, sorted.
+ */
 std::vector<std::uint32_t> overlapIds(const Bvh<double>& tree, const Aabb<double>& box)
 {
     std::vector<std::uint32_t> ids;

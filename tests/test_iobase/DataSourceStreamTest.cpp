@@ -94,7 +94,9 @@ class FailingSource final : public DataSource {
         return got;
     }
 
-    /// Once it has handed over its fourth byte it knows the remaining six will never come.
+    /**
+     * @brief Once it has handed over its fourth byte it knows the remaining six will never come.
+     */
     IoError error() const override
     {
         return produced_ >= kDelivered ? IoError::IoFailure : IoError::Ok;

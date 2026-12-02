@@ -19,7 +19,9 @@ namespace handler {
  */
 std::string readFile(const std::string& path);
 
-/// @brief @ref readFile for a UTF-16 path; @p path is UTF-8 on POSIX and the native path type on Windows.
+/**
+ * @brief @ref readFile for a UTF-16 path; @p path is UTF-8 on POSIX and the native path type on Windows.
+ */
 std::string readFile(const std::wstring& path);
 
 /**
@@ -31,7 +33,9 @@ std::string readFile(const std::wstring& path);
  */
 bool writeFile(const std::string& path, const std::string& text);
 
-/// @brief @ref writeFile for a UTF-16 path; @p path is UTF-8 on POSIX and the native path type on Windows.
+/**
+ * @brief @ref writeFile for a UTF-16 path; @p path is UTF-8 on POSIX and the native path type on Windows.
+ */
 bool writeFile(const std::wstring& path, const std::string& text);
 
 /**
@@ -43,7 +47,9 @@ bool writeFile(const std::wstring& path, const std::string& text);
  */
 std::string replaceExtension(const std::string& path, const char* extension);
 
-/// @brief @ref replaceExtension for a UTF-16 path.
+/**
+ * @brief @ref replaceExtension for a UTF-16 path.
+ */
 std::wstring replaceExtension(const std::wstring& path, const wchar_t* extension);
 
 /**
@@ -54,7 +60,9 @@ std::wstring replaceExtension(const std::wstring& path, const wchar_t* extension
  */
 bool fileExists(const std::string& path);
 
-/// @brief @ref fileExists for a UTF-16 path.
+/**
+ * @brief @ref fileExists for a UTF-16 path.
+ */
 bool fileExists(const std::wstring& path);
 
 #if defined(_WIN32)

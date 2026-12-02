@@ -9,7 +9,9 @@ VN_CORE_NS_BEGIN
 namespace
 {
 
-/// @brief Quantizes one channel, clamping outside 0..1 and rounding.
+/**
+ * @brief @brief Quantizes one channel, clamping outside 0..1 and rounding.
+ */
 std::uint8_t toChannel(float v) noexcept
 {
     if (v <= 0.0f) {

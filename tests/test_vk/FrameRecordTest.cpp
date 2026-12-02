@@ -130,7 +130,9 @@ void main()
 }
 )";
 
-/// @brief Builds a two-stage program (a fresh object per call, like every SDK factory).
+/**
+ * @brief @brief Builds a two-stage program (a fresh object per call, like every SDK factory).
+ */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source, const char8_t* name)
 {
     auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -140,7 +142,9 @@ void main()
     return program;
 }
 
-/// @brief Builds an opaque material of one colour.
+/**
+ * @brief @brief Builds an opaque material of one colour.
+ */
 [[nodiscard]] intrusive_ptr<Material> makeMaterial(const Colorf& color)
 {
     auto material = intrusive_ptr<Material>(new Material());
@@ -148,10 +152,12 @@ void main()
     return material;
 }
 
-/// @brief Builds a triangle in clip space at depth @p z, indexed, as the one primitive of its geometry.
-///
-/// The z values are inside (-1, 1): the identity projection leaves clip z as authored, and a fragment at the far plane
-/// would fail every depth comparison.
+/**
+ * @brief @brief Builds a triangle in clip space at depth @p z, indexed, as the one primitive of its geometry.
+ *
+ * The z values are inside (-1, 1): the identity projection leaves clip z as authored, and a fragment at the far plane
+ * would fail every depth comparison.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle(float z)
 {
     std::vector<float> positions{
@@ -176,7 +182,9 @@ void main()
     return geometry;
 }
 
-/// @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+/**
+ * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -186,7 +194,9 @@ void main()
     return camera;
 }
 
-/// @brief One collected command: @p geometry through @p program, shaded with @p material.
+/**
+ * @brief @brief One collected command: @p geometry through @p program, shaded with @p material.
+ */
 [[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry,
                                  const intrusive_ptr<ShaderProgram>& program,
                                  const intrusive_ptr<Material>& material)
@@ -199,13 +209,17 @@ void main()
     return command;
 }
 
-/// @brief The shared, immutable list a frame's draw packet carries.
+/**
+ * @brief @brief The shared, immutable list a frame's draw packet carries.
+ */
 [[nodiscard]] std::shared_ptr<const std::vector<DrawItem>> commandsOf(std::vector<DrawItem> commands)
 {
     return std::make_shared<const std::vector<DrawItem>>(std::move(commands));
 }
 
-/// @brief The draw packet that renders @p commands through the identity camera.
+/**
+ * @brief @brief The draw packet that renders @p commands through the identity camera.
+ */
 [[nodiscard]] DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands)
 {
     DrawPacket draw;
@@ -215,7 +229,9 @@ void main()
     return draw;
 }
 
-/// @brief A colour target the size every case in this file uses.
+/**
+ * @brief @brief A colour target the size every case in this file uses.
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeColourTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -224,7 +240,9 @@ void main()
     return target;
 }
 
-/// @brief What one frame answered: its outcome, its record and (when it had a target) its picture.
+/**
+ * @brief @brief What one frame answered: its outcome, its record and (when it had a target) its picture.
+ */
 struct Ran {
     PresentOutcome            present{ PresentOutcome::Skipped };
     FrameReport               report{};
@@ -232,7 +250,9 @@ struct Ran {
     bool                      read{ false };
 };
 
-/// @brief Runs @p frame and reads @p target's colour attachment 0 back.
+/**
+ * @brief @brief Runs @p frame and reads @p target's colour attachment 0 back.
+ */
 [[nodiscard]] Ran run(RenderBackend& backend, const FrameDescription& frame, const RenderTarget* target)
 {
     Ran ran;
@@ -244,14 +264,18 @@ struct Ran {
     return ran;
 }
 
-/// @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of a `kSide`-square target.
+/**
+ * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of a `kSide`-square target.
+ */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kSide + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
 }
 
-/// @brief Asserts the record a frame must produce: an off-screen present, the asked scopes and no invalid schedule.
+/**
+ * @brief @brief Asserts the record a frame must produce: an off-screen present, the asked scopes and no invalid schedule.
+ */
 void expectRecord(const Ran& ran, std::uint64_t passes, std::uint64_t packets, const char* what)
 {
     SCOPED_TRACE(what);
@@ -262,7 +286,9 @@ void expectRecord(const Ran& ran, std::uint64_t passes, std::uint64_t packets, c
     EXPECT_EQ(ran.report.counters->invalid_schedules, 0U);
 }
 
-/// @brief Opens a backend for one case (the case skips when the machine has none).
+/**
+ * @brief @brief Opens a backend for one case (the case skips when the machine has none).
+ */
 [[nodiscard]] intrusive_ptr<RenderBackend> openBackend()
 {
     return RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });

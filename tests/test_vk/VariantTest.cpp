@@ -44,10 +44,12 @@ using vn::graphics::variantOf;
 namespace
 {
 
-/// @brief A triangle with the channels @p with_colour / @p texcoord_components ask for (normals always fed).
-///
-/// The engine's builtin vertex stages read positions (0) and normals (1) unconditionally; the colour and texcoord
-/// channels are what the variant switches look at, so they are the knobs here.
+/**
+ * @brief @brief A triangle with the channels @p with_colour / @p texcoord_components ask for (normals always fed).
+ *
+ * The engine's builtin vertex stages read positions (0) and normals (1) unconditionally; the colour and texcoord
+ * channels are what the variant switches look at, so they are the knobs here.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeGeometry(bool with_colour, int texcoord_components)
 {
     auto geometry = intrusive_ptr<Geometry>(new Geometry());
@@ -86,7 +88,9 @@ namespace
     return geometry;
 }
 
-/// @brief A white material, with a 1x1 map in its base-colour slot when @p with_texture.
+/**
+ * @brief @brief A white material, with a 1x1 map in its base-colour slot when @p with_texture.
+ */
 [[nodiscard]] intrusive_ptr<Material> makeMaterial(bool with_texture)
 {
     auto material = intrusive_ptr<Material>(new Material());
@@ -98,7 +102,9 @@ namespace
     return material;
 }
 
-/// @brief The vertex stage of @p program's text (the one the variant's attribute names live in).
+/**
+ * @brief @brief The vertex stage of @p program's text (the one the variant's attribute names live in).
+ */
 [[nodiscard]] const ShaderStage* vertexStageOf(const vn::graphics::ShaderProgramDescription& program)
 {
     for (const ShaderStage& stage : program.stages()) {

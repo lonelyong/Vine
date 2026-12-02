@@ -27,7 +27,9 @@ using vn::runtime::SerializedCache;
 namespace
 {
 
-/// Encodes an int as its native bytes; wrong-length bytes are not an int.
+/**
+ * @brief Encodes an int as its native bytes; wrong-length bytes are not an int.
+ */
 struct IntSerializer {
     static std::vector<std::byte> encode(const int& value)
     {
@@ -47,7 +49,9 @@ struct IntSerializer {
     }
 };
 
-/// A byte store for the tests: a map with an optional absolute expiry.
+/**
+ * @brief A byte store for the tests: a map with an optional absolute expiry.
+ */
 struct MemoryByteStore final : KeyValueStore {
     struct Record {
         std::vector<std::byte>                               bytes;
@@ -109,7 +113,9 @@ struct MemoryByteStore final : KeyValueStore {
     }
 };
 
-/// A store whose every operation fails, to prove errors are passed through.
+/**
+ * @brief A store whose every operation fails, to prove errors are passed through.
+ */
 struct FailingStore final : KeyValueStore {
     CacheOutcome<std::vector<std::byte>> load(const String&) override
     {

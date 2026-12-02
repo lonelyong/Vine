@@ -37,8 +37,9 @@ String joinVersion(unsigned major, unsigned minor, unsigned build)
     return fromNumber(major) + u8"." + fromNumber(minor) + u8"." + fromNumber(build);
 }
 
-/// Removes the padding the firmware and the registry put around fixed-width strings, so a model
-/// reads "Samsung SSD 860" and not "Samsung SSD 860    ".
+/**
+ * @brief Removes the padding the firmware and the registry put around fixed-width strings, so a model reads "Samsung SSD 860" and not "Samsung SSD 860 ".
+ */
 String trimmed(String text)
 {
     while (!text.empty()) {
@@ -77,8 +78,10 @@ String readRegSz(const wchar_t* key_path, const wchar_t* name)
     return value;
 }
 
-/// Returns the one physical disk that backs a volume root ("C:\\"), or -1 when the volume has no
-/// single backing disk (it is spanned) or the query is refused.
+/**
+ * @brief Returns the one physical disk that backs a volume root ("C:\\"), or -1 when the volume has no single backing disk (it is spanned) or the query is
+ *   refused.
+ */
 int physicalDiskNumber(const std::wstring& drive_root)
 {
     std::wstring drive = drive_root;
@@ -414,7 +417,9 @@ bool terminatePid(int pid)
 namespace
 {
 
-/// Reads a variable whose name is ASCII (the environment names this module asks for are).
+/**
+ * @brief Reads a variable whose name is ASCII (the environment names this module asks for are).
+ */
 String variable(const char* name)
 {
     String value;

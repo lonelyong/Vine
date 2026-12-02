@@ -457,7 +457,9 @@ class ModelBuilder final : private MeshBuilderBase {
      */
     vn::intrusive_ptr<Mesh> makeMesh(const aiMesh& source) const;
 
-    /// Builds one entry per assimp mesh, sharing the material each mesh names.
+    /**
+     * @brief Builds one entry per assimp mesh, sharing the material each mesh names.
+     */
     void collectEntries();
 
     /**
@@ -477,7 +479,9 @@ class ModelBuilder final : private MeshBuilderBase {
      */
     void growBounds(const vn::models::Mesh& mesh, const vn::math::Mat4d& world);
 
-    /// Folds the load options' scale into @p root's transform, once for the whole model.
+    /**
+     * @brief Folds the load options' scale into @p root's transform, once for the whole model.
+     */
     void applyScale(std::uint32_t root);
 
     std::vector<Model::Entry> meshes_;              // One entry per assimp mesh, in scene order.

@@ -8,7 +8,9 @@
 
 #include <vine/String.hpp>
 
-/// `vn::String` is written as its UTF-8 bytes, so a format string can address it like any other text.
+/**
+ * @brief `vn::String` is written as its UTF-8 bytes, so a format string can address it like any other text.
+ */
 template <>
 struct std::formatter<vn::String> : std::formatter<std::string_view> {
     /**
@@ -30,7 +32,9 @@ namespace vn
 namespace detail
 {
 
-/// Views a framework string as the bytes std::format works on.
+/**
+ * @brief Views a framework string as the bytes std::format works on.
+ */
 inline std::string_view asFormatView(const String& value)
 {
     return std::string_view(reinterpret_cast<const char*>(value.data()), value.size());

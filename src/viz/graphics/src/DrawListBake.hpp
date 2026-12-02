@@ -165,10 +165,12 @@ struct RowLinks {
  *   not own it (see `.ai/design/graphics-threading.md`).
  */
 struct RowOwn {
-    /// The own facts a RE-FOLD re-derives from values alone (see RowRefresh::RefoldSubtree).
-    ///
-    /// The placement, the opacity, the layer and draw-order declarations and the view placement all feed the top-down
-    /// fold, so `resolveSubtree` reaches the same answer from them as a rebuilt table would.
+    /**
+     * @brief The own facts a RE-FOLD re-derives from values alone (see RowRefresh::RefoldSubtree).
+     *
+     * The placement, the opacity, the layer and draw-order declarations and the view placement all feed the top-down
+     * fold, so `resolveSubtree` reaches the same answer from them as a rebuilt table would.
+     */
     struct Fold {
         Mat4d                        local{};       ///< Placement in the parent's frame (this node's own transform).
         float                        opacity{ 1.0F }; ///< This node's own multiplier, not the folded value.
@@ -186,7 +188,9 @@ struct RowOwn {
         [[nodiscard]] bool operator==(const Fold& other) const = default;
     };
 
-    /// The own facts that change the ROW SET rather than the fold's answer (see RowRefresh::RebuildTable).
+    /**
+     * @brief The own facts that change the ROW SET rather than the fold's answer (see RowRefresh::RebuildTable).
+     */
     struct Body {
         /// A StateNode's contribution is meaningful (see `state`).
         bool owns_state{ false };

@@ -111,7 +111,9 @@ bool ensureSignalPipe()
     return true;
 }
 
-/// Reads everything the pipe holds; returns after the first would-block.
+/**
+ * @brief Reads everything the pipe holds; returns after the first would-block.
+ */
 void drainSignalPipe()
 {
     char buffer[64];
@@ -181,7 +183,9 @@ struct CliSigintWatcher::Impl
         notifier.reset();
     }
 
-    /// Runs the callback once; later wakeups are drained but change nothing.
+    /**
+     * @brief Runs the callback once; later wakeups are drained but change nothing.
+     */
     void deliver()
     {
         if (delivered) {

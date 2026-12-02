@@ -17,11 +17,12 @@ VN_OBJECT_META_IMPL(SwitchDocumentCommand, vn::appfw::Command)
 namespace
 {
 
-/// Trims spaces and tabs around the answer: the console hands back the line as typed, and a leading space is not part of
-/// the name.
-///
-/// @param text Answer as typed.
-/// @return The answer without surrounding blanks.
+/**
+ * @brief Trims spaces and tabs around the answer: the console hands back the line as typed, and a leading space is not part of the name.
+ *
+ * @param text Answer as typed.
+ * @return The answer without surrounding blanks.
+ */
 String trimmed(const String& text)
 {
     String result = text;
@@ -34,10 +35,12 @@ String trimmed(const String& text)
     return result;
 }
 
-/// Builds the "no such document" message from what IS open, so the user can copy a name instead of guessing again.
-///
-/// @param open The open set, in open order.
-/// @return One sentence naming every open document as "title (type id)".
+/**
+ * @brief Builds the "no such document" message from what IS open, so the user can copy a name instead of guessing again.
+ *
+ * @param open The open set, in open order.
+ * @return One sentence naming every open document as "title (type id)".
+ */
 String availableDocuments(const std::vector<vn::appfw::Document*>& open)
 {
     if (open.empty()) {
@@ -57,10 +60,12 @@ String availableDocuments(const std::vector<vn::appfw::Document*>& open)
     return text;
 }
 
-/// Builds the ambiguity message: every match is named, because the caller is the one who has to disambiguate.
-///
-/// @param matches Documents that answered to the name.
-/// @return One sentence naming the candidates.
+/**
+ * @brief Builds the ambiguity message: every match is named, because the caller is the one who has to disambiguate.
+ *
+ * @param matches Documents that answered to the name.
+ * @return One sentence naming the candidates.
+ */
 String ambiguousDocuments(const std::vector<vn::appfw::Document*>& matches)
 {
     String text(vn::appfw::translate("app_shell", "More than one document has this name: "));

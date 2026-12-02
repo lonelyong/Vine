@@ -52,7 +52,9 @@ class Connection {
     };
 
   public:
-    /// @brief Creates a handle that owns nothing.
+    /**
+     * @brief @brief Creates a handle that owns nothing.
+     */
     Connection() noexcept = default;
 
     /**
@@ -64,7 +66,9 @@ class Connection {
       : state_(std::move(other.state_))
     {}
 
-    /// @brief Cancels what this handle owns. Destroying an empty handle does nothing.
+    /**
+     * @brief @brief Cancels what this handle owns. Destroying an empty handle does nothing.
+     */
     ~Connection()
     {
         disconnect();

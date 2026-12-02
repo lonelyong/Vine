@@ -17,7 +17,9 @@ namespace {
 
 constexpr int kUnusableArguments{ 1 };
 
-/// @brief Parsed command line of the handler.
+/**
+ * @brief @brief Parsed command line of the handler.
+ */
 struct Arguments
 {
     std::wstring report_path;

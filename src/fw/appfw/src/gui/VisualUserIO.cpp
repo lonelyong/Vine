@@ -32,16 +32,18 @@ VN_APPFWGUI_NS_BEGIN
 namespace
 {
 
-/// Runs fn on the application thread.
-///
-/// Every touch of the console panel in this file goes through here: the panel is a
-/// QWidget, and the UserIO entry points may be called from any thread - a command
-/// prints from whatever thread it resumed on, and a read may be started from one
-/// too. The call runs inline when the caller already is on the application thread,
-/// or when there is no event loop to marshal onto, so console ordering is unchanged
-/// on the common path.
-///
-/// @param fn Callable to run; captured by value into the posted call.
+/**
+ * @brief Runs fn on the application thread.
+ *
+ * Every touch of the console panel in this file goes through here: the panel is a
+ * QWidget, and the UserIO entry points may be called from any thread - a command
+ * prints from whatever thread it resumed on, and a read may be started from one
+ * too. The call runs inline when the caller already is on the application thread,
+ * or when there is no event loop to marshal onto, so console ordering is unchanged
+ * on the common path.
+ *
+ * @param fn Callable to run; captured by value into the posted call.
+ */
 template <typename TFn>
 void onApplicationThread(TFn&& fn)
 {
@@ -58,15 +60,17 @@ void onApplicationThread(TFn&& fn)
     static_cast<void>(MainThreadDispatcher::postToMainThread(std::forward<TFn>(fn)));
 }
 
-/// Runs fn on the application thread with a live panel, or does nothing.
-///
-/// Every console touch goes through here: the call may be queued behind the event
-/// loop, and both the panel and the owner that bound it (a window, a test) can be
-/// gone by the time it runs. The QPointer turns that into a no-op instead of a write
-/// into freed memory.
-///
-/// @param panel Panel to guard; must not be null.
-/// @param fn    Callable taking the panel to touch.
+/**
+ * @brief Runs fn on the application thread with a live panel, or does nothing.
+ *
+ * Every console touch goes through here: the call may be queued behind the event
+ * loop, and both the panel and the owner that bound it (a window, a test) can be
+ * gone by the time it runs. The QPointer turns that into a no-op instead of a write
+ * into freed memory.
+ *
+ * @param panel Panel to guard; must not be null.
+ * @param fn    Callable taking the panel to touch.
+ */
 template <typename TFn>
 void onConsolePanel(ConsolePanel* panel, TFn&& fn)
 {
@@ -82,11 +86,12 @@ void onConsolePanel(ConsolePanel* panel, TFn&& fn)
 
 VN_OBJECT_META_IMPL(VisualUserIO, UserIO)
 
-/// Everything the visual I/O owns: the panel it writes to, the interaction slot, and the bookkeeping of the read that is
-/// waiting for the user.
-///
-/// Nested and defined here rather than private members on the class, so that the public header stays free of the state
-/// and of the helpers below - a host binds a console panel, it has no business with the rest (VisualUserIO.hpp).
+/**
+ * @brief Everything the visual I/O owns: the panel it writes to, the interaction slot, and the bookkeeping of the read that is waiting for the user.
+ *
+ * Nested and defined here rather than private members on the class, so that the public header stays free of the state
+ * and of the helpers below - a host binds a console panel, it has no business with the rest (VisualUserIO.hpp).
+ */
 struct VisualUserIO::Impl {
     enum class PendingRead
     {
@@ -102,10 +107,12 @@ struct VisualUserIO::Impl {
         Arguments
     };
 
-    /// What a read shows and what the input line offers while it waits.
-    ///
-    /// Built by the getXxxAsync() entry points, because that is where the options live; the prompt text arrives already
-    /// woven with the requirements so the visual and the headless implementations show the same words.
+    /**
+     * @brief What a read shows and what the input line offers while it waits.
+     *
+     * Built by the getXxxAsync() entry points, because that is where the options live; the prompt text arrives already
+     * woven with the requirements so the visual and the headless implementations show the same words.
+     */
     struct ReadUi {
         ConsoleInputAction action;       // Picker the input line offers; kind == None for a plain read.
         String             prompt;       // Prompt text to show.
@@ -114,8 +121,9 @@ struct VisualUserIO::Impl {
         DirReadOptions     dir_options;  // What the answer has to look like; only the directory kinds use it.
     };
 
-    /// Releases the interaction slot when the read ends - however it ends,
-    /// including a coroutine frame that is destroyed before it ever resumed.
+    /**
+     * @brief Releases the interaction slot when the read ends - however it ends, including a coroutine frame that is destroyed before it ever resumed.
+     */
     struct ReadScope {
         Impl* self;
 
@@ -131,82 +139,108 @@ struct VisualUserIO::Impl {
 
     void setConsolePanel(ConsolePanel* console);
     void setCommandManager(vn::appfw::CommandManager* manager);
-    /// Recomputes the completion list from any thread; refreshCompletion() does the work on the application thread.
+    /**
+     * @brief Recomputes the completion list from any thread; refreshCompletion() does the work on the application thread.
+     */
     void requestCompletionRefresh();
-    /// Recomputes the completion list; must run on the application thread.
+    /**
+     * @brief Recomputes the completion list; must run on the application thread.
+     */
     void refreshCompletion();
     void putString(const String& str);
     void clear();
     void cancelPendingInput();
 
-    /// Claims the single interaction slot and empties it; false when another read is already waiting.
-    ///
-    /// The prompt itself is shown by showPrompt(), so this never touches application-thread state: it may
-    /// run on the thread the reading command resumed on.
-    ///
-    /// @param kind Read kind that will be parsed from the answer.
-    /// @param slot Answer slot of that kind; emptied here, so an answer a previous read left behind can
-    ///             never be mistaken for this one's.
-    /// @return true when the slot now belongs to this read.
+    /**
+     * @brief Claims the single interaction slot and empties it; false when another read is already waiting.
+     *
+     * The prompt itself is shown by showPrompt(), so this never touches application-thread state: it may
+     * run on the thread the reading command resumed on.
+     *
+     * @param kind Read kind that will be parsed from the answer.
+     * @param slot Answer slot of that kind; emptied here, so an answer a previous read left behind can
+     *             never be mistaken for this one's.
+     * @return true when the slot now belongs to this read.
+     */
     template <typename TValue>
     bool beginRead(PendingRead kind, std::optional<TValue> Impl::* slot);
-    /// Releases the interaction slot.
+    /**
+     * @brief Releases the interaction slot.
+     */
     void endRead() noexcept;
 
-    /// Shows the prompt and the picker of one read on the application thread.
-    ///
-    /// @param ui What the read shows; copied into the posted call, so it may be a temporary.
+    /**
+     * @brief Shows the prompt and the picker of one read on the application thread.
+     *
+     * @param ui What the read shows; copied into the posted call, so it may be a temporary.
+     */
     void showPrompt(const ReadUi& ui);
 
-    /// Waits for the answer of one read; std::nullopt when the read was cancelled.
-    ///
-    /// @details
-    /// - Claiming the slot, showing the prompt, waiting, taking the answer and releasing the slot happen
-    ///   here, in that order, and the answer is taken while this read still owns the slot - so the read
-    ///   that starts next cannot overwrite it in between.
-    /// - The answer is the slot itself: an empty slot at wake-up is the cancellation, which is why no
-    ///   separate "was it answered?" flag exists.
-    ///
-    /// @param kind Read kind, used by the console side to parse the line it hands back.
-    /// @param ui   What the read shows; owned by the returned task, so it outlives every suspension.
-    /// @param slot Answer slot of that kind, emptied when the answer is taken.
-    /// @return The answer, or std::nullopt when the read was cancelled.
+    /**
+     * @brief Waits for the answer of one read; std::nullopt when the read was cancelled.
+     *
+     * @details
+     * - Claiming the slot, showing the prompt, waiting, taking the answer and releasing the slot happen
+     *   here, in that order, and the answer is taken while this read still owns the slot - so the read
+     *   that starts next cannot overwrite it in between.
+     * - The answer is the slot itself: an empty slot at wake-up is the cancellation, which is why no
+     *   separate "was it answered?" flag exists.
+     *
+     * @param kind Read kind, used by the console side to parse the line it hands back.
+     * @param ui   What the read shows; owned by the returned task, so it outlives every suspension.
+     * @param slot Answer slot of that kind, emptied when the answer is taken.
+     * @return The answer, or std::nullopt when the read was cancelled.
+     */
     template <typename TValue>
     vn::async::Task<std::optional<TValue>> read(PendingRead kind, ReadUi ui, std::optional<TValue> Impl::* slot);
 
-    /// Collects one command's parameters through the modeless generated form instead of the console's input line.
-    ///
-    /// The form occupies the ordinary single interaction slot: claiming it refuses a second collection, and the
-    /// waiter is released by the same done event a console read uses.
+    /**
+     * @brief Collects one command's parameters through the modeless generated form instead of the console's input line.
+     *
+     * The form occupies the ordinary single interaction slot: claiming it refuses a second collection, and the
+     * waiter is released by the same done event a console read uses.
+     */
     vn::async::Task<std::optional<CommandArguments>> readArguments(const String& title,
                                                                   const std::vector<CommandParameterSet>& sets);
 
-    /// Queues the showing of the form on the application thread, keeping the declaration alive across the queue.
+    /**
+     * @brief Queues the showing of the form on the application thread, keeping the declaration alive across the queue.
+     */
     void showArgumentsForm(const String& title, std::vector<CommandParameterSet> sets);
 
-    /// Shows the form and wires its one answer back to the Arguments read; application thread only.
+    /**
+     * @brief Shows the form and wires its one answer back to the Arguments read; application thread only.
+     */
     void showArgumentsFormNow(const String& title, const std::vector<CommandParameterSet>& sets);
 
-    /// Returns the kind of read that is waiting, or None when the line is a command line.
+    /**
+     * @brief Returns the kind of read that is waiting, or None when the line is a command line.
+     */
     PendingRead pendingRead() const;
 
-    /// Releases the read that is waiting, if there is one.
-    ///
-    /// @return true when a read was waiting and has been released.
+    /**
+     * @brief Releases the read that is waiting, if there is one.
+     *
+     * @return true when a read was waiting and has been released.
+     */
     bool cancelInteraction();
 
-    /// Refuses every later read and releases the one that is waiting; called by the destructor.
+    /**
+     * @brief Refuses every later read and releases the one that is waiting; called by the destructor.
+     */
     void close();
 
     void onLineEntered(const String& text);
     void onEscape();
     void parseAndComplete(PendingRead kind, const String& text);
 
-    /// Shows why an answer was refused and asks again.
-    ///
-    /// @param message Refusal text.
-    /// @param text    What the user typed, put back into the input line; empty clears it - a single value
-    ///                starts over, while a read of several paths keeps the entries that were fine.
+    /**
+     * @brief Shows why an answer was refused and asks again.
+     *
+     * @param message Refusal text.
+     * @param text    What the user typed, put back into the input line; empty clears it - a single value
+     *                starts over, while a read of several paths keeps the entries that were fine.
+     */
     void reprompt(const String& message, const String& text);
 
     /**
@@ -221,17 +255,19 @@ struct VisualUserIO::Impl {
      */
     void appendOnApplicationThread(const String& message, ConsoleMessageType type);
 
-    /// Records one answer and releases the read that asked for it.
-    ///
-    /// @details
-    /// - The store happens under read_mutex, so a cancellation that races with the answer either lets
-    ///   the store land (the read then returns it) or has already ended the read - never both.
-    /// - An answer whose read is gone, or whose slot a different read already owns, is dropped: it
-    ///   belongs to nobody, and handing it on would give another read a value it never asked for.
-    ///
-    /// @param kind  Read kind the answer was parsed for.
-    /// @param slot  Answer slot of that kind.
-    /// @param value Answer to store.
+    /**
+     * @brief Records one answer and releases the read that asked for it.
+     *
+     * @details
+     * - The store happens under read_mutex, so a cancellation that races with the answer either lets
+     *   the store land (the read then returns it) or has already ended the read - never both.
+     * - An answer whose read is gone, or whose slot a different read already owns, is dropped: it
+     *   belongs to nobody, and handing it on would give another read a value it never asked for.
+     *
+     * @param kind  Read kind the answer was parsed for.
+     * @param slot  Answer slot of that kind.
+     * @param value Answer to store.
+     */
     template <typename TValue>
     void complete(PendingRead kind, std::optional<TValue> Impl::* slot, TValue value);
 
@@ -284,11 +320,13 @@ struct VisualUserIO::Impl {
     /// Connection on the command manager's commandsChanged().
     vn::Connection commands_handler{};
 
-    /// Token a posted completion refresh checks before it touches this object.
-    ///
-    /// The refresh is posted from whatever thread changed the command set, and the call may run after this object is
-    /// gone; the token turns that into a no-op. The Impl holds the only strong reference, the posted call a weak one -
-    /// the shape CommandBinding::requestRefresh() uses.
+    /**
+     * @brief Token a posted completion refresh checks before it touches this object.
+     *
+     * The refresh is posted from whatever thread changed the command set, and the call may run after this object is
+     * gone; the token turns that into a no-op. The Impl holds the only strong reference, the posted call a weak one -
+     * the shape CommandBinding::requestRefresh() uses.
+     */
     struct Lifetime
     {};
     std::shared_ptr<Lifetime> lifetime{ std::make_shared<Lifetime>() };
@@ -684,11 +722,13 @@ vn::async::Task<std::optional<math::Point3d>> VisualUserIO::getPoint3dAsync(cons
 namespace
 {
 
-/// The Qt name filter for a file read: the accepted patterns under a fixed caption, plus the always-available
-/// "every file" group. The panel hands this to the dialog as it stands.
-///
-/// Takes the pieces instead of the options: the pattern normalization lives in UserIO, which a free function may not
-/// reach into, so the caller (a member of this class) passes the result in.
+/**
+ * @brief The Qt name filter for a file read: the accepted patterns under a fixed caption, plus the always-available "every file" group. The panel hands this to
+ *   the dialog as it stands.
+ *
+ * Takes the pieces instead of the options: the pattern normalization lives in UserIO, which a free function may not
+ * reach into, so the caller (a member of this class) passes the result in.
+ */
 String pickerFilter(const std::vector<String>& patterns)
 {
     if (patterns.empty()) {

@@ -63,7 +63,9 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     VN_OBJECT_META_DECL;
 
   public:
-    /// @brief Constructs a Scene pass: the ordinary stage that draws content through a camera.
+    /**
+     * @brief @brief Constructs a Scene pass: the ordinary stage that draws content through a camera.
+     */
     RenderPass();
     ~RenderPass() override;
 

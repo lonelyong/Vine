@@ -28,7 +28,9 @@ using vn::math::PI;
 using vn::math::Point3d;
 using vn::math::Vec3d;
 
-/// The sagitta a chord from @p a to @p b really cuts on a circle of the given radius.
+/**
+ * @brief The sagitta a chord from @p a to @p b really cuts on a circle of the given radius.
+ */
 double circleSagitta(double radius, const Point3d& a, const Point3d& b)
 {
     const double half_chord = (b - a).length() * 0.5;

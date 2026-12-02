@@ -27,7 +27,9 @@ VN_APPFWGUI_NS_BEGIN
 namespace
 {
 
-/// Renders a table row as disabled: the command stays listed but cannot run.
+/**
+ * @brief Renders a table row as disabled: the command stays listed but cannot run.
+ */
 void greyOutRow(QTableWidget* table, int row)
 {
     QFont font = table->font();
@@ -40,7 +42,9 @@ void greyOutRow(QTableWidget* table, int row)
     }
 }
 
-/// The command name a table row holds (column 0), or an empty name for a row without one.
+/**
+ * @brief The command name a table row holds (column 0), or an empty name for a row without one.
+ */
 String nameOfItem(const QTableWidgetItem* item)
 {
     if (item == nullptr) {
@@ -63,9 +67,13 @@ struct CommandManagerDialog::Impl : public WindowData {
     /// Connection on the manager's commandsChanged(), dropped by the destructor.
     vn::Connection commands_handler{};
 
-    /// The command name the current row holds, or an empty name when nothing is selected.
+    /**
+     * @brief The command name the current row holds, or an empty name when nothing is selected.
+     */
     String selectedName() const;
-    /// Selects the row of the named command, if it is listed and visible.
+    /**
+     * @brief Selects the row of the named command, if it is listed and visible.
+     */
     void selectByName(const String& name);
 };
 

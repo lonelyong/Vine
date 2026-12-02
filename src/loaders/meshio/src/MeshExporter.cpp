@@ -726,7 +726,9 @@ class ExportedBlobSource final : public vn::io::DataSource {
     }
 
   private:
-    /// Runs the producer once; its failure is remembered and reported through error().
+    /**
+     * @brief Runs the producer once; its failure is remembered and reported through error().
+     */
     void produce() const
     {
         if (produced_) {

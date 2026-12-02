@@ -41,13 +41,17 @@ class Generator {
             return Generator<T>{ std::coroutine_handle<promise_type>::from_promise(*this) };
         }
 
-        /// Do not run the body until iteration starts.
+        /**
+         * @brief Do not run the body until iteration starts.
+         */
         std::suspend_always initial_suspend() noexcept
         {
             return {};
         }
 
-        /// Keep the frame alive until the generator is destroyed.
+        /**
+         * @brief Keep the frame alive until the generator is destroyed.
+         */
         std::suspend_always final_suspend() noexcept
         {
             return {};
@@ -61,7 +65,9 @@ class Generator {
             exception_ = std::current_exception();
         }
 
-        /// Stores a value and suspends until the consumer pulls the next one.
+        /**
+         * @brief Stores a value and suspends until the consumer pulls the next one.
+         */
         std::suspend_always yield_value(T value)
         {
             current_.emplace(std::move(value));
@@ -136,7 +142,9 @@ class Generator {
             return *this;
         }
 
-        /// Postfix increment; the protocol requires it even for single-pass use.
+        /**
+         * @brief Postfix increment; the protocol requires it even for single-pass use.
+         */
         void operator++(int)
         {
             ++*this;

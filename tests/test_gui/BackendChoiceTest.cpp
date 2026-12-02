@@ -13,8 +13,10 @@ namespace
 using vn::graphics::RenderBackendInfo;
 using vn::graphics::RenderBackendRegistry;
 
-/// One registry entry that answers @p name. No factory: this rule reads the NAMES only, and a case here never creates a
-/// backend - which is what lets the whole rule be decided without a registry, a window or a GPU.
+/**
+ * @brief One registry entry that answers @p name. No factory: this rule reads the NAMES only, and a case here never creates a backend - which is what lets the
+ *   whole rule be decided without a registry, a window or a GPU.
+ */
 RenderBackendRegistry::Entry entry(const char8_t* name)
 {
     RenderBackendInfo info;

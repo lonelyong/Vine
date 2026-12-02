@@ -46,7 +46,9 @@ class ParabolaCurve : public ConicCurve<T> {
     using ConicCurve<T>::yAxis;
 
   public:
-    /// Constructs the parabola `y = x^2 / 4` with its vertex at the origin of the XY plane.
+    /**
+     * @brief Constructs the parabola `y = x^2 / 4` with its vertex at the origin of the XY plane.
+     */
     constexpr ParabolaCurve() = default;
 
     /**

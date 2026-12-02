@@ -17,7 +17,9 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Converts a String to a std::string for fmt-based logging.
+/**
+ * @brief Converts a String to a std::string for fmt-based logging.
+ */
 std::string toUtf8(const String& s)
 {
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());

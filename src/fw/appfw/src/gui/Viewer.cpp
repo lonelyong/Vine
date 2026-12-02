@@ -22,8 +22,9 @@ struct Viewer::Impl {
     /// "This view draws through another engine" is one condition, not a per-call event.
     mutable bool foreign_view_reported = false;
 
-    /// @brief Builds the chain from the request (with this area's context), adopts it on the view, and carries the
-    /// live chain's runtime choices onto it.
+    /**
+     * @brief @brief Builds the chain from the request (with this area's context), adopts it on the view, and carries the live chain's runtime choices onto it.
+     */
     bool buildPipeline()
     {
         if (engine == nullptr || view == nullptr) {
@@ -73,7 +74,9 @@ struct Viewer::Impl {
         return true;
     }
 
-    /// @brief Reports, once per viewer, a view that does not draw through this viewer's engine.
+    /**
+     * @brief @brief Reports, once per viewer, a view that does not draw through this viewer's engine.
+     */
     void reportForeignView() const
     {
         if (foreign_view_reported || engine == nullptr) {

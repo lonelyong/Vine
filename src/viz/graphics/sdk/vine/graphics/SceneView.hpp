@@ -392,7 +392,9 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     // there too (see ResizeParticipant).
     ResizeParticipant resize_;
 
-    /// Pushes `presented_camera_` into the manipulator this view drives, if it has one (never creates one).
+    /**
+     * @brief Pushes `presented_camera_` into the manipulator this view drives, if it has one (never creates one).
+     */
     void applyPresentedCamera();
 
     /// The camera of the last answered frame the user can see (see setPresentedCamera): what pointer queries aim with

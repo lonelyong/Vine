@@ -107,19 +107,29 @@ class VN_APPFW_API RibbonTab : public Control {
     RibbonGroup* findGroup(const String& id) const;
 
     void removeGroup(RibbonGroup* g);
-    /// Number of groups.
+    /**
+     * @brief Number of groups.
+     */
     int numGroups() const;
-    /// Gets the group by index (out of range returns nullptr).
+    /**
+     * @brief Gets the group by index (out of range returns nullptr).
+     */
     RibbonGroup* groupAt(int i) const;
 
   public:
-    /// Sets the layout mode for all panels on this tab (three/two/single row).
+    /**
+     * @brief Sets the layout mode for all panels on this tab (three/two/single row).
+     */
     void                  setPanelLayoutMode(RibbonPanelLayoutMode m);
     RibbonPanelLayoutMode panelLayoutMode() const;
-    /// Shows/hides the titles of all panels on this tab.
+    /**
+     * @brief Shows/hides the titles of all panels on this tab.
+     */
     void setPanelTitleVisible(bool on);
     bool panelTitleVisible() const;
-    /// Button spacing for all panels on this tab.
+    /**
+     * @brief Button spacing for all panels on this tab.
+     */
     void setPanelSpacing(int n);
     int  panelSpacing() const;
 

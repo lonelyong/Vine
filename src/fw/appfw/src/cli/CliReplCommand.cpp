@@ -49,9 +49,11 @@ String cliReplQuitRefusal(const DocumentManager& documents)
 namespace
 {
 
-/// Reports the documents an end of input is discarding, so the data loss is visible instead of silent.
-///
-/// @param documents Open documents, or nullptr when the host has no manager.
+/**
+ * @brief Reports the documents an end of input is discarding, so the data loss is visible instead of silent.
+ *
+ * @param documents Open documents, or nullptr when the host has no manager.
+ */
 void reportDiscardedDocuments(const DocumentManager* documents)
 {
     if (documents == nullptr) {

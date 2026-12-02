@@ -17,7 +17,9 @@ namespace guifw = vn::appfw::gui;
 namespace
 {
 
-/// Logical index of a page in the Backstage, or -1 when it is not there.
+/**
+ * @brief Logical index of a page in the Backstage, or -1 when it is not there.
+ */
 int pageIndex(const guifw::Backstage& backstage, const guifw::BackstagePage* page)
 {
     for (int index = 0; index < backstage.numPages(); ++index) {

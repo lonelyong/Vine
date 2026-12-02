@@ -35,7 +35,9 @@ struct Plan;
  *   the same fact, so a caller does not have to read a diagnostic to learn that it must retry.
  */
 struct VN_GRAPHICS_API ContentBindOutcome {
-    /// What became of the call (see the struct's own note).
+    /**
+     * @brief What became of the call (see the struct's own note).
+     */
     enum class Status : std::uint8_t
     {
         Bound,         // The pass is registered and its declaration now states the content.

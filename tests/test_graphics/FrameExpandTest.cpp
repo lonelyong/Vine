@@ -51,10 +51,12 @@ using vn::math::Vec3f;
 namespace
 {
 
-/// @brief A frame value whose one pass draws one view of @p content - the shape RenderPass::describe produces.
-///
-/// @param content The publication's source the draw names (null: nothing was published for it), exactly what the
-///                frame's bind step wrote.
+/**
+ * @brief @brief A frame value whose one pass draws one view of @p content - the shape RenderPass::describe produces.
+ *
+ * @param content The publication's source the draw names (null: nothing was published for it), exactly what the
+ *                frame's bind step wrote.
+ */
 FrameDescription onePassFrame(const vn::graphics::DrawListSource* content)
 {
     // The view the frame was DESCRIBED for: values only, exactly what a pass hands over (see DrawPacket). The
@@ -82,7 +84,9 @@ FrameDescription onePassFrame(const vn::graphics::DrawListSource* content)
     return frame;
 }
 
-/// @brief The view the frames above state, so the content's own answer is asked with the same numbers.
+/**
+ * @brief @brief The view the frames above state, so the content's own answer is asked with the same numbers.
+ */
 View theView()
 {
     View view;
@@ -90,7 +94,9 @@ View theView()
     return view;
 }
 
-/// @brief A triangle-list leaf at @p x (one primitive, positions only).
+/**
+ * @brief @brief A triangle-list leaf at @p x (one primitive, positions only).
+ */
 GeometryPtr triangleAt(double x)
 {
     auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
@@ -101,13 +107,17 @@ GeometryPtr triangleAt(double x)
     return vn::graphics::geometryFromShape(*mesh);
 }
 
-/// @brief The source a frame built NOW binds its scene draws to (what RenderEngine::buildFrameValue does).
+/**
+ * @brief @brief The source a frame built NOW binds its scene draws to (what RenderEngine::buildFrameValue does).
+ */
 SnapshotSource* frameSourceFor(PublicationStore& store, Scene& scene)
 {
     return store.sourceFor(scene, store.publicationFor(scene));
 }
 
-/// @brief Collects the commands of the frame's one draw.
+/**
+ * @brief @brief Collects the commands of the frame's one draw.
+ */
 const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 {
     static const std::vector<DrawItem> kNone;

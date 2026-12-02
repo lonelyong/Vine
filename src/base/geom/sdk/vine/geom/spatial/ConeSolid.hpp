@@ -34,7 +34,9 @@ class ConeSolid final : public Solid<T> {
     T half_height{ T(0) };
 
   public:
-    /// Constructs the degenerate cone, which `isValid()` refuses.
+    /**
+     * @brief Constructs the degenerate cone, which `isValid()` refuses.
+     */
     ConeSolid() = default;
 
     /**

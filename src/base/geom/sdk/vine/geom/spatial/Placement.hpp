@@ -42,7 +42,9 @@ class Placement {
     using Vector     = vn::math::Vector3<T>;
 
   public:
-    /// Constructs the world frame: the origin, the +Z main direction and the +X direction.
+    /**
+     * @brief Constructs the world frame: the origin, the +Z main direction and the +X direction.
+     */
     constexpr Placement() = default;
 
     /**
@@ -86,10 +88,14 @@ class Placement {
     /// The frame's origin.
     Point origin;
 
-    /// Unit main direction (the frame's Z); zero when the placement was built without a usable axis.
+    /**
+     * @brief Unit main direction (the frame's Z); zero when the placement was built without a usable axis.
+     */
     Vector axis{ T(0), T(0), T(1) };
 
-    /// Unit direction the frame's X points along.
+    /**
+     * @brief Unit direction the frame's X points along.
+     */
     Vector x_direction{ T(1), T(0), T(0) };
 };
 

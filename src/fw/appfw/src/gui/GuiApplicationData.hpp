@@ -20,7 +20,9 @@ class CentralDocumentHost;
 
 struct GuiApplicationData : public ApplicationData {
     GuiApplicationData()  = default;
-    /// Defined in GuiApplication.cpp: it destroys the widgets below, whose types this header only forward-declares.
+    /**
+     * @brief Defined in GuiApplication.cpp: it destroys the widgets below, whose types this header only forward-declares.
+     */
     ~GuiApplicationData() override;
 
     /// The main window: created by the constructor, shown by startupEnd(). Declared FIRST so it is destroyed LAST of

@@ -105,7 +105,9 @@ class AsyncMutex {
     void enqueue(LockAwaiter& a) noexcept;
     void dequeue(LockAwaiter& a) noexcept;
 
-    /// Acquires if free; caller must hold mutex_.
+    /**
+     * @brief Acquires if free; caller must hold mutex_.
+     */
     bool tryAcquireLocked() noexcept;
 
     std::mutex mutex_{};
@@ -127,7 +129,9 @@ class AsyncLockGuard {
       : mutex_(mutex)
     {}
 
-    /// Transfers ownership of the held lock; the source guard becomes empty.
+    /**
+     * @brief Transfers ownership of the held lock; the source guard becomes empty.
+     */
     AsyncLockGuard(AsyncLockGuard&& other) noexcept
       : mutex_(std::exchange(other.mutex_, nullptr))
     {}

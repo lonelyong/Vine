@@ -63,7 +63,7 @@ namespace vn::meshstudio
  */
 class ModelPickManipulator final : public vn::graphics::CameraManipulator {
   public:
-    /// @brief 点击允许的位移（设备像素）：按下与松开的距离超过它就算拖拽，不拾取。
+    /// 点击允许的位移（设备像素）：按下与松开的距离超过它就算拖拽，不拾取。
     static constexpr double kClickSlopPixels = 4.0;
 
     /**
@@ -292,7 +292,12 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      */
     void selectNode(std::uint32_t index);
 
-    /// 取消选择：把每个叶子原来的材质原样还回去，并把选择清空。没有选择时什么也不做。
+    /**
+     * @brief 取消选择：把每个叶子原来的材质原样还回去，并把选择清空。
+     *
+     * @details
+     * - 没有选择时什么也不做。
+     */
     void clearSelection();
 
     /**
@@ -318,7 +323,11 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         return !hidden_.contains(index);
     }
 
-    /// 模型节点数（场景里那张表的长度；没有模型时为 0）。
+    /**
+     * @brief 模型节点数（场景里那张表的长度；没有模型时为 0）。
+     *
+     * @return 节点数。
+     */
     std::uint32_t nodeCount() const
     {
         return static_cast<std::uint32_t>(nodes_.size());
@@ -359,7 +368,12 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     }
 
   private:
-    /// 造这份模型的场景（只造一次）：内容放进控件那个 view 的场景里。网格为空时不造，`activate()` 会因此什么都不呈现。
+    /**
+     * @brief 造这份模型的场景（只造一次）：内容放进控件那个 view 的场景里。
+     *
+     * @details
+     * - 网格为空时不造，`activate()` 会因此什么都不呈现。
+     */
     void buildScene();
 
     /**
@@ -383,10 +397,16 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      */
     void selectAt(double nx, double ny);
 
-    /// 把"这一批叶子换成了高亮材质"记下来并换上去（换选前先 `removeHighlight()`）。
+    /**
+     * @brief 把"这一批叶子换成了高亮材质"记下来并换上去（换选前先 `removeHighlight()`）。
+     *
+     * @param index 模型节点索引。
+     */
     void applyHighlight(std::uint32_t index);
 
-    /// 把每个叶子的原材质原样还回去并清空记录（选择本身由调用者清）。
+    /**
+     * @brief 把每个叶子的原材质原样还回去并清空记录（选择本身由调用者清）。
+     */
     void removeHighlight();
 
     /**

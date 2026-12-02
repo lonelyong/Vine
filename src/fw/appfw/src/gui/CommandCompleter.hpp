@@ -247,30 +247,36 @@ class CommandCompleter {
     }
 
   private:
-    /// Case-insensitive comparison of two strings, used for set discriminants and choices.
-    ///
-    /// @param left  First string.
-    /// @param right Second string.
-    /// @return true when they differ only by ASCII case.
+    /**
+     * @brief Case-insensitive comparison of two strings, used for set discriminants and choices.
+     *
+     * @param left  First string.
+     * @param right Second string.
+     * @return true when they differ only by ASCII case.
+     */
     static bool equalsIgnoreCase(const String& left, const String& right)
     {
         return left.toLower() == right.toLower();
     }
 
-    /// Whether a token looks like a one-letter option (`-u`) rather than a negative value (`-1.5`).
-    ///
-    /// @param token Token to inspect.
-    /// @return true when the token is an option spelling.
+    /**
+     * @brief Whether a token looks like a one-letter option (`-u`) rather than a negative value (`-1.5`).
+     *
+     * @param token Token to inspect.
+     * @return true when the token is an option spelling.
+     */
     static bool isShortOption(const String& token)
     {
         return token.size() >= 2 && token[0] == u8'-' && token[1] != u8'-' && !(token[1] >= u8'0' && token[1] <= u8'9') &&
                token[1] != u8'.';
     }
 
-    /// Whether a character separates tokens; the set tokenizeCommandLine() uses.
-    ///
-    /// @param ch Character to test.
-    /// @return true for ASCII whitespace.
+    /**
+     * @brief Whether a character separates tokens; the set tokenizeCommandLine() uses.
+     *
+     * @param ch Character to test.
+     * @return true for ASCII whitespace.
+     */
     static bool isSeparator(char8_t ch)
     {
         return ch == u8' ' || ch == u8'\t' || ch == u8'\r' || ch == u8'\n';
@@ -367,10 +373,12 @@ class CommandCompleter {
         return formatted;
     }
 
-    /// Finds the entry a first word names, by canonical name or alias.
-    ///
-    /// @param name First word of the line.
-    /// @return The matching entry, or nullptr.
+    /**
+     * @brief Finds the entry a first word names, by canonical name or alias.
+     *
+     * @param name First word of the line.
+     * @return The matching entry, or nullptr.
+     */
     const ConsoleCommandEntry* findEntry(const String& name) const
     {
         for (const auto& entry : entries_) {
@@ -386,11 +394,13 @@ class CommandCompleter {
         return nullptr;
     }
 
-    /// Finds a declared parameter by its `--name` spelling.
-    ///
-    /// @param set  Set to search.
-    /// @param name Parameter name.
-    /// @return The parameter, or nullptr.
+    /**
+     * @brief Finds a declared parameter by its `--name` spelling.
+     *
+     * @param set  Set to search.
+     * @param name Parameter name.
+     * @return The parameter, or nullptr.
+     */
     static const CommandParameter* findParameter(const CommandParameterSet& set, const String& name)
     {
         for (const CommandParameter& parameter : set.parameters) {
@@ -401,11 +411,13 @@ class CommandCompleter {
         return nullptr;
     }
 
-    /// Finds a declared parameter by its one-letter spelling.
-    ///
-    /// @param set  Set to search.
-    /// @param name Short name.
-    /// @return The parameter, or nullptr.
+    /**
+     * @brief Finds a declared parameter by its one-letter spelling.
+     *
+     * @param set  Set to search.
+     * @param name Short name.
+     * @return The parameter, or nullptr.
+     */
     static const CommandParameter* findParameterByShort(const CommandParameterSet& set, char8_t name)
     {
         for (const CommandParameter& parameter : set.parameters) {
@@ -439,13 +451,15 @@ class CommandCompleter {
         return nullptr;
     }
 
-    /// Counts the positional values the completed words already hold.
-    ///
-    /// A value of a named option does not consume a position, and a negative number is a positional value.
-    ///
-    /// @param context        Completed words, command name first.
-    /// @param first_argument Index of the first argument word in `context`.
-    /// @return Number of positional values already given.
+    /**
+     * @brief Counts the positional values the completed words already hold.
+     *
+     * A value of a named option does not consume a position, and a negative number is a positional value.
+     *
+     * @param context        Completed words, command name first.
+     * @param first_argument Index of the first argument word in `context`.
+     * @return Number of positional values already given.
+     */
     static std::size_t completedPositionalCount(const std::vector<String>& context, std::size_t first_argument)
     {
         std::size_t count          = 0;
@@ -466,12 +480,14 @@ class CommandCompleter {
         return count;
     }
 
-    /// Appends what a value position completes: a choice's spellings or a path's filesystem entries.
-    ///
-    /// @param out       Suggestions to append to.
-    /// @param parameter Parameter whose value is being typed.
-    /// @param partial   Text already typed for the value.
-    /// @param quoted    Whether the value is being typed inside quotes.
+    /**
+     * @brief Appends what a value position completes: a choice's spellings or a path's filesystem entries.
+     *
+     * @param out       Suggestions to append to.
+     * @param parameter Parameter whose value is being typed.
+     * @param partial   Text already typed for the value.
+     * @param quoted    Whether the value is being typed inside quotes.
+     */
     static void appendValueSuggestions(std::vector<ConsoleWordSuggestion>& out,
                                        const CommandParameter&            parameter,
                                        const String&                      partial,
@@ -493,12 +509,14 @@ class CommandCompleter {
         }
     }
 
-    /// Appends the directory entries that continue a partial path.
-    ///
-    /// @param out              Suggestions to append to.
-    /// @param partial          Path text typed so far.
-    /// @param quoted           Whether the value is being typed inside quotes.
-    /// @param directories_only true for a Directory parameter, false for a File one.
+    /**
+     * @brief Appends the directory entries that continue a partial path.
+     *
+     * @param out              Suggestions to append to.
+     * @param partial          Path text typed so far.
+     * @param quoted           Whether the value is being typed inside quotes.
+     * @param directories_only true for a Directory parameter, false for a File one.
+     */
     static void appendPathSuggestions(std::vector<ConsoleWordSuggestion>& out,
                                       const String&                      partial,
                                       bool                               quoted,

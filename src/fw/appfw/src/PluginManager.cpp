@@ -42,30 +42,38 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Converts a String to a std::string for fmt-based logging.
+/**
+ * @brief Converts a String to a std::string for fmt-based logging.
+ */
 std::string toUtf8(const String& s)
 {
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
 
-/// Returns a UTF-8 text view of a String, for file output.
+/**
+ * @brief Returns a UTF-8 text view of a String, for file output.
+ */
 std::string_view toUtf8View(const String& s)
 {
     return std::string_view(reinterpret_cast<const char*>(s.data()), s.size());
 }
 
-/// Converts a filesystem path to UTF-8 text, for logging.
-///
-/// path::string() uses the native narrow encoding, which throws for characters
-/// the ANSI code page cannot represent; the project is UTF-8 throughout, so paths
-/// are converted through u8string().
+/**
+ * @brief Converts a filesystem path to UTF-8 text, for logging.
+ *
+ * path::string() uses the native narrow encoding, which throws for characters
+ * the ANSI code page cannot represent; the project is UTF-8 throughout, so paths
+ * are converted through u8string().
+ */
 std::string toUtf8(const std::filesystem::path& path)
 {
     const std::u8string text = path.u8string();
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 }
 
-/// Returns the text without surrounding spaces, tabs and newlines.
+/**
+ * @brief Returns the text without surrounding spaces, tabs and newlines.
+ */
 std::string trimmed(const std::string& text)
 {
     const auto first = text.find_first_not_of(" \t\r\n");
@@ -125,14 +133,18 @@ std::filesystem::path& builtInPluginDirectoryStorage()
     return dir;
 }
 
-/// Skip-list storage: plugin names that load() must not load.
+/**
+ * @brief Skip-list storage: plugin names that load() must not load.
+ */
 std::vector<String>& skipListStorage()
 {
     static std::vector<String> list;
     return list;
 }
 
-/// Product-id storage: the id naming the product plugin domain (empty = shared domain only).
+/**
+ * @brief Product-id storage: the id naming the product plugin domain (empty = shared domain only).
+ */
 String& productIdStorage()
 {
     static String id;
@@ -616,7 +628,9 @@ bool ensureDirectory(const std::filesystem::path& directory)
     return !ec && std::filesystem::is_directory(directory, ec);
 }
 
-/// Converts a UTF-8 String carrying a path to a filesystem path.
+/**
+ * @brief Converts a UTF-8 String carrying a path to a filesystem path.
+ */
 std::filesystem::path toPath(const String& text)
 {
     return std::filesystem::path(std::u8string_view(text.data(), text.size()));
@@ -1018,7 +1032,9 @@ bool dependsOn(const PluginEntry& entry, const String& name)
     return std::find(deps.begin(), deps.end(), name) != deps.end();
 }
 
-/// Returns the platform plugin library file extension.
+/**
+ * @brief Returns the platform plugin library file extension.
+ */
 std::filesystem::path pluginExtension()
 {
 #if defined(_WIN32)
@@ -1171,7 +1187,9 @@ struct QueriedLibrary {
     String                       framework_version; // Version the library reported as built with.
     String                       rejection;         // Non-empty: why this host refuses the library.
 
-    /// true when the host may read the plugin's metadata.
+    /**
+     * @brief true when the host may read the plugin's metadata.
+     */
     bool isUsable() const noexcept
     {
         return lib != nullptr && info != nullptr;
@@ -1286,7 +1304,9 @@ std::vector<std::filesystem::path> pluginLibrariesIn(const std::filesystem::path
     return libraries;
 }
 
-/// Returns whether @p given names a file the caller pointed at, rather than a plugin name.
+/**
+ * @brief Returns whether @p given names a file the caller pointed at, rather than a plugin name.
+ */
 bool isLibraryPath(const std::filesystem::path& given)
 {
     std::error_code ec;
@@ -1358,17 +1378,21 @@ struct Candidate {
     String                       product_id;     ///< Product owning the root; empty for Shared.
     String                       framework_version; ///< Framework version the library or its blob reports.
 
-    /// The metadata this candidate is known by: the module's once it is mapped, the blob's until then.
+    /**
+     * @brief The metadata this candidate is known by: the module's once it is mapped, the blob's until then.
+     */
     const PluginInfo& info() const noexcept
     {
         return library_info != nullptr ? *library_info : *blob_info;
     }
 };
 
-/// Runs the unload lifecycle of one plugin, swallowing and logging exceptions.
-///
-/// @param loaded Plugin entry; its catalog is released first and its instance is ignored when nullptr.
-/// @return true if unload() completed without throwing.
+/**
+ * @brief Runs the unload lifecycle of one plugin, swallowing and logging exceptions.
+ *
+ * @param loaded Plugin entry; its catalog is released first and its instance is ignored when nullptr.
+ * @return true if unload() completed without throwing.
+ */
 bool unloadOnePlugin(LoadedPlugin& loaded)
 {
     // The plugin's translations go away with it: a catalog left installed would keep translating strings of a module
@@ -1396,10 +1420,12 @@ bool unloadOnePlugin(LoadedPlugin& loaded)
     return false;
 }
 
-/// Unloads a batch of plugins, newest first, so a dependent goes before its dependency.
-///
-/// @param loaded Plugins created by a failed loadAll(); emptied on return.
-/// @return true if every unload() completed without throwing.
+/**
+ * @brief Unloads a batch of plugins, newest first, so a dependent goes before its dependency.
+ *
+ * @param loaded Plugins created by a failed loadAll(); emptied on return.
+ * @return true if every unload() completed without throwing.
+ */
 bool unloadLoadedPlugins(std::vector<LoadedPlugin>& loaded)
 {
     bool ok = true;
@@ -1686,7 +1712,9 @@ raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
 namespace
 {
 
-/// What one load pass may load, and whether the plan covers everything it found.
+/**
+ * @brief What one load pass may load, and whether the plan covers everything it found.
+ */
 struct LoadPlan {
     std::vector<Candidate*> planned;                // In dependency order; points into the pass's candidate list.
     bool                    complete{ true };      // false: something was left out (its reason is already logged).
@@ -2513,7 +2541,9 @@ std::filesystem::path PluginManager::libraryPath(const String& name) const
 namespace
 {
 
-/// Returns a stable, human-readable name of a state, for diagnostics.
+/**
+ * @brief Returns a stable, human-readable name of a state, for diagnostics.
+ */
 const char* stateName(PluginState state)
 {
     switch (state) {

@@ -55,7 +55,9 @@ using vn::graphics::Topology;
 
 constexpr int kTargetSize = 32;
 
-/// @brief A 32x32 RGBA8 + D24 target (its shape is irrelevant here; its IDENTITY is what is claimed).
+/**
+ * @brief @brief A 32x32 RGBA8 + D24 target (its shape is irrelevant here; its IDENTITY is what is claimed).
+ */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
@@ -66,7 +68,9 @@ constexpr int kTargetSize = 32;
     return target;
 }
 
-/// @brief A triangle in clip space; the pass is skipped before it is drawn, so the content is only a valid shape.
+/**
+ * @brief @brief A triangle in clip space; the pass is skipped before it is drawn, so the content is only a valid shape.
+ */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
@@ -88,7 +92,9 @@ constexpr int kTargetSize = 32;
     return geometry;
 }
 
-/// @brief An identity camera, so the triangle's clip-space positions are the picture.
+/**
+ * @brief @brief An identity camera, so the triangle's clip-space positions are the picture.
+ */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
@@ -99,7 +105,9 @@ constexpr int kTargetSize = 32;
     return camera;
 }
 
-/// @brief One scene draw with one command (it names a geometry and no program: the pass never gets to draw it).
+/**
+ * @brief @brief One scene draw with one command (it names a geometry and no program: the pass never gets to draw it).
+ */
 [[nodiscard]] DrawPacket makeDraw()
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
@@ -112,7 +120,9 @@ constexpr int kTargetSize = 32;
     return draw;
 }
 
-/// @brief A frame with ONE pass that clears @p target and issues @p draw.
+/**
+ * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
@@ -132,7 +142,9 @@ constexpr int kTargetSize = 32;
     return frame;
 }
 
-/// @brief How many claim-conflict sentences @p reported holds.
+/**
+ * @brief @brief How many claim-conflict sentences @p reported holds.
+ */
 [[nodiscard]] std::size_t conflictsIn(const std::vector<RenderDiagnostic>& reported)
 {
     return static_cast<std::size_t>(

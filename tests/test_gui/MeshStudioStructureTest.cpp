@@ -38,7 +38,9 @@
 namespace
 {
 
-/// 用例自己的载荷：一份已经带结构的模型（内容无关，形状是两个节点各一个三角形）。
+/**
+ * @brief 用例自己的载荷：一份已经带结构的模型（内容无关，形状是两个节点各一个三角形）。
+ */
 struct StructureTreePayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
@@ -63,7 +65,9 @@ vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, fl
     return mesh;
 }
 
-/// 根 + 左子节点 + 右子节点（索引 0 / 1 / 2，各画一个三角形，世界 x 分别偏 -1 / +1）。
+/**
+ * @brief 根 + 左子节点 + 右子节点（索引 0 / 1 / 2，各画一个三角形，世界 x 分别偏 -1 / +1）。
+ */
 vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
 {
     auto model = vn::make_intrusive<vn::models::Model>();
@@ -91,7 +95,9 @@ vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
     return model;
 }
 
-/// 注册类型、打开器与视图，返回这份模型文档并设为当前。
+/**
+ * @brief 注册类型、打开器与视图，返回这份模型文档并设为当前。
+ */
 vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents)
 {
     vn::appfw::DocumentTypeRegistration registration;
