@@ -880,10 +880,10 @@ its history marker, an unfixed one states its status.
   now, which is what its header had always promised.
 - `graphics-scene-memo-key-missing-view-basis.md`
 - `graphics-transparent-sort-uses-origin.md`
-- `graphics-msaa-picture-store-between-passes.md` — every pass that resolves into a picture stored the multisampled sample buffers `DontCare`, and the next pass into the same target loaded them (the forward MSAA recipe draws main / background / transparent into one picture); open.
-- `graphics-transient-one-name-two-shapes.md` — a transient table keyed by identity alone replaced and released the first pass' target when a second pass declared the same name with another shape; open.
-- `graphics-transient-extent-in-logical-pixels.md` — a transient with no extent was built from the frame's logical size while `Target::extent` is device pixels, so a HiDPI transient was half size; open.
-- `graphics-passchain-restate-before-apply.md` — `restate` wrote the row before `apply()`, so a refused commit left the chain stating a shape the engine did not hold; open.
+- `graphics-msaa-picture-store-between-passes.md` — every pass that resolves into a picture stored the multisampled sample buffers `DontCare`, and the next pass into the same target loaded them (the forward MSAA recipe draws main / background / transparent into one picture); fixed: the frame's last writer is the one that resolves, and a later frame's load is backlog `T89`.
+- `graphics-transient-one-name-two-shapes.md` — a transient table keyed by identity alone replaced and released the first pass' target when a second pass declared the same name with another shape; fixed: the plan refuses it (`transient-conflict`).
+- `graphics-transient-extent-in-logical-pixels.md` — a transient with no extent was built from the frame's logical size while `Target::extent` is device pixels, so a HiDPI transient was half size; fixed: `EngineFrame::deviceSize` is the one conversion.
+- `graphics-passchain-restate-before-apply.md` — `restate` wrote the row before `apply()`, so a refused commit left the chain stating a shape the engine did not hold; fixed: the candidate shape is committed before the row is written.
 - `graphics-light-overflow-unreported.md` — four draw sites discarded `packLightBlock`'s count and nothing produced `ChannelIgnored`, although the header and the design page promise one report per episode; open.
 - `graphics-deferred-background-two-owners.md` — the deferred lighting program wrote a literal background colour while the forward path used the pass' clear, so one scene had two backgrounds and a host's clear was ignored on one path; open.
 - `graphics-shadow-cone-clamped-to-85.md` — the shadow camera clamped a spot cone to 85° while `Light` accepts 90°, so a wide spot lit a ring it could never shadow; open.
