@@ -1,3 +1,4 @@
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/RenderPass.hpp>
@@ -20,21 +21,21 @@ namespace
 /**
  * @brief Builds a chain for @p view from @p options and adopts it: the two steps a host does for a view.
  *
- * A view no longer carries a recipe - a chain IS the recipe (see PassChain::build and
+ * A view no longer carries a recipe - a chain IS the recipe (see BuiltinPipeline::build and
  * SceneView::setChain) - so a test that wants "this view, drawn this way" states the options here and hands the
  * result over. The builder is given the view's own camera and scene, which is what every caller in the app does.
  *
  * @param view    View the chain is built for; it adopts the result.
  * @param engine  Engine the passes are registered on.
- * @param options The build options (chain, mode, overlays; see ChainDesc).
+ * @param options The build options (chain, mode, overlays; see BuiltinPipelineDesc).
  * @return The chain that was built and adopted; null when the builder refused @p options.
  */
-intrusive_ptr<PassChain> buildFor(const intrusive_ptr<SceneView>& view, RenderEngine* engine, const ChainDesc& options = {})
+intrusive_ptr<PassChain> buildFor(const intrusive_ptr<SceneView>& view, RenderEngine* engine, const BuiltinPipelineDesc& options = {})
 {
-    ChainDesc request                 = options;
+    BuiltinPipelineDesc request                 = options;
     request.camera                    = view->camera();
     request.content                   = view->scene();
-    intrusive_ptr<PassChain> pipeline = PassChain::build(engine, request, view.get());
+    intrusive_ptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view.get());
     if (pipeline != nullptr) {
         view->setChain(pipeline);
     }
@@ -42,7 +43,7 @@ intrusive_ptr<PassChain> buildFor(const intrusive_ptr<SceneView>& view, RenderEn
 }
 
 /** @brief A view bound to @p engine and drawing @p options (the engine outlives the view in these tests). */
-intrusive_ptr<SceneView> viewOn(RenderEngine* engine, const ChainDesc& options = {})
+intrusive_ptr<SceneView> viewOn(RenderEngine* engine, const BuiltinPipelineDesc& options = {})
 {
     auto view = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine);
@@ -190,16 +191,16 @@ TEST(RenderAreaTest, ThePassFollowsARebuiltPipeline)
     RenderPass* const first = surface->presentingPass();
     ASSERT_NE(first, nullptr);
 
-    ChainDesc with_gizmo;
+    BuiltinPipelineDesc with_gizmo;
     with_gizmo.gizmo.source_camera = view->camera();
     ASSERT_NE(buildFor(view, engine.get(), with_gizmo), nullptr);
     ASSERT_NE(view->chain(), nullptr);
-    // A REBUILD IS THE SAME SCOPE RESTATED (see PassChain::build(engine, desc, owner)): the same name is the same node,
+    // A REBUILD IS THE SAME SCOPE RESTATED (see BuiltinPipeline::build(engine, desc, owner)): the same name is the same node,
     // updated in place - everything the backend keyed by it survives, which is the point. What the area must follow is
     // the CHAIN, and that is what it reads back; the new recipe's overlay is what proves the new shape applied.
     EXPECT_EQ(surface->presentingPass(), first) << "same name, same scope: an update, not a new node";
     EXPECT_EQ(surface->presentingPass(), view->chain()->presentingPass());
-    EXPECT_NE(view->chain()->gizmoPass(), nullptr) << "the new recipe's overlay is in the frame";
+    EXPECT_NE(view->chain()->overlayPass(BuiltinPipeline::kGizmoRole), nullptr) << "the new recipe's overlay is in the frame";
     EXPECT_EQ(surface->presentedView(), view.get());
 }
 
@@ -401,7 +402,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
         desc.clear_enabled          = false;
         ASSERT_TRUE(view->chain()->restate(desc));
     }
-    ChainDesc with_gizmo;
+    BuiltinPipelineDesc with_gizmo;
     with_gizmo.gizmo.source_camera = view->camera();
     ASSERT_NE(buildFor(view, engine.get(), with_gizmo), nullptr);
     EXPECT_EQ(surface->presentingPass(), window) << "same name, same scope: the node survives the rebuild";
@@ -412,7 +413,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
     // Deferred: the picture is a fullscreen pass over the whole area, whose program is a FullscreenPass and therefore asks
     // for no clear at all - being the area's picture does not make it want one.
     auto      deferred_engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    ChainDesc deferred;
+    BuiltinPipelineDesc deferred;
     deferred.path      = ShadingPath::Deferred;
     auto deferred_view = viewOn(deferred_engine.get(), deferred);
     auto deferred_area = deferred_engine->createArea();

@@ -14,6 +14,7 @@
 // own picture?" are type-checked, and `scripts/check_doc_symbols.py` requires every statement the guide's
 // blocks carry to appear here.
 
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/AxisGizmo.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Camera.hpp>
@@ -99,7 +100,7 @@ PlanResult twoPassOffscreenToWindow(vn::raw_ptr<RenderEngine> engine,
  * @brief §3.4: the hand-built deferred pipeline - G-buffer, lighting, forward transparency, present.
  *
  * @details
- * - The four declarations are the ones `ChainDesc{ .path = ShadingPath::Deferred }` builds internally, so
+ * - The four declarations are the ones `BuiltinPipelineDesc{ .path = ShadingPath::Deferred }` builds internally, so
  *   the hand-built chain and the preset are the same picture.
  * - The composite borrows the G-buffer's depth, which is what lets the forward pass be occluded by the
  *   opaque pass without rasterising the scene twice.
@@ -180,7 +181,7 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
  * @brief §3.5: the same two pictures through the builder, plus a hand-registered HUD overlay.
  *
  * @details
- * - `PassChain::build` is handed the engine itself; the chain is what holds the passes, and the overlay is
+ * - `BuiltinPipeline::build` is handed the engine itself; the chain is what holds the passes, and the overlay is
  *   registered ON THE CHAIN (`addOverlay`), which is the object the block builds.
  * - The default content program is a setting of the DEVICE's frame half, not of the engine: a device may
  *   drive more than one engine, and the program is the device's.
@@ -204,7 +205,7 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
                                       int                   viewport_x,
                                       int                   viewport_y)
 {
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.content = scene;
     options.camera  = camera.get();
 
@@ -214,7 +215,7 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
     options.gbuffer_program  = nullptr;
     options.lighting_program = nullptr;
 
-    auto pipeline = PassChain::build(engine, options);
+    auto pipeline = BuiltinPipeline::build(engine, options);
     pipeline->resize(surface_w, surface_h, device_pixel_ratio);
 
     engine->device()->executor().setDefaultContentProgram(flatForwardProgram());

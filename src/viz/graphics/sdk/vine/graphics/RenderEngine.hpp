@@ -226,7 +226,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
   public:
     /** @brief Constructs an empty engine (no device, no passes).
      *
-     * Configure the chain explicitly (applyPlan) or through PassChain::build, then setDevice()
+     * Configure the chain explicitly (applyPlan) or through BuiltinPipeline::build, then setDevice()
      * before initialize().
      */
     RenderEngine();
@@ -705,7 +705,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *
      * @details
      * - The surface's shape is the one number a builder or a host needs from the engine while it is assembling
-     *   passes (PassChain::build lays its targets out on it). It is not a per-frame value: it changes when the
+     *   passes (BuiltinPipeline::build lays its targets out on it). It is not a per-frame value: it changes when the
      *   surface is resized, and everything that reads it reads the same fact.
      * - CONTENT THREAD, AND THAT IS THE CONTRACT: the number is the host's announcement (`RenderArea::resize`)
      *   recorded with the surface, so it is asked between frames where content is edited. The engine half never reads

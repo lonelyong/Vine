@@ -18,7 +18,20 @@
 - **A layout step is a creator callback** (`SceneView::addSurfaceLayout`): the view runs one only while it is alive and only from a geometry event (a resize, the adoption of a chain, presentation on a sized area). Dropping a chain applies nothing and `~SceneView` runs none - a view is destroyed inside its creator's teardown, so a step that named that creator would be called on a half-destroyed object (`.ai/bugs/graphics-layout-step-runs-in-view-destruction.md`).
 - **The frame result is a value**: `RenderEngine::frameResult()` → `FrameResult{frame, present, query{snapshot, view}, passes, draws, diagnostics}`, written once when the frame is answered (`frame_result_mutex_`); `query.view` is a `View` value (camera snapshot + device pixel area + layer mask), and `presentedCamera()` is its camera half. The `poses` half waits for F10.
 - Type tests on the `Object`-derived nodes / passes / geometry use `obj_cast<T>` (core's meta-type chain), never `dynamic_cast`; `CameraManipulator` and other non-`Object` types are the exceptions.
-- `PassChain`: one picture's recipe + registration ownership. `PassChain::build(engine, ChainDesc)` builds the chain and registers the passes; the destructor hands its passes back to the engine; `SceneView::setChain` adopts it.
+- `PassChain`: the chain a host composes - its passes, named targets, overlays and the scenes it publishes; the
+  destructor hands its passes back to the engine (or to the scope its constructor named), and `SceneView::setChain`
+  adopts it. The built-in pictures are `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`.
+- **Implemented 2026-12-02 (C1, `../decisions/ADR-2026-12-02-builtin-pipeline-is-a-recipe.md`)**: `PassChain` is the
+  general handle (`addPass` / `apply` / `setWindowPass` / `setPicturePass` + `picturePass` / `addTarget` + `target` /
+  `addOwnedScene` / `rebindContent` / `pass(role)` / generic `setOverlayVisible(role, on)`), and the recipe is
+  `BuiltinPipeline` + `BuiltinPipelineDesc` + public role/target constants + `setBackgroundMap(chain, map)`.
+  `shadingPath()` / `setGizmoVisible` / `setStatsVisible` / `offscreenTarget` / `compositeTarget` / `setBackgroundMap`
+  on the chain are gone, and `SceneView::setScene` rebinds EVERY pass that names the scene (`rebindContent`).
+  Two things differ from the plan, both for the same reason: the intrusive count is a per-concrete-type mixin, so
+  `intrusive_ptr<Object>` cannot exist - `addOverlay` keeps BORROWING its content (the registrant keeps it alive), and
+  the background is a `Backdrop` **Scene** the chain owns via `addOwnedScene`, reached through
+  `pass(kBackgroundRole)->content()`. "Can this picture express a mode" is the generic
+  `picturePass()->declaration().kind == DrawKind::Scene` rule. Items `S8` / `S9` land on this shape.
 - **One mesh-append vocabulary (private)**: `detail::appendTriangulation` / `detail::appendBox` (`src/MeshAppend.hpp`) copy a `vn::geom::spatial::Triangulationf` into authoring arrays, re-basing the indices and applying a rotation plus offset; `FpsOverlay` (bars) and the axes marker (arrows) therefore read geom's one definition of each solid.
 - **A box, quad or triangle needs no hand-written vertex**: `geometryFromShape()` takes `models::Box` / `QuadMesh` / `TriangleMesh`, tessellates, and states the indexed draw itself; the raw `packAttribute` path is for a custom channel (e.g. a vec3 cube-map texcoord) or an in-place rewrite only.
 - **A coordinate frame is `makeAxesMarker(AxesStyle)`** (`AxesMarker.hpp`): ONE geometry, ONE primitive, arrows told apart by vertex colour (white diffuse material), and a bounded prototype cache keyed on the exact style - every marker of a style reads the same vertex/index/colour buffers, so N markers cost N draws and ONE upload. `axis_mask` is a build parameter; `AxisGizmo` is its first caller (one node, one draw) and adds the shading itself: an ambient floor (0.45) plus a camera-locked key light (0.75) in its own scene, because a HUD scene otherwise gets only the backends' 0.15 ambient fallback and the arrows read as flat silhouettes.
@@ -2910,12 +2923,12 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `skyboxRenderState()`: `DepthState{test, !write, LessEqual}` + `CullMode::Front` - the cull is a CORRECTNESS rule, not
   an optimisation: both shells sit at the far plane and an ortho view has no `w` to clip the near one, so keeping it
   samples the antipodal hemisphere.
-- **The composition.** `ChainDesc::background` (`std::optional<BackgroundOptions{map, world_to_map}>`) makes the chain
+- **The composition.** `BuiltinPipelineDesc::background` (`std::optional<BackgroundOptions{map, world_to_map}>`) makes the chain
   build a scene of its own (unit direction box + material + `StateNode` root carrying the pair) and a pass of its own:
   name `skybox`, stage `Transparent`, `order = passStageOrder(Transparent) - 1`, `clear_enabled = false`,
   `TestOnly`, and on the Deferred path `target = composite` + `depth_view = gbuffer`. A declared background therefore
   FORCES the composite on the deferred path (the same rule transparent content follows). A null map builds the row
-  DISABLED; `PassChain::setBackgroundMap` sets the material's texture and the enabled flag together, so a streamed
+  DISABLED; `BuiltinPipeline::setBackgroundMap` sets the material's texture and the enabled flag together, so a streamed
   environment costs one call and re-registers nothing.
 - **Landing oracle.** `VkBackgroundTest.TheBackgroundFollowsTheCameraAndHoldsTheFarPlane` (a quad 50 units away beats
   the unit box, and the frame is the map with the camera 5 units from the box's origin - the pre-Y9 shader fails both),
@@ -2928,7 +2941,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   CONTENT (`StateNode` root) - a pass-level `TestOnly` alone would let the pass' write flag reach the far plane and
   stamp it over the whole rectangle. And a rotation for `world_to_map`, never an axis swap (det -1 mirrors the sky).
 - **Verified.** Whole tree builds; `test_graphics` 687/687, `test_vk` 229/229; `vn_shader_check.sh` PASS; the demo now
-  declares `ChainDesc::background` and installs its map from `installContent`.
+  declares `BuiltinPipelineDesc::background` and installs its map from `installContent`.
 
 ## 2026-11-27 - Y11 + Y12: the sentences the landings left behind, and a spelling that is two states
 

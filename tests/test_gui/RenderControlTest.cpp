@@ -19,6 +19,9 @@
 #include <vine/appfw/gui/Viewer.hpp>
 
 #include <vine/async/DetachedTask.hpp>
+#include <vine/graphics/AxisGizmo.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
+#include <vine/graphics/FpsOverlay.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/CameraManipulator.hpp>
 #include <vine/graphics/RenderBackend.hpp>
@@ -369,10 +372,10 @@ vn::intrusive_ptr<vn::graphics::SceneView> secondPane(vn::graphics::RenderEngine
 {
     auto view = vn::intrusive_ptr<vn::graphics::SceneView>(new vn::graphics::SceneView());
     view->setEngine(engine);
-    vn::graphics::ChainDesc options;
+    vn::graphics::BuiltinPipelineDesc options;
     options.camera  = view->camera();
     options.content = view->scene();
-    view->setChain(vn::graphics::PassChain::build(engine, options));
+    view->setChain(vn::graphics::BuiltinPipeline::build(engine, options));
     return view;
 }
 
@@ -443,7 +446,7 @@ TEST(RenderControlTest, TheControlsSurfacePresentsItsOwnViewByDefault)
 
 // 查看器预设与运行期换档是两件事：预设说"走哪条链、哪些档、档要能表达什么"，换档问的是"这条链能不能表达、
 // 以及**这个请求**是不是就该由它来画"。延迟预设 + 非 Lit 档 ⇒ 链按前向建（effectivePath）；这时选回 Lit，
-// 前向链当然表达得了 Lit，但这个请求要的是延迟 ⇒ **建回延迟**（老规矩，见 PassChain::effectivePath）。
+// 前向链当然表达得了 Lit，但这个请求要的是延迟 ⇒ **建回延迟**（老规矩，见 vn::graphics::BuiltinPipeline::effectivePath）。
 TEST(RenderControlTest, ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt)
 {
     HostedControl host;
@@ -455,8 +458,9 @@ TEST(RenderControlTest, ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt)
     ASSERT_TRUE(control->setViewerOptions(options));
     auto* pipeline = control->view()->chain();
     ASSERT_NE(pipeline, nullptr);
-    EXPECT_EQ(pipeline->shadingPath(), vn::graphics::ShadingPath::Deferred);
-    EXPECT_NE(pipeline->offscreenTarget(), nullptr) << "延迟链的输入是 G-buffer";
+    EXPECT_NE(pipeline->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr)
+        << "deferred = the chain draws a G-buffer";
+    EXPECT_NE(pipeline->target(vn::graphics::BuiltinPipeline::kGBufferTarget), nullptr) << "延迟链的输入是 G-buffer";
     EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Deferred) << "预设仍是宿主写的那个";
 
     // 非 Lit 档：延迟链表达不了它（没有几何趟可改）⇒ 换档就是**重建**，链变前向、G-buffer 退场。
@@ -464,9 +468,10 @@ TEST(RenderControlTest, ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt)
     auto* forward = control->view()->chain();
     ASSERT_NE(forward, nullptr);
     EXPECT_NE(forward, pipeline) << "重建了：链不一样了";
-    EXPECT_EQ(forward->shadingPath(), vn::graphics::ShadingPath::Forward);
+    EXPECT_EQ(forward->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr)
+        << "forward = it draws no G-buffer";
     EXPECT_EQ(forward->shadingMode(), vn::graphics::ShadingMode::Unlit);
-    EXPECT_EQ(forward->offscreenTarget(), nullptr) << "非 Lit 档不需要 G-buffer";
+    EXPECT_EQ(forward->target(vn::graphics::BuiltinPipeline::kGBufferTarget), nullptr) << "非 Lit 档不需要 G-buffer";
     EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Unlit) << "运行期那一档要记进预设";
 
     // 同一条（前向）链上表达得了的另一档：零重建 —— 预设跟着走（否则下次读-改-写会把旧档带回来）。
@@ -479,8 +484,9 @@ TEST(RenderControlTest, ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt)
     EXPECT_TRUE(control->setShadingMode(vn::graphics::ShadingMode::Lit));
     auto* deferred = control->view()->chain();
     ASSERT_NE(deferred, nullptr);
-    EXPECT_EQ(deferred->shadingPath(), vn::graphics::ShadingPath::Deferred) << "请求说了算：回到延迟";
-    EXPECT_NE(deferred->offscreenTarget(), nullptr);
+    EXPECT_NE(deferred->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr)
+        << "请求说了算：回到延迟";
+    EXPECT_NE(deferred->target(vn::graphics::BuiltinPipeline::kGBufferTarget), nullptr);
     EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
 }
 
@@ -903,8 +909,8 @@ TEST(RenderControlTest, TheViewerDrawsTheAreaFromItsRequest)
     ASSERT_TRUE(viewer->setViewerOptions(wanted));
     auto* pipeline = control->view()->chain();
     ASSERT_NE(pipeline, nullptr);
-    EXPECT_NE(pipeline->gizmo(), nullptr) << "请求要的是坐标轴";
-    EXPECT_EQ(pipeline->fpsOverlay(), nullptr) << "请求没有读数这一档";
+    EXPECT_NE(obj_cast<vn::graphics::AxisGizmo>(pipeline->overlayContent(vn::graphics::BuiltinPipeline::kGizmoRole)), nullptr) << "请求要的是坐标轴";
+    EXPECT_EQ(obj_cast<vn::graphics::FpsOverlay>(pipeline->overlayContent(vn::graphics::BuiltinPipeline::kStatsRole)), nullptr) << "请求没有读数这一档";
     EXPECT_EQ(viewer->viewerOptions().gizmo, true) << "请求被记着：下一次重建从它开始";
     EXPECT_TRUE(viewer->isActive());
 
@@ -929,10 +935,10 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
     auto*         view    = control->view();
     ASSERT_NE(control->viewer(), nullptr);
 
-    vn::graphics::ChainDesc options;
+    vn::graphics::BuiltinPipelineDesc options;
     options.camera     = view->camera();
     options.content    = view->scene();
-    auto host_pipeline = vn::graphics::PassChain::build(control->engine(), options);
+    auto host_pipeline = vn::graphics::BuiltinPipeline::build(control->engine(), options);
     ASSERT_NE(host_pipeline, nullptr);
     ASSERT_TRUE(surface->present(host_pipeline->presentingPass()));
 
@@ -951,10 +957,10 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
     EXPECT_TRUE(live.control()->viewer()->isActive());
 
     auto*                   live_view = live.control()->view();
-    vn::graphics::ChainDesc live_options;
+    vn::graphics::BuiltinPipelineDesc live_options;
     live_options.camera  = live_view->camera();
     live_options.content = live_view->scene();
-    auto taken_over      = vn::graphics::PassChain::build(live.control()->engine(), live_options);
+    auto taken_over      = vn::graphics::BuiltinPipeline::build(live.control()->engine(), live_options);
     ASSERT_NE(taken_over, nullptr);
     EXPECT_FALSE(live.control()->area()->present(taken_over->presentingPass())) << "查看器还在呈现这块区：第二条呈现是被拒的";
     ASSERT_TRUE(live.control()->viewer()->release(live_view)) << "查看器放手";
@@ -1006,12 +1012,12 @@ TEST(RenderControlTest, ARebuildCarriesTheLiveChainsRuntimeChoices)
     ASSERT_TRUE(control->setViewerOptions(options)); // 控件的老入口 = 作用于第一格
     auto* first = control->view()->chain();
     ASSERT_NE(first, nullptr);
-    EXPECT_EQ(first->shadingPath(), vn::graphics::ShadingPath::Deferred);
-    ASSERT_NE(first->gizmo(), nullptr);
-    ASSERT_NE(first->fpsOverlay(), nullptr);
+    EXPECT_NE(first->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
+    ASSERT_NE(obj_cast<vn::graphics::AxisGizmo>(first->overlayContent(vn::graphics::BuiltinPipeline::kGizmoRole)), nullptr);
+    ASSERT_NE(obj_cast<vn::graphics::FpsOverlay>(first->overlayContent(vn::graphics::BuiltinPipeline::kStatsRole)), nullptr);
 
     // 运行期：把读数关掉（零重建的开关）。
-    ASSERT_TRUE(first->setStatsVisible(false));
+    ASSERT_TRUE(first->setOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole, false));
 
     // 结构变化（非 Lit 档：延迟链表达不了它）⇒ 重建 —— 关掉的读数必须跟着走，没动过的坐标轴照旧亮着。
     vn::intrusive_ptr<vn::graphics::PassChain> held(first);
@@ -1019,9 +1025,9 @@ TEST(RenderControlTest, ARebuildCarriesTheLiveChainsRuntimeChoices)
     auto* rebuilt = control->view()->chain();
     ASSERT_NE(rebuilt, nullptr);
     ASSERT_NE(rebuilt, held.get()) << "延迟链表达不了这一档 ⇒ 换档就是重建（链变前向）";
-    EXPECT_EQ(rebuilt->shadingPath(), vn::graphics::ShadingPath::Forward);
-    EXPECT_TRUE(rebuilt->isGizmoVisible()) << "没被动过的档照旧亮着";
-    EXPECT_FALSE(rebuilt->isStatsVisible()) << "使用者关掉的读数不许跟着重建回来";
+    EXPECT_EQ(rebuilt->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
+    EXPECT_TRUE(rebuilt->isOverlayVisible(vn::graphics::BuiltinPipeline::kGizmoRole)) << "没被动过的档照旧亮着";
+    EXPECT_FALSE(rebuilt->isOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole)) << "使用者关掉的读数不许跟着重建回来";
 
     // 档记在**请求**里：下一次从请求重建照样是那一档，运行期选择照样跟着搬。
     EXPECT_EQ(viewer->viewerOptions().mode, vn::graphics::ShadingMode::Unlit);
@@ -1031,7 +1037,7 @@ TEST(RenderControlTest, ARebuildCarriesTheLiveChainsRuntimeChoices)
     ASSERT_NE(again, nullptr);
     ASSERT_NE(again, held.get());
     EXPECT_EQ(again->shadingMode(), vn::graphics::ShadingMode::Unlit);
-    EXPECT_FALSE(again->isStatsVisible()) << "重建读的是活着的链，不是请求里的字段";
+    EXPECT_FALSE(again->isOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole)) << "重建读的是活着的链，不是请求里的字段";
 }
 
 // 两格的路由与焦点（S8）已随多格一起下线；控件仍然向**设备**要这个窗口的目标，区持有它、引擎在帧尾经它呈现。

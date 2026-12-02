@@ -27,8 +27,10 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/SceneView.hpp>
+#include <vine/graphics/ShadingPath.hpp>
 #include <vine/meshstudio/ModelDocument.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -197,7 +199,7 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
         EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success) << "the command should succeed: " << result.message().as_std_str();
         EXPECT_EQ(scene_view->chain()->shadingMode(), item.mode);
         EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(item.mode)) << "the button provider reads the same 3D area";
-        EXPECT_TRUE(scene_view->chain()->isStatsVisible()) << "the command must not switch the stats readout off";
+        EXPECT_TRUE(scene_view->chain()->isOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole)) << "the command must not switch the stats readout off";
         // Wireframe is "program + rasterizer" overrides; the other modes must leave no rasterizer override behind.
         const auto polygon = scene_view->chain()->presentingPass() != nullptr ? scene_view->chain()->presentingPass()->polygonModeOverride()
                                                                               : std::optional<vn::graphics::PolygonMode>{};
@@ -217,10 +219,10 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     // A chain the HOST built: the command only asks whether that chain can change its mode; it does not rebuild on the
     // host's behalf ("a chain someone else built is theirs to manage"). Swapping the control's view chain shows it.
     {
-        vn::graphics::ChainDesc options;
+        vn::graphics::BuiltinPipelineDesc options;
         options.camera  = scene_view->camera();
         options.content = scene_view->scene();
-        scene_view->setChain(vn::graphics::PassChain::build(control->engine(), options));
+        scene_view->setChain(vn::graphics::BuiltinPipeline::build(control->engine(), options));
     }
     ASSERT_NE(scene_view->chain(), nullptr);
     const auto host_chain_run =
@@ -255,4 +257,97 @@ TEST(AppShellDisplayTest, AViewWithoutA3DAreaIsRefused)
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_FALSE(result.message().empty());
     EXPECT_NE(result.message().as_std_str().find("3D"), std::string::npos) << "the refusal names the missing 3D area";
+}
+
+TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    ASSERT_NE(openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh()), nullptr);
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    auto* control = view->renderControl();
+    ASSERT_NE(control, nullptr);
+    auto* scene_view = control->view();
+    ASSERT_NE(scene_view, nullptr);
+    ASSERT_NE(scene_view->chain(), nullptr) << "a shown view has its default chain";
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingLitCommand>(vn::String(vn::app_shell::kShadingModeLitCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingFlatCommand>(vn::String(vn::app_shell::kShadingModeFlatCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingUnlitCommand>(vn::String(vn::app_shell::kShadingModeUnlitCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingNormalsCommand>(vn::String(vn::app_shell::kShadingModeNormalsCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingWireframeCommand>(vn::String(vn::app_shell::kShadingModeWireframeCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetPipelineForwardCommand>(vn::String(vn::app_shell::kPipelineForwardCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetPipelineDeferredCommand>(vn::String(vn::app_shell::kPipelineDeferredCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::ToggleShadowsCommand>(vn::String(vn::app_shell::kShadowsCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::ToggleAntiAliasingCommand>(vn::String(vn::app_shell::kAntiAliasingCommand)));
+
+    // A shading mode changes only the FEATURE dimension: the pipeline stays Forward.
+    const auto to_flat = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeFlatCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(to_flat.status(), vn::appfw::CommandStatus::Success) << to_flat.message().as_std_str();
+    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Forward);
+    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Flat);
+    EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Flat));
+
+    // Deferred is a PIPELINE switch: it clamps the mode to Lit (the only mode that path shades) and the shading
+    // features stop being available.
+    const auto to_deferred = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineDeferredCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(to_deferred.status(), vn::appfw::CommandStatus::Success) << to_deferred.message().as_std_str();
+    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Deferred);
+    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
+    EXPECT_NE(scene_view->chain()->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
+    EXPECT_TRUE(vn::app_shell::isCurrentRenderPath(vn::graphics::ShadingPath::Deferred));
+    EXPECT_FALSE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit))
+        << "the deferred pipeline is not the forward Lit feature";
+
+    // A shading mode is a feature of the forward pipeline: the manager refuses it (greyed button) and the body has
+    // the same guard for a direct caller. The request is unchanged.
+    const auto refused_flat = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeFlatCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(refused_flat.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_NE(refused_flat.message().as_std_str().find("forward"), std::string::npos) << "the refusal names the pipeline";
+    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Deferred);
+    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
+
+    const auto greyed_flat = commands.commandAvailability(
+        vn::String(vn::app_shell::kShadingModeFlatCommand),
+        vn::appfw::makeCommandContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
+    EXPECT_FALSE(greyed_flat.available) << "the button is greyed before the click";
+    EXPECT_EQ(greyed_flat.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
+
+    // Back to Forward: the feature dimension becomes available again (the mode is Lit until it is changed).
+    const auto to_forward = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineForwardCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(to_forward.status(), vn::appfw::CommandStatus::Success) << to_forward.message().as_std_str();
+    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Forward);
+    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
+    EXPECT_TRUE(vn::app_shell::isCurrentRenderPath(vn::graphics::ShadingPath::Forward));
+
+    const auto flat_again = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeFlatCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(flat_again.status(), vn::appfw::CommandStatus::Success) << flat_again.message().as_std_str();
+    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Flat);
+
+    // The two planned features exist as goals: visible, greyed, and explained (never silently doing nothing).
+    const auto shadows = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadowsCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(shadows.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_NE(shadows.message().as_std_str().find("Not implemented"), std::string::npos) << "the button says it is planned";
+
+    const auto anti_aliasing = commands.executeCommandAndWait(vn::String(vn::app_shell::kAntiAliasingCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(anti_aliasing.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_NE(anti_aliasing.message().as_std_str().find("Not implemented"), std::string::npos);
+
+    const auto greyed_shadows = commands.commandAvailability(
+        vn::String(vn::app_shell::kShadowsCommand),
+        vn::appfw::makeCommandContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
+    EXPECT_FALSE(greyed_shadows.available) << "a planned feature is greyed, not clickable-but-dead";
+    EXPECT_EQ(greyed_shadows.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
 }

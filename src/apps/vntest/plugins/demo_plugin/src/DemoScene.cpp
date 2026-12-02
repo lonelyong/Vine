@@ -33,6 +33,7 @@
 #include <vine/geom/spatial/SolidTessellation.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/models/Box.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/AxisGizmo.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Camera.hpp>
@@ -274,7 +275,7 @@ makeDemoCubeMap(int side, std::span<const DemoCubeFace> faces, const std::array<
  * It is used by the one cube-mapped body the demo draws, `env_box` (sampled by the engine's own
  * content program, which shades it). The SKY needs no geometry from here: the chain's background owns
  * its own direction box and states the same rotation through `BackgroundOptions::world_to_map` (see
- * ChainDesc::background and skyboxProgram).
+ * BuiltinPipelineDesc::background and skyboxProgram).
  *
  * @param name Geometry name.
  * @param half Half extents along X / Y / Z.
@@ -1380,12 +1381,12 @@ bool demoUsesDeferred()
  * the deferred default.
  *
  * An axis gizmo mirroring the view camera is always added (configurable via
- * ChainDesc::gizmo) and - together with any Deferred G-buffer - is kept
+ * BuiltinPipelineDesc::gizmo) and - together with any Deferred G-buffer - is kept
  * in step with the window by a single surface-layout step. This chain's
  * window pass is DECLARED as the surface's presentation (RenderArea), which
  * is what keeps RenderControl from adding a default forward pass beside it.
  *
- * The SKY is declared as the chain's background (ChainDesc::background) with no map yet: the pass exists from this
+ * The SKY is declared as the chain's background (BuiltinPipelineDesc::background) with no map yet: the pass exists from this
  * moment, disabled, and installContent() installs the environment into it when the cube map lands.
  *
  * @param render_control Render view whose engine receives the passes.
@@ -1411,16 +1412,16 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
         }
     }
 
-    vn::graphics::ChainDesc options;
+    vn::graphics::BuiltinPipelineDesc options;
     options.camera  = view->camera();
     options.content = view->scene();
     // Forward-only overlay content (Deferred default demo): handed to the
     // build so it composites the content depth-on over the deferred-lit
-    // result instead of floating on top (see ChainDesc::transparent).
+    // result instead of floating on top (see BuiltinPipelineDesc::transparent).
     if (transparent != nullptr) {
         options.transparent = std::move(transparent);
     }
-    // THE SKY IS THE CHAIN'S BACKGROUND, not content of either scene (see ChainDesc::background): it is declared
+    // THE SKY IS THE CHAIN'S BACKGROUND, not content of either scene (see BuiltinPipelineDesc::background): it is declared
     // here without a map, because the cube map is streamed in later (installContent -> setBackgroundMap). A
     // background drawn as CONTENT would be re-programmed by the Deferred G-buffer pass, framed by the shadow fit and
     // measured into the content's bounding box - all of them wrong for a world-sized environment
@@ -1438,10 +1439,10 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
     // demo; set options.fps.enabled = false to turn it off.
     options.fps.enabled         = true;
     options.fps.pixel_ratio     = render_control->devicePixelRatio();
-    // THE BUILD APPLIES ITS ROWS (see PassChain::build -> apply), so it obeys the rule a single row obeys: wait for the
+    // THE BUILD APPLIES ITS ROWS (see vn::graphics::BuiltinPipeline::build -> apply), so it obeys the rule a single row obeys: wait for the
     // frame in flight first. A build that lands mid-frame is refused and answers null - the whole chain, not one row.
     (void)engine->waitForFrame(std::chrono::milliseconds(250));
-    auto pipeline               = vn::graphics::PassChain::build(engine, options);
+    auto pipeline               = vn::graphics::BuiltinPipeline::build(engine, options);
     if (pipeline == nullptr) {
         return;
     }
@@ -1482,7 +1483,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
         // The G-buffer the builder created, reached through the pipeline handle: the previews declare
         // the one image they sample (target + attachment) instead of a name plus an index — the same
         // wire the builder's producer promised as a whole target.
-        auto* gbuffer    = pipeline->offscreenTarget();
+        auto* gbuffer    = pipeline->target(vn::graphics::BuiltinPipeline::kGBufferTarget);
         preview_source   = vn::intrusive_ptr<vn::graphics::RenderTarget>(gbuffer);
         // A PASS IS KEYED BY (owner, name): four previews that share one name are ONE row, and the last
         // declaration stated wins - which is how only the last attachment ever reached the frame. One name per
@@ -1864,7 +1865,7 @@ void DemoScene::installContent(const DemoCubeImages& images)
                              Vec3d(0.5, 0.5, 0.5));
     }
 
-    // THE SKY IS THE CHAIN'S BACKGROUND (see ChainDesc::background): installing the map is ONE statement, and it
+    // THE SKY IS THE CHAIN'S BACKGROUND (see BuiltinPipelineDesc::background): installing the map is ONE statement, and it
     // turns the chain's background pass on with it - no pass is registered, no scene edited and no chain rebuilt for
     // one texture. The pass existed since the build, disabled, so the first second draws no sky at all (the deferred
     // shading's debug grey) instead of an unbound sampler.
@@ -1879,9 +1880,9 @@ void DemoScene::installContent(const DemoCubeImages& images)
             if (engine != nullptr) {
                 (void)engine->waitForFrame(std::chrono::milliseconds(250));
             }
-            if (!chain->setBackgroundMap(sky) && engine != nullptr) {
+            if (!vn::graphics::BuiltinPipeline::setBackgroundMap(*chain, sky) && engine != nullptr) {
                 (void)engine->waitForFrame(std::chrono::milliseconds(250));
-                (void)chain->setBackgroundMap(sky);
+                (void)vn::graphics::BuiltinPipeline::setBackgroundMap(*chain, sky);
             }
         }
     }

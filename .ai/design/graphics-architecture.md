@@ -132,7 +132,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | Extension point | Decision site (the one place the new value is written) | Propagation rule |
 |---|---|---|
 | A **pass kind** | `DrawKind.hpp`'s `DrawKind` | `grep -rn 'DrawKind::' src` - the plan's validation and describe, the kind → node mapping (`SessionShape.cpp`), the frame value's expansion, each pass class, and the backend's frame compiler and recorder; a new node class follows `FullscreenPass.cpp` |
-| A **pass stage** | `PassStage.hpp` (and `passStageOrder`'s switch) | the preset recipes that place passes (`ChainBuilder.cpp`), and the pass whose stage it is |
+| A **pass stage** | `PassStage.hpp` (and `passStageOrder`'s switch) | the preset recipes that place passes (`BuiltinPipeline.cpp`), and the pass whose stage it is |
 | A **topology** | `Topology.hpp` (and `isTriangleTopology`) | `TriangleStream.hpp`'s `triangleCountOf` / `triangleCorners`, each backend's mapping (vk `StateMapping.hpp`), and "one pipeline per enum value" |
 | A **built-in view mode** | `ShadingMode.hpp` | the switch in `PassChain::setShadingMode`, and the program it selects in `BuiltinShaders.cpp` (a new GLSL text is registered there) |
 | A **pixel format** | `RenderTarget.hpp`'s `ColorFormat` / `DepthFormat` | `grep -rn 'ColorFormat::\|DepthFormat::' src` - each backend's format table (vk `TargetObjects.cpp` and its support mask), `Readback.cpp`'s two width tables, vk `ContentImages.cpp`'s `formatOf` |
@@ -355,11 +355,12 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 | # | Feature | Notes |
 |---|---|---|
-| F9 | Building a chain | `PassChain::build(engine, ChainDesc)`: builds the passes, registers them, returns a handle. |
+| F9 | Building a chain | `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`: the built-in recipe - it states its passes on a `PassChain` and returns the handle. `PassChain` itself is composed by the host. |
 | F10 | Unregistration | Chain destruction hands the registered passes back to the engine; the engine dies first ⇒ the handle is invalid and the chain idles. |
-| F11 | Picture facts | `draws(scene)` / `presentingPass()` / `offscreenTarget()` / `compositeTarget()`. |
-| F12 | Runtime switches | `setShadingMode` / `setGizmoVisible` / `setStatsVisible` / `resize`. |
+| F11 | Picture facts | `draws(scene)` / `presentingPass()` / `picturePass()` / `target(name)` (a recipe's names are its public constants: `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`). |
+| F12 | Runtime switches | `setShadingMode` / `setOverlayVisible(role, on)` / `resize`. |
 | F13 | overlay | role + content + pass; `overlayPass(role)` / `overlayContent(role)`; a third overlay changes no class. |
+| F14 | Composition | `addPass` / `apply` / `setWindowPass` / `setPicturePass` / `addTarget` / `addOwnedScene` / `rebindContent`: a host builds and maintains its own chain without the recipe. |
 
 ### 3.4 One frame
 
@@ -409,19 +410,28 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | `RenderBackendRegistry::diagnostics()` | The registry's own route: where a refused registration is reported (a load-time event has no engine) |
 | `isRenderBackendAbiCompatible(abi)` / `vineRenderBackendAbi()` | The rule and the handshake a loader asks before it trusts a module (2.16) |
 
-### 4.3 `PassChain`
+### 4.3 `PassChain` and `BuiltinPipeline`
+
+`PassChain` is the chain a host composes; `BuiltinPipeline` is the two built-in recipes over it and keeps no runtime
+state of its own.
 
 | Interface | Purpose |
 |---|---|
-| `static build(engine, ChainDesc)` | Build and register a chain |
-| `isValid()` | Whether the engine is still alive |
-| `draws(scene)` | Whether this chain draws that scene |
-| `presentingPass()` | The pass that presents to the window |
-| `offscreenTarget()` / `compositeTarget()` | Offscreen targets |
-| `resize(w, h, ratio)` | Target and overlay layout |
-| `setShadingMode()` / `shadingMode()` / `shadingPath()` | Shading mode |
-| `setGizmoVisible()` / `setStatsVisible()` | Overlay switches |
-| `overlayPass(role)` / `overlayContent(role)` / `setOverlayVisible(role, on)` | Overlay queries/switches |
+| `PassChain(registry, diagnostics[, scope])` | The chain's registration scope (null = the chain itself) |
+| `addPass(desc[, role])` / `apply()` | Declare the passes, then commit them as one plan |
+| `setWindowPass(name)` / `presentingPass()` | What presents the picture to the window |
+| `setPicturePass(name)` / `picturePass()` | What turns geometry into the picture - the pass a mode overrides |
+| `addTarget(name, target)` / `target(name)` | Named targets, sized by `resize()` |
+| `addOwnedScene(scene)` / `publishContent()` | The scenes the chain owns (a background, a transparent layer) |
+| `rebindContent(previous, replacement)` | Restates every pass that draws that content |
+| `isValid()` / `draws(scene)` | Whether the engine is alive / whether this chain draws that scene |
+| `resize(w, h, ratio)` | Every named target, then the overlays' layout |
+| `setShadingMode()` / `shadingMode()` | What the picture means (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
+| `overlayPass(role)` / `overlayContent(role)` / `setOverlayVisible(role, on)` / `isOverlayVisible(role)` | Overlay queries and switches |
+| `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
+| `BuiltinPipeline::effectivePath(desc)` | Which chain a request assembles (a Deferred request with a non-Lit mode builds Forward) |
+| `BuiltinPipeline::kMainRole` / `kShadowRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` | The recipe's public vocabulary |
+| `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together) |
 
 ### 4.4 `SceneView` / `RenderArea`
 

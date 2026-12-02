@@ -714,7 +714,7 @@ and `applyPlan` is the only entry point. The division into steps, and each step'
 `../decisions/ADR-2026-11-12-adopt-graphics-next.md` and `../decisions/ADR-2026-11-12-snapshot-takes-over-collection.md`.
 Only F10 (prototypes and instances, a separate experiment) is unlanded: it is a new capability, gated on measurement as §9.2's gap says, and not built up front.
 **The shape of a pass declaration**: `PassChain` collects declarations only and submits them in one `apply()` (validating the whole plan), and the host may name the
-scope (`PassChain::build(engine, desc, owner)`) so that a rebuild updates in place; `DemoScene`, the chain presets and the tests all go through `applyPlan`.
+scope (`BuiltinPipeline::build(engine, desc, owner)`) so that a rebuild updates in place; `DemoScene`, the chain presets and the tests all go through `applyPlan`.
 
 ## 10. References
 

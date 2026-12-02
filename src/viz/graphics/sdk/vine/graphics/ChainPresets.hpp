@@ -27,7 +27,7 @@ class ShaderProgram;
  *   normal with roughness and metallic beside it (1), emission with occlusion (2) and the view position (3). The
  *   packing is shaders/vine_gbuffer.glsl; it matches the backend's per-material block and view-space light ABI.
  * - The program - and the GLSL it is built from - is owned by the SDK (see BuiltinShaders.hpp); callers may still
- *   override it through ChainDesc::gbuffer_program.
+ *   override it through BuiltinPipelineDesc::gbuffer_program.
  *
  * @return The geometry program.
  */
@@ -40,7 +40,7 @@ class ShaderProgram;
  *   lights (directional / point / spot, positions and directions in view space) from the light block at binding 6 -
  *   the same block the forward program reads, and the same BRDF (shaders/vine_brdf.glsl).
  * - The program - and the GLSL it is built from - is owned by the SDK (see BuiltinShaders.hpp); callers may still
- *   override it through ChainDesc::lighting_program.
+ *   override it through BuiltinPipelineDesc::lighting_program.
  *
  * @return The lighting program (fragment stage only).
  */
@@ -63,7 +63,7 @@ class ShaderProgram;
  * @details
  * - One of the TWO light-camera derivations the built-in shadow pass uses: a directional light through this
  *   orthographic fit, a spot through @ref spotShadowMatrix's perspective one. A point light has neither (its shadow
- *   is six faces; backlog S6), so a chain built by PassChain::build never casts one.
+ *   is six faces; backlog S6), so a chain built by BuiltinPipeline::build never casts one.
  * - Orthographic, looking along @p light's direction, framing @p bounds: the eye is pulled back past the box along
  *   the light, the window covers the box's diagonal (a sphere of that radius fits every orientation, so the fit does
  *   not have to know which way the light comes from), and the depth range reaches from in front of the box to well

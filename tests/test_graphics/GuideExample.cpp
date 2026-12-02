@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <utility>
 
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Light.hpp>
@@ -158,10 +159,10 @@ bool guideHelloTriangle(void* window_handle, int width, int height, double dpr)
     if (!engine->device()->initialize()) { return false; }
     if (!engine->initialize()) { return false; }
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.content = scene;
     options.camera  = camera.get();
-    auto pipeline = PassChain::build(engine.get(), options);
+    auto pipeline = BuiltinPipeline::build(engine.get(), options);
     if (pipeline == nullptr) { return false; }
 
     pipeline->resize(width, height, dpr);

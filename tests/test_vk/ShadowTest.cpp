@@ -314,7 +314,7 @@ makeQuad(float x0, float x1, float z)
  *   validation layer reports exactly that at every draw ("writes to output Location 0 but there is no
  *   VkRenderingInfo::pColorAttachments[0]"), and the picture looks unchanged because the write is discarded. Stating a
  *   DIFFERENT program (a position-only stage, say) would place geometry with a second copy of the transform.
- * - It is the same pair `ChainBuilder::buildShadowPass` states (`PassDesc::program_override`), so a case here draws a
+ * - It is the same pair `BuiltinPipelineBuilder::buildShadowPass` states (`PassDesc::program_override`), so a case here draws a
  *   depth map the way a host's shadow chain does.
  *
  * @param pass The map pass whose program is stated (borrowed; its target is a depth-only render target).
@@ -341,7 +341,7 @@ void useDepthProgram(PassDraw& pass)
     draw.attachment_policy            = AttachmentPolicy{}; // clears the depth (the only attachment)
     draw.state.depth                  = DepthPolicy::TestAndWrite;
     draw.selection                    = selection;
-    // THE PASS OVERRIDE the chain states too (see ChainBuilder::buildShadowPass): a depth map has no colour
+    // THE PASS OVERRIDE the chain states too (see BuiltinPipelineBuilder::buildShadowPass): a depth map has no colour
     // attachment, so the content's own program is not what this pass draws with.
     useDepthProgram(draw);
     draw.packets.push_back(sceneDraw(std::make_shared<const std::vector<DrawItem>>(std::move(commands))));
@@ -419,7 +419,7 @@ struct Scene {
     shadow_pass.target = scene.map.get();
     shadow_pass.attachment_policy = AttachmentPolicy{}; // clears the depth (the only attachment)
     shadow_pass.state.depth = DepthPolicy::TestAndWrite;
-    // THE PASS' PROGRAM IS THE ENGINE'S DEPTH ONE, exactly as `ChainBuilder::buildShadowPass` states it (see
+    // THE PASS' PROGRAM IS THE ENGINE'S DEPTH ONE, exactly as `BuiltinPipelineBuilder::buildShadowPass` states it (see
     // `useDepthProgram`): a map has no colour attachment, so the content's own program - whose fragment stage writes
     // location 0 - describes a write nobody receives, and the layer says so at every draw.
     useDepthProgram(shadow_pass);

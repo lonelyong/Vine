@@ -35,9 +35,9 @@ This file defines the current design of graphics rendering: targets, MSAA, image
 2.4 **Colour goes into types**: `Colorf` linear light, `Color` sRGB encoding, one named pair of conversions.
 2.5 **Shading is a thin interface**: GLSL source + typed entry points; `ShaderAbi` is the only contract between C++ and GLSL.
 2.6 **A shadow is an ordinary pass**: the light declares it, the chain builds a depth-only pass, there is no engine-level shadow subsystem.
-2.7 **Four homes for the shadow**: the request is on the light (`Light::setCastShadow` + `ShadowSettings`), the identity on the image (`RenderTarget::setShadowOf` and `setProducerViewProjection`, the plan only copies it into `CompiledPass::shadow`), the convention in the built-in ABI (`VineShadowBlock` and the shadow terms, an optional variant), the composition in the preset (`ChainBuilder`'s recipe). The engine core's `PassDesc` has no shadow field (see D5).
+2.7 **Four homes for the shadow**: the request is on the light (`Light::setCastShadow` + `ShadowSettings`), the identity on the image (`RenderTarget::setShadowOf` and `setProducerViewProjection`, the plan only copies it into `CompiledPass::shadow`), the convention in the built-in ABI (`VineShadowBlock` and the shadow terms, an optional variant), the composition in the preset (`BuiltinPipeline`'s recipe). The engine core's `PassDesc` has no shadow field (see D5).
 
-  **The built-in shadow pipeline's capability boundary** (the one `PassChain::build` builds, not the pass model's ceiling):
+  **The built-in shadow pipeline's capability boundary** (the one `BuiltinPipeline::build` builds, not the pass model's ceiling):
   - **One image**: each chain builds one shadow map, serving **one light** — the first enabled, `isCastingShadow`, buildable directional or spot light in the content. A second casting light gets no map.
   - **Two light cameras**: a directional light uses an orthographic fit (`directionalShadowMatrix`), a spot light a perspective fit (eye at the light position, cone angle = outer cone angle × 1.02, `spotShadowMatrix`); both exits are the same `VineShadowBlock` (one matrix), shading does not branch.
   - **Point lights unsupported**: a point light's shadow is six faces of the same map, and today's ABI has no multi-matrix / cube, so `setCastShadow` on a point light never builds a pass in this pipeline (backlog S6).
@@ -319,7 +319,7 @@ tone curve: a lit value above 1 clips there.
 
 A picture needs an answer for "what does a ray that reached nothing see", and that answer is not geometry: a sky is not
 lit, not shadowed, not measured and not occluded. The SDK states it as a pair - `skyboxProgram()` for the text and
-`skyboxRenderState()` for the state - and a chain declares it (`ChainDesc::background`), so no host has to remember the
+`skyboxRenderState()` for the state - and a chain declares it (`BuiltinPipelineDesc::background`), so no host has to remember the
 invariants between the two halves.
 
 - **The camera decides the picture, not the box.** The vertex stage removes the camera's translation from
@@ -342,7 +342,7 @@ invariants between the two halves.
   (`G7`).
 - **A declared background is a structural choice on the Deferred path**: its test needs the G-buffer's depth, so the
   lit result is baked into the off-screen composite first - the same rule transparent content already follows.
-- **The environment may arrive late.** The map and the pass' enabled flag are one answer (`PassChain::setBackgroundMap`),
+- **The environment may arrive late.** The map and the pass' enabled flag are one answer (`BuiltinPipeline::setBackgroundMap`),
   so installing a streamed cube map costs one call and re-registers nothing.
 - Boundary: the pair states what a background IS; where it enters the frame, and which depth it tests against, is the
   chain's (stage `Transparent`, one order step earlier than any other pass of it). A host drawing its own background
@@ -430,7 +430,7 @@ two had already declared the target filled), and the second silenced a report a 
 | F23 | Transparency | TWO INPUTS, ONE RULE: the magnitude is the drawable's `opacity` × the material's own alpha × the base map's alpha, and the material's `AlphaMode` says what that product means (Opaque ignores it, Mask thresholds it, Blend uses it as the output alpha) - sorting and shading read the same pair (`graphics-material.md` §2.7). Blending is not a pipeline constant: `blendEnable` is baked false and switched per draw through `VK_EXT_extended_dynamic_state3` (`StateCommands`), and a draw in the transparent queue that authored no blend resolves to the default pair ENABLED (`resolveRenderState(..., transparent)`) - so the classification the sort used is the one that opens the blend. |
 | F24 | Shadows | `Light::setCastShadow` + `ShadowSettings{resolution, bias}`; the light camera is derived by `directionalShadowMatrix` (orthographic) / `spotShadowMatrix` (perspective). **One map per chain, one light (the first buildable directional or spot light)**, point lights unsupported (see 2.7). |
 | F26 | Line width | `StateNode::setLineWidth` / `RenderPass::setLineWidthOverride`: the width of **line primitives** (`Topology::Lines`), framebuffer pixels, dynamic state (`vkCmdSetLineWidth`) so no rebuild; `wideLines` is a required device feature, the limit is the device's `lineWidthRange` (`Capabilities::limits.max_line_width`), the floor 1.0. It does **not** widen `PolygonMode::Line` wireframe edges. |
-| F29 | Background | `ChainDesc::background` (`BackgroundOptions{map, world_to_map}`): the chain builds the SDK's unit direction box, its material, its scene and its pass; the pass is `skybox` at stage `Transparent` order `-1` (after the shading, before the transparent content), keeps its target, tests depth and writes none. A null map builds the row DISABLED, and `PassChain::setBackgroundMap(map)` / `backgroundPass()` are the install and the switch. |
+| F29 | Background | `BuiltinPipelineDesc::background` (`BackgroundOptions{map, world_to_map}`): the chain builds the SDK's unit direction box, its material, its scene and its pass; the pass is `skybox` at stage `Transparent` order `-1` (after the shading, before the transparent content), keeps its target, tests depth and writes none. A null map builds the row DISABLED, and `BuiltinPipeline::setBackgroundMap(map)` / `pass(BuiltinPipeline::kBackgroundRole)` are the install and the switch. |
 | F30 | Background program + state | `skyboxProgram()` (direction lookup at the far plane, centred on the eye, scaled to an orthographic window) and `skyboxRenderState()` (`DepthState{test, !write, LessEqual}` + `CullMode::Front`). A host that draws its own sky states both; the chain's background states them for it. |
 
 
@@ -472,9 +472,9 @@ two had already declared the target filled), and the second silenced a report a 
 
 | Interface | Purpose |
 |---|---|
-| `ChainDesc::background` (`std::optional<BackgroundOptions>`) | Declares the picture's background; unset draws none |
+| `BuiltinPipelineDesc::background` (`std::optional<BackgroundOptions>`) | Declares the picture's background; unset draws none |
 | `BackgroundOptions::map` / `world_to_map` | The environment, and the rotation from world directions to the frame it is authored in |
-| `PassChain::backgroundPass()` / `setBackgroundMap()` | The pass (its enabled flag IS "drawn"), and the one live switch (map + enable together) |
+| `PassChain::pass(BuiltinPipeline::kBackgroundRole)` / `setBackgroundMap()` | The pass (its enabled flag IS "drawn"), and the one live switch (map + enable together) |
 | `skyboxProgram()` / `skyboxRenderState()` | The program and the state a background is drawn with - one pair, never one half |
 | `kFarClipZ` (`ShaderAbi.hpp`) | The clip z that means "behind everything" |
 
@@ -515,7 +515,7 @@ two had already declared the target filled), and the second silenced a report a 
 | N5 | `Sampler` is a cache key: its fields must be finite; NaN makes the cache miss every frame. |
 | N6 | The material's alpha mode and the drawable's opacity are the two halves of one rule: the mode says how alpha is USED, the opacity is its magnitude - never substitute one for the other (`graphics-material.md` N5), and do not read the mode as "the material's own alpha": Opaque ignores the material's alphas, Mask thresholds them, Blend multiplies them into the output. |
 | N7 | Changing one `ShaderAbi` block layout / location means changing C++ and GLSL together. |
-| N8 | Shadow-casting lights are directional and spot (orthographic / perspective light cameras, the same 2D depth map, the same `VineShadowBlock`); **each chain has only one map** — a second casting light gets no map; a point light needs a six-face cube, and `setCastShadow` on a point light builds no pass. The three reasons for not building (second casting light / point light / this path produces no lighting) are reported separately by `ChainBuilder::reportRequestedShadows`, see 2.7 and backlog S6. CSM / PCSS are not done. |
+| N8 | Shadow-casting lights are directional and spot (orthographic / perspective light cameras, the same 2D depth map, the same `VineShadowBlock`); **each chain has only one map** — a second casting light gets no map; a point light needs a six-face cube, and `setCastShadow` on a point light builds no pass. The three reasons for not building (second casting light / point light / this path produces no lighting) are reported separately by `BuiltinPipelineBuilder::reportRequestedShadows`, see 2.7 and backlog S6. CSM / PCSS are not done. |
 | N9 | The dynamic state a pipeline declares must cover every item the commands write; an item written but not declared takes the create-info baked value (silently). |
 | N10 | Dynamic state cannot change an enable: switches such as `depthBiasEnable` stay in the pipeline and must be fixed together with the state list, not left to the commands alone. |
 | N11 | Alpha-to-coverage is not stated: a Mask fragment on a multisampled target keeps binary edges. On this backend it is ONE switch (`vkCmdSetAlphaToCoverageEnableEXT`, dynamic under the EDS3 floor), so the obstacle is not the backend - coverage is derived from the fragment's first colour output, which is the material's fact (`graphics-material.md` N6, backlog `T58`). |
@@ -577,7 +577,7 @@ two had already declared the target filled), and the second silenced a report a 
 - How to detect it: the background pass' `content` is the picture's scene; the scene root's `depth()` / `cullMode()`
   are not `skyboxRenderState()`'s; or a pass that walks the picture's content lists an object thousands of units
   across.
-- How to prevent it: declare it (`ChainDesc::background`) instead of drawing it, and when a host must draw its own,
+- How to prevent it: declare it (`BuiltinPipelineDesc::background`) instead of drawing it, and when a host must draw its own,
   apply the program and the state together (`R5`).
 
 ## 7. Rejected Options

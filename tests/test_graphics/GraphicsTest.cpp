@@ -1,3 +1,4 @@
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/AutoTransform.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Camera.hpp>
@@ -133,22 +134,22 @@ bool drawsToWindow(vn::graphics::RenderPass* pass, vn::graphics::Camera* camera)
 /**
  * @brief Builds a chain for @p view and adopts it: the two steps a host does for a view.
  *
- * A view no longer carries a recipe - a chain IS the recipe (see PassChain::build and
+ * A view no longer carries a recipe - a chain IS the recipe (see BuiltinPipeline::build and
  * SceneView::setChain) - so a test that wants "this view, drawn this way" states the options here and hands the
  * result over. The description is given the view's own camera and scene, which is what every caller in the app
  * does: the view owns both, the chain owns the passes.
  *
  * @param view    View the chain is built for; it adopts the result.
  * @param engine  Engine the passes are registered on.
- * @param options The build options (chain, mode, overlays; see ChainDesc).
+ * @param options The build options (chain, mode, overlays; see BuiltinPipelineDesc).
  * @return The chain that was built and adopted; null when the build refused @p options.
  */
-intrusive_ptr<PassChain> buildFor(SceneView& view, RenderEngine* engine, const ChainDesc& options = {})
+intrusive_ptr<PassChain> buildFor(SceneView& view, RenderEngine* engine, const BuiltinPipelineDesc& options = {})
 {
-    ChainDesc desc                    = options;
+    BuiltinPipelineDesc desc                    = options;
     desc.camera                       = view.camera();
     desc.content                      = view.scene();
-    intrusive_ptr<PassChain> pipeline = PassChain::build(engine, desc);
+    intrusive_ptr<PassChain> pipeline = BuiltinPipeline::build(engine, desc);
     if (pipeline != nullptr) {
         view.setChain(pipeline);
     }
@@ -5513,7 +5514,7 @@ TEST(SceneViewTest, ResizingTellsTheCameraTheShapeOfThePictureItDraws)
 
 TEST(SceneViewTest, AViewDrawsThePipelineItAdopted)
 {
-    // A view holds no recipe: a chain IS the recipe (built by PassChain::build, which is where the options
+    // A view holds no recipe: a chain IS the recipe (built by BuiltinPipeline::build, which is where the options
     // live) and a view only adopts one (SceneView::setChain). So "this view presents a picture" is that two
     // steps and nothing else - before them there is no pass at all, after them exactly the pass that was built.
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
@@ -5548,10 +5549,10 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
 
     auto other = intrusive_ptr<Scene>(new Scene());
 
-    ChainDesc desc;
+    BuiltinPipelineDesc desc;
     desc.camera   = view->camera();
     desc.content  = other;
-    auto pipeline = PassChain::build(engine.get(), desc, view.get());
+    auto pipeline = BuiltinPipeline::build(engine.get(), desc, view.get());
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "building a chain is not a mistake";
 
@@ -5562,10 +5563,10 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
 
     // A second chain built for yet another scene: the same mistake in the same episode is said once.
     auto      third = intrusive_ptr<Scene>(new Scene());
-    ChainDesc second_desc;
+    BuiltinPipelineDesc second_desc;
     second_desc.camera  = view->camera();
     second_desc.content = third;
-    view->setChain(PassChain::build(engine.get(), second_desc, view.get()));
+    view->setChain(BuiltinPipeline::build(engine.get(), second_desc, view.get()));
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "one episode, one message";
 
     // The view's content catches up with the chain it adopted (setScene rebinds the window pass): the wire is right,
@@ -5574,10 +5575,10 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
     ASSERT_TRUE(view->chain()->draws(view->scene().get()));
 
     auto      fourth = intrusive_ptr<Scene>(new Scene());
-    ChainDesc third_desc;
+    BuiltinPipelineDesc third_desc;
     third_desc.camera  = view->camera();
     third_desc.content = fourth;
-    view->setChain(PassChain::build(engine.get(), third_desc, view.get()));
+    view->setChain(BuiltinPipeline::build(engine.get(), third_desc, view.get()));
     EXPECT_EQ(engine->diagnosticCount(), 2u) << "a break after a good frame is a new problem";
 }
 
@@ -5690,12 +5691,12 @@ TEST(SceneViewViewportTest, ADefaultBuildIsTheBehaviourBeforeAnyOptions)
     auto pipeline = buildFor(*view, engine.get());
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 1u);
-    EXPECT_EQ(pipeline->shadingPath(), ShadingPath::Forward);
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "forward = it draws no G-buffer";
     EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Lit);
-    EXPECT_EQ(pipeline->gizmo(), nullptr);
-    EXPECT_EQ(pipeline->fpsOverlay(), nullptr);
-    EXPECT_FALSE(pipeline->isGizmoVisible());
-    EXPECT_FALSE(pipeline->isStatsVisible());
+    EXPECT_EQ(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    EXPECT_EQ(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
+    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kGizmoRole));
+    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
     // A full viewport is what "no viewport" already means: the pass is left without one, so the default path is
     // byte-for-byte the chain it was before viewports existed.
     ASSERT_NE(pipeline->presentingPass(), nullptr);
@@ -5717,7 +5718,7 @@ TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
         return names;
     };
 
-    ChainDesc both;
+    BuiltinPipelineDesc both;
     both.gizmo.source_camera = view->camera();
     both.fps.enabled         = true;
     auto pipeline            = buildFor(*view, engine.get(), both);
@@ -5725,20 +5726,20 @@ TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
 
     // Window pass + the two overlays, and both are visible as soon as they exist.
     EXPECT_EQ(pass_names(), (std::vector<String>{ u8"main", u8"axis_gizmo", u8"fps_overlay" }));
-    EXPECT_NE(pipeline->gizmo(), nullptr);
-    EXPECT_NE(pipeline->fpsOverlay(), nullptr);
-    EXPECT_TRUE(pipeline->isGizmoVisible());
-    EXPECT_TRUE(pipeline->isStatsVisible());
+    EXPECT_NE(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    EXPECT_NE(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
+    EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kGizmoRole));
+    EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
 
     // Dropping an overlay from the options takes its pass away: the next build is a different chain, and the one
     // it replaced takes its own registrations with it.
-    ChainDesc readout_only;
+    BuiltinPipelineDesc readout_only;
     readout_only.fps.enabled = true;
     pipeline                 = buildFor(*view, engine.get(), readout_only);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(pass_names(), (std::vector<String>{ u8"main", u8"fps_overlay" }));
-    EXPECT_EQ(pipeline->gizmo(), nullptr);
-    EXPECT_TRUE(pipeline->isStatsVisible());
+    EXPECT_EQ(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
 
     // ... and one build with no overlays leaves exactly the window pass.
     pipeline = buildFor(*view, engine.get());
@@ -5752,20 +5753,20 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto view   = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
-    ChainDesc with_readout;
+    BuiltinPipelineDesc with_readout;
     with_readout.fps.enabled = true;
     auto pipeline            = buildFor(*view, engine.get(), with_readout);
     ASSERT_NE(pipeline, nullptr);
 
-    RenderPass* const readout = pipeline->fpsOverlayPass();
+    RenderPass* const readout = pipeline->overlayPass(BuiltinPipeline::kStatsRole);
     ASSERT_NE(readout, nullptr);
 
     for (int i = 0; i < 10; ++i) {
-        EXPECT_TRUE(pipeline->setStatsVisible(false));
-        EXPECT_FALSE(pipeline->isStatsVisible());
+        EXPECT_TRUE(pipeline->setOverlayVisible(BuiltinPipeline::kStatsRole, false));
+        EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
         EXPECT_FALSE(readout->isEnabled());
-        EXPECT_TRUE(pipeline->setStatsVisible(true));
-        EXPECT_TRUE(pipeline->isStatsVisible());
+        EXPECT_TRUE(pipeline->setOverlayVisible(BuiltinPipeline::kStatsRole, true));
+        EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
         EXPECT_TRUE(readout->isEnabled());
     }
 
@@ -5779,16 +5780,16 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
         desc.enabled  = false;
         ASSERT_TRUE(pipeline->restate(desc));
     }
-    EXPECT_FALSE(pipeline->isStatsVisible());
+    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
 
     // A chain that has no readout says so - once - instead of silently doing nothing.
     auto              bare        = buildFor(*view, engine.get());
     const std::size_t diagnostics = engine->diagnosticCount();
     ASSERT_NE(bare, nullptr);
-    EXPECT_FALSE(bare->setStatsVisible(true));
-    EXPECT_FALSE(bare->setGizmoVisible(true));
+    EXPECT_FALSE(bare->setOverlayVisible(BuiltinPipeline::kStatsRole, true));
+    EXPECT_FALSE(bare->setOverlayVisible(BuiltinPipeline::kGizmoRole, true));
     EXPECT_EQ(engine->diagnosticCount(), diagnostics + 1u) << "one episode, one report (the second call is quiet)";
-    EXPECT_FALSE(bare->isStatsVisible());
+    EXPECT_FALSE(bare->isOverlayVisible(BuiltinPipeline::kStatsRole));
 }
 
 // 关掉的档不会因为一次重建又自己亮起来：重建是从**配方**建的（新 pass 天生 enabled），所以"使用者最后一次
@@ -5801,23 +5802,23 @@ TEST(SceneViewViewportTest, AHiddenOverlayIsHiddenOnTheChainItWasStatedOnAndNowh
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto view   = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.fps.enabled = true;
 
     auto pipeline = buildFor(*view, engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
-    ASSERT_TRUE(pipeline->isStatsVisible());
+    ASSERT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
 
-    EXPECT_TRUE(pipeline->setStatsVisible(false));
-    EXPECT_FALSE(pipeline->isStatsVisible());
-    ASSERT_NE(pipeline->fpsOverlayPass(), nullptr);
-    EXPECT_FALSE(pipeline->fpsOverlayPass()->isEnabled());
+    EXPECT_TRUE(pipeline->setOverlayVisible(BuiltinPipeline::kStatsRole, false));
+    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    ASSERT_NE(pipeline->overlayPass(BuiltinPipeline::kStatsRole), nullptr);
+    EXPECT_FALSE(pipeline->overlayPass(BuiltinPipeline::kStatsRole)->isEnabled());
 
     // 一条新链（同样的选项）是亮着的，而被关掉的那条链原样留着 —— "关过"是它自己的状态。
     auto rebuilt = buildFor(*view, engine.get(), options);
     ASSERT_NE(rebuilt, nullptr);
-    EXPECT_TRUE(rebuilt->isStatsVisible()) << "重建是按选项建的：链不知道使用者关过什么";
-    EXPECT_FALSE(pipeline->isStatsVisible()) << "被关掉的那条链没有被动过";
+    EXPECT_TRUE(rebuilt->isOverlayVisible(BuiltinPipeline::kStatsRole)) << "重建是按选项建的：链不知道使用者关过什么";
+    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole)) << "被关掉的那条链没有被动过";
     EXPECT_EQ(view->chain(), rebuilt.get());
 }
 
@@ -5832,22 +5833,22 @@ TEST(SceneViewViewportTest, AddingAnOverlayIsABuildOptionAndShowingItIsNot)
     auto pipeline = buildFor(*view, engine.get());
     ASSERT_NE(pipeline, nullptr);
     ASSERT_EQ(engine->passCount(), 1u);
-    EXPECT_FALSE(pipeline->isStatsVisible());
+    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
 
     // 这条链没有读数，所以"要一个"是**另建一条**：多一条 pass，多一次建链。旧的句柄先放掉，这样 pass 表里只有
     // 新的那条链（放掉的那条析构时把自己的 pass 摘掉）。
     pipeline = nullptr;
-    ChainDesc with_readout;
+    BuiltinPipelineDesc with_readout;
     with_readout.fps.enabled = true;
     auto readout             = buildFor(*view, engine.get(), with_readout);
     ASSERT_NE(readout, nullptr);
     EXPECT_EQ(engine->passCount(), 2u);
-    EXPECT_TRUE(readout->isStatsVisible());
+    EXPECT_TRUE(readout->isOverlayVisible(BuiltinPipeline::kStatsRole));
 
     // 从这里开始又是旗标了：再也不会建链。"还是同一条管线"不能拿地址比（放掉的那条会把内存还回去，下一条可能正好落在
     // 那个地址上 —— 弱身份断言就是这样错的），所以这里拿住句柄比对象。
-    EXPECT_TRUE(readout->setStatsVisible(false));
-    EXPECT_TRUE(readout->setStatsVisible(true));
+    EXPECT_TRUE(readout->setOverlayVisible(BuiltinPipeline::kStatsRole, false));
+    EXPECT_TRUE(readout->setOverlayVisible(BuiltinPipeline::kStatsRole, true));
     EXPECT_EQ(view->chain(), readout.get());
     EXPECT_EQ(engine->passCount(), 2u);
 }
@@ -6121,7 +6122,7 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
     // first, because while it is held the replaced chain keeps its own passes registered (its destructor is what
     // unregisters them) and the pass count below would be measuring the wrong thing.
     pipeline = nullptr;
-    ChainDesc with_readout;
+    BuiltinPipelineDesc with_readout;
     with_readout.fps.enabled = true;
     auto rebuilt             = buildFor(*view, engine.get(), with_readout);
     ASSERT_NE(rebuilt, nullptr);
@@ -6133,24 +6134,24 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
 // 所以这一档期间链条按**前向**建（配方字段不动），于是四档在两条配方上都能画出来。切档因此是**一次重建**
 // （链条变了），回到 Lit 再建回延迟；这与"同一链条上换档零重建"是两条规则，各钉一条。
 // 延迟选项 + 非 Lit 档：模式是**几何阶段**的覆盖，而延迟链画的最后一步是全屏光照（没有几何可着色）——所以这一档
-// 期间链按**前向**建（选项字段不动，`shadingPath()` 记的是**实际建成的**那条链），回到 Lit 就再建回延迟。这是
-// "选项 → 链"的一次性决定（PassChain::effectivePath），与"同一条链上换档零重建"是两条规则，各钉一条。
+// 期间链按**前向**建（选项字段不动；建成的链画不画 G-buffer 就是"实际建成的"那条链的证据），回到 Lit 就再建回延迟。
+// 这是"选项 → 链"的一次性决定（BuiltinPipeline::effectivePath），与"同一条链上换档零重建"是两条规则，各钉一条。
 TEST(SceneViewViewportTest, ANonLitModeOnADeferredRecipeBuildsTheForwardChain)
 {
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto view   = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.path  = ShadingPath::Deferred;
     options.mode  = ShadingMode::Unlit;
     auto pipeline = buildFor(*view, engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
 
     // 选项还是用户写的那个（Deferred），建成的链是前向：没有离屏目标、没有 G-buffer，画面由那条几何 pass 直接产出。
-    EXPECT_EQ(pipeline->shadingPath(), ShadingPath::Forward) << "记的是实际建成的链，不是选项里写的那个";
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "记的是实际建成的链，不是选项里写的那个";
     EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Unlit);
-    EXPECT_EQ(pipeline->offscreenTarget(), nullptr) << "非 Lit 档不需要 G-buffer";
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "非 Lit 档不需要 G-buffer";
     RenderPass* const window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
     ASSERT_NE(window->programOverride(), nullptr) << "画面由这条 pass 用无光照程序产出";
@@ -6167,8 +6168,8 @@ TEST(SceneViewViewportTest, ANonLitModeOnADeferredRecipeBuildsTheForwardChain)
     options.mode  = ShadingMode::Lit;
     auto deferred = buildFor(*view, engine.get(), options);
     ASSERT_NE(deferred, nullptr);
-    EXPECT_EQ(deferred->shadingPath(), ShadingPath::Deferred);
-    EXPECT_NE(deferred->offscreenTarget(), nullptr) << "Lit 档回到延迟：G-buffer 是它的输入";
+    EXPECT_NE(deferred->target(BuiltinPipeline::kGBufferTarget), nullptr) << "Lit 档回到延迟：G-buffer 是它的输入";
+    EXPECT_NE(deferred->target(BuiltinPipeline::kGBufferTarget), nullptr) << "Lit 档回到延迟：G-buffer 是它的输入";
     RenderPass* const lit = deferred->presentingPass();
     ASSERT_NE(lit, nullptr);
     EXPECT_EQ(lit->programOverride(), nullptr);
@@ -6183,19 +6184,19 @@ TEST(SceneViewViewportTest, ANonLitModeOnADeferredRecipeBuildsTheForwardChain)
 }
 
 // 链条没变时换档**不重建**（延迟配方 + 非 Lit 档之间的切换都在前向链条上）。
-// 链没变时换档**不重建**（延迟选项 + 非 Lit 档之间：链都是那条前向的几何链，`shadingPath()` 说了这件事）。
+// 链没变时换档**不重建**（延迟选项 + 非 Lit 档之间：链都是那条前向的几何链，没有 G-buffer 就是证据）。
 TEST(SceneViewViewportTest, SwitchingBetweenNonLitModesOnADeferredRecipeKeepsTheChain)
 {
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto view   = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.path  = ShadingPath::Deferred;
     options.mode  = ShadingMode::Unlit;
     auto pipeline = buildFor(*view, engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
-    ASSERT_EQ(pipeline->shadingPath(), ShadingPath::Forward);
+    ASSERT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
 
     const std::size_t passes = engine->passCount();
 
@@ -6218,7 +6219,7 @@ TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto view   = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.gizmo.source_camera = view->camera();
     options.fps.enabled         = true;
     auto pipeline               = buildFor(*view, engine.get(), options);
@@ -6258,8 +6259,8 @@ TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
     EXPECT_FALSE(window->hasViewport());
 
     // The overlays land inside the AREA (they anchor to the corner of their area, in device pixels).
-    ASSERT_NE(pipeline->fpsOverlay(), nullptr);
-    const Viewport readout = pipeline->fpsOverlayPass()->viewport();
+    ASSERT_NE(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
+    const Viewport readout = pipeline->overlayPass(BuiltinPipeline::kStatsRole)->viewport();
     EXPECT_GT(readout.width, 0);
     EXPECT_LE(readout.x + readout.width, 1280 * 2);
     EXPECT_LE(readout.y + readout.height, 720 * 2);
@@ -6346,7 +6347,7 @@ TEST(SceneViewViewportTest, ALayoutStepNeverRunsWhileTheViewIsTornDown)
     int calls = 0;
     view->addSurfaceResizeHandler([&calls](int, int) { ++calls; });
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.gizmo.source_camera = view->camera();
     ASSERT_NE(buildFor(*view, engine.get(), options), nullptr);
     EXPECT_EQ(calls, 1) << "adopting a chain sizes it at once: that is a geometry event, and a step is due";
@@ -6367,17 +6368,17 @@ TEST(SceneViewViewportTest, TheOverlayBoxSitsInTheAreaCorner)
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto view   = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.gizmo.source_camera = view->camera();
     auto pipeline               = buildFor(*view, engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
-    ASSERT_NE(pipeline->gizmo(), nullptr);
+    ASSERT_NE(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
 
     view->resize(400, 300, 1.0);
 
     // The default gizmo still sits in the bottom-left corner of the surface with its 16 px margin: a full
     // viewport must not move anything.
-    const Viewport box = pipeline->gizmoPass()->viewport();
+    const Viewport box = pipeline->overlayPass(BuiltinPipeline::kGizmoRole)->viewport();
     EXPECT_EQ(box.x, 16);
     EXPECT_EQ(box.y, 300 - 16 - kAxisGizmoBoxSize);
     EXPECT_EQ(box.width, kAxisGizmoBoxSize);
@@ -7457,10 +7458,10 @@ TEST(PassChainTest, ForwardPathBuildsWindowPass)
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera  = cam.get();
     options.content = content;
-    auto pipeline   = PassChain::build(engine.get(), options);
+    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
 
     ASSERT_NE(pipeline, nullptr);
     ASSERT_NE(pipeline->presentingPass(), nullptr);
@@ -7477,7 +7478,7 @@ TEST(PassChainTest, ForwardPathBuildsWindowPass)
     EXPECT_EQ(plan.passes[0].target, nullptr) << "no target: the window";
     EXPECT_TRUE(plan.passes[0].clears_color);
     EXPECT_EQ(engine->contentOf(pipeline->presentingPass()), content.get());
-    EXPECT_EQ(pipeline->offscreenTarget(), nullptr);
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
 }
 
 /**
@@ -7512,13 +7513,13 @@ TEST(PassChainTest, DroppingTheChainUnregistersItsPasses)
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
     {
-        ChainDesc opts;
+        BuiltinPipelineDesc opts;
         opts.camera           = cam.get();
         opts.content          = content;
         opts.path             = ShadingPath::Deferred;
         opts.offscreen_width  = 64;
         opts.offscreen_height = 64;
-        auto pipeline         = PassChain::build(engine.get(), opts);
+        auto pipeline         = BuiltinPipeline::build(engine.get(), opts);
         ASSERT_NE(pipeline, nullptr);
         EXPECT_EQ(engine->passCount(), 2u); // G-buffer + lighting
         EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
@@ -7547,10 +7548,10 @@ TEST(PassChainTest, AChainOutlivingItsEngineNeitherHoldsNorCallsIntoIt)
         auto owner = intrusive_ptr<RenderEngine>(new RenderEngine());
         engine     = owner.get();
 
-        ChainDesc desc;
+        BuiltinPipelineDesc desc;
         desc.camera  = cam.get();
         desc.content = content;
-        pipeline     = PassChain::build(engine, desc);
+        pipeline     = BuiltinPipeline::build(engine, desc);
         ASSERT_NE(pipeline, nullptr);
 
         EXPECT_TRUE(pipeline->isValid());
@@ -7563,7 +7564,7 @@ TEST(PassChainTest, AChainOutlivingItsEngineNeitherHoldsNorCallsIntoIt)
     // would have reached, and each one asks the lease first.
     EXPECT_FALSE(pipeline->setShadingMode(ShadingMode::Wireframe))
         << "a declaration is restated through the engine's plan: with the engine gone there is no table to state it in";
-    EXPECT_FALSE(pipeline->setGizmoVisible(true)) << "no gizmo was built; the refusal has nobody to report to";
+    EXPECT_FALSE(pipeline->setOverlayVisible(BuiltinPipeline::kGizmoRole, true)) << "no gizmo was built; the refusal has nobody to report to";
     pipeline.reset(); // unregistering its passes is a no-op: the engine took them with it
 }
 
@@ -7582,20 +7583,20 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera  = cam.get();
     options.content = content;
 
     // Nothing asked for: nothing to report.
-    ASSERT_NE(PassChain::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     EXPECT_TRUE(reported.empty());
 
     content->addLight(Light::createDirectional());
-    ASSERT_NE(PassChain::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     EXPECT_TRUE(reported.empty()) << "a light that casts no shadow asks for nothing";
 
     content->lights().front()->setCastShadow(true);
-    auto forward = PassChain::build(engine.get(), options);
+    auto forward = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(forward, nullptr);
     // The FORWARD path HONOURS the request (S2b): the shadow pass is built and the content pass
     // declares its map as an input, so there is nothing to report. Whether that shadow then reaches
@@ -7604,7 +7605,7 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     // "declares no vn_shadow_map" content refusal).
     EXPECT_TRUE(reported.empty()) << "the forward path builds the shadow pass, so it has nothing to report";
     EXPECT_NE(forward->presentingPass(), nullptr);
-    EXPECT_EQ(forward->offscreenTarget(), nullptr);
+    EXPECT_EQ(forward->target(BuiltinPipeline::kGBufferTarget), nullptr);
 
     // THE SHADOW IS AN INPUT LIKE ANY OTHER, and the frame table says so: while the map was stated by object
     // alone, a reader of the table could not see that 'main' samples it at all (T56).
@@ -7621,22 +7622,22 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     // the host its picture is unshadowed while it is shadowed, i.e. the one thing a diagnostic must
     // not do.
     reported.clear();
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera           = cam.get();
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 64;
     opts.offscreen_height = 64;
-    auto deferred         = PassChain::build(engine.get(), opts);
+    auto deferred         = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(deferred, nullptr);
     EXPECT_TRUE(reported.empty()) << "the deferred path built the shadow, so it has nothing to report";
-    EXPECT_NE(deferred->offscreenTarget(), nullptr);
+    EXPECT_NE(deferred->target(BuiltinPipeline::kGBufferTarget), nullptr);
 
     // A host-supplied lighting program is the one case left: the shading is theirs, so the shadow map
     // they would not read is not built, and that IS reported.
     reported.clear();
     opts.lighting_program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
-    ASSERT_NE(PassChain::build(engine.get(), opts), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), opts), nullptr);
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported[0].severity, DiagnosticSeverity::Warning);
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
@@ -7645,7 +7646,7 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     // A disabled light asks for nothing, even with the flag still set.
     reported.clear();
     content->lights().front()->setEnabled(false);
-    ASSERT_NE(PassChain::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     EXPECT_TRUE(reported.empty());
 }
 
@@ -7662,7 +7663,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera  = cam.get();
     options.content = content;
 
@@ -7674,7 +7675,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     content->addLight(sun);
     content->addLight(fill);
 
-    ASSERT_NE(PassChain::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     ASSERT_EQ(reported.size(), 1u) << "one report, and it is about the SECOND caster";
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
     EXPECT_NE(reported[0].message.find(u8"ONE shadow map"), vn::String::npos);
@@ -7688,7 +7689,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     point->setCastShadow(true);
     content->addLight(point);
 
-    ASSERT_NE(PassChain::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_NE(reported[0].message.find(u8"point light(s) cast nothing"), vn::String::npos);
     EXPECT_NE(reported[0].message.find(u8"backlog S6"), vn::String::npos);
@@ -7706,7 +7707,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     content->addLight(second);
     content->addLight(point_light);
 
-    ASSERT_NE(PassChain::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
     EXPECT_EQ(reported.size(), 2u) << "the second caster and the point caster are separate reasons";
 }
 
@@ -7740,7 +7741,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     sun->setShadowResolution(64);
     content->addLight(sun);
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera           = cam.get();
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
@@ -7748,7 +7749,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     opts.offscreen_height = 32;
     // The handle is HELD: dropping it unregisters its passes (PassChain's RAII), so a test that
     // measured a dropped chain would measure an empty frame.
-    auto pipeline         = PassChain::build(engine.get(), opts);
+    auto pipeline         = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(pipeline, nullptr);
     ASSERT_EQ(engine->passCount(), 3u) << "shadow + G-buffer + lighting (which IS the window pass "
                                           "while nothing is composited over it)";
@@ -7830,10 +7831,10 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
     sun->setShadowResolution(64);
     content->addLight(sun);
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera  = cam.get();
     options.content = content;
-    auto pipeline   = PassChain::build(engine.get(), options);
+    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 2u) << "shadow + the content pass (which IS the window pass)";
 
@@ -7891,10 +7892,10 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     spot->setShadowResolution(64);
     content->addLight(spot);
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera  = cam.get();
     options.content = content;
-    auto pipeline   = PassChain::build(engine.get(), options);
+    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 2u) << "shadow + the content pass (which IS the window pass)";
 
@@ -7937,7 +7938,7 @@ TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
     auto gbuf_prog  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
     auto light_prog = intrusive_ptr<ShaderProgram>(new ShaderProgram());
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera           = cam.get();
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
@@ -7946,7 +7947,7 @@ TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
     opts.gbuffer_program  = gbuf_prog;
     opts.lighting_program = light_prog;
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
 
     ASSERT_NE(pipeline, nullptr);
     // G-buffer (order < 0) + fullscreen lighting window pass (order 0).
@@ -7975,7 +7976,7 @@ TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
     EXPECT_EQ(window->programOverride(), nullptr) << "lighting 是 fullscreen pass：程序在它自己的 program 上";
     EXPECT_EQ(static_cast<FullscreenPass*>(window)->program(), light_prog.get());
 
-    RenderTarget* gbuffer = pipeline->offscreenTarget();
+    RenderTarget* gbuffer = pipeline->target(BuiltinPipeline::kGBufferTarget);
     ASSERT_NE(gbuffer, nullptr);
     EXPECT_EQ(gbuffer->width(), 640);
     EXPECT_EQ(gbuffer->height(), 360);
@@ -8091,10 +8092,10 @@ TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
     engine->setDevice(backend);
     ASSERT_TRUE(engine->initialize()) << "a frame runs nothing until the engine is initialized";
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera  = cam.get();
     options.content = content;
-    ASSERT_NE(PassChain::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
 
     // The G-buffer of a deferred chain is a target a later pass can declare; here it stands in
     // for any producer's output.
@@ -8238,14 +8239,14 @@ TEST(PassChainTest, DeferredPresetFallsBackToBuiltinPrograms)
 
     // No programs supplied: the build supplies its built-in temporary
     // G-buffer geometry + deferred-lighting programs.
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera           = cam.get();
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 640;
     opts.offscreen_height = 360;
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
 
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 2u);
@@ -8262,10 +8263,10 @@ TEST(PassChainTest, DeferredPathRefusesWithoutContent)
     auto cam    = intrusive_ptr<Camera>(new Camera());
 
     // A Deferred main pass needs a content scene to fill its G-buffer.
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera   = cam.get();
     opts.path     = ShadingPath::Deferred;
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
 
     EXPECT_EQ(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 0u);
@@ -8553,7 +8554,7 @@ TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
     auto overlay = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera           = cam.get();
     opts.content          = content;
     opts.transparent      = overlay;
@@ -8561,7 +8562,7 @@ TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
     opts.offscreen_width  = 640;
     opts.offscreen_height = 360;
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
 
     ASSERT_NE(pipeline, nullptr);
     // G-buffer + lighting INTO the composite + forward transparent + present:
@@ -8572,8 +8573,8 @@ TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
 
     // Both off-screen stages exist: the G-buffer (sampled by the lighting) and
     // the composite (baked off-screen, then presented to the window).
-    RenderTarget* gbuffer   = pipeline->offscreenTarget();
-    RenderTarget* composite = pipeline->compositeTarget();
+    RenderTarget* gbuffer   = pipeline->target(BuiltinPipeline::kGBufferTarget);
+    RenderTarget* composite = pipeline->target(BuiltinPipeline::kCompositeTarget);
     ASSERT_NE(gbuffer, nullptr);
     ASSERT_NE(composite, nullptr);
     EXPECT_NE(composite, gbuffer);
@@ -8595,14 +8596,14 @@ TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
     const auto& inputs = present->inputs();
     ASSERT_EQ(inputs.size(), 1u);
     EXPECT_EQ(inputs.front().kind(), ImageInput::Kind::Target) << "the wire is the object the recipe holds";
-    EXPECT_EQ(inputs.front().target(), pipeline->compositeTarget());
+    EXPECT_EQ(inputs.front().target(), pipeline->target(BuiltinPipeline::kCompositeTarget));
 
     // Sizing is creator-maintained for both off-screen targets together.
     pipeline->resize(1280, 720, 1.0);
-    EXPECT_EQ(pipeline->offscreenTarget()->width(), 1280);
-    EXPECT_EQ(pipeline->compositeTarget()->width(), 1280);
-    EXPECT_EQ(pipeline->offscreenTarget()->height(), 720);
-    EXPECT_EQ(pipeline->compositeTarget()->height(), 720);
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget)->width(), 1280);
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kCompositeTarget)->width(), 1280);
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget)->height(), 720);
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kCompositeTarget)->height(), 720);
 }
 
 /**
@@ -8626,7 +8627,7 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     auto cam     = intrusive_ptr<Camera>(new Camera());
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera      = cam.get();
     opts.content     = content;
     opts.transparent = overlay;
@@ -8635,11 +8636,11 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     // the shape an asset that streams in needs - see BackgroundOptions).
     opts.background  = BackgroundOptions{};
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 3u) << "main + background + forward transparent: one pass per drawing step";
 
-    RenderPass* sky = pipeline->backgroundPass();
+    RenderPass* sky = pipeline->overlayPass(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr) << "a declared background is a pass of the chain";
 
     // A BACKGROUND IS NOT CONTENT: its own scene, so no pass that walks the picture's content (and no query on its
@@ -8705,7 +8706,7 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera           = cam.get();
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
@@ -8713,40 +8714,40 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     opts.offscreen_height = 64;
     opts.background       = BackgroundOptions{};
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 4u) << "G-buffer + lighting (into the composite) + background + present";
 
-    ASSERT_NE(pipeline->compositeTarget(), nullptr) << "a background that tests depth needs the composite";
-    ASSERT_NE(pipeline->offscreenTarget(), nullptr);
+    ASSERT_NE(pipeline->target(BuiltinPipeline::kCompositeTarget), nullptr) << "a background that tests depth needs the composite";
+    ASSERT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
 
-    RenderPass* sky = pipeline->backgroundPass();
+    RenderPass* sky = pipeline->overlayPass(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr);
     const PassDesc declaration = sky->declaration();
     // The composite owns no depth of its own, so the edge says whose depth the sky tests: the G-buffer's, exactly as the
     // lighting and the transparent passes state it.
     ASSERT_TRUE(declaration.depth_view.has_value());
-    EXPECT_EQ(declaration.depth_view->target(), pipeline->offscreenTarget());
-    EXPECT_EQ(declaration.target.target.get(), pipeline->compositeTarget());
+    EXPECT_EQ(declaration.depth_view->target(), pipeline->target(BuiltinPipeline::kGBufferTarget));
+    EXPECT_EQ(declaration.target.target.get(), pipeline->target(BuiltinPipeline::kCompositeTarget));
 
     // THE ENVIRONMENT ARRIVES LATER: one statement installs it, and it turns the pass on with it.
     auto cube = intrusive_ptr<CubeMap>(new CubeMap(4, PixelFormat::Rgba8Unorm));
-    EXPECT_TRUE(pipeline->setBackgroundMap(cube));
+    EXPECT_TRUE(BuiltinPipeline::setBackgroundMap(*pipeline, cube));
     EXPECT_TRUE(sky->isEnabled());
     // ... and removing it turns the pass off, so what is sampled and what is drawn cannot disagree.
-    EXPECT_TRUE(pipeline->setBackgroundMap(nullptr));
+    EXPECT_TRUE(BuiltinPipeline::setBackgroundMap(*pipeline, nullptr));
     EXPECT_FALSE(sky->isEnabled());
 
     // A CHAIN THAT DECLARED NONE HAS NOTHING TO INSTALL INTO: the refusal is the answer a host can act on, not a
     // silently ignored call.
-    ChainDesc bare;
+    BuiltinPipelineDesc bare;
     bare.camera  = cam.get();
     bare.content = content;
     bare.path    = ShadingPath::Deferred;
-    auto without = PassChain::build(engine.get(), bare);
+    auto without = BuiltinPipeline::build(engine.get(), bare);
     ASSERT_NE(without, nullptr);
-    EXPECT_EQ(without->backgroundPass(), nullptr);
-    EXPECT_FALSE(without->setBackgroundMap(cube));
+    EXPECT_EQ(without->overlayPass(BuiltinPipeline::kBackgroundRole), nullptr);
+    EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*without, cube));
 }
 
 /**
@@ -8763,7 +8764,7 @@ TEST(PassChainTest, TheRecipeIsAWrittenDeclarationAndThePlanSaysSo)
     auto overlay = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera           = cam.get();
     opts.content          = content;
     opts.transparent      = overlay;
@@ -8771,7 +8772,7 @@ TEST(PassChainTest, TheRecipeIsAWrittenDeclarationAndThePlanSaysSo)
     opts.offscreen_width  = 640;
     opts.offscreen_height = 360;
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(pipeline, nullptr);
 
     const FrameTable plan = engine->frameTable();
@@ -8807,7 +8808,7 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera              = cam.get();
     opts.content             = content;
     opts.path                = ShadingPath::Forward;
@@ -8815,14 +8816,14 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
     opts.gizmo.box_size      = 96;
     opts.fps.enabled         = true;
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(pipeline, nullptr);
 
-    // Two handles per overlay, and they answer different questions (see PassChain::gizmo/gizmoPass).
-    AxisGizmo* const  gizmo        = pipeline->gizmo();
-    FpsOverlay* const readout      = pipeline->fpsOverlay();
-    RenderPass* const gizmo_pass   = pipeline->gizmoPass();
-    RenderPass* const readout_pass = pipeline->fpsOverlayPass();
+    // Two handles per overlay, and they answer different questions (see PassChain::overlayContent / overlayPass).
+    AxisGizmo* const  gizmo        = obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
+    FpsOverlay* const readout      = obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole));
+    RenderPass* const gizmo_pass   = pipeline->overlayPass(BuiltinPipeline::kGizmoRole);
+    RenderPass* const readout_pass = pipeline->overlayPass(BuiltinPipeline::kStatsRole);
     ASSERT_NE(gizmo, nullptr);
     ASSERT_NE(readout, nullptr);
     ASSERT_NE(gizmo_pass, nullptr);
@@ -9028,11 +9029,11 @@ TEST(PassChainTest, ForwardPresetWithTransparentContentStacksDepthOnPass)
     auto overlay = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera      = cam.get();
     options.content     = content;
     options.transparent = overlay;
-    auto pipeline       = PassChain::build(engine.get(), options);
+    auto pipeline       = BuiltinPipeline::build(engine.get(), options);
 
     ASSERT_NE(pipeline, nullptr);
     // Main order-0 window content pass + order-1 transparent content pass.
@@ -9041,7 +9042,7 @@ TEST(PassChainTest, ForwardPresetWithTransparentContentStacksDepthOnPass)
     EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
     EXPECT_EQ(engine->contentOf(pipeline->presentingPass()), content.get());
     // Forward composites nothing off-screen: no composite target.
-    EXPECT_EQ(pipeline->compositeTarget(), nullptr);
+    EXPECT_EQ(pipeline->target(BuiltinPipeline::kCompositeTarget), nullptr);
 }
 
 TEST(RenderPassTest, DepthStyleIsExplicitAndIndependentOfClear)
@@ -9112,17 +9113,17 @@ TEST(PassChainTest, GizmoOverlayConfiguredOnPreset)
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera              = cam.get();
     opts.content             = content;
     opts.gizmo.source_camera = cam.get();
     opts.gizmo.pixel_ratio   = 2.0;
     opts.gizmo.box_size      = 128;
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
 
     ASSERT_NE(pipeline, nullptr);
-    ASSERT_NE(pipeline->gizmo(), nullptr);
+    ASSERT_NE(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
     // Window pass + the gizmo HUD pass.
     EXPECT_EQ(engine->passCount(), 2u);
     EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
@@ -9141,7 +9142,7 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
     auto gbuf_prog  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
     auto light_prog = intrusive_ptr<ShaderProgram>(new ShaderProgram());
 
-    ChainDesc opts;
+    BuiltinPipelineDesc opts;
     opts.camera              = cam.get();
     opts.content             = content;
     opts.path                = ShadingPath::Deferred;
@@ -9153,15 +9154,15 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
     opts.gizmo.pixel_ratio   = 2.0;
     opts.gizmo.box_size      = 128;
 
-    auto pipeline = PassChain::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(pipeline, nullptr);
-    RenderTarget* gbuffer = pipeline->offscreenTarget();
+    RenderTarget* gbuffer = pipeline->target(BuiltinPipeline::kGBufferTarget);
     ASSERT_NE(gbuffer, nullptr);
-    AxisGizmo* gizmo = pipeline->gizmo();
+    AxisGizmo* gizmo = obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
     ASSERT_NE(gizmo, nullptr);
     // The overlay's BOX is stated on the pass that draws it (a declaration, see PassDesc): the content object
     // computes it from the surface size, the pass states it, and this is where a reader sees what the frame does.
-    RenderPass* const gizmo_pass = pipeline->gizmoPass();
+    RenderPass* const gizmo_pass = pipeline->overlayPass(BuiltinPipeline::kGizmoRole);
     ASSERT_NE(gizmo_pass, nullptr);
 
     // ONE call states the surface size the host HAS (logical - the number Qt reports and the number a
@@ -12507,19 +12508,19 @@ TEST(ContentLayersTest, ARecipeStampsItsMaskOnEveryContentPassButNotOnTheOverlay
     auto cam = intrusive_ptr<Camera>(new Camera());
     setupLookAtCamera(*cam);
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera              = cam.get();
     options.content             = content;
     options.layer_mask          = 1u << 1;
     options.gizmo.source_camera = cam.get();
 
-    auto pipeline = PassChain::build(engine.get(), options);
+    auto pipeline = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
 
     std::size_t content_passes = 0;
     std::size_t overlay_passes = 0;
     for (const PassRow& pass : engine->frameTable().passes) {
-        if (pass.pass == pipeline->gizmoPass()) {
+        if (pass.pass == pipeline->overlayPass(BuiltinPipeline::kGizmoRole)) {
             EXPECT_EQ(pass.layer_mask, kAllLayers) << "an overlay is UI: the content selection must not hide it";
             ++overlay_passes;
             continue;
@@ -13808,11 +13809,11 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
 
     auto view = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
-    ChainDesc request;
+    BuiltinPipelineDesc request;
     request.camera              = view->camera();
     request.content             = view->scene();
     request.gizmo.source_camera = view->camera(); // the overlay whose box the resize re-lays out
-    intrusive_ptr<PassChain> pipeline = PassChain::build(engine.get(), request, view.get());
+    intrusive_ptr<PassChain> pipeline = BuiltinPipeline::build(engine.get(), request, view.get());
     ASSERT_NE(pipeline, nullptr);
     view->setChain(pipeline);
     view->resize(320, 240, 1.0); // the first layout: nothing is in flight, so nothing to wait for

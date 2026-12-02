@@ -64,6 +64,58 @@
         <translation>控制台</translation>
     </message>
     <message>
+        <source>Deferred</source>
+        <translation>延迟</translation>
+    </message>
+    <message>
+        <source>Deferred: G-buffer + one fullscreen lighting pass (Lit only)</source>
+        <translation>延迟：G-buffer + 一次全屏光照（仅实面）</translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <translation>前向</translation>
+    </message>
+    <message>
+        <source>Forward: draw the content straight into the lit image (default)</source>
+        <translation>前向：内容直接画进光照图像（默认）</translation>
+    </message>
+    <message>
+        <source>Pipeline</source>
+        <translation>管线</translation>
+    </message>
+    <message>
+        <source>Features</source>
+        <translation>特性</translation>
+    </message>
+    <message>
+        <source>Shadows</source>
+        <translation>阴影</translation>
+    </message>
+    <message>
+        <source>Shadows: on/off (planned; not implemented yet)</source>
+        <translation>阴影：开/关（规划中，尚未实现）</translation>
+    </message>
+    <message>
+        <source>Anti-aliasing</source>
+        <translation>抗锯齿</translation>
+    </message>
+    <message>
+        <source>Anti-aliasing: on/off (planned; not implemented yet)</source>
+        <translation>抗锯齿：开/关（规划中，尚未实现）</translation>
+    </message>
+    <message>
+        <source>This shading mode is a feature of the forward pipeline: switch the pipeline to Forward first</source>
+        <translation>该着色模式属于前向管线：请先切换到“前向”。</translation>
+    </message>
+    <message>
+        <source>Not implemented yet: shadows are a planned feature (see the backlog)</source>
+        <translation>尚未实现：阴影是规划中的特性（见 backlog）。</translation>
+    </message>
+    <message>
+        <source>Not implemented yet: anti-aliasing is a planned feature (see the backlog)</source>
+        <translation>尚未实现：抗锯齿是规划中的特性（见 backlog）。</translation>
+    </message>
+    <message>
         <source>Display</source>
         <translation>显示</translation>
     </message>
@@ -240,8 +292,8 @@
         <translation>没有执行上下文</translation>
     </message>
     <message>
-        <source>This mode did not take effect: the graphics layer refused the rebuild (see the diagnostics)</source>
-        <translation>这一档没能生效：图形层拒绝了这次重建（见诊断）</translation>
+        <source>The change did not take effect: the graphics layer refused the rebuild (see the diagnostics)</source>
+        <translation>更改未生效：图形层拒绝了这次重建（见诊断）</translation>
     </message>
     <message>
         <source>Turn logging to the console on or off</source>
@@ -260,8 +312,8 @@
         <translation>用户 I/O 未就绪</translation>
     </message>
     <message>
-        <source>View</source>
-        <translation>视图</translation>
+        <source>Render</source>
+        <translation>渲染</translation>
     </message>
     <message>
         <source>Vine help</source>

@@ -21,6 +21,7 @@
 #include <vine/appfw/gui/VisualUserIO.hpp>
 
 #include <vine/graphics/ShadingMode.hpp>
+#include <vine/graphics/ShadingPath.hpp>
 
 #include <vine/logging/Log.hpp>
 
@@ -82,18 +83,25 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd)
 {
     auto* bar = wnd->ribbonBar();
 
-    // The View tab is the shell's display half. A shading mode is a base capability of any presentation with a 3D
+    // The Render tab is the shell's display half. A shading mode is a base capability of any presentation with a 3D
     // area (gui::View3D), not a document type's feature: the commands live in this shared plugin, and a target without
     // an area refuses at dispatch (with no view shown, NeedsView greys the buttons out).
+    // The id and role stay `vine.tab.view` / RibbonTabRole::View: they are the anchor a product tab places beside, so
+    // only the visible title changed.
     auto* view_tab = new vn::appfw::gui::RibbonTab();
     view_tab->setId(u8"vine.tab.view");
     view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
-    view_tab->setTitle(vn::appfw::translate("app_shell", "View"));
+    view_tab->setTitle(vn::appfw::translate("app_shell", "Render"));
     bar->addTab(view_tab);
-    auto* display_group = new vn::appfw::gui::RibbonGroup();
-    display_group->setId(u8"view.display");
-    display_group->setTitle(vn::appfw::translate("app_shell", "Display"));
-    view_tab->addGroup(display_group);
+    auto* pipeline_group = new vn::appfw::gui::RibbonGroup();
+    pipeline_group->setId(u8"view.pipeline");
+    pipeline_group->setTitle(vn::appfw::translate("app_shell", "Pipeline"));
+    view_tab->addGroup(pipeline_group);
+
+    auto* feature_group = new vn::appfw::gui::RibbonGroup();
+    feature_group->setId(u8"view.features");
+    feature_group->setTitle(vn::appfw::translate("app_shell", "Features"));
+    view_tab->addGroup(feature_group);
 
     auto* plugin_tab = new vn::appfw::gui::RibbonTab();
     plugin_tab->setId(u8"vine.tab.plugins");
@@ -117,20 +125,32 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd)
     help_group->setTitle(vn::appfw::translate("app_shell", "Help"));
     help_tab->addGroup(help_group);
 
-    // One button per mode. The checked state is "which mode is the target area's request in" and is read from the
-    // dispatch target (isCurrentShadingMode), so switching documents or running a command moves the highlight instead
-    // of the button remembering a mode that may be stale. The icons are this plugin's own resources (res/res.qrc,
-    // prefix /icons); they moved here with the commands.
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Lit"), u8":/icons/shading_lit.svg", kShadingModeLitCommand,
+    // TWO DIMENSIONS, two groups. The pipeline is structural (Forward / Deferred); everything in Features is a
+    // property of a pipeline. The five shading modes are features of the FORWARD pipeline, so the manager greys them
+    // while the requested path is Deferred (RenderPipelineCommand::availability). The last two are PLANNED features:
+    // their commands answer NotApplicable everywhere, so the buttons are visible as goals and never pretend to work.
+    // The checked state is read from the dispatch target (isCurrentShadingMode / isCurrentRenderPath), so switching
+    // documents or running a command moves the highlight instead of the button remembering a stale state.
+    addCommandButton(pipeline_group, vn::appfw::translate("app_shell", "Forward"), u8":/icons/pipeline_forward.svg", kPipelineForwardCommand,
+                     [] { return isCurrentRenderPath(vn::graphics::ShadingPath::Forward); });
+    addCommandButton(pipeline_group, vn::appfw::translate("app_shell", "Deferred"), u8":/icons/pipeline_deferred.svg", kPipelineDeferredCommand,
+                     [] { return isCurrentRenderPath(vn::graphics::ShadingPath::Deferred); });
+
+    addCommandButton(feature_group, vn::appfw::translate("app_shell", "Lit"), u8":/icons/shading_lit.svg", kShadingModeLitCommand,
                      [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Lit); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Flat"), u8":/icons/shading_flat.svg", kShadingModeFlatCommand,
+    addCommandButton(feature_group, vn::appfw::translate("app_shell", "Flat"), u8":/icons/shading_flat.svg", kShadingModeFlatCommand,
                      [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Flat); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Unlit"), u8":/icons/shading_unlit.svg", kShadingModeUnlitCommand,
+    addCommandButton(feature_group, vn::appfw::translate("app_shell", "Unlit"), u8":/icons/shading_unlit.svg", kShadingModeUnlitCommand,
                      [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Unlit); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Normals"), u8":/icons/shading_normals.svg", kShadingModeNormalsCommand,
+    addCommandButton(feature_group, vn::appfw::translate("app_shell", "Normals"), u8":/icons/shading_normals.svg", kShadingModeNormalsCommand,
                      [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Normals); });
-    addCommandButton(display_group, vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", kShadingModeWireframeCommand,
+    addCommandButton(feature_group, vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", kShadingModeWireframeCommand,
                      [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Wireframe); });
+
+    // The planned features sit apart from the shipped ones, so the separator is also the honest split.
+    feature_group->addSeparator();
+    addCommandButton(feature_group, vn::appfw::translate("app_shell", "Shadows"), u8":/icons/shadows.svg", kShadowsCommand);
+    addCommandButton(feature_group, vn::appfw::translate("app_shell", "Anti-aliasing"), u8":/icons/anti_aliasing.svg", kAntiAliasingCommand);
 
     addCommandButton(plugin_group, vn::appfw::translate("app_shell", "Plugin information"), u8":/icons/show_plugins.svg", u8"show_plugins");
     addCommandButton(plugin_group, vn::appfw::translate("app_shell", "Render backends"), u8":/icons/show_plugins.svg", u8"show_render_backends");

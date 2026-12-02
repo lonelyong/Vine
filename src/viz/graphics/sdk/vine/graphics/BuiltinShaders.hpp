@@ -166,7 +166,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> gbufferGeometryProgram();
  *   whose sampler matches the coordinates its data carries.
  *
  * @note
- * - The chain that declares a background (`ChainDesc::background`) builds the box, the material and the pass, and
+ * - The chain that declares a background (`BuiltinPipelineDesc::background`) builds the box, the material and the pass, and
  *   states this program and this state itself - a host only reaches for the pair when it draws its own background.
  *
  * @return The vertex + fragment program (fresh per call).

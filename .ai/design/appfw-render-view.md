@@ -29,7 +29,7 @@ Both sides need one clear division.
 
 ### 1.4 One-paragraph conclusion
 
-`RenderControl` gives the host a 3D area; `Viewer` turns the host's request (`ViewerOptions`) into one `PassChain` and adopts it on the `SceneView`; a host that wants to go deeper calls `PassChain::build()` + `view()->setChain()` itself, and the higher layer stands down once the lower one appears.
+`RenderControl` gives the host a 3D area; `Viewer` turns the host's request (`ViewerOptions`) into one `PassChain` and adopts it on the `SceneView`; a host that wants to go deeper calls `BuiltinPipeline::build()` + `view()->setChain()` itself, and the higher layer stands down once the lower one appears.
 
 ## 2. Design Points
 
@@ -41,7 +41,8 @@ Both sides need one clear division.
 | `SurfaceWindow` (the private implementation) | the native `QWindow`, the `RenderEngine`, the `SceneView`, the `Viewer`; the attach rules, deferred resize, Qt events → view input | keeps no second copy of the surface or size facts |
 | `RenderArea` (graphics layer) | one area's presentation declaration, size and target; it only **resolves** the declaration | builds no chain, creates no view, guesses no default pass |
 | `SceneView` (graphics layer) | camera, content scene, manipulators, 2D groups and input, **the chain it adopted** (a strong reference) | owns no recipe and no surface |
-| `PassChain` (graphics layer) | one chain's passes, offscreen targets, overlays and the built `ChainDesc`; it hands the passes back to the engine when destroyed | owns no engine (a lease) and no view |
+| `PassChain` (graphics layer) | its passes, its named targets, the overlays' content, and the scenes it publishes; it hands the passes back to the engine when destroyed | owns no engine (a lease), no view, and no “built-in” meaning |
+| `BuiltinPipeline` (graphics layer) | the two built-in recipes, as functions over a chain; no runtime state between calls | owns no chain and no picture |
 | `Viewer` (appfw) | **one area's request** (`ViewerOptions`) plus building, adopting, declaring and carrying run-time choices across a rebuild | owns no presentation (`isActive()` reads the area) and no view |
 | `RenderEngine` (graphics layer) | the device, the pass slots, the frame scheduling | knows neither views nor chains |
 
@@ -52,7 +53,7 @@ Both sides need one clear division.
 **The fast layer** (`RenderControl` / `Viewer`): `viewerOptions()` / `setViewerOptions()` / `setShadingMode()` / `release(view)` / `view()` / `isActive()` / `takeArea()`.
 `ViewerOptions` is a value: `path`, `mode`, `gizmo` / `stats`, `offscreen_width/height`, `layer_mask`.
 
-**The low level** (the graphics SDK): `PassChain::build(engine, desc)`, `view()->setChain(chain)`, `surface()->present(pass)`, `view()->setManipulator(...)`.
+**The low level** (the graphics SDK): `BuiltinPipeline::build(engine, desc)` for one of the two built-in pictures, or a `PassChain` of the host's own (`addPass` / `apply`); then `view()->setChain(chain)`, `surface()->present(pass)`, `view()->setManipulator(...)`.
 
 **The standing-down rule**: once the host declares its own main pass on the area, `Viewer::isActive()` is false and `takeArea()` builds no default chain; `release(view)` hands the view back to the host.
 Once the lower level appears, the higher one stops deciding for it.
@@ -100,7 +101,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 ### 3.1.3 F3 Rebuild only when the recipe changes
 
 - **Behaviour**: `ViewerOptions` is a build request; one change = one chain build.
-  A `ShadingMode` the chain can already express is just one override through `PassChain::setShadingMode()`; overlay visibility is `setGizmoVisible()` / `setStatsVisible()`.
+  A `ShadingMode` the chain can already express is just one override through `PassChain::setShadingMode()`; overlay visibility is `setOverlayVisible(role, on)`.
   Switching a mode or a toggle **only changes state on the chain and produces no frame by itself**: the area renders on demand (attach, resize, input, `requestFrame()`), so whoever changes the state requests the frame — the model's shading command (`ShadingModeCommand`) calls `requestFrame()` after it changes (a request, not a synchronous `renderFrame()`: the draw lands in the display-sync turn, coalesced within it, and nothing is drawn while off screen).
 - **Constraints** (C3): `PassChain::effectivePath(desc)` is the single rule for "which chain will this request build": a Deferred request with a non-Lit mode builds Forward, but `desc.path` is kept, so switching back to Lit builds Deferred again.
 - **Requirements** (R3): a run-time switch rebuilds nothing; a rebuild must carry the run-time choices (an overlay the user hid stays hidden).
@@ -157,7 +158,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `PassChain::build(engine, desc)` | the only chain-building entry; a failure returns null and reports once | see `PassChain.hpp` |
+| `BuiltinPipeline::build(engine, desc)` | the built-in picture's entry; a failure returns null and reports once. A host that composes its own chain states it on `PassChain` (`addPass` / `apply`) | see `BuiltinPipeline.hpp` |
 | `SceneView::setChain(chain)` | adopt / replace / drop a chain | the chain must be built for this view's camera and content |
 | `RenderArea::present(view/pass)` | declares the presentation | one presentation per area |
 | `SceneView::setManipulator(...)` | swaps the input handler | the only input channel |
@@ -265,7 +266,7 @@ F1–F6 are in place, and there is no multi-pane or shared-session mode.
 
 ### 9.3 Compatibility / migration
 
-The names are `PassChain` / `ChainDesc`, not `Pipeline` / `PipelineOptions`.
+The names are `PassChain` / `BuiltinPipelineDesc`, not `Pipeline` / `PipelineOptions`; `BuiltinPipeline` names the PRODUCT (the Forward / Deferred picture), not the chain and not a graphics-API pipeline state object.
 There is no `RenderControl::present()`, no public `SceneView::removeWindowPass()`, no `setInputRouter` and no `focusedView`.
 New code uses the interface of §4 only.
 

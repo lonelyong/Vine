@@ -2,6 +2,9 @@
 
 #include <utility>
 
+#include <vine/graphics/AxisGizmo.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
+#include <vine/graphics/FpsOverlay.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderEngine.hpp>
@@ -22,8 +25,30 @@ struct Viewer::Impl {
     /// "This view draws through another engine" is one condition, not a per-call event.
     mutable bool foreign_view_reported = false;
 
+    /// Whether an overlay the live chain has is currently HIDDEN (a runtime choice a rebuild has to carry).
+    static bool hiddenOverlay(const vn::graphics::PassChain* chain, const char8_t* role)
+    {
+        if (chain == nullptr) {
+            return false;
+        }
+        const vn::String name(role);
+        return chain->overlayContent(name) != nullptr && !chain->isOverlayVisible(name);
+    }
+
+    /// The recipe request behind @p options, as far as its STRUCTURE goes (path / mode / sizes / layers).
+    static vn::graphics::BuiltinPipelineDesc requestOf(const ViewerOptions& options)
+    {
+        vn::graphics::BuiltinPipelineDesc request;
+        request.path             = options.path;
+        request.mode             = options.mode;
+        request.offscreen_width  = options.offscreen_width;
+        request.offscreen_height = options.offscreen_height;
+        request.layer_mask       = options.layer_mask;
+        return request;
+    }
+
     /**
-     * @brief @brief Builds the chain from the request (with this area's context), adopts it on the view, and carries the live chain's runtime choices onto it.
+     * @brief Builds the chain from the request (with this area's context), adopts it on the view, and carries the live chain's runtime choices onto it.
      */
     bool buildPipeline()
     {
@@ -31,41 +56,36 @@ struct Viewer::Impl {
             return false;
         }
 
-        // A rebuild changes the STRUCTURE, never the picture: whether the user has an overlay showing is a runtime
-        // choice that lives on the live chain (PassChain::setGizmoVisible / setStatsVisible), so it is read from
-        // there and re-stated on the new one. Only an overlay that WAS there and was hidden is carried - one this
-        // build adds comes up showing, because nothing has hidden it yet.
+        // A rebuild changes the STRUCTURE, never the picture: whether an overlay is showing is a runtime choice that
+        // lives on the live chain (PassChain::setOverlayVisible), so it is read from there and re-stated on the new
+        // one. Only an overlay that WAS there and was hidden is carried - one this build adds comes up showing,
+        // because nothing has hidden it yet.
         vn::graphics::PassChain* const previous         = view->chain();
-        const bool                     gizmo_was_hidden = previous != nullptr && previous->gizmo() != nullptr && !previous->isGizmoVisible();
-        const bool                     stats_was_hidden = previous != nullptr && previous->fpsOverlay() != nullptr && !previous->isStatsVisible();
+        const bool                     gizmo_was_hidden = hiddenOverlay(previous, vn::graphics::BuiltinPipeline::kGizmoRole);
+        const bool                     stats_was_hidden = hiddenOverlay(previous, vn::graphics::BuiltinPipeline::kStatsRole);
 
         // The request is the host-facing half; the CONTEXTUAL fields are filled in HERE, because this is the party
         // that knows them: the gizmo mirrors the view's camera (an overlay with no camera to mirror is exactly what
         // "no overlay" means), and the overlays are laid out in device pixels, so they take the area's ratio.
         const double ratio = surface != nullptr && surface->pixelRatio() > 0.0 ? surface->pixelRatio() : 1.0;
 
-        vn::graphics::ChainDesc pipeline_options;
-        pipeline_options.path                = options.path;
-        pipeline_options.mode                = options.mode;
-        pipeline_options.offscreen_width     = options.offscreen_width;
-        pipeline_options.offscreen_height    = options.offscreen_height;
-        pipeline_options.layer_mask          = options.layer_mask;
-        pipeline_options.gizmo.source_camera = options.gizmo ? view->camera() : nullptr;
-        pipeline_options.gizmo.pixel_ratio   = ratio;
-        pipeline_options.fps.enabled         = options.stats;
-        pipeline_options.fps.pixel_ratio     = ratio;
+        vn::graphics::BuiltinPipelineDesc pipeline_options = requestOf(options);
+        pipeline_options.gizmo.source_camera               = options.gizmo ? view->camera() : nullptr;
+        pipeline_options.gizmo.pixel_ratio                 = ratio;
+        pipeline_options.fps.enabled                       = options.stats;
+        pipeline_options.fps.pixel_ratio                   = ratio;
 
         pipeline_options.camera                             = view->camera();
         pipeline_options.content                            = view->scene();
-        vn::intrusive_ptr<vn::graphics::PassChain> pipeline = vn::graphics::PassChain::build(engine, pipeline_options);
+        vn::intrusive_ptr<vn::graphics::PassChain> pipeline = vn::graphics::BuiltinPipeline::build(engine, pipeline_options);
         if (pipeline == nullptr) {
-            return false; // the build reports what it refused (see PassChain::build)
+            return false; // the build reports what it refused (see BuiltinPipeline::build)
         }
         if (gizmo_was_hidden) {
-            (void)pipeline->setGizmoVisible(false);
+            (void)pipeline->setOverlayVisible(String(vn::graphics::BuiltinPipeline::kGizmoRole), false);
         }
         if (stats_was_hidden) {
-            (void)pipeline->setStatsVisible(false);
+            (void)pipeline->setOverlayVisible(String(vn::graphics::BuiltinPipeline::kStatsRole), false);
         }
         // Adopting the chain is what gives the area its picture: the surface size behind it and the layout steps
         // are applied by the view itself, and the area keeps resolving the view's pass from the new chain (see
@@ -153,23 +173,25 @@ bool Viewer::setShadingMode(vn::graphics::ShadingMode mode)
         return false;
     }
 
-    // The cheap path first, and it has to check the REQUEST, not just the mode: a non-Lit mode is realized on the
-    // forward chain while the request still says Deferred (see effectivePath), so "the chain is live and can express
-    // this mode" is only the cheap path when the live chain is the one this request resolves to. Picking Lit again
-    // after such a mode therefore REBUILDS the deferred chain - which is what the host asked for.
-    vn::graphics::ChainDesc request;
-    request.path                            = d->options.path;
-    request.mode                            = mode;
+    // The cheap path first, and it has to compare the STRUCTURE of the two requests, not just the mode: a non-Lit
+    // mode is realized on the forward chain while the request still says Deferred (see BuiltinPipeline::effectivePath),
+    // so "the live chain can express this mode" is only the cheap path when the request behind the live chain resolves
+    // to the same chain as this one. Picking Lit again after such a mode therefore REBUILDS the deferred chain - which
+    // is what the host asked for. The request behind the live chain is d->options: a successful build left it
+    // describing exactly the chain that is there.
+    ViewerOptions request = d->options;
+    request.mode          = mode;
     vn::graphics::PassChain* const pipeline = d->view->chain();
-    if (pipeline != nullptr && pipeline->shadingPath() == vn::graphics::PassChain::effectivePath(request) && pipeline->setShadingMode(mode)) {
+    if (pipeline != nullptr
+        && vn::graphics::BuiltinPipeline::effectivePath(Impl::requestOf(d->options))
+               == vn::graphics::BuiltinPipeline::effectivePath(Impl::requestOf(request))
+        && pipeline->setShadingMode(mode)) {
         d->options.mode = mode; // remembered: the next build (any structural change) starts from here
         return true;
     }
     // The chain cannot express it (a deferred picture has no geometry pass to shade): the request itself has to
     // change, and the builder then assembles the chain that CAN express it.
-    ViewerOptions options = d->options;
-    options.mode          = mode;
-    return setViewerOptions(options);
+    return setViewerOptions(request);
 }
 
 bool Viewer::release(raw_ptr<vn::graphics::SceneView> view)

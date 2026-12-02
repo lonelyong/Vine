@@ -22,7 +22,7 @@ graph TB
     UI["应用框架<br/>（appfw RenderControl、graphics SceneView）"]
     Engine["RenderEngine<br/>pass · target · 接线校验 · 诊断"]
     Scene["场景模型<br/>Node / Group / MatrixTransform / PositionAttitudeTransform / AutoTransform / StateNode / Geometry"]
-    Builder["PassChain::build<br/>配方：forward · deferred · 离屏+PiP"]
+    Builder["BuiltinPipeline::build<br/>配方：forward · deferred · 离屏+PiP"]
     BackendIface["RenderBackend（聚合：设备 + 执行器，产出 WindowPresentTarget）"]
     Plugin["后端插件（按名创建）<br/>gfx_backend_vk：Device · FrameDriver"]
     VKAPI["Vulkan"]
@@ -207,11 +207,11 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   `RenderPass::setDepthView(depthViewOf(other))`（`depthViewOf()` 是由 raw pointer 构造 view 的简写）。
   **样本数也是目标的属性**：`setSamples(n)`（默认 1，0 当 1）—— 离屏目标会自建多重采样图并把**颜色**
   解析成一张单采样图，那张图就是它的彩色内容；上限问 `capabilities().limits.max_samples`，用法与三条限制见 §3.20。
-- `PassChain::build(engine, const ChainDesc&)` —— 配方层（结构选择只有一个：
+- `BuiltinPipeline::build(engine, const BuiltinPipelineDesc&)` —— 配方层（结构选择只有一个：
   `ShadingPath::Forward | Deferred`，其余是效果与选项，见 `.ai/design/graphics-architecture.md`）、
   `addOffscreenToScreen(...)`（离屏 + PiP），并暴露延迟所需的公有件（`defaultGbufferTarget()`、
   `defaultGbufferGeometryProgram()`、`defaultDeferredLightProgram()`）。它装配出来的就是**你手写也会写的
-  那些对象**，返回值 `PassChain` 句柄持有它们（`presentingPass()`、`offscreenTarget()`、`resize(w,h)`），
+  那些对象**，返回值 `PassChain` 句柄持有它们（`presentingPass()`、`target(BuiltinPipeline::kGBufferTarget)`、`resize(w,h)`），
   **并持有它们的注册**：丢掉句柄 = 那些 pass 从帧里撤下来（链自己就是注册范围：引擎的槽位表把链记为
   pass 的 owner，链的析构调用 `removePassesOwnedBy(this)`，见 §3.18；引擎的槽位表自己另持引用，
   只持有引用会让被丢掉的 pass 继续每帧执行）。
@@ -349,7 +349,7 @@ camera->setAspect(16.0 / 9.0);                               // 投影的**形�
                                                              // （一台相机 = 一张画面，see Camera）
 
 // ④ 引擎 + 后端 + 预设链。
-// 引擎是**引用计数**对象，链**强持**它（`PassChain::build` 的参数就是 `intrusive_ptr<RenderEngine>`）：栈上的引擎会被
+// 引擎是**引用计数**对象，链**强持**它（`BuiltinPipeline::build` 的参数就是 `intrusive_ptr<RenderEngine>`）：栈上的引擎会被
 // "最后放手的那条管线"删掉 —— `delete` 的是别人的栈/成员内存，症状不在这一刻，而是**之后某次无关的 free 报堆损坏**。
 // 所以它和别的 SDK 对象一样由 `intrusive_ptr` 持有。
 auto engine = vn::make_intrusive<RenderEngine>();
@@ -370,10 +370,10 @@ area->resize(width, height, dpr);         // 帧上下文 + 目标（窗口那�
 if (!engine->device()->initialize()) { return false; }   // 平台重建窗口后再调一次 = 跟随新句柄
 if (!engine->initialize()) { return false; }             // 引擎附着：就绪、记尺寸、向设备要它自己的目标
 
-ChainDesc options;                            // 默认 = forward 路径
+BuiltinPipelineDesc options;                            // 默认 = forward 路径
 options.content = scene;
 options.camera  = camera.get();
-auto pipeline = PassChain::build(engine.get(), options);   // 或 options.path = ShadingPath::Deferred
+auto pipeline = BuiltinPipeline::build(engine.get(), options);   // 或 options.path = ShadingPath::Deferred
 if (pipeline == nullptr) { return false; }
 
 // ⑤ 帧循环。引擎**不收时间输入**：`frame()` 没有 dt —— 它自己读一次时钟，把两帧之间的间隔放进
@@ -587,7 +587,7 @@ return applied;
 using namespace vn::graphics;
 
 // 请求是一个值：写它，交给静态 build。
-ChainDesc options;
+BuiltinPipelineDesc options;
 options.content = scene;
 options.camera  = camera.get();
 
@@ -599,7 +599,7 @@ options.offscreen_width  = 0;          // 0 = 用当前 surface 尺寸，未知�
 options.offscreen_height = 0;
 options.gbuffer_program  = nullptr;    // 空 = 用内置的临时 G-buffer 几何 program
 options.lighting_program = nullptr;    // 空 = 用内置的临时延迟光照 program
-auto pipeline = PassChain::build(engine, options);   // 拿到的就是这条链：后面加叠层也找它
+auto pipeline = BuiltinPipeline::build(engine, options);   // 拿到的就是这条链：后面加叠层也找它
 pipeline->resize(surface_w, surface_h, device_pixel_ratio);  // 同时管离屏 / 合成 target（device 像素）与 HUD 叠加（逻辑像素）
 
 // 内容着色：必须**显式指定**程序。没有 shader preset 枚举，也没有兜底 ——
@@ -650,7 +650,7 @@ return pipeline;
 
 - **HUD**：`AxisGizmo` / `FpsOverlay` 是**内容对象**（自带 scene、取景相机与盒子），画它们的是一条 HUD 档的
   pass 声明（`stage = Overlay`、不洗屏、`depth_policy = Disabled`），而"每帧自己更新"是对象实现 `FrameUpdate`
-  ——配方自己就这么声明（`ChainDesc::gizmo` / `fps`）。句柄分两个：`PassChain::gizmo()` /
+  ——配方自己就这么声明（`BuiltinPipelineDesc::gizmo` / `fps`）。句柄分两个：`overlayContent(BuiltinPipeline::kGizmoRole)` /
   `fpsOverlay()` 拿对象（摆位、尺寸、内容），`PassChain::gizmoPass()` / `fpsOverlayPass()` 拿 pass（可见性开关
   读的就是它的 `enabled`）；`resize()` 会顺带通知它们窗口尺寸并重述盒子。
 - **半透明叠加场景**：`builder.setTransparentContent(overlay_scene)`。forward 下它是在主 pass 之后、
@@ -818,7 +818,7 @@ layout(push_constant) uniform PC { /* 顶点阶段 128 字节 */ };
 出多个 program 时加后缀：`builtin_forward_flat`、`builtin_forward_unlit`、`builtin_forward_normals`、
 `builtin_deferred_lighting_shadowed`），所以一条报出 program
 名的 diagnostic 直接告诉你去读哪个文件。默认管线的 pass 用**角色词**（`gbuffer` / `deferred_lighting`，见
-`PassChain::build`）而不带前缀：一个 pass 画的是**宿主给它的** program，管它叫"内建"是错的。
+`BuiltinPipeline::build`）而不带前缀：一个 pass 画的是**宿主给它的** program，管它叫"内建"是错的。
 
 **所有 GLSL 都归 SDK**：后端**没有**自己的 shader 目录（曾经有，2026-09-13 收回来了），它只决定怎么编译和绑。
 | 文件怎么进二进制、怎么加一个、有哪些门禁 | [`.ai/design/graphics-shader-params.md`](../../.ai/design/graphics-shader-params.md) §3.3；`cmake/VineEmbedShaders.cmake` / `scripts/vn_shader_check.sh` |
@@ -926,10 +926,12 @@ target 时用 `RGBA16F`，到窗口写出那一步才由硬件编码。三个后
 读数与变异证明见 [`.ai/memory/graphics.md`](../../.ai/memory/graphics.md)（颜色空间那一条）。
 完整形状、判据与"不做"的四条见 [`.ai/design/graphics-rendering.md`](../../.ai/design/graphics-rendering.md)。
 
-### 3.10 省事的视图：`PassChain` 是配方，视图只采纳（appfw 的 `ViewerOptions` 是宿主那一层）
+### 3.10 省事的视图：`BuiltinPipeline` 是两条内建配方，`PassChain` 是可组装的链（appfw 的 `ViewerOptions` 是宿主那一层）
 
-上面几节都是"自己搭链"。**图形层把"配方"收进 `PassChain`**：一条链就是它的选项建出来的（`ChainDesc`），
-宿主**建**它、**采纳**它（`SceneView::setChain`），视图从此画的就是它 —— 视图自己不记配方，也没有"默认链"
+上面几节都是"自己搭链"。**图形层把"内建的两条配方"收进 `BuiltinPipeline`**（请求是 `BuiltinPipelineDesc`，
+结果是 `PassChain`），但 `PassChain` 本身是**通用的**：`addPass` / `apply` / `setWindowPass` / `setPicturePass` /
+`addTarget` / `rebindContent` 都在宿主手里，所以"自己搭"与"要一条现成的"用的是同一个句柄。宿主**建**它、
+**采纳**它（`SceneView::setChain`），视图从此画的就是它 —— 视图自己不记配方，也没有"默认链"
 这回事（不采纳就不画）。
 
 > **名字的坑**：这个 `PassChain` **不是**图形 API 的 pipeline state（Vulkan 的 `VkPipeline`，通常叫 PSO）——它是**一条
@@ -945,19 +947,19 @@ target 时用 `RGBA16F`，到窗口写出那一步才由硬件编码。三个后
 
 ```cpp
 // 这个视图怎么画：选项 → 建 → 采纳（结构变了才有第二次建链）
-vn::graphics::ChainDesc options;
+vn::graphics::BuiltinPipelineDesc options;
 options.path = vn::graphics::ShadingPath::Forward;               // 或 Deferred
 options.mode = vn::graphics::ShadingMode::Lit;                   // 见下："档"是选项也是运行期开关
 options.gizmo.source_camera = view->camera();                    // 有源相机 = 有这个档
 options.fps.enabled = true;                                      // 帧率读数档
 options.content = view->scene();
 options.camera  = view->camera();
-view->setChain(vn::graphics::PassChain::build(engine, options));
+view->setChain(vn::graphics::BuiltinPipeline::build(engine, options));
 
 // 运行期：都是**那条链**上的开关/覆盖，零重建、零重新注册
 vn::graphics::PassChain* chain = view->chain();
-chain->setStatsVisible(false);           // 就是那条 pass 声明的 enabled，经链的一次重述生效——没有这一档时如实拒绝 + 报一次
-chain->setGizmoVisible(true);
+chain->setOverlayVisible(BuiltinPipeline::kStatsRole, false);           // 就是那条 pass 声明的 enabled，经链的一次重述生效——没有这一档时如实拒绝 + 报一次
+chain->setOverlayVisible(BuiltinPipeline::kGizmoRole, true);
 chain->setShadingMode(vn::graphics::ShadingMode::Wireframe);  // 见下
 
 // 几何（改它**不重建**）：视图的画面就是它呈现的那块区 —— 尺寸归区（`RenderArea::resize` 一次扇出），
@@ -966,15 +968,16 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
                                           // （视图挂在表面上时这句转发给 RenderArea::resize，见 §3.11）
 ```
 
-- **建链的选项 vs 链上的开关**：`ChainDesc` 回答"这条链**有没有**这个档、走哪条链"（变更 = 一次建链），
-  `setStatsVisible()` / `setShadingMode()` 回答"现在画成什么样"（永不重建）。**"有没有"与"看不看得见"是两件事**：
-  一条链没有读数档时 `setStatsVisible(true)` 返回 false 并报出来（静默的开关最坏）。
+- **建链的选项 vs 链上的开关**：`BuiltinPipelineDesc` 回答"这条链**有没有**这个档、走哪条链"（变更 = 一次建链），
+  `setOverlayVisible(role, on)` / `setShadingMode()` 回答"现在画成什么样"（永不重建）。**"有没有"与"看不看得见"是两件事**：
+  一条链没有读数档时 `setOverlayVisible(BuiltinPipeline::kStatsRole, true)` 返回 false 并报出来（静默的开关最坏）。
 - **档（`ShadingMode`）是 pass 属性，不是重建**：`Lit` 用内容自己的 program，`Flat/Unlit/Normals` 是同一段
   fragment 文本的另一个 `#define`（声明的 `program_override`），`Wireframe` 再加
   `PassDesc::polygon_mode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档作用在几何阶段**：延迟的请求配非 Lit 档时，
-  `PassChain::effectivePath()` 把链建成**前向**（选项字段不动，`PassChain::shadingPath()` 记的是**实际建成**的那条），
-  于是四档在两条请求上都能画出来；同一条链上换档零重建，而"延迟请求 + 非 Lit 档"期间选回 `Lit` 是一次建链
-  （回到延迟链 —— 这就是那句 `effectivePath()` 公开成静态的用途）。
+  `BuiltinPipeline::effectivePath()` 把链建成**前向**（选项字段不动），于是四档在两条请求上都能画出来；
+  同一条链上换档零重建，而"延迟请求 + 非 Lit 档"期间选回 `Lit` 是一次建链（回到延迟链 —— 这就是那句
+  `effectivePath()` 公开成静态的用途）。链自己不再记"我是哪条链"：它只按结构回答——画面 pass 的 `kind` 是
+  `DrawKind::Scene` 才吃得了着色档，全屏画面（延迟光照、烘焙结果的特写）会如实拒绝并报一次。
 - **重建之后谁把运行期选择搬过去**：重建的那一方（appfw 的 `Viewer`：读活着的链、在新链上重新落一遍 ——
   `isGizmoVisible()` / `isStatsVisible()`；档由请求记着）。链自己只知道选项说了什么。
 - **灯是场景的，不是面的**：`scene->addLighting(vn::graphics::LightRig::studio())`（零灯只有后端
@@ -1162,7 +1165,7 @@ vn::graphics::PassDesc shadow_pass;
 shadow_pass.layer_mask = 1u << 1;
 
 // 配方侧：整条链一次给（builder 会盖在这条链的每个内容 pass 上；HUD / 全屏灯照不盖）
-vn::graphics::ChainDesc options;
+vn::graphics::BuiltinPipelineDesc options;
 options.layer_mask = 1u << 1;                       // appfw 里就是 ViewerOptions::layer_mask
 ```
 
@@ -1292,10 +1295,11 @@ transient）与 **`engine.diagnostics()`**（计数 + 宿主 sink + `report`）�
   "注册了却没人记着撤"正是它们能对不上的那类缺陷。owner 写在引擎的槽位上，就只有一份真相。
 - **role 是名字，不是字段**：配方（HUD 的两条 overlay pass 就是这么登记的）把一个 pass 登记在一个名字下，
   读的人按名字问（`overlayPass(role)` / `overlayContent(role)`），于是"再加一层 HUD"是**多登记一条**，
-  而不是给某个类多加一个字段。HUD 的用例见 `PassChain::gizmoPass()` / `fpsOverlayPass()`。
+  而不是给某个类多加一个字段。配方自己的两个 role 是公开常量：
+  `overlayPass(BuiltinPipeline::kGizmoRole)` / `overlayPass(BuiltinPipeline::kStatsRole)`。
 - **引擎先死也不炸**：链借的是引擎的 `Lease` —— 引擎没了，`engine()` 回答 nullptr，
   析构时没有表可动（表跟着引擎一起没了），注册调用回答 null。
-- **谁在用**：`PassChain` 自己就是"注册范围 + 若干句柄"（`presentingPass()` / `offscreenTarget()` /
+- **谁在用**：`PassChain` 自己就是"注册范围 + 若干句柄"（`presentingPass()` / `target(BuiltinPipeline::kGBufferTarget)` /
   overlay 表），它自己的析构不再有一条 for 循环，`passes` 也不再有第二份存储。
 
 ### 3.19 overlay 是值：`addOverlay`（加第三层 HUD 不用改类）

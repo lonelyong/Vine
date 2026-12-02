@@ -49,7 +49,7 @@ inline constexpr int kAxisGizmoBoxSize = 128;
  * hud.clear_enabled   = false;                     // the picture it is drawn over stays
  * hud.clear_depth     = true;                      // ...and the depth inside the box is the marker's own
  * hud.depth_policy      = DepthPolicy::TestAndWrite;   // so the arrows occlude each other like solids
- * chain->addOverlay(u8"gizmo", gizmo.get(), hud);   // the chain updates it before each frame
+ * chain->addOverlay(u8"gizmo", gizmo.get(), hud);   // the layout below keeps it alive
  * \endcode
  */
 class VN_GRAPHICS_API AxisGizmo : public Object, public RefCounted<AxisGizmo>, public FrameUpdate {

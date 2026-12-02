@@ -15,7 +15,7 @@ Four spatial shapes sat in `src/base/math`: `Rect3` (an axis-aligned box), `Line
 
 `Rect3` was the worse case: `math::Aabb` / `Aabbf` / `Aabbd` were aliases of it, `geometry/Aabb.hpp` was a forwarding shim, and `Mesh::Aabb` was a third spelling. One axis-aligned box had four names and three homes.
 
-Every consumer lives above geometry: `Mesh`, `graphics::Node`, `ChainBuilder`, `ChainPresets`, `Obb::toAabb()`. Nothing inside `math` used `Rect3` / `Line` / `Plane` (`Plane` uses `Line`, so the two move together; `Line` is now `LineCurve`, see `geometry-kinds.md`).
+Every consumer lives above geometry: `Mesh`, `graphics::Node`, `BuiltinPipeline`, `ChainPresets`, `Obb::toAabb()`. Nothing inside `math` used `Rect3` / `Line` / `Plane` (`Plane` uses `Line`, so the two move together; `Line` is now `LineCurve`, see `geometry-kinds.md`).
 
 ### 1.2 Goals
 
@@ -193,7 +193,7 @@ The short queries are defined in the headers (2.8); only the long algorithms sta
 
 ### 9.1 Current state
 
-The four types are in `vn::geometry`, and `math` holds no matching header or source; `Mesh`, `graphics::Node`, `ChainPresets`, `ChainBuilder` and the tests all use the new names.
+The four types are in `vn::geometry`, and `math` holds no matching header or source; `Mesh`, `graphics::Node`, `ChainPresets`, `BuiltinPipeline` and the tests all use the new names.
 `Obb` carries the PCA and fixed-orientation fits itself; eigen decomposition and matrix → quaternion are in `math` (`Matrix3x3.hpp` / `Transform3.cpp`), and the two headers declare the contract only.
 
 ### 9.2 Known gaps

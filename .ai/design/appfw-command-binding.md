@@ -10,7 +10,7 @@
 
 ### 1.1 Problem and background
 
-A command can be executed by name, but "can this button be clicked now, what does the tooltip say, is this the active mode" is a question about the command, not about the button — and when each host or plugin answers it for itself, the answers drift: a command the user disabled stays clickable, a `NeedsDocument` / `NeedsView` command is refused only after the click, a command whose own `availability()` refuses (nothing selected, the wrong edit mode) stays clickable until then too, a `CommandInfo::description` nobody shows as a tooltip, and five shading buttons with nothing to say which one is current.
+A command can be executed by name, but "can this button be clicked now, what does the tooltip say, is this the active mode" is a question about the command, not about the button — and when each host or plugin answers it for itself, the answers drift: a command the user disabled stays clickable, a `NeedsDocument` / `NeedsView` command is refused only after the click, a command whose own `availability()` refuses (nothing selected, the wrong edit mode) stays clickable until then too, a `CommandInfo::description` nobody shows as a tooltip, and display buttons with nothing to say which one is current.
 Writing `NotApplicable` into the disable preference is worse still: it turns a temporary context into a permanent setting.
 
 ### 1.2 Goals
@@ -247,7 +247,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 9.1 Current status
 
-F1–F6 are in place; `test_gui` is green; app_shell's five shading buttons use a checked provider.
+F1–F6 are in place; `test_gui` is green; app_shell's nine display buttons use a checked provider or a planned-feature refusal.
 
 ### 9.2 Known gaps / backlog
 

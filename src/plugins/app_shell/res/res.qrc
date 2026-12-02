@@ -1,6 +1,9 @@
 <RCC>
     <qresource prefix="/icons">
         <file alias="about.svg">icons/about.svg</file>
+        <file alias="anti_aliasing.svg">icons/anti_aliasing.svg</file>
+        <file alias="pipeline_deferred.svg">icons/pipeline_deferred.svg</file>
+        <file alias="pipeline_forward.svg">icons/pipeline_forward.svg</file>
         <file alias="shading_flat.svg">icons/shading_flat.svg</file>
         <file alias="shading_lit.svg">icons/shading_lit.svg</file>
         <file alias="shading_normals.svg">icons/shading_normals.svg</file>

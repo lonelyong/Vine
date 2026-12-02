@@ -39,7 +39,7 @@ class DemoScene;
 struct DemoCubeImages {
     /// The BOX map's faces (256^2): what `env_box` samples.
     std::array<vn::intrusive_ptr<vn::imaging::Image>, 6> box;
-    /// The SKY map's faces (512^2): what the chain's background samples (see ChainDesc::background).
+    /// The SKY map's faces (512^2): what the chain's background samples (see BuiltinPipelineDesc::background).
     std::array<vn::intrusive_ptr<vn::imaging::Image>, 6> sky;
     /// Whether all six faces of each map were read (a group with a missing face is skipped, already reported).
     bool box_complete = false;
@@ -105,7 +105,7 @@ void assembleDemoContentLater(std::shared_ptr<DemoScene> demo);
  *  - blended pair: the translucent box and the rainbow star cloud, which need a destination to blend
  *    against - drawn in the forward scene, or in the Deferred overlay scene the pipeline composites
  *    after the deferred-lit result (depth test on, depth write off);
- *  - background (sky): declared on the CHAIN for both paths - `ChainDesc::background` - so it is never
+ *  - background (sky): declared on the CHAIN for both paths - `BuiltinPipelineDesc::background` - so it is never
  *    content of the picture's scene, and the map is installed when it arrives (see installContent()).
  *
  * So a single Scene OBJECT cannot serve both paths, while the vocabulary can and does: what differs is

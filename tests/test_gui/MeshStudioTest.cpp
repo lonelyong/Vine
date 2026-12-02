@@ -31,6 +31,7 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
@@ -521,14 +522,19 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     // 预设说的是"这条链有没有读数"（结构决定），读数在不在是链上的 pass 说了算。
     EXPECT_TRUE(control->viewerOptions().stats) << "查看器的预设要带这个 HUD 档";
 
-    // 读数（内容对象）与画它的 pass 是两件事：可见性问 pass（enabled 是声明状态），内容归对象。
+    // 读数（内容对象）与画它的 pass 是两件事：可见性问 pass（enabled 是声明状态），内容归对象。两者都按配方公开的
+    // 角色常量寻址（`vn::graphics::BuiltinPipeline::kStatsRole`），链上不再有按 overlay 命名的专用访问器。
+    const vn::String stats_role(vn::graphics::BuiltinPipeline::kStatsRole);
+    const vn::String gizmo_role(vn::graphics::BuiltinPipeline::kGizmoRole);
     auto* readout = view->fpsOverlay();
     ASSERT_NE(readout, nullptr) << "查看器要让链带上帧率读数";
-    EXPECT_EQ(static_cast<const void*>(readout), static_cast<const void*>(pipeline->fpsOverlay())) << "读数必须是那条链里的一个，不是另挂在引擎上的孤儿 pass";
-    auto* readout_pass = pipeline->fpsOverlayPass();
+    EXPECT_EQ(static_cast<const void*>(readout),
+              static_cast<const void*>(vn::obj_cast<vn::graphics::FpsOverlay>(pipeline->overlayContent(stats_role))))
+        << "读数必须是那条链里的一个，不是另挂在引擎上的孤儿 pass";
+    auto* readout_pass = pipeline->overlayPass(stats_role);
     ASSERT_NE(readout_pass, nullptr);
     EXPECT_TRUE(readout_pass->isEnabled());
-    EXPECT_TRUE(pipeline->isStatsVisible());
+    EXPECT_TRUE(pipeline->isOverlayVisible(stats_role));
 
     // 再上屏几次只该重画：链不重建、pass 不重复注册。
     const std::size_t registered = engine->passCount();
@@ -538,30 +544,30 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     EXPECT_EQ(scene_view->chain(), pipeline);
 
     // 宿主想关掉读数：开关只切 pass 的 enabled（引擎跳过被禁用的 pass），链与 pass 表都不动。
-    EXPECT_TRUE(pipeline->setStatsVisible(false));
+    EXPECT_TRUE(pipeline->setOverlayVisible(stats_role, false));
     EXPECT_FALSE(readout_pass->isEnabled());
-    EXPECT_FALSE(pipeline->fpsOverlayPass()->isEnabled());
+    EXPECT_FALSE(pipeline->overlayPass(stats_role)->isEnabled());
     EXPECT_EQ(engine->passCount(), registered);
     EXPECT_EQ(scene_view->chain(), pipeline) << "开关不该重建链";
-    EXPECT_TRUE(pipeline->setStatsVisible(true));
+    EXPECT_TRUE(pipeline->setOverlayVisible(stats_role, true));
     EXPECT_TRUE(readout_pass->isEnabled());
 
     // 关掉之后**重建**（预设加一个坐标轴 ⇒ 一条新链）不该把它偷偷点亮：重建读的是活着那条链的运行期选择。
     vn::intrusive_ptr<vn::graphics::PassChain> old_pipeline(pipeline); // 拿住它：地址会因为回收而被重用，比对象才作数
     auto                                       options = control->viewerOptions();
-    EXPECT_TRUE(pipeline->setStatsVisible(false));
+    EXPECT_TRUE(pipeline->setOverlayVisible(stats_role, false));
     options.gizmo = true;
     ASSERT_TRUE(control->setViewerOptions(options)) << "结构变化 = 一次建链";
     auto* rebuilt = scene_view->chain();
     ASSERT_NE(rebuilt, nullptr);
     ASSERT_NE(rebuilt, old_pipeline.get()) << "结构变了，链是新的";
-    EXPECT_TRUE(rebuilt->isGizmoVisible()) << "新要的坐标轴亮着";
-    EXPECT_FALSE(rebuilt->isStatsVisible()) << "使用者关掉的读数不许跟着重建回来";
-    EXPECT_TRUE(rebuilt->setStatsVisible(true));
+    EXPECT_TRUE(rebuilt->isOverlayVisible(gizmo_role)) << "新要的坐标轴亮着";
+    EXPECT_FALSE(rebuilt->isOverlayVisible(stats_role)) << "使用者关掉的读数不许跟着重建回来";
+    EXPECT_TRUE(rebuilt->setOverlayVisible(stats_role, true));
 
     // 改大小安全：读数的摆位与尺寸由链在 resize 时算（不再有查看器那套 layout 步）。
     scene_view->resize(400, 300, control->devicePixelRatio());
-    EXPECT_TRUE(scene_view->chain()->fpsOverlayPass()->isEnabled());
+    EXPECT_TRUE(scene_view->chain()->overlayPass(stats_role)->isEnabled());
 }
 
 TEST(MeshStudioTest, EachDocumentViewOwnsItsOwnRenderArea)

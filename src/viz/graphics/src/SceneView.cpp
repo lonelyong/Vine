@@ -40,7 +40,7 @@ SceneView::~SceneView()
     }
     // Drop the pipeline this view adopted, DIRECTLY: dropping needs no geometry pass, and this body must not depend on
     // `setChain`'s policy for that (it applies geometry only when a chain is ADOPTED). Then the rows a chain stated IN
-    // THIS VIEW'S SCOPE (see PassChain::build(engine, desc, owner)): a rebuilt chain leaves its rows to the scope, so
+    // THIS VIEW'S SCOPE (see BuiltinPipeline::build(engine, desc, owner)): a rebuilt chain leaves its rows to the scope, so
     // the view is what takes them back. THE TAKE-BACK IS NEVER REFUSED (graphics-threading.md 2.19): asked while a frame
     // records, the engine holds it until the next frame head instead of dropping it, so a view destroyed with a frame in
     // flight does not leave its rows behind. The lease answers "gone" when the engine went first, so this never reaches
@@ -128,7 +128,7 @@ void SceneView::checkChainContent()
                               vn::graphics::DiagnosticCategory::ContentSkipped,
                               u8"this view adopted a pipeline whose passes draw other content: none of them draws the view's scene, so the"
                               u8" view's content never reaches the surface - build the chain for the view's scene"
-                              u8" (ChainDesc::content), or bind the pass that should draw it"
+                              u8" (BuiltinPipelineDesc::content), or bind the pass that should draw it"
                               u8" (RenderEngine::bindPassContent)"));
 }
 
@@ -226,37 +226,37 @@ void SceneView::setScene(intrusive_ptr<Scene> scene)
     if (scene_ == scene) {
         return;
     }
-    scene_ = std::move(scene);
-    // The adopted pipeline's window pass was built with the scene that was current then, and the pass' content
-    // is bound to the pass, not to this view: without re-binding it the view would keep drawing the replaced
-    // scene.
-    if (pipeline_ != nullptr) {
+    intrusive_ptr<Scene> previous = scene_;
+    scene_                        = std::move(scene);
+    // The adopted chain was built for the scene that was current then, and a pass' content is bound to the pass, not
+    // to this view: without re-binding EVERY pass that names it the view would keep drawing the replaced scene - and
+    // only part of it, because a baked picture draws the content far below its presenting pass (see
+    // PassChain::rebindContent). Re-binding the presenting pass alone is the defect this replaces.
+    if (pipeline_ != nullptr && previous != nullptr) {
         if (raw_ptr<RenderEngine> engine = engine_.get(); engine != nullptr) {
-            if (RenderPass* window = pipeline_->presentingPass(); window != nullptr) {
-                // A BIND IS A SHAPE CHANGE, so a frame being recorded refuses it (see ContentBindOutcome and C20).
-                // THE RULE'S OWN REMEDY IS TAKEN HERE, at the one place a host arrives by (the same way a resize
-                // waits out the frame it cannot apply a plan into): wait the frame out and bind once more. Bounded,
-                // because this runs on the application thread, and normally already done - an inline engine, or a
-                // threaded one between frames, refuses nothing.
-                ContentBindOutcome bound = engine->bindPassContent(window, scene_);
-                if (bound.refused()) {
-                    (void)engine->waitForFrame(std::chrono::milliseconds(250));
-                    bound = engine->bindPassContent(window, scene_);
-                }
-                if (bound.refused() && content_bind_.shouldReport()) {
-                    // Still recording after the wait: the picture really does keep the OLD scene, so say that here
-                    // instead of letting checkChainContent read it as "the chain was built for other content".
-                    engine->reportEngineProblem(
-                        detail::engineProblem(u8"engine.view.content_not_bound",
-                                              vn::graphics::DiagnosticCategory::ContentSkipped,
-                                              u8"this view's scene could not be bound to its chain's presenting pass: a frame was being"
-                                              u8" recorded when the bind was asked for, and another one after waiting for it - the view keeps"
-                                              u8" drawing the previous scene. Set the scene between frames (wait for them with"
-                                              u8" RenderEngine::waitForFrame)"));
-                }
-                else if (bound.bound()) {
-                    content_bind_.rearm(); // the wire is right again: a later refusal is a new episode
-                }
+            // A BIND IS A SHAPE CHANGE, so a frame being recorded refuses it (see ContentBindOutcome and C20).
+            // THE RULE'S OWN REMEDY IS TAKEN HERE, at the one place a host arrives by (the same way a resize
+            // waits out the frame it cannot apply a plan into): wait the frame out and bind once more. Bounded,
+            // because this runs on the application thread, and normally already done - an inline engine, or a
+            // threaded one between frames, refuses nothing.
+            bool rebound = pipeline_->rebindContent(previous.get(), scene_);
+            if (!rebound) {
+                (void)engine->waitForFrame(std::chrono::milliseconds(250));
+                rebound = pipeline_->rebindContent(previous.get(), scene_);
+            }
+            if (!rebound && content_bind_.shouldReport()) {
+                // Still recording after the wait: the picture really does keep the OLD scene, so say that here
+                // instead of letting checkChainContent read it as "the chain was built for other content".
+                engine->reportEngineProblem(
+                    detail::engineProblem(u8"engine.view.content_not_bound",
+                                          vn::graphics::DiagnosticCategory::ContentSkipped,
+                                          u8"this view's scene could not be rebound on its chain: a frame was being recorded when the"
+                                          u8" rebind was asked for, and another one after waiting for it - the view keeps drawing the"
+                                          u8" previous scene. Set the scene between frames (wait for them with"
+                                          u8" RenderEngine::waitForFrame)"));
+            }
+            else if (rebound) {
+                content_bind_.rearm(); // the wire is right again: a later refusal is a new episode
             }
         }
     }

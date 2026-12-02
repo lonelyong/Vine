@@ -107,7 +107,7 @@ bool RenderArea::present(SceneView& view)
     // from it, and the view reads this area's size and reports back when its chain is rebuilt.
     view.setSurface(this);
     // DECLARING A VIEW IS DECLARING ITS CHAIN. What presents this area is the pass of the chain the view
-    // ADOPTED (SceneView::setChain - built by PassChain::build), and this area reads it back through the
+    // ADOPTED (SceneView::setChain - built by BuiltinPipeline::build), and this area reads it back through the
     // view, so it never has to know a recipe, a chain or an overlay: a view with no chain has nothing to
     // resolve, and a declaration without one would leave a host believing a window is being drawn into.
     if (view.chain() == nullptr) {
@@ -117,7 +117,7 @@ bool RenderArea::present(SceneView& view)
             engine->reportEngineProblem(detail::engineProblem(u8"engine.present.no_chain",
                                                               DiagnosticCategory::PassProtocolViolation,
                                                               u8"RenderArea::present: this view has no pipeline to draw with, so nothing could declare this "
-                                                              u8"area: build one (PassChain::build) and adopt it (SceneView::setChain) first"));
+                                                              u8"area: build one (BuiltinPipeline::build) and adopt it (SceneView::setChain) first"));
         }
         return false;
     }

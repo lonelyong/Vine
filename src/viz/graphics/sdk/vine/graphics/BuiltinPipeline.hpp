@@ -1,0 +1,358 @@
+#pragma once
+#include "graphics_global.hpp"
+
+#include <cstdint>
+#include <optional>
+
+#include <vine/intrusive_ptr.hpp>
+#include <vine/math/Matrix3x3.hpp>
+#include <vine/raw_ptr.hpp>
+
+#include "Node.hpp"
+#include "PassChain.hpp"
+#include "ShadingMode.hpp"
+#include "ShadingPath.hpp"
+
+VN_GRAPHICS_NS_BEGIN
+
+class Camera;
+class CubeMap;
+class RenderEngine;
+class Scene;
+class ShaderProgram;
+
+/**
+ * @brief Optional HUD overlay: a world-orientation axis gizmo.
+ *
+ * @details
+ * - The overlay's CONTENT is an AxisGizmo (its scene, its framing camera, its box) and the recipe declares the pass
+ *   that shows it (a HUD-tagged PassDesc - see BuiltinPipeline::build): it is stacked above the window pass and
+ *   mirrors the source camera's orientation each frame.
+ * - When source_camera is null the overlay is disabled and nothing is added.
+ */
+struct VN_GRAPHICS_API AxisGizmoOptions {
+    /** @brief Camera the gizmo mirrors (e.g. the view's primary camera).
+     *
+     * Null disables the overlay.
+     */
+    raw_ptr<Camera> source_camera = nullptr;
+
+    /** @brief Ratio between logical surface size and device pixels.
+     *
+     * Hosts on high-DPI displays supply their devicePixelRatio (default 1).
+     */
+    double pixel_ratio = 1.0;
+
+    /** @brief Side length of the square gizmo viewport, in device pixels; 0 keeps the gizmo's own default
+     *  (`kAxisGizmoBoxSize`). */
+    int box_size = 0;
+
+    /** @brief Arrow length in world units (default 1). */
+    double axis_length = 1.0;
+
+    /** @brief The marker arrow's widest radius, as a fraction of @ref axis_length (default 0.09). */
+    double thickness = 0.09;
+
+    /** @brief Stacking offset inside the HUD stage (default 10).
+     *
+     * @note Relative to the other HUD overlay, not to the scene: the recipe places every overlay at
+     *       PassStage::Overlay and adds this offset, so the HUD stays above the passes it annotates no matter
+     *       what orders they took.
+     */
+    int order = 10;
+};
+
+/**
+ * @brief Optional HUD overlay: a frame-rate readout in the bottom-right corner.
+ *
+ * @details
+ * - The readout's CONTENT is an FpsOverlay and the recipe declares the pass that shows it (a HUD-tagged PassDesc),
+ *   stacked above the window pass; it measures the actual render-loop frame rate and needs no source camera.
+ * - Like the axis gizmo it is opt-in — set enabled to true to draw it (the app-shell demo enables it by default).
+ */
+struct VN_GRAPHICS_API FpsOverlayOptions {
+    /** @brief Whether the readout is drawn. Disabled by default. */
+    bool enabled = false;
+
+    /** @brief Ratio between logical surface size and device pixels.
+     *
+     * Hosts on high-DPI displays supply their devicePixelRatio (default 1).
+     */
+    double pixel_ratio = 1.0;
+
+    /** @brief Readout box width in device pixels (default 105). */
+    int width_px = 105;
+
+    /** @brief Readout box height in device pixels (default 36). */
+    int height_px = 36;
+
+    /** @brief Stacking offset inside the HUD stage (default 30, above the gizmo). */
+    int order = 30;
+};
+
+/**
+ * @brief Options of the BACKGROUND a recipe draws where nothing else was drawn (see BuiltinPipelineDesc::background).
+ *
+ * @details
+ * - A BACKGROUND IS NOT A SURFACE: it is what a ray that reached nothing sees. The chain owns it as a SCENE OF ITS
+ *   OWN drawn by a PASS OF ITS OWN, never as content of the picture's scene, because the picture's content is what
+ *   the G-buffer pass overrides the program of, what the shadow pass frames and what the content's bounding box is
+ *   measured from - and a world-sized box is all three of those things wrong (graphics-rendering.md §2.15).
+ * - The pass the recipe builds draws the SDK's direction box with skyboxProgram() and skyboxRenderState(): the box
+ *   follows whatever camera the chain draws with, its fragments hold the far plane's depth, and neither the host's
+ *   scene nor the camera's far plane has to agree with the box about anything.
+ * - THE MAP MAY ARRIVE LATE. An environment is usually streamed, so declaring a background with no map builds the
+ *   pass DISABLED and BuiltinPipeline::setBackgroundMap turns it on once the cube map exists - the alternative, a
+ *   chain rebuilt when an asset lands, would re-register every pass of the picture for one texture.
+ */
+struct VN_GRAPHICS_API BackgroundOptions {
+    /** @brief The environment sampled in the direction of every ray that reached nothing; null draws none yet. */
+    intrusive_ptr<CubeMap> map;
+
+    /** @brief Rotation from a WORLD direction to the direction the cube map is authored in, or unset when the map is
+     *         already in the world's frame.
+     *
+     * @details
+     * - A map authored Y-up shown in a Z-up world states the quarter turn here. It has to be a ROTATION: an axis swap
+     *   has determinant -1 and MIRRORS the environment, which reads as looking into the sky instead of at it.
+     * - It is baked into the direction channel of the box the recipe builds, so it belongs to the declaration: a
+     *   different frame is a different BuiltinPipelineDesc, not a live switch.
+     */
+    std::optional<vn::math::Mat3d> world_to_map;
+};
+
+/**
+ * @brief Options controlling BuiltinPipeline::build().
+ *
+ * @details
+ * - The description of a built-in pipeline: WHAT to draw (camera, content, optional transparent scene), the ONE
+ *   structural choice (path), and the per-pass options of the passes the path and the overlays need.
+ * - Shadows are NOT here — a shadow is requested by the LIGHT that casts it (Light::isCastingShadow) and honoured by the
+ *   chain that draws that light's content, because a light outlives any one chain and a scene may be drawn by
+ *   several (see PassStage::Depth and .ai/design/graphics-rendering.md §2.7).
+ * - THE BUILT-IN SHADOW PIPELINE'S BOUNDARY, in one place: it builds ONE shadow map per chain, for the FIRST enabled
+ *   shadow-casting light of `content` whose kind is DIRECTIONAL (orthographic light camera) or SPOT (perspective
+ *   light camera, eye at the light). Everything else casts nothing, and the build says which case it was:
+ *   - a SECOND caster has no map — one map per chain is the rule, not a limit of the pass model;
+ *   - a POINT caster never casts — its shadow is six faces of one map, which this pipeline does not build
+ *     (backlog S6);
+ *   - a path that has no lit shading to shadow (the host's own lighting program, or a mode that does not shade)
+ *     builds no pass at all.
+ *   Each of the three is reported once per build (UnsupportedRequest) rather than leaving a silently unshadowed
+ *   picture; a host that wants per-light shadows composes its own passes (see PassStage::Depth and the design doc
+ *   above).
+ */
+struct VN_GRAPHICS_API BuiltinPipelineDesc {
+    /** @brief Camera the produced scene passes frame (borrowed).
+     *
+     * @note A scene-pass recipe refuses to build without one (null is reported once per build).
+     */
+    raw_ptr<Camera> camera = nullptr;
+
+    /** @brief Content scene the produced scene passes draw.
+     *
+     * @note A Deferred request needs one; null leaves the content passes contentless (a forward chain then draws
+     *       nothing, a deferred one is refused).
+     */
+    intrusive_ptr<Scene> content;
+
+    /** @brief Optional forward-only (transparent / overlay) scene composited over the lit result.
+     *
+     * @details
+     * - When set, the produced chain also renders this scene as transparent content composited over the lit opaque
+     *   content WITH depth occlusion (alpha-blended geometry half behind the opaque scene is clipped correctly)
+     *   instead of being drawn depth-less on top:
+     *   - Forward: a depth-on pass stacked right after the main content pass in the same window render pass.
+     *   - Deferred: the lighting pass shades into an off-screen composite target together with the opaque depth; this
+     *     scene is drawn depth-on over it and the composite is presented to the window.
+     * - The scene is lit by its own lights (like any forward pass).
+     */
+    intrusive_ptr<Scene> transparent;
+
+    /** @brief Optional BACKGROUND: what a ray that reached nothing sees (see BackgroundOptions).
+     *
+     * @details
+     * - UNSET (the default) draws no background, and what an empty pixel holds is the path's own answer: the window's
+     *   clear colour on the forward path, the deferred shading's debug grey on the deferred one.
+     * - SET (even with a null map) makes the chain own one - a scene of its own, drawn by a pass of its own right
+     *   after the shading and before any forward-only content, so that content blends ONTO the background instead of
+     *   floating over an empty pixel.
+     * - IT IS ALSO A STRUCTURAL CHOICE ON THE DEFERRED PATH: the background tests depth, and the depth it has to test
+     *   against is the G-buffer's, so a deferred chain that declares one bakes its result into the off-screen
+     *   composite (see BuiltinPipeline::kCompositeTarget) exactly as a transparent scene does.
+     */
+    std::optional<BackgroundOptions> background;
+
+    /** @brief How the opaque content is shaded (the structural choice). */
+    ShadingPath path = ShadingPath::Forward;
+
+    /** @brief What the picture MEANS (the viewing mode the chain is built for; see ShadingMode).
+     *
+     * @details
+     * - A mode is a pass property, so this is not a second structural knob: what it decides at BUILD time is whether
+     *   the chain has to be assembled differently to be able to express it - a non-Lit mode needs the geometry pass,
+     *   so a Deferred request is built FORWARD for it (see BuiltinPipeline::effectivePath).
+     * - Switching among the modes the built chain CAN express is one override on a live chain
+     *   (PassChain::setShadingMode).
+     */
+    ShadingMode mode = ShadingMode::Lit;
+
+    /** @brief Off-screen G-buffer size in pixels for the Deferred path.
+     *
+     * @details
+     * - 0 (the default) uses the engine's current surface size, falling back to a fixed 640 x 360 when the surface is
+     *   not known yet.
+     * - The host keeps the G-buffer in step with the surface via PassChain::resize() (e.g. from a SceneView
+     *   surface-layout step).
+     */
+    int offscreen_width  = 0;
+    int offscreen_height = 0;
+
+    /** @brief Which layers of the CONTENT the built chain draws (see Node::setLayers / RenderPass::setLayerMask).
+     *
+     * @details
+     * - Stamped on every pass of the chain that walks this content (shadow, forward opaque, forward transparent,
+     *   G-buffer, deferred transparent, preview): one recipe, one mask, so "this chain draws only casters" is a
+     *   property of the recipe rather than of each pass the builder happens to create.
+     * - A fullscreen pass walks no content, so the mask changes no draw there - but the passes that PRESENT the picture
+     *   (the deferred lighting pass, or its present copy) still state it, because `presented_view` /
+     *   `presented_snapshot` describe them and a query against the picture must aim with the picture's own selection.
+     *   The HUD / gizmo overlays are not stamped: they are UI, and a content selection must not hide the reader's own
+     *   tools.
+     * - kAllLayers (the default) draws every layer, which is what a host that never heard of layers gets. A mask of 0
+     *   draws no content at all (reported once as a frame-plan problem).
+     */
+    std::uint32_t layer_mask = kAllLayers;
+
+    /** @brief Deferred G-buffer geometry program (one scene traversal -> MRT).
+     *
+     * @details
+     * - Must write the canonical four outputs the builder's G-buffer declares (albedo / view normal + shininess /
+     *   specular / view position; see the builder docs).
+     * - Optional: when omitted, BuiltinPipeline::build() supplies its built-in temporary default program.
+     */
+    intrusive_ptr<ShaderProgram> gbuffer_program;
+
+    /** @brief Deferred fullscreen lighting program (samples the G-buffer).
+     *
+     * @details
+     * - Runs as the window pass and shades from the resolved G-buffer attachments.
+     * - Optional: when omitted, BuiltinPipeline::build() supplies its built-in temporary default program.
+     */
+    intrusive_ptr<ShaderProgram> lighting_program;
+
+    /** @brief Optional axis-gizmo HUD overlay stacked above the window pass.
+     *
+     * @note Disabled when AxisGizmoOptions::source_camera is null.
+     *
+     * @note A PRESET, not the extension point: the built-in recipe registers this overlay through
+     *       `addOverlay(role, content, desc, layout)`, the same public door a host uses. A third HUD layer is a
+     *       call there, not another field here, so this description never grows a case per overlay (`G8`).
+     */
+    AxisGizmoOptions gizmo;
+
+    /** @brief Optional frame-rate readout HUD overlay (bottom-right corner).
+     *
+     * @note Opt-in (like the gizmo); the app-shell demo enables it by default via FpsOverlayOptions::enabled = true.
+     *
+     * @note The same preset rule as `gizmo` above: `addOverlay` is how an overlay enters a chain, and this field only
+     *       states the options of the readout the library ships.
+     */
+    FpsOverlayOptions fps;
+};
+
+/**
+ * @brief The two built-in pictures, as recipes over a general PassChain.
+ *
+ * @details
+ * - THE RECIPE, NOT THE CHAIN: every function here answers a `PassChain` - the handle that owns the passes and their
+ *   registration - and keeps no runtime state of its own. The request is a value (BuiltinPipelineDesc), the result is
+ *   the chain, and the recipe's vocabulary (the roles and target names it registers) is public constants so a host
+ *   can address what the recipe built instead of string-matching it.
+ * - A host that wants its own composition does not come here: it states its passes on a PassChain (addPass / apply)
+ *   or through RenderEngine::applyPlan. This type exists because the two shipped pictures are products - what
+ *   ViewerOptions::path selects and what the Render tab shows - not because composition needs a recipe.
+ * - Structural passes (shadow, G-buffer, lighting, background, present) are chosen by a DIFFERENT REQUEST VALUE, never
+ *   by a switch: they are declared consumers of each other, and disabling a producer would leave its consumer bound
+ *   to a pass that no longer runs.
+ */
+class VN_GRAPHICS_API BuiltinPipeline final {
+  public:
+    /** @brief Role of the forward path's content pass (the picture the forward recipe draws). */
+    inline static constexpr const char8_t kMainRole[] = u8"main";
+    /** @brief Role of the depth-only shadow pass (see BuiltinPipelineDesc's shadow boundary). */
+    inline static constexpr const char8_t kShadowRole[] = u8"shadow";
+    /** @brief Role of the background pass (see BackgroundOptions). */
+    inline static constexpr const char8_t kBackgroundRole[] = u8"skybox";
+    /** @brief Role of the axis-gizmo HUD pass (see AxisGizmoOptions). */
+    inline static constexpr const char8_t kGizmoRole[] = u8"gizmo";
+    /** @brief Role of the frame-rate readout HUD pass (see FpsOverlayOptions). */
+    inline static constexpr const char8_t kStatsRole[] = u8"stats";
+
+    /** @brief Name of the off-screen G-buffer target (Deferred path). */
+    inline static constexpr const char8_t kGBufferTarget[] = u8"gbuffer";
+    /** @brief Name of the off-screen composite target (Deferred path with forward-only content). */
+    inline static constexpr const char8_t kCompositeTarget[] = u8"composite";
+
+  public:
+    /**
+     * @brief Builds the chain @p desc describes, registering its passes on @p engine.
+     *
+     * @details
+     * - The ONE build entry: the request is a value and the result is a handle that owns the registration - dropping
+     *   it takes its passes out of the frame (see PassChain). No separate builder object has to be kept alive or
+     *   kept in step with the request.
+     * - A build that cannot assemble the requested picture (a Deferred path without camera/content, or one whose
+     *   shading mode needs the geometry pass and therefore builds the forward path) answers per the same rules as
+     *   ever: `effectivePath()` says what will be built, and a refusal answers null after reporting once.
+     * - A REBUILD IS THE SAME SCOPE RESTATED: a host that replaces a view's chain passes the VIEW as @p owner, so the
+     *   replacement updates the rows in place (the node, and everything the backend keyed by it, survives) instead of
+     *   colliding with the rows the outgoing chain still owns. Without an owner the chain is its own scope - right
+     *   for a one-off chain, wrong for a rebuild.
+     *
+     * @param engine Engine the passes are registered on (null answers null: nothing could be built).
+     * @param desc   What to build (see BuiltinPipelineDesc).
+     * @param owner  The scope the rows belong to (null: the chain itself, see above).
+     * @return The built chain, or null when the request cannot be assembled on @p engine.
+     */
+    [[nodiscard]] static intrusive_ptr<PassChain> build(raw_ptr<RenderEngine> engine, const BuiltinPipelineDesc& desc, const void* owner = nullptr);
+
+    /** @brief The chain a build with @p desc assembles, given what the requested mode needs.
+     *
+     * @details
+     * - A shading mode is a GEOMETRY-stage override, and a Deferred picture comes out of a fullscreen lighting pass
+     *   that has no geometry left to shade - so a non-Lit mode can only be expressed by the FORWARD chain, and a
+     *   Deferred request carrying one is built forward for it (the requested path in @p desc is untouched: switching
+     *   back to Lit builds deferred again).
+     * - Public because it is the rule a host reasons about: `desc.path` is what a host ASKS for, this is what it
+     *   gets, and a chain a build produced answers which one it is through its own structure (its picture pass is a
+     *   scene pass, or a full-screen one).
+     *
+     * @param desc The request.
+     * @return The chain the build assembles.
+     */
+    [[nodiscard]] static ShadingPath effectivePath(const BuiltinPipelineDesc& desc) noexcept;
+
+    /**
+     * @brief Installs the environment the chain's background samples (see BackgroundOptions).
+     *
+     * @details
+     * - THE ONE WAY TO CHANGE IT AT RUNTIME, because the map and the pass' enabled flag are one answer: a map nobody
+     *   draws and a draw with no map are both mistakes, and two calls could leave the chain in either state.
+     * - A null @p map switches the background OFF (the pass stops drawing); the chain keeps its scene and its row, so
+     *   a later map needs no rebuild and costs no registration.
+     * - The scene the chain owns is re-published by the next PassChain::publishContent(), so a frame that had already
+     *   collected it keeps the picture it started with (see Scene::publish).
+     *
+     * @param chain The chain a build with BuiltinPipelineDesc::background produced.
+     * @param map   The environment to sample, or null to draw no background.
+     * @return true when this chain HAS a background (it now samples @p map); false when it declared none - build with
+     *         BuiltinPipelineDesc::background to get one.
+     */
+    static bool setBackgroundMap(PassChain& chain, intrusive_ptr<CubeMap> map);
+
+  private:
+    BuiltinPipeline() = delete;
+};
+
+VN_GRAPHICS_NS_END

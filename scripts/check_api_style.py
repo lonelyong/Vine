@@ -61,7 +61,6 @@ BUILD_RE = re.compile(r"\b(\w+)\s*\(")
 # the audit's §10; the batch removes it.
 BASELINE = {
     ("PassDesc.hpp", "std::function", "A"),        # P2: `before_draw` inside a value; batch A deletes it
-    ("PassChain.hpp", "ChainBuilder", "D"),        # P1: a forward declaration of the chain builder (see P1 / batch C)
     ("VisualUserIO.hpp", "getStringAsync", "B"),   # P30: commands, not accessors; rename in batch B
     ("VisualUserIO.hpp", "getIntAsync", "B"),
     ("VisualUserIO.hpp", "getDoubleAsync", "B"),

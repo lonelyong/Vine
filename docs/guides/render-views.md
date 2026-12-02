@@ -135,9 +135,10 @@ classDiagram
     }
     class PassChain {
         +presentingPass() RenderPass*
+        +picturePass() RenderPass*
         +setShadingMode(mode)
-        +setGizmoVisible(bool)
-        +setStatsVisible(bool)
+        +setOverlayVisible(role, on)
+        +rebindContent(old, new)
     }
     class WindowPresentTarget {
         +setWindowHandle(handle)
@@ -223,7 +224,7 @@ int main(int argc, char** argv)
 
 `Viewer::setViewerOptions` 把一条请求需要的顺序**一次做完**：
 
-1. **建链**：`PassChain::build(engine, options)` 按 `options` 建（相机与内容取自这个视图，HUD 的像素比取自区）；
+1. **建链**：`BuiltinPipeline::build(engine, options)` 按 `options` 建（相机与内容取自这个视图，HUD 的像素比取自区）；
 2. **采纳**：`view->setChain(...)` —— 视图从此画的就是这条链；
 3. **声明**：`surface->present(view)` —— 区记下"这块窗口由这条链的窗口 pass 画"，并把 `view.setSurface(区)`。
 
@@ -246,7 +247,7 @@ vn::raw_ptr<vn::graphics::RenderPass> which = control->surface()->presentingPass
 **自己说清接线**，SDK 不替你猜：
 
 - **一条 pass 只画一部分内容**：内容分层（`Node::setLayers`）＋ pass 声明的掩码（`PassDesc::layer_mask`，或用配方
-  `ChainDesc::layer_mask` / `ViewerOptions::layer_mask` 一次给整条链）。一条命令是否被收集 = `isVisible()`
+  `BuiltinPipelineDesc::layer_mask` / `ViewerOptions::layer_mask` 一次给整条链）。一条命令是否被收集 = `isVisible()`
   且它的层与掩码按位与非 0；没声明层的节点在 `kDefaultLayer`，掩码默认 `kAllLayers`（⇒ 不说就一切照旧）。例：
   阴影 caster 标 `caster->setLayers(1u << 1)`，阴影 pass 掩码 `1u << 1`，其余内容一个字都不用改。细节见
   `docs/guides/graphics.md` §3.14。

@@ -14,28 +14,28 @@ VN_APPFWGUI_NS_BEGIN
  * @brief How the area draws: the recipe the viewer builds its chain from.
  *
  * WHAT THIS IS. A render control gives a host a 3D area it does not have to wire itself: the viewer (Viewer)
- * owns one request, builds the area's chain from it (PassChain::build with the options derived
+ * owns one request, builds the area's chain from it (BuiltinPipeline::build with the options derived
  * from here) and adopts it on the area's view. This is the host-facing half of the recipe - the choices the area
- * has - while the CONTEXTUAL fields of ChainDesc (the gizmo's source camera = the area's camera, the pixel
+ * has - while the CONTEXTUAL fields of BuiltinPipelineDesc (the gizmo's source camera = the area's camera, the pixel
  * ratio both overlays want = the area's ratio) are filled in where the chain is built. A render control's
  * viewerOptions / setViewerOptions / setShadingMode are shortcuts onto the area's viewer.
  *
  * WHAT IT IS NOT. It is not the chain contract: a host that wants more (its own G-buffer or lighting
- * programs, a chain of its own) builds a PassChain (PassChain::build) and adopts it (SceneView::setChain)
+ * programs, a chain of its own) builds a PassChain (BuiltinPipeline::build) and adopts it (SceneView::setChain)
  * - that view's drawing is then the host's, and this request no longer applies to it.
  *
  * CHANGING IT REBUILDS. A chain, an overlay's existence and the shading mode the chain must be able to express
- * are all build decisions (see ChainDesc), so a change here is one chain build - not a
+ * are all build decisions (see BuiltinPipelineDesc), so a change here is one chain build - not a
  * per-frame cost, but not free either. What costs nothing is a mode the built chain can express and the
- * visibility of an overlay it has: those are PassChain::setShadingMode / setGizmoVisible / setStatsVisible, calls
- * on the live chain.
+ * visibility of an overlay it has: those are PassChain::setShadingMode / PassChain::setOverlayVisible(role, on),
+ * calls on the live chain.
  */
 struct VN_APPFW_API ViewerOptions {
     /// How the opaque content is shaded (the structural choice; see ShadingPath).
     vn::graphics::ShadingPath path{ vn::graphics::ShadingPath::Forward };
 
     /// What the picture MEANS (see ShadingMode). A non-Lit mode is a geometry-stage override, so a Deferred
-    /// request carrying one is built FORWARD for it (PassChain::effectivePath) - the requested path
+    /// request carrying one is built FORWARD for it (BuiltinPipeline::effectivePath) - the requested path
     /// is kept, so switching back to Lit builds deferred again.
     vn::graphics::ShadingMode mode{ vn::graphics::ShadingMode::Lit };
 
@@ -49,7 +49,7 @@ struct VN_APPFW_API ViewerOptions {
     int offscreen_width{ 0 };
     int offscreen_height{ 0 };
 
-    /// Which layers of the content the area draws (see Node::setLayers / ChainDesc::layer_mask).
+    /// Which layers of the content the area draws (see Node::setLayers / BuiltinPipelineDesc::layer_mask).
     ///
     /// The area's own content selection, stated on every pass of the chain that walks the content: an area
     /// showing one part of a scene while another area (or another pass) shows the rest. kAllLayers (the

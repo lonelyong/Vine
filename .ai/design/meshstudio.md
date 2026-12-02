@@ -172,7 +172,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.10 The product puts its editing commands on an Edit tab and its file commands on Backstage
 
-- **What**: `installMeshStudioRibbon()` adds an Edit tab (one `Mesh` group) after the shell's View tab, with large
+- **What**: `installMeshStudioRibbon()` adds an Edit tab (one `Mesh` group) after the shell's Render tab, with large
   command buttons bound by command name: `simplify`, `generate_normals`, `frame_selection`. `installMeshStudioBackstage()`
   adds two pages to the shell's Backstage — `Open` (role `Open`, `open_mesh_file`) and `Export` (role `Export`, `export`)
   — each with one command-bound entry; both pages carry provider `meshstudio` and are withdrawn in the plugin's
@@ -339,7 +339,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.9 F9 Edit ribbon tab and file Backstage
 
-- **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's View tab with one `Mesh` group
+- **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's Render tab with one `Mesh` group
   (`Simplify`, `Normals`, `Frame`); `installMeshStudioBackstage()` adds `Open` and `Export` pages to the shell's
   Backstage. Every button and entry binds a command name, so its enabled state and tooltip come from the command
   registry, and clicking it runs the command through the framework's GUI entry: a command that declares parameters
@@ -612,7 +612,7 @@ functions (§2.11).
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert --simplify --normals` writes fewer triangles than the source had | `MeshOperationsTest.ConvertSimplifiesAndAuthorsNormalsBeforeWriting`, `meshstudio_cli_convert_chain` |
 | T15 | The chain is part of the generated usage | `meshstudio_cli_convert_usage` |
-| T16 | The Edit tab exists after the View tab with one `Mesh` group; Open/Export pages carry the file commands, are role-ordered and withdraw by provider | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPages` |
+| T16 | The Edit tab exists after the Render tab with one `Mesh` group; Open/Export pages carry the file commands, are role-ordered and withdraw by provider | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsRenderTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPages` |
 | T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and the selection | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection` |
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
 | T19 | A selection survives a content rebuild and is cleared when its part disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
@@ -624,7 +624,7 @@ functions (§2.11).
 
 `open_mesh`, `simplify`, `generate_normals`, `export` and `convert` all work. Processing commands act on the
 current document, announce a change once, and stay silent (no dirty flag) when nothing changed. The GUI has a
-product-owned Edit tab beside the shell's View tab for editing commands and Open/Export pages on the shell's
+product-owned Edit tab beside the shell's Render tab for editing commands and Open/Export pages on the shell's
 Backstage for file commands, and the console front end is installed as `meshstudio-cli`.
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals.
 The business those commands call is the product library `vn::MeshStudioCore` (operations plus `ModelDocument`,

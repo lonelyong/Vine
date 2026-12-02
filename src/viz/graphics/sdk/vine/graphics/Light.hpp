@@ -282,7 +282,7 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
     /** @brief Sets whether the light casts a shadow.
      *
      * @details
-     * - Read by PassChain::build, which builds ONE depth-only pass for the FIRST enabled, shadow-casting
+     * - Read by BuiltinPipeline::build, which builds ONE depth-only pass for the FIRST enabled, shadow-casting
      *   DIRECTIONAL or SPOT light of the content it was given (a directional light gets an orthographic light
      *   camera, a spot a perspective one taken from its cone; further casters, and content rendered by passes it
      *   did not create, stay unshadowed and are reported on the host's diagnostic channel).

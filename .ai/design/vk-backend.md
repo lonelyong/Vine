@@ -1605,7 +1605,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   **0 driver messages** (warning or error) across the suite - which is `R1` / `T5` measured rather than asserted. What it
   found was a FIXTURE defect, not a backend one: `VkShadowTest`'s map passes built their `PassDraw` without
   `PassDraw::program_override`, so a depth-only pass drew the content's colour-writing program (23 layer warnings, one
-  per draw). The product states the override (`ChainBuilder::buildShadowPass`); the fixture now does too, through one
+  per draw). The product states the override (`BuiltinPipelineBuilder::buildShadowPass`); the fixture now does too, through one
   helper (`ShadowTest::useDepthProgram`), and the case that collects driver messages asserts none arrive instead of
   tolerating warnings.
 - Measured (lavapipe, a real host): 11 passes / 10 draws, steady-state median **8.24 ms**, GPU **7.15–7.74 ms**; the ring + set cache change is −10% (9.03–9.23 →

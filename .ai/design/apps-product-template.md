@@ -146,7 +146,7 @@ src/apps/<id>/
 
 ### 2.6 The shared shell owns the frame; the product contributes by id and role (G2, G4, G6)
 
-- **What**: `app_shell` builds the main window, the shell's View/Plugins/Help tabs, the Backstage, the console dock and
+- **What**: `app_shell` builds the main window, the shell's Render/Plugins/Help tabs, the Backstage, the console dock and
   the open/save/close document commands. A product declares `app_shell` as a plugin dependency and contributes:
   a ribbon tab placed after `vine.tab.view`, and Backstage pages with a role (`Open`, `Export`) and a provider name so
   `removePages(provider)` withdraws exactly its own pages.
@@ -298,7 +298,7 @@ src/apps/<id>/
 ### 3.6 F6 Shell contributions
 
 - **Behaviour**: the Edit tab is placed after `vine.tab.view`; the Open and Export pages carry a role and the provider
-  `meshstudio`, and their entries bind command names. The shell still owns the View/Plugins/Help tabs, the About page
+  `meshstudio`, and their entries bind command names. The shell still owns the Render/Plugins/Help tabs, the About page
   and the console dock.
 - **Constraints**: `C7`, `C8`.
 - **Requirements**: `R7`.
@@ -529,7 +529,7 @@ what every product has, so one product's vocabulary never becomes part of the te
 | T6 | The product library is one image linked by the plugin, the front ends and the suite | `test_meshstudio`, `meshstudio_product_layout` |
 | T7 | The content plugin loads in the console and registers its commands | `test_cli`, `meshstudio_cli_list_commands` |
 | T8 | The content plugin builds no view/panel/tab/page in a console host | `meshstudio-cli --list-plugins`, GUI suite |
-| T9 | The Edit tab is after the View tab and the Open/Export pages withdraw by provider | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*` |
+| T9 | The Edit tab is after the Render tab and the Open/Export pages withdraw by provider | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*` |
 | T10 | The product id is read from the build, never a front-end literal | `check_product_ids` |
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
 | T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |

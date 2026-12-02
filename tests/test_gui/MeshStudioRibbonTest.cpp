@@ -1,4 +1,4 @@
-// The product's ribbon contribution: the Edit tab exists, sits next to the shell's View tab, and names the
+// The product's ribbon contribution: the Edit tab exists, sits next to the shell's Render tab, and names the
 // model-editing commands the product registers. File commands live in the Backstage, not here. The tab is built by
 // the same function the plugin calls at load time, so the cases pin the plugin's own code rather than a restatement.
 //
@@ -38,17 +38,17 @@ int tabIndex(const guifw::RibbonBar& bar, const guifw::RibbonTab* tab)
 
 } // namespace
 
-TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsViewTab)
+TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsRenderTab)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* bar = wnd->ribbonBar();
     ASSERT_NE(bar, nullptr);
 
-    // The shell's View tab, as app_shell builds it: it is the anchor the product's tab names.
+    // The shell's Render tab, as app_shell builds it: it is the anchor the product's tab names.
     auto* view_tab = new guifw::RibbonTab();
     view_tab->setId(u8"vine.tab.view");
     view_tab->setRole(guifw::RibbonTabRole::View);
-    view_tab->setTitle(u8"View");
+    view_tab->setTitle(u8"Render");
     bar->addTab(view_tab);
 
     vn::meshstudio::installMeshStudioRibbon(*wnd);
@@ -66,10 +66,10 @@ TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsViewTab)
     const int mesh_index = tabIndex(*bar, tab);
     ASSERT_GE(view_index, 0);
     ASSERT_GE(mesh_index, 0);
-    EXPECT_EQ(mesh_index, view_index + 1) << "content work belongs beside View, not after plugin management";
+    EXPECT_EQ(mesh_index, view_index + 1) << "content work belongs beside Render, not after plugin management";
 }
 
-TEST(MeshStudioRibbonTest, StillAddsTheTabWhenTheShellHasNoViewTab)
+TEST(MeshStudioRibbonTest, StillAddsTheTabWhenTheShellHasNoRenderTab)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* bar = wnd->ribbonBar();

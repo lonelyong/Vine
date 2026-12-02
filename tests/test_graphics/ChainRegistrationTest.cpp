@@ -1,3 +1,4 @@
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/DiagnosticsHandle.hpp>
 #include <vine/graphics/FpsOverlay.hpp>
@@ -6,6 +7,7 @@
 #include <vine/graphics/PassDesc.hpp>
 #include <vine/graphics/PassRegistry.hpp>
 #include <vine/graphics/RenderEngine.hpp>
+#include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/Scene.hpp>
 
@@ -103,22 +105,22 @@ TEST(ChainRegistrationTest, TheChainFindsItsHudPassesByRoleAndHandsThemAllBack)
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera              = cam.get();
     options.content             = content;
     options.gizmo.source_camera = cam.get();
     options.fps.enabled         = true;
-    auto chain                  = PassChain::build(engine.get(), options);
+    auto chain                  = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(chain, nullptr);
 
-    EXPECT_NE(chain->gizmoPass(), nullptr) << "the gizmo pass is registered under its role";
-    EXPECT_NE(chain->fpsOverlayPass(), nullptr) << "so is the readout";
-    EXPECT_NE(chain->gizmoPass(), chain->fpsOverlayPass()) << "the two roles are two passes";
+    EXPECT_NE(chain->overlayPass(BuiltinPipeline::kGizmoRole), nullptr) << "the gizmo pass is registered under its role";
+    EXPECT_NE(chain->overlayPass(BuiltinPipeline::kStatsRole), nullptr) << "so is the readout";
+    EXPECT_NE(chain->overlayPass(BuiltinPipeline::kGizmoRole), chain->overlayPass(BuiltinPipeline::kStatsRole)) << "the two roles are two passes";
 
     // The switch reaches the pass the role names, and only that one.
-    EXPECT_TRUE(chain->setGizmoVisible(false));
-    EXPECT_FALSE(chain->isGizmoVisible());
-    EXPECT_TRUE(chain->isStatsVisible()) << "hiding one overlay leaves the other alone";
+    EXPECT_TRUE(chain->setOverlayVisible(BuiltinPipeline::kGizmoRole, false));
+    EXPECT_FALSE(chain->isOverlayVisible(BuiltinPipeline::kGizmoRole));
+    EXPECT_TRUE(chain->isOverlayVisible(BuiltinPipeline::kStatsRole)) << "hiding one overlay leaves the other alone";
 
     chain = nullptr;
     EXPECT_EQ(engine->passCount(), 0u) << "dropping the chain removes every pass it registered";
@@ -137,11 +139,11 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
 
-    ChainDesc options;
+    BuiltinPipelineDesc options;
     options.camera      = cam.get();
     options.content     = content;
     options.fps.enabled = true; // one overlay the recipe knows; the host's is a second readout
-    auto chain          = PassChain::build(engine.get(), options);
+    auto chain          = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(chain, nullptr);
     const std::size_t recipe_passes = engine->passCount();
 
@@ -182,7 +184,7 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
     EXPECT_TRUE(chain->isOverlayVisible(String(u8"corner")));
     EXPECT_TRUE(chain->setOverlayVisible(String(u8"corner"), false));
     EXPECT_FALSE(chain->isOverlayVisible(String(u8"corner")));
-    EXPECT_TRUE(chain->isStatsVisible());
+    EXPECT_TRUE(chain->isOverlayVisible(BuiltinPipeline::kStatsRole));
     EXPECT_FALSE(chain->setOverlayVisible(String(u8"no_such_role"), true))
         << "a switch over a role nobody registered says so instead of silently doing nothing";
 
@@ -257,4 +259,130 @@ TEST(ChainRegistrationTest, AChainRegistersThroughTheHandleItWasGiven)
     chain = nullptr;
     EXPECT_EQ(engine->passes().count(), 0u);
     EXPECT_TRUE(engine->passes().isValid()) << "the engine is still there; only the chain went";
+}
+
+/*
+ * @brief A host composes a chain WITHOUT the recipe, and states which pass is the picture.
+ *
+ * This is the half C1 exposes: addPass / apply / setWindowPass / setPicturePass are the public verbs a host uses,
+ * and they are the whole of what the built-in recipe does on top of the chain. A chain whose picture is baked
+ * off-screen presents through a different pass, and a shading mode lands on the picture - not on the copy.
+ */
+TEST(ChainRegistrationTest, AHostComposesAChainAndStatesItsPicturePass)
+{
+    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto scene  = intrusive_ptr<Scene>(new Scene());
+    auto cam    = intrusive_ptr<Camera>(new Camera());
+
+    auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+
+    PassDesc picture;
+    picture.name    = u8"picture";
+    picture.stage   = PassStage::Shading;
+    picture.kind    = DrawKind::Scene;
+    picture.camera  = cam.get();
+    picture.content = scene;
+
+    PassDesc present;
+    present.name   = u8"present_picture";
+    present.stage  = PassStage::Present;
+    present.kind   = DrawKind::Scene;
+    present.camera = cam.get();
+
+    chain->addPass(picture, String(BuiltinPipeline::kMainRole));
+    chain->addPass(present, String(u8"present"));
+    chain->setWindowPass(present.name);
+    chain->setPicturePass(picture.name);
+    ASSERT_TRUE(chain->apply());
+
+    EXPECT_EQ(chain->presentingPass(), chain->pass(String(u8"present")));
+    EXPECT_EQ(chain->picturePass(), chain->pass(String(BuiltinPipeline::kMainRole)));
+    ASSERT_NE(chain->picturePass(), chain->presentingPass()) << "a baked picture presents through a different pass";
+
+    EXPECT_TRUE(chain->setShadingMode(ShadingMode::Unlit));
+    ASSERT_NE(chain->picturePass()->programOverride(), nullptr) << "the mode lands on the picture";
+    EXPECT_EQ(chain->presentingPass()->programOverride(), nullptr) << "...not on the copy that presents it";
+}
+
+/*
+ * @brief "This chain draws that content" is a property of EVERY pass, and rebinding states it once.
+ *
+ * A baked picture draws the content below its presenting pass, so re-binding one pass (the old rule) left the rest on
+ * the replaced scene. rebindContent restates every matching declaration in one plan, and a named target is sized by
+ * resize() - the two verbs that let a host maintain a chain it composed itself.
+ */
+TEST(ChainRegistrationTest, RebindContentRenamesEveryPassAndResizeSizesTheNamedTarget)
+{
+    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto cam    = intrusive_ptr<Camera>(new Camera());
+    auto first  = intrusive_ptr<Scene>(new Scene());
+    auto second = intrusive_ptr<Scene>(new Scene());
+
+    auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+
+    PassDesc a;
+    a.name    = u8"content_a";
+    a.stage   = PassStage::Shading;
+    a.kind    = DrawKind::Scene;
+    a.camera  = cam.get();
+    a.content = first;
+
+    PassDesc b = a;
+    b.name    = u8"content_b";
+    b.stage   = PassStage::Overlay;
+
+    chain->addPass(a, String(u8"a"));
+    chain->addPass(b, String(u8"b"));
+    ASSERT_TRUE(chain->apply());
+    ASSERT_TRUE(chain->draws(first.get()));
+
+    EXPECT_TRUE(chain->rebindContent(first.get(), second));
+    EXPECT_FALSE(chain->draws(first.get()));
+    EXPECT_TRUE(chain->draws(second.get()));
+    EXPECT_EQ(chain->pass(String(u8"a"))->content(), second.get()) << "the presenting-side pass names it";
+    EXPECT_EQ(chain->pass(String(u8"b"))->content(), second.get()) << "and so does the other one";
+
+    // The target the host registered is the one resize keeps in step, with no field per recipe target.
+    auto picture_target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    picture_target->setName(u8"picture_target");
+    chain->addTarget(String(BuiltinPipeline::kGBufferTarget), picture_target);
+    EXPECT_EQ(chain->target(String(BuiltinPipeline::kGBufferTarget)), picture_target.get());
+    chain->resize(320, 180, 2.0);
+    EXPECT_EQ(picture_target->width(), 640) << "named targets are sized in DEVICE pixels";
+    EXPECT_EQ(picture_target->height(), 360);
+    EXPECT_EQ(chain->target(String(u8"nothing")), nullptr);
+}
+
+/*
+ * @brief The recipe's vocabulary is public: roles and target names are how a host addresses what it built.
+ *
+ * The point of the split is that a host reads the produced chain through constants rather than strings, and that the
+ * PICTURE the recipe assembled is reachable without a recipe-shaped accessor on the chain.
+ */
+TEST(ChainRegistrationTest, TheRecipeIsAddressedByItsOwnConstants)
+{
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    BuiltinPipelineDesc forward;
+    forward.camera  = cam.get();
+    forward.content = content;
+    auto chain      = BuiltinPipeline::build(engine.get(), forward);
+    ASSERT_NE(chain, nullptr);
+    EXPECT_NE(chain->pass(String(BuiltinPipeline::kMainRole)), nullptr) << "the forward picture has a name a host can ask for";
+    EXPECT_EQ(chain->picturePass(), chain->pass(String(BuiltinPipeline::kMainRole))) << "and it is the picture a mode overrides";
+    EXPECT_EQ(chain->target(String(BuiltinPipeline::kGBufferTarget)), nullptr) << "a forward picture draws no G-buffer";
+
+    chain = nullptr;
+
+    BuiltinPipelineDesc deferred;
+    deferred.camera  = cam.get();
+    deferred.content = content;
+    deferred.path    = ShadingPath::Deferred;
+    auto deferred_chain = BuiltinPipeline::build(engine.get(), deferred);
+    ASSERT_NE(deferred_chain, nullptr);
+    EXPECT_NE(deferred_chain->target(String(BuiltinPipeline::kGBufferTarget)), nullptr) << "the deferred picture's output is a named target";
+    ASSERT_NE(deferred_chain->picturePass(), nullptr);
+    EXPECT_EQ(deferred_chain->setShadingMode(ShadingMode::Unlit), false) << "a full-screen picture has no geometry to shade";
 }

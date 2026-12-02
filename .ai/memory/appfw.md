@@ -256,9 +256,11 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 - Tab/group identity, roles and order: see `.ai/design/appfw-ribbon.md`; the standard catalogue lives in
   app_shell and a plugin tab anchors with a role.
-- Display modes are a base capability: the five `set_shading_*` commands live in `app_shell` (shared), declare
-  `NeedsView` only (no `document_types`) and cast the target view to `gui::View3D`; the shell's View tab hosts
-  their buttons. `model_viewer` owns no ribbon contribution.
+- Display controls are a base capability split into TWO dimensions: the two pipeline commands (`set_pipeline_forward` /
+  `set_pipeline_deferred`) switch the structural path; the five `set_shading_*` commands are features of the FORWARD
+  pipeline and answer NotApplicable (greyed) while the request is Deferred. `toggle_shadows` / `toggle_anti_aliasing`
+  are planned placeholders that always refuse. All nine declare `NeedsView` only and cast the target view to
+  `gui::View3D`; the shell's Render tab hosts their buttons. `model_viewer` owns no ribbon contribution.
 - The state of a `setCommand()` item (button, menu item, Backstage) is **derived**: enabled follows
   `isCommandEnabled()` plus the `NeedsDocument` / `NeedsView` requirement on the dispatch target, the tooltip
   follows the description and the checked state comes from `setCheckedProvider()`; the implementation exists
