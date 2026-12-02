@@ -36,6 +36,7 @@ enum class PlanProblemCode : std::uint8_t
     UnknownInput,      // A named input no pass of the plan (and no host binding) publishes.
     DependencyCycle,   // The named inputs form a cycle: no execution order satisfies it.
     TooManyPasses,     // More passes than kMaxPlanPasses (the plan is refused, not truncated).
+    TransientConflict, // Two passes name ONE transient identity with different shapes or extents: one identity, one target.
 };
 
 /**

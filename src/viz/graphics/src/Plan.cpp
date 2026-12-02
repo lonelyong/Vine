@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "PassScheduler.hpp"
+#include "TransientIdentity.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -27,6 +29,77 @@ String toU8(const std::string& text)
 String digits(std::size_t value)
 {
     return toU8(std::to_string(value));
+}
+
+/**
+ * @brief Spells one colour format for a report (the vocabulary a declaration uses, not a device format).
+ *
+ * @param format The format to spell.
+ * @return Its enumerator name as ASCII, or "?" for a value outside the set.
+ */
+const char* colourFormatText(const RenderTarget::ColorFormat format) noexcept
+{
+    switch (format) {
+    case RenderTarget::ColorFormat::RGBA8: return "RGBA8";
+    case RenderTarget::ColorFormat::RGBA16F: return "RGBA16F";
+    case RenderTarget::ColorFormat::RGBA32F: return "RGBA32F";
+    case RenderTarget::ColorFormat::R8: return "R8";
+    case RenderTarget::ColorFormat::RG8: return "RG8";
+    case RenderTarget::ColorFormat::R16F: return "R16F";
+    case RenderTarget::ColorFormat::RG16F: return "RG16F";
+    case RenderTarget::ColorFormat::R32F: return "R32F";
+    case RenderTarget::ColorFormat::RG32F: return "RG32F";
+    }
+    return "?";
+}
+
+/** @brief Spells one depth format for a report (see colourFormatText). */
+const char* depthFormatText(const RenderTarget::DepthFormat format) noexcept
+{
+    switch (format) {
+    case RenderTarget::DepthFormat::D16: return "D16";
+    case RenderTarget::DepthFormat::D24: return "D24";
+    case RenderTarget::DepthFormat::D32: return "D32";
+    case RenderTarget::DepthFormat::D32F: return "D32F";
+    }
+    return "?";
+}
+
+/**
+ * @brief Spells a transient shape for a report: its colour attachments, then its depth.
+ *
+ * @param shape The declared shape.
+ * @return The formats, e.g. "[RGBA16F] + D24" or "[RGBA8, R8]".
+ */
+String shapeText(const TransientShape& shape)
+{
+    std::string text = "[";
+    for (std::size_t index = 0; index < shape.colors.size(); ++index) {
+        if (index != 0) {
+            text += ", ";
+        }
+        text += colourFormatText(shape.colors[index]);
+    }
+    text += "]";
+    if (shape.depth.has_value()) {
+        text += " + ";
+        text += depthFormatText(*shape.depth);
+    }
+    return toU8(text);
+}
+
+/**
+ * @brief Spells the extent a declaration asks for (the frame's area when it asks for none).
+ *
+ * @param extent The declared extent, or nullopt for "the frame's area".
+ * @return The size as digits, or the phrase the declaration's own contract uses.
+ */
+String extentText(const std::optional<Extent>& extent)
+{
+    if (!extent.has_value()) {
+        return String(u8"the frame's area");
+    }
+    return toU8(std::to_string(extent->width) + "x" + std::to_string(extent->height));
 }
 
 } // namespace
@@ -51,6 +124,9 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
     // refused plan - the report then names the duplicate, not a half-built graph.
     std::map<String, std::size_t> producer_of;
     std::map<String, std::size_t> published_by;
+    // WHICH PASS DECLARED WHICH TRANSIENT IDENTITY (see the conflict check below): one map, because the second
+    // declaration of an identity is the only thing that can contradict the first.
+    std::map<String, std::size_t> transient_of;
     for (std::size_t index = 0; index < plan.passes.size(); ++index) {
         const PassDesc& pass = plan.passes[index];
         const String&   name = pass.name;
@@ -120,6 +196,30 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
             // Two publishers of one name is the compile's business (the latest publication serves the name);
             // for the EDGE it is enough that the name is served, so the first publisher answers it.
             published_by.emplace(output, index);
+        }
+        // ONE TRANSIENT IDENTITY IS ONE TARGET (`G1` / `G4`; see Target): the compile keys its table by identity, so two
+        // declarations of one identity with two shapes would REPLACE the row - releasing the target the earlier pass
+        // still draws into, every frame. The identity's definition ("shared with every pass declaring the same identity
+        // and shape") implies the answer: a contradiction is refused where the whole plan is visible, not resolved by
+        // "the last declaration wins". An identity's extent is part of the same fact (it is what the target is BUILT at).
+        if (pass.target.isTransient() && pass.target.isValid()) {
+            const auto declared = transient_of.emplace(pass.target.name, index);
+            if (!declared.second) {
+                const PassDesc& first = plan.passes[declared.first->second];
+                if (!detail::sameTransientTarget(first.target, pass.target)) {
+                    const TransientShape shape       = pass.target.shape.value_or(TransientShape{});
+                    const TransientShape first_shape = first.target.shape.value_or(TransientShape{});
+                    problems.push_back(PlanProblem{
+                        PlanProblemCode::TransientConflict,
+                        name,
+                        String(u8"pass '") + name + String(u8"' declares the transient target '") + pass.target.name + String(u8"' with ") +
+                            shapeText(shape) + String(u8" at ") + extentText(pass.target.extent) + String(u8", but pass '") + first.name +
+                            String(u8"' already declared it with ") + shapeText(first_shape) + String(u8" at ") +
+                            extentText(first.target.extent) +
+                            String(u8": an identity names ONE target, so both declarations must state the same shape and "
+                                   u8"extent - or each its own name") });
+                }
+            }
         }
     }
 
@@ -194,6 +294,7 @@ String planCodeText(PlanProblemCode code)
     case PlanProblemCode::InvalidTarget: return String(u8"invalid-target");
     case PlanProblemCode::InvalidOutput: return String(u8"invalid-output");
     case PlanProblemCode::FieldUnusedByKind: return String(u8"field-unused-by-kind");
+    case PlanProblemCode::TransientConflict: return String(u8"transient-conflict");
     }
     return String(u8"unknown");
 }

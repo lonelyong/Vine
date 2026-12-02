@@ -121,13 +121,18 @@
 
 ### 2.8 A plan is a declaration
 
-- What it is: `Pass = (name, View, Target, state overrides, order, inputs)`; `Target = Transient{name, shape} |
+- What it is: `Pass = (name, View, Target, state overrides, order, inputs)`; `Target = Transient{name, shape, extent?} |
   Explicit{RenderTarget} | Window` (no target = draw into this area's default framebuffer); `inputs` are the
   declared reads, each entry naming ONE identity - an image attachment, a whole target, a published name or an
   imported texture (`graphics-rendering.md` 2.13).
   One engine drives one surface (several windows = several engines sharing one device, see `../decisions/ADR-2026-11-13-one-engine-one-surface.md`).
 - Why: the host publishes "the frame graph I want" and the Session aligns it by name at a frame boundary ⇒ adding or removing a pass needs no add/remove call, and
   "changing the session's shape while a frame is in flight" **cannot be expressed** (`R21`; `G12`).
+- **One transient identity is one target**: the compile's table is keyed by the identity, and the target is BUILT from
+  the shape and the extent - so two passes declaring one name with different shapes (or extents) cannot both be
+  honoured. `validatePlan` refuses that plan (`transient-conflict`), naming the identity and both passes, instead of
+  letting the second declaration replace and release a target the first pass still draws into; `extent` is DEVICE
+  pixels and unset means the frame's area (`EngineFrame::deviceSize`).
 - Boundary: `PassId` exists only inside a Session; the difference is taken by **name**, not by pointer (`C7`); a transient target's lifetime is declared by the plan.
   The table that builds them belongs to the ENGINE, and the device it builds them on is borrowed and may outlive it - so a shutdown hands every live transient back
   (`FrameResources::releaseAll` → `releaseRenderTarget`) instead of dropping the table and leaving the device holding storage nothing will name again.

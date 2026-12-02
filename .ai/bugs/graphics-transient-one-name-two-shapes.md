@@ -1,6 +1,9 @@
 # Bug: one transient identity declared with two shapes releases the first pass' target during the compile
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-02, review 41 `V2` / batch `R41-1`). The plan refuses the shape: `validatePlan` compares
+  every transient declaration of one identity (attachment shape and extent) and answers `transient-conflict`, naming
+  the identity and both passes. `TransientShape` / `Extent` carry `operator==`, so "the same target" has one definition
+  in the plan and in the compile's own reuse rule.
 - **Found**: 2026-12-02
 - **Module**: `src/viz/graphics`
 - **Files**: `src/viz/graphics/src/FrameResources.cpp` (`resolveTransient`),

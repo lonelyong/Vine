@@ -570,6 +570,7 @@ TEST(PlanTest, TheCodeSpellingsAreStable)
     EXPECT_EQ(planCodeText(PlanProblemCode::UnknownInput), u8"unknown-input");
     EXPECT_EQ(planCodeText(PlanProblemCode::DependencyCycle), u8"dependency-cycle");
     EXPECT_EQ(planCodeText(PlanProblemCode::TooManyPasses), u8"too-many-passes");
+    EXPECT_EQ(planCodeText(PlanProblemCode::TransientConflict), u8"transient-conflict");
 }
 
 /*
@@ -674,6 +675,58 @@ TEST(PlanTest, ATargetValueAndAnOutputValueCannotBothBeStated)
     pass.output.whole_target = false;
     pass.output.image        = image;
     EXPECT_TRUE(validatePlan(Plan{ { pass } }).empty()) << "a consistent Target/Output pair must be a valid plan";
+}
+
+/*
+ * @brief ONE transient identity is ONE target: a second declaration with another shape (or extent) is refused.
+ *
+ * `Target` says a transient is "shared with every pass declaring the same identity and shape", and the compile keys its
+ * table by identity alone - so two shapes under one name used to REPLACE the row and release the target the first pass
+ * still draws into, every frame, with nothing reported. The identity's own definition implies the answer: one plan
+ * states one shape per identity, and a contradiction is refused instead of resolved by "the second declaration wins".
+ */
+TEST(PlanTest, OneTransientIdentityIsOneTargetAndTwoShapesAreRefused)
+{
+    auto camera = vn::make_intrusive<Camera>();
+
+    TransientShape rgba8;
+    rgba8.colors = { RenderTarget::ColorFormat::RGBA8 };
+
+    PassDesc first;
+    first.name    = u8"first";
+    first.camera  = camera.get();
+    first.content = vn::test::emptySceneForTest();
+    first.target  = Target::transient(u8"temp", rgba8);
+
+    PassDesc second = first;
+    second.name     = u8"second";
+
+    // THE SAME SHAPE TWICE IS THE SAME TARGET: the compile shares it, which is what the identity MEANS.
+    EXPECT_TRUE(validatePlan(Plan{ { first, second } }).empty()) << "one identity, one shape, two passes: a valid plan";
+
+    // A SECOND SHAPE under one identity is the contradiction: refused, and ONE problem is the whole report.
+    TransientShape rgba16f;
+    rgba16f.colors  = { RenderTarget::ColorFormat::RGBA16F };
+    second.target   = Target::transient(u8"temp", rgba16f);
+    const std::vector<PlanProblem> shape_conflict = validatePlan(Plan{ { first, second } });
+    ASSERT_EQ(shape_conflict.size(), std::size_t{ 1 }) << "one contradiction, one problem";
+    EXPECT_EQ(shape_conflict.front().code, PlanProblemCode::TransientConflict);
+    EXPECT_EQ(shape_conflict.front().pass, String(u8"second")) << "the problem names the pass that contradicts";
+    EXPECT_NE(shape_conflict.front().detail.find(u8"temp"), String::npos) << "the identity is named";
+    EXPECT_NE(shape_conflict.front().detail.find(u8"first"), String::npos) << "and so is the pass it contradicts";
+    EXPECT_NE(shape_conflict.front().detail.find(u8"RGBA8"), String::npos) << "the report says which shapes disagree";
+    EXPECT_NE(shape_conflict.front().detail.find(u8"RGBA16F"), String::npos);
+
+    // A DIFFERENT EXTENT is the same contradiction: the target's SIZE is part of what it is built at.
+    second.target = Target::transient(u8"temp", rgba8, Extent{ 320, 200 });
+    first.target  = Target::transient(u8"temp", rgba8, Extent{ 640, 400 });
+    EXPECT_TRUE(carries(validatePlan(Plan{ { first, second } }), PlanProblemCode::TransientConflict))
+        << "one identity built at two extents cannot be one target";
+
+    // AND TWO IDENTITIES ARE TWO TARGETS: distinct names making distinct claims are not a conflict.
+    second.target = Target::transient(u8"other", rgba16f);
+    first.target  = Target::transient(u8"temp", rgba8);
+    EXPECT_TRUE(validatePlan(Plan{ { first, second } }).empty()) << "two names, two targets: a valid plan";
 }
 
 /*
