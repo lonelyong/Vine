@@ -116,10 +116,9 @@
 - The crash report and the GUI log are named after the **product id** (`<product-id>_crash.log`,
   `<data>/logs/<product-id>.log`), so the two front ends of one product never overwrite each other.
 - Product identity/design contract: `../design/apps-product-template.md` (MeshStudio is the reference).
-- Trap: `ninja meshstudio` builds `bin/meshstudio` (the GUI executable), not the content plugin — the plugin's short
-  name and the executable's output name are the same word, and ninja's output alias wins. Build
-  `src/apps/meshstudio/plugins/meshstudio/all` or `plugins/vine/meshstudio/meshstudiod.so`; `all` builds both. Tracked
-  as `M6` in `../backlog/meshstudio.md`.
+- Plugin targets are `vn_plugin_<short_name>` (`vn_add_plugin()` returns it) and the module file keeps `<short_name>`;
+  `ninja meshstudio` therefore builds `bin/meshstudio`, and `ninja vn_plugin_meshstudio` builds the plugin. (Before
+  2026-12-02 the target was the short name, so ninja's output alias shadowed it - `apps-product-template.md` 2.10.)
 - `CliApplication` serves its intent in `started()` (not `startup()`: the boot's progress sink is a foreground host and
   commands are refused while it is current). `--version` / `--help` are answered in `runCliFrontEnd()` before any
   `Application`.

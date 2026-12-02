@@ -17,7 +17,7 @@ target_link_libraries(${TEST_NAME}
 # must stay headless-safe. meshstudio is built here for compile coverage, but it is deployed under the
 # meshstudio product root, so the CLI does not discover it (appfw-app-hosts.md §2.14).
 target_compile_definitions(${TEST_NAME} PRIVATE
-    VN_CLI_PLUGIN_DIR="$<TARGET_FILE_DIR:app_shell>"
+    VN_CLI_PLUGIN_DIR="$<TARGET_FILE_DIR:vn_plugin_app_shell>"
     # The id the host under test declares, read from the product target: the fixture and the suite must model the same
     # product, and restating the literal would let the two drift apart silently (appfw-app-hosts.md N12).
     VN_TEST_PRODUCT_ID="$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>")
@@ -25,16 +25,16 @@ target_compile_definitions(${TEST_NAME} PRIVATE
 add_dependencies(${TEST_NAME}
     VnTestCli
     MeshStudioCli
-    app_shell
-    demo_plugin
-    meshstudio
-    gfx_backend_vk
-    test_plugin)
+    vn_plugin_app_shell
+    vn_plugin_demo_plugin
+    vn_plugin_meshstudio
+    vn_plugin_gfx_backend_vk
+    vn_plugin_test_plugin)
 
 # T32 fixture: a plugin built for the product domain, deployed by vn_add_plugin(... PRODUCT <id> NO_INSTALL).
 # Built before the suite so the in-process host tests see a deterministic plugin tree.
 add_subdirectory(product_plugin)
-add_dependencies(${TEST_NAME} cli_product_fixture CliFixtureDep CliPrivateDep)
+add_dependencies(${TEST_NAME} vn_plugin_cli_product_fixture CliFixtureDep CliPrivateDep)
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
@@ -51,7 +51,7 @@ set_tests_properties(vntest_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION
 add_test(NAME vntest_cli_product_plugin
     COMMAND ${CMAKE_COMMAND}
         -DCLI=$<TARGET_FILE:VnTestCli>
-        -DPLUGIN_ROOT=$<TARGET_FILE_DIR:cli_product_fixture>
+        -DPLUGIN_ROOT=$<TARGET_FILE_DIR:vn_plugin_cli_product_fixture>
         -DLIB_DIR=$<TARGET_FILE_DIR:CliFixtureDep>
         -DPRODUCT_ID=$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductPluginDeploys.cmake)

@@ -122,24 +122,24 @@ add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 # so a mistyped or missing id fails here instead of at run time (an unscanned product root is silent - N12).
 add_test(NAME meshstudio_product_layout
     COMMAND ${CMAKE_COMMAND}
-        -DPLUGIN=$<TARGET_FILE:meshstudio>
+        -DPLUGIN=$<TARGET_FILE:vn_plugin_meshstudio>
         -DPRODUCT=meshstudio
         -DAPP=$<TARGET_FILE:MeshStudio>
         -DAPP_NAME=meshstudio
-        -DSHARED=$<TARGET_FILE:app_shell>
+        -DSHARED=$<TARGET_FILE:vn_plugin_app_shell>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
 
 # The test harness' own product: demo_plugin is installed into plugins/vine/<id>, the GUI front end is named after the
 # id, and the shell every product loads stays shared.
 add_test(NAME vntest_product_layout
     COMMAND ${CMAKE_COMMAND}
-        -DPLUGIN=$<TARGET_FILE:demo_plugin>
+        -DPLUGIN=$<TARGET_FILE:vn_plugin_demo_plugin>
         -DPRODUCT=$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>
         -DAPP=$<TARGET_FILE:VnTest>
         -DAPP_NAME=vntest
-        -DSHARED=$<TARGET_FILE:app_shell>
+        -DSHARED=$<TARGET_FILE:vn_plugin_app_shell>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
-add_dependencies(${TEST_NAME} MeshStudio meshstudio VnTest demo_plugin app_shell)
+add_dependencies(${TEST_NAME} MeshStudio vn_plugin_meshstudio VnTest vn_plugin_demo_plugin vn_plugin_app_shell)
 
 # 这个用例会创建真实的 QWidget：在 ctest 下强制用 offscreen 平台，
 # 否则 WSLg / 远程桌面里会弹出一堆窗口（被中断时会留下卡死的窗口）。

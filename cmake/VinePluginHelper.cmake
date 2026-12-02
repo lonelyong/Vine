@@ -10,8 +10,10 @@
 #     vn_add_plugin(<target_name_var> <short_name> [PRODUCT <product_id>] [NO_INSTALL]
 #                   [PRIVATE_TARGETS <target>...] [PRIVATE_FILES <file>...])
 #
-# @param target_name_var  Name of the variable that receives the plugin target's name; may be "".
-# @param short_name       The plugin's name: the target name and the module file's base name.
+# @param target_name_var  Name of the variable that receives the plugin target's name; may be "". The target is
+#                         `vn_plugin_<short_name>`, never the short name itself (see the target_naming note below).
+# @param short_name       The plugin's name: the module file's base name, the plugin root's private directory and the
+#                         name `PluginManager` reports. The CMake target carries the reserved `vn_plugin_` prefix.
 # @param PRIVATE_TARGETS  Same-tree libraries the plugin loads but does not link (a dlopen'd helper). Copied into the
 #                         plugin's private directory like the derived ones; an SDK-exported target is refused.
 # @param PRIVATE_FILES    Data the plugin owns (shaders, tables): copied into the plugin's private directory.
@@ -196,7 +198,14 @@ function(vn_add_plugin target_name_var short_name)
     # Resource files
     file(GLOB_RECURSE rc_file_list LIST_DIRECTORIES false *.rc *.qrc)
 
-    set(target_name ${short_name})
+    # The target is `vn_plugin_<short_name>`, never the short name itself. A front end's executable is named after the
+    # product id or NAME (`bin/meshstudio`), and the ninja generator publishes a file alias for every output basename:
+    # a target spelled `meshstudio` is shadowed by `bin/meshstudio`, so `ninja meshstudio` silently builds the
+    # executable and leaves the plugin stale. The prefix is a reserved namespace - a product id or a front-end NAME may
+    # not start with it (VineProductHelper.cmake) - which keeps the two spellings apart by construction instead of by a
+    # rule each caller has to remember. Consumers use the name this call returns, never the short name
+    # (apps-product-template.md 2.10).
+    set(target_name "vn_plugin_${short_name}")
 
     # MODULE: a loadable DLL that is not linked against (no import library).
     add_library(${target_name} MODULE ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})
@@ -235,9 +244,12 @@ function(vn_add_plugin target_name_var short_name)
         set(plugin_rpath_depth "../..")
     endif()
 
-    # No lib prefix, grouped under vine/plugins in the solution.
+    # No lib prefix, grouped under vine/plugins in the solution. OUTPUT_NAME is the plugin's name, not the target's:
+    # the module file stays `<short_name><debug postfix>`, which is where discovery looks, what `PluginManager` reads the
+    # stem from for an unreadable library, and the directory `_vn_deploy_private_files()` stages beside it.
     set_target_properties(${target_name} PROPERTIES
         PREFIX ""
+        OUTPUT_NAME "${short_name}"
         FOLDER vine/plugins
         RUNTIME_OUTPUT_DIRECTORY "${plugin_output_dir}"
         LIBRARY_OUTPUT_DIRECTORY "${plugin_output_dir}"

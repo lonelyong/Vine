@@ -195,7 +195,7 @@ fi
 # are built here as well: a stale .so is read with the current PluginInfo layout,
 # which shows up as an ASan global-buffer-overflow inside the plugin's own static
 # metadata and looks like a bug in the host.
-PLUGIN_TARGETS="app_shell demo_plugin meshstudio test_plugin"
+PLUGIN_TARGETS="vn_plugin_app_shell vn_plugin_demo_plugin vn_plugin_meshstudio vn_plugin_test_plugin"
 
 echo "[info] building targets: $TARGET $PLUGIN_TARGETS (-j$JOBS)"
 cmake --build "$BUILD" --target "$TARGET" $PLUGIN_TARGETS -j "$JOBS" || exit 1

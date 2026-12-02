@@ -55,6 +55,12 @@ macro(_vn_require_product_id caller product_id)
         message(FATAL_ERROR
             "vn_${caller}(): ID '${product_id}' is not a path-safe product id (lower-case letters, digits, '-' and '_')")
     endif()
+    if("${product_id}" MATCHES "^vn_plugin_")
+        message(FATAL_ERROR
+            "vn_${caller}(): ID '${product_id}' starts with the reserved target prefix 'vn_plugin_', which "
+            "vn_add_plugin() gives a plugin target; the executable file of that id would keep the same name, and "
+            "ninja's output alias would shadow the plugin target (apps-product-template.md 2.10)")
+    endif()
     get_property(_vn_plugin_names GLOBAL PROPERTY VN_PLUGIN_SHORT_NAMES)
     if(DEFINED _vn_plugin_names AND "${product_id}" IN_LIST _vn_plugin_names)
         message(FATAL_ERROR
@@ -90,7 +96,9 @@ endmacro()
 #                repeating the literal. Omitted: the product scans the shared plugin domain only.
 # @param NAME    Optional executable file name (OUTPUT_NAME). Defaults to the id, then to the target's name. The id is
 #                a plugin domain and NAME is a file, so one product can ship two front ends - a GUI and a console -
-#                that share every product plugin while keeping their own executable name.
+#                that share every product plugin while keeping their own executable name. It may not start with
+#                `vn_plugin_`: that prefix is the reserved namespace of `vn_add_plugin()`'s targets, and a file name
+#                landing in it would let ninja's output alias shadow a plugin target (apps-product-template.md 2.10).
 #
 # This helper writes the PRODUCT side of the distribution layout; the plugin side is vn_add_plugin() in
 # VinePluginHelper.cmake. Both derive the build-tree layout from CMAKE_RUNTIME_OUTPUT_DIRECTORY and the installed layout
@@ -137,6 +145,12 @@ function(vn_add_product target kind)
         set(product_name "${product_id}")
     else()
         set(product_name "${target}")
+    endif()
+    if("${product_name}" MATCHES "^vn_plugin_")
+        message(FATAL_ERROR
+            "vn_add_product(${target}): NAME '${product_name}' starts with the reserved target prefix 'vn_plugin_', "
+            "which vn_add_plugin() gives a plugin target; the executable file would carry the same name, and ninja's "
+            "output alias would shadow the plugin target (apps-product-template.md 2.10)")
     endif()
     set_target_properties(${target} PROPERTIES OUTPUT_NAME ${product_name})
 

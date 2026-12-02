@@ -2,7 +2,7 @@
 
 > **Status**: living
 > **Last verified**: 2026-12-02
-> **Scope**: the composition contract for a product root under `src/apps/<id>/` - its declaration, its front ends, the product library, the content plugin, the contributions it makes to the shared shell and the test seams it must provide. MeshStudio is the reference implementation. It excludes the framework's host contract (`appfw-app-hosts.md`), each product's business and algorithms (`meshstudio.md`), and the inner design of the shell's components.
+> **Scope**: the composition contract for a product root under `src/apps/<id>/` - its declaration, its front ends, the product library, the content plugin, the contributions it makes to the shared shell and the test seams it must provide. This page is the norm: a product follows it, and MeshStudio is the reference implementation that proves the rules compose (`vntest` is the second consumer). It excludes the framework's host contract (`appfw-app-hosts.md`), each product's business and algorithms (`meshstudio.md`), and the inner design of the shell's components.
 > **Sources**: `src/apps/common`, `src/apps/meshstudio/`, `src/apps/vntest/`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
 > **Backlog**: `../backlog/meshstudio.md` (M5, the editing session), `../backlog/appfw-*.md`
 
@@ -37,8 +37,11 @@ used the process name; only one GUI had the boot-timing probe.
 - One content plugin pattern: register the document surface in every host, build GUI contributions under capabilities,
   declare commands by name.
 - Contributions through the shared shell, by id and role, never by a copy of the shell.
-- The document session is named as a product responsibility, with its current scope and its gap stated once.
+- The document session is named as a product responsibility, with its contract stated once and its gap tracked in one
+  place.
 - Three test seams: the library headless, the shell with widgets, the installed binaries through CTest.
+- One conformance checklist (F10): a new product is reviewed against the same list, and every item names the gate or test
+  that proves it - "follow the template" is evidence, not resemblance.
 
 ### 1.3 Non-goals
 
@@ -167,17 +170,18 @@ src/apps/<id>/
 
 ### 2.8 The document session is a product mechanism (G1, G4)
 
-- **What**: opening, editing and exporting are in place: a document owns the content, raises its own `changed` signal,
-  reports `isDirty()` and marks the document dirty through `commitChange()`. The type implements the session's remaining
-  half - a source (`DocumentSource`), `save()` and a tighter `canClose()` - and the document owns undo as a stack of
-  shallow models. The shell's `save` and `close_document` commands act on whatever `Document` the dispatch resolved.
+- **What**: the document type owns the session: content, its own `changed` signal, `isDirty()`, `commitChange()` after
+  a successful in-memory change, a `DocumentSource` naming where it was opened, `save()` back to that source, an undo
+  stack of shallow models (shared meshes, O(#entries)), and a `canClose()` that refuses while dirty. The shell's `save`
+  and `close_document` commands act on whatever `Document` the dispatch resolved; they add no policy of their own.
 - **Why**: the framework owns identity, lifetime and the open set; the type owns content, saving and undo. Putting the
   session in the shell would make every document type adapt to one editor policy, and putting it in a command would
   duplicate the document's state (`appfw-document-model.md` §2.1).
-- **Boundary**: `ModelDocument` has the first half today (open, change, dirty, export as a separate file); save, undo
-  and a refusing `canClose()` are `M5` in `../backlog/meshstudio.md` and the workbench decision
-  `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` §4. A template consumer must not claim a
-  complete editing session before that batch lands.
+- **Boundary**: this is the contract a product with an editable document follows; a product whose documents are
+  read-only states that instead. The reference implementation is `partial` (`F7`): `ModelDocument` has open, change,
+  dirty and export today, while source, save, undo and a refusing `canClose()` are `M5` in
+  `../backlog/meshstudio.md`. A product that has not landed that batch states the same gap rather than claiming a
+  complete session (`P6`).
 
 ### 2.9 Tests read the library headless and the shell with widgets (G11)
 
@@ -192,19 +196,19 @@ src/apps/<id>/
 - **Boundary**: a test links the library, never a copy of an algorithm; a fixture that needs a window uses the GUI
   suite, and a headless fixture uses `vn::Appfw` without `Widgets`.
 
-### 2.10 A product's name is its directory; its build target names are a separate namespace (G1, G10)
+### 2.10 A product's name is its directory; build target names are a separate namespace (G1, G10)
 
-- **What**: the product id names the plugin domain, the executable file and the data folder; CMake target names are
-  chosen by `vn_add_product` / `vn_add_plugin`. The MeshStudio content plugin's short name is also `meshstudio`, the same
-  spelling as the GUI executable's output name, so ninja's file alias `meshstudio` resolves to `bin/meshstudio` while
-  the plugin's target is reachable through the product directory's `all` target or its install path under
-  `plugins/vine/meshstudio/` (the file name carries the build's debug postfix).
-- **Why**: this is the one place where two namespaces meet, and it is stated instead of being discovered by a developer
-  who builds one target and gets the other artefact. The contract remains sound: CMake resolves `add_dependencies(...,
-  meshstudio)` and `$<TARGET_FILE:meshstudio>` to the plugin, and `all` builds both.
-- **Boundary**: a build script that names one target uses the path or `all`; the template's own verification uses the
-  path target. A future build-helper change may add a distinct target name, but it must keep the plugin's short name
-  (the domain) unchanged.
+- **What**: the product id names the plugin domain, the executable file and the data folder. The build's CMake targets
+  are a separate namespace: a front end keeps the target its `CMakeLists` created, and `vn_add_plugin()` returns a
+  target named `vn_plugin_<short_name>` while the module file keeps the plugin's name (`<short_name>` plus the build's
+  debug postfix). A consumer uses the returned variable; it never spells the plugin's short name as a build target.
+- **Why**: the ninja generator publishes a file alias for every output basename, so a target spelled like the product's
+  executable (`meshstudio`) is shadowed by `bin/meshstudio`: `ninja meshstudio` builds the executable and leaves the
+  plugin stale. The prefix makes the two spellings distinct by construction, and both build helpers refuse a product id
+  or a front-end `NAME` that starts with the reserved prefix, so the overlap cannot return through a new product.
+- **Boundary**: the short name stays the plugin's identity - module file, private directory, `PluginInfo::name` and the
+  domain under `plugins/vine/<id>`; only the build target carries the prefix. A script that builds one artefact names
+  the plugin target (`vn_plugin_<short_name>`) or the executable (`<id>`), never a shorthand that could mean both.
 
 ## 3. Features
 
@@ -218,9 +222,10 @@ src/apps/<id>/
 | F4 | Product library | `vn::MeshStudioCore` is the one image the plugin, both front ends and the suites link | landed |
 | F5 | Content plugin | registers the document type, openers, view, panels, ribbon, Backstage and commands | landed |
 | F6 | Shell contributions | ribbon tab by id, Backstage pages by role and provider | landed |
-| F7 | Document session | open, change, dirty and export; save, undo and refusing close are `M5` | partial |
+| F7 | Document session | the document type owns source, save, undo and a refusing close; the reference implements open, change, dirty and export today | partial |
 | F8 | Test seams | core suite, GUI suite, installed CLI smokes | landed |
 | F9 | Capability guards | document surface in every host; view/panels/ribbon/Backstage under `Widgets` / `Render` | landed |
+| F10 | Conformance checklist | one list a new product is reviewed against; each rule names the gate or test that proves it | landed |
 
 ### 3.2 F1 Product declaration
 
@@ -240,7 +245,7 @@ src/apps/<id>/
 - **Constraints**: `C1`, `C3`.
 - **Requirements**: `R1`, `R2`, `R3`.
 - **Acceptance**: `T1`, `T2`, `T4`, `T5`.
-- **Caveats**: `P1`, `P6`.
+- **Caveats**: `P1`, `P5`.
 
 ### 3.4 F4 Product library
 
@@ -272,12 +277,13 @@ src/apps/<id>/
 ### 3.7 F7 Document session
 
 - **Behaviour**: `open_mesh` opens a `model` document; `simplify` and `generate_normals` transform it in memory and
-  announce one content change; `export` writes a new file and leaves the document's source alone. `save`, undo and a
-  refusing `canClose()` are not implemented.
-- **Constraints**: `C9`.
+  announce one content change; `export` writes a new file and leaves the document's source alone. The session contract
+  is `C12`: a source, `save` back to it, undo as shallow-model snapshots and a `canClose()` that refuses while dirty.
+  The reference implements the first half today; `M5` lands the rest.
+- **Constraints**: `C9`, `C12`.
 - **Requirements**: `R8`.
 - **Acceptance**: `T11`.
-- **Caveats**: `P7`.
+- **Caveats**: `P6`.
 
 ### 3.8 F8 Test seams
 
@@ -295,6 +301,27 @@ src/apps/<id>/
 - **Constraints**: `C5`, `C6`, `N4`.
 - **Requirements**: `R3`, `R6`.
 - **Acceptance**: `T4`, `T8`.
+
+### 3.10 F10 Conformance checklist
+
+- **Behaviour**: a new product is reviewed against this list, and each item names the rule plus what proves it. A
+  deviation is stated where it deviates, with its reason; it is never folded into a copy of this page.
+- **Constraints**: `C1`-`C12`.
+- **Requirements**: `R9`.
+- **Acceptance**: `T12`.
+
+| Item | Rule | Proof |
+| --- | --- | --- |
+| 1 | one declaration, one id read from the build (§2.2, `C1`, `C2`) | every `main` builds `AppConfig` and holds no version, logo, crash or log code; `check_product_ids` |
+| 2 | two thin front ends (§2.3) | each `main` states only its front end and calls `runGuiFrontEnd` / `runCliFrontEnd` |
+| 3 | one product library (§2.4, `C4`) | the plugin, both front ends and the product suite link the same target |
+| 4 | one content plugin (§2.5) | `--list-plugins` in both hosts and `--list-commands` in the console |
+| 5 | capabilities, not window casts (§2.7, `C5`, `C6`) | a console host lists the commands and builds no widget surface |
+| 6 | shell contribution by id and role (§2.6, `C7`, `C8`) | the product layout test; items bind command names only |
+| 7 | the document session (§2.8, `C12`) | save writes the opened path, a dirty close is refused, undo restores a snapshot |
+| 8 | three test seams (§2.9, `R9`) | library suite, GUI suite, installed-binary smokes |
+| 9 | build target names (§2.10, `C11`) | the build names the target the plugin helper returned |
+| 10 | no second shape (`G1`, `G8`) | the review finds no parallel manifest, command system, shell or plugin loader |
 
 ## 4. Public Interface
 
@@ -316,16 +343,11 @@ src/apps/<id>/
 | `vn_add_product` | builds GUI or console front end from the inherited id | subsystem, executable name, install rule |
 | `vn_add_plugin` | builds and installs a content plugin | product root inherited from `vn_begin_product` |
 
-### 4.3 Reference product (`src/apps/meshstudio`)
+### 4.3 The reference product's own interfaces
 
-| Interface | Contract | Notes |
-| --- | --- | --- |
-| `MeshStudioCore` | the product library: operations + document | linked by the plugin, front ends and suites |
-| `MeshStudioPlugin` | registers the document surface and the GUI contributions | branches on capabilities |
-| `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.view` | command-bound buttons only |
-| `installMeshStudioBackstage` | adds the Open and Export role pages | withdraw by provider `meshstudio` |
-| `ModelDocument` | document type `model`; content change, dirty, export | save/undo are `M5` |
-| `StructurePanel` | the current document's node tree | product panel, no state of its own |
+The product-specific interfaces (`MeshStudioCore`, `MeshStudioPlugin`, `installMeshStudioRibbon`,
+`installMeshStudioBackstage`, `ModelDocument`, `StructurePanel`) are stated in `meshstudio.md` §4. This page states only
+what every product has, so one product's vocabulary never becomes part of the template.
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -349,6 +371,11 @@ src/apps/<id>/
   document's, not the shell's or a command's.
 - `C10` A test links the product library or compiles the product plugin sources; it never re-implements an operation
   and never asserts a copy of a constant the build owns.
+- `C11` A build script or test names a plugin by the target `vn_add_plugin()` returned (`vn_plugin_<short_name>`) or by
+  a file path; the short name is the plugin's identity, not a build target name.
+- `C12` A document type that reports `isDirty()` also saves to its source, refuses to close while dirty and snapshots a
+  shallow model at the start of an `Undoable` command. The reference's `F7` is partial until `M5` lands, and a product
+  that has not landed it states the same gap (2.8, `P6`).
 
 ### 5.2 Requirements
 
@@ -410,25 +437,14 @@ src/apps/<id>/
 - **How to prevent it**: set `config.host.capabilities = HostCapability::Render` in the GUI `main` before
   `runGuiFrontEnd`; the leaf adds `Widgets`.
 
-### 6.4 P4 `ninja meshstudio` builds the executable, not the plugin
-
-- **How it fails**: a developer or script names the content plugin's short name as a build target; ninja resolves the
-  name through the executable's output alias and builds `bin/meshstudio`, so an edit to the plugin is not rebuilt and
-  the next test runs the old module.
-- **How to detect it**: the plugin object's mtime is older than its source after a build; `ninja -t targets` shows
-  `meshstudio: phony bin/meshstudio`.
-- **How to prevent it**: build the product directory's `all` target or the plugin's path under
-  `plugins/vine/meshstudio/` (the file name carries the debug postfix), or run the full build; a product whose plugin
-  short name differs from its executable name does not have this collision.
-
-### 6.5 P5 Two front ends overwrite one crash report
+### 6.4 P4 Two front ends overwrite one crash report
 
 - **How it fails**: a front end passes the process name as the crash report name, so the GUI and the console front end
   write the same `<process>_crash.log` and the report of the process that actually crashed is replaced.
 - **How to detect it**: the crash file's name does not contain the product id.
 - **How to prevent it**: `runGuiFrontEnd` / `runCliFrontEnd` name the report and the log after the product id.
 
-### 6.6 P6 Pre-boot answers grow a data directory
+### 6.5 P5 Pre-boot answers grow a data directory
 
 - **How it fails**: `--version` or `--help` is moved into the host, which reads the configuration and creates
   `<data>/`; a query on a build machine now mutates the user's home.
@@ -436,7 +452,7 @@ src/apps/<id>/
   this).
 - **How to prevent it**: keep the parse and the two answers in `runCliFrontEnd` before `createCliApplication`.
 
-### 6.7 P7 A template that claims the editing session
+### 6.6 P6 A template that claims the editing session
 
 - **How it fails**: a new product assumes `save`, undo and a dirty close already exist because the document has
   `isDirty()` and `canClose()`; a user edits, closes, and the result is gone.
@@ -473,23 +489,24 @@ src/apps/<id>/
 | T9 | The Edit tab is after the View tab and the Open/Export pages withdraw by provider | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*` |
 | T10 | The product id is read from the build, never a front-end literal | `check_product_ids` |
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
+| T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
 The declaration (F1), the two front ends (F2/F3), the product library (F4), the content plugin (F5), the shell
-contributions (F6), the test seams (F8) and the capability guards (F9) are in place. The standard boot lives in
-`src/apps/common` and both products' four front ends are declarations over it; MeshStudio is the reference product and
-`vntest` is the second consumer that keeps the shared unit honest.
+contributions (F6), the test seams (F8), the capability guards (F9) and the conformance checklist (F10) are in place.
+The standard boot lives in `src/apps/common` and both products' four front ends are declarations over it. The build
+namespace split (2.10) is enforced by `vn_add_plugin()` and the reserved-prefix check, so a plugin target and an
+executable file can no longer share a name. MeshStudio is the reference product and `vntest` is the second consumer
+that keeps the shared unit honest.
 
 ### 9.2 Known Gaps and Backlog
 
 - The editing session (`save`, undo, a refusing `canClose()`) is `M5` in `../backlog/meshstudio.md`; until it lands,
   `F7` is `partial` and `N5` of `meshstudio.md` still holds.
 - Window layout / open-document persistence has no consumer; it stays out of the template (`D7`).
-- The build-target name collision in `P4` is documented, not fixed: a future `vn_add_plugin` change may give the plugin
-  a distinct target name while keeping its short name.
 - A scaffold generator stays rejected (`D1`) until a product is created by someone who cannot read `meshstudio.md`;
   at that point the trigger is a second template consumer, not this page.
 
@@ -498,6 +515,9 @@ contributions (F6), the test seams (F8) and the capability guards (F9) are in pl
 - `apps::ProductIdentity` and `apps::productConfig()` keep their shape; `buildFacts()` is added and `productConfig()`
   now fills the logo and the build facts. A front end that set them explicitly may remove its copy (the value is the
   same).
+- `vn_add_plugin()` returns `vn_plugin_<short_name>` and the module file keeps `<short_name>`. A consumer that named the
+  short name as a target (`add_dependencies(..., meshstudio)`, `$<TARGET_FILE:meshstudio>`) moves in the same batch; the
+  helper refuses a product id or NAME that starts with the reserved `vn_plugin_` prefix.
 - `runGuiFrontEnd` / `runCliFrontEnd` are new; `main.cpp` becomes a declaration. A product with a bespoke boot keeps
   its own `main`.
 - The GUI front end now declares `Render`; a host profile that previously reported `Widgets` only for a GUI product
