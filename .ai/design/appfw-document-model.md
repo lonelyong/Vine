@@ -123,7 +123,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Constraints** (C6): a type has no enable / disable switch; the owner comes from `Application::registrationOwner()`.
 - **Requirements** (R6): the panel shows "open only / creatable" truthfully and pretends nothing.
 - **Acceptance** (T6): `DocumentManagerDialogTest`.
-- **Caveat** (N6): with no panel registry, a plugin can only build and mount a panel itself.
+- **Caveat** (N6): a dock panel is a live instance the plugin registers with the window's `DockPanelManager`
+  (`createDockPanel` / `addDockPanel`, keyed by its id); there is no document-type → panel declaration, so the panel
+  follows the current document itself.
 
 ## 4. Public Interface
 

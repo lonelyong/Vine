@@ -283,6 +283,14 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   geometry in the **same call**; relying on the main window's `Move` event depends on whether the platform
   dispatches it synchronously, and when queued the two windows are one frame apart.
 
+## Dock panels
+
+- `DockPanelManager` (on `MainWindow`) IS the registry of live panels: `createDockPanel` / `addDockPanel`,
+  `findById` / `findByTitle`, `panels()`, `removeDockPanel` (a closing panel may veto via `onClosing()`), and the
+  window owns them until removed. The panel `id` is the lookup and layout key, so a product prefixes it
+  (`<product>.dock.<name>`). There is no document-type → panel declaration: the panel follows the current document
+  itself.
+
 ## Commands
 
 - Arguments are only **carried**: `executeCommandLineAsync(line)` tokenises (`tokenizeCommandLine`, Windows C
@@ -332,8 +340,6 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 - `MeshLoader::load()` / `loadMerged()` take only a path or a stream and have no `Vfs` entry ⇒ the document
   model's "`Vfs` + virtual path" cannot read a model file today.
-- There is no panel registry ⇒ a panel can only be built and attached by the plugin itself; the view half
-  has landed.
 - 3D documents are unlimited in count but each owns a device (memory + compilation); device sharing is S10b.
 
 ## Translation

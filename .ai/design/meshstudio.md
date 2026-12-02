@@ -223,7 +223,8 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.13 The structure panel reads the model's own node tree
 
-- **What**: `StructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`) that lists the CURRENT document's node tree in pre-order — the
+- **What**: `StructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`, registered with the
+  window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the
   node's name, the triangles that node itself draws, and a visibility checkbox — plus two readouts: the model's
   box size in the source's units (`ops::modelBounds`) and the selected part. Clicking a row selects the node,
   toggling a checkbox hides or shows it, and the panel re-reads on `changed` and on `selectionChanged`.
