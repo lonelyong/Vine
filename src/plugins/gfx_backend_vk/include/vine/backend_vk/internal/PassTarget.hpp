@@ -102,6 +102,27 @@ class VN_BACKEND_VK_API PassTarget final {
         return compatibility_;
     }
 
+    /**
+     * @brief Records that a LATER claimed pass of this frame writes the same target.
+     *
+     * @details
+     * - THE FRAME'S OWN FACT (`G1`), settled once the whole claim walk is done: the uses of one pass that a later
+     *   pass into the same target will read again must survive it, and that is what decides whether this pass
+     *   resolves and discards its sample buffers (see `resolvesSampleBuffers`).
+     * - A WINDOW NEVER RESOLVES: the swapchain image is not multisampled, and the fact is accepted (not refused) on a
+     *   window handle so the claim walk states it without a second branch; nothing reads it there.
+     */
+    void markLaterWriter() noexcept
+    {
+        has_later_writer_ = true;
+    }
+
+    /** @brief Answers whether a later claimed pass of this frame writes this same target (see markLaterWriter). */
+    [[nodiscard]] bool hasLaterWriter() const noexcept
+    {
+        return has_later_writer_;
+    }
+
     /** @brief Gets how many colour attachments the set has (the blend rule and the clear-value count). */
     [[nodiscard]] std::uint32_t colorCount() const noexcept
     {
@@ -151,6 +172,9 @@ class VN_BACKEND_VK_API PassTarget final {
     WindowTarget*                        window_{ nullptr };
     VkExtent2D                           extent_{};
     vn::graphics::RenderPassCompatibility compatibility_{};
+    /// Whether a later claimed pass of this frame writes the same target (see markLaterWriter): a frame fact the claim
+    /// walk settles after it has seen every pass, so it is written once per frame and read when the pass begins.
+    bool has_later_writer_{ false };
 };
 
 VN_BACKEND_VK_NS_END

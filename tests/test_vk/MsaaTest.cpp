@@ -178,6 +178,21 @@ void main()
 }
 
 /**
+ * @brief @brief A triangle in clip space that covers the CENTRE of the viewport only.
+ */
+[[nodiscard]] intrusive_ptr<Geometry> makeCentreTriangle()
+{
+    auto geometry = intrusive_ptr<Geometry>(new Geometry());
+    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        -0.5F, -0.5F, 0.5F, // bottom left
+        0.5F,  -0.5F, 0.5F, // bottom right
+        0.0F,  0.5F,  0.5F, // top
+    })));
+    geometry->bumpRevision();
+    return geometry;
+}
+
+/**
  * @brief @brief A 64x64 RGBA8 + D24 target drawn with @p samples samples per pixel.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const std::uint32_t samples)
@@ -235,7 +250,7 @@ void main()
     entry.order = 0;
 
     PassDraw pass;
-    pass.target        = target;
+    pass.target                         = target;
     pass.attachment_policy              = AttachmentPolicy{};
     pass.attachment_policy->color       = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
     pass.attachment_policy->clear_depth = true;
@@ -425,6 +440,81 @@ TEST(VkMsaaTest, AMultisampledPictureIsWhatTheFullScreenCopyShows)
     expectFragmentColor(centre, "the copy's centre");
     expectFragmentColor(corner, "the copy's corner");
     EXPECT_EQ(backend->diagnosticCount(DiagnosticCategory::ContentSkipped), 0U) << "the copy packet was skipped";
+
+    backend->shutdown();
+}
+
+TEST(VkMsaaTest, ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew)
+{
+    // THE FRAME THE FORWARD RECIPE BUILDS: ONE multisampled target, several passes into it (main, background,
+    // transparent). The resolve belongs to the frame's LAST writer, so every earlier pass' sample buffers are stored
+    // and the pass after it loads them. A store dropped on an earlier pass - the rule that read "this target resolves"
+    // instead of "this pass resolves" - makes the second pass blend onto undefined sample content, which an
+    // immediate-mode driver hides (the bytes survive) and a tiler does not.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const std::uint32_t samples = pictureSamples(backend->capabilities().limits.max_samples);
+    if (samples <= 1U) {
+        GTEST_SKIP() << "this device genuinely reports no multisampling (Capabilities::limits.max_samples is 1)";
+    }
+    std::printf("[vk-msaa] two passes into one %u-sample picture\n", samples);
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget(samples);
+    const intrusive_ptr<ShaderProgram> program  = makeProgram();
+    const intrusive_ptr<Geometry>      geometry = makeCentreTriangle();
+    // One pass object per entry: a pass is the identity a backend keys per-pass state by (see FrameDescription::Pass).
+    const intrusive_ptr<vn::graphics::RenderPass> first_pass(new vn::graphics::RenderPass());
+    const intrusive_ptr<vn::graphics::RenderPass> second_pass(new vn::graphics::RenderPass());
+
+    FrameDescription frame;
+    {
+        FrameDescription::Pass entry;
+        entry.pass  = first_pass.get();
+        entry.order = 0;
+        PassDraw clear_pass;
+        clear_pass.target                         = target.get();
+        clear_pass.attachment_policy              = AttachmentPolicy{};
+        clear_pass.attachment_policy->color       = Colorf(1.0F, 0.0F, 0.0F, 1.0F); // RED
+        clear_pass.attachment_policy->clear_depth = true;
+        entry.draw                                = std::move(clear_pass);
+        frame.passes.push_back(std::move(entry));
+    }
+    {
+        FrameDescription::Pass entry;
+        entry.pass  = second_pass.get();
+        entry.order = 1;
+        PassDraw draw_pass;
+        draw_pass.target = target.get();
+        // KEEP THE PICTURE, OWN THE DEPTH (the HUD spelling): the colour this pass blends onto is the first pass'.
+        draw_pass.attachment_policy = AttachmentPolicy::depthOnly();
+        draw_pass.packets.push_back(constantDraw(program, geometry));
+        entry.draw = std::move(draw_pass);
+        frame.passes.push_back(std::move(entry));
+    }
+
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok()) << "the multisampled target's readback was refused: " << static_cast<int>(read.status);
+    ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
+
+    const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    const std::array<int, 4> corner = pixelAt(read.values, 0, 0);
+    printPixel("second-pass centre", centre);
+    printPixel("second-pass corner", corner);
+
+    // THE CENTRE IS THE SECOND PASS' TRIANGLE AND THE CORNER IS WHAT THE FIRST PASS CLEARED: the resolve averaged
+    // samples the earlier pass had STORED, so both passes are in the picture.
+    expectFragmentColor(centre, "the second pass' centre");
+    EXPECT_LE(std::abs(corner[0] - 255), 1) << "the corner is not the red the first pass cleared: the samples the "
+                                                "second pass loaded were not the ones the first pass wrote";
+    EXPECT_LE(std::abs(corner[1] - 0), 1);
+    EXPECT_LE(std::abs(corner[2] - 0), 1);
+    EXPECT_EQ(backend->diagnosticCount(DiagnosticCategory::ContentSkipped), 0U) << "a pass of the frame was skipped";
 
     backend->shutdown();
 }

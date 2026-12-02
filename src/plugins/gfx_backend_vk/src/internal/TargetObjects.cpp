@@ -401,16 +401,26 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
 
 } // namespace
 
-void TargetObjects::beginPass(const VolkDeviceTable& table, const VkCommandBuffer commands, const PassAttachmentOps& load, RecordingTally* const tally)
+void TargetObjects::beginPass(const VolkDeviceTable&     table,
+                              const VkCommandBuffer      commands,
+                              const PassAttachmentOps&   load,
+                              const bool                 last_writer,
+                              RecordingTally* const      tally)
 {
     // TRANSCRIPTION, NOT DERIVATION: every layout below is the record of the image it names. The only decisions taken
-    // here are which image plays which role, and those are shape facts (`isMultisampled`, `hasDepth`, `hasDepthResolve`).
+    // here are which image plays which role, and those are shape facts (`isMultisampled`, `hasDepth`, `hasDepthResolve`)
+    // plus ONE frame fact: whether THIS pass is the one that resolves the sample buffers (see resolvesSampleBuffers).
+    const bool resolve_here = resolvesSampleBuffers(isMultisampled(), last_writer);
     PassAttachmentSet attachments{};
     attachments.extent = VkExtent2D{ static_cast<std::uint32_t>(width()), static_cast<std::uint32_t>(height()) };
-    // RENDERING WRITES THE SAMPLE BUFFERS when the shape resolves; the pictures are the resolve targets then.
+    // RENDERING WRITES THE SAMPLE BUFFERS when the shape resolves; the pictures are the resolve targets of the pass
+    // that RESOLVES - the frame's last writer (an earlier pass' samples are loaded by the next one, so it must not
+    // resolve or discard them).
     if (isMultisampled()) {
-        attachments.color   = PassRole{ multisample_colors, multisample_color_views, multisample_color_layouts };
-        attachments.picture = PassRole{ colors, color_views, color_layouts };
+        attachments.color = PassRole{ multisample_colors, multisample_color_views, multisample_color_layouts };
+        if (resolve_here) {
+            attachments.picture = PassRole{ colors, color_views, color_layouts };
+        }
     }
     else {
         attachments.color = PassRole{ colors, color_views, color_layouts };
@@ -422,7 +432,7 @@ void TargetObjects::beginPass(const VolkDeviceTable& table, const VkCommandBuffe
         attachments.depth      = PassImage{ depthAttachmentImage(), depthAttachmentView(), depthAttachmentLayout() };
         attachments.depth_aspect = depthAspectMask(depthFormat());
     }
-    if (hasDepthResolve()) {
+    if (resolve_here && hasDepthResolve()) {
         attachments.depth_picture = PassImage{ depth_resolve, depth_resolve_view, depthPictureLayout() };
     }
 
@@ -444,14 +454,21 @@ void TargetObjects::beginPass(const VolkDeviceTable& table, const VkCommandBuffe
     for (ImageLayout& layout : multisample_color_layouts) {
         layout = ImageLayout::ColorAttachment;
     }
-    for (ImageLayout& layout : color_layouts) {
-        layout = ImageLayout::ColorAttachment;
+    // THE PICTURES ARE WRITTEN ONLY BY THE RESOLVING PASS: on a multisampled set an earlier pass attaches the sample
+    // buffers alone, so its record must keep saying where the picture really is (a barrier from a layout it never had
+    // would be the defect this record exists to prevent).
+    if (resolve_here || !isMultisampled()) {
+        for (ImageLayout& layout : color_layouts) {
+            layout = ImageLayout::ColorAttachment;
+        }
     }
     // THE DEPTH RECORDS FOLLOW THE IMAGES THE SET HAS: a colour-only target has none, a borrower's belong to the lender
     // (the setters know - see the header), and a multisampled target keeps its sample buffer and its picture apart.
     if (hasDepth()) {
         setDepthAttachmentLayout(ImageLayout::DepthAttachment);
-        setDepthPictureLayout(ImageLayout::DepthAttachment);
+        if (resolve_here || !isMultisampled()) {
+            setDepthPictureLayout(ImageLayout::DepthAttachment);
+        }
     }
     fresh.store(false, std::memory_order_relaxed);
 }

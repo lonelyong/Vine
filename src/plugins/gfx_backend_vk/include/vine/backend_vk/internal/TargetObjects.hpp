@@ -408,6 +408,10 @@ struct TargetObjects {
      *   the per-image records above - TRANSCRIBED, not derived. This call decides WHICH record belongs to which role
      *   (`isMultisampled()` picks the sample buffers or the pictures; `hasDepthResolve()` picks the resolve image or the
      *   attachment), and every mover in the backend writes the record of the image it moved.
+     * - THE RESOLVE IS THE FRAME'S, NOT THE TARGET'S (`G1`): a multisampled set's sample buffers are resolved ONCE per
+     *   frame, by the pass `last_writer` names - the one nothing later writes this target through. Every earlier pass
+     *   stores them and the next one loads them, so a resolve (and the `DontCare` store it earns) on an earlier pass
+     *   would blend the next pass onto content nobody wrote (see `resolvesSampleBuffers`, review 41 V1).
      * - IT UPDATES THAT BOOKKEEPING: after the call every image rendering writes - and the resolve targets it writes
      *   through - is in the attachment layout, which is what a later pass, a sampling transition or a readback names as
      *   its starting point. The record follows the recorded COMMANDS, not the GPU's progress: everything below is
@@ -425,12 +429,13 @@ struct TargetObjects {
      * - A SET WITH NO DEPTH WRITES NO DEPTH RECORD: a colour-only target leaves `depth_layout` and
      *   `depth_picture_layout` `Undefined`, which is the truth about an image it does not have.
      *
-     * @param table    The device's entry points (volk table).
-     * @param commands The command buffer being recorded (outside any rendering instance).
-     * @param load     The pass' load policy - one answer per attachment (see AttachmentPolicy).
-     * @param tally    Receives what the pass' entry dependency cost (see `RecordingTally`), or null.
+     * @param table       The device's entry points (volk table).
+     * @param commands    The command buffer being recorded (outside any rendering instance).
+     * @param load        The pass' load policy - one answer per attachment (see AttachmentPolicy).
+     * @param last_writer Whether no later pass of this frame writes this target (see `resolvesSampleBuffers`).
+     * @param tally       Receives what the pass' entry dependency cost (see `RecordingTally`), or null.
      */
-    void beginPass(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& load, RecordingTally* tally = nullptr);
+    void beginPass(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& load, bool last_writer, RecordingTally* tally = nullptr);
 
     /**
      * @brief Closes the rendering instance @ref beginPass opened (see `DynamicRendering::endRendering`).

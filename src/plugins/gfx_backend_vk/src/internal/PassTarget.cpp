@@ -39,7 +39,9 @@ bool PassTarget::holdsPicture() const noexcept
 void PassTarget::begin(const VolkDeviceTable& table, const VkCommandBuffer commands, const PassAttachmentOps& load, RecordingTally* const tally) const
 {
     if (images_ != nullptr) {
-        images_->beginPass(table, commands, load, tally);
+        // THE RESOLVE IS THE FRAME'S ANSWER (see markLaterWriter): the last pass into this set is the one whose samples
+        // nothing reads again, so it is the one that resolves them.
+        images_->beginPass(table, commands, load, !has_later_writer_, tally);
         return;
     }
     if (window_ != nullptr) {

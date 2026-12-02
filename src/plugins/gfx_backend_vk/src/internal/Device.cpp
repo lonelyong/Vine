@@ -1798,6 +1798,23 @@ Device::FrameDriver::PassWalk Device::FrameDriver::claimPasses(const FrameDescri
         pass_head.target           = PassTarget::forTarget(std::move(claimed_record));
     }
 
+    // THE FRAME'S LAST WRITER OF EACH TARGET (review 41 V1; see `resolvesSampleBuffers`). A multisampled target's sample
+    // buffers are resolved by the LAST pass that writes it: every earlier pass stores them and the next one loads them,
+    // so only the tail's store may be dropped - and the tail is what resolves them into the picture. The fact belongs to
+    // the compiled frame (the order plus the target each pass writes), and it is taken from the CLAIMED passes: a pass
+    // this walk refused never runs, so the request's order alone would name a writer that does not exist.
+    const std::span<FrameHead::Pass> claimed = head.passes();
+    for (std::size_t index = 0; index < claimed.size(); ++index) {        if (claimed[index].draw->target == nullptr) {
+            continue; // a window pass: the acquired image is never multisampled and never resolves
+        }
+        for (std::size_t later = index + 1U; later < claimed.size(); ++later) {
+            if (claimed[later].draw->target == claimed[index].draw->target) {
+                claimed[index].target.markLaterWriter();
+                break;
+            }
+        }
+    }
+
     // THE FRAME'S READ SET IS RESOLVED WITH ITS WRITE SET (`K7`, review 9): which record each full-screen packet samples
     // and which record a pass' shadow comes from are values the frame OWNS from the claim on - so a release announced
     // while the frame records parks the record instead of taking the picture away, and the record loop takes no

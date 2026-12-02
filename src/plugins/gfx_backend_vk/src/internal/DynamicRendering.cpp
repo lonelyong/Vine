@@ -133,8 +133,9 @@ void beginRendering(const VolkDeviceTable&       table,
     //
     // THE STORE POLICY IS DERIVED, NOT REPEATED: a role that RESOLVES into another picture is content nobody may read
     // afterwards (a resolver is the only way out of a sample buffer), so keeping it is bandwidth that buys nothing -
-    // `DontCare` is the honest store and the one a tiled renderer can use to skip the flush. The caller states what its
-    // images are worth; this call knows whether a resolve consumes them, which is why the downgrade lives here.
+    // `DontCare` is the honest store and the one a tiled renderer can use to skip the flush. WHICH PASS RESOLVES is the
+    // frame's answer, not this call's: only the last writer of a target does (see resolvesSampleBuffers), so an earlier
+    // pass of the same target reaches this line with an EMPTY `picture` role and keeps its samples for the next one.
     const bool                                                  colour_resolved = !attachments.picture.empty();
     const bool                                                  depth_resolved  = attachments.depth_picture.present();
     const ResolvedAttachment                                    fallback{};

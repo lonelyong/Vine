@@ -1,6 +1,13 @@
 # Bug: a multisampled picture's sample buffers are stored DontCare by every pass, and the next pass Loads them
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-02, review 41 `V1` / batch `R41-1`). The frame head settles one fact over its CLAIMED
+  passes - "a later pass writes the same target" (`PassTarget::hasLaterWriter`) - and `TargetObjects::beginPass`
+  states the `picture` / `depth_picture` roles only for the last writer (`resolvesSampleBuffers`). Every earlier pass
+  therefore stores its sample buffers (its own layout records too), and the tail's resolve is still the only reader,
+  so its `DontCare` store is still earned. No seam field was added: the fact is derived from the compiled frame value,
+  because a new `FrameDescription::Pass` field is a layout change and would bump `VN_RENDER_BACKEND_ABI_VERSION`.
+- **Residual**: a later FRAME's first pass still LOADs the samples the previous frame's last writer discarded, because
+  the load asks `PassTarget::holdsPicture()` (the set's frame-spanning `fresh` flag); that half is backlog `T89`.
 - **Found**: 2026-12-02
 - **Module**: `src/plugins/gfx_backend_vk` + `src/viz/graphics`
 - **Files**: `DynamicRendering.cpp` (`beginRendering`), `TargetObjects.cpp` (`beginPass`), `Device.cpp`

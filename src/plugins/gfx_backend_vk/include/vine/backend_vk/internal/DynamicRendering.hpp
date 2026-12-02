@@ -143,6 +143,28 @@ struct PassAttachmentSet {
 };
 
 /**
+ * @brief Answers whether THIS pass is the one that resolves its target's sample buffers (see `beginRendering`'s store
+ *        rule).
+ *
+ * @details
+ * - A RESOLVE CONSUMES THE SAMPLE BUFFERS, so the pass that resolves is the pass whose store may be dropped - and that
+ *   is a fact of the FRAME, not of the target: the compile hands the passes in execution order, and every pass into a
+ *   multisampled target writes the same sample buffers, so "this target is multisampled" cannot answer "nobody reads
+ *   them again". Only the LAST writer can (`PassTarget::hasLaterWriter`): every earlier pass' samples are loaded by
+ *   the pass after it, and the tail's are consumed by the resolve into the picture.
+ * - A SINGLE-SAMPLED SET HAS NOTHING TO RESOLVE: its attachment IS the picture, and the picture is what a later pass,
+ *   a readback or a full-screen draw reads, whatever its position in the frame.
+ *
+ * @param multisampled Whether the attachment set is multisampled (see `TargetObjects::isMultisampled`).
+ * @param last_writer Whether no later pass of this frame writes the same target.
+ * @return true when this pass resolves the sample buffers into the picture.
+ */
+[[nodiscard]] constexpr bool resolvesSampleBuffers(const bool multisampled, const bool last_writer) noexcept
+{
+    return multisampled && last_writer;
+}
+
+/**
  * @brief What ONE attachment does in this pass: its load op, its store op and the value a Clear writes.
  *
  * @details
@@ -206,7 +228,8 @@ struct PassAttachmentOps {
  *   entry.
  * - REVERSE-Z: depth is cleared to this camera convention's far plane, 0 - the policy states WHETHER, never to what.
  * - STORE IS `Store` unless the policy states otherwise; `beginRendering` alone may DOWNGRADE a resolved role to
- *   `DontCare`, because only it knows whether a resolve consumes the images.
+ *   `DontCare`, because only it knows whether a resolve consumes the images - and the pass that resolves is the
+ *   frame's LAST writer of the target (see resolvesSampleBuffers).
  *
  * @param preserve_previous Whether an earlier pass (or frame) put a picture in these attachments that may be kept.
  * @param clear             The pass' policy, or null when the pass announced none (nothing is cleared; a fresh set

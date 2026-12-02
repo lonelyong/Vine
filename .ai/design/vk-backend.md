@@ -194,7 +194,13 @@ and every cache has a witness a test can read.**
 - **LOAD AND STORE ARE PER ATTACHMENT, AND THE STORE IS DERIVED WHERE THE RESOLVE IS KNOWN**: `PassAttachmentOps` carries one
   `ResolvedAttachment` (the seam's `LoadOp` / `StoreOp` plus the clear value) for EACH colour attachment and one for depth,
   and `beginRendering` DOWNGRADES a resolved role to `DontCare` - a multisampled pass' sample buffers, and a depth that
-  resolves, are content nobody can read afterwards, so keeping them is bandwidth nobody buys. `resolveAttachmentOps` is the
+  resolves, are content nobody can read afterwards, so keeping them is bandwidth nobody buys. **WHICH PASS RESOLVES IS THE
+  FRAME'S ANSWER** (`resolvesSampleBuffers`): `TargetObjects::beginPass` states the `picture` (and `depth_picture`) role
+  only for the LAST writer of the target this frame, a fact the frame head settles over its claimed passes
+  (`PassTarget::hasLaterWriter`). Keying the resolve on "this target is multisampled" - true of EVERY pass into it -
+  made each pass resolve and store its samples `DontCare` while the next pass LOADed them, i.e. blended onto content
+  nobody wrote; an immediate-mode driver hides that (the bytes survive), a tiler does not (review 41 `V1`).
+  `resolveAttachmentOps` is the
   one rule that turns `AttachmentPolicy` (the group flags, plus the per-attachment `color_ops` / `depth_op` an author states)
   into those entries; the neutral ops are mapped by the table's `loadOpOf` / `storeOpOf`, which is what makes those two
   rows live instead of a second conditional inside the recorder. **A pass that announces NO policy clears NOTHING**: a
