@@ -27,6 +27,12 @@ namespace vn::meshstudio
 
 VN_OBJECT_META_IMPL(MeshStudioPlugin, vn::appfw::Plugin)
 
+/// Dock-panel identities are looked up by `DockPanelManager::findPanel()` and are the slot a persisted layout would
+/// key on, so they carry the product id like the ribbon tab and the Backstage provider: two products' panels cannot
+/// land in one slot (apps-product-template.md 2.11).
+constexpr const char8_t* kInfoPanelId      = u8"meshstudio.dock.model_info";
+constexpr const char8_t* kStructurePanelId = u8"meshstudio.dock.model_structure";
+
 MeshStudioPlugin::MeshStudioPlugin() = default;
 
 vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* context)
@@ -50,10 +56,12 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
         if (app->hasCapability(vn::appfw::HostCapability::Render)) {
             registerView(*app);
         }
-        installInfoPanel(*app);
-        installStructurePanel(*app);
-        installRibbon(*app);
-        installBackstage(*app);
+        // The window is resolved once, here, and handed to the contributions: an installer that looked it up again
+        // would depend on ambient state instead of on the window this load found (apps-product-template.md 2.11).
+        // A widget-capable host with no current window yet (a test, an early load) installs no widget contribution.
+        if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
+            installGuiContributions(*app, *wnd);
+        }
     }
 
     co_return;
@@ -129,35 +137,32 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     });
 }
 
-void MeshStudioPlugin::installRibbon(vn::appfw::Application& app)
+void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
-    static_cast<void>(app);
-    // Only a widget host has a ribbon; a console run has no main window and needs no tab - the same command
-    // surface is reached through the command line there.
-    if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
-        installMeshStudioRibbon(*wnd);
-    }
+    // The product's whole widget contribution, in one place: two docking panels, one ribbon tab and the file pages.
+    // The order is not arbitrary - the ribbon and the pages bind command names, and the commands were registered with
+    // the document surface above, before this runs (apps-product-template.md 2.11).
+    installInfoPanel(app, window);
+    installStructurePanel(app, window);
+    installRibbon(window);
+    installBackstage(window);
 }
 
-void MeshStudioPlugin::installBackstage(vn::appfw::Application& app)
+void MeshStudioPlugin::installRibbon(vn::appfw::gui::MainWindow& window)
 {
-    static_cast<void>(app);
-    // The Backstage belongs to app_shell, which this plugin depends on; a host that built no Backstage leaves the
-    // owners empty, exactly like a host with no ribbon leaves the tab uninstalled.
-    if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
-        backstage_pages_ = installMeshStudioBackstage(*wnd);
-    }
+    // The ribbon belongs to app_shell, which this plugin depends on; a host that built no ribbon leaves the tab
+    // uninstalled, exactly like a host with no dock manager leaves the panels.
+    installMeshStudioRibbon(window);
 }
 
-void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app)
+void MeshStudioPlugin::installBackstage(vn::appfw::gui::MainWindow& window)
 {
-    auto* wnd = vn::appfw::gui::MainWindow::current();
-    if (wnd == nullptr) {
-        // 无头运行（测试、工具）：没有窗口就没有面板；插件其余部分照常工作。
-        return;
-    }
+    backstage_pages_ = installMeshStudioBackstage(window);
+}
 
-    auto* docks = wnd->dockPanelManager();
+void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+{
+    auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
         VN_LOGW("meshstudio: the main window has no dock panel manager; the info panel is not installed");
         return;
@@ -170,22 +175,17 @@ void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app)
         delete panel;
         return;
     }
-    dock->setId(u8"dock_model_info");
+    dock->setId(kInfoPanelId);
 
-    // 挂上之后再接线：面板跟着**当前文档**走，它自己听事件（"面板自己的内容自己听"，见 §12）。
+    // 挂上之后再接线：面板跟着**当前文档**走，它自己听事件（"面板自己的内容自己听"）。
     if (auto* documents = app.documentManager(); documents != nullptr) {
         panel->followDocumentManager(*documents);
     }
 }
 
-void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app)
+void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
-    auto* wnd = vn::appfw::gui::MainWindow::current();
-    if (wnd == nullptr) {
-        return; // 无头运行：没有窗口就没有面板。
-    }
-
-    auto* docks = wnd->dockPanelManager();
+    auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
         VN_LOGW("meshstudio: the main window has no dock panel manager; the structure panel is not installed");
         return;
@@ -202,10 +202,10 @@ void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app)
         delete panel; // 没接管就不能留一个没人拥有的控件（见 installInfoPanel）。
         return;
     }
-    dock->setId(u8"dock_model_structure");
+    dock->setId(kStructurePanelId);
 
     // 面板从窗口找回当前文档的视图：选择与显隐是视图状态，面板只是读写它（见 StructurePanel）。
-    panel->follow(*documents, *wnd);
+    panel->follow(*documents, window);
 }
 
 } // namespace vn::meshstudio

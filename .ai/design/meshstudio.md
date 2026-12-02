@@ -70,7 +70,9 @@ the headless `convert` chain - run the same operations.**
   `vn_begin_product(meshstudio)` states the id once; both front ends inherit it and scan
   `plugins/vine/meshstudio`. Each front end is a declaration over the shared app-support unit
   (`apps::productConfig`, `apps::runGuiFrontEnd` / `apps::runCliFrontEnd`), so its `main` states only what that front
-  end is; the composition contract is `apps-product-template.md` and MeshStudio is its reference implementation.
+  end is; the composition contract is `apps-product-template.md` and MeshStudio is its reference implementation. The
+  plugin uses every extension point that contract lists (one document type, two openers, one view, two dock panels with
+  `meshstudio.dock.*` ids, one tab, two Backstage pages and the model commands) and edits no shell code to do it.
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
   executable; and the business both of them run has to be linkable by both, so it cannot live in the plugin either
   (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
@@ -221,7 +223,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.13 The structure panel reads the model's own node tree
 
-- **What**: `StructurePanel` is a dock `Control` that lists the CURRENT document's node tree in pre-order — the
+- **What**: `StructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`) that lists the CURRENT document's node tree in pre-order — the
   node's name, the triangles that node itself draws, and a visibility checkbox — plus two readouts: the model's
   box size in the source's units (`ops::modelBounds`) and the selected part. Clicking a row selects the node,
   toggling a checkbox hides or shows it, and the panel re-reads on `changed` and on `selectionChanged`.

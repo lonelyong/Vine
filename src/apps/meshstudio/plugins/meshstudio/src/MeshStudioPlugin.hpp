@@ -11,6 +11,13 @@ class Application;
 
 } // namespace vn::appfw
 
+namespace vn::appfw::gui
+{
+
+class MainWindow;
+
+} // namespace vn::appfw::gui
+
 namespace vn::meshstudio
 {
 
@@ -33,7 +40,7 @@ namespace vn::meshstudio
  * 随参考后端一起退役），服务不了的那一次 attach 仍**以理由失败**（`RenderControl` 进 `Failed` 并给出
  * `failureReason()`），不是把异常丢进事件循环。
  *
- * 面板"谁该看见"今天是插件自己建自己挂（框架还没有面板注册表，§12）；有了之后这一段变成一条声明。
+ * 面板"谁该看见"今天是插件自己建自己挂（框架还没有面板注册表，触发条件在 appfw-ribbon.md 的 backlog T12）；有了之后这一段变成一条声明。
  */
 class MeshStudioPlugin : public vn::appfw::Plugin {
     VN_OBJECT_META_DECL;
@@ -67,32 +74,48 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
     void registerView(vn::appfw::Application& app);
 
     /**
-     * @brief 建模型信息面板并挂到右侧 dock；没有主窗口（无头运行）时什么也不做。
+     * @brief 把本产品的全部界面贡献装到 load() 解析出的那个窗口上。
      *
-     * @param app 宿主应用。
+     * @details
+     * - 顺序有意义：文档表面（类型、打开器、命令）先登记，这里绑命令名的 Ribbon 按钮与 Backstage 条目才能解析；
+     *   面板、Ribbon、Backstage 各自仍是独立函数，测试可以直接调用（见 MeshStudioRibbon/MeshStudioBackstage）。
+     * - 窗口由调用方传入而不是在安装函数里再查一遍 `MainWindow::current()`：贡献依赖的是本次 load 找到的窗口，
+     *   不是环境里的当前窗口（apps-product-template.md 2.11）。
+     *
+     * @param app    宿主应用（文档管理器提供面板跟随的文档）。
+     * @param window 接收面板、Ribbon 页与 Backstage 页的主窗口。
      */
-    void installInfoPanel(vn::appfw::Application& app);
+    void installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
-     * @brief 建结构面板（当前文档的节点树 + 显隐 + 选择读数）并挂到右侧 dock；没有主窗口时什么也不做。
+     * @brief 建模型信息面板并挂到右侧 dock。
      *
-     * @param app 宿主应用。
+     * @param app    宿主应用。
+     * @param window 接收 dock 面板的主窗口。
      */
-    void installStructurePanel(vn::appfw::Application& app);
+    void installInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
-     * @brief 往 Ribbon 加本产品的 Edit tab；没有主窗口（无头运行）时什么也不做。
+     * @brief 建结构面板（当前文档的节点树 + 显隐 + 选择读数）并挂到右侧 dock。
      *
-     * @param app 宿主应用。
+     * @param app    宿主应用。
+     * @param window 接收 dock 面板的主窗口。
      */
-    void installRibbon(vn::appfw::Application& app);
+    void installStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
-     * @brief 往外壳 Backstage 加本产品的 Open / Export 页；没有窗口或没有 Backstage 时什么也不做。
+     * @brief 往 Ribbon 加本产品的 Edit tab；宿主没建 Ribbon 时什么也不做。
      *
-     * @param app 宿主应用。
+     * @param window 接收 tab 的主窗口。
      */
-    void installBackstage(vn::appfw::Application& app);
+    void installRibbon(vn::appfw::gui::MainWindow& window);
+
+    /**
+     * @brief 往外壳 Backstage 加本产品的 Open / Export 页；宿主没建 Backstage 时留下空的拥有者。
+     *
+     * @param window 接收页的主窗口。
+     */
+    void installBackstage(vn::appfw::gui::MainWindow& window);
 
     /// Backstage 页的拥有者；页 widget 由 Backstage 持有，这里持有包装对象直到卸载。
     MeshStudioBackstage backstage_pages_;

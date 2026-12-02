@@ -210,6 +210,35 @@ src/apps/<id>/
   domain under `plugins/vine/<id>`; only the build target carries the prefix. A script that builds one artefact names
   the plugin target (`vn_plugin_<short_name>`) or the executable (`<id>`), never a shorthand that could mean both.
 
+### 2.11 A product extends by registering; the load order carries the contract (G1, G4, G9)
+
+- **What**: every thing a product adds is one registration, keyed by the identity a reader already names:
+
+| Contribution | Key | Registered with | Present in | Released by |
+| --- | --- | --- | --- | --- |
+| Command | command name (also the CLI token) | `VN_DECLARE_COMMAND`; the plugin context flushes the module's queue | every host | process lifetime |
+| Document type | type id (`model`) | `DocumentManager::registerType` | every host | process lifetime |
+| Opener | payload type, then priority | `DocumentManager::registerOpener<T>` | every host | process lifetime |
+| View | document type id | `DocumentViewRegistry::registerView` | a GUI host that declares `Render` | process lifetime |
+| Dock panel | panel id (`<product>.dock.<name>`) | `DockPanelManager::createDockPanel` on the window | `Widgets` | the window owns it |
+| Ribbon tab | tab id (`<product>.tab.<name>`) | `RibbonBar` placement by id and role | `Widgets` | process lifetime |
+| Backstage page | role + provider id (`<product>`) | `Backstage::addPage` / `addItem` | `Widgets` | `removePages(provider)` at unload |
+| Settings | item key | `ConfigRegistry::addItem` | every host | `removeItemsForPlugin(owner)` |
+| Translation catalogue | context id | `vn_add_translations` at build; the loader installs it before `load()` | every host | the loader, with the plugin |
+
+- **Load order**: the document surface first (type, then openers, then commands), then the widget contributions under
+  `Widgets` (view under `Render`, then panels, ribbon and Backstage). The order is a dependency, not a style: a ribbon
+  button and a Backstage entry bind a command name, and an opener names a type id, so both must exist before the surface
+  that names them is built. A console host stops after the surface and reaches the same commands through
+  `CommandManager`.
+- **Why**: `G1` - one extension point per concept, keyed by the identity a reader already names; `G4` - adding a command,
+  panel, page or format is a registration, not a new callback shape on the core; `G9` - the next format, operation or
+  surface lands beside the existing ones without editing the shell.
+- **Boundary**: host registries are process-lifetime (`appfw-plugin-system.md` R4): `unload()` releases what the plugin
+  owns - the Backstage page wrappers and their actions, so `removePages(provider)` gives the widgets back first - and it
+  does not undo a registration. A product that needs a different frame, a second command system or a different document
+  model is asking for a framework change, not extending the template.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -226,6 +255,7 @@ src/apps/<id>/
 | F8 | Test seams | core suite, GUI suite, installed CLI smokes | landed |
 | F9 | Capability guards | document surface in every host; view/panels/ribbon/Backstage under `Widgets` / `Render` | landed |
 | F10 | Conformance checklist | one list a new product is reviewed against; each rule names the gate or test that proves it | landed |
+| F11 | Extension points | registrations keyed by command name, type id, panel id, tab id and page role/provider, in the load order of 2.11 | landed |
 
 ### 3.2 F1 Product declaration
 
@@ -323,6 +353,15 @@ src/apps/<id>/
 | 9 | build target names (§2.10, `C11`) | the build names the target the plugin helper returned |
 | 10 | no second shape (`G1`, `G8`) | the review finds no parallel manifest, command system, shell or plugin loader |
 
+### 3.11 F11 Extension points
+
+- **Behaviour**: a product adds a command, a document type, an opener, a view, a panel, a tab, a page, a setting or a
+  translation by registering it under the key in 2.11; the load registers the document surface before any widget
+  contribution, and the GUI contributions are installed against the window the load resolved.
+- **Constraints**: `C5`, `C6`, `C7`, `C13`, `C14`.
+- **Requirements**: `R5`.
+- **Acceptance**: `T7`, `T8`, `T9`, `T13`.
+
 ## 4. Public Interface
 
 ### 4.1 Product support (`src/apps/common`, in `vn::apps`)
@@ -376,6 +415,10 @@ what every product has, so one product's vocabulary never becomes part of the te
 - `C12` A document type that reports `isDirty()` also saves to its source, refuses to close while dirty and snapshots a
   shallow model at the start of an `Undoable` command. The reference's `F7` is partial until `M5` lands, and a product
   that has not landed it states the same gap (2.8, `P6`).
+- `C13` A plugin's `load()` registers the document surface (type, then openers, then commands) before any widget
+  contribution, and passes the window it resolved to the installers; an installer does not look the window up again.
+- `C14` A product-owned contribution id carries the product id (`<product>.tab.<name>`, `<product>.dock.<name>`, the
+  Backstage provider `<product>`); a command name is the CLI grammar and stays unprefixed.
 
 ### 5.2 Requirements
 
@@ -490,17 +533,18 @@ what every product has, so one product's vocabulary never becomes part of the te
 | T10 | The product id is read from the build, never a front-end literal | `check_product_ids` |
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
 | T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |
+| T13 | The product's contributions are registrations with product-prefixed ids: the Edit tab `meshstudio.tab.mesh`, the provider `meshstudio`, the dock ids `meshstudio.dock.*` | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*`, the panel ids in `MeshStudioPlugin.cpp` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
 The declaration (F1), the two front ends (F2/F3), the product library (F4), the content plugin (F5), the shell
-contributions (F6), the test seams (F8), the capability guards (F9) and the conformance checklist (F10) are in place.
-The standard boot lives in `src/apps/common` and both products' four front ends are declarations over it. The build
-namespace split (2.10) is enforced by `vn_add_plugin()` and the reserved-prefix check, so a plugin target and an
-executable file can no longer share a name. MeshStudio is the reference product and `vntest` is the second consumer
-that keeps the shared unit honest.
+contributions (F6), the test seams (F8), the capability guards (F9), the conformance checklist (F10) and the extension
+points (F11) are in place. The standard boot lives in `src/apps/common` and both products' four front ends are
+declarations over it. The build namespace split (2.10) is enforced by `vn_add_plugin()` and the reserved-prefix check,
+so a plugin target and an executable file can no longer share a name. MeshStudio is the reference product and `vntest`
+is the second consumer that keeps the shared unit honest.
 
 ### 9.2 Known Gaps and Backlog
 
