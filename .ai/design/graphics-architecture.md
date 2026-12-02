@@ -330,6 +330,24 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     `SceneTest.AReplacedRootIsNeverServedFromThePreviousTablesEpoch`,
     `SceneTest.AReplacedLightListDoesNotReuseTheOldAnswer` and the `VkResidencyTest` pair named in review 21 §2.3.
 
+2.21 **A chain's shape is one row table with one commit** (`G1` / `G3` / `G6` / `G10`): every pass a `PassChain`
+    states is ONE row - its declaration (`PassDesc`), the role it is asked for by, and its overlay half (the content
+    object, the per-frame worker, the layout) when it has one - and `apply()` projects that table into the single plan
+    the engine takes.
+    Why: the declarations, the roles and the overlays were three vectors keyed by the same thing and maintained by six
+    verbs, so nothing kept them equal. A role could name two passes (`pass(role)` answered the first while `update()`
+    ran both), `overlayPass(role)` was a verbatim alias of `pass(role)`, and the plan was copied into `apply()` and
+    stored back for nothing (`PassRegistry::apply` takes it by value). One table makes "a role names one pass" TRUE
+    where it used to be a doc sentence - a second declaration under an existing role is refused and reported - and it
+    is why the shape the caller stated and the shape the engine holds cannot drift: the rows ARE the shape.
+    Boundary: a REGISTRATION is a declaration; `apply()` is the chain's only commit, and `addOverlay` follows the same
+    rule (it applied on the spot only to hand back a node, which also meant an overlay could not read a name a later
+    pass publishes). One commit is not a cost per edit: `apply()` is the plan diff the engine already computes, and a
+    surface resize lays every overlay out in ONE apply instead of one per overlay. The role-keyed switch is
+    `setPassEnabled(role, on)` - named for what it does, because the background (also a leaf pass, also switched at
+    runtime) goes through the same verb; a STRUCTURAL pass is chosen by the recipe's request value and never switched
+    (`G1` / `G10`; ADR-2026-12-02's rejected option E is about that case, not about this one).
+
 ## 3. Features
 
 ### 3.1 Device, window, area, view, engine
@@ -358,9 +376,9 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | F9 | Building a chain | `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`: the built-in recipe - it states its passes on a `PassChain` and returns the handle. `PassChain` itself is composed by the host. |
 | F10 | Unregistration | Chain destruction hands the registered passes back to the engine; the engine dies first ⇒ the handle is invalid and the chain idles. |
 | F11 | Picture facts | `draws(scene)` / `presentingPass()` / `picturePass()` / `target(name)` (a recipe's names are its public constants: `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`). |
-| F12 | Runtime switches | `setShadingMode` / `setOverlayVisible(role, on)` / `resize`. |
-| F13 | overlay | role + content + pass; `overlayPass(role)` / `overlayContent(role)`; a third overlay changes no class. |
-| F14 | Composition | `addPass` / `apply` / `setWindowPass` / `setPicturePass` / `addTarget` / `addOwnedScene` / `rebindContent`: a host builds and maintains its own chain without the recipe. |
+| F12 | Runtime switches | `setShadingMode` / `setPassEnabled(role, on)` (a LEAF pass: an overlay, a background) / `resize`. A structural pass is chosen by the recipe's request value, never switched (`G1` / `G10`). |
+| F13 | overlay | role + content object + pass, one row; `pass(role)` / `overlayContent(role)`; a third overlay changes no class. |
+| F14 | Composition | `addPass` / `addOverlay` / `apply` / `setWindowPass` / `setPicturePass` / `addTarget` / `addOwnedScene` / `rebindContent`: a host builds and maintains its own chain without the recipe. Every registration is a DECLARATION and `apply()` is the chain's only commit. |
 
 ### 3.4 One frame
 
@@ -418,16 +436,16 @@ state of its own.
 | Interface | Purpose |
 |---|---|
 | `PassChain(registry, diagnostics[, scope])` | The chain's registration scope (null = the chain itself) |
-| `addPass(desc[, role])` / `apply()` | Declare the passes, then commit them as one plan |
-| `setWindowPass(name)` / `presentingPass()` | What presents the picture to the window |
+| `addPass(desc[, role])` / `addOverlay(role, content, desc, layout)` / `apply()` | Declare the rows (each answers whether it was taken), then commit them as one plan |
+| `setWindowPass(name)` / `presentingPass()` | What presents the picture to the window (resolved from the name on every read) |
 | `setPicturePass(name)` / `picturePass()` | What turns geometry into the picture - the pass a mode overrides |
 | `addTarget(name, target)` / `target(name)` | Named targets, sized by `resize()` |
 | `addOwnedScene(scene)` / `publishContent()` | The scenes the chain owns (a background, a transparent layer) |
 | `rebindContent(previous, replacement)` | Restates every pass that draws that content |
 | `isValid()` / `draws(scene)` | Whether the engine is alive / whether this chain draws that scene |
-| `resize(w, h, ratio)` | Every named target, then the overlays' layout |
+| `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit |
 | `setShadingMode()` / `shadingMode()` | What the picture means (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
-| `overlayPass(role)` / `overlayContent(role)` / `setOverlayVisible(role, on)` / `isOverlayVisible(role)` | Overlay queries and switches |
+| `pass(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup and the switch over a leaf pass |
 | `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
 | `BuiltinPipeline::effectivePath(desc)` | Which chain a request assembles (a Deferred request with a non-Lit mode builds Forward) |
 | `BuiltinPipeline::kMainRole` / `kShadowRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` | The recipe's public vocabulary |

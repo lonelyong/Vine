@@ -42,8 +42,12 @@ class Scene;
  * - It names TWO passes, because a picture can be baked and presented by a copy: the WINDOW pass (what presents the
  *   picture to the window, see presentingPass) and the PICTURE pass (what turns geometry into the picture - the pass
  *   a shading mode overrides, see picturePass). They are the same pass unless the host states a different one.
- * - It owns what it draws and what it sizes: NAMED TARGETS (addTarget, sized by resize), the scenes it publishes
- *   (addOwnedScene) and the content objects of its overlays (addOverlay).
+ * - It owns what it draws and what it sizes: NAMED TARGETS (addTarget, sized by resize) and the scenes it publishes
+ *   (addOwnedScene). The content object of an overlay is BORROWED, like every other object a pass draws (see
+ *   addOverlay).
+ * - ONE ROW TABLE: every pass this chain states is one row - its declaration, the role it is asked for by, and the
+ *   overlay half (content object, per-frame worker, layout) when it has one. Declarations, roles and overlays used to
+ *   be three parallel lists, which is three answers to "what does this chain have" (see the private StatedPass).
  * - The two built-in pictures are recipes on top of this type (see BuiltinPipeline); a host that wants another
  *   composition states its own declarations here, or through RenderEngine::applyPlan.
  *
@@ -91,21 +95,26 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   (apply), because a pass may read a name another pass of the same chain publishes - the plan is validated as
      *   a whole. A host that states one row still calls apply() once, and every live edit is restate().
      * - The name is the row's identity (a plan identifies a pass by name), so a second declaration under one name
-     *   replaces the first. The role is this chain's own bookkeeping: what pass(role) finds it by.
+     *   replaces the first - keeping whatever overlay half (see addOverlay) that row already had. The role is this
+     *   chain's own bookkeeping: what pass(role) finds it by, and a role names ONE pass.
      *
      * @param desc The declaration (see PassDesc).
-     * @param role Name the pass is registered under (empty for a pass nothing asks for by name).
+     * @param role Name the pass is asked for by (empty for a pass nothing asks for by name).
+     * @return true when the pass is now a row of this chain; false when @p role already names a DIFFERENT pass (a role
+     *         that answered two rows would make pass(role) and setPassEnabled(role) mean "whichever is first"), or
+     *         when @p desc has no name.
      */
-    void addPass(const PassDesc& desc, const String& role = String());
+    bool addPass(const PassDesc& desc, const String& role = String());
 
     /**
      * @brief States every declaration this chain has added, as one plan scoped to this chain (see
      *        RenderEngine::applyPlan(plan, owner)).
      *
      * @details
-     * - THE CHAIN'S COMMIT VERB: addPass() only collects declarations (a host names its passes and their boards,
-     *   and some of those boards read names another pass of the same chain publishes - so the plan is validated as
-     *   a whole). This applies the pending shape once; every live edit is a restate() of one declaration.
+     * - THE CHAIN'S COMMIT VERB: addPass() and addOverlay() only collect declarations (a host names its passes and
+     *   their boards, and some of those boards read names another pass of the same chain publishes - so the plan is
+     *   validated as a whole, whatever order the rows were written in). This states the whole shape once; every live
+     *   edit is a restate() of one declaration.
      * - Idempotent: applying twice is the same shape.
      *
      * @return true when the plan was applied; false when the engine is gone or the plan was refused (the reason is
@@ -122,8 +131,8 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   backend state keyed by it).
      * - A name this chain did not state answers false and changes nothing: a host that owns its own rows edits them
      *   with `RenderEngine::applyPlan` (the scoped form) instead.
-     * - The chain uses it for its own live switches (overlay visibility, shading mode, overlay layout), which is why a
-     *   host and the chain change a pass the same way (see E-04).
+     * - The chain uses it for its own live switches (a leaf pass' enabled flag, see setPassEnabled; and the shading
+     *   mode), which is why a host and the chain change a pass the same way (see E-04).
      *
      * @param desc The declaration to state (its name is the row it replaces).
      * @return true when the shape was applied; false when the row is not this chain's or the plan was refused.
@@ -148,8 +157,10 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * - "Presenting" is the pass whose output is what the window shows, which is not necessarily the pass that draws
      *   the content: a chain that bakes its picture off-screen presents it through a full-screen copy, so a host that
      *   wants the pass a shading mode overrides must ask picturePass(), not this one.
+     * - Resolved from the stated NAME on every call, like picturePass(): the node is the engine's, so caching the
+     *   pointer here would be a second answer that a later apply() has to keep in step.
      *
-     * @return The presenting pass, or null when nothing was built.
+     * @return The presenting pass, or null when none is stated or nothing was built.
      */
     raw_ptr<RenderPass> presentingPass() const;
 
@@ -272,13 +283,17 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      */
     using OverlayPlacement = std::function<Viewport(int width, int height, double pixel_ratio)>;
 
-    /** @brief Adds an overlay: a pass registered under @p role, plus the content object that lays itself out.
+    /** @brief Adds an overlay: a pass stated under @p role, plus the content object that lays itself out (see apply for
+     *         the commit).
      *
      * @details
-     * - An overlay is a VALUE, not a subclass: what draws it (a HUD pass, registered under @p role - see
-     *   PassChain::addPass), what it IS (@p content, an Object - the half a pass cannot hold: a gizmo's framing
-     *   camera and box, a readout's digits), and how it is laid out. A THIRD overlay is therefore a call to this
-     *   method, not a field on this class.
+     * - An overlay is a VALUE, not a subclass: what draws it (a pass, stated under @p role - the same declaration
+     *   addPass takes), what it IS (@p content, an Object - the half a pass cannot hold: a gizmo's framing camera and
+     *   box, a readout's digits), and how it is laid out. A THIRD overlay is therefore a call to this method, not a
+     *   field on this class.
+     * - A DECLARATION, exactly like addPass: this states the pass and its overlay half, and ONE apply() commits the
+     *   chain - so an overlay may read a name a pass declared AFTER it publishes, which an immediate registration
+     *   could not (the name would not exist yet). The pass is reached afterwards by role (see pass).
      * - @p content is BORROWED, like every object a pass draws: whoever registers the overlay keeps it alive (a
      *   layout callback that reads the object captures it, which is how the recipe's two overlays stay alive). The
      *   chain owns the scenes it was given (addOwnedScene) and the targets it sizes (addTarget); it cannot own an
@@ -288,15 +303,14 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * - A @p content that implements FrameUpdate becomes the overlay's per-frame worker (see update()); a host that
      *   wants another object to do that work states it with setOverlayUpdater.
      *
-     * @param role    Name the overlay's pass is registered under - also the key pass()/overlayContent() look up
-     *                (not enforced unique: the first match answers).
-     * @param content The overlay's content object, or null for a pass with no content half.
+     * @param role    Role the overlay is asked for by - also the key pass()/overlayContent() look up (a role names one
+     *                pass, see addPass).
+     * @param content The overlay's content object, or null for an overlay with no content half.
      * @param desc    Declaration of the pass that draws it.
      * @param layout  Lays the overlay out for a surface size (see OverlayPlacement).
-     * @return The registered pass, or null when the engine is gone, the plan was refused, or that pass was already
-     *         registered.
+     * @return true when the overlay is now a row of this chain (see addPass for the two refusals).
      */
-    raw_ptr<RenderPass> addOverlay(const String& role, raw_ptr<Object> content, const PassDesc& desc, OverlayPlacement layout = {});
+    bool addOverlay(const String& role, raw_ptr<Object> content, const PassDesc& desc, OverlayPlacement layout = {});
 
     /** @brief Names the object that does an overlay's per-frame work, instead of taking it from the content.
      *
@@ -306,16 +320,16 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   controller here, so the controller does not have to subclass the scene and inherit the hook.
      * - THE LAST STATEMENT WINS: this replaces whatever addOverlay discovered, and a later call replaces this one.
      *   nullptr therefore makes the overlay static - even when its content implements FrameUpdate.
-     * - The worker is called by update() in the overlay's registration order, once per frame, with the same
-     *   FrameContext every other overlay of that call gets (see FrameUpdate).
+     * - The worker is called by update() in the row order, once per frame, with the same FrameContext every other
+     *   overlay of that call gets (see FrameUpdate).
      *
      * @warning The pointer is BORROWED: whoever states it keeps the worker alive for as long as the overlay is
      *          registered - the chain does not own it, exactly as it does not own the content. A destroyed controller
      *          leaves a dangling worker behind, and the chain cannot detect that.
      *
-     * @param role    Role the overlay was registered under (see addOverlay).
+     * @param role    Role the overlay was stated under (see addOverlay).
      * @param updater The object that does the overlay's per-frame work, or null to make the overlay static.
-     * @return true when this chain HAS that overlay (its worker is now @p updater); false when it has none.
+     * @return true when this chain HAS that row (its worker is now @p updater); false when it has none.
      */
     bool setOverlayUpdater(const String& role, raw_ptr<FrameUpdate> updater);
 
@@ -347,45 +361,46 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      */
     [[nodiscard]] raw_ptr<RenderPass> pass(const String& role) const noexcept;
 
-    /** @brief Gets an overlay's pass (see addOverlay).
-     *
-     * @param role Role the overlay was registered under.
-     * @return The pass - whose enabled flag IS the overlay's visibility - or null when this chain has no overlay
-     *         with that role.
-     */
-    [[nodiscard]] raw_ptr<RenderPass> overlayPass(const String& role) const noexcept;
-
     /** @brief Gets an overlay's CONTENT object (see addOverlay).
      *
      * @details
      * - Non-owning and untyped: a caller that registered it casts it (`obj_cast<AxisGizmo>`), which is why the
      *   recipe's roles come with their own typed accessors on the recipe (see BuiltinPipeline).
+     * - The content object is NOT the pass' content (`PassDesc::content`, the scene the pass draws): a gizmo's content
+     *   object holds the camera and the box, and the scene it draws is one field of it.
      *
-     * @param role Role the overlay was registered under.
-     * @return The content object, or null when there is no overlay with that role (or it has no content half).
+     * @param role Role the overlay was stated under.
+     * @return The content object, or null when this chain has no row under that role (or that row states no content
+     *         half, which is what addPass alone leaves).
      */
     [[nodiscard]] raw_ptr<Object> overlayContent(const String& role) const noexcept;
 
-    /** @brief Shows or hides an overlay (a switch, never a rebuild).
+    /**
+     * @brief Shows or hides ONE pass of this chain by role (a switch, never a rebuild).
      *
      * @details
-     * - An overlay's EXISTENCE is the decision of whoever registered it (addOverlay); this is the runtime switch over
-     *   that registration - the pass' enabled flag, the one state a reader sees (see isOverlayVisible).
-     * - A role this chain has no overlay for answers false and says so once per episode: a switch that silently
-     *   did nothing would leave a host believing the overlay was just hidden.
+     * - THE SWITCH IS FOR A LEAF PASS: one whose output no other pass reads - a HUD overlay (a gizmo, a readout), a
+     *   background. A STRUCTURAL pass (a shadow map, a G-buffer, a lighting result, the picture) is never switched:
+     *   it is a declared input of a pass that still runs, and turning it off would leave that consumer bound to a
+     *   producer that no longer draws. Which passes are structural is the RECIPE's answer, stated as a request value
+     *   (see BuiltinPipelineDesc), not by this call (`G1` / `G10`).
+     * - A row's EXISTENCE is the decision of whoever stated it (addPass / addOverlay); this is the runtime switch over
+     *   that row - the pass' enabled flag, the one state a reader sees (see isPassEnabled).
+     * - A role this chain has no row for answers false and says so once per episode: a switch that silently did
+     *   nothing would leave a host believing the overlay was just hidden.
      *
-     * @param role Role the overlay was registered under.
-     * @param on   True to show the overlay, false to hide it.
-     * @return true when this chain HAS that overlay (its visibility is now @p on); false when it has none.
+     * @param role Role the pass is asked for by (see addPass / addOverlay).
+     * @param on   True to draw it, false to skip it.
+     * @return true when this chain HAS that row (its pass is now enabled = @p on); false when it has none.
      */
-    bool setOverlayVisible(const String& role, bool on);
+    bool setPassEnabled(const String& role, bool on);
 
-    /** @brief Gets whether an overlay is currently visible (see setOverlayVisible).
+    /** @brief Gets whether the pass a role names is currently enabled (see setPassEnabled).
      *
-     * @param role Role the overlay was registered under.
-     * @return true when the overlay exists and its pass is enabled.
+     * @param role Role the pass is asked for by.
+     * @return true when this chain has that row and its pass is enabled.
      */
-    [[nodiscard]] bool isOverlayVisible(const String& role) const noexcept;
+    [[nodiscard]] bool isPassEnabled(const String& role) const noexcept;
 
     /** @brief Resizes the named targets and re-anchors the overlays for a new surface size.
      *
@@ -402,6 +417,8 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * - The host owns the surface, so it is the only party that knows the ratio. Handing both consumers the same
      *   number is what this used to do, and it laid a gizmo out on the device size (twice its box on a high-DPI
      *   display) until the host undid it with a second call.
+     * - ONE COMMIT: every overlay's rectangle is restated and handed over in ONE apply(), so a surface change is one
+     *   shape change (and one refusal) instead of one per overlay.
      *
      * @param width       New surface width in LOGICAL pixels (<= 0 is ignored), as reported to SceneView::resize.
      * @param height      New surface height in LOGICAL pixels (<= 0 is ignored).
@@ -435,15 +452,23 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
     bool setShadingMode(ShadingMode mode);
 
   private:
-    /** @brief Finds this chain's pass registered under @p role (see pass). */
-    raw_ptr<RenderPass> passForRole(const String& role) const noexcept;
-
-    /** @brief One HUD overlay: the role its pass is registered under, its content, its per-frame worker, and its layout. */
-    struct Overlay {
-        String               role;
-        raw_ptr<Object>      content;
-        raw_ptr<FrameUpdate> worker{ nullptr }; // the per-frame worker: the content when it implements one, else what setOverlayUpdater stated
-        OverlayPlacement     layout;
+    /**
+     * @brief ONE ROW of this chain's shape: the declaration it hands over, the role it is asked for by, and the
+     *        overlay half when it has one.
+     *
+     * @details
+     * - The row is the chain's OWN bookkeeping: the node a row becomes is the engine's, found by `declaration.name`
+     *   through the registry (a plan identifies a pass by name). Declarations, roles and overlays used to be three
+     *   vectors keyed by the same thing, so "what does this chain have" had three answers that no call kept equal.
+     * - The overlay half is optional per field: a pass stated by addPass has none, and `content` may be null even for
+     *   an overlay (a HUD pass with no object behind it).
+     */
+    struct StatedPass {
+        PassDesc             declaration;        ///< What apply() hands over; `declaration.name` is the row's identity.
+        String               role;               ///< What pass(role) finds it by; empty for a pass nothing asks for.
+        raw_ptr<Object>      content{ nullptr }; ///< The overlay's content object, BORROWED (see addOverlay).
+        raw_ptr<FrameUpdate> worker{ nullptr };  ///< The overlay's per-frame worker, BORROWED (see update).
+        OverlayPlacement     layout;             ///< Lays the overlay out on a surface change (empty: it does not).
     };
 
     /** @brief One named target (see addTarget). */
@@ -452,6 +477,15 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
         intrusive_ptr<RenderTarget> target;
     };
 
+    /** @brief Finds this chain's row stated under @p name (null when it states none). */
+    StatedPass*       rowForName(const String& name) noexcept;
+    const StatedPass* rowForName(const String& name) const noexcept;
+    /** @brief Finds this chain's row asked for by @p role (null when no row carries it). */
+    StatedPass*       rowForRole(const String& role) noexcept;
+    const StatedPass* rowForRole(const String& role) const noexcept;
+    /** @brief Reports that @p role names no row of this chain, once per episode (see setPassEnabled). */
+    void reportUnknownRole(const String& role);
+
     // The engine the passes were registered on, held strongly (see the class
     // comment). Declared with a forward declaration and destroyed by the
     // out-of-line destructor, so this header does not pull RenderEngine.hpp in.
@@ -459,43 +493,29 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
     // die first and the chain answers "gone" instead of reaching into freed memory.
     PassRegistry     registry_;
     DiagnosticsHandle diagnostics_;
-    // Every pass this chain registered lives in the engine's own slot table with `scope_` as owner (see
-    // RenderEngine::applyPlan(plan, owner)), so "a pass the chain registered is a pass the chain unregisters" needs no
-    // second list here (see the destructor) and a named pass is found by its role instead of by a field per pass.
-    intrusive_ptr<RenderPass> window_pass_;
+    /// This chain's own rows, in declaration order: the ONE shape `apply()` hands over (see StatedPass). Every pass
+    /// the chain registered also lives in the engine's slot table with `scope_` as owner (see RenderEngine::applyPlan),
+    /// so "a pass the chain registered is a pass the chain unregisters" needs no second list here (see the destructor).
+    std::vector<StatedPass> rows_;
     /// The targets this chain owns and sizes (see addTarget). Names are the chain's own vocabulary; a recipe's names
     /// are the recipe's constants.
     std::vector<NamedTarget> named_targets_;
     /// The scenes this chain owns and publishes (see addOwnedScene), in registration order.
     std::vector<intrusive_ptr<Scene>> owned_scenes_;
-    // Every pass this chain applied, in registration order: the role a reader asks for (an overlay's, or empty) and
-    // the plan name it is registered under. The node itself is the engine's (a plan identifies a pass by name), so
-    // this list is the chain's own bookkeeping, not a second registry.
-    struct Entry {
-        String role;
-        String name;
-    };
-    std::vector<Entry>  entries_;
     /// The scope the rows belong to (see the constructor): `this` unless the host named one.
-    const void*         scope_{ nullptr };
+    const void* scope_{ nullptr };
     /// Whether this chain owns its scope (the default): only then does its destructor take the rows back.
-    bool                scope_owned_{ true };
-    /// The declarations this chain states (one per entry, same order): what `apply()` hands over.
-    Plan                pending_;
-    /// The pass that presents the picture, by name (resolved by apply(): a plan identifies a pass by name).
-    String              window_name_;
+    bool scope_owned_{ true };
+    /// The pass that presents the picture, by name (resolved on read: a plan identifies a pass by name).
+    String window_name_;
     /// The pass that turns geometry into the picture, by name; empty means the window pass (see picturePass).
-    String              picture_name_;
-
-    // The overlays, as VALUES (see addOverlay): a role, the content the chain owns, its per-frame worker and its
-    // layout. No field per overlay and no pass handle here - the pass is found by role through entries_.
-    std::vector<Overlay> overlays_;
+    String picture_name_;
     // The mode its picture means: what a rebuild of a recipe would start from and what setShadingMode reports.
     ShadingMode mode_{ ShadingMode::Lit };
     // "This chain's picture cannot express that mode" is one condition, not a per-call event, and so is "this chain
-    // has no such overlay".
+    // has no row under that role".
     ReportOnce mode_refused_;
-    ReportOnce overlay_refused_;
+    ReportOnce role_refused_;
 };
 
 VN_GRAPHICS_NS_END

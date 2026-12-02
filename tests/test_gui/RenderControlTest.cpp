@@ -1017,7 +1017,7 @@ TEST(RenderControlTest, ARebuildCarriesTheLiveChainsRuntimeChoices)
     ASSERT_NE(obj_cast<vn::graphics::FpsOverlay>(first->overlayContent(vn::graphics::BuiltinPipeline::kStatsRole)), nullptr);
 
     // 运行期：把读数关掉（零重建的开关）。
-    ASSERT_TRUE(first->setOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole, false));
+    ASSERT_TRUE(first->setPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole, false));
 
     // 结构变化（非 Lit 档：延迟链表达不了它）⇒ 重建 —— 关掉的读数必须跟着走，没动过的坐标轴照旧亮着。
     vn::intrusive_ptr<vn::graphics::PassChain> held(first);
@@ -1026,8 +1026,8 @@ TEST(RenderControlTest, ARebuildCarriesTheLiveChainsRuntimeChoices)
     ASSERT_NE(rebuilt, nullptr);
     ASSERT_NE(rebuilt, held.get()) << "延迟链表达不了这一档 ⇒ 换档就是重建（链变前向）";
     EXPECT_EQ(rebuilt->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
-    EXPECT_TRUE(rebuilt->isOverlayVisible(vn::graphics::BuiltinPipeline::kGizmoRole)) << "没被动过的档照旧亮着";
-    EXPECT_FALSE(rebuilt->isOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole)) << "使用者关掉的读数不许跟着重建回来";
+    EXPECT_TRUE(rebuilt->isPassEnabled(vn::graphics::BuiltinPipeline::kGizmoRole)) << "没被动过的档照旧亮着";
+    EXPECT_FALSE(rebuilt->isPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole)) << "使用者关掉的读数不许跟着重建回来";
 
     // 档记在**请求**里：下一次从请求重建照样是那一档，运行期选择照样跟着搬。
     EXPECT_EQ(viewer->viewerOptions().mode, vn::graphics::ShadingMode::Unlit);
@@ -1037,7 +1037,7 @@ TEST(RenderControlTest, ARebuildCarriesTheLiveChainsRuntimeChoices)
     ASSERT_NE(again, nullptr);
     ASSERT_NE(again, held.get());
     EXPECT_EQ(again->shadingMode(), vn::graphics::ShadingMode::Unlit);
-    EXPECT_FALSE(again->isOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole)) << "重建读的是活着的链，不是请求里的字段";
+    EXPECT_FALSE(again->isPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole)) << "重建读的是活着的链，不是请求里的字段";
 }
 
 // 两格的路由与焦点（S8）已随多格一起下线；控件仍然向**设备**要这个窗口的目标，区持有它、引擎在帧尾经它呈现。

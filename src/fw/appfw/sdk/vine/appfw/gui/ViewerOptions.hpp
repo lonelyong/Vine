@@ -27,7 +27,7 @@ VN_APPFWGUI_NS_BEGIN
  * CHANGING IT REBUILDS. A chain, an overlay's existence and the shading mode the chain must be able to express
  * are all build decisions (see BuiltinPipelineDesc), so a change here is one chain build - not a
  * per-frame cost, but not free either. What costs nothing is a mode the built chain can express and the
- * visibility of an overlay it has: those are PassChain::setShadingMode / PassChain::setOverlayVisible(role, on),
+ * visibility of an overlay it has: those are PassChain::setShadingMode / PassChain::setPassEnabled(role, on),
  * calls on the live chain.
  */
 struct VN_APPFW_API ViewerOptions {

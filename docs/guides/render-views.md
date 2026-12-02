@@ -137,7 +137,7 @@ classDiagram
         +presentingPass() RenderPass*
         +picturePass() RenderPass*
         +setShadingMode(mode)
-        +setOverlayVisible(role, on)
+        +setPassEnabled(role, on)
         +rebindContent(old, new)
     }
     class WindowPresentTarget {

@@ -32,7 +32,9 @@ struct Viewer::Impl {
             return false;
         }
         const vn::String name(role);
-        return chain->overlayContent(name) != nullptr && !chain->isOverlayVisible(name);
+        // The ROW is what says the overlay exists (see PassChain::pass); its content object is the object behind it,
+        // which an overlay need not have.
+        return chain->pass(name) != nullptr && !chain->isPassEnabled(name);
     }
 
     /// The recipe request behind @p options, as far as its STRUCTURE goes (path / mode / sizes / layers).
@@ -57,7 +59,7 @@ struct Viewer::Impl {
         }
 
         // A rebuild changes the STRUCTURE, never the picture: whether an overlay is showing is a runtime choice that
-        // lives on the live chain (PassChain::setOverlayVisible), so it is read from there and re-stated on the new
+        // lives on the live chain (PassChain::setPassEnabled), so it is read from there and re-stated on the new
         // one. Only an overlay that WAS there and was hidden is carried - one this build adds comes up showing,
         // because nothing has hidden it yet.
         vn::graphics::PassChain* const previous         = view->chain();
@@ -82,10 +84,10 @@ struct Viewer::Impl {
             return false; // the build reports what it refused (see BuiltinPipeline::build)
         }
         if (gizmo_was_hidden) {
-            (void)pipeline->setOverlayVisible(String(vn::graphics::BuiltinPipeline::kGizmoRole), false);
+            (void)pipeline->setPassEnabled(String(vn::graphics::BuiltinPipeline::kGizmoRole), false);
         }
         if (stats_was_hidden) {
-            (void)pipeline->setOverlayVisible(String(vn::graphics::BuiltinPipeline::kStatsRole), false);
+            (void)pipeline->setPassEnabled(String(vn::graphics::BuiltinPipeline::kStatsRole), false);
         }
         // Adopting the chain is what gives the area its picture: the surface size behind it and the layout steps
         // are applied by the view itself, and the area keeps resolving the view's pass from the new chain (see

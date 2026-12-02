@@ -39,7 +39,7 @@ class Scene;
  * - The view owns WHAT is drawn (a Camera and a content Scene) and WHERE (the whole area it presents - see
  *   RenderArea); WHICH passes draw it is a PassChain it ADOPTS (setChain), built by BuiltinPipeline::build -
  *   so a shading mode or overlay change is a call on the chain (PassChain::setShadingMode /
- *   PassChain::setOverlayVisible), never a view rebuild, and a view with no chain draws nothing.
+ *   PassChain::setPassEnabled), never a view rebuild, and a view with no chain draws nothing.
  * - It borrows an engine (setEngine) rather than being one: the engine stays content- and camera-agnostic, while
  *   the view owns the primary view state - camera, content, manipulator, and the projection aspect kept in step
  *   with the surface.
@@ -293,7 +293,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      *
      * @details
      * - The handle for inspection and micro-tuning: `presentingPass()` (what presents this view), `picturePass()`
-     *   (the pass a shading mode overrides), `overlayPass(role)` / `overlayContent(role)` (the recipe's roles are
+     *   (the pass a shading mode overrides), `pass(role)` / `overlayContent(role)` (the recipe's roles are
      *   `BuiltinPipeline::kGizmoRole` / `kStatsRole`; an overlay's pass state IS its visibility), `target(name)`
      *   (the recipe's targets are `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`), `setShadingMode()`.
      * - The view shares ownership of it, so it stays alive while the view draws through it; letting it go is

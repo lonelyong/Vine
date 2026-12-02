@@ -239,6 +239,7 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
     hud.clear_depth   = true;                   // ...and own the depth inside the box
     hud.depth_policy  = DepthPolicy::TestAndWrite; // so the marker's arrows occlude each other
     pipeline->addOverlay(u8"gizmo", gizmo.get(), hud);
+    pipeline->apply();
 
     return pipeline;
 }

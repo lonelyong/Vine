@@ -5695,8 +5695,8 @@ TEST(SceneViewViewportTest, ADefaultBuildIsTheBehaviourBeforeAnyOptions)
     EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Lit);
     EXPECT_EQ(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
     EXPECT_EQ(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
-    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kGizmoRole));
-    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kGizmoRole));
+    EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
     // A full viewport is what "no viewport" already means: the pass is left without one, so the default path is
     // byte-for-byte the chain it was before viewports existed.
     ASSERT_NE(pipeline->presentingPass(), nullptr);
@@ -5728,8 +5728,8 @@ TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
     EXPECT_EQ(pass_names(), (std::vector<String>{ u8"main", u8"axis_gizmo", u8"fps_overlay" }));
     EXPECT_NE(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
     EXPECT_NE(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
-    EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kGizmoRole));
-    EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kGizmoRole));
+    EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
     // Dropping an overlay from the options takes its pass away: the next build is a different chain, and the one
     // it replaced takes its own registrations with it.
@@ -5739,7 +5739,7 @@ TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(pass_names(), (std::vector<String>{ u8"main", u8"fps_overlay" }));
     EXPECT_EQ(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
-    EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
     // ... and one build with no overlays leaves exactly the window pass.
     pipeline = buildFor(*view, engine.get());
@@ -5758,15 +5758,15 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
     auto pipeline            = buildFor(*view, engine.get(), with_readout);
     ASSERT_NE(pipeline, nullptr);
 
-    RenderPass* const readout = pipeline->overlayPass(BuiltinPipeline::kStatsRole);
+    RenderPass* const readout = pipeline->pass(BuiltinPipeline::kStatsRole);
     ASSERT_NE(readout, nullptr);
 
     for (int i = 0; i < 10; ++i) {
-        EXPECT_TRUE(pipeline->setOverlayVisible(BuiltinPipeline::kStatsRole, false));
-        EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+        EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, false));
+        EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
         EXPECT_FALSE(readout->isEnabled());
-        EXPECT_TRUE(pipeline->setOverlayVisible(BuiltinPipeline::kStatsRole, true));
-        EXPECT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+        EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, true));
+        EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
         EXPECT_TRUE(readout->isEnabled());
     }
 
@@ -5780,16 +5780,16 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
         desc.enabled  = false;
         ASSERT_TRUE(pipeline->restate(desc));
     }
-    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
     // A chain that has no readout says so - once - instead of silently doing nothing.
     auto              bare        = buildFor(*view, engine.get());
     const std::size_t diagnostics = engine->diagnosticCount();
     ASSERT_NE(bare, nullptr);
-    EXPECT_FALSE(bare->setOverlayVisible(BuiltinPipeline::kStatsRole, true));
-    EXPECT_FALSE(bare->setOverlayVisible(BuiltinPipeline::kGizmoRole, true));
+    EXPECT_FALSE(bare->setPassEnabled(BuiltinPipeline::kStatsRole, true));
+    EXPECT_FALSE(bare->setPassEnabled(BuiltinPipeline::kGizmoRole, true));
     EXPECT_EQ(engine->diagnosticCount(), diagnostics + 1u) << "one episode, one report (the second call is quiet)";
-    EXPECT_FALSE(bare->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    EXPECT_FALSE(bare->isPassEnabled(BuiltinPipeline::kStatsRole));
 }
 
 // 关掉的档不会因为一次重建又自己亮起来：重建是从**配方**建的（新 pass 天生 enabled），所以"使用者最后一次
@@ -5807,18 +5807,18 @@ TEST(SceneViewViewportTest, AHiddenOverlayIsHiddenOnTheChainItWasStatedOnAndNowh
 
     auto pipeline = buildFor(*view, engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
-    ASSERT_TRUE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    ASSERT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
-    EXPECT_TRUE(pipeline->setOverlayVisible(BuiltinPipeline::kStatsRole, false));
-    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
-    ASSERT_NE(pipeline->overlayPass(BuiltinPipeline::kStatsRole), nullptr);
-    EXPECT_FALSE(pipeline->overlayPass(BuiltinPipeline::kStatsRole)->isEnabled());
+    EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, false));
+    EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
+    ASSERT_NE(pipeline->pass(BuiltinPipeline::kStatsRole), nullptr);
+    EXPECT_FALSE(pipeline->pass(BuiltinPipeline::kStatsRole)->isEnabled());
 
     // 一条新链（同样的选项）是亮着的，而被关掉的那条链原样留着 —— "关过"是它自己的状态。
     auto rebuilt = buildFor(*view, engine.get(), options);
     ASSERT_NE(rebuilt, nullptr);
-    EXPECT_TRUE(rebuilt->isOverlayVisible(BuiltinPipeline::kStatsRole)) << "重建是按选项建的：链不知道使用者关过什么";
-    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole)) << "被关掉的那条链没有被动过";
+    EXPECT_TRUE(rebuilt->isPassEnabled(BuiltinPipeline::kStatsRole)) << "重建是按选项建的：链不知道使用者关过什么";
+    EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole)) << "被关掉的那条链没有被动过";
     EXPECT_EQ(view->chain(), rebuilt.get());
 }
 
@@ -5833,7 +5833,7 @@ TEST(SceneViewViewportTest, AddingAnOverlayIsABuildOptionAndShowingItIsNot)
     auto pipeline = buildFor(*view, engine.get());
     ASSERT_NE(pipeline, nullptr);
     ASSERT_EQ(engine->passCount(), 1u);
-    EXPECT_FALSE(pipeline->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
     // 这条链没有读数，所以"要一个"是**另建一条**：多一条 pass，多一次建链。旧的句柄先放掉，这样 pass 表里只有
     // 新的那条链（放掉的那条析构时把自己的 pass 摘掉）。
@@ -5843,12 +5843,12 @@ TEST(SceneViewViewportTest, AddingAnOverlayIsABuildOptionAndShowingItIsNot)
     auto readout             = buildFor(*view, engine.get(), with_readout);
     ASSERT_NE(readout, nullptr);
     EXPECT_EQ(engine->passCount(), 2u);
-    EXPECT_TRUE(readout->isOverlayVisible(BuiltinPipeline::kStatsRole));
+    EXPECT_TRUE(readout->isPassEnabled(BuiltinPipeline::kStatsRole));
 
     // 从这里开始又是旗标了：再也不会建链。"还是同一条管线"不能拿地址比（放掉的那条会把内存还回去，下一条可能正好落在
     // 那个地址上 —— 弱身份断言就是这样错的），所以这里拿住句柄比对象。
-    EXPECT_TRUE(readout->setOverlayVisible(BuiltinPipeline::kStatsRole, false));
-    EXPECT_TRUE(readout->setOverlayVisible(BuiltinPipeline::kStatsRole, true));
+    EXPECT_TRUE(readout->setPassEnabled(BuiltinPipeline::kStatsRole, false));
+    EXPECT_TRUE(readout->setPassEnabled(BuiltinPipeline::kStatsRole, true));
     EXPECT_EQ(view->chain(), readout.get());
     EXPECT_EQ(engine->passCount(), 2u);
 }
@@ -6260,7 +6260,7 @@ TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
 
     // The overlays land inside the AREA (they anchor to the corner of their area, in device pixels).
     ASSERT_NE(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
-    const Viewport readout = pipeline->overlayPass(BuiltinPipeline::kStatsRole)->viewport();
+    const Viewport readout = pipeline->pass(BuiltinPipeline::kStatsRole)->viewport();
     EXPECT_GT(readout.width, 0);
     EXPECT_LE(readout.x + readout.width, 1280 * 2);
     EXPECT_LE(readout.y + readout.height, 720 * 2);
@@ -6378,7 +6378,7 @@ TEST(SceneViewViewportTest, TheOverlayBoxSitsInTheAreaCorner)
 
     // The default gizmo still sits in the bottom-left corner of the surface with its 16 px margin: a full
     // viewport must not move anything.
-    const Viewport box = pipeline->overlayPass(BuiltinPipeline::kGizmoRole)->viewport();
+    const Viewport box = pipeline->pass(BuiltinPipeline::kGizmoRole)->viewport();
     EXPECT_EQ(box.x, 16);
     EXPECT_EQ(box.y, 300 - 16 - kAxisGizmoBoxSize);
     EXPECT_EQ(box.width, kAxisGizmoBoxSize);
@@ -6442,7 +6442,7 @@ TEST(SceneViewViewportTest, AViewWhoseEngineWasReleasedReportsIt)
     view->resize(800, 600, 1.0);
     EXPECT_DOUBLE_EQ(view->camera()->aspect(), 800.0 / 600.0);
     EXPECT_EQ(view->areaWidth(), 800);
-    EXPECT_FALSE(pipeline->presentingPass()->hasViewport()) << "the picture is the area: no rectangle of its own";
+    EXPECT_EQ(pipeline->presentingPass(), nullptr) << "the node it presented with went with the engine's table (a chain holds no pass of its own)";
 }
 
 TEST(SceneViewTest, DefaultManipulatorBindsViewCameraAndScene)
@@ -7564,7 +7564,7 @@ TEST(PassChainTest, AChainOutlivingItsEngineNeitherHoldsNorCallsIntoIt)
     // would have reached, and each one asks the lease first.
     EXPECT_FALSE(pipeline->setShadingMode(ShadingMode::Wireframe))
         << "a declaration is restated through the engine's plan: with the engine gone there is no table to state it in";
-    EXPECT_FALSE(pipeline->setOverlayVisible(BuiltinPipeline::kGizmoRole, true)) << "no gizmo was built; the refusal has nobody to report to";
+    EXPECT_FALSE(pipeline->setPassEnabled(BuiltinPipeline::kGizmoRole, true)) << "no gizmo was built; the refusal has nobody to report to";
     pipeline.reset(); // unregistering its passes is a no-op: the engine took them with it
 }
 
@@ -8640,7 +8640,7 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 3u) << "main + background + forward transparent: one pass per drawing step";
 
-    RenderPass* sky = pipeline->overlayPass(BuiltinPipeline::kBackgroundRole);
+    RenderPass* sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr) << "a declared background is a pass of the chain";
 
     // A BACKGROUND IS NOT CONTENT: its own scene, so no pass that walks the picture's content (and no query on its
@@ -8721,7 +8721,7 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     ASSERT_NE(pipeline->target(BuiltinPipeline::kCompositeTarget), nullptr) << "a background that tests depth needs the composite";
     ASSERT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
 
-    RenderPass* sky = pipeline->overlayPass(BuiltinPipeline::kBackgroundRole);
+    RenderPass* sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr);
     const PassDesc declaration = sky->declaration();
     // The composite owns no depth of its own, so the edge says whose depth the sky tests: the G-buffer's, exactly as the
@@ -8746,7 +8746,7 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     bare.path    = ShadingPath::Deferred;
     auto without = BuiltinPipeline::build(engine.get(), bare);
     ASSERT_NE(without, nullptr);
-    EXPECT_EQ(without->overlayPass(BuiltinPipeline::kBackgroundRole), nullptr);
+    EXPECT_EQ(without->pass(BuiltinPipeline::kBackgroundRole), nullptr);
     EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*without, cube));
 }
 
@@ -8819,11 +8819,11 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
     auto pipeline = BuiltinPipeline::build(engine.get(), opts);
     ASSERT_NE(pipeline, nullptr);
 
-    // Two handles per overlay, and they answer different questions (see PassChain::overlayContent / overlayPass).
+    // Two handles per overlay, and they answer different questions (see PassChain::overlayContent / pass).
     AxisGizmo* const  gizmo        = obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
     FpsOverlay* const readout      = obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole));
-    RenderPass* const gizmo_pass   = pipeline->overlayPass(BuiltinPipeline::kGizmoRole);
-    RenderPass* const readout_pass = pipeline->overlayPass(BuiltinPipeline::kStatsRole);
+    RenderPass* const gizmo_pass   = pipeline->pass(BuiltinPipeline::kGizmoRole);
+    RenderPass* const readout_pass = pipeline->pass(BuiltinPipeline::kStatsRole);
     ASSERT_NE(gizmo, nullptr);
     ASSERT_NE(readout, nullptr);
     ASSERT_NE(gizmo_pass, nullptr);
@@ -8899,7 +8899,9 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
     hud.stage         = PassStage::Overlay;
     hud.kind          = DrawKind::Scene;
     hud.clear_enabled = false;
-    ASSERT_NE(chain->addOverlay(String(u8"counted"), overlay.get(), hud), nullptr);
+    ASSERT_TRUE(chain->addOverlay(String(u8"counted"), overlay.get(), hud));
+    ASSERT_TRUE(chain->apply());
+    ASSERT_NE(chain->pass(String(u8"counted")), nullptr);
 
     chain->update(engine->frameContext());
     EXPECT_EQ(overlay->updates, 1) << "the chain runs its overlays' own per-frame work";
@@ -8952,7 +8954,8 @@ TEST(PassChainTest, AnOverlaysWorkerCanBeStatedAsAnotherObject)
     hud.stage         = PassStage::Overlay;
     hud.kind          = DrawKind::Scene;
     hud.clear_enabled = false;
-    ASSERT_NE(chain->addOverlay(String(u8"controlled"), content.get(), hud), nullptr);
+    ASSERT_TRUE(chain->addOverlay(String(u8"controlled"), content.get(), hud));
+    ASSERT_TRUE(chain->apply());
 
     chain->update(engine->frameContext());
     EXPECT_EQ(content->updates, 1) << "the content is the worker addOverlay discovered";
@@ -9002,9 +9005,10 @@ TEST(PassChainTest, OneUpdateHandsEveryOverlayTheSameFrameContext)
     hud.stage         = PassStage::Overlay;
     hud.kind          = DrawKind::Scene;
     hud.clear_enabled = false;
-    ASSERT_NE(chain->addOverlay(String(u8"first"), first.get(), hud), nullptr);
+    ASSERT_TRUE(chain->addOverlay(String(u8"first"), first.get(), hud));
     hud.name = u8"second_overlay";
-    ASSERT_NE(chain->addOverlay(String(u8"second"), second.get(), hud), nullptr);
+    ASSERT_TRUE(chain->addOverlay(String(u8"second"), second.get(), hud));
+    ASSERT_TRUE(chain->apply());
 
     FrameContext stated;
     stated.frame_number    = 42;
@@ -9162,7 +9166,7 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
     ASSERT_NE(gizmo, nullptr);
     // The overlay's BOX is stated on the pass that draws it (a declaration, see PassDesc): the content object
     // computes it from the surface size, the pass states it, and this is where a reader sees what the frame does.
-    RenderPass* const gizmo_pass = pipeline->overlayPass(BuiltinPipeline::kGizmoRole);
+    RenderPass* const gizmo_pass = pipeline->pass(BuiltinPipeline::kGizmoRole);
     ASSERT_NE(gizmo_pass, nullptr);
 
     // ONE call states the surface size the host HAS (logical - the number Qt reports and the number a
@@ -12520,7 +12524,7 @@ TEST(ContentLayersTest, ARecipeStampsItsMaskOnEveryContentPassButNotOnTheOverlay
     std::size_t content_passes = 0;
     std::size_t overlay_passes = 0;
     for (const PassRow& pass : engine->frameTable().passes) {
-        if (pass.pass == pipeline->overlayPass(BuiltinPipeline::kGizmoRole)) {
+        if (pass.pass == pipeline->pass(BuiltinPipeline::kGizmoRole)) {
             EXPECT_EQ(pass.layer_mask, kAllLayers) << "an overlay is UI: the content selection must not hide it";
             ++overlay_passes;
             continue;

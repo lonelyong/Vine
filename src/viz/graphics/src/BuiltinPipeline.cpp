@@ -88,46 +88,37 @@ BuiltinPipelineBuilder::BuiltinPipelineBuilder(raw_ptr<RenderEngine> engine, con
   , owner_(owner)
 {}
 
-intrusive_ptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc& options)
+intrusive_ptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc& request)
 {
     if (engine_ == nullptr) {
         return nullptr;
     }
-    // The request is a value; the builder copies what it needs for THIS build once, so the recipes below read a
-    // snapshot instead of a host's object that could change half way through.
-    camera_                = options.camera;
-    content_               = options.content;
-    transparent_           = options.transparent;
-    background_            = options.background;
-    shadows_built_         = 0;
-    content_layers_        = options.layer_mask;
+    shadows_built_ = 0;
     // The chain IS its registration: each pass is filed with it as owner, so a build that stops half way (or a host
     // that drops the handle) takes its passes back out of the frame. The handles are leases; the engine may die
-    // first and the chain then answers "gone" instead of reaching into freed memory. THE SCOPE IS STATED HERE because
-    // an overlay added during the build commits a plan of its own: the chain must know whose rows they are from its
-    // first statement.
+    // first and the chain then answers "gone" instead of reaching into freed memory.
     auto pipeline = make_intrusive<PassChain>(engine_->passes(), engine_->diagnostics(), owner_);
-    // THE BACKGROUND'S CONTENT IS BUILT BEFORE THE PLAN: the pass it is drawn by references it and the live map switch
+    // THE BACKGROUND'S CONTENT IS BUILT BEFORE THE ROWS: the pass it is drawn by references it and the live map switch
     // writes into its material, so the chain takes both in hand here - once, rather than from inside a recipe (see
     // BuiltinPipelineDesc::background). It is a SCENE OF ITS OWN on purpose: content would be re-programmed by the
     // G-buffer pass, framed by the shadow fit and measured by the content bounding box (graphics-rendering.md §2.15).
-    if (background_.has_value()) {
-        background_scene_ = makeBackgroundScene(*background_);
+    if (request.background.has_value()) {
+        background_scene_ = makeBackgroundScene(*request.background);
         pipeline->addOwnedScene(background_scene_); // the chain publishes what it draws (see publishContent)
     }
     // The chain the REQUEST assembles is not always the chain it names: a mode that needs the geometry pass
-    // decides it (see BuiltinPipeline::effectivePath).
-    const ShadingPath path = BuiltinPipeline::effectivePath(options);
-    const bool        ok   = (path == ShadingPath::Forward) ? buildForwardPath(*pipeline) : buildDeferredPath(*pipeline, options);
+    // decides it (see BuiltinPipeline::effectivePath). NOTHING IS APPLIED HERE - the recipe states every row (the
+    // optional overlays included) and BuiltinPipeline::build commits the shape once, so an overlay may read a name a
+    // pass below it publishes.
+    const ShadingPath path = BuiltinPipeline::effectivePath(request);
+    const bool        ok   = (path == ShadingPath::Forward) ? buildForwardPath(*pipeline, request) : buildDeferredPath(*pipeline, request);
     if (!ok) {
         return nullptr;
     }
-    reportRequestedShadows();
-    if (!attachOverlays(*pipeline, options)) {
+    reportRequestedShadows(request);
+    if (!attachOverlays(*pipeline, request)) {
         return nullptr;
     }
-    // The build's mode is applied AFTER the commit (see BuiltinPipeline::build): a mode is an override ON the picture
-    // pass, so it needs the node, not the declaration.
     return pipeline;
 }
 
@@ -214,26 +205,27 @@ intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
 
 } // namespace
 
-bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPipelineDesc& options)
+bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPipelineDesc& request)
 {
     // HUD overlays, stacked at one stage: what orders them against each other is
     // their own stacking offset inside it (see AxisGizmoOptions::order), not a
     // number that has to stay bigger than the passes below.
     const int overlay_base = passStageOrder(PassStage::Overlay);
+    bool      declared     = true;
 
     // An axis gizmo, mirroring the source camera. Re-anchored through
     // PassChain::resize.
-    if (options.gizmo.source_camera != nullptr) {
+    if (request.gizmo.source_camera != nullptr) {
         auto gizmo = make_intrusive<AxisGizmo>();
-        gizmo->setSourceCamera(options.gizmo.source_camera);
-        gizmo->setPixelRatio(options.gizmo.pixel_ratio);
-        if (options.gizmo.box_size > 0) {
-            gizmo->setBoxSize(options.gizmo.box_size);
+        gizmo->setSourceCamera(request.gizmo.source_camera);
+        gizmo->setPixelRatio(request.gizmo.pixel_ratio);
+        if (request.gizmo.box_size > 0) {
+            gizmo->setBoxSize(request.gizmo.box_size);
         }
         // One style, one rebuild: the two scalars the options carry are the marker's length and its widest radius.
         AxesStyle style;
-        style.length       = options.gizmo.axis_length;
-        style.tip_radius   = options.gizmo.thickness;
+        style.length       = request.gizmo.axis_length;
+        style.tip_radius   = request.gizmo.thickness;
         style.shaft_radius = style.tip_radius * kAxesShaftToTipRatio;
         gizmo->setStyle(style);
 
@@ -244,7 +236,7 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         PassDesc desc;
         desc.name          = u8"axis_gizmo";
         desc.stage         = PassStage::Overlay;
-        desc.order         = overlay_base + options.gizmo.order;
+        desc.order                = overlay_base + request.gizmo.order;
         desc.camera        = intrusive_ptr<Camera>(gizmo->camera());
         desc.content       = intrusive_ptr<Scene>(gizmo->content());
         desc.viewport      = gizmo->boxViewport();
@@ -260,25 +252,26 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         // overlay's CONTENT, the label its pass carries, and how it re-anchors itself - a third overlay is another
         // call, not a change to PassChain. The layout KEEPS THE CONTENT ALIVE (the chain borrows it) and ANSWERS the
         // rectangle the pass draws into.
-        pipeline.addOverlay(String(BuiltinPipeline::kGizmoRole), gizmo.get(), desc, [gizmo](int width, int height, double ratio) {
+        const bool gizmo_declared = pipeline.addOverlay(String(BuiltinPipeline::kGizmoRole), gizmo.get(), desc, [gizmo](int width, int height, double ratio) {
             gizmo->setPixelRatio(ratio);
             gizmo->onSurfaceResized(width, height);
             return gizmo->boxViewport();
         });
+        declared                  = declared && gizmo_declared;
     }
 
     // A frame-rate readout (bottom-right corner). It measures the actual
     // render-loop rate and needs no source camera, so it is opt-in through
     // FpsOverlayOptions::enabled.
-    if (options.fps.enabled) {
+    if (request.fps.enabled) {
         auto fps = make_intrusive<FpsOverlay>();
-        fps->setPixelRatio(options.fps.pixel_ratio);
-        fps->setSize(options.fps.width_px, options.fps.height_px);
+        fps->setPixelRatio(request.fps.pixel_ratio);
+        fps->setSize(request.fps.width_px, request.fps.height_px);
 
         PassDesc desc;
         desc.name          = u8"fps_overlay";
         desc.stage         = PassStage::Overlay;
-        desc.order         = overlay_base + options.fps.order;
+        desc.order                = overlay_base + request.fps.order;
         desc.camera        = intrusive_ptr<Camera>(fps->camera());
         desc.content       = intrusive_ptr<Scene>(fps->content());
         desc.viewport      = fps->boxViewport();
@@ -286,16 +279,17 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         desc.depth_policy    = DepthPolicy::Disabled;
         // The readout measures and repaints itself when the chain updates its overlays (FrameUpdate); the layout keeps
         // it alive (see addOverlay).
-        pipeline.addOverlay(String(BuiltinPipeline::kStatsRole), fps.get(), desc, [fps](int width, int height, double ratio) {
+        const bool stats_declared = pipeline.addOverlay(String(BuiltinPipeline::kStatsRole), fps.get(), desc, [fps](int width, int height, double ratio) {
             fps->setPixelRatio(ratio);
             fps->onSurfaceResized(width, height);
             return fps->boxViewport();
         });
+        declared                  = declared && stats_declared;
     }
-    return true;
+    return declared;
 }
 
-void BuiltinPipelineBuilder::reportRequestedShadows() const
+void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& request) const
 {
     // A shadow is asked for by the LIGHT (Light::isCastingShadow + ShadowSettings) - that is where the request lives,
     // and it outlives any one pipeline. What this reports is the request the built-in chain did NOT honour, and it
@@ -311,7 +305,7 @@ void BuiltinPipelineBuilder::reportRequestedShadows() const
     // tells the host its picture is unshadowed while it is shadowed, which is worse than saying nothing.
     std::size_t buildable       = 0; // enabled casters of a kind the chain CAN build a 2D map for
     std::size_t unrepresentable = 0; // enabled casters no 2D map represents (a point light)
-    for (const Scene* scene : { content_.get(), transparent_.get() }) {
+    for (const Scene* scene : { request.content.get(), request.transparent.get() }) {
         if (scene == nullptr) {
             continue;
         }
@@ -387,7 +381,8 @@ intrusive_ptr<const Light> requestedShadowLight(raw_ptr<const Scene> content)
 
 } // namespace
 
-intrusive_ptr<RenderTarget> BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const intrusive_ptr<const Light>& shadow_light_owner)
+intrusive_ptr<RenderTarget>
+BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const intrusive_ptr<const Light>& shadow_light_owner, const BuiltinPipelineDesc& request)
 {
     // The map keeps the light it belongs to alive (RenderTarget::setShadowOf): a retained target can
     // outlive the scene that built it, and a consumer reads the light through the map.
@@ -410,7 +405,7 @@ intrusive_ptr<RenderTarget> BuiltinPipelineBuilder::buildShadowPass(PassChain& p
     // targets whose shadow they are (RenderTarget::setShadowOf), so nothing is inferred from declaration
     // order and RenderPass stays a generic stage.
     shadow_map->setShadowOf(shadow_light_owner);
-    const vn::geom::spatial::Aabbd shadow_bounds = content_->boundingBox();
+    const vn::geom::spatial::Aabbd shadow_bounds = request.content->boundingBox();
     shadow_map->setProducerViewProjection(shadow_light.type() == LightType::Spot ? spotShadowMatrix(shadow_light, shadow_bounds, *light_camera)
                                                                                  : directionalShadowMatrix(shadow_light, shadow_bounds, *light_camera));
 
@@ -418,11 +413,11 @@ intrusive_ptr<RenderTarget> BuiltinPipelineBuilder::buildShadowPass(PassChain& p
     desc.name          = u8"shadow";
     desc.stage         = PassStage::Depth;
     desc.camera        = light_camera;
-    desc.content       = content_;
-    // The recipe's content selection, on every pass that walks this content (see PipelineOptions::layer_mask):
+    desc.content             = request.content;
+    // The recipe's content selection, on every pass that walks this content (see BuiltinPipelineDesc::layer_mask):
     // what the picture does not show does not cast either, which is the whole point of drawing one content
     // through several passes.
-    desc.layer_mask    = content_layers_;
+    desc.layer_mask          = request.layer_mask;
     desc.target        = Target::explicitTarget(shadow_map);
     // WHAT MAY OCCLUDE: only the content the sort leaves in its opaque queue (see PassSelection). A map records a
     // DISTANCE, so a surface whose coverage is a fraction of its fragment cannot be written into it - the depth of a
@@ -445,9 +440,9 @@ intrusive_ptr<RenderTarget> BuiltinPipelineBuilder::buildShadowPass(PassChain& p
     return shadow_map;
 }
 
-bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline)
+bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const BuiltinPipelineDesc& request)
 {
-    if (engine_ == nullptr || camera_ == nullptr) {
+    if (engine_ == nullptr || request.camera == nullptr) {
         return false;
     }
     // A shadow-casting light in the content is honoured on this path too, through the SAME pass the
@@ -456,17 +451,17 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline)
     // the declared input and packs the block - the pass model itself has no shadow field (see
     // .ai/design/graphics-rendering.md §2.7).
     intrusive_ptr<RenderTarget> shadow_map;
-    if (intrusive_ptr<const Light> shadow_light = requestedShadowLight(content_.get()); shadow_light != nullptr) {
-        shadow_map = buildShadowPass(pipeline, shadow_light);
+    if (intrusive_ptr<const Light> shadow_light = requestedShadowLight(request.content.get()); shadow_light != nullptr) {
+        shadow_map = buildShadowPass(pipeline, shadow_light, request);
     }
     // The forward content pass IS the lit result, so it lives at the shading
     // stage; there is no separate geometry pass to place.
     PassDesc main_desc;
     main_desc.name       = u8"main";
     main_desc.stage      = PassStage::Shading;
-    main_desc.camera     = intrusive_ptr<Camera>(camera_);
-    main_desc.content    = content_;
-    main_desc.layer_mask = content_layers_;
+    main_desc.camera     = intrusive_ptr<Camera>(request.camera);
+    main_desc.content    = request.content;
+    main_desc.layer_mask = request.layer_mask;
     if (shadow_map != nullptr) {
         main_desc.inputs = { ImageInput::byTarget(shadow_map) };
     }
@@ -474,19 +469,19 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline)
     // THE BACKGROUND, when the request declares one: right after the shaded result and before any forward-only
     // content, so that content blends onto the sky instead of floating over an empty pixel (see backgroundPassDesc).
     // It draws into the window, against the depth the main pass just wrote.
-    if (background_.has_value()) {
-        pipeline.addPass(backgroundPassDesc(nullptr, nullptr), String(BuiltinPipeline::kBackgroundRole));
+    if (request.background.has_value()) {
+        pipeline.addPass(backgroundPassDesc(request, nullptr, nullptr), String(BuiltinPipeline::kBackgroundRole));
     }
     // Optional transparent content: a depth-on pass stacked right after the
     // main content in the SAME window render pass, so it occludes against the
     // opaque depth the main pass just wrote (see PassChain::addOwnedScene).
-    if (transparent_ != nullptr) {
+    if (request.transparent != nullptr) {
         PassDesc transparent_desc;
         transparent_desc.name          = u8"forward_transparent";
         transparent_desc.stage         = PassStage::Transparent;
-        transparent_desc.camera        = camera_;
-        transparent_desc.content       = transparent_;
-        transparent_desc.layer_mask    = content_layers_;
+        transparent_desc.camera          = request.camera;
+        transparent_desc.content         = request.transparent;
+        transparent_desc.layer_mask      = request.layer_mask;
         // Translucent / overlay content: depth-TESTS against the opaque depth
         // the main content pass just wrote, but does NOT write depth (standard
         // alpha-blend rule) and does not clear.
@@ -495,13 +490,15 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline)
         pipeline.addPass(transparent_desc);
         // The chain owns the extra scene from here on (see PassChain::publishContent): the content the HOST owns is
         // the host's to publish, and this one has no other owner.
-        pipeline.addOwnedScene(transparent_);
+        pipeline.addOwnedScene(request.transparent);
     }
     pipeline.setWindowPass(main_desc.name);
     return true;
 }
 
-PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const intrusive_ptr<RenderTarget>& target, const intrusive_ptr<RenderTarget>& depth_owner) const
+PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const BuiltinPipelineDesc&         request,
+                                                    const intrusive_ptr<RenderTarget>& target,
+                                                    const intrusive_ptr<RenderTarget>& depth_owner) const
 {
     PassDesc desc;
     desc.name          = u8"skybox";
@@ -509,7 +506,7 @@ PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const intrusive_ptr<RenderTa
     // BEFORE every other forward-only pass: the content that blends over the picture has to blend over the SKY, so
     // the background is the first thing among them (the stage states the placement, the order the order inside it).
     desc.order         = passStageOrder(PassStage::Transparent) - 1;
-    desc.camera        = intrusive_ptr<Camera>(camera_);
+    desc.camera        = intrusive_ptr<Camera>(request.camera);
     desc.content       = background_scene_;
     // It keeps the picture the shading just wrote, and it writes no depth: the box's own state is where the test and
     // the missing write come from (see skyboxRenderState), and both clear flags stay false so neither attachment is
@@ -518,7 +515,7 @@ PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const intrusive_ptr<RenderTa
     desc.depth_policy  = DepthPolicy::TestOnly;
     // A background whose environment has not arrived draws nothing yet: the row and the scene stay, so the map can be
     // installed without re-registering the picture's passes (see BuiltinPipeline::setBackgroundMap).
-    desc.enabled       = background_.has_value() && background_->map != nullptr;
+    desc.enabled       = request.background.has_value() && request.background->map != nullptr;
     if (target != nullptr) {
         desc.target     = Target::explicitTarget(target);
         // The composite has no depth of its own (see DepthView): what this pass tests against is the G-buffer's - the
@@ -528,21 +525,21 @@ PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const intrusive_ptr<RenderTa
     return desc;
 }
 
-bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const BuiltinPipelineDesc& options)
+bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const BuiltinPipelineDesc& request)
 {
-    if (engine_ == nullptr || camera_ == nullptr || content_ == nullptr) {
+    if (engine_ == nullptr || request.camera == nullptr || request.content == nullptr) {
         return false;
     }
     // The light this pipeline must cast a shadow for, if any: the request lives on the LIGHT
     // (Light::isCastingShadow, with its own resolution/bias in ShadowSettings), because a light outlives
     // any one pipeline and a scene may be drawn by several. Single directional light per content,
     // as the shadow design fixes it (graphics-rendering.md §8).
-    intrusive_ptr<const Light> shadow_light = requestedShadowLight(content_.get());
+    intrusive_ptr<const Light> shadow_light = requestedShadowLight(request.content.get());
 
     // Programs default to the built-in temporary shaders so the preset works
     // out of the box; explicit programs in the options override them.
-    intrusive_ptr<ShaderProgram> gbuf_program  = options.gbuffer_program;
-    intrusive_ptr<ShaderProgram> light_program = options.lighting_program;
+    intrusive_ptr<ShaderProgram> gbuf_program  = request.gbuffer_program;
+    intrusive_ptr<ShaderProgram> light_program = request.lighting_program;
     if (gbuf_program == nullptr) {
         gbuf_program = defaultGbufferGeometryProgram();
     }
@@ -553,8 +550,8 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     }
 
     // G-buffer at the requested / current surface / default size.
-    int width  = options.offscreen_width;
-    int height = options.offscreen_height;
+    int width  = request.offscreen_width;
+    int height = request.offscreen_height;
     if (width <= 0 || height <= 0) {
         width  = engine_->areaWidth();
         height = engine_->areaHeight();
@@ -569,11 +566,11 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // reportRequestedShadows() at the end of build(), which is also what covers the forward path:
     // reporting it here as well would say the same thing twice for one problem.
     intrusive_ptr<RenderTarget> shadow_map;
-    if (shadow_light != nullptr && options.lighting_program != nullptr) {
+    if (shadow_light != nullptr && request.lighting_program != nullptr) {
         shadow_light = nullptr;
     }
     if (shadow_light != nullptr) {
-        shadow_map = buildShadowPass(pipeline, shadow_light);
+        shadow_map = buildShadowPass(pipeline, shadow_light, request);
     }
 
     // Canonical G-buffer (shared factory): base colour (0), the octahedral
@@ -587,9 +584,9 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     PassDesc gbuf_desc;
     gbuf_desc.name             = u8"gbuffer";
     gbuf_desc.stage            = PassStage::Geometry;
-    gbuf_desc.camera           = camera_;
-    gbuf_desc.content          = content_;
-    gbuf_desc.layer_mask       = content_layers_;
+    gbuf_desc.camera                 = request.camera;
+    gbuf_desc.content                = request.content;
+    gbuf_desc.layer_mask             = request.layer_mask;
     gbuf_desc.target           = Target::explicitTarget(gbuffer);
     // The program is a SCENE pass' override (`PassDesc::program_override`): `PassDesc::program` is the
     // full-screen field a full-screen pass draws through, so naming it here left the G-buffer pass with no program at
@@ -609,18 +606,18 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // transparent scene, or both - the lit result has to be baked off-screen with it, because that content TESTS
     // DEPTH and the depth it has to test against is the G-buffer's: the same program shades into a composite target
     // instead.
-    const bool has_forward_only = transparent_ != nullptr || background_.has_value();
+    const bool has_forward_only = request.transparent != nullptr || request.background.has_value();
     if (!has_forward_only) {
         PassDesc light_desc;
         light_desc.name          = u8"deferred_lighting";
         light_desc.stage         = PassStage::Shading;
         light_desc.kind          = DrawKind::Fullscreen;
-        light_desc.camera        = intrusive_ptr<Camera>(camera_);
-        light_desc.content       = content_;
+        light_desc.camera        = intrusive_ptr<Camera>(request.camera);
+        light_desc.content       = request.content;
         // THE PICTURE'S SELECTION, even though a fullscreen pass walks no content: the presenting pass is what
         // `presented_view` / `presented_snapshot` describe (RenderEngine), so a picture built for a layer mask must
         // say so here or a query against it would aim at every layer.
-        light_desc.layer_mask    = content_layers_;
+        light_desc.layer_mask    = request.layer_mask;
         // It reads the WHOLE G-buffer: a fullscreen program receives every colour attachment of its
         // source (plus its depth while that one is sampleable) and picks by binding, so the unit it
         // consumes is the target - one declaration (byTarget), and the first produced input is the source.
@@ -657,12 +654,12 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     light_desc.name          = u8"deferred_lighting";
     light_desc.stage         = PassStage::Shading;
     light_desc.kind          = DrawKind::Fullscreen;
-    light_desc.camera        = intrusive_ptr<Camera>(camera_);
-    light_desc.content       = content_;
+    light_desc.camera        = intrusive_ptr<Camera>(request.camera);
+    light_desc.content       = request.content;
     // It presents the composite, so it is the pass `presented_view` / `presented_snapshot` describe: the picture's
     // camera, selection and content live here even though a fullscreen pass walks nothing (see the other lighting
     // pass above).
-    light_desc.layer_mask    = content_layers_;
+    light_desc.layer_mask    = request.layer_mask;
     light_desc.target        = Target::explicitTarget(composite);
     light_desc.inputs        = { ImageInput::byTarget(gbuffer) }; // reads the whole G-buffer (see the comment on the program path)
     if (shadow_map != nullptr) {
@@ -678,19 +675,19 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     composite_writers.push_back(std::move(light_desc));
     // The background first among them: what the transparent content blends over is the sky, not an empty pixel.
     std::size_t background_writer = composite_writers.size();
-    if (background_.has_value()) {
+    if (request.background.has_value()) {
         background_writer = composite_writers.size();
-        composite_writers.push_back(backgroundPassDesc(composite, gbuffer));
+        composite_writers.push_back(backgroundPassDesc(request, composite, gbuffer));
     }
     // Forward transparent / overlay content: depth-TESTS against the G-buffer depth the composite loaded (TestOnly -
     // it never writes depth, the standard translucent rule) and blends per material over the lit result.
-    if (transparent_ != nullptr) {
+    if (request.transparent != nullptr) {
         PassDesc transparent_desc;
         transparent_desc.name          = u8"forward_transparent";
         transparent_desc.stage         = PassStage::Transparent;
-        transparent_desc.camera        = intrusive_ptr<Camera>(camera_);
-        transparent_desc.content       = transparent_;
-        transparent_desc.layer_mask    = content_layers_;
+        transparent_desc.camera        = intrusive_ptr<Camera>(request.camera);
+        transparent_desc.content       = request.transparent;
+        transparent_desc.layer_mask    = request.layer_mask;
         transparent_desc.target        = Target::explicitTarget(composite);
         transparent_desc.clear_enabled = false;
         transparent_desc.depth_policy  = DepthPolicy::TestOnly;
@@ -706,8 +703,8 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         // The background is registered under its role, so a live map switch can find it (see setBackgroundMap).
         pipeline.addPass(composite_writers[index], index == background_writer ? String(BuiltinPipeline::kBackgroundRole) : String());
     }
-    if (transparent_ != nullptr) {
-        pipeline.addOwnedScene(transparent_); // see PassChain::publishContent
+    if (request.transparent != nullptr) {
+        pipeline.addOwnedScene(request.transparent); // see PassChain::publishContent
     }
 
     // Present the baked composite to the window (order 2). Carrying the view
@@ -719,12 +716,12 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     present_desc.name                       = u8"present";
     present_desc.stage                      = PassStage::Present;
     present_desc.kind                       = DrawKind::Fullscreen;
-    present_desc.camera                     = intrusive_ptr<Camera>(camera_);
+    present_desc.camera                     = intrusive_ptr<Camera>(request.camera);
     // The picture `presented_view` / `presented_snapshot` describe is the one this pass shows: state its camera,
     // selection and content here, not only on the passes below (a fullscreen pass walks no content, so the mask
     // changes no draw - it is what a query against the picture aims with).
-    present_desc.content                    = content_;
-    present_desc.layer_mask                 = content_layers_;
+    present_desc.content                    = request.content;
+    present_desc.layer_mask                 = request.layer_mask;
     // The recipe names the copy program: the SDK's own passes have no implicit shading either, so
     // "present the baked target" is an SDK program (BuiltinShaders::fullscreenCopyProgram) rather than a
     // backend-side default (see FullscreenPass::setProgram).
@@ -757,24 +754,24 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, intrusive_ptr<CubeMap> 
     // THE MAP AND THE ENABLE ARE ONE ANSWER: the background is a SCENE of its own (see Backdrop), the pass that draws
     // it holds the visibility, and this is the one place that states both - so a chain can never sample an environment
     // it does not draw, or draw with none. A chain with no background answers through its own switch, which reports
-    // the absent role once per episode: the same condition and the same sentence a visibility switch gives.
+    // the absent role once per episode: the same condition and the same sentence any role-keyed call gives.
     const raw_ptr<RenderPass> pass = chain.pass(String(kBackgroundRole));
-    auto* const               backdrop =
-        pass != nullptr ? dynamic_cast<detail::Backdrop*>(pass->content()) : nullptr;
+    auto* const               backdrop = pass != nullptr ? dynamic_cast<detail::Backdrop*>(pass->content()) : nullptr;
     if (backdrop == nullptr) {
-        (void)chain.setOverlayVisible(String(kBackgroundRole), false);
+        (void)chain.setPassEnabled(String(kBackgroundRole), false);
         return false;
     }
+    // Read BEFORE the handle is moved into the scene: the answer is what this call states about the pass.
     const bool draws = map != nullptr;
     backdrop->setEnvironment(std::move(map));
-    return chain.setOverlayVisible(String(kBackgroundRole), draws);
+    return chain.setPassEnabled(String(kBackgroundRole), draws);
 }
 
 intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, const BuiltinPipelineDesc& desc, const void* owner)
 {
-    // THE RECIPE STATES, THE COMMIT APPLIES: the builder assembles declarations, one apply states them as the SCOPE's
-    // rows (a whole plan, so a pass reading a name another pass of the chain publishes validates), and the plan's
-    // refusals are the build's answer (reported once, see PassChain::apply).
+    // THE RECIPE STATES, THE BUILD COMMITS ONCE: the builder assembles rows (overlays included), and ONE apply states
+    // them as the SCOPE's rows - a whole plan, so a pass reading a name another pass of the chain publishes validates.
+    // The plan's refusals are the build's answer (reported once, see PassChain::apply).
     intrusive_ptr<PassChain> chain = detail::BuiltinPipelineBuilder(engine, owner).build(desc);
     if (chain == nullptr) {
         return nullptr;
@@ -782,9 +779,12 @@ intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, co
     if (!chain->apply()) {
         return nullptr;
     }
-    // The build's mode lands as the same override a live switch applies (one place knows what a mode means), and it
-    // always succeeds here: the chain was chosen to be able to express it.
-    (void)chain->setShadingMode(desc.mode);
+    // The build's mode lands as the same override a live switch applies (one place knows what a mode means). Lit is
+    // the state a fresh chain already has, so it is not restated - and a mode the assembled picture cannot express is
+    // a REFUSAL, not a chain that quietly draws something else: the chain has already reported why.
+    if (desc.mode != ShadingMode::Lit && !chain->setShadingMode(desc.mode)) {
+        return nullptr;
+    }
     return chain;
 }
 

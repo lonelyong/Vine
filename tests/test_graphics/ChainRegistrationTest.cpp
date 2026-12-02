@@ -59,12 +59,16 @@ TEST(ChainRegistrationTest, AChainTakesBackExactlyThePassesItRegistered)
 
     auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
 
-    const raw_ptr<RenderPass> hud = chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass"));
-    ASSERT_NE(hud, nullptr);
-    EXPECT_NE(chain->addOverlay(String(u8"second"), nullptr, overlayDeclaration(u8"second_pass")), nullptr);
+    EXPECT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
+    EXPECT_TRUE(chain->addOverlay(String(u8"second"), nullptr, overlayDeclaration(u8"second_pass")));
+    EXPECT_EQ(engine->passCount(), 0u) << "a declaration registers nothing: the chain commits once (see apply)";
+    ASSERT_TRUE(chain->apply());
     EXPECT_EQ(engine->passCount(), 2u) << "the engine holds each pass once, not copied into a second list";
-    EXPECT_EQ(chain->overlayPass(String(u8"hud")), hud) << "a named pass comes back by its role";
-    EXPECT_EQ(chain->overlayPass(String(u8"nothing")), nullptr);
+    const raw_ptr<RenderPass> hud = chain->pass(String(u8"hud"));
+    ASSERT_NE(hud, nullptr);
+    EXPECT_NE(chain->pass(String(u8"second")), nullptr) << "a named pass comes back by its role";
+    EXPECT_NE(chain->pass(String(u8"hud")), chain->pass(String(u8"second")));
+    EXPECT_EQ(chain->pass(String(u8"nothing")), nullptr);
 
     // A pass the host registered itself is not the chain's business, and both live in the one table.
     EXPECT_NE(vn::test::applyPassForTest(*engine, overlayDeclaration(u8"outside")), nullptr);
@@ -84,13 +88,74 @@ TEST(ChainRegistrationTest, AChainOutlivingItsEngineAnswersNothing)
     {
         auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
         survivor    = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
-        ASSERT_NE(survivor->addOverlay(String(u8"doomed"), nullptr, overlayDeclaration(u8"doomed")), nullptr);
+        ASSERT_TRUE(survivor->addOverlay(String(u8"doomed"), nullptr, overlayDeclaration(u8"doomed")));
+        ASSERT_TRUE(survivor->apply());
         EXPECT_EQ(engine->passCount(), 1u);
     }
 
     EXPECT_FALSE(survivor->isValid()) << "the engine it registered on is gone";
-    EXPECT_EQ(survivor->overlayPass(String(u8"doomed")), nullptr);
-    EXPECT_EQ(survivor->addOverlay(String(u8"late"), nullptr, overlayDeclaration(u8"late")), nullptr) << "there is nobody left to register it on";
+    EXPECT_EQ(survivor->pass(String(u8"doomed")), nullptr);
+    EXPECT_TRUE(survivor->addOverlay(String(u8"late"), nullptr, overlayDeclaration(u8"late"))) << "a declaration needs no engine: it is this chain's own row";
+    EXPECT_FALSE(survivor->apply()) << "there is nobody left to register it on";
+}
+
+/*
+ * @brief A ROLE names one pass: a second pass under the same role is refused, and re-declaring one NAME replaces it.
+ *
+ * The role is what pass(role), overlayContent(role) and setPassEnabled(role) answer from, so two rows under one role
+ * would make every one of them mean "whichever is first" - a chain that silently shows one of two passes. The name is
+ * the plan's identity, so a second DECLARATION of one name is an edit, not a second row.
+ */
+TEST(ChainRegistrationTest, ARoleNamesOnePassAndASecondDeclarationUnderItIsRefused)
+{
+    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+
+    ASSERT_TRUE(chain->addPass(overlayDeclaration(u8"one"), String(u8"layer")));
+    EXPECT_TRUE(chain->addPass(overlayDeclaration(u8"one"), String(u8"layer"))) << "the same name is the same row, restated";
+    EXPECT_FALSE(chain->addPass(overlayDeclaration(u8""), String(u8"nameless"))) << "a plan identifies a pass by name";
+
+    const std::size_t reported = engine->diagnosticCount();
+    EXPECT_FALSE(chain->addPass(overlayDeclaration(u8"two"), String(u8"layer"))) << "a role names one pass";
+    EXPECT_EQ(engine->diagnosticCount(), reported + 1u) << "and says so once, naming both passes";
+
+    EXPECT_EQ(chain->pass(String(u8"layer")), nullptr) << "a declaration registers nothing before the commit";
+    ASSERT_TRUE(chain->apply());
+    ASSERT_NE(chain->pass(String(u8"layer")), nullptr);
+    EXPECT_EQ(chain->pass(String(u8"layer"))->name(), String(u8"one")) << "the refused pass did not take the role";
+}
+
+/*
+ * @brief ONE COMMIT is why an overlay may read a name a pass declared AFTER it.
+ *
+ * An overlay is a declaration like every other row (see addOverlay), so the plan it lands in is validated as a whole:
+ * naming a picture another row of the same chain publishes is a wire the engine resolves, whatever order the rows were
+ * written in. Registering the overlay on the spot - what addOverlay used to do, to answer a node - could only see the
+ * rows stated before it, so this case was a refusal.
+ */
+TEST(ChainRegistrationTest, AnOverlayMayReadANameAPassDeclaredAfterItPublishes)
+{
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+
+    PassDesc producer;
+    producer.name        = u8"producer";
+    producer.stage       = PassStage::Shading;
+    producer.kind        = DrawKind::Scene;
+    producer.camera      = cam.get();
+    producer.content     = content;
+    producer.output.name = u8"picture";
+
+    PassDesc hud = overlayDeclaration(u8"hud_reading_the_picture");
+    hud.camera   = cam.get();
+    hud.inputs   = { ImageInput::byName(String(u8"picture")) };
+
+    ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, hud)) << "the overlay is stated FIRST";
+    ASSERT_TRUE(chain->addPass(producer, String(u8"main"))) << "the pass it reads is stated after it";
+    EXPECT_TRUE(chain->apply()) << "one plan: the wire resolves because both rows are in it";
 }
 
 /*
@@ -113,14 +178,14 @@ TEST(ChainRegistrationTest, TheChainFindsItsHudPassesByRoleAndHandsThemAllBack)
     auto chain                  = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(chain, nullptr);
 
-    EXPECT_NE(chain->overlayPass(BuiltinPipeline::kGizmoRole), nullptr) << "the gizmo pass is registered under its role";
-    EXPECT_NE(chain->overlayPass(BuiltinPipeline::kStatsRole), nullptr) << "so is the readout";
-    EXPECT_NE(chain->overlayPass(BuiltinPipeline::kGizmoRole), chain->overlayPass(BuiltinPipeline::kStatsRole)) << "the two roles are two passes";
+    EXPECT_NE(chain->pass(BuiltinPipeline::kGizmoRole), nullptr) << "the gizmo pass is registered under its role";
+    EXPECT_NE(chain->pass(BuiltinPipeline::kStatsRole), nullptr) << "so is the readout";
+    EXPECT_NE(chain->pass(BuiltinPipeline::kGizmoRole), chain->pass(BuiltinPipeline::kStatsRole)) << "the two roles are two passes";
 
     // The switch reaches the pass the role names, and only that one.
-    EXPECT_TRUE(chain->setOverlayVisible(BuiltinPipeline::kGizmoRole, false));
-    EXPECT_FALSE(chain->isOverlayVisible(BuiltinPipeline::kGizmoRole));
-    EXPECT_TRUE(chain->isOverlayVisible(BuiltinPipeline::kStatsRole)) << "hiding one overlay leaves the other alone";
+    EXPECT_TRUE(chain->setPassEnabled(BuiltinPipeline::kGizmoRole, false));
+    EXPECT_FALSE(chain->isPassEnabled(BuiltinPipeline::kGizmoRole));
+    EXPECT_TRUE(chain->isPassEnabled(BuiltinPipeline::kStatsRole)) << "hiding one overlay leaves the other alone";
 
     chain = nullptr;
     EXPECT_EQ(engine->passCount(), 0u) << "dropping the chain removes every pass it registered";
@@ -163,30 +228,30 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
     int                       laid_out_width  = 0;
     int                       laid_out_height = 0;
     double                    laid_out_ratio  = 0.0;
-    const raw_ptr<RenderPass> hud_pass =
-        chain->addOverlay(String(u8"corner"),
-                          corner.get(),
-                          hud,
-                          [corner, &laid_out_width, &laid_out_height, &laid_out_ratio](int width, int height, double ratio) {
-                              laid_out_width  = width;
-                              laid_out_height = height;
-                              laid_out_ratio  = ratio;
-                              corner->setPixelRatio(ratio);
-                              corner->onSurfaceResized(width, height);
-                              return corner->boxViewport();
-                          });
-    ASSERT_NE(hud_pass, nullptr) << "a host-owned overlay registers through the same entry the recipe uses";
+    const bool                declared = chain->addOverlay(String(u8"corner"),
+                                                           corner.get(),
+                                                           hud,
+                                                           [corner, &laid_out_width, &laid_out_height, &laid_out_ratio](int width, int height, double ratio) {
+                                                laid_out_width  = width;
+                                                laid_out_height = height;
+                                                laid_out_ratio  = ratio;
+                                                corner->setPixelRatio(ratio);
+                                                corner->onSurfaceResized(width, height);
+                                                return corner->boxViewport();
+                                                           });
+    ASSERT_TRUE(declared) << "a host-owned overlay registers through the same entry the recipe uses";
+    ASSERT_TRUE(chain->apply()) << "and the same commit: a host layer is one more row of the same plan";
+    const raw_ptr<RenderPass> hud_pass = chain->pass(String(u8"corner"));
+    ASSERT_NE(hud_pass, nullptr);
     EXPECT_EQ(engine->passCount(), recipe_passes + 1) << "one more pass in the SAME table, under its own role";
     EXPECT_EQ(chain->overlayContent(String(u8"corner")), corner.get()) << "the content comes back untyped";
-    EXPECT_EQ(chain->overlayPass(String(u8"corner")), hud_pass);
 
     // The generic switch works on a role the class never heard of, and leaves the recipe's overlay alone.
-    EXPECT_TRUE(chain->isOverlayVisible(String(u8"corner")));
-    EXPECT_TRUE(chain->setOverlayVisible(String(u8"corner"), false));
-    EXPECT_FALSE(chain->isOverlayVisible(String(u8"corner")));
-    EXPECT_TRUE(chain->isOverlayVisible(BuiltinPipeline::kStatsRole));
-    EXPECT_FALSE(chain->setOverlayVisible(String(u8"no_such_role"), true))
-        << "a switch over a role nobody registered says so instead of silently doing nothing";
+    EXPECT_TRUE(chain->isPassEnabled(String(u8"corner")));
+    EXPECT_TRUE(chain->setPassEnabled(String(u8"corner"), false));
+    EXPECT_FALSE(chain->isPassEnabled(String(u8"corner")));
+    EXPECT_TRUE(chain->isPassEnabled(BuiltinPipeline::kStatsRole));
+    EXPECT_FALSE(chain->setPassEnabled(String(u8"no_such_role"), true)) << "a switch over a role nobody registered says so instead of silently doing nothing";
 
     // resize() runs every overlay's own layout: the third one is laid out without being named in the chain, and the
     // rectangle the layout ANSWERS is what the pass draws into (the callback never sees the pass).
@@ -251,10 +316,12 @@ TEST(ChainRegistrationTest, AChainRegistersThroughTheHandleItWasGiven)
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
 
-    const raw_ptr<RenderPass> hud = chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass"));
-    ASSERT_NE(hud, nullptr);
+    ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
+    ASSERT_TRUE(chain->apply());
     EXPECT_EQ(engine->passes().count(), 1u) << "one table: the handle and the engine answer the same number";
-    EXPECT_EQ(chain->overlayPass(String(u8"hud")), hud);
+    const raw_ptr<RenderPass> hud = chain->pass(String(u8"hud"));
+    ASSERT_NE(hud, nullptr);
+    EXPECT_EQ(hud->name(), String(u8"hud_pass"));
 
     chain = nullptr;
     EXPECT_EQ(engine->passes().count(), 0u);

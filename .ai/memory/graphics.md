@@ -32,6 +32,19 @@
   the background is a `Backdrop` **Scene** the chain owns via `addOwnedScene`, reached through
   `pass(kBackgroundRole)->content()`. "Can this picture express a mode" is the generic
   `picturePass()->declaration().kind == DrawKind::Scene` rule. Items `S8` / `S9` land on this shape.
+- **Implemented 2026-12-02 (C1 second pass - framework review of the landed chain; `graphics-architecture.md` 2.21)**:
+  the chain keeps ONE row table (`StatedPass`: declaration + role + overlay half) instead of three parallel vectors,
+  and `apply()` is its only commit - `addOverlay` DECLARES like `addPass` (it used to apply on the spot just to answer a
+  node, which meant an overlay could not read a name a later pass publishes); `addPass` answers whether the row was
+  taken, and a role that already names another pass is refused and reported once. `setOverlayVisible` /
+  `isOverlayVisible` became `setPassEnabled` / `isPassEnabled` (the background goes through the same verb and is not an
+  overlay); `overlayPass(role)` was a verbatim alias of `pass(role)` and is gone; `presentingPass()` resolves its name on
+  read like `picturePass()` (the old cached `intrusive_ptr` kept one node alive past its engine, so `isValid()` could
+  answer false while `presentingPass()` still answered a pass); `resize` lays every overlay out in ONE apply. The recipe
+  builder no longer copies the request into six members (the recipe functions take `BuiltinPipelineDesc`), and
+  `BuiltinPipeline::build` skips the no-op `Lit` restate and answers null instead of a picture it could not express.
+  Witnesses: `ChainRegistrationTest.ARoleNamesOnePassAndASecondDeclarationUnderItIsRefused`,
+  `ChainRegistrationTest.AnOverlayMayReadANameAPassDeclaredAfterItPublishes`.
 - **One mesh-append vocabulary (private)**: `detail::appendTriangulation` / `detail::appendBox` (`src/MeshAppend.hpp`) copy a `vn::geom::spatial::Triangulationf` into authoring arrays, re-basing the indices and applying a rotation plus offset; `FpsOverlay` (bars) and the axes marker (arrows) therefore read geom's one definition of each solid.
 - **A box, quad or triangle needs no hand-written vertex**: `geometryFromShape()` takes `models::Box` / `QuadMesh` / `TriangleMesh`, tessellates, and states the indexed draw itself; the raw `packAttribute` path is for a custom channel (e.g. a vec3 cube-map texcoord) or an in-place rewrite only.
 - **A coordinate frame is `makeAxesMarker(AxesStyle)`** (`AxesMarker.hpp`): ONE geometry, ONE primitive, arrows told apart by vertex colour (white diffuse material), and a bounded prototype cache keyed on the exact style - every marker of a style reads the same vertex/index/colour buffers, so N markers cost N draws and ONE upload. `axis_mask` is a build parameter; `AxisGizmo` is its first caller (one node, one draw) and adds the shading itself: an ambient floor (0.45) plus a camera-locked key light (0.75) in its own scene, because a HUD scene otherwise gets only the backends' 0.15 ambient fallback and the arrows read as flat silhouettes.

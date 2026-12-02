@@ -101,7 +101,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 ### 3.1.3 F3 Rebuild only when the recipe changes
 
 - **Behaviour**: `ViewerOptions` is a build request; one change = one chain build.
-  A `ShadingMode` the chain can already express is just one override through `PassChain::setShadingMode()`; overlay visibility is `setOverlayVisible(role, on)`.
+  A `ShadingMode` the chain can already express is just one override through `PassChain::setShadingMode()`; overlay visibility is `setPassEnabled(role, on)` (the same verb switches the background - it is about a LEAF pass, one nothing else reads).
   Switching a mode or a toggle **only changes state on the chain and produces no frame by itself**: the area renders on demand (attach, resize, input, `requestFrame()`), so whoever changes the state requests the frame — the model's shading command (`ShadingModeCommand`) calls `requestFrame()` after it changes (a request, not a synchronous `renderFrame()`: the draw lands in the display-sync turn, coalesced within it, and nothing is drawn while off screen).
 - **Constraints** (C3): `PassChain::effectivePath(desc)` is the single rule for "which chain will this request build": a Deferred request with a non-Lit mode builds Forward, but `desc.path` is kept, so switching back to Lit builds Deferred again.
 - **Requirements** (R3): a run-time switch rebuilds nothing; a rebuild must carry the run-time choices (an overlay the user hid stays hidden).

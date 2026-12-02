@@ -199,7 +199,7 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
         EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success) << "the command should succeed: " << result.message().as_std_str();
         EXPECT_EQ(scene_view->chain()->shadingMode(), item.mode);
         EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(item.mode)) << "the button provider reads the same 3D area";
-        EXPECT_TRUE(scene_view->chain()->isOverlayVisible(vn::graphics::BuiltinPipeline::kStatsRole)) << "the command must not switch the stats readout off";
+        EXPECT_TRUE(scene_view->chain()->isPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole)) << "the command must not switch the stats readout off";
         // Wireframe is "program + rasterizer" overrides; the other modes must leave no rasterizer override behind.
         const auto polygon = scene_view->chain()->presentingPass() != nullptr ? scene_view->chain()->presentingPass()->polygonModeOverride()
                                                                               : std::optional<vn::graphics::PolygonMode>{};

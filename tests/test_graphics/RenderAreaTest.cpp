@@ -200,7 +200,7 @@ TEST(RenderAreaTest, ThePassFollowsARebuiltPipeline)
     // the CHAIN, and that is what it reads back; the new recipe's overlay is what proves the new shape applied.
     EXPECT_EQ(surface->presentingPass(), first) << "same name, same scope: an update, not a new node";
     EXPECT_EQ(surface->presentingPass(), view->chain()->presentingPass());
-    EXPECT_NE(view->chain()->overlayPass(BuiltinPipeline::kGizmoRole), nullptr) << "the new recipe's overlay is in the frame";
+    EXPECT_NE(view->chain()->pass(BuiltinPipeline::kGizmoRole), nullptr) << "the new recipe's overlay is in the frame";
     EXPECT_EQ(surface->presentedView(), view.get());
 }
 

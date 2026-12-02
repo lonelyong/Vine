@@ -1,6 +1,6 @@
 # ADR-2026-12-02: a built-in pipeline is a recipe that fills a general chain
 
-- Status: accepted (2026-12-02; revised the same day after review, before implementation - the recipe keeps its runtime state on a content object instead of on the handle, and the defect is stated as it is) and IMPLEMENTED 2026-12-02. Two points changed under the compiler: `addOverlay` keeps BORROWING its content (the intrusive count is a hidden friend of `RefCounted<T>`, so `intrusive_ptr<Object>` cannot be formed), and the background is a `Scene` subclass the chain owns like any scene. See "As built".
+- Status: accepted (2026-12-02; revised the same day after review, before implementation - the recipe keeps its runtime state on a content object instead of on the handle, and the defect is stated as it is) and IMPLEMENTED 2026-12-02. Two points changed under the compiler: `addOverlay` keeps BORROWING its content (the intrusive count is a hidden friend of `RefCounted<T>`, so `intrusive_ptr<Object>` cannot be formed), and the background is a `Scene` subclass the chain owns like any scene. See "As built", which also records a second review of the landed handle (one row table, one commit, `setPassEnabled`).
 - Date: 2026-12-02
 - Related: `../design/graphics-architecture.md` §3.3 / §4.3, `../design/graphics-rendering.md` §2.7, `../design/appfw-render-view.md` §4 / §9.3, and items `S8` / `S9` of `../backlog/graphics.md`
 
@@ -35,12 +35,12 @@ Two layers, one owner each.
 | The chain | `PassChain` | a registration scope, its declared passes and their roles, the window pass, the picture pass, named sized targets, overlays (content borrowed, as before), the scenes it draws, `apply`, `restate`, `resize`, `rebindContent`, `publishContent` |
 | The built-in pipeline | `BuiltinPipeline` (static functions + constants), `BuiltinPipelineDesc`, `Backdrop` | the recipe: `build`, `effectivePath`, the recipe's role / target constants, the background switch, and the `Backdrop` scene it installs |
 
-**`PassChain` becomes the full chain handle.** Public: `addPass`, `apply`, `setWindowPass`, `setPicturePass` / `picturePass`, `addTarget` / `target`, `addOwnedScene`, `rebindContent`, `setOverlayVisible(role, on)` (plus the overlay verbs it already has). It learns no product and no recipe meaning:
+**`PassChain` becomes the full chain handle.** Public: `addPass`, `addOverlay`, `apply`, `setWindowPass`, `setPicturePass` / `picturePass`, `addTarget` / `target`, `addOwnedScene`, `rebindContent`, `setPassEnabled(role, on)` (plus the overlay verbs it already has). It learns no product and no recipe meaning:
 
 - `shadingPath()` and the recipe half of `setShadingMode`'s refusal are deleted. "Can this picture express a per-geometry mode" is answered generically: a mode overrides the PICTURE pass' program with a per-geometry program, so the picture pass must be a `DrawKind::Scene` pass. A Forward picture is one; a Deferred picture is the fullscreen lighting pass and is refused (`ChainBuilder.cpp:585` / `:623` / `:681` are the only `Fullscreen` pictures). One predicate, no path field - and it keeps answering correctly when a picture is baked off-screen (S9), because that picture pass is a scene pass again.
 - `setShadingMode` / `shadingMode` stay on the chain: `ShadingMode.hpp` already states that a mode is a property of the chain that owns the picture pass, and the mode's meaning (`program_override` + polygon mode) is a `PassDesc` property, not a recipe one.
 - `background_material_` / `setBackgroundMap` move out. The background becomes a `Backdrop` SCENE - the scene the pass draws, holding the material its geometry reads - so the chain owns it the way it owns every scene it draws (see `addOwnedScene`), and the map switch reaches it through the pass (`pass(kBackgroundRole)->content()`). `BuiltinPipeline::setBackgroundMap(chain, map)` is the ONE verb that writes the material and states the pass' visibility together ("the map and the enable are one answer").
-- The typed overlay accessors and `backgroundPass()` are deleted in favour of the role constants: `overlayPass(BuiltinPipeline::kGizmoRole)` / `overlayContent(...)` - the access path the header already documents for a third overlay. One rule for every overlay instead of a method per overlay the recipe ships.
+- The typed overlay accessors and `backgroundPass()` are deleted in favour of the role constants and ONE lookup: `pass(BuiltinPipeline::kGizmoRole)` / `overlayContent(...)` - the access path the header already documents for a third overlay. One rule for every overlay instead of a method per overlay the recipe ships, and one lookup instead of an `overlayPass` alias of `pass`.
 - `offscreenTarget()` / `compositeTarget()` become `target(BuiltinPipeline::kGBufferTarget)` / `target(BuiltinPipeline::kCompositeTarget)`; `resize()` sizes every named target instead of knowing two fields.
 - `addOverlay` keeps its BORROWED content (`raw_ptr<Object>`): whoever registers the overlay keeps it alive, as it does for every object a pass draws. The chain owns the scenes it is given (`addOwnedScene`) and the targets it sizes (`addTarget`); it cannot own an arbitrary `Object`, because `intrusive_ptr_add_ref` / `intrusive_ptr_release` are hidden friends of `RefCounted<T>` - a per-concrete-type mixin - so no `intrusive_ptr<Object>` can be formed at all (`src/base/core/sdk/vine/RefCounted.hpp`).
 - `rebindContent(previous, replacement)` replaces every declaration this chain registered whose content is `previous`; a null `previous` is refused (nothing identifies the rows, and a fullscreen pass also has no content). `SceneView::setScene` then states "the chain is for this content" once instead of binding the presenting pass and leaving the other content passes on the old scene.
@@ -76,12 +76,35 @@ Two layers, one owner each.
 - Delivered 2026-12-02: the four acceptance cases in `tests/test_graphics/ChainRegistrationTest.cpp` (`AHostComposesAChainAndStatesItsPicturePass`, `RebindContentRenamesEveryPassAndResizeSizesTheNamedTarget`, `TheRecipeIsAddressedByItsOwnConstants`, plus the existing role-keyed cases), the full suite green, and the documentation gates green.
 - Trigger (when to reopen): a host needs to REPLACE ONE PASS INSIDE a built-in recipe (not reorder or drop it). That is a hook on the recipe (`BuiltinPipelineDesc` field, the shape `gbuffer_program` already has), not a subclass and not a generic enable flag.
 
+## As built: what the first review of the landed handle changed (2026-12-02, same day)
+
+The decision above stands; the SHAPE of the handle it produced was reviewed once more, and four things were
+corrected before the batch was committed. None of them reopens an option - they are the price of the split being
+judged by the same `G#` as everything else.
+
+- **One row table, one commit.** Declarations (`pending_`), roles (`entries_`) and overlays (`overlays_`) were three
+  parallel vectors keyed by the same thing, so a role could name two passes and `overlayPass(role)` was a verbatim
+  alias of `pass(role)`. They are one `StatedPass` table now, and `apply()` projects it into the plan
+  (`design/graphics-architecture.md` 2.21). `addOverlay` DECLARES like `addPass` (it applied on the spot only to hand
+  back a node), which is also what lets an overlay read a name a pass declared after it publishes;
+  `AChainTakesBackExactlyThePassesItRegistered` + `AnOverlayMayReadANameAPassDeclaredAfterItPublishes` are the
+  witnesses. A resize lays every overlay out in ONE apply rather than one per overlay.
+- **`setOverlayVisible` / `isOverlayVisible` became `setPassEnabled` / `isPassEnabled`.** The verb also switches the
+  BACKGROUND, which is not an overlay, and its refusal sentence said "this chain has no overlay registered as
+  'skybox'". Option E above still stands: the switch is for a LEAF pass (nothing reads its output); a structural pass
+  is chosen by the request value.
+- **`presentingPass()` resolves its name on read**, like `picturePass()`. It returned a cached `intrusive_ptr` that
+  kept one node alive past its engine, so `isValid()` could be false while `presentingPass()` still answered a pass.
+- **A build either produces the requested picture or nothing.** `build` used to ignore `setShadingMode`'s answer, and
+  it restated `Lit` (a no-op) on every build; it now skips `Lit` and answers null when the assembled picture cannot
+  express the requested mode (the chain has already reported why).
+
 ## What proves the split (lands with `C1`)
 
 1. A composition test with NO recipe: construct `PassChain`, `addPass` a picture pass and a separate presenting pass, `setWindowPass(presenting)`, `setPicturePass(picture)`, `apply()`; assert `setShadingMode` overrides the picture pass and that `presentingPass() != picturePass()`.
 2. A rebind test: one chain, two passes naming one scene, `rebindContent(old, replacement)`; both declarations name the replacement (the Deferred `setScene` defect as a case).
 3. `resize` sizes a named target and lays out an overlay, with no `offscreen` / `composite` knowledge in the chain.
-4. A `BuiltinPipeline::build` test that addresses the recipe by CONSTANT only - `target(kGBufferTarget)`, `overlayPass(kGizmoRole)`, `picturePass()` - so the recipe's vocabulary is proven public.
+4. A `BuiltinPipeline::build` test that addresses the recipe by CONSTANT only - `target(kGBufferTarget)`, `pass(kGizmoRole)`, `picturePass()` - so the recipe's vocabulary is proven public.
 5. `SceneView::setScene` on a Deferred chain draws the replacement: the live defect becomes a regression case.
 
 ## Evidence

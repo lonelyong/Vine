@@ -630,7 +630,10 @@ hud.clear_enabled = false; // 它画在上面的画面保留
 hud.clear_depth = true; // 盒子里的深度归箭头自己（只清深度、不清颜色）
 hud.depth_policy  = DepthPolicy::TestAndWrite; // 所以三根轴像实体一样互相遮挡
 // 叠层自己更新（FrameUpdate）：注册给链，链在每帧之前调 gizmo->onFrame(context) 镜像源相机朝向。
+// 登记是**声明**：加叠层也是往链的同一张行表里放一行，由下表这次 apply 一起提交
+// （所以叠层可以读后面那条 pass 发布的名字）。
 pipeline->addOverlay(u8"gizmo", gizmo.get(), hud);
+pipeline->apply();
 
 return pipeline;
 ```
@@ -650,9 +653,9 @@ return pipeline;
 
 - **HUD**：`AxisGizmo` / `FpsOverlay` 是**内容对象**（自带 scene、取景相机与盒子），画它们的是一条 HUD 档的
   pass 声明（`stage = Overlay`、不洗屏、`depth_policy = Disabled`），而"每帧自己更新"是对象实现 `FrameUpdate`
-  ——配方自己就这么声明（`BuiltinPipelineDesc::gizmo` / `fps`）。句柄分两个：`overlayContent(BuiltinPipeline::kGizmoRole)` /
-  `fpsOverlay()` 拿对象（摆位、尺寸、内容），`PassChain::gizmoPass()` / `fpsOverlayPass()` 拿 pass（可见性开关
-  读的就是它的 `enabled`）；`resize()` 会顺带通知它们窗口尺寸并重述盒子。
+  ——配方自己就这么声明（`BuiltinPipelineDesc::gizmo` / `fps`）。访问路径只有一条：角色常量 + 一次查找——
+  `overlayContent(BuiltinPipeline::kGizmoRole)` 拿对象（摆位、尺寸、内容），`pass(BuiltinPipeline::kGizmoRole)`
+  拿 pass（可见性开关读的就是它的 `enabled`）；`resize()` 会顺带通知它们窗口尺寸并重述盒子。
 - **半透明叠加场景**：`builder.setTransparentContent(overlay_scene)`。forward 下它是在主 pass 之后、
   同一窗口 pass 里**带深度**的一笔；deferred 下它先与不透明结果在离屏 composite 里合成再呈现 ——
   于是"半透明物体被不透明物体挡住"是正确的，而不是无深度地画在最上面。
@@ -958,8 +961,8 @@ view->setChain(vn::graphics::BuiltinPipeline::build(engine, options));
 
 // 运行期：都是**那条链**上的开关/覆盖，零重建、零重新注册
 vn::graphics::PassChain* chain = view->chain();
-chain->setOverlayVisible(BuiltinPipeline::kStatsRole, false);           // 就是那条 pass 声明的 enabled，经链的一次重述生效——没有这一档时如实拒绝 + 报一次
-chain->setOverlayVisible(BuiltinPipeline::kGizmoRole, true);
+chain->setPassEnabled(BuiltinPipeline::kStatsRole, false);           // 就是那条 pass 声明的 enabled，经链的一次重述生效——没有这一档时如实拒绝 + 报一次
+chain->setPassEnabled(BuiltinPipeline::kGizmoRole, true);
 chain->setShadingMode(vn::graphics::ShadingMode::Wireframe);  // 见下
 
 // 几何（改它**不重建**）：视图的画面就是它呈现的那块区 —— 尺寸归区（`RenderArea::resize` 一次扇出），
@@ -969,8 +972,10 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
 ```
 
 - **建链的选项 vs 链上的开关**：`BuiltinPipelineDesc` 回答"这条链**有没有**这个档、走哪条链"（变更 = 一次建链），
-  `setOverlayVisible(role, on)` / `setShadingMode()` 回答"现在画成什么样"（永不重建）。**"有没有"与"看不看得见"是两件事**：
-  一条链没有读数档时 `setOverlayVisible(BuiltinPipeline::kStatsRole, true)` 返回 false 并报出来（静默的开关最坏）。
+  `setPassEnabled(role, on)` / `setShadingMode()` 回答"现在画成什么样"（永不重建）。**"有没有"与"看不看得见"是两件事**：
+  一条链没有读数档时 `setPassEnabled(BuiltinPipeline::kStatsRole, true)` 返回 false 并报出来（静默的开关最坏）。
+  这个开关是给**叶子 pass** 的（没有任何别的 pass 读它的产出：HUD 档、背景）；结构 pass（阴影 / G-buffer / 光照 / 画面）
+  由请求值选，不靠开关 —— 关掉生产者会让消费者绑在一条不再跑的 pass 上。
 - **档（`ShadingMode`）是 pass 属性，不是重建**：`Lit` 用内容自己的 program，`Flat/Unlit/Normals` 是同一段
   fragment 文本的另一个 `#define`（声明的 `program_override`），`Wireframe` 再加
   `PassDesc::polygon_mode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档作用在几何阶段**：延迟的请求配非 Lit 档时，
@@ -1272,9 +1277,9 @@ if (converted.root != nullptr) {
 
 ```cpp
 {
-    auto chain = builder.build(options);               // 建链 = 把 pass 注册到引擎，链是 owner
-    chain->addOverlay(                                 // 加一层 HUD 也是一次注册（role 是名字）
-        vn::String(u8"corner"),                        // role：也是那条 pass 登记用的名字
+    auto chain = BuiltinPipeline::build(engine.get(), options); // 建链 = 把 pass 注册到引擎，链是 owner
+    chain->addOverlay(                                 // 加一层 HUD 也是一次声明（role 是名字）
+        vn::String(u8"corner"),                        // role：也是那条 pass 在链里的名字
         corner_readout.get(),                          // 内容（非拥有，见 §3.19）
         desc,                                          // HUD pass 的声明（同 §3.13）
         [corner_readout](int w, int h, double ratio) { // 布局**回答**矩形（不碰 pass）
@@ -1282,6 +1287,7 @@ if (converted.root != nullptr) {
             corner_readout->onSurfaceResized(w, h);
             return corner_readout->boxViewport();
         });
+    chain->apply();                                    // 一次提交：所有行一起进引擎的表
     engine->passCount();                               // 链活着，这些 pass 就在帧里
 }                                                      // 链走完作用域 → 它注册的 pass 全部撤下
 ```
@@ -1294,13 +1300,14 @@ transient）与 **`engine.diagnostics()`**（计数 + 宿主 sink + `report`）�
 - **为什么不是句柄列表**：`std::vector<intrusive_ptr<RenderPass>>` 记着"我注册了什么"会和引擎的表各说一套 ——
   "注册了却没人记着撤"正是它们能对不上的那类缺陷。owner 写在引擎的槽位上，就只有一份真相。
 - **role 是名字，不是字段**：配方（HUD 的两条 overlay pass 就是这么登记的）把一个 pass 登记在一个名字下，
-  读的人按名字问（`overlayPass(role)` / `overlayContent(role)`），于是"再加一层 HUD"是**多登记一条**，
+  读的人按名字问（`pass(role)` / `overlayContent(role)`），于是"再加一层 HUD"是**多登记一条**，
   而不是给某个类多加一个字段。配方自己的两个 role 是公开常量：
-  `overlayPass(BuiltinPipeline::kGizmoRole)` / `overlayPass(BuiltinPipeline::kStatsRole)`。
+  `pass(BuiltinPipeline::kGizmoRole)` / `pass(BuiltinPipeline::kStatsRole)`。**一个 role 只对应一条 pass**：
+  同一 role 下再声明另一条会被拒绝并报一次（同一个名字再声明是修改那一行）。
 - **引擎先死也不炸**：链借的是引擎的 `Lease` —— 引擎没了，`engine()` 回答 nullptr，
   析构时没有表可动（表跟着引擎一起没了），注册调用回答 null。
 - **谁在用**：`PassChain` 自己就是"注册范围 + 若干句柄"（`presentingPass()` / `target(BuiltinPipeline::kGBufferTarget)` /
-  overlay 表），它自己的析构不再有一条 for 循环，`passes` 也不再有第二份存储。
+  角色表里的那一行），它自己的析构不再有一条 for 循环，`passes` 也不再有第二份存储 —— 链的**行表**就是它声明的形状。
 
 ### 3.19 overlay 是值：`addOverlay`（加第三层 HUD 不用改类）
 
@@ -1308,26 +1315,27 @@ transient）与 **`engine.diagnostics()`**（计数 + 宿主 sink + `report`）�
 登记在管线里，键就是那个 role：
 
 ```cpp
-auto hud = pipeline->addOverlay(
-    vn::String(u8"corner"),                           // role：也是那条 pass 登记用的名字
-    corner_readout.get(),                             // 内容（非拥有，见下）
-    desc,                                             // HUD pass 的声明（同 §3.13）
-    [corner_readout](int w, int h, double ratio) {     // 布局**回答**矩形（不碰 pass）
+pipeline->addOverlay(
+    vn::String(u8"corner"),                        // role：也是那条 pass 在链里的名字
+    corner_readout.get(),                          // 内容（非拥有，见下）
+    desc,                                          // HUD pass 的声明（同 §3.13）
+    [corner_readout](int w, int h, double ratio) { // 布局**回答**矩形（不碰 pass）
         corner_readout->setPixelRatio(ratio);
         corner_readout->onSurfaceResized(w, h);
         return corner_readout->boxViewport();
     });
+pipeline->apply();                                 // 一次提交：链的每一行一起生效
 
-pipeline->overlayPass(vn::String(u8"corner"));              // 画它的那条 pass
-pipeline->overlayContent(vn::String(u8"corner"));           // 内容对象（裸指针，要类型就 obj_cast）
-pipeline->setOverlayVisible(vn::String(u8"corner"), false);  // 开关（就是 pass 的 enabled）
-pipeline->isOverlayVisible(vn::String(u8"corner"));
+pipeline->pass(vn::String(u8"corner"));            // 画它的那条 pass
+pipeline->overlayContent(vn::String(u8"corner"));  // 内容对象（裸指针，要类型就 obj_cast）
+pipeline->setPassEnabled(vn::String(u8"corner"), false); // 开关（就是 pass 的 enabled）
+pipeline->isPassEnabled(vn::String(u8"corner"));
 ```
 
-- **第三层 HUD 是一次调用**：`resize()` 只跑每条 overlay 自己的 layout，不再特判 gizmo / 读数，所以 host 加自己的 HUD
-  不需要碰 `PassChain`。配方里的两条（坐标轴 gizmo、帧率读数）走的就是同一条路，只是另外保留了类型化访问器
-  （`gizmo()` / `fpsOverlay()` / `gizmoPass()` / `fpsOverlayPass()`），实现只有
-  `obj_cast<AxisGizmo>(overlayContent(...))` 一行。
+- **第三层 HUD 是一次调用**：`resize()` 只跑每条 overlay 自己的 layout（并且是**一次** apply 提交全部矩形），
+  不再特判 gizmo / 读数，所以 host 加自己的 HUD
+  不需要碰 `PassChain`。配方里的两条（坐标轴 gizmo、帧率读数）走的就是同一条路，读它们只要
+  `obj_cast<AxisGizmo>(overlayContent(BuiltinPipeline::kGizmoRole))` 一行。
 - **内容不归管线拥有**：登记方自己持有（上面的 lambda 捕获了 `intrusive_ptr`），表里存的是 `raw_ptr<Object>` ——
   `Object` 是所有 graphics 对象的公共基类，读侧用 `obj_cast<T>` 回到具体类型（`appfw::DocumentManager` 存 payload
   同理）。

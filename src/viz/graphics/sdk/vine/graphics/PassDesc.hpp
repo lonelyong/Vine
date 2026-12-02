@@ -63,6 +63,12 @@ struct VN_GRAPHICS_API PassDesc {
     intrusive_ptr<Camera> camera{ nullptr };
     /// Content a Scene pass draws (held). Null announces nothing at all, not even the target (see RenderPass::describe);
     /// an overlay pass may own its own scene.
+    ///
+    /// ONE FIELD, TWO READINGS - and the pass' KIND says which one applies: a Scene pass DRAWS this content, while a
+    /// FULL-SCREEN pass draws one triangle and never walks it, so there the field states the content its picture SHOWS.
+    /// That is not a decoration: `RenderEngine` answers `presented_snapshot` (and `presentedCamera` its camera half)
+    /// from the pass a `RenderArea` presents with, so a baked picture whose window pass is a copy has to state what the
+    /// copy shows or a query against "what the user sees" has nothing to aim with.
     intrusive_ptr<Scene> content{ nullptr };
 
     /// WHERE this pass draws: the window, an explicit target, or a transient declared by identity (see Target).
