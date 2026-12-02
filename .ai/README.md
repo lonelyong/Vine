@@ -757,6 +757,19 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   answers, ABI `5u` + baseline), the image cache refuses above it with both numbers in the sentence, and the same
   case closes T75: the failed slot's presence bit stays clear and the probe draws the material's factor, not the
   stand-in texel. Mutations: check off / numbers dropped / every bit forced set each reddens its own assertion.
+- `graphics-2026-12-02-review-41.md` — the forty-first pass, on the frame model as a system, the three-dimensional
+  conventions, and the sentences that name mechanisms: four correctness defects - a multisampled target's sample
+  buffers are stored `DontCare` by every pass while the next pass loads them (the forward recipe draws three passes
+  into one picture), one transient identity declared with two shapes releases the first pass' target mid-compile, a
+  transient without an extent is sized in logical pixels although `Target::extent` is device pixels, and
+  `PassChain::restate` writes the row before a refused `apply()` - plus four one-owner edges (the light overflow is
+  never reported, the deferred background has two colours, the shadow camera clamps a spot to 85° while `Light`
+  accepts 90°, and a viewport-less collection is cached as viewport-insensitive), and two documentation/gate
+  defects (SDK comments name removed setters and the old ascending-order scheduler; the 2026-12-02 comment
+  conversion duplicated `@brief` in 43 source files). Also records what is NOT a defect (the per-row transparent
+  sort box is the `N10` object-level boundary, the input events' mixed units are documented, and the chat pass'
+  `packLightBlock` count was withdrawn), the industry gaps with their triggers (no IBL, no 1/π diffuse term,
+  unitless lights, shadows, tone mapping, world precision, no stencil/clip plane), and the batch plan `R41-1`-`R41-4`.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -
@@ -820,7 +833,7 @@ decision is not to do them (the reason goes into an ADR).
 - `robotics-kinematics.md` — Robotics kinematics facts.
 - `robotics-proximity.md` — Robotics proximity facts.
 
-## bugs/ — bug records (71)
+## bugs/ — bug records (81)
 
 Symptom / root cause / status / files involved / verification, one file per bug; a fixed record keeps
 its history marker, an unfixed one states its status.
@@ -867,6 +880,16 @@ its history marker, an unfixed one states its status.
   now, which is what its header had always promised.
 - `graphics-scene-memo-key-missing-view-basis.md`
 - `graphics-transparent-sort-uses-origin.md`
+- `graphics-msaa-picture-store-between-passes.md` — every pass that resolves into a picture stored the multisampled sample buffers `DontCare`, and the next pass into the same target loaded them (the forward MSAA recipe draws main / background / transparent into one picture); open.
+- `graphics-transient-one-name-two-shapes.md` — a transient table keyed by identity alone replaced and released the first pass' target when a second pass declared the same name with another shape; open.
+- `graphics-transient-extent-in-logical-pixels.md` — a transient with no extent was built from the frame's logical size while `Target::extent` is device pixels, so a HiDPI transient was half size; open.
+- `graphics-passchain-restate-before-apply.md` — `restate` wrote the row before `apply()`, so a refused commit left the chain stating a shape the engine did not hold; open.
+- `graphics-light-overflow-unreported.md` — four draw sites discarded `packLightBlock`'s count and nothing produced `ChannelIgnored`, although the header and the design page promise one report per episode; open.
+- `graphics-deferred-background-two-owners.md` — the deferred lighting program wrote a literal background colour while the forward path used the pass' clear, so one scene had two backgrounds and a host's clear was ignored on one path; open.
+- `graphics-shadow-cone-clamped-to-85.md` — the shadow camera clamped a spot cone to 85° while `Light` accepts 90°, so a wide spot lit a ring it could never shadow; open.
+- `graphics-collection-memo-viewport-undeclared.md` — a viewport-less collection with auto-scaled billboards was cached as viewport-insensitive, so a later view with a viewport reused billboards at their authored scale; open.
+- `graphics-sdk-comments-name-removed-setters.md` — SDK comments named `RenderPass::setDesc` / `setDepthView` / `setProgramOverride` / `setPolygonModeOverride` / `presented_snapshot` after the property spelling replaced them, and one stated the pre-graph ascending-order scheduler; open.
+- `base-brief-tag-duplicated-by-conversion.md` — the 2026-12-02 comment conversion prepended `@brief` to blocks that already carried it, leaving 356 `@brief @brief` occurrences in 88 files; open.
 - `graphics-layout-step-runs-in-view-destruction.md` — a layout step ran from `~SceneView` and called `RenderControl::view()` on a control whose `Impl` was already destroyed; steps are now dropped first and run only from a geometry event.
 - `demo-chain-never-adopted.md` — the demo built a `PassChain` and never adopted it with `setChain`: the transparent scene the chain owns was never published (sky/overlay missing) and the chain's size could only be fixed up by the demo itself; after the fix the view maintains it in one place.
 - `vk-screen-draw-inherits-pass-depth.md` — vk's full-screen draw inherited the pass's `TestAndWrite` depth policy, so against a target with depth / borrowed depth the whole full-screen pass was discarded (the window and the deferred composite went black with zero VUIDs); a full-screen packet now always uses `Disabled`, with a regression case.
