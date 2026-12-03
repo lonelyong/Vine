@@ -787,6 +787,14 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   that lives only in `graphics-navigation.md 9.2`. Also withdraws one chat claim (a truncated grep said
   `setBackgroundMap` had no consumer; the demo and a case call it) and records what held (the seam, the single
   `writesTarget()` predicate, the depth-promotion key, the T74 stream shape). Batch plan `R42-1`-`R42-4`.
+- `graphics-2026-12-03-review-43.md` — the forty-third pass, restricted to subjects, lifetimes, framework edges and
+  concepts (performance explicitly out of scope). It verifies the four-layer model, data-only passes, the SDK/backend
+  seam and the teardown protocol as sound, then records six structural debts: `Session` is a scope word used on 81
+  SDK lines with no type; `RenderEngine` is a 1433-line, 60-signature facade; command answers split between `bool`
+  and outcome values; `Frame*` names values, mechanisms and measurements in one namespace; manipulator scene changes
+  are recognised by concrete class and a failed rebind leaves view and chain disagreeing; and leaving a view is only
+  a destructor order. Each finding carries a proposal, the options rejected by `G8`, and a verification; the work is
+  trigger-gated as `T96`-`T99` with batches `R43-1`-`R43-4`.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -
