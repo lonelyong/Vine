@@ -982,22 +982,23 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
                                           // （视图挂在表面上时这句转发给 RenderArea::resize，见 §3.11）
 ```
 
-- **建链的选项 vs 链上的开关**：`BuiltinPipelineDesc` 回答"这条链**有没有**这个档、走哪条链"（变更 = 一次建链），
-  `setPassEnabled(role, on)` / `setShadingMode()` 回答"现在画成什么样"（永不重建）。**"有没有"与"看不看得见"是两件事**：
+- **建链的选项 vs 链上的开关**：`PipelineRecipe`（appfw 的宿主面，落到 `BuiltinPipelineDesc`）回答"这条链**有没有**这个档、
+  走哪条链"（变更 = 一次重建），`ViewStyle` 回答"现在画成什么样"（`setStyle` / `setShadingMode`，永不重建）。**"有没有"与"看不看得见"是两件事**：
   一条链没有读数档时 `setPassEnabled(BuiltinPipeline::kStatsRole, true)` 返回 false 并报出来（静默的开关最坏）。
   这个开关是给**叶子 pass** 的（没有任何别的 pass 读它的产出：HUD 档、背景）；结构 pass（阴影 / G-buffer / 光照 / 画面）
   由请求值选，不靠开关 —— 关掉生产者会让消费者绑在一条不再跑的 pass 上。`shadows`（这张画面显不显示阴影）与
-  `samples`（画面画几个样本，仅 forward）也是**请求值**：阴影图是被采样 pass 声明的输入，样本数是画面 target 的形状，
-  改其中任何一个都 = 一次建链。
+  `samples`（画面画几个样本，仅 forward）也是**recipe 字段**：阴影图是被采样 pass 声明的输入，样本数是画面 target 的形状，
+  改其中任何一个都 = 一次重建（Render tab 的两个按钮就是它们）。
 - **档（`ShadingMode`）是 pass 属性，不是重建**：`Lit` 用内容自己的 program，`Flat/Unlit/Normals` 是同一段
   fragment 文本的另一个 `#define`（声明的 `program_override`），`Wireframe` 再加
-  `PassDesc::polygon_mode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档作用在几何阶段**：延迟的请求配非 Lit 档时，
-  `BuiltinPipeline::effectivePath()` 把链建成**前向**（选项字段不动），于是四档在两条请求上都能画出来；
-  同一条链上换档零重建，而"延迟请求 + 非 Lit 档"期间选回 `Lit` 是一次建链（回到延迟链 —— 这就是那句
-  `effectivePath()` 公开成静态的用途）。链自己不再记"我是哪条链"：它只按结构回答——画面 pass 的 `kind` 是
-  `DrawKind::Scene` 才吃得了着色档，全屏画面（延迟光照、烘焙结果的特写）会如实拒绝并报一次。
-- **重建之后谁把运行期选择搬过去**：重建的那一方（appfw 的 `Viewer`：读活着的链、在新链上重新落一遍 ——
-  `isGizmoVisible()` / `isStatsVisible()`；档由请求记着）。链自己只知道选项说了什么。
+  `PassDesc::polygon_mode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档不决定链**：
+  一份 recipe 建哪条链只看 recipe 字段（`path` / `shadows` / `samples` / overlay 是否存在），所以"延迟请求 + 非 Lit 档"
+  是一个**被拒绝**的请求（全屏画面没有几何可着色），不是一条悄悄改成前向的画面 —— 请求怎么写的，画的就是什么。
+  链自己不再记"我是哪条链"：它只按结构回答 ——画面 pass 的 `kind` 是 `DrawKind::Scene` 才吃得了着色档；全屏画面
+  （延迟光照、烘焙结果的特写）会如实拒绝，`PassChain::canExpress(mode)` 是不带副作用的那个问法（按钮的可用性问它）。
+- **重建之后谁把 style 搬过去**：`ViewStyle` 就是那份记忆（档 + 每个已声明 overlay 显不显示），`Viewer::setRecipe`
+  在新链上重放整份 style —— 关掉的读数因此不会被重建点亮，"recipe 撤掉又装回来"的 overlay 也还记得自己关着。
+  直接在链上调 `setPassEnabled` 只是那条链的当下状态，不进 style（要"记住"就走 `setStyle`）。
 - **灯是场景的，不是面的**：`scene->addLighting(vn::graphics::LightRig::studio())`（零灯只有后端
   `ambient=0.15` 的常量填充 ⇒ 一片平色，看起来像"没装灯"）。预设**不投影**；要投影就标出主光：
   `LightRig::studio().castShadow()`（只标第一条方向光，见 §4.3）。

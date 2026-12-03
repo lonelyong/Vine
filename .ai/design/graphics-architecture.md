@@ -444,10 +444,9 @@ state of its own.
 | `rebindContent(previous, replacement)` | Restates every pass that draws that content |
 | `isValid()` / `draws(scene)` | Whether the engine is alive / whether this chain draws that scene |
 | `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit |
-| `setShadingMode()` / `shadingMode()` | What the picture means (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
+| `setShadingMode()` / `canExpress(mode)` / `shadingMode()` | What the picture means, and the ASK that says whether this chain can say it (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
 | `pass(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup and the switch over a leaf pass |
 | `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
-| `BuiltinPipeline::effectivePath(desc)` | Which chain a request assembles (a Deferred request with a non-Lit mode builds Forward) |
 | `BuiltinPipeline::kMainRole` / `kShadowRole` / `kTransparentRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
 | `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together) |
 

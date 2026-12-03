@@ -463,50 +463,44 @@ TEST(RenderControlTest, TheControlsSurfacePresentsItsOwnViewByDefault)
     control->renderFrame();
 }
 
-// 查看器预设与运行期换档是两件事：预设说"走哪条链、哪些档、档要能表达什么"，换档问的是"这条链能不能表达、
-// 以及**这个请求**是不是就该由它来画"。延迟预设 + 非 Lit 档 ⇒ 链按前向建（effectivePath）；这时选回 Lit，
-// 前向链当然表达得了 Lit，但这个请求要的是延迟 ⇒ **建回延迟**（老规矩，见 vn::graphics::BuiltinPipeline::effectivePath）。
-TEST(RenderControlTest, ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt)
+// 延迟配方 + 非 Lit 档：模式是**几何阶段**的覆盖，而延迟链的 picture pass 是全屏光照 —— 查看器**拒绝**这对请求，
+// 而且什么都不改（没有"按前向建"的修复路径了）。回到前向之后，同一档是一次声明diff：不重建。
+TEST(RenderControlTest, ADeferredViewerRefusesANonLitModeAndKeepsItsPicture)
 {
     HostedControl host;
     auto*         control = host.control();
     ASSERT_NE(control, nullptr);
 
-    vn::appfw::gui::ViewerOptions options; // 预设：延迟（宿主写的就是它，链只是它的实现）
-    options.path = vn::graphics::ShadingPath::Deferred;
-    ASSERT_TRUE(control->setViewerOptions(options));
+    vn::appfw::gui::PipelineRecipe recipe; // 宿主要的是延迟画面
+    recipe.path = vn::graphics::ShadingPath::Deferred;
+    ASSERT_TRUE(control->setRecipe(recipe));
     auto* pipeline = control->view()->chain();
     ASSERT_NE(pipeline, nullptr);
-    EXPECT_NE(pipeline->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr)
-        << "deferred = the chain draws a G-buffer";
-    EXPECT_NE(pipeline->target(vn::graphics::BuiltinPipeline::kGBufferTarget), nullptr) << "延迟链的输入是 G-buffer";
-    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Deferred) << "预设仍是宿主写的那个";
+    EXPECT_NE(pipeline->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr) << "deferred = it draws a G-buffer";
+    EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Deferred);
 
-    // 非 Lit 档：延迟链表达不了它（没有几何趟可改）⇒ 换档就是**重建**，链变前向、G-buffer 退场。
-    ASSERT_TRUE(control->setShadingMode(vn::graphics::ShadingMode::Unlit));
+    // 非 Lit 档：延迟链表达不了它 ⇒ **拒绝**，请求、链、样式都不动（请求与画面不许各说各的）。
+    vn::intrusive_ptr<vn::graphics::PassChain> held(pipeline);
+    EXPECT_FALSE(control->setShadingMode(vn::graphics::ShadingMode::Unlit));
+    EXPECT_EQ(control->view()->chain(), held.get()) << "a refusal rebuilds nothing";
+    EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Lit) << "and becomes nothing";
+    EXPECT_NE(held->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr) << "still the deferred picture";
+
+    // 换到前向后，同一档是一次声明 diff：链还是那一条，画面的意思变了。
+    recipe.path = vn::graphics::ShadingPath::Forward;
+    ASSERT_TRUE(control->setRecipe(recipe));
     auto* forward = control->view()->chain();
     ASSERT_NE(forward, nullptr);
-    EXPECT_NE(forward, pipeline) << "重建了：链不一样了";
-    EXPECT_EQ(forward->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr)
-        << "forward = it draws no G-buffer";
+    EXPECT_EQ(forward->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr) << "forward = no G-buffer";
+    vn::intrusive_ptr<vn::graphics::PassChain> forward_held(forward);
+    EXPECT_TRUE(control->setShadingMode(vn::graphics::ShadingMode::Unlit));
+    EXPECT_EQ(control->view()->chain(), forward_held.get()) << "a style change never builds";
     EXPECT_EQ(forward->shadingMode(), vn::graphics::ShadingMode::Unlit);
-    EXPECT_EQ(forward->target(vn::graphics::BuiltinPipeline::kGBufferTarget), nullptr) << "非 Lit 档不需要 G-buffer";
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Unlit) << "运行期那一档要记进预设";
+    EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Unlit) << "and is remembered";
 
-    // 同一条（前向）链上表达得了的另一档：零重建 —— 预设跟着走（否则下次读-改-写会把旧档带回来）。
-    auto held = vn::intrusive_ptr<vn::graphics::PassChain>(forward);
-    EXPECT_TRUE(control->setShadingMode(vn::graphics::ShadingMode::Wireframe));
-    EXPECT_EQ(control->view()->chain(), held.get()) << "同一条链上换档不该重建";
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Wireframe);
-
-    // 选回 Lit：链能表达它，但请求要的是延迟 ⇒ 建回延迟，且 G-buffer 回来。
-    EXPECT_TRUE(control->setShadingMode(vn::graphics::ShadingMode::Lit));
-    auto* deferred = control->view()->chain();
-    ASSERT_NE(deferred, nullptr);
-    EXPECT_NE(deferred->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr)
-        << "请求说了算：回到延迟";
-    EXPECT_NE(deferred->target(vn::graphics::BuiltinPipeline::kGBufferTarget), nullptr);
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
+    // 同一份 recipe 再送一次：什么都不做（幂等）。
+    EXPECT_TRUE(control->setRecipe(recipe));
+    EXPECT_EQ(control->view()->chain(), forward_held.get());
 }
 
 // 构造只组装：`new RenderControl()` 返回时**没有** attach（状态停在 Pending），配置写在它之后的同步代码里；// 第一拍兜底才 attach ——
@@ -923,14 +917,14 @@ TEST(RenderControlTest, TheViewerDrawsTheAreaFromItsRequest)
     const int sessions_before = host.stub()->initialize_calls; // 设备 = 会话：换请求不该多一个设备
 
     // 一条请求：要坐标轴、不要读数。它建的链就采纳在视图上（并仍然是这块区的呈现）。
-    vn::appfw::gui::ViewerOptions wanted;
-    wanted.gizmo = true;
-    ASSERT_TRUE(viewer->setViewerOptions(wanted));
+    vn::appfw::gui::PipelineRecipe wanted;
+    wanted.gizmo_overlay = true;
+    ASSERT_TRUE(viewer->setRecipe(wanted));
     auto* pipeline = control->view()->chain();
     ASSERT_NE(pipeline, nullptr);
     EXPECT_NE(obj_cast<vn::graphics::AxisGizmo>(pipeline->overlayContent(vn::graphics::BuiltinPipeline::kGizmoRole)), nullptr) << "请求要的是坐标轴";
     EXPECT_EQ(obj_cast<vn::graphics::FpsOverlay>(pipeline->overlayContent(vn::graphics::BuiltinPipeline::kStatsRole)), nullptr) << "请求没有读数这一档";
-    EXPECT_EQ(viewer->viewerOptions().gizmo, true) << "请求被记着：下一次重建从它开始";
+    EXPECT_EQ(viewer->viewerOptions().recipe.gizmo_overlay, true) << "请求被记着：下一次重建从它开始";
     EXPECT_TRUE(viewer->isActive());
 
     // 一条链、一个设备：换请求是**同一个引擎**上重建，不是再来一份设备/会话。
@@ -1015,48 +1009,48 @@ TEST(RenderControlTest, ReleasingTheViewTakesItOutOfTheArea)
     EXPECT_FALSE(viewer->release(view.get())) << "已经不是查看器的视图了";
 }
 
-// 重建把运行期选择搬到新链（S7 的账，现在记在查看器的请求上）：档由请求记着（换档 = 改请求），两个 HUD 档的
-// 可见性读**活着那条链** —— 使用者关掉的读数不许因重建复活。
-TEST(RenderControlTest, ARebuildCarriesTheLiveChainsRuntimeChoices)
+// 重建把整份 STYLE 重放到新链（S7 的账，现在记在 `ViewStyle` 上）：关掉的读数由 style 记着（不是靠读活着的链），所以
+// 一次重建之后它仍然关着；没被动过的坐标轴照旧亮着。`N12`：style 是记忆，链只是当下。
+TEST(RenderControlTest, ARebuildReplaysTheWholeStyleOnTheNewChain)
 {
     HostedControl host;
     auto*         control = host.control();
     auto*         viewer  = control->viewer();
     ASSERT_NE(viewer, nullptr);
 
-    vn::appfw::gui::ViewerOptions options; // 延迟链 + 两个档都要：坐标轴 + 读数
-    options.path  = vn::graphics::ShadingPath::Deferred;
-    options.gizmo = true;
-    options.stats = true;
-    ASSERT_TRUE(control->setViewerOptions(options)); // 控件的老入口 = 作用于第一格
+    // 一条 recipe：两个 HUD 档都要；样式从默认开始（都显示）。
+    vn::appfw::gui::PipelineRecipe recipe;
+    recipe.gizmo_overlay = true;
+    recipe.stats_overlay = true;
+    ASSERT_TRUE(control->setRecipe(recipe));
     auto* first = control->view()->chain();
     ASSERT_NE(first, nullptr);
-    EXPECT_NE(first->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
     ASSERT_NE(obj_cast<vn::graphics::AxisGizmo>(first->overlayContent(vn::graphics::BuiltinPipeline::kGizmoRole)), nullptr);
     ASSERT_NE(obj_cast<vn::graphics::FpsOverlay>(first->overlayContent(vn::graphics::BuiltinPipeline::kStatsRole)), nullptr);
 
-    // 运行期：把读数关掉（零重建的开关）。
-    ASSERT_TRUE(first->setPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole, false));
+    // 运行期：把读数关掉（零重建的一行声明）。
+    vn::appfw::gui::ViewStyle style = control->viewerOptions().style;
+    style.show_stats                = false;
+    ASSERT_TRUE(control->setStyle(style));
+    EXPECT_EQ(control->view()->chain(), first) << "a style change never builds";
+    EXPECT_FALSE(first->isPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole));
 
-    // 结构变化（非 Lit 档：延迟链表达不了它）⇒ 重建 —— 关掉的读数必须跟着走，没动过的坐标轴照旧亮着。
+    // 一次重建（recipe 变了）⇒ 整份 style 被重放：读数仍然关着，坐标轴仍然亮着。
     vn::intrusive_ptr<vn::graphics::PassChain> held(first);
-    ASSERT_TRUE(viewer->setShadingMode(vn::graphics::ShadingMode::Unlit));
+    recipe.samples = 1; // 任何 recipe 字段都行：这里换一条 recipe 的声明
+    recipe.shadows = false;
+    ASSERT_TRUE(control->setRecipe(recipe));
     auto* rebuilt = control->view()->chain();
     ASSERT_NE(rebuilt, nullptr);
-    ASSERT_NE(rebuilt, held.get()) << "延迟链表达不了这一档 ⇒ 换档就是重建（链变前向）";
-    EXPECT_EQ(rebuilt->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
+    ASSERT_NE(rebuilt, held.get()) << "recipe 变了就得重建";
     EXPECT_TRUE(rebuilt->isPassEnabled(vn::graphics::BuiltinPipeline::kGizmoRole)) << "没被动过的档照旧亮着";
     EXPECT_FALSE(rebuilt->isPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole)) << "使用者关掉的读数不许跟着重建回来";
+    EXPECT_EQ(control->viewerOptions().style.show_stats, false) << "记忆在 style 里，不在链上";
 
-    // 档记在**请求**里：下一次从请求重建照样是那一档，运行期选择照样跟着搬。
-    EXPECT_EQ(viewer->viewerOptions().mode, vn::graphics::ShadingMode::Unlit);
-    EXPECT_EQ(viewer->viewerOptions().path, vn::graphics::ShadingPath::Deferred);
-    ASSERT_TRUE(viewer->setViewerOptions(viewer->viewerOptions()));
-    auto* again = control->view()->chain();
-    ASSERT_NE(again, nullptr);
-    ASSERT_NE(again, held.get());
-    EXPECT_EQ(again->shadingMode(), vn::graphics::ShadingMode::Unlit);
-    EXPECT_FALSE(again->isPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole)) << "重建读的是活着的链，不是请求里的字段";
+    // 同一份 recipe 再送一次是空操作。
+    vn::intrusive_ptr<vn::graphics::PassChain> rebuilt_held(rebuilt);
+    ASSERT_TRUE(control->setRecipe(recipe));
+    EXPECT_EQ(control->view()->chain(), rebuilt_held.get()) << "同一份 recipe 不重建";
 }
 
 // 两格的路由与焦点（S8）已随多格一起下线；控件仍然向**设备**要这个窗口的目标，区持有它、引擎在帧尾经它呈现。
@@ -1111,14 +1105,14 @@ TEST(RenderControlTest, TheViewerOptionsLayerMaskReachesTheContentPassesAndNotTh
     auto* engine  = control->engine();
     ASSERT_NE(viewer, nullptr);
     ASSERT_NE(engine, nullptr);
-    EXPECT_EQ(viewer->viewerOptions().layer_mask, vn::graphics::kAllLayers) << "默认不选层：一切照旧";
+    EXPECT_EQ(viewer->viewerOptions().recipe.layer_mask, vn::graphics::kAllLayers) << "默认不选层：一切照旧";
 
-    vn::appfw::gui::ViewerOptions wanted;
-    wanted.layer_mask = 1u << 1;
-    wanted.gizmo      = true; // 两个 HUD 档，用来钉"内容选择不碰 UI"
-    wanted.stats      = true;
-    ASSERT_TRUE(viewer->setViewerOptions(wanted));
-    EXPECT_EQ(viewer->viewerOptions().layer_mask, 1u << 1) << "请求被记着：下一次重建从它开始";
+    vn::appfw::gui::PipelineRecipe wanted;
+    wanted.layer_mask   = 1u << 1;
+    wanted.gizmo_overlay = true; // 两个 HUD 档，用来钉"内容选择不碰 UI"
+    wanted.stats_overlay = true;
+    ASSERT_TRUE(viewer->setRecipe(wanted));
+    EXPECT_EQ(viewer->viewerOptions().recipe.layer_mask, 1u << 1) << "请求被记着：下一次重建从它开始";
 
     std::size_t content_passes = 0;
     std::size_t hud_passes     = 0;

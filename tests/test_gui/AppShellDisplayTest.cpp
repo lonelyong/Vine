@@ -293,31 +293,40 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
     ASSERT_TRUE(commands.registerCommand<vn::app_shell::ToggleShadowsCommand>(vn::String(vn::app_shell::kShadowsCommand)));
     ASSERT_TRUE(commands.registerCommand<vn::app_shell::ToggleAntiAliasingCommand>(vn::String(vn::app_shell::kAntiAliasingCommand)));
 
-    // A shading mode changes only the FEATURE dimension: the pipeline stays Forward.
+    // A SHADING MODE IS THE STYLE HALF: the recipe keeps the forward path, and the chain restates one pass.
     const auto to_flat = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeFlatCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(to_flat.status(), vn::appfw::CommandStatus::Success) << to_flat.message().as_std_str();
-    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Forward);
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Flat);
+    EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Forward);
+    EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Flat);
     EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Flat));
 
-    // Deferred is a PIPELINE switch: it clamps the mode to Lit (the only mode that path shades) and the shading
-    // features stop being available.
+    // A DEFERRED PICTURE CANNOT CARRY A NON-LIT MODE: the request is REFUSED (nothing changes), so the picture never
+    // becomes a request that disagrees with what is drawn - the class the `effectivePath` repair used to hide.
+    auto* const chain_before     = scene_view->chain();
+    const auto  refused_deferred = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineDeferredCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(refused_deferred.status(), vn::appfw::CommandStatus::Failed) << "the pair is refused, not repaired";
+    EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Forward) << "nothing changed";
+    EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Flat);
+    EXPECT_EQ(scene_view->chain(), chain_before) << "and nothing was rebuilt";
+
+    // THE ORDERED PATH A USER TAKES: back to Lit, then Deferred - one restatement, and the G-buffer is the evidence.
+    const auto to_lit = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeLitCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(to_lit.status(), vn::appfw::CommandStatus::Success) << to_lit.message().as_std_str();
     const auto to_deferred = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineDeferredCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(to_deferred.status(), vn::appfw::CommandStatus::Success) << to_deferred.message().as_std_str();
-    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Deferred);
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
+    EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Deferred);
+    EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Lit);
     EXPECT_NE(scene_view->chain()->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
     EXPECT_TRUE(vn::app_shell::isCurrentRenderPath(vn::graphics::ShadingPath::Deferred));
     EXPECT_FALSE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit))
-        << "the deferred pipeline is not the forward Lit feature";
+        << "the deferred picture is not the forward mode group";
 
-    // A shading mode is a feature of the forward pipeline: the manager refuses it (greyed button) and the body has
-    // the same guard for a direct caller. The request is unchanged.
+    // THE MODE BUTTONS ARE GREYED BECAUSE THE CHAIN SAYS SO (asked, not restated): a full-screen picture has no geometry
+    // to shade, so a direct caller is refused with the same fact and nothing changes.
     const auto refused_flat = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeFlatCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(refused_flat.status(), vn::appfw::CommandStatus::NotApplicable);
-    EXPECT_NE(refused_flat.message().as_std_str().find("forward"), std::string::npos) << "the refusal names the pipeline";
-    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Deferred);
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
+    EXPECT_NE(refused_flat.message().as_std_str().find("Forward"), std::string::npos) << "the refusal names the path";
+    EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Lit);
 
     const auto greyed_flat = commands.commandAvailability(
         vn::String(vn::app_shell::kShadingModeFlatCommand),
@@ -325,29 +334,31 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
     EXPECT_FALSE(greyed_flat.available) << "the button is greyed before the click";
     EXPECT_EQ(greyed_flat.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
 
-    // Back to Forward: the feature dimension becomes available again (the mode is Lit until it is changed).
+    // ANTI-ALIASING IS A FORWARD FEATURE AND THE BUTTON SAYS SO (its field's own precondition, read by the command).
+    const auto greyed_aa = commands.commandAvailability(
+        vn::String(vn::app_shell::kAntiAliasingCommand),
+        vn::appfw::makeCommandContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
+    EXPECT_FALSE(greyed_aa.available) << "a deferred picture cannot be multisampled";
+
+    // Back to Forward: the style group becomes expressible again, and both feature buttons WORK.
     const auto to_forward = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineForwardCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(to_forward.status(), vn::appfw::CommandStatus::Success) << to_forward.message().as_std_str();
-    EXPECT_EQ(control->viewerOptions().path, vn::graphics::ShadingPath::Forward);
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Lit);
+    EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Forward);
     EXPECT_TRUE(vn::app_shell::isCurrentRenderPath(vn::graphics::ShadingPath::Forward));
 
     const auto flat_again = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeFlatCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(flat_again.status(), vn::appfw::CommandStatus::Success) << flat_again.message().as_std_str();
-    EXPECT_EQ(control->viewerOptions().mode, vn::graphics::ShadingMode::Flat);
+    EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Flat);
 
-    // The two planned features exist as goals: visible, greyed, and explained (never silently doing nothing).
+    // S8: the shadows button is a RECIPE field - one restatement, and the request says what the picture now is.
     const auto shadows = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadowsCommand), vn::appfw::gui::resolveCommandTarget(&window));
-    EXPECT_EQ(shadows.status(), vn::appfw::CommandStatus::NotApplicable);
-    EXPECT_NE(shadows.message().as_std_str().find("Not implemented"), std::string::npos) << "the button says it is planned";
+    EXPECT_EQ(shadows.status(), vn::appfw::CommandStatus::Success) << shadows.message().as_std_str();
+    EXPECT_FALSE(control->viewerOptions().recipe.shadows);
 
+    // S9: and so is anti-aliasing - the picture target exists once the count is above 1.
     const auto anti_aliasing = commands.executeCommandAndWait(vn::String(vn::app_shell::kAntiAliasingCommand), vn::appfw::gui::resolveCommandTarget(&window));
-    EXPECT_EQ(anti_aliasing.status(), vn::appfw::CommandStatus::NotApplicable);
-    EXPECT_NE(anti_aliasing.message().as_std_str().find("Not implemented"), std::string::npos);
-
-    const auto greyed_shadows = commands.commandAvailability(
-        vn::String(vn::app_shell::kShadowsCommand),
-        vn::appfw::makeCommandContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
-    EXPECT_FALSE(greyed_shadows.available) << "a planned feature is greyed, not clickable-but-dead";
-    EXPECT_EQ(greyed_shadows.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
+    EXPECT_EQ(anti_aliasing.status(), vn::appfw::CommandStatus::Success) << anti_aliasing.message().as_std_str();
+    EXPECT_EQ(control->viewerOptions().recipe.samples, 4);
+    EXPECT_NE(scene_view->chain()->target(vn::String(vn::graphics::BuiltinPipeline::kPictureTarget)), nullptr)
+        << "the multisampled picture is a target the chain owns";
 }

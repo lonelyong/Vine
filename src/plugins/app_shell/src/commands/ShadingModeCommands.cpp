@@ -121,6 +121,11 @@ vn::async::Task<vn::appfw::CommandResult> DisplayCommand::execute(vn::appfw::Com
     if (control == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, noAreaDetail());
     }
+    // THE SAME GUARD availability() EVALUATED: a direct caller (a script, a test) gets the greyed button's answer
+    // rather than a failed call, and the body never states a choice the live chain cannot honour.
+    if (!availableOn(*control)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, unavailableDetail());
+    }
     if (!apply(*control)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, refusedDetail());
     }

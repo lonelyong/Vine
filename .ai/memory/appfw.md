@@ -405,6 +405,35 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - Batches: B1 `T93` (a shared program factory), B2 `T95`, B3 `T94`, B4 delete the repair, B5 `ViewStyle` +
   `canExpress`, B6 `PipelineRecipe`, B7 ownership + truth, B8 the command layer + `S8` / `S9`.
 
+## Display split landed (2026-12-03, batches B1-B8)
+
+- `B1` every built-in program factory holds a `static const` handle (one object per text, process-wide):
+  `fullscreenCopyProgram` keys on (attachment, channels). Pin: `EmbeddedShadersTest.EveryBuiltInProgramIsOneObjectPerText`.
+  One trap the ADR predicted: a static handed out as an `intrusive_ptr` must be owned by the static, and the identity
+  has to be process-wide because the vk cache is keyed by the description pointer.
+- `B2` `PlanScope { Merge, Replace }` on `applyPlan(plan, owner, scope)`; `PassChain`'s commit passes `Replace` (its rows
+  ARE the shape). Pin: `PlanTest.AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose`.
+- `B3` the viewer builds with the VIEW as `owner` (rows restate in place, dropped rows leave). **Deviation**: still a
+  new chain object in that scope, not a restatement into one held chain - same observable contract, no consumer of
+  chain identity.
+- `B4` `BuiltinPipeline::effectivePath` and `BuiltinPipelineDesc::mode` deleted; the shadow pass follows the recipe field
+  and no longer the mode (a chain styled Unlit keeps its map and does not sample it). `PassChain::canExpress(mode)` is
+  the ask `setShadingMode` used to answer by writing.
+- `B5`-`B7` `ViewOptions.hpp` is now `PipelineRecipe` (row/target existence, shape, `layer_mask`) + `ViewStyle`
+  (`mode`, `show_gizmo`, `show_stats`) + `ViewerOptions` as the construction pair with NO live setter. `Viewer` keeps
+  the chain it built, so `setRecipe` can refuse a host's picture and `setStyle` can decide to remember or not.
+  `setStyle` writes the stored style only for a chain the viewer built (a host chain's mode reads through it, and the
+  ribbon's provider reads the LIVE chain, falling back to the request).
+- `B8` `StyleCommand` / `RecipeCommand` (one `choose` each, an outcome carried), availability asks `canExpress` and the
+  field's own precondition; `toggle_shadows` / `toggle_anti_aliasing` are real (`recipe.shadows`, `recipe.samples`).
+- Trap met twice this session: a `namespace {` opened at the top of a file that already had a helper namespace closed
+  early compiles into "unknown type `intrusive_ptr`" at the first public function - read the file's brace balance
+  before inserting.
+- Tests that changed name/meaning: `ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt` ->
+  `ADeferredViewerRefusesANonLitModeAndKeepsItsPicture`; `ARebuildCarriesTheLiveChainsRuntimeChoices` ->
+  `ARebuildReplaysTheWholeStyleOnTheNewChain`; the two deferred/non-Lit geometry tests became one refusal test; the
+  shadow test now pins the recipe field.
+
 ## EventBus
 
 - Admission and the stop handshake live in one type, `StopGate` (`EventBus.cpp`): `Ticket` admits a call,

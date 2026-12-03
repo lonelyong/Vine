@@ -406,9 +406,10 @@ the recipe answers in exactly one way per path.
   is why the shadow map (which IS sampled) still resolves (`2.7`).
 - **Deferred**: REFUSED (`engine.recipe.samples_refused_on_deferred_path`, build answers null). Geometry is rasterised
   ONCE into the G-buffer and the lighting pass is full-screen, so resolving the G-buffer would average COMPUTED colours
-  rather than shade per sample. A Deferred request that a non-Lit mode builds FORWARD (`effectivePath`) is a forward
-  picture and IS multisampled - the refusal follows the path that is built, not the one that was named. The deferred
-  answers to edge smoothing are a 2x SSAA composite or a post-process filter (backlog `S9`).
+  rather than shade per sample. The refusal follows the recipe's PATH, and nothing else does: a shading mode no longer
+  changes what a request assembles (`B4` deleted the request-to-path repair), so "Deferred + a non-Lit mode" is a
+  REFUSED request rather than a forward picture that could be multisampled. The deferred answers to edge smoothing are
+  a 2x SSAA composite or a post-process filter (backlog `S9`).
 - **The device is asked first, and for every term of the shape**: a count above `Capabilities::limits.max_samples`
   (`engine.recipe.samples_above_limit`) and an extent above `Limits::max_target_extent`
   (`engine.recipe.extent_above_limit`) are refused at BUILD time, each carrying its requested / supported pair, because

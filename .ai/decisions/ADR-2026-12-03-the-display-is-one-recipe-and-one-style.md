@@ -1,6 +1,6 @@
 # ADR-2026-12-03: a display request is one recipe and one style
 
-- Status: accepted (2026-12-03). **Not implemented**: the landing is staged as `B1`-`B8` in "Implementation status".
+- Status: accepted and **implemented** (2026-12-03, batches `B1`-`B8`; see "Implementation status").
 - Date: 2026-12-03
 - Revised (2026-12-03, the same day, before any implementation): the split is founded on WHAT A VALUE OWNS - the axis
   every peer draws - and "a change costs a build" is its corollary, not its axiom. See "What the field does".
@@ -223,39 +223,41 @@ SHAPE. Sample-count device limits stay the build's refusal; the UI does not dupl
 - `appfw-render-view.md` §2.2 and §5.2 - the goal "a run-time switch rebuilds nothing" and the requirement "setting
   the same `ViewerOptions` again is idempotent", neither met today.
 
-## Implementation status
+## Implementation status (landed, 2026-12-03)
 
-Not started (2026-12-03). The batches are ordered so each one is independently testable and the cost claims are
-measured before the public API moves.
+All eight batches are in, each with its own test:
 
-1. **B1 - stable built-in programs** (`T93`). One object per built-in program text, made by ONE shared factory (a
-   `ProgramLibrary` / an interning `ShaderProgram` factory), not by eight function-local statics: a static handed out as
-   an `intrusive_ptr` must own itself or it is freed twice, it can never be evicted by `releaseContent`, and the
-   backend's key is by description pointer, so the identity has to be process-wide. Acceptance: switching a mode twice
-   leaves `program_builds` unchanged; a build adds only the programs it newly names.
-2. **B2 - a scoped replace** (`T95`). `applyPlan(plan, owner)` gains the replace form (remove that owner's rows the
-   plan does not name, then upsert), because a scoped upsert never removes. Acceptance: a recipe that drops a pass
-   leaves no row behind, and the rows it keeps are the same nodes.
-3. **B3 - the viewer holds and reuses its chain** (`T94`). The recipe is restated into the chain the viewer owns, in
-   the VIEW's scope, instead of building a new chain and adopting it. Acceptance: a recipe change keeps the pass rows
-   and adds no `pipeline_builds`; `SceneView::setChain` takes the scope's rows back when a DIFFERENT chain replaces it.
-4. **B4 - delete the repair**: `BuiltinPipeline::effectivePath` and `BuiltinPipelineDesc::mode` go; the pass set is
-   decided by recipe fields only (a shadow pass no longer depends on the mode). Acceptance: `Lit`/`Flat`/`Unlit` never
-   build, and no build path can produce a chain that disagrees with a request.
-5. **B5 - `ViewStyle` + `setStyle` + `PassChain::canExpress`**, replayed on every build. Acceptance: a style change
-   never builds; a refused style change changes nothing; a rebuild carries the mode and the overlay visibilities
-   together (`ARebuildCarriesTheLiveChainsRuntimeChoices` rewritten).
-6. **B6 - `PipelineRecipe` + `setRecipe`** (validate, then one scoped replace); `ViewerOptions` becomes the
-   construction pair and loses its live setter. Acceptance: idempotence including before the first attach;
-   `Deferred + Flat` refused; a refusal changes nothing.
-7. **B7 - ownership and truth**: the recipe verbs refuse while a host presents its own pass or holds its own chain; a
-   style verb through a host chain answers without writing the viewer's style, and the checked state reads the chain.
-   Acceptance: `AHostPassTakesTheAreaAndTheViewerStandsDown` and the `AppShellDisplayTest` host-chain case, extended.
-8. **B8 - the command layer** (`StyleCommand` / `RecipeCommand` with outcomes), then **`S8` and `S9`**, one `choose`
-   each.
+1. **`B1` - one object per built-in program text** (was `T93`). Each factory in `BuiltinShaders.cpp` holds its own
+   `static const` handle, so the backend's description-pointer cache is hit on every later build and mode switch;
+   `fullscreenCopyProgram` keys on (attachment, channels). Pinned by
+   `EmbeddedShadersTest.EveryBuiltInProgramIsOneObjectPerText` (identity, and that a different statement is still a
+   different program).
+2. **`B2` - a scoped replace** (was `T95`). `PlanScope { Merge, Replace }` on `applyPlan(plan, owner, scope)`; phase 1
+   removes the owner's unnamed rows only under `Replace`. `PassChain`'s commit states its whole row set, so it passes
+   `Replace`. Pinned by `PlanTest.AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose`.
+3. **`B3` - the view's scope for a rebuild** (was `T94`). The viewer builds with the VIEW as `owner`, so rows restate
+   in place and a removed pass leaves; `~SceneView` takes the scope's rows back. **Deviation from the plan**: the
+   builder still assembles a NEW chain object in that scope instead of restating into the one the viewer held. The
+   observable contract is the same (the engine updates (owner, name) in place and `Replace` removes the rest), and it
+   keeps one builder; what it gives up is chain-identity, which nothing reads.
+4. **`B4` - the repair deleted**. `BuiltinPipeline::effectivePath` and `BuiltinPipelineDesc::mode` are gone; the pass
+   set follows recipe fields only, so a chain styled Unlit keeps the shadow pass its recipe declared (the waste is
+   documented where `shadows` is). Tests: `ADeferredPictureRefusesANonLitModeAndKeepsItsChain`,
+   `AShadowPassFollowsTheRecipeAndNotTheShadingMode`.
+5. **`B5` - `ViewStyle` + `setStyle` + `PassChain::canExpress`.** A style change is one declaration diff per field and
+   can be refused; `canExpress` is the ask `setShadingMode` answered by writing.
+6. **`B6` - `PipelineRecipe` + `setRecipe`**, `ViewerOptions` as the construction pair with no live setter. The pair is
+   validated before anything is replaced, so a Deferred recipe with a non-Lit style is refused and changes nothing
+   (`RenderControlTest.ADeferredViewerRefusesANonLitModeAndKeepsItsPicture`).
+7. **`B7` - ownership and truth.** The recipe verbs refuse while a host presents its own pass or holds its own chain;
+   a style verb through a host chain answers without writing the viewer's style; a checked state reads the live chain
+   and falls back to the request.
+8. **`B8` - the command layer.** `StyleCommand` / `RecipeCommand` carry one `choose` each and an outcome; availability
+   asks the live chain (`PassChain::canExpress`) and the field's own precondition; `PlannedFeatureCommand` and
+   `RenderPipelineCommand::Dimension` are deleted, and `toggle_shadows` / `toggle_anti_aliasing` are real. Pinned by
+   `AppShellDisplayTest.ThePipelineAndItsFeaturesAreSeparateSwitches`.
 
-Documentation to update as each batch lands: `appfw-render-view.md` (the feature statuses F7-F9),
-`../design/appfw-ribbon.md` (the Render tab's two command families), `../design/graphics-architecture.md` (the
-`effectivePath` row of the public-interface table goes with `B4`), `../design/graphics-rendering.md` (`shadows` /
-`samples` reachable through the viewer, and the forward-build sentence in the deferred section), and
-`docs/guides/graphics.md` (the Render tab's behaviour).
+Documents that moved with it: `appfw-render-view.md` (§2.1-2.7, F1-F9, C1-C10, R1-R9, N9-N13, D7-D13, T1-T13, §9),
+`graphics-architecture.md` (the `effectivePath` row), `graphics-rendering.md` (the forward-build sentence),
+`appfw-ribbon.md` and `docs/guides/graphics.md` (the two command families). Backlog `T93` / `T94` / `T95` and `S8` are
+closed; `S9` is down to the Deferred edge-smoothing question.
