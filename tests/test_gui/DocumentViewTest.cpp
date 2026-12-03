@@ -271,11 +271,16 @@ class TwoPaneView final : public vn::appfw::gui::DocumentView, public vn::appfw:
     }
 
     /**
-     * @return 用户最后在里面干活的那一块（框架只搬家，不猜）。
+     * @return 用户最后在里面干活的那一块的画面请求（框架只搬家，不猜）。
      */
-    vn::appfw::gui::RenderControl* renderControl() const override
+    vn::appfw::gui::Viewer* viewer() const override
     {
-        return panes_[active_];
+        return panes_[active_]->viewer();
+    }
+
+    void requestFrame() override
+    {
+        panes_[active_]->requestFrame();
     }
 
     /**
@@ -321,9 +326,9 @@ TEST(DocumentViewTest, The3DAreaIsAnAbilityInterface)
     TwoPaneView panes(document, book);
     auto*       area = dynamic_cast<vn::appfw::gui::View3D*>(&panes);
     ASSERT_NE(area, nullptr);
-    EXPECT_EQ(area->renderControl(), panes.pane(0));
+    EXPECT_EQ(area->viewer(), panes.pane(0)->viewer());
     panes.usePane(1);
-    EXPECT_EQ(area->renderControl(), panes.pane(1));
+    EXPECT_EQ(area->viewer(), panes.pane(1)->viewer());
 }
 
 TEST(DocumentViewTest, ATypeHasOneViewAndAnEmptyOrNullRegistrationIsRefused)
@@ -545,7 +550,7 @@ TEST(DocumentViewTest, AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast)
     EXPECT_EQ(vn::appfw::gui::targetView(first_target), view);
     auto* first_area = dynamic_cast<vn::appfw::gui::View3D*>(vn::appfw::gui::targetView(first_target));
     ASSERT_NE(first_area, nullptr) << "视图实现了 3D 区接口";
-    EXPECT_EQ(first_area->renderControl(), view->pane(0)) << "命令从目标拿到的就是视图当前那一块";
+    EXPECT_EQ(first_area->viewer(), view->pane(0)->viewer()) << "命令从目标拿到的就是视图当前那一块";
 
     // 用户换到第二块：视图改自己的指针，下一次派发的目标随之改答 —— 框架代码一行没动。
     view->usePane(1);
@@ -553,7 +558,7 @@ TEST(DocumentViewTest, AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast)
     EXPECT_EQ(vn::appfw::gui::targetView(second_target), view) << "仍然是同一个视图";
     auto* second_area = dynamic_cast<vn::appfw::gui::View3D*>(vn::appfw::gui::targetView(second_target));
     ASSERT_NE(second_area, nullptr);
-    EXPECT_EQ(second_area->renderControl(), view->pane(1)) << "另一块窗格不会让命令改错东西";
+    EXPECT_EQ(second_area->viewer(), view->pane(1)->viewer()) << "另一块窗格不会让命令改错东西";
 }
 
 // ============ 多文档：tab 与浮动 ============

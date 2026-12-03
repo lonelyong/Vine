@@ -72,13 +72,21 @@ class DemoView final : public vn::appfw::gui::DocumentView, public vn::appfw::gu
     void deactivate() override;
 
     /**
-     * @brief `gui::View3D` 的实现：本视图只有一个窗格，就是它自己的渲染控件。
+     * @brief `gui::View3D` 的实现：本视图只有一个窗格，画面请求与一帧请求都转给它自己的控件。
      *
-     * @return 控件；生命周期与本视图相同。
+     * @return 请求对象；生命周期与本视图相同，永不为空。
      */
-    vn::appfw::gui::RenderControl* renderControl() const override
+    vn::appfw::gui::Viewer* viewer() const override
     {
-        return control_;
+        return control_->viewer();
+    }
+
+    /**
+     * @brief 请本视图的控件画一帧（合并到它下一次绘制；离屏时是空操作）。
+     */
+    void requestFrame() override
+    {
+        control_->requestFrame();
     }
 
   private:

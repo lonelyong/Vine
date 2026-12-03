@@ -55,6 +55,7 @@ path, and because that is how every renderer splits it (`2.5`).
 
 **The fast layer** (`RenderControl` / `Viewer`): `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` / `release(view)` / `view()` / `isActive()` / `takeArea()`.
 `ViewerOptions` is the construction pair `{PipelineRecipe, ViewStyle}` and has NO live setter. `PipelineRecipe` states what the chain is made of: `path`, `shadows`, `samples`, `gizmo_overlay` / `stats_overlay` (existence), `offscreen_width/height`, `layer_mask`. `ViewStyle` states `mode` and `show_gizmo` / `show_stats` (visibility).
+A command reaches this layer through the ability, not through the widget: `gui::View3D` answers the borrowed `Viewer` and a frame request, and the control's forwards above are the convenience layer for hosts that already hold the widget (2.10).
 
 **The low level** (the graphics SDK): `BuiltinPipeline::build(engine, desc)` for one of the two built-in pictures, or a `PassChain` of the host's own (`addPass` / `apply`); then `view()->setChain(chain)`, `surface()->present(pass)`, `view()->setManipulator(...)`.
 
@@ -101,6 +102,20 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 - **What it is**: `PassChain::canExpress(mode)` reads the BUILT picture pass (`DrawKind::Scene`); `BuiltinPipeline::canExpress(path, mode)` reads the DESCRIPTION side, and `BuiltinPipeline::canSample(path, samples)` does the same for the other structural fact a control greys (a deferred picture cannot be multisampled). A viewer asks the description side before it replaces anything - asking the chain would mean building it, and the build restates the VIEW's rows; a ribbon greys a button by asking the same pair of predicates (`isCurrentShadingMode`, `ToggleAntiAliasingCommand`).
 - **Why**: each pair rule was copied into the layer above it - the viewer's own `path == Forward`, the AA button's own precondition - so the host layer encoded graphics facts that the builder and the chain already answer (`G1` / `G2`). The two answers are tied by tests (T14 for modes, T16 for samples), which is where they have to meet again if a recipe ever grows a geometry pass on the deferred path, or a sample count the deferred path can carry.
 - **Boundary**: `canExpress` / `canSample` are the ASKS; the WRITE is `setStyle` / `setRecipe` (and the build's own refusal), and a write refuses by the same rule. The command layer's availability asks (a greyed button must not write, `D12`); the device's sample ceiling is a different question, answered at build time with the requested / supported pair.
+
+### 2.10 The ability answers the picture request, not the widget (G1, G14)
+
+- What: `gui::View3D` (`View3D.hpp`) answers two facts: `viewer()` - the borrowed `Viewer` that owns the recipe and the
+  style, never null - and `requestFrame()` - the presenting area's frame request. A command reads or restates the
+  request through `Viewer` and asks the ability for a frame; it never names a `RenderControl`.
+- Why: a display command's job is exactly those two facts, and the request is widget-free (`ViewerOptions` / `Viewer`),
+  so handing out the control made every command depend on Qt and made the ability unanswerable by a headless host. The
+  payload now matches the ability's contract (`G14`), and the picture vocabulary stays on one type (`G1`) - see
+  `../decisions/ADR-2026-12-03-the-view-ability-answers-the-picture-request.md`.
+- Boundary: `RenderControl` keeps `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` as the fast
+  layer for hosts that hold the widget; the command layer uses `viewer()` + `requestFrame()` only. The frame request
+  stays with the presentation (surface, event loop, coalescing), never on `Viewer`. Moving `Viewer` / `ViewerOptions` /
+  `View3D` out of `appfw/gui` into a Qt-free seam is a later move, trigger-gated in `../backlog/appfw-cli.md` (T17).
 
 ## 3. Features
 
@@ -199,7 +214,8 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `engine()` / `view()` / `viewer()` / `surface()` | borrowed, the control owns them | `view()` is null after `release` |
-| `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` | forwarded to `Viewer` | see F2/F3; the pair is read as a value, never written as one |
+| `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` | forwarded to `Viewer` | see F2/F3; the pair is read as a value, never written as one; the command layer reaches the same request through `View3D` (2.10) |
+| `requestFrame()` | asks for one frame on the next drawing beat; several requests merge; a no-op while off screen | the `View3D` ability forwards here |
 | `init()` / `initAsync()` | synchronous, idempotent attach | `initAsync()` never suspends |
 | `state()` / `failureReason()` | `Pending` / `Presenting` / `Failed` | `failureReason` non-empty ⟺ `Failed` |
 | `renderFrame()` / `fitToScreen()` | render on demand / frame the content | must not push the state to `Presenting` before the attach |
@@ -333,6 +349,8 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | D11 | One `ViewStyle` enum per combination | Combinatorial: shadows and samples multiply it, and a new axis renumbers it. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
 | D12 | The command layer computing the rebuild/live split | The rule moves into every UI, and asking the chain by writing to it reports a diagnostic while the button is greyed - so the ASK (`PassChain::canExpress`) is the API, not a table. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
 | D13 | Keeping `ViewerOptions` as a live setter over the pair | A third configuration surface that has to decide which half the caller changed, so the dispatch rule lands in the framework (`G7`); the aggregate stays an input (construction) and the two verbs are the live entries. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
+| D14 | Keep `View3D::renderControl()` as the ability's payload | Commands depend on a QWidget and a headless picture cannot answer the ability; the payload contradicts the ability's contract (`G2` / `G14`). | `../decisions/ADR-2026-12-03-the-view-ability-answers-the-picture-request.md` |
+| D15 | `View3D` exposes the request verbs itself | A second spelling of one request on the view; two implementations can disagree about the same picture (`G1`). | `../decisions/ADR-2026-12-03-the-view-ability-answers-the-picture-request.md` |
 
 ## 8. Tests and Acceptance
 
@@ -354,6 +372,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | T14 | the builder's answer for a description and the chain's answer for the picture it built agree, for every mode on both paths | `TheBuildersModeAnswerAgreesWithTheChainItBuilds` |
 | T15 | a mode and the rows beside it are one statement; a row this chain does not state refuses the whole set | `AModeAndTheRowsBesideItAreOneStatement` |
 | T16 | the samples ask agrees with what the build does, for both paths and both counts | `TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses` |
+| T17 | the 3D ability answers the request and a frame request; the widget is not part of it | `DocumentViewTest.The3DAreaIsAnAbilityInterface` (two panes), `AppShellDisplayTest` (commands drive the picture) |
 
 ## 9. Status and Evolution
 
@@ -363,6 +382,9 @@ F1-F9 are landed. The request is two values - a `PipelineRecipe` a change restat
 `Viewer` holds the chain it built (so `ownsPicture()` can answer "is the picture still mine"), and `SceneView` adopts it.
 A follow-up batch (2026-12-03, after `B1`-`B8`) made the style statement one plan (2.8, `T15`) and moved the
 coherence ask to the builder's side of the rule (2.9, `T14`); the deferred-AA gap is still backlog `S9`.
+A further batch (2026-12-03) made `gui::View3D` answer the request (`viewer()`) and a frame request instead of handing
+out the `RenderControl`; the display commands no longer name a widget
+(`../decisions/ADR-2026-12-03-the-view-ability-answers-the-picture-request.md`, plugin ABI 20u).
 
 ### 9.2 Known gaps / backlog
 
@@ -380,6 +402,7 @@ New code uses the interface of §4 only.
 `ViewerOptions` is `{recipe, style}`: a read is `viewerOptions().recipe.path` / `.style.mode`, and a Deferred request carrying a non-Lit mode is a refusal instead of a forward build.
 The aggregate has no live setter (`D13`): `setRecipe` / `setStyle` are the two live entries and the pair is stated at construction. `setShadingMode` keeps its name as the one-line `setStyle`; `setViewerOptions` is withdrawn. `BuiltinPipelineDesc::mode` and `BuiltinPipeline::effectivePath` are removed with it (`B4`), so a direct `BuiltinPipeline::build` caller states a coherent request too.
 A host that read `viewerOptions().mode` while a HOST chain was live must read the chain's own `shadingMode()`: the viewer's stored style describes the picture it built, not the host's.
+`gui::View3D` lost `renderControl() const` and gained `viewer()` + `requestFrame()`; every view that derives it is rebuilt (plugin ABI 20u). `RenderControl` keeps its request forwards for hosts that hold the widget; commands use the ability → `Viewer`.
 
 ## 10. References
 

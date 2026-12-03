@@ -2,8 +2,8 @@
 
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
-#include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/View3D.hpp>
+#include <vine/appfw/gui/Viewer.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/SceneView.hpp>
@@ -14,12 +14,18 @@ namespace vn::app_shell
 namespace
 {
 
-/// The 3D area a target presents through, or nullptr when its view has none. View3D::renderControl() never returns
-/// null, so a null answer means exactly "this view has no 3D area".
-vn::appfw::gui::RenderControl* renderControlOf(const vn::appfw::CommandTarget& target)
+/// The picture a target presents, or nullptr when its view has no 3D area. View3D::viewer() never returns null, so a
+/// null answer means exactly "this view has no 3D area".
+vn::appfw::gui::View3D* pictureOf(const vn::appfw::CommandTarget& target)
 {
-    auto* area = dynamic_cast<vn::appfw::gui::View3D*>(vn::appfw::gui::targetView(target));
-    return area != nullptr ? area->renderControl() : nullptr;
+    return dynamic_cast<vn::appfw::gui::View3D*>(vn::appfw::gui::targetView(target));
+}
+
+/// The request object of the target's picture, or nullptr when its view has none.
+vn::appfw::gui::Viewer* viewerOf(const vn::appfw::CommandTarget& target)
+{
+    auto* picture = pictureOf(target);
+    return picture != nullptr ? picture->viewer() : nullptr;
 }
 
 /// The one sentence for "the target view has no 3D area" (availability and the body say the same thing).
@@ -40,16 +46,17 @@ vn::String noGeometryDetail()
     return vn::appfw::translate("app_shell", "This shading mode needs a picture pass with geometry: a deferred picture has none (switch the pipeline to Forward first)");
 }
 
-/// The current window's 3D area (the checked-state providers have no target of their own: see `ShadingModeCommands.hpp`).
-vn::appfw::gui::RenderControl* currentControl()
+/// The current window's picture request (the checked-state providers have no target of their own: see the header).
+vn::appfw::gui::Viewer* currentViewer()
 {
-    return renderControlOf(vn::appfw::gui::resolveCommandTarget(vn::appfw::gui::MainWindow::current()));
+    return viewerOf(vn::appfw::gui::resolveCommandTarget(vn::appfw::gui::MainWindow::current()));
 }
 
 /// Asks the LIVE CHAIN whether it can express @p mode; nothing draws before the first build, so the request stands.
-bool chainCanExpress(const vn::appfw::gui::RenderControl& control, vn::graphics::ShadingMode mode)
+bool chainCanExpress(const vn::appfw::gui::Viewer& viewer, vn::graphics::ShadingMode mode)
 {
-    const vn::graphics::PassChain* const chain = control.view()->chain();
+    const vn::graphics::SceneView* const view  = viewer.view();
+    const vn::graphics::PassChain* const chain = view != nullptr ? view->chain() : nullptr;
     return chain == nullptr || chain->canExpress(mode);
 }
 
@@ -67,11 +74,11 @@ VN_OBJECT_META_IMPL(ToggleAntiAliasingCommand, vn::appfw::Command)
 
 bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
 {
-    auto* control = currentControl();
-    if (control == nullptr) {
+    auto* viewer = currentViewer();
+    if (viewer == nullptr) {
         return false;
     }
-    const vn::appfw::gui::ViewerOptions options = control->viewerOptions();
+    const vn::appfw::gui::ViewerOptions options = viewer->viewerOptions();
     // THE MODE GROUP IS THE PICTURE THAT CAN EXPRESS A MODE: a full-screen picture (the deferred one) expresses only
     // `Lit` and no mode button is checked there - the pipeline button is. Flat is the representative mode that needs
     // a geometry pass, so the ask is the builder's own rule instead of a copy of the path condition (`D9`).
@@ -80,7 +87,8 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
     }
     // WHAT THE PICTURE MEANS is the live chain's answer (so a host chain's mode reads correctly); before the first
     // build there is no chain, and the request is all there is.
-    if (const vn::graphics::PassChain* const chain = control->view()->chain(); chain != nullptr) {
+    const vn::graphics::SceneView* const view = viewer->view();
+    if (const vn::graphics::PassChain* const chain = view != nullptr ? view->chain() : nullptr; chain != nullptr) {
         return chain->shadingMode() == mode;
     }
     return options.style.mode == mode;
@@ -88,8 +96,8 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
 
 bool isCurrentRenderPath(vn::graphics::ShadingPath path)
 {
-    auto* control = currentControl();
-    return control != nullptr && control->viewerOptions().recipe.path == path;
+    auto* viewer = currentViewer();
+    return viewer != nullptr && viewer->viewerOptions().recipe.path == path;
 }
 
 vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::CommandContext& context) const
@@ -98,14 +106,14 @@ vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::Com
     if (!answer.available) {
         return answer;
     }
-    auto* control = renderControlOf(context.target);
-    if (control == nullptr) {
+    auto* viewer = viewerOf(context.target);
+    if (viewer == nullptr) {
         answer.available = false;
         answer.reason    = vn::appfw::CommandAvailabilityReason::NotApplicable;
         answer.detail    = noAreaDetail();
         return answer;
     }
-    if (!availableOn(*control)) {
+    if (!availableOn(*viewer)) {
         answer.available = false;
         answer.reason    = vn::appfw::CommandAvailabilityReason::NotApplicable;
         answer.detail    = unavailableDetail();
@@ -119,46 +127,51 @@ vn::async::Task<vn::appfw::CommandResult> DisplayCommand::execute(vn::appfw::Com
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "There is no execution context"));
     }
 
-    auto* control = renderControlOf(context->target());
-    if (control == nullptr) {
+    auto* picture = pictureOf(context->target());
+    if (picture == nullptr) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, noAreaDetail());
+    }
+    auto* viewer = picture->viewer();
+    if (viewer == nullptr) {
+        // The interface promises a request object; the belt keeps a misbehaving implementation from being dereferenced.
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, noAreaDetail());
     }
     // THE SAME GUARD availability() EVALUATED: a direct caller (a script, a test) gets the greyed button's answer
     // rather than a failed call, and the body never states a choice the live chain cannot honour.
-    if (!availableOn(*control)) {
+    if (!availableOn(*viewer)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, unavailableDetail());
     }
-    if (!apply(*control)) {
+    if (!apply(*viewer)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, refusedDetail());
     }
 
     // On-demand drawing: a change only edits the chain's state and produces no frame by itself. A REQUEST, not an
     // immediate draw: the frame lands on the next display-sync beat and several requests in one beat merge.
-    control->requestFrame();
+    picture->requestFrame();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, description());
 }
 
-bool StyleCommand::apply(vn::appfw::gui::RenderControl& control) const
+bool StyleCommand::apply(vn::appfw::gui::Viewer& viewer) const
 {
     // ONE DECLARATION DIFF: the command writes its field into the style the area states, and the viewer applies it to
     // whatever chain is live (one restate), never building anything.
-    vn::appfw::gui::ViewStyle style = control.viewerOptions().style;
+    vn::appfw::gui::ViewStyle style = viewer.viewerOptions().style;
     choose(style);
-    return control.setStyle(style);
+    return viewer.setStyle(style);
 }
 
-bool RecipeCommand::apply(vn::appfw::gui::RenderControl& control) const
+bool RecipeCommand::apply(vn::appfw::gui::Viewer& viewer) const
 {
     // ONE RESTATEMENT: the command writes its field into the recipe the area states; the viewer decides whether that
     // is a change at all (an equal recipe is nothing) and re-assembles in the view's scope when it is.
-    vn::appfw::gui::PipelineRecipe recipe = control.viewerOptions().recipe;
+    vn::appfw::gui::PipelineRecipe recipe = viewer.viewerOptions().recipe;
     choose(recipe);
-    return control.setRecipe(recipe);
+    return viewer.setRecipe(recipe);
 }
 
-bool SetShadingLitCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool SetShadingLitCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    return chainCanExpress(control, vn::graphics::ShadingMode::Lit);
+    return chainCanExpress(viewer, vn::graphics::ShadingMode::Lit);
 }
 
 vn::String SetShadingLitCommand::unavailableDetail() const
@@ -166,9 +179,9 @@ vn::String SetShadingLitCommand::unavailableDetail() const
     return noGeometryDetail();
 }
 
-bool SetShadingFlatCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool SetShadingFlatCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    return chainCanExpress(control, vn::graphics::ShadingMode::Flat);
+    return chainCanExpress(viewer, vn::graphics::ShadingMode::Flat);
 }
 
 vn::String SetShadingFlatCommand::unavailableDetail() const
@@ -176,9 +189,9 @@ vn::String SetShadingFlatCommand::unavailableDetail() const
     return noGeometryDetail();
 }
 
-bool SetShadingUnlitCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool SetShadingUnlitCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    return chainCanExpress(control, vn::graphics::ShadingMode::Unlit);
+    return chainCanExpress(viewer, vn::graphics::ShadingMode::Unlit);
 }
 
 vn::String SetShadingUnlitCommand::unavailableDetail() const
@@ -186,9 +199,9 @@ vn::String SetShadingUnlitCommand::unavailableDetail() const
     return noGeometryDetail();
 }
 
-bool SetShadingNormalsCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool SetShadingNormalsCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    return chainCanExpress(control, vn::graphics::ShadingMode::Normals);
+    return chainCanExpress(viewer, vn::graphics::ShadingMode::Normals);
 }
 
 vn::String SetShadingNormalsCommand::unavailableDetail() const
@@ -196,9 +209,9 @@ vn::String SetShadingNormalsCommand::unavailableDetail() const
     return noGeometryDetail();
 }
 
-bool SetShadingWireframeCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool SetShadingWireframeCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    return chainCanExpress(control, vn::graphics::ShadingMode::Wireframe);
+    return chainCanExpress(viewer, vn::graphics::ShadingMode::Wireframe);
 }
 
 vn::String SetShadingWireframeCommand::unavailableDetail() const
@@ -206,9 +219,9 @@ vn::String SetShadingWireframeCommand::unavailableDetail() const
     return noGeometryDetail();
 }
 
-bool SetPipelineForwardCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool SetPipelineForwardCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    static_cast<void>(control);
+    static_cast<void>(viewer);
     return true; // a forward picture is always assemblable; a refusal names its own reason
 }
 
@@ -217,9 +230,9 @@ vn::String SetPipelineForwardCommand::unavailableDetail() const
     return vn::String();
 }
 
-bool SetPipelineDeferredCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool SetPipelineDeferredCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    static_cast<void>(control);
+    static_cast<void>(viewer);
     return true; // a Deferred recipe refuses a non-Lit style itself, with the library's sentence
 }
 
@@ -228,9 +241,9 @@ vn::String SetPipelineDeferredCommand::unavailableDetail() const
     return vn::String();
 }
 
-bool ToggleShadowsCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool ToggleShadowsCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
-    static_cast<void>(control);
+    static_cast<void>(viewer);
     return true; // a shadow map is a photo of the content: every path can declare or drop it
 }
 
@@ -239,12 +252,12 @@ vn::String ToggleShadowsCommand::unavailableDetail() const
     return vn::String();
 }
 
-bool ToggleAntiAliasingCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
+bool ToggleAntiAliasingCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
     // THE BUILDER'S ASK ABOUT THE COUNT THIS CLICK WOULD STATE: the deferred path refuses multisampling (the build
     // says so with its own sentence), so the button asks that rule instead of restating it - and asking about the
     // NEXT count keeps the answer right in both directions of the toggle.
-    vn::appfw::gui::PipelineRecipe next = control.viewerOptions().recipe;
+    vn::appfw::gui::PipelineRecipe next = viewer.viewerOptions().recipe;
     choose(next);
     return vn::graphics::BuiltinPipeline::canSample(next.path, static_cast<std::uint32_t>(next.samples));
 }

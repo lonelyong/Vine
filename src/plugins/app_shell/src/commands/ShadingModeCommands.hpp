@@ -13,7 +13,7 @@
 namespace vn::appfw::gui
 {
 
-class RenderControl;
+class Viewer;
 
 } // namespace vn::appfw::gui
 
@@ -68,8 +68,8 @@ bool isCurrentRenderPath(vn::graphics::ShadingPath path);
  * - A REFUSAL IS CARRIED: the verb can answer no (a mode the picture cannot express, a declaration diff landing inside
  *   a frame), and the command reports it as a failure with the graphics layer's own sentence rather than claiming
  *   success.
- * - After a successful change the command requests one frame (`RenderControl::requestFrame()`): the control draws on
- *   demand, so a change only edits the chain's state and produces no frame by itself.
+ * - After a successful change the command requests one frame (`View3D::requestFrame()`): the area draws on demand, so
+ *   a change only edits the chain's state and produces no frame by itself.
  */
 class DisplayCommand : public vn::appfw::Command
 {
@@ -89,12 +89,12 @@ class DisplayCommand : public vn::appfw::Command
 
   protected:
     /**
-     * @brief Answers whether @p control can honour this choice right now.
+     * @brief Answers whether @p viewer can honour this choice right now.
      *
-     * @param control The target's 3D area.
+     * @param viewer The target's picture request.
      * @return true when the verb this command uses would be accepted.
      */
-    virtual bool availableOn(const vn::appfw::gui::RenderControl& control) const = 0;
+    virtual bool availableOn(const vn::appfw::gui::Viewer& viewer) const = 0;
 
     /**
      * @brief The sentence a greyed button carries (what the missing thing needs).
@@ -104,19 +104,19 @@ class DisplayCommand : public vn::appfw::Command
     virtual vn::String unavailableDetail() const = 0;
 
     /**
-     * @brief States this choice on @p control.
+     * @brief States this choice on @p viewer.
      *
-     * @param control The target's 3D area.
+     * @param viewer The target's picture request.
      * @return false when the graphics layer refused it (nothing changed).
      */
-    virtual bool apply(vn::appfw::gui::RenderControl& control) const = 0;
+    virtual bool apply(vn::appfw::gui::Viewer& viewer) const = 0;
 };
 
 /// A choice of what the picture MEANS: one declaration diff on the live chain, never a build.
 class StyleCommand : public DisplayCommand
 {
   protected:
-    bool apply(vn::appfw::gui::RenderControl& control) const final;
+    bool apply(vn::appfw::gui::Viewer& viewer) const final;
 
     /**
      * @brief Writes this command's field(s) into @p style.
@@ -130,7 +130,7 @@ class StyleCommand : public DisplayCommand
 class RecipeCommand : public DisplayCommand
 {
   protected:
-    bool apply(vn::appfw::gui::RenderControl& control) const final;
+    bool apply(vn::appfw::gui::Viewer& viewer) const final;
 
     /**
      * @brief Writes this command's field(s) into @p recipe.
@@ -153,7 +153,7 @@ class SetShadingLitCommand : public StyleCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::ViewStyle& style) const override
     {
@@ -174,7 +174,7 @@ class SetShadingFlatCommand : public StyleCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::ViewStyle& style) const override
     {
@@ -195,7 +195,7 @@ class SetShadingUnlitCommand : public StyleCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::ViewStyle& style) const override
     {
@@ -216,7 +216,7 @@ class SetShadingNormalsCommand : public StyleCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::ViewStyle& style) const override
     {
@@ -237,7 +237,7 @@ class SetShadingWireframeCommand : public StyleCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::ViewStyle& style) const override
     {
@@ -258,7 +258,7 @@ class SetPipelineForwardCommand : public RecipeCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::PipelineRecipe& recipe) const override
     {
@@ -279,7 +279,7 @@ class SetPipelineDeferredCommand : public RecipeCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::PipelineRecipe& recipe) const override
     {
@@ -300,7 +300,7 @@ class ToggleShadowsCommand final : public RecipeCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::PipelineRecipe& recipe) const override
     {
@@ -321,7 +321,7 @@ class ToggleAntiAliasingCommand final : public RecipeCommand
     }
 
   protected:
-    bool availableOn(const vn::appfw::gui::RenderControl& control) const override;
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
     vn::String unavailableDetail() const override;
     void choose(vn::appfw::gui::PipelineRecipe& recipe) const override
     {

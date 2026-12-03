@@ -753,9 +753,14 @@ class RibbonProbeView final : public guifw::DocumentView, public guifw::View3D {
         return this;
     }
 
-    guifw::RenderControl* renderControl() const override
+    guifw::Viewer* viewer() const override
     {
-        return control_;
+        return control_->viewer();
+    }
+
+    void requestFrame() override
+    {
+        control_->requestFrame();
     }
 
   private:

@@ -132,6 +132,18 @@
  * result instead of guessing with `any_cast`. The context vtable grew - a class plugins call into but do not
  * implement - and every plugin is rebuilt with the header.
  *
+ * 19u: asking for a command's parameters is one seam. `UserIO::readInputAsync(command, title, sets)` was appended (the
+ * base implementation is the console prompt loop; a windowed host overrides it with the generated form), so a GUI host
+ * reaches the values through the seam instead of around it. `CommandParameter` gained `require_existing` and the
+ * `OutputFile` value of `CommandParameterKind` collapsed into `File` (the direction is picker policy, not a value
+ * kind), `CommandArguments` gained `setName()`, and `CommandFileFilter` / `file_filters` were removed. Appending the
+ * virtual kept the existing slots, and every plugin is rebuilt with the header.
+ *
+ * 20u: the 3D-picture ability answers the picture request, not the widget. `gui::View3D` lost `renderControl() const`
+ * and gained `viewer()` (a borrowed `gui::Viewer`, never null) and `requestFrame()`; a view returns the request object
+ * it presents and asks its area for a frame, so a command never names a control and a headless host can answer the
+ * same ability. Every plugin that derives `View3D` is rebuilt; the handshake refuses a binary built against 19u.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -141,7 +153,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 19u
+#define VN_APPFW_PLUGIN_ABI_VERSION 20u
 
 VN_APPFW_NS_BEGIN
 

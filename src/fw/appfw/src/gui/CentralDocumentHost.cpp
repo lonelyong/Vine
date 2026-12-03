@@ -794,7 +794,7 @@ void CentralDocumentHost::syncToCurrentDocument()
 
     // Exactly one activate()/deactivate() pair per current view. The host clears its current view before calling
     // deactivate() and sets it again after activate(), so a view never sees itself as "the one on screen" from inside
-    // those callbacks (see gui::View3D::renderControl(): the answer is not gated on activation).
+    // those callbacks (see gui::View3D::viewer(): the answer is not gated on activation).
     const bool switched = d->current_view != view;
     if (switched && d->current_view != nullptr) {
         DocumentView* const previous = d->current_view;

@@ -9,6 +9,7 @@
         <file alias="shading_normals.svg">icons/shading_normals.svg</file>
         <file alias="shading_unlit.svg">icons/shading_unlit.svg</file>
         <file alias="shading_wireframe.svg">icons/shading_wireframe.svg</file>
+        <file alias="shadows.svg">icons/shadows.svg</file>
         <file alias="show_commands.svg">icons/show_commands.svg</file>
         <file alias="show_config.svg">icons/show_config.svg</file>
         <file alias="show_documents.svg">icons/show_documents.svg</file>

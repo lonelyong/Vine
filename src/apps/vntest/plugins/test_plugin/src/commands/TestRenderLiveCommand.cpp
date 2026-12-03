@@ -7,8 +7,8 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
-#include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/View3D.hpp>
+#include <vine/appfw/gui/Viewer.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -76,11 +76,11 @@ VN_OBJECT_META_IMPL(TestRenderLiveCommand, vn::appfw::Command)
 
 vn::async::Task<vn::appfw::CommandResult> TestRenderLiveCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    // 目标就是派发解析出的那块 3D 区（`NeedsView` 已在命令体之前拒绝了没有它的情形）。
+    // 目标就是派发解析出的那幅画面（`NeedsView` 已在命令体之前拒绝了没有它的情形）。
     auto* view = context != nullptr ? vn::appfw::gui::targetView(context->target()) : nullptr;
     auto* area = dynamic_cast<vn::appfw::gui::View3D*>(view);
-    auto* rc   = area != nullptr ? area->renderControl() : nullptr;
-    if (rc == nullptr) {
+    auto* request = area != nullptr ? area->viewer() : nullptr;
+    if (request == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, String(u8"未找到主渲染视图"));
     }
 
@@ -91,7 +91,7 @@ vn::async::Task<vn::appfw::CommandResult> TestRenderLiveCommand::execute(vn::app
     }
 
     // Keep an owning reference so the content outlives the passes binding it.
-    auto scene = rc->view()->scene();
+    auto scene = request->view()->scene();
     auto base  = addDemoTriangle(scene.get(), vn::Colorf(0.8f, 0.2f, 0.2f, 1.0f), u8"live_base", Vec3d(0.0, 0.0, -4.0));
     auto mover = addDemoTriangle(scene.get(), vn::Colorf(0.2f, 0.4f, 0.9f, 1.0f), u8"live_mover", Vec3d(3.0, 0.0, -6.0));
 
@@ -119,7 +119,7 @@ vn::async::Task<vn::appfw::CommandResult> TestRenderLiveCommand::execute(vn::app
         const float c = static_cast<float>(t);
         base_mat->setBaseColor(vn::Colorf(0.5f + 0.5f * std::sin(c), 0.5f + 0.5f * std::sin(c + 2.1f), 0.5f + 0.5f * std::sin(c + 4.2f), 1.0f));
 
-        rc->renderFrame();
+        area->requestFrame();
     });
     s_timer->start(33);
 

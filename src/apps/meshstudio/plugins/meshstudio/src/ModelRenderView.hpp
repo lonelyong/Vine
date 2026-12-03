@@ -187,9 +187,10 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
  *    其余同预设；没人装就只有后端的常量填充，画面是一片平色），帧率读数由**控件的 recipe**声明
  *    （`control_->setRecipe(... .stats_overlay = true)`，尺寸与比例归链维护；同一份 recipe 再送一次是空操作）——
  *    读数归本视图，因为"这一份文档的帧率"就是这一块渲染面的帧率。
- *  - **回答"命令该作用在哪块区"**：本视图实现 `gui::View3D`，`renderControl()` 返回本视图自己的控件（本视图只有
- *    一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件（外壳的"显示模式"命令、`test_plugin` 的实时
- *    渲染演示）不必认识任何具体视图类，也不用去问窗口“谁是当前的”。
+ *  - **回答"命令该作用在哪块区"**：本视图实现 `gui::View3D`，`viewer()` 交回本视图控件的画面请求、
+ *    `requestFrame()` 请控件画一帧（本视图只有一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件
+ *    （外壳的"显示模式"命令、`test_plugin` 的实时渲染演示）不必认识任何具体视图类，也不用去问窗口“谁是当前的”，
+ *    更不依赖一个控件类型。
  *  - **点击选中**：本视图自己带一个拾取型操纵器（`ModelPickManipulator`：导航原样转发给轨道操纵器，另外把"点击"
  *    交回本视图），命中后由"几何叶子 → 模型节点"表反查到**模型节点索引**，把它画的全部叶子换成**高亮材质**（原来
  *    那份留着，落空或换选时原样还回去）。选择存的是**模型索引**而不是场景节点指针：场景每次内容变更都重建，指针
@@ -254,16 +255,36 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void deactivate() override;
 
     /**
-     * @brief 命令该作用于的那块 3D 区 —— 也就是本视图自己的渲染控件（本视图只有一个窗格）。
+     * @brief 本视图呈现的那幅画面：请求对象 + 一帧请求（`gui::View3D` 的能力实现）。
      *
      * @details
-     * - 这是 `gui::View3D` 的能力实现：命令在派发时解析出的目标就是本视图（见 ADR-2026-10-24-command-target.md），
-     *   拿到接口后再问这里；视图有多个窗格时在这里改答用户最后用的那一个，框架不用动。
-     * - 覆盖接口的查询，不是额外的状态：控件随本视图生灭，覆盖它只是把“哪一块”说出来。
+     * - 本视图只有一个窗格，所以两件事都直接转给它自己的控件：`viewer()` 交回控件的请求（`Viewer`），
+     *   `requestFrame()` 请控件画一帧。视图有多个窗格时在这里改答用户最后用的那一个，框架不用动。
+     * - 命令因此不认识控件类型：它读/改请求、要一帧，GUI 与无头宿主问的是同一个接口。
+     *
+     * @return 请求对象；生命周期与本视图相同，永不为空。
+     */
+    vn::appfw::gui::Viewer* viewer() const override
+    {
+        return control_->viewer();
+    }
+
+    /**
+     * @brief 请本视图的控件画一帧（合并到它下一次绘制；离屏时是空操作）。
+     */
+    void requestFrame() override
+    {
+        control_->requestFrame();
+    }
+
+    /**
+     * @brief 本视图自己的渲染控件（控件半边；命令走 `viewer()`，不经过它）。
+     *
+     * @note 这是具体视图给本产品/本视图用例的访问器，不是 `gui::View3D` 的能力：能力交回的是画面请求。
      *
      * @return 控件；生命周期与本视图相同。
      */
-    vn::appfw::gui::RenderControl* renderControl() const override
+    vn::appfw::gui::RenderControl* renderControl() const
     {
         return control_;
     }

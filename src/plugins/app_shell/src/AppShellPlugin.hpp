@@ -6,18 +6,24 @@ namespace vn::app_shell
 {
 
 /**
- * @brief App shell plugin: the product's standard UI and its base display commands.
+ * @brief The product's base application: the standard command catalogue, the standard UI and the startup beats.
  *
- * The plugin is a thin orchestrator: the Ribbon catalogue, the Backstage and the docks are built by AppShellUi, the
- * console-log routing (config item, config sync, sink) is owned by ConsoleLogRouter, and the display commands
- * (`set_shading_*`) live under `commands/` next to the shell's other commands.
- *
- * It owns the SHELL and no area: the standard catalogue (View / Plugins / Help), the docks, the console routing and
- * the application-level choices - which backend the process names, which document `--open` shows - which this class
- * makes in its own startup beats. A document brings its own view and render surface (one document, one view, its own
- * resources - appfw-document-model.md §7/§9), so the central area is the document host's and the content plugin owns
- * what it draws. The display commands are no exception: they own no view either, they drive whatever 3D area the
- * dispatch target answers through `gui::View3D`.
+ * @details
+ * - THE VOCABULARY IS THE SHELL'S (`G1`, `G5`): the commands under `commands/` - document lifecycle, display, console
+ *   and information - are product vocabulary (names, groups, texts, availability policy), so they live here and the
+ *   plugin manager registers them in every host. The framework owns the mechanism they run on and never the words
+ *   (appfw-app-hosts.md §2.17).
+ * - THE UI IS ONE HALF: AppShellUi builds the Ribbon catalogue, the Backstage and the docks; ConsoleLogRouter owns the
+ *   console-log routing; `load()` builds them only when the host provides `Widgets`, so a console host gets the
+ *   commands and none of the windows.
+ * - THE COMMANDS ASK FOR ABILITIES, NOT WIDGETS (`G14`): a display command states its choice through the view ability
+ *   the dispatch target answers (`gui::View3D`: the borrowed `Viewer` plus a frame request) and owns no area, so the
+ *   same commands can serve a headless render host without moving.
+ * - It owns the SHELL and no area: the standard catalogue (Render / Plugins / Help), the docks, the console routing
+ *   and the application-level choices - which backend the process names, which document `--open` shows - made in its
+ *   own startup beats. A document brings its own view and render surface (one document, one view, its own resources -
+ *   appfw-document-model.md §7/§9), so the central area is the document host's and the content plugin owns what it
+ *   draws.
  */
 class AppShellPlugin : public vn::appfw::Plugin {
     VN_OBJECT_META_DECL;
