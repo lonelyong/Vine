@@ -368,6 +368,24 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - `robotstudio` and `brepstudio` are product roots only; neither has a front end or plugin yet.
 
 
+## Display request: recipe and style (2026-12-03, decided)
+
+- `ViewerOptions` mixes two costs. The decided model (ADR-2026-12-03) is `PipelineRecipe` (`path` / `shadows` / `samples` /
+  off-screen sizes / `layer_mask` / overlay EXISTENCE; a change = one build) + `ViewStyle` (`mode` + overlay VISIBILITY;
+  a change never builds); `ViewerOptions` becomes `{recipe, style}`.
+- Verbs: `setRecipe` (differential, one build in the VIEW's scope), `setStyle` (one declaration diff, replayed by every
+  rebuild), `setViewerOptions` (routes by whether the recipe changed), `setShadingMode` (one-line `setStyle`).
+- Invariants: `style.mode != Lit => recipe.path == Forward` (an incoherent pair is refused, not repaired - this replaces
+  the `builtPath` idea and the ribbon's "two groups are exclusive" policy); the viewer builds only the chain it adopted
+  (a host `present(pass)` or `setChain(...)` makes the recipe verbs refuse); a rebuild passes the view as `owner` so rows
+  restate in place.
+- Two cost traps found 2026-12-03: built-in programs are new objects per call (`makeProgram`) and vk keys the program
+  cache by the description pointer, so even a mode switch recompiles; and `Viewer::buildPipeline` builds without `owner`,
+  so a rebuild is a new scope. Backlog `T93` / `T94` fix them before the display split moves the API.
+- Batches: B1 `T93`, B2 `T94`, B3 `ViewStyle`, B4 `PipelineRecipe` + coherence, B5 ownership, B6 the command layer
+  (`StyleCommand` / `RecipeCommand`), B7 `S8` + `S9`. Tests that change: `RenderControlTest.ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt`,
+  `ARebuildCarriesTheLiveChainsRuntimeChoices`, `AppShellDisplayTest`'s host-chain case.
+
 ## EventBus
 
 - Admission and the stop handshake live in one type, `StopGate` (`EventBus.cpp`): `Ticket` admits a call,
