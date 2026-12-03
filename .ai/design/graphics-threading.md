@@ -867,7 +867,7 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 - **Derivation-layer parallelism** (F11): done only when measurement shows "the select step takes more than the budget of a frame".
 - **Every entry that can run host code should hold a reference** (2.21): the frame interval does today; `applyPlan`'s
   refusals and `initialize()` report to a host sink with the engine on the stack and do not. No consumer has reported
-  it, and the rule is stated in 2.21's boundary rather than silently assumed.
+  it, and the rule is stated in 2.21's boundary rather than silently assumed. Owned by backlog `T91`.
 - **The public face has no readback of "which publication this frame drew"**: `FrameResult`'s target shape (`graphics-frame-pipeline.md` F12) will add
   `snapshot` / `view`; the present equivalent is `presentRecord().frame` plus the host's own `SceneSnapshotRef`.
 

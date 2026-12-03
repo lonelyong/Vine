@@ -4178,3 +4178,14 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Remaining**: every OTHER entry that can run host code (a sink report from `applyPlan`, `initialize`) still holds no
   reference - stated in 2.21's boundary and 9.2, no consumer yet.
 
+## R42-4 (statements) batch (2026-12-03): counts dropped, D32 stated, two gaps owned
+
+- `.ai/README.md` no longer prints any count (62/130 were wrong: 64/131); the page states that membership is the gate's
+  job and `check_design_docs.py` prints the totals. Do not add a count back - nothing recomputes it.
+- `RenderTarget::DepthFormat` documents what was only a backend comment: `D24` is depth+stencil on the shipped backend
+  (`readDepthImage` -> `Unsupported`), and `D32` renders as the 32-bit FLOAT format there, which is why
+  `decodeDepth`'s 4-byte path memcpys floats. `graphics-rendering.md` F2 says the same at the feature.
+- Backlog `T90` = no importer reports a source's up axis (glTF +Y in a Z-up world); `T91` = only the frame's entries
+  hold the engine alive (`applyPlan`'s refusals and `initialize()` do not). Both design pages link their row.
+- `F6` (`Camera::setPerspective` validation) is NOT done: it changes public behaviour and needs an explicit decision.
+

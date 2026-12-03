@@ -391,3 +391,13 @@ Migration and rollback, as the round requires:
   sink that released the engine returned. `test_graphics` 743/743, `test_vk` 295/295, ASan and TSan runs of the new
   cases clean, 20 gate entries green. The review's death-test requirement is replaced by three positive cases: with the
   declined abort, no message is what a host sees - the frame completes.
+- **2026-12-03 — `R42-4` landed for F7 / F8 / F9; F6 waits for a decision.** The index carries no counts any more
+  (`.ai/README.md` said 62 design pages and 130 ADRs where the tree holds 64 and 131): all eight numbers of that class
+  went, and the page now states why - membership is what the gate checks, and `check_design_docs.py` prints the totals.
+  `RenderTarget::DepthFormat` gained the doc block it never had: `D24` is depth+stencil on the shipped backend (so
+  `readDepthImage` answers `Unsupported`), and `D32` states its substitution - Vulkan has no unsigned 32-bit depth
+  format, so it renders as the float one, which is why `decodeDepth`'s 4-byte path reads float bits - with the same
+  sentence at `graphics-rendering.md` F2. The up-axis gap is backlog `T90` and 2.21's boundary gap is `T91`, so each
+  design page states the gap and the backlog owns the item. `F6` (`Camera::setPerspective` validating its range) changes
+  public behaviour on a call that is legal-looking today, so it is left for an explicit decision instead of being folded
+  into a statement sweep.

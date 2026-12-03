@@ -6,7 +6,8 @@ pages and notes live here. Closed, explicitly-not-doing and superseded material 
 module notes stay.
 
 **The index is machine-checked** (`scripts/check_ai_docs.py`): every `.md` under `.ai/` must be named
-here, and every name here must exist.
+here, and every name here must exist. **No count appears in this file** (review 42 `F7`): a number nothing
+recomputes drifts, so the index states membership only - `check_design_docs.py` prints the real totals on every run.
 **Writing**: conclusion first, history below; a current section that names something absent carries
 `<!-- drift-ok -->`.
 
@@ -21,13 +22,13 @@ applications** (`src/apps/vntest` → `vntest`, `src/apps/meshstudio` → `meshs
 module's own process half (e.g. `src/base/crash/handler`'s `CrashHandler.exe`) stays in the module and
 does not move into `src/apps/`.
 
-## design/ — the living design (62)
+## design/ — the living design
 
 Every design page has the same shape: **one-line purpose → design points (2.x) → features (F#) →
 public interface → caveats (N#) → rejected options (D#, one line + ADR link) → acceptance (T#) →
 related documents**.
 
-**graphics / vk / vsg (14)**
+**graphics / vk / vsg**
 - `graphics-architecture.md` — layering, device/window/engine/chain/view, a frame and scheduling.
 - `graphics-navigation.md` — the viewpoint and the picture: the manipulator's state model, one zoom (the wheel is a factor), the orthographic window as the parallel picture's scale, the first-person look, the pointer's pixel, the world conventions.
 - `graphics-scene.md` — nodes, state, collection, layers, view context, picking.
@@ -43,7 +44,7 @@ related documents**.
 - `graphics-threading.md` — the threading model (**living**): the content side publishes one immutable snapshot with `publish()` and the engine half only reads it; each of the two threads has one writer, the only payloads that cross the boundary are "the published value" and "the completion report", and the bytes are polled through two atomic revisions; the surface belongs to the content thread and the swapchain to the engine thread, and parallelism lives only in the pure values of the derive layer.
 - `vk-backend.md` — **the normative design of `gfx_backend_vk` (direct Vulkan)**: session / one frame / targets / content / memory pool / pipeline cache, `F1–F15` / `C1–C9` / `R1–R6` / `N1–N7` / `P1–P15` / `D1–D6` / `T1–T9`; §9.2 is its gap list.
 
-**appfw (20)**
+**appfw**
 - `appfw-startup-phases.md` — the three startup beats and the startup worker thread.
 - `appfw-startup-splash.md` — the splash frame and startup progress.
 - `appfw-render-surface.md` — render-surface lifetime and the platform fallback.
@@ -66,7 +67,7 @@ related documents**.
 - `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the product library both of them link (`vn::MeshStudioCore`: the operations `convert` / `simplify` / `generateNormals` / `smoothNormals`, `modelBounds` and `ModelDocument`), the Mesh ribbon tab, the structure panel (node tree, per-part visibility, size and selection readouts), selection as a model index, and the operation commands both front ends run.
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.
 
-**base and the rest (29)**
+**base and the rest**
 - `async-design.md` — the `src/base/async` design (three rules that must hold).
 - `base-crash.md` — crash reporting: `vn::Crash` assembly / report format / handler symbolisation and the crash window.
 - `base-progress.md` — progress primitives: one [0, 1] scale, the move-only reporting handle and the staged scope, coalesced notification, the destruction-order and restart traps, and what appfw adds on top.
@@ -97,7 +98,7 @@ related documents**.
 - `robotics-proximity-design.md` — Robotics proximity (interfaces, the VMR comparison, the FCL integration point).
 - `window-design.md` — the window module's cross-platform window context.
 
-## decisions/ — decision records (ADRs) (130)
+## decisions/ — decision records (ADRs)
 
 One ADR records one decision: background, options, decision, consequences, evidence. Status is
 `accepted` (or partly superseded, when a live half remains); the date is immutable; when a later ADR
@@ -805,7 +806,7 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   their state, both `whenAny` spellings refuse an empty list, `retry` stops retrying a cancellation, and the registration-failure
   plumbing is deleted with its false premise.
 
-## backlog/ — open work (20)
+## backlog/ — open work
 
 Only items that are **not done and have a trigger**; delete them when done, and delete them when the
 decision is not to do them (the reason goes into an ADR).
@@ -831,7 +832,7 @@ decision is not to do them (the reason goes into an ADR).
 - `loaders.md` — loaders open items (ownership and entry point for point-cloud I/O).
 - `meshstudio.md` — Mesh Studio open items (a GUI parameter form, edge-collapse simplification, save/undo, and
   a flow composed of child commands).
-## memory/ — module notes (14)
+## memory/ — module notes
 
 - `glossary.md` — **one spelling per concept**: the English code spelling ↔ the words the Chinese pages use, the retired spellings and the false friends; prose always uses the code spelling.
 - `graphics.md` — graphics / vsg live facts: mechanisms, criteria, traps and "why it was decided this way at the time".
@@ -848,7 +849,7 @@ decision is not to do them (the reason goes into an ADR).
 - `robotics-kinematics.md` — Robotics kinematics facts.
 - `robotics-proximity.md` — Robotics proximity facts.
 
-## bugs/ — bug records (81)
+## bugs/ — bug records
 
 Symptom / root cause / status / files involved / verification, one file per bug; a fixed record keeps
 its history marker, an unfixed one states its status.

@@ -449,7 +449,7 @@ area invents nothing).
 | # | Feature | Notes |
 |---|---|---|
 | F1 | Colour attachments | `attachColor(format)`; may be several (MRT / G-buffer). `format` is `channels x family` (nine values, 2.12): the 8-bit family reads back at one byte per channel, the float family renders and samples but is not read back yet. |
-| F2 | Depth attachment | `attachDepth(D16/D24/D32/D32F)`. |
+| F2 | Depth attachment | `attachDepth(D16/D24/D32/D32F)`; the values are a projection of precision, not a device-format mirror (see `RenderTarget::DepthFormat`). `D24` is depth+stencil on the shipped backend, so `readDepthImage` answers `Unsupported` for it (no plain depth copy exists). `D32` has no unsigned 32-bit spelling on that backend: it renders as the 32-bit FLOAT format, which is why the 4-byte depth readback decodes float bits (review 42 `F8`). |
 | F3 | Shared depth | `setDepthPromotion(false)` + `shareDepth(DepthView)`; the lender draws first, the borrower LOADs. |
 | F4 | Validity | At least one own attachment + a positive size; borrowed depth does not count as its own. |
 | F5 | Readback | `readColorImage` / `readDepthImage`, both take one `ImageRef` (it names "which image") and return `ColorReadback` / `DepthReadback` = `ReadbackResult<T>`: `status` (`Ok` / `Unsupported` / `NotReady` / `Invalid` / `Failed`) together with `values`, populated exactly on `Ok` (BC-41). `readColorImage(target, attachment = 0)` / `readDepthImage(target)` are short spellings of the same verbs (BC-16), and the byte-width tables answer a texel width or nothing (`colorBytesPerTexel` / `depthBytesPerTexel`; BC-42). |

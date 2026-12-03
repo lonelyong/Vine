@@ -71,11 +71,27 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
         RG32F,   // 32-bit float, two channels: a velocity buffer at full precision.
     };
 
+    /**
+     * @brief What a depth attachment stores: the precision, and which of the two number systems it uses.
+     *
+     * @details
+     * - A PROJECTION, NOT A DEVICE-FORMAT MIRROR (as ColorFormat is): `D24` is the one value whose device format
+     *   carries a second channel - the shipped backend pairs it with 8 stencil bits, so `readDepthImage` answers
+     *   `Unsupported` for it (there is no plain depth copy), and `depthBytesPerTexel` answers nothing.
+     * - `D32` MEANS "THE 32-BIT DEPTH THIS DEVICE HAS", AND THE SHIPPED BACKEND'S IS A FLOAT ONE: Vulkan has no
+     *   unsigned 32-bit depth format, so `D32` renders as that backend's `D32F` format - the two are one device format
+     *   there. The substitution is part of the contract, not an implementation detail (`G4`): `depthBytesPerTexel(D32)`
+     *   is 4 and `decodeDepth` reads those four bytes as a FLOAT, which is what a host comparing depth values gets.
+     *   A device with a normalized unsigned 32-bit depth would need its own spelling here; none the SDK drives has
+     *   one.
+     * - DEPTH IS COMPARED, NEVER COLOUR-MIXED: no transfer function, no resolve and no arithmetic treats a depth texel
+     *   as a colour, so a substitution costs precision only.
+     */
     enum class DepthFormat
     {
-        D16,  // 16-bit depth.
-        D24,  // 24-bit depth.
-        D32,  // 32-bit unsigned depth.
+        D16,  // 16-bit unsigned normalized depth.
+        D24,  // 24-bit unsigned normalized depth; the shipped backend pairs it with 8 stencil bits (no plain copy).
+        D32,  // 32-bit depth: the device's own 32-bit format - a FLOAT one on the shipped backend (see the note above).
         D32F, // 32-bit float depth.
     };
 

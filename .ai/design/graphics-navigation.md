@@ -244,7 +244,7 @@ shader sites are unchanged by it: no shader and no ABI was touched.
 - **No importer reports a source's stated up axis.** The world is Z-up (§2.9) and the engine converts nothing (`D5`,
   `D6`), so a Y-up source arrives exactly as authored - lying on its back until the host turns it, with no diagnostic
   saying why. A loader that reads a format which STATES its axis (glTF: +Y) should report it once. Trigger: the first
-  such asset in a Z-up scene.
+  such asset in a Z-up scene. Owned by backlog `T90`.
 - **No orthographic host in the tree.** The parallel picture's contract is now exact and tested, but no shipped host
   switches a camera's projection at run time. Trigger: the first host that offers an orthographic view.
 - **`ScrollEvent` has no "position known" bit.** A host that cannot state where the wheel turned leaves `x`/`y` at zero
