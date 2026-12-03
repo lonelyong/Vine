@@ -6,6 +6,7 @@
 #include <memory>
 
 #include <vine/String.hpp>
+#include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
@@ -38,7 +39,7 @@ TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
     auto* backstage = new guifw::Backstage(wnd.get());
     wnd->setBackstage(backstage);
 
-    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd);
+    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
     ASSERT_NE(pages.open, nullptr);
     ASSERT_NE(pages.export_page, nullptr);
     ASSERT_NE(pages.open_item, nullptr);
@@ -81,10 +82,27 @@ TEST(MeshStudioBackstageTest, WithdrawsOnlyItsOwnPages)
     shell_page->setProvider(u8"app_shell");
     backstage->addPage(shell_page);
 
-    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd);
+    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
     ASSERT_NE(pages.open, nullptr);
     vn::meshstudio::removeMeshStudioBackstage(*wnd, pages);
 
     EXPECT_EQ(backstage->numPages(), 1);
     EXPECT_EQ(backstage->pageAt(0), shell_page) << "the shell's page must survive a plugin unload";
+}
+
+TEST(MeshStudioBackstageTest, ACommandTheProductHidesGetsNoPage)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    vn::appfw::CommandPolicy policy;
+    policy.hidden = { vn::String(u8"export") };
+
+    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd, policy);
+    EXPECT_NE(pages.open, nullptr);
+    EXPECT_EQ(pages.export_page, nullptr) << "a page exists to hold its entry";
+    EXPECT_EQ(pages.export_item, nullptr);
+    EXPECT_NE(backstage->findPage(guifw::BackstagePageRole::Open), nullptr);
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Export), nullptr);
 }

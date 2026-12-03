@@ -144,20 +144,20 @@ void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
     // the document surface above, before this runs (apps-product-template.md 2.11).
     installInfoPanel(app, window);
     installStructurePanel(app, window);
-    installRibbon(window);
-    installBackstage(window);
+    installRibbon(app, window);
+    installBackstage(app, window);
 }
 
-void MeshStudioPlugin::installRibbon(vn::appfw::gui::MainWindow& window)
+void MeshStudioPlugin::installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     // The ribbon belongs to app_shell, which this plugin depends on; a host that built no ribbon leaves the tab
     // uninstalled, exactly like a host with no dock manager leaves the panels.
-    installMeshStudioRibbon(window);
+    installMeshStudioRibbon(window, app.commandPolicy());
 }
 
-void MeshStudioPlugin::installBackstage(vn::appfw::gui::MainWindow& window)
+void MeshStudioPlugin::installBackstage(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
-    backstage_pages_ = installMeshStudioBackstage(window);
+    backstage_pages_ = installMeshStudioBackstage(window, app.commandPolicy());
 }
 
 void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)

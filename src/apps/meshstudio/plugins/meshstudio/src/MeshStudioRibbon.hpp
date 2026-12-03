@@ -1,5 +1,12 @@
 #pragma once
 
+namespace vn::appfw
+{
+
+struct CommandPolicy;
+
+} // namespace vn::appfw
+
 namespace vn::appfw::gui
 {
 
@@ -24,9 +31,12 @@ namespace vn::meshstudio
  *   and Help tabs; the placement falls back to the end of the block if that anchor does not exist.
  * - Nothing is built in a host without widgets: the caller only calls this once it has a main window, and the
  *   plugin declares `app_shell` as a dependency so the shell's tabs exist first.
+ * - The product's command policy decides the surface: a command it does not show gets no button, and a tab left with
+ *   no group is not added (AppConfig::commands).
  *
  * @param window Main window whose ribbon receives the tab.
+ * @param policy Product command policy (see AppConfig::commands).
  */
-void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window);
+void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy);
 
 } // namespace vn::meshstudio

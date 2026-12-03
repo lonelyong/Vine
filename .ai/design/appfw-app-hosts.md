@@ -1,7 +1,7 @@
 # App host profiles and command availability
 
 > **Status**: draft
-> **Last verified**: 2026-12-01
+> **Last verified**: 2026-12-03
 > **Scope**: what an application declares about itself (host kind and capabilities), how plugins load and contribute without a whole-plugin gate, how a command declares and evaluates its availability (target presence, document type, host capability, interactive input; abilities are interfaces on the target), the product-level plugin policy, the CLI host leaf, and the contract every product under `src/apps/` follows. It does not cover the GUI shell, individual plugin behaviour or command bodies.
 > **Sources**: `Application.hpp`, `GuiApplication.hpp`, `AppConfig.hpp`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `Plugin.hpp`, `PluginManager.hpp`, `PluginManager.cpp`, `Command.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `UserIO.hpp`, `DocumentView.hpp`, `DocumentManager.hpp`, `tests/test_appfw`, `tests/test_gui`.
 > **Backlog**: `../backlog/appfw-cli.md`
@@ -61,13 +61,13 @@ Industry practice converges on three layers: a host descriptor (VS Code `engines
 
 ### 1.4 One-paragraph conclusion
 
-An application is a product declaration: identity, host profile, plugin policy and configuration persistence, plus one host leaf and one entry function. Plugins load in every host; their GUI and render contributions branch on `Application::hasCapability()`. A command declares `CommandRequirements` (target presence, document types, host capabilities, interactive input), and one evaluator answers the manager, the command binding and the CLI; a target's abilities are asked of the object itself (an interface it derives), and the command's `availability()` and `NotApplicable` remain the final authority for that dynamic half. The CLI is the third host leaf and a front end to `CommandManager`, not a second command system.
+An application is a product declaration: identity, host profile, plugin policy, command policy and configuration persistence, plus one host leaf and one entry function. Plugins load in every host; their GUI and render contributions branch on `Application::hasCapability()`. The product also decides what its command vocabulary IS: `CommandPolicy::excluded` keeps a name out of the registry whether it arrives as a command or as an alias, and `hidden` keeps a registered command off generated items, while the user's `commands.disabled` preference stays a third, reversible fact (`appfw-command-manager.md` §2.7). A command declares `CommandRequirements` (target presence, document types, host capabilities, interactive input), and one evaluator answers the manager, the command binding and the CLI; a target's abilities are asked of the object itself (an interface it derives), and the command's `availability()` and `NotApplicable` remain the final authority for that dynamic half. The CLI is the third host leaf and a front end to `CommandManager`, not a second command system.
 
 ## 2. Design Points
 
 ### 2.1 An app is a product declaration (G1, G6, G7)
 
-- What: `AppConfig` is the single product manifest; `AppInfo` carries the identity, `AppHost` the host profile, `product_id` the plugin domain, `PluginPolicy` the selection and `ConfigPersistence` the storage contract. A product's `main` builds that value, installs process-wide diagnostics, and calls `run()`.
+- What: `AppConfig` is the single product manifest; `AppInfo` carries the identity, `AppHost` the host profile, `product_id` the plugin domain, `PluginPolicy` the plugin selection, `CommandPolicy` the command surface and `ConfigPersistence` the storage contract. A product's `main` builds that value, installs process-wide diagnostics, and calls `run()`.
 - Why: boot order, plugin loading, command dispatch, configuration and teardown already belong to the framework. Copying them into every `main.cpp` means every future product re-implements the same six steps and one of them drifts.
 - Boundary: an app declares; the framework runs; a feature is a plugin. If an app needs new behaviour, the answer is a host leaf, a plugin or a framework extension point, not a private copy of the boot sequence. The installed-product conventions sit one layer above the framework: `src/apps/common` builds the shared manifest and runs the standard boot (`apps-product-template.md`), so a front end states what it is and calls one function.
 
@@ -176,6 +176,25 @@ The resolved profiles today and next:
 - Why: the ownership of a plugin - "this belongs to the test harness" - used to be a string in the plugin's build file and a second string in the product's, configured in unrelated scopes; no call could compare them, so a typo left either a plugin installing into a root nothing scans or a product root that silently became a plugin's private directory. The tree states the ownership instead of restating it, which removes the second string rather than checking it (G1), keeps a change next to the product it belongs to (G5), and makes the directory name the domain (G12).
 - Boundary: the directory decides ownership, not a keyword - `vn_add_plugin` refuses a `PRODUCT` that disagrees with an enclosing root, and gate `check_product_ids` refuses an in-tree `PRODUCT` naming a product this tree declares (T34). A *layer* (`base`, `fw`, `viz`, ...) is a library grouping and stays at `src/<layer>`; a product is the only `src/` entry that composes executables with plugins. Products do not nest, and a plugin that every product loads is not a product's content (it lives in `src/plugins`).
 
+### 2.17 The shell owns the base vocabulary; the framework owns the mechanism (G1, G5, G12)
+
+- What: `app_shell` is the product's base application. It owns the standard command catalogue (document, display,
+  console and information commands), the standard UI and the bindings from commands to Ribbon/Backstage entries, and
+  the startup beats (which backend the process names, which document `--open` shows). The framework owns the
+  mechanism those commands run on (`CommandManager`, `DocumentManager`, `ViewerOptions` / `Viewer`) and never the
+  vocabulary: no command is registered on the shell's behalf by `appfw`.
+- Why: a command is product vocabulary - its name, group, text and availability policy are the product's UX.
+  Registering the catalogue from the framework would make every host, fixture and future product inherit this tree's
+  words (G7) and move the shell's job into the framework (G8). Keeping it in the shell loses no availability: the
+  plugin loads in every host (§2.4), so a console host gets the same commands, and the GUI half stays behind
+  `hasCapability(Widgets)`.
+- Boundary: a display command depends on a host-neutral VIEW ABILITY - the request (`ViewerOptions`, `setRecipe` /
+  `setStyle`) and "draw one frame" - never on a widget. `gui::View3D` answers the borrowed `Viewer` and a
+  `requestFrame()`, so the commands name no control; the Qt-free placement of that seam (the three types live under
+  `appfw/gui` but carry no Qt type) is trigger-gated in `../backlog/appfw-cli.md` (T17), and moving the commands into
+  the framework is rejected (D27). The shell owns no content, document or render surface: a command whose subject is a
+  content plugin's document stays with that plugin.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -263,14 +282,14 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 
 | Plugin | Loads | GUI contributions | CLI contributions | Command requirements |
 | --- | --- | --- | --- | --- |
-| `app_shell` | every host | ribbon (including the Render tab and its shading buttons), dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none; the nine display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_*` placeholders) declare `NeedsView` only (any document type; the 3D area is their own `gui::View3D` cast) |
+| `app_shell` | every host | ribbon (including the Render tab and its shading buttons), dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none; the nine display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_*` placeholders) declare `NeedsView` only (any document type; the picture is their own `gui::View3D` cast, which answers the `Viewer` + a frame request) |
 | `demo_plugin` | every host | view, panel when `Widgets` / `Render` | document type, openers, commands | commands acting on a demo document declare `document_types = {"demo"}`; `open_demo` creates one and declares none |
 | `meshstudio` | its product (`meshstudio`) | view, panel when `Widgets` / `Render` | document type, openers, panel | opening commands declare none; the display commands it used to own now live in `app_shell` |
 | `gfx_backend_vk` | every host | backend factory registered | backend registered (unused without `Render`) | none |
 | `test_plugin` | every host | test commands | test commands | none; `NeedsView` where declared |
 
 - **Behaviour**: `app_shell` loads in every host; `load()` builds its GUI only with `Widgets`; `postLoad()` opens a command-line document only with a window; commands stay registered. `demo_plugin` registers its document type, openers and commands in every host and creates its view only with `Widgets` / `Render`. `meshstudio` registers the same facts inside the `meshstudio` product only (its root decides visibility, §2.14). No split into `model_core` / `demo_core` is required for this design.
-- **Boundary**: the shell owns the standard catalogue (Render / Plugins / Help), the docks, the console routing and the base display commands; it owns no content view or render surface. A document's view belongs to the content plugin that registered it (one document, one view, its own resources), and a display command owns no area either - it asks the dispatch target for `gui::View3D` and refuses when the cast fails.
+- **Boundary**: the shell is the product's base application (§2.17): it owns the standard catalogue (Render / Plugins / Help), the docks, the console routing, the standard command catalogue and the startup beats; it owns no content view or render surface. A document's view belongs to the content plugin that registered it (one document, one view, its own resources), and a display command owns no area either - it asks the dispatch target for the view ability and refuses when the cast fails.
 - **Constraints** (C2, C12): the guard is `Application::hasCapability()`; a contribution that cannot be optional is a separate plugin (or a packaging case), not a whole-plugin capability field.
 - **Requirements** (R12, R15): the CLI can load the shell and content plugins; the GUI still builds the shell and views.
 - **Acceptance** (T2, T6, T14, T20, T21, T22).
@@ -295,8 +314,8 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `AppConfig` | Product manifest | adds `host`, `plugins`, `config_persistence`, `product_id`; removes `load_plugins` and `persist_config` |
-| `Application` | Host and managers | adds `host()`, `hasCapability()`, `pluginPolicy()`, `configPersistence()`, `productId()`, and `started()` (the serving beat after the boot's progress sink is closed) |
+| `AppConfig` | Product manifest | adds `host`, `plugins`, `commands`, `config_persistence`, `product_id`; removes `load_plugins` and `persist_config` |
+| `Application` | Host and managers | adds `host()`, `hasCapability()`, `pluginPolicy()`, `commandPolicy()`, `configPersistence()`, `productId()`, and `started()` (the serving beat after the boot's progress sink is closed) |
 | `GuiApplication` | Windowed leaf | the builder ensures `Widgets` |
 | `PluginEntry` | Listing row | replaces `enabled` / `loaded` / `skipped` with `state`; adds `blocked_by`, `detail`, `domain`, `product_id`, `shadowed_by` |
 | `PluginRegistration` | installed.d row | adds `domain` and `product_id` |
@@ -304,7 +323,7 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 | `Command` | User operation | adds `requirements()` and `availability()` |
 | `CommandTarget` | What a dispatch acts on | carries the resolved document and view references only; no summary of what they can do |
 | `CommandInfo` | Listing row | adds cached `requirements` |
-| `CommandManager` | Command registry | adds `commandRequirements()`, `commandAvailability()` (declared + dynamic), `declaredCommandAvailability()` (declared only) and the `availabilityChanged` notification |
+| `CommandManager` | Command registry | adds `commandRequirements()`, `commandAvailability()` (declared + dynamic), `declaredCommandAvailability()` (declared only), the `availabilityChanged` notification, and the product-policy refusal in `registerCommand()` |
 | `DocumentView` | Document presentation | a subclass declares an ability by deriving the interface that names it; no kind label |
 | `vn_add_product` | CMake product target | `GUI` / `CONSOLE` selects the subsystem, `ID <id>` names the executable and the product plugin domain, the folder is `vine/apps`, and the install rule targets `CMAKE_INSTALL_BINDIR` |
 | `vn_add_plugin` | CMake plugin target | one entry point; optional `PRODUCT <id>` selects the product root, the install destination and the RUNPATH depth; `NO_INSTALL` writes no install rule for a fixture; output/install dir from the layout, not a target |
@@ -720,6 +739,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | D24 | Keep `src/apps` and `src/plugins` as separate layers and have each product plugin state `PRODUCT <id>` | The ownership is then a string in a directory that does not own it, and no call can compare the two strings; the tree can state the ownership instead of restating it (§2.16) (G1, G5, G12) | `../decisions/ADR-2026-11-30-a-products-plugins-live-in-its-directory.md` |
 | D25 | Reference the owning product by target (`PRODUCT_OF VnTest`) instead of by directory | Fixes the literal but leaves a product's content in a layer directory, so the composition is still invisible to a reader; a renamed or removed target breaks the reference at a distance (G5, G12) | `../decisions/ADR-2026-11-30-a-products-plugins-live-in-its-directory.md` |
 | D26 | Rename the `apps` directory to `products` | `src/apps` already *is* the product axis (the helper, the gate, three design pages); a rename is churn that adds no fact (G6, G8) | `../decisions/ADR-2026-11-30-a-products-plugins-live-in-its-directory.md` |
+| D27 | Register the shell's commands from the framework (`appfw`) so every host gets them without the plugin | Commands are product vocabulary: the framework would own the names, groups, texts and UX, every fixture and future product would inherit them, and the shell's job would move into the framework (G1, G7, G8, G12) | none |
 
 ## 8. Tests and Acceptance
 
@@ -775,6 +795,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 - A plugin whose static initialization cannot be host-neutral *and* whose metadata has to be computed at run time still needs a per-host deployment (§6.1); that is a packaging choice, not framework work.
 - A hard load-time host gate (for a plugin whose `load()` cannot be made host-neutral) is deferred until a consumer exists.
 - A declared capability-ID mirror remains deferred until a target-aware bulk listing needs structural ability filtering without per-command construction; document categories remain separately trigger-gated. See `T12` / `T13` in `../backlog/appfw-cli.md`.
+- The Qt-free placement of the render seam (`Viewer` / `ViewerOptions` / `View3D` carry no Qt type but live under `appfw/gui`) is trigger-gated: a headless host that must state the same display request without linking the GUI layer is the trigger. See `T17` in `../backlog/appfw-cli.md` and §2.17.
 
 ### 9.3 Compatibility and Migration
 
@@ -785,7 +806,8 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 - `PluginPolicy` is applied by the manager: `deny` refuses a name at every load, `allow` selects roots for a load set and pulls their dependencies, and `load = false` tells the boot not to run `loadAllAsync()` at all (an explicit `loadAll()` by a tool or a test is still allowed).
 - The shared roots are `<prefix>/plugins/vine` and the existing `installed.d`; the product roots are `<prefix>/plugins/vine/<product_id>` and `products/<product_id>/installed.d`. In-tree plugins are shared except `meshstudio`, which ships under `plugins/vine/meshstudio` for the meshstudio product; `tests/test_cli/product_plugin` covers the product domain in the CLI suite.
 - `app_shell` `load()` replaces `MainWindow::current()` as the primary guard with `hasCapability(Widgets)` (keeping the window check); `postLoad()` opens a command-line document only with a window. Its GUI commands add `host_capabilities = Widgets`.
-- `app_shell` gains the display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_shadows` / `toggle_anti_aliasing` placeholders, moved from `meshstudio`): they declare `NeedsView` (presence) only and ask for the 3D area by casting the target view to `gui::View3D` (a failed cast refuses with `NotApplicable`); no `typeId()` guard remains. The shell's Render tab hosts their buttons (Pipeline and Features groups), and the icons moved with the commands.
+- `app_shell` gains the display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_shadows` / `toggle_anti_aliasing` placeholders, moved from `meshstudio`): they declare `NeedsView` (presence) only and ask for the picture by casting the target view to `gui::View3D` (a failed cast refuses with `NotApplicable`); no `typeId()` guard remains. The shell's Render tab hosts their buttons (Pipeline and Features groups), and the icons moved with the commands.
+- `gui::View3D` answers `viewer()` (a borrowed `Viewer`) + `requestFrame()` instead of `renderControl()`; the display commands use the ability and no longer name a `RenderControl`. Plugin ABI 20u; every view that derives `View3D` is rebuilt.
 - `CommandBinding` replaces its `NeedsDocument` / `NeedsView` pair with `CommandRequirements::evaluate` and uses the reason for the tooltip. `appfw-command-binding.md` F1/F2, R2 and §10.1, and `appfw-command-manager.md` §2.0/§4.1/§8, were updated in this batch.
 - `PluginEntry`'s `enabled` / `loaded` / `skipped` are replaced by `state`; `Incompatible` is removed. `PluginManagerDialog` renders the state (label, explanation, badge, toggle visibility) and shows the domain in the row tooltip; every test reads `state` and `blocked_by`.
 - `AppConfig::load_plugins` is replaced by `plugins.load`; `persist_config` is replaced by `config_persistence` (`false` → `None`, `true` → `ReadWrite`).

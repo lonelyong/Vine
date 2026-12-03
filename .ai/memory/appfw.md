@@ -70,9 +70,11 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **15u** (15u added `PluginInfo::min_framework_version` and the `VN_DECLARE_PLUGIN` floor argument;
-  14u moved the 3D-area ability to `gui::View3D`; 13u removed the view-kind taxonomy: `needs_view` presence + ability interfaces;
-  12u added `Application::started()`; 11u added command requirements, one plugin state and the shared/product domains).
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **20u** (20u: `gui::View3D` answers `viewer()` + `requestFrame()` instead of
+  `renderControl()`; 19u: `UserIO::readInputAsync` appended, `CommandParameter::require_existing`, `OutputFile` collapsed
+  into `File`; 18u: `executeChild` + declared outputs; 17u: console completion; 16u: declared parameters; 15u:
+  `PluginInfo::min_framework_version`; 14u: the 3D-area ability; 13u: the view-kind taxonomy removed; 12u:
+  `Application::started()`; 11u: command requirements, one plugin state, shared/product domains).
 - **Minimum framework version**: `PluginInfo::min_framework_version` (`MAJOR.MINOR.PATCH[-PRERELEASE]`) is compared with the
   host's `VN_APPFW_VERSION` before loading; an older host, an empty value and an unreadable value are `Unavailable` with the
   reason in `detail`. `VN_DECLARE_PLUGIN` static_asserts the literal; `VN_DECLARE_PLUGIN_DYNAMIC` is checked at load. The
@@ -322,6 +324,18 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   priced per bound item, so a producer must not notify per frame.
 - `CommandAvailabilityReason` has two values beyond the declared checks: `NotApplicable` (the command's own
   refuse) and `Unavailable` (it could not be asked); `CliOutput.cpp`'s `reasonName()` must spell both.
+- `AppConfig::commands` (`CommandPolicy`) is the PRODUCT's answer, fixed at construction: `excluded` is refused by
+  `registerCommand()` before the factory runs (info log, not a warning) and by `registerAlias()` for an excluded
+  spelling or target (`CommandPolicy::isExcluded()` is the one predicate both funnels read), so the name is unknown
+  to the listing, `help`, the console and the alias map; `hidden` stays
+  registered and runnable and only keeps off generated items (`CommandPolicy::isShown()`, asked by
+  `gui::buildCommandGroup()` / `gui::addBackstageCommand()` in `gui/CommandItems.hpp` BEFORE creating an item; an
+  empty group, tab or navigation page is not added, and a divider survives only between two shown entries). The
+  user's `commands.disabled` preference is a separate fact, and hiding is never enforcement — a command that must not
+  run is excluded. There is no `denied` state: "visible but refuses" is `Command::availability()`. A spelling is
+  either a command or an alias, never both (either registration order is refused). A policy name that matched nothing
+  is a typo, and `Application::run()` reports it after the startup phase
+  (`CommandManager::unmatchedCommandPolicyNames()`, one warning per name).
 - A GUI command item runs its command through `gui::executeCommandFromUi(name)` (`sdk/vine/appfw/gui/CommandTarget.hpp`):
   a non-empty declaration opens `gui::CommandParameterDialog` (one row per parameter, the description as the
   label, the default written with `CommandValue::toString()`, kind to widget, a set drop-down for several sets) and

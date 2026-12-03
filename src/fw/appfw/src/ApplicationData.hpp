@@ -97,6 +97,10 @@ struct ApplicationData {
     AppHost      host;
     PluginPolicy plugin_policy;
 
+    /// Product-level command selection (AppConfig::commands): the registry refuses an excluded name, and catalogue
+    /// builders keep a hidden command off generated items.
+    CommandPolicy command_policy;
+
     /// Whether the configuration file is read and/or written (AppConfig::config_persistence).
     ConfigPersistence config_persistence = ConfigPersistence::ReadWrite;
 

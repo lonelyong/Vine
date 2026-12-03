@@ -296,6 +296,20 @@ class VN_APPFW_API Application : public Object {
     const PluginPolicy& pluginPolicy() const;
 
     /**
+     * @brief Returns the product-level command policy.
+     *
+     * @details
+     * - The policy is read at the command layer: `CommandManager` refuses an `excluded` name whether it arrives as a
+     *   command or as an alias, and the catalogue helpers (`gui::buildCommandGroup()`, `gui::addBackstageCommand()`)
+     *   create no item for a name the policy does not show.
+     * - This is one of two layers. The other is the user's `commands.disabled` preference, which narrows execution
+     *   without changing what the product offers.
+     *
+     * @return The policy; it lives as long as the Application.
+     */
+    const CommandPolicy& commandPolicy() const;
+
+    /**
      * @brief Returns whether the configuration file is read and/or written.
      *
      * @return The persistence mode this run was built with.
@@ -750,6 +764,17 @@ class VN_APPFW_API Application : public Object {
      * @return A task that completes once the plugins are loaded, or at once when the configuration disables the load.
      */
     vn::async::Task<void> loadPluginsAtBoot();
+
+    /**
+     * @brief Reports every AppConfig::commands name this boot never applied, so a misspelled policy name leaves a trace.
+     *
+     * @details
+     * - A policy is textual data: an `excluded` name no plugin offered, or a `hidden` name no plugin registered, would
+     *   otherwise leave the surface exactly as if the entry were absent. One warning per name, logged after startup()
+     *   and before the host serves - every registration this boot makes has happened by then.
+     * - It changes nothing else; `CommandManager::unmatchedCommandPolicyNames()` is the query a test or a tool uses.
+     */
+    void reportUnmatchedCommandPolicy();
 
     /**
      * @brief The boot failed: tears the progress sink down (so nobody keeps reporting into a dead boot) and stops the main loop with a non-zero code - run()

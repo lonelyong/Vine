@@ -1420,6 +1420,15 @@ struct CommandManager::Impl {
     String resolveName(const String& name) const;
 
     /**
+     * @brief Records that the product's exclusion matched this name.
+     *
+     * Takes registry_mutex itself. A repeated name is ignored, so the list stays a set in practice.
+     *
+     * @param name The excluded name the attempt carried.
+     */
+    void recordExcludedName(const String& name);
+
+    /**
      * @brief Returns the host config manager, or nullptr when there is none.
      *
      * @return The config manager of the owning application, or nullptr.
@@ -1632,6 +1641,12 @@ struct CommandManager::Impl {
     /// Command aliases (alias -> canonical command name, or another alias).
     std::map<String, String> aliases;
 
+    /// Names the product's `excluded` list has refused (a command, an alias spelling or an alias target).
+    ///
+    /// Written under registry_mutex and read by unmatchedCommandPolicyNames(): it is how the boot tells an applied
+    /// policy name from a typo. Duplicates are dropped, so it grows no further than the policy's own size.
+    std::vector<String> excluded_attempts;
+
     /// Guards foreground, live_chains, foreground_busy, history and snapshot_handler,
     /// i.e. everything a running command reads or writes through this manager.
     /// Critical sections here are short: no user code (factory, command, event
@@ -1642,7 +1657,7 @@ struct CommandManager::Impl {
     /// after the other, releasing the first before taking the second.
     mutable std::mutex mutex;
 
-    /// Guards registry and aliases.
+    /// Guards registry, aliases and excluded_attempts.
     /// Leaf lock: never taken while another lock of this manager is held, and no
     /// user code (factory, command, event handler) runs while it is held.
     mutable std::mutex registry_mutex;
@@ -1836,7 +1851,8 @@ void CommandManager::Impl::recordHistory(const Command& command, const CommandAr
 
 String CommandManager::Impl::resolveName(const String& name) const
 {
-    // A registered command name wins over an alias with the same name.
+    // A spelling has one meaning: registration refuses a command and an alias that share one, so the command-first
+    // order here only keeps the answer total for a registry state the public API cannot produce.
     if (registry.find(name) != registry.end()) {
         return name;
     }
@@ -1859,6 +1875,14 @@ String CommandManager::Impl::resolveName(const String& name) const
         if (registry.find(current) != registry.end()) {
             return current;
         }
+    }
+}
+
+void CommandManager::Impl::recordExcludedName(const String& name)
+{
+    std::lock_guard<std::mutex> lock(registry_mutex);
+    if (std::ranges::find(excluded_attempts, name) == excluded_attempts.end()) {
+        excluded_attempts.push_back(name);
     }
 }
 
@@ -2644,11 +2668,25 @@ bool CommandManager::registerCommand(TypeId command_class, String name, std::fun
         return false;
     }
 
+    // The product decides what it has (AppConfig::commands). The refusal sits at the ONE registration funnel, so the
+    // module queue, a lifecycle hook and a direct call answer the same; it is a product decision rather than a defect,
+    // which is why it is logged at info level and not as a failed registration.
+    if (d->app != nullptr && d->app->commandPolicy().isExcluded(name)) {
+        d->recordExcludedName(name);
+        VN_LOGI("Command '{}' is not part of this product; its registration is refused", toUtf8View(name));
+        return false;
+    }
+
     // Cheap rejection first: registering an existing name must not pay for a
-    // probe whose result would be thrown away.
+    // probe whose result would be thrown away. A spelling has one meaning, so a name that is already an alias cannot
+    // become a command either (registerAlias() refuses the other direction): the alias would silently stop resolving.
     {
         std::lock_guard<std::mutex> lock(d->registry_mutex);
         if (d->registry.find(name) != d->registry.end()) {
+            return false;
+        }
+        if (d->aliases.find(name) != d->aliases.end()) {
+            VN_LOGW("Command name '{}' is already a registered alias; refusing it", toUtf8View(name));
             return false;
         }
     }
@@ -2915,11 +2953,29 @@ bool CommandManager::registerAlias(const String& alias, const String& target)
         return false;
     }
 
+    // The product's vocabulary gate covers every spelling, the aliases included: an excluded name must not become
+    // reachable through an alias, and an alias must not name a command the product does not have (AppConfig::commands).
+    // A chain cannot reach an excluded name either, because every link was checked when it was registered.
+    if (d->app != nullptr) {
+        const CommandPolicy& policy = d->app->commandPolicy();
+        if (policy.isExcluded(alias)) {
+            d->recordExcludedName(alias);
+            VN_LOGI("Alias '{}' is not part of this product; its registration is refused", toUtf8View(alias));
+            return false;
+        }
+        if (policy.isExcluded(target)) {
+            d->recordExcludedName(target);
+            VN_LOGI("Alias '{}' names '{}', which is not part of this product; its registration is refused",
+                    toUtf8View(alias), toUtf8View(target));
+            return false;
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(d->registry_mutex);
 
-        // A name that is also a registered command cannot be an alias: dispatch resolves the alias first, so the alias
-        // would win and the command would become unreachable under its own name.
+        // A spelling has one meaning: a name that is also a registered command cannot be an alias. registerCommand()
+        // refuses the other direction, so neither order can leave an alias shadowed by a command of the same name.
         if (d->registry.find(alias) != d->registry.end()) {
             VN_LOGW("Alias '{}' is a registered command name; refusing it", toUtf8View(alias));
             return false;
@@ -2960,6 +3016,32 @@ bool CommandManager::unregisterAlias(const String& alias)
     }
     fireCommandsChanged(*this);
     return true;
+}
+
+std::vector<String> CommandManager::unmatchedCommandPolicyNames() const
+{
+    std::vector<String> result;
+    if (d->app == nullptr) {
+        return result;
+    }
+
+    const CommandPolicy& policy = d->app->commandPolicy();
+
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    for (const String& name : policy.excluded) {
+        if (std::ranges::find(d->excluded_attempts, name) == d->excluded_attempts.end()) {
+            result.push_back(name);
+        }
+    }
+    for (const String& name : policy.hidden) {
+        if (policy.isExcluded(name)) {
+            continue; // exclusion answers first; the loop above already reported the name if it was never applied
+        }
+        if (d->registry.find(name) == d->registry.end()) {
+            result.push_back(name);
+        }
+    }
+    return result;
 }
 
 bool CommandManager::isRegistered(const String& name) const

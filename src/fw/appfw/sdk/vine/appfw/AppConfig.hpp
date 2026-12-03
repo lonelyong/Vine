@@ -2,6 +2,7 @@
 
 #include "appfw_global.hpp"
 
+#include <algorithm>
 #include <filesystem>
 
 #include <vine/String.hpp>
@@ -45,6 +46,63 @@ struct PluginPolicy {
 
     /// Plugin names the product never loads; wins over `allow` and over the user preference.
     std::vector<String> deny;
+};
+
+/**
+ * @brief Product-level command selection.
+ *
+ * @details
+ * - This is the product's answer ("what this build offers"), distinct from the user's `commands.disabled` preference:
+ *   a product decision is compiled in and not user-editable, while the preference is persisted and reversible.
+ * - `excluded` names are not registered at all: the product does not have them, so the listing, `help` and the console
+ *   report them as unknown, and a command that names one as a child fails like any unknown name. The same gate covers
+ *   aliases (`CommandManager::registerAlias()`), so a second spelling cannot reintroduce a name the product lacks.
+ * - `hidden` names are registered and runnable, but a catalogue that generates command items (the helpers in
+ *   `gui/CommandItems.hpp`, or a product's own builder) creates none for them; a script or a power user reaches them by
+ *   name. Hiding is a surface decision, never an enforcement: a command that must not run is excluded.
+ * - There is no `allow` list: commands arrive with the plugins a product loads, so a product cannot enumerate them and
+ *   selects by subtraction instead (`PluginPolicy` has one because a product does select its plugin roots).
+ * - The lists name canonical commands, because a generated item is bound to the canonical name; a name in both lists is
+ *   excluded. The policy is fixed for the process lifetime.
+ */
+struct CommandPolicy {
+    /// Command names this product does not have; registering one as a command, an alias spelling or an alias target is
+    /// refused.
+    std::vector<String> excluded;
+
+    /// Command names that stay off generated command items while remaining registered and runnable.
+    std::vector<String> hidden;
+
+    /**
+     * @brief Answers whether the product does not have this name at all.
+     *
+     * @details
+     * - This is the half the command layer enforces: `CommandManager` refuses an excluded name whether it arrives as a
+     *   command or as an alias (spelling or target), so one predicate answers every funnel.
+     *
+     * @param name Command or alias name.
+     * @return true when the name is in `excluded`.
+     */
+    [[nodiscard]] bool isExcluded(const String& name) const
+    {
+        return std::ranges::find(excluded, name) != excluded.end();
+    }
+
+    /**
+     * @brief Answers whether the product's catalogue may carry an item for a command.
+     *
+     * @details
+     * - false when the name is excluded (the product does not have it) or hidden (it has it, but off generated items).
+     * - It answers the policy question only: a name no plugin registered is not withheld and answers true, and whether
+     *   an item is actually created remains the catalogue's decision.
+     *
+     * @param name Canonical command name.
+     * @return true unless the policy withholds the name.
+     */
+    [[nodiscard]] bool isShown(const String& name) const
+    {
+        return !isExcluded(name) && std::ranges::find(hidden, name) == hidden.end();
+    }
 };
 
 /**
@@ -118,6 +176,10 @@ struct AppConfig {
     /// Product-level plugin selection; see PluginPolicy. The framework loads the selected roots during the startup
     /// phase, so a host does not write `loadAll()` itself.
     PluginPolicy plugins;
+
+    /// Product-level command selection; see CommandPolicy. The command manager refuses an excluded command or alias, and
+    /// a catalogue builder creates no item for a name the policy does not show.
+    CommandPolicy commands;
 
     /// Startup frame shown while the application boots; see SplashConfig.
     SplashConfig splash;

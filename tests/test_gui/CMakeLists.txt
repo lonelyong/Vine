@@ -60,7 +60,10 @@ target_sources(${TEST_NAME}
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is
             # safe: the cases use a manager of their own (the names cannot collide), and Type::obtain answers
             # a second image with the descriptor it already has.
-            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/ShadingModeCommands.cpp)
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/ShadingModeCommands.cpp
+            # The shell's catalogue builder: the product command policy and the empty-group/tab rule are pinned
+            # by the cases, so the same function the plugin's load() calls is what they exercise.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/AppShellUi.cpp)
 
 # A plugin loaded from OUTSIDE the application directory (which is exactly what UserPluginSandbox
 # copies into /tmp/vn_test_plugins) cannot use its own RUNPATH to find anything: the loader only

@@ -220,6 +220,7 @@ Application::Application(ApplicationData* data, const AppConfig& config, int arg
 
     dptr()->host              = config.host;
     dptr()->plugin_policy     = config.plugins;
+    dptr()->command_policy    = config.commands;
     dptr()->config_persistence = config.config_persistence;
     dptr()->product_id        = config.product_id;
     // The product id is a process-wide fact: the plugin manager computes the product plugin root from it before any
@@ -353,6 +354,21 @@ vn::async::Task<void> Application::loadPluginsAtBoot()
         // A cancellation is not a failure - the manager returns false when it stops early too - and one plugin that
         // failed to load does not take the application down either.
         VN_LOGW("Some plugins failed to load; the application starts without them");
+    }
+}
+
+void Application::reportUnmatchedCommandPolicy()
+{
+    // A policy is textual data: without this line a misspelled name silently leaves the surface as if the entry were
+    // absent, and the only way to notice is to inspect the UI. The startup phase is over here, so every command this
+    // boot registers has registered; a name left over is a product defect, not a transient.
+    auto* const manager = commandManager();
+    if (manager == nullptr) {
+        return;
+    }
+    for (const String& name : manager->unmatchedCommandPolicyNames()) {
+        VN_LOGW("Command policy: '{}' matched no command; check the name (the policy names canonical commands)",
+                name.as_std_str());
     }
 }
 
@@ -502,6 +518,7 @@ vn::async::DetachedTask Application::startupSequence()
         if (finish_if_over()) {
             co_return;
         }
+        reportUnmatchedCommandPolicy();
         co_await startupEnd();
         co_await MainThreadDispatcher::resumeOnMainThread();
         if (finish_if_over()) {
@@ -780,6 +797,11 @@ bool Application::hasCapability(HostCapability capability) const
 const PluginPolicy& Application::pluginPolicy() const
 {
     return dptr()->plugin_policy;
+}
+
+const CommandPolicy& Application::commandPolicy() const
+{
+    return dptr()->command_policy;
 }
 
 ConfigPersistence Application::configPersistence() const

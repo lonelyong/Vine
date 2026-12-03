@@ -14,6 +14,7 @@
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/VisualUserIO.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/logging/Log.hpp>
 
@@ -127,11 +128,11 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
     chooseRenderBackend();
 
     reportPhase(vn::appfw::translate("app_shell", "Preparing the ribbon"));
-    buildAppShellRibbon(wnd);
-    buildAppShellBackstage(wnd);
+    buildAppShellRibbon(wnd, app->commandPolicy());
+    buildAppShellBackstage(wnd, app->commandPolicy());
 
     reportPhase(vn::appfw::translate("app_shell", "Preparing the panels"));
-    auto* console_panel = buildAppShellDock(wnd);
+    auto* console_panel = installAppShellConsole(wnd);
 
     // 控制台日志路由：配置项注册、配置同步与 sink 安装（见 ConsoleLogRouter）。
     reportPhase(vn::appfw::translate("app_shell", "Connecting the console"));
@@ -159,6 +160,14 @@ void AppShellPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     (void)context;
     uninstallConsoleLogSink();
+
+    // The shell bound the console to the application's visual I/O; a plugin that unloads hands that seam back, or the
+    // I/O keeps a panel whose owner is gone (VisualUserIO guards a dead panel, but the binding would be stale).
+    if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+        if (auto* io = ::vn::obj_cast<vn::appfw::gui::VisualUserIO>(app->userIO()); io != nullptr) {
+            io->setConsolePanel(nullptr);
+        }
+    }
 
     // The Backstage pages hold this plugin's ribbon actions: withdraw them with the plugin, so a reload adds
     // its own instead of finding pages that point at actions it no longer owns.

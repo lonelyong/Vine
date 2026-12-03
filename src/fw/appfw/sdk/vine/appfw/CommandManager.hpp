@@ -630,11 +630,19 @@ class VN_APPFW_API CommandManager {
      * the factory never propagate; an allocation failure while inserting the
      * entry still can.
      *
+     * A name the product excludes (`AppConfig::commands.excluded`) is refused before the factory runs, and logged at
+     * info level: the product does not have that command, so the name never reaches the registry, the listing or a
+     * `help` answer.
+     *
+     * A spelling has one meaning: a name that is already an alias is refused too, so registering a command cannot
+     * silently shadow an alias (registerAlias() refuses the other direction).
+     *
      * @param command_class Meta class of the command.
      * @param name Unique name used to start the command; must not be empty.
      * @param factory Factory creating a new command instance; must not be empty.
      * @return true if registered, false when the name is empty, the factory is
-     *         empty or the name is already taken.
+     *         empty, the product excludes the name, the name is already a command or an alias, or the command's
+     *         declaration fails validation.
      */
     bool registerCommand(TypeId command_class, String name, std::function<Command*()> factory);
 
@@ -859,9 +867,15 @@ class VN_APPFW_API CommandManager {
      * an alias: names are resolved to the registered command in one pass at use
      * time, and a cycle (a → b → a) simply resolves to nothing.
      *
+     * A spelling has one meaning, so an alias that reuses a registered command name is refused (and a command that
+     * reuses an alias spelling is refused by registerCommand()). The product's vocabulary gate applies too: an alias
+     * spelling the product excludes, and an alias whose target it excludes, are refused - the product does not have
+     * those names, and a second spelling must not reintroduce one (`AppConfig::commands`).
+     *
      * @param alias Alias name.
      * @param target Canonical command name the alias resolves to.
-     * @return true if the alias was added, false if the alias is already taken.
+     * @return true if the alias was added, false when the name is empty, already taken, a registered command name, or
+     *         withheld by the product's command policy.
      */
     bool registerAlias(const String& alias, const String& target);
 
@@ -872,6 +886,24 @@ class VN_APPFW_API CommandManager {
      * @return true if removed, false if not found.
      */
     bool unregisterAlias(const String& alias);
+
+    /**
+     * @brief Returns the product policy names that matched no command this process registered or tried to register.
+     *
+     * @details
+     * - A policy is textual data, so a misspelled name would otherwise do nothing at all: an `excluded` entry no plugin
+     *   offers, or a `hidden` entry no plugin registers, leaves the surface exactly as if the entry were absent.
+     *   Application::run() asks this once, after the startup phase, and logs one warning per name; a test or a tool asks
+     *   it directly.
+     * - A name counts as matched when the policy gate acted on it: an `excluded` name was refused as a command, an alias
+     *   spelling or an alias target, or a `hidden` name is registered. The lists name canonical commands, so a `hidden`
+     *   entry that is only an alias spelling matches nothing.
+     * - The answer is a boot-time snapshot: a command registered later does not remove a name from it retroactively.
+     *
+     * @return The unmatched names in declaration order, `excluded` first; empty when every name matched, or when this
+     *         manager has no application and therefore no policy.
+     */
+    std::vector<String> unmatchedCommandPolicyNames() const;
 
     /**
      * @brief Returns whether a name is a registered command.

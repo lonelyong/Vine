@@ -107,16 +107,18 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
     /**
      * @brief 往 Ribbon 加本产品的 Edit tab；宿主没建 Ribbon 时什么也不做。
      *
+     * @param app    宿主应用（产品命令策略决定哪些按钮出现在界面上）。
      * @param window 接收 tab 的主窗口。
      */
-    void installRibbon(vn::appfw::gui::MainWindow& window);
+    void installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
      * @brief 往外壳 Backstage 加本产品的 Open / Export 页；宿主没建 Backstage 时留下空的拥有者。
      *
+     * @param app    宿主应用（产品命令策略决定哪些页出现）。
      * @param window 接收页的主窗口。
      */
-    void installBackstage(vn::appfw::gui::MainWindow& window);
+    void installBackstage(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /// Backstage 页的拥有者；页 widget 由 Backstage 持有，这里持有包装对象直到卸载。
     MeshStudioBackstage backstage_pages_;

@@ -21,6 +21,7 @@ Each of those turns into a requirement on the same object: a synchronous entry m
 - History keeps value snapshots only; disabling is a flag in the registry, not a removal.
 - `Failed` (an error) and `NotApplicable` (no object right now) stay apart.
 - A command declares its availability (`CommandRequirements`); one evaluator answers the manager, the binding and the CLI.
+- The product's command policy narrows the registry: an excluded name never registers, whether it arrives as a command or as an alias, so the listing, `help` and the console agree that the product does not have it.
 
 ### 1.3 Non-goals
 
@@ -29,6 +30,7 @@ Each of those turns into a requirement on the same object: a synchronous entry m
 - No filtering of the ribbon by a hand-written condition: the binding evaluates `CommandRequirements`; a dynamic condition stays in `availability()` or the body.
 - No string `when` expression language; the requirements are typed data.
 - No `Scheduler` class extraction; the scheduling logic stays in `Impl`.
+- No run-time change of the product's command policy: `AppConfig::commands` is fixed at construction.
 
 ### 1.4 One-paragraph conclusion
 
@@ -103,10 +105,28 @@ The name entry carries no caller data and the instance entry carries it in field
 ### 2.6 Aliases are names, and a name resolves to one command
 
 - An alias is a second spelling of a command name; the map is followed transitively, so an alias may point at another alias.
-- `registerAlias()` is the only place that can still explain a mistake, so it refuses the two shapes that would make a name silently unreachable: an alias whose own spelling is a registered command name (dispatch resolves the alias first, so the command would lose its own name), and an alias that closes a cycle, a self-alias being the one-hop case (`resolveName()` stops at the first repeat, so the name resolves to nothing).
+- **A spelling has one meaning**: registration refuses a command and an alias that share one, from both sides - `registerAlias()` refuses a spelling that is a registered command, and `registerCommand()` refuses a spelling that is already an alias - whichever arrives first. The failure this removes is the silent one: a command-first resolution would leave the alias dead, an alias-first one the command.
+- `registerAlias()` is the only place that can still explain a mistake, so it refuses the shapes that would make a name silently unreachable: a spelling another name already owns (above), and an alias that closes a cycle, a self-alias being the one-hop case (`resolveName()` stops at the first repeat, so the name resolves to nothing).
 - A target that is not registered yet is *not* refused: a plugin may declare its aliases before its commands.
+- The product's vocabulary gate covers aliases too: an alias spelling the product excludes, and an alias whose target it excludes, are refused (`AppConfig::commands`), so no second spelling reintroduces a name the product does not have (§2.7).
 - Every refusal logs why. The alternative is what the rule exists to remove: a registration that "worked" and a command that then does nothing.
 - The owner tag these commands are attributed to has **one home, the application** (`Application::registrationOwner()`, under its own lock): the manager reads it when it registers a command and keeps no copy, so a host that sets the tag straight on the application cannot end up with two answers.
+
+### 2.7 The product narrows the registry, the user narrows execution (G1, G8)
+
+- What: `AppConfig::commands` (`CommandPolicy`) is the product's answer to "what does this build offer". An `excluded` name is refused by `registerCommand()` before the factory runs and by `registerAlias()` as a spelling or a target, so it never reaches the registry, `names()`, a `help` answer or a child execution; both funnels ask the same predicate (`CommandPolicy::isExcluded()`), and the refusal is logged at info level because it is a product decision, not a defect. A `hidden` name stays registered and runnable and is kept only off generated command items (`CommandPolicy::isShown()`), which the catalogue helpers (`gui::buildCommandGroup()`, `gui::addBackstageCommand()`) ask before they create an item. A name that matched nothing is reported once after the startup phase (`Application::run()` logs `unmatchedCommandPolicyNames()`), so a misspelled policy entry is a log line instead of a silently unchanged surface.
+- Why: a shared plugin's catalogue (the shell's ribbon and Backstage) ships every product's display commands, and a product that does not have a concept must be able to remove it from the vocabulary - not merely grey it out, or the console, the listing and `help` would advertise a command that cannot exist for that product. There is no `allow` list: commands arrive with the plugins a product selects, so the product cannot enumerate them and narrows by subtraction, while `PluginPolicy` can select its roots.
+- Boundary: the policy is one fact with one owner (the product) and one enforcement point per funnel (command registration, alias registration). The user's `commands.disabled` preference stays a separate fact: it narrows execution, is persisted, is reversible, and changes nothing about the surface. Hiding is a surface decision, never enforcement: a command that must not run is excluded, because hiding would still let the console run it. There is no `denied` state: a command that exists but can never run is not part of the product's vocabulary, and the "visible but refuses" pattern is the command's own `availability()` (the shell's planned features use it). The lists name canonical commands and are fixed for the process lifetime.
+
+The system in one table - the four questions a command name can answer, and who owns each one:
+
+| Question | Owner | Where it is answered |
+| --- | --- | --- |
+| Does the product have this name at all? | the product's `CommandPolicy` (`excluded`) | `registerCommand()` / `registerAlias()` ask `isExcluded()` |
+| Does the product put it on generated items? | the product's `CommandPolicy` (`hidden`) | `gui::buildCommandGroup()` / `gui::addBackstageCommand()` ask `isShown()` |
+| Does the user allow it? | the user's `commands.disabled` preference | `setCommandEnabled()`; a bound item only displays it |
+| Can it run right now? | the command and the current target | `CommandRequirements` + `Command::availability()`, through `commandAvailability()` |
+| How does an item that exists show that state? | `CommandBinding` | `appfw-command-binding.md` §2 (`enabled`, tooltip, checked) |
 
 ## 3. Features
 
@@ -122,6 +142,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | F6 | Disabling | a registry flag + a persisted preference + both entries gated | landed |
 | F7 | The command manager dialog | list / state / disable / enable | landed |
 | F8 | Declared availability | `CommandRequirements` + one evaluator; the manager, the binding and the CLI's listing agree | landed |
+| F9 | Product command policy | `AppConfig::commands`: `excluded` refuses registration, `hidden` keeps a command off generated items | landed |
 
 ### 3.1.1 F1 Top-level execution
 
@@ -183,11 +204,17 @@ The name entry carries no caller data and the instance entry carries it in field
 
 - **Behaviour**: `CommandRequirements::evaluate(context)` checks document presence, document type, view presence, host capability and interactive input, in that fixed order; the first failure answers `available = false` with a reason and a detail. Dispatch asks the command's `availability()` before admission; the default evaluates these requirements, while an override may add a dynamic condition. `CommandBinding` uses `commandAvailability()` to ask the same full answer on a throwaway instance; `--list-commands` uses `declaredCommandAvailability()` over cached requirements to avoid constructing every command.
 - **Constraints** (C8): the declared facts are typed data; a static refusal returns `NotApplicable` before the body; a dynamic condition is the command's own and must carry a reason.
-- **Requirements** (R8): `NeedsDocument` / `NeedsView` remain valid spellings and merge into the effective value (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); the manager, binding and CLI use the same evaluator.
 - **Requirements** (R8): `NeedsDocument` / `NeedsView` remain valid spellings and merge into the effective value (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); dispatch, binding and CLI share the declared evaluator, with the binding adding the command's dynamic answer.
 - **Acceptance** (T8): `test_appfw` requirement/refusal cases, `test_gui` binding cases, `test_cli.ListCommandsReportsRequirementsAndAvailability`, `test_cli.GuiOnlyCommandIsNotApplicable`.
-- **Caveat** (N8): a listing still reports the declared half and can differ from a dynamic refusal; the binding asks the full answer, and a change nobody announces through `notifyAvailabilityChanged()` leaves it stale (`appfw-app-hosts.md` §6.12).
 - **Caveat** (N8): a listing reports the declared half and can differ from a dynamic refusal; the binding asks the full answer, and a change nobody announces through `notifyAvailabilityChanged()` leaves it stale (`appfw-app-hosts.md` §6.12).
+
+### 3.1.9 F9 Product command policy
+
+- **Behaviour**: `AppConfig::commands` carries two lists. `excluded` is applied by `registerCommand()` at the one registration funnel (the module queue, a lifecycle hook and a direct call all end there) and by `registerAlias()` on the alias spelling and its target; `hidden` is read by the catalogue helpers (`gui::buildCommandGroup()`, `gui::addBackstageCommand()`) before they create an item, so a group, tab or navigation page left with nothing is not added. After the startup phase, `Application::run()` reports every policy name that matched nothing (`unmatchedCommandPolicyNames()`), one warning each.
+- **Constraints** (C9): the policy is fixed at construction and read-only; it names canonical commands; exclusion is the only enforcement, hiding is a surface decision; a spelling is either a command or an alias, never both, whichever registers first.
+- **Requirements** (R9): a hidden command stays registered, listed and runnable; an excluded name is reported like an unknown name by the console, the listing and `help`, and no alias can reintroduce it; a policy name that matched nothing is reported at boot; the user's disable preference is untouched by either list.
+- **Acceptance** (T9): `CommandPolicyTest.*` in `test_appfw` (exclusion before the factory, hiding, the alias gates, the unmatched-name report); `CommandItemsTest.*` (the helper contract: no item, no empty group, no dangling divider) and `AppShellCatalogueTest.*` (the shell's catalogue), `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` and `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` in `test_gui`.
+- **Caveat** (N9): a command a plugin registers after the catalogue was built gets no item; the catalogue is built once, at plugin load.
 
 ## 4. Public Interface
 
@@ -201,7 +228,9 @@ The name entry carries no caller data and the instance entry carries it in field
 | `executeCommandAndWait(...)` | blocking | tools / tests |
 | `executeDetached(...)` | fire-and-forget | a failure goes to `UserIO` |
 | `cancelCurrent()` / `cancelAll()` / `cancelAllAndWait(timeout)` | cancellation | chains are independent |
-| `registerCommand<T>()` / `unregisterCommand()` | registration | the factory is probed once |
+| `registerCommand<T>()` / `unregisterCommand()` | registration | the factory is probed once; a name the product excludes, or a spelling an alias already owns, is refused before the probe |
+| `registerAlias()` / `unregisterAlias()` | a second spelling of a name | a spelling has one meaning; an excluded spelling or target is refused; the target may register later |
+| `unmatchedCommandPolicyNames()` | the policy names this boot never applied, `excluded` first | logged as warnings by `Application::run()`; empty without an application |
 | `setCommandEnabled()` / `isCommandEnabled()` / `disabledCommands()` | disabling | persisted |
 | `names()` / `commandInfos()` / `isRegistered()` | enumeration / existence | disabled commands are still listed |
 | `commandFlags()` / `commandDescription()` | one entry's flags / description (cached at registration, aliases resolved) | the command UI is in `appfw-command-binding.md` |
@@ -234,6 +263,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | C6 | Disabling is a flag; both the by-name and the by-instance entries are gated. |
 | C7 | The dialog greys a disabled row out and never hides it. |
 | C8 | Declared availability is typed data, evaluated before the body; the manager, the GUI binding and the CLI listing call the same `CommandRequirements::evaluate()`, and the full answer adds the command's own `availability()` on a throwaway instance. |
+| C9 | The product's `excluded` list is enforced at command and alias registration, before the factory runs; `hidden` changes no execution path; a spelling is either a command or an alias, never both. |
 
 ### 5.2 Requirements (R#)
 
@@ -247,6 +277,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | R6 | `isRegistered()` tests existence only; executability is `isCommandEnabled()`. |
 | R7 | The dialog offers no "unload command". |
 | R8 | `NeedsDocument` / `NeedsView` merge into the effective requirements (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the first missing fact names the refusal reason. |
+| R9 | A hidden command stays registered, listed and executable; an excluded name cannot be reached through an alias; the user's disable preference is independent of both policy lists. |
 
 ### 5.3 Invariants (N#)
 
@@ -258,6 +289,7 @@ The name entry carries no caller data and the instance entry carries it in field
 | N4 | The foreground chain is unique; `cancelCurrent()` acts on it only. |
 | N5 | An exclusive command either takes over or is `Failed`; two exclusives never run at once. |
 | N6 | History and nesting depth are bounded. |
+| N7 | `AppConfig::commands` is fixed for the process lifetime; no setter changes it. |
 
 ## 6. Caveats and Traps
 
@@ -291,6 +323,11 @@ The name entry carries no caller data and the instance entry carries it in field
 - How to detect it: a crash immediately after the first toggle, in the few lines that build the confirmation message.
 - How to prevent it: take what is needed (the name, the label) out of the widgets before calling into the manager, and treat any model call as able to replace the rows.
 
+### 6.6 A policy name that names nothing
+
+- How it fails: a misspelled `excluded` or `hidden` entry matches nothing, so the command it was meant to narrow stays on the surface.
+- How to detect it: the boot reports it - `Application::run()` asks `CommandManager::unmatchedCommandPolicyNames()` after the startup phase and logs one warning per name; a tool or a product test asks the same query.
+- How to prevent it: fix the name the warning prints; the lists name canonical commands, so an alias spelling is not a match.
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -313,12 +350,13 @@ The name entry carries no caller data and the instance entry carries it in field
 | T5 | disabling / persistence / the instance entry | `DisableIsAFlagAndIsPersisted`, `DisableBlocksCallerSuppliedInstance` |
 | T6 | the dialog | `CommandManagerDialogTest.*` |
 | T8 | aliases / the owning instance entry / the owner tag | `CommandManager_RejectsAnAliasThatShadowsOrLoops`, `CommandManager_OwningInstanceEntryOutlivesTheCaller`, `CommandManager_RegistrationTagLivesOnTheApplication` |
+| T9 | the product policy: exclusion (command and alias), hiding, the user preference staying apart, and a name that matched nothing being reported | `CommandPolicyTest.*` (`test_appfw`, including `APolicyNameThatMatchesNothingIsReported` and `ANameInBothListsIsMatchedByItsExclusion`), `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` and `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` (`test_gui`) |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-The four entries, the chain model, exclusion, cancel / drain, history, disabling, `NotApplicable` and the dialog are all in place; the argument carrier is in `appfw-command-arguments.md`.
+The four entries, the chain model, exclusion, cancel / drain, history, disabling, `NotApplicable` and the dialog are all in place; the argument carrier is in `appfw-command-arguments.md`. The product command policy (`AppConfig::commands`) narrows the registry and the generated surface: an excluded name is refused at registration, a hidden one gets no generated item, and a policy name that matched nothing is reported once at the end of the boot.
 
 ### 9.2 Known gaps / backlog
 
@@ -329,15 +367,15 @@ The four entries, the chain model, exclusion, cancel / drain, history, disabling
 
 ### 9.3 Compatibility / migration
 
-The migration of `getIntAsync` and the other `UserIO` calls is not this page; `CommandStatus` gained `NotApplicable`, so a caller has to distinguish "error" from "not applicable" by status.
+The migration of `getIntAsync` and the other `UserIO` calls is not this page; `CommandStatus` gained `NotApplicable`, so a caller has to distinguish "error" from "not applicable" by status. `AppConfig` gained `CommandPolicy commands` and `Application` gained `commandPolicy()`; both are host-side values and `registerCommand()` is a non-virtual member, so the plugin ABI is unchanged.
 
 ## 10. References
 
 ### 10.1 Code
 
-- `src/fw/appfw/sdk/vine/appfw/`: `CommandManager.hpp`, `Command.hpp`
+- `src/fw/appfw/sdk/vine/appfw/`: `CommandManager.hpp`, `Command.hpp`, `AppConfig.hpp`, `gui/CommandItems.hpp`
 - `src/fw/appfw/src/`: `CommandManager.cpp`, `gui/CommandManagerDialog.cpp`
-- `tests/test_gui/test_gui.cpp`
+- `tests/test_gui/test_gui.cpp`, `tests/test_appfw/CommandPolicyTest.cpp`, `tests/test_gui/AppShellCatalogueTest.cpp`
 
 ### 10.2 Documents and ADRs
 

@@ -5,6 +5,13 @@
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 
+namespace vn::appfw
+{
+
+struct CommandPolicy;
+
+} // namespace vn::appfw
+
 namespace vn::appfw::gui
 {
 
@@ -40,11 +47,14 @@ struct MeshStudioBackstage {
  *   registry - the same source a ribbon button uses. The file commands therefore keep one identity on both surfaces.
  * - A host with no Backstage (a window built by a different shell) gets empty owners: no page is created for a
  *   navigation surface that does not exist.
+ * - A command the product does not show gets no page: a page exists to hold its entry, and the product's command
+ *   policy (`AppConfig::commands`) decides the surface.
  *
  * @param window Main window whose Backstage receives the pages.
+ * @param policy Product command policy (see AppConfig::commands).
  * @return Owners of the pages that were added; empty when the window has no Backstage.
  */
-MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& window);
+MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy);
 
 /**
  * @brief Withdraws the product's Backstage pages and releases their owners.

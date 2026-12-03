@@ -76,6 +76,12 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - Why: a listener with no consumer is noise, and a button the caller manages itself must not be "helpfully" reset by the framework.
 - Boundary: binding a command again restores the subscriptions.
 
+### 2.8 A command the product hides has no item (G1, G8)
+
+- What: whether an item EXISTS is the catalogue builder's decision, not the binding's: the builder asks `CommandPolicy::isShown()` before it creates a button, action or Backstage entry, and a group, tab or navigation page left with nothing is not added. The binding stays the one rule for the STATE of an item that exists (enabled, tooltip, checked).
+- Why: hiding an item that was already created leaves an empty container to prune, and an invisible item is still an item that can be shown by accident. A command that is not on the product's surface should never have a view.
+- Where: the rule has one implementation for both shapes a generated catalogue has - `gui::buildCommandGroup()` (a ribbon group, with dividers that survive only between shown entries) and `gui::addBackstageCommand()` (one Backstage item) in `gui/CommandItems.hpp`. The shell and the product's own ribbon call them (`AppShellUi`, `MeshStudioRibbon`, `MeshStudioBackstage`), and a hand-built catalogue asks `CommandPolicy::isShown()` itself. The policy is the product's (`AppConfig::commands`, `appfw-command-manager.md` §2.7); the binding never reads it.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -88,6 +94,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | F4 | The checked-state provider | re-evaluated on every refresh | landed |
 | F5 | Every item kind covered | buttons, drop-down items, application menus, Backstage | landed |
 | F6 | A dynamic condition greys before the click | the command's own `availability()` is asked on every refresh, and one notification makes every item re-ask | landed |
+| F7 | A hidden command has no item | the catalogue builder asks the policy before it creates an item; empty groups, tabs and pages are not added | landed |
 
 ### 3.1.1 F1 The enabled state follows the command
 
@@ -137,6 +144,14 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Acceptance** (T8): `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable`.
 - **Caveat** (N6): the query's price is one command construction per refresh; a producer that notifies per frame therefore prices every bound item per frame, which is why a notification is documented as one per change.
 
+### 3.1.7 F7 A hidden command has no item
+
+- **Behaviour**: `AppConfig::commands.hidden` names commands that stay registered and runnable but get no generated item. The shell's catalogue (`buildAppShellRibbon` / `buildAppShellBackstage`) and the product's own ribbon create their items through `gui::buildCommandGroup()` / `gui::addBackstageCommand()`, which ask `CommandPolicy::isShown()` before creating anything; a group, tab or navigation page left with nothing is not added.
+- **Constraints** (C7): the binding is not involved - it derives only the state of items that exist; a hidden command is not disabled (it still runs by name).
+- **Requirements** (R7): every generated catalogue asks the policy (through the helpers, or itself when hand-built); a container with no visible entry is not shown; a divider is emitted only between two shown entries.
+- **Acceptance** (T7): `CommandItemsTest.*` (the helper's own contract: no item for a hidden command, no empty group, no dangling divider, no Backstage entry), `AppShellCatalogueTest.*` (the shell's catalogue), `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage`.
+- **Caveat** (N7): the policy is read at build time; a command registered after the catalogue was built gets no item.
+
 ## 4. Public Interface
 
 ### 4.1 CommandManager
@@ -157,6 +172,15 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | `setCommand(name)` / `command()` | the command name is the identity; once bound the state is derived | an empty name unbinds |
 | `setCheckedProvider(fn)` | the optional checked-state answer | with no provider the checked state is the caller's |
 
+### 4.3 The catalogue helpers
+
+| Interface | Contract | Note |
+|---|---|---|
+| `gui::buildCommandGroup(id, title, entries, policy)` | builds the group from the entries the product shows | returns nullptr when nothing is shown, so the caller adds no empty group |
+| `gui::addBackstageCommand(page, text, icon, command, policy)` | appends one command item | returns nullptr when the policy withholds it; the page does not own the item |
+| `gui::divider()` | marks a divider entry | emitted only between two shown entries |
+| `CommandItem` | one entry: text, icon, canonical command, optional checked provider | consumed while building; never retained |
+
 ## 5. Constraints, Requirements and Invariants
 
 ### 5.1 Constraints (C#)
@@ -166,6 +190,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - C3: the tooltip is only updated where the binding itself wrote the text.
 - C4: a provider only takes effect with a named command; its exception is not propagated.
 - C5: no new item type and no second identity.
+- C6: whether an item exists is the catalogue builder's decision; the binding derives only the state of an existing item.
 
 ### 5.2 Requirements (R#)
 
@@ -174,6 +199,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - R3: a change of description reaches the tooltip; once the caller takes over, its text is kept.
 - R4: the checked state is re-evaluated after the command executes.
 - R5: the rule for every command item has one implementation, `CommandBinding`.
+- R6: a generated catalogue creates its items through `gui::buildCommandGroup()` / `gui::addBackstageCommand()` (or asks `CommandPolicy::isShown()` itself), and an empty container is not added.
 
 ### 5.3 Invariants (N#)
 
@@ -181,6 +207,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - N2: an unbound item holds no subscription.
 - N3: one refresh resolves the name twice (availability, description) and builds at most one command instance - the dynamic half cannot be answered without it; a disabled or unknown name builds nothing.
 - N4: the refresh happens on the application thread.
+- N5: a hidden command is not disabled: it stays registered and executable by name.
 
 ## 6. Caveats and Traps
 
@@ -242,12 +269,13 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T6 | a menu shows its items' tooltips | `GuiTest.RibbonMenusShowCommandTooltips` |
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 | T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
+| T9 | a hidden command has no item, and an empty container is not added | `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-F1–F6 are in place; `test_gui` is green; app_shell's nine display buttons use a checked provider or a planned-feature refusal.
+F1–F6 are in place; `test_gui` is green; app_shell's nine display buttons use a checked provider or a planned-feature refusal. F7 adds the surface rule: a command the product does not show gets no generated item.
 
 ### 9.2 Known gaps / backlog
 
@@ -267,6 +295,7 @@ F1–F6 are in place; `test_gui` is green; app_shell's nine display buttons use 
 
 - `src/fw/appfw/src/gui/CommandBinding.hpp` (the single implementation of the rule)
 - `src/fw/appfw/src/gui/RibbonButton.cpp`, `RibbonAction.cpp` (writing back to the native control)
+- `src/fw/appfw/sdk/vine/appfw/gui/CommandItems.hpp` (the catalogue helpers of §4.3)
 - `src/plugins/app_shell/src/commands/ShadingModeCommands.hpp` (the `isCurrentShadingMode` provider)
 
 ### 10.2 Documents and ADRs
