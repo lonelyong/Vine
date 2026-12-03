@@ -490,7 +490,7 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnLights)
 
 TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
 {
-    // 帧率读数现在是**控件查看器预设**里的 HUD 档（`control->setViewerOptions({ .stats = true })`，见
+    // 帧率读数现在是**控件查看器 recipe** 里的 HUD 档（`recipe.stats_overlay = true` 后 `setRecipe`，见
     // ModelRenderView::buildScene）：查看器不再自己造 pass、不再自己接尺寸与比例。这条钉四件事：①读数在、且在画；
     // ②它是**查看器那条链**的一部分（不是随手挂在引擎上的孤儿）；③`activate()` 可重复（不重建、不叠 pass）；
     // ④显示/隐藏是零重建的开关。

@@ -1006,12 +1006,13 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
   pass），它不建任何东西。宿主自建主 pass 时声明自己那条，视图那条就一句都不建（**不采纳就没有默认链**：
   "没有任何声明就建默认链"这条兜底归 appfw 的 `Viewer::takeArea()`）。
 - **宿主那一层（appfw）**：`RenderControl::viewer()`（`vn::appfw::gui::Viewer`）管**这块区画成什么样** ——
-  一条请求（`vn::appfw::gui::ViewerOptions`：链 / 档 / 两个档在不在 / 离屏尺寸）+ 建链时补上的上下文字段
-  （gizmo 的源相机 = 视图的相机、两个 HUD 的像素比 = 区比例）；`setViewerOptions(options)` = 建链 + 采纳 +
-  在区上声明（**一块区只画一幅画**：第二条呈现会被拒并报一次），`setShadingMode(mode)` 先试链上的开关、
-  链表达不了才带档重建，`release(view)` 把视图还给宿主。`isActive()` / `view()` 读的是**区**
-  （`presentedView()`），查看器自己不存第二份答案。
-  `RenderControl` 上的三条同名入口（`viewerOptions()/setViewerOptions()/setShadingMode()`）就是它的转发。
+  两条请求：`PipelineRecipe`（链 / 阴影 / 样本数 / 两个 overlay 在不在 / 离屏尺寸 / 内容分层）与 `ViewStyle`
+  （档 + 两个 overlay 显不显示），建链时再补上上下文字段（gizmo 的源相机 = 视图的相机、两个 HUD 的像素比 = 区比例）。
+  `setRecipe(recipe)` = 先校验两者相容、建链 + 采纳 + 在区上声明 + 重放 style（**一块区只画一幅画**：第二条呈现会被拒
+  并报一次）；`setStyle(style)` / `setShadingMode(mode)` = 只在活链上改一条声明，永不重建（链表达不了这个档就拒绝，
+  什么都不改）；`release(view)` 把视图还给宿主。`isActive()` / `view()` 读的是**区**（`presentedView()`），查看器自己
+  不存第二份答案。
+  `RenderControl` 上的同名入口（`viewerOptions()/setRecipe()/setStyle()/setShadingMode()`）就是它的转发。
 - 配方/几何/开关三层与"两处同名 vs 一处覆盖"的完整理由见
   [`.ai/design/appfw-render-view.md`](../../.ai/design/appfw-render-view.md) §3、§5、§6，链与 pass 的历史
   沿革见 [`.ai/design/graphics-architecture.md`](../../.ai/design/graphics-architecture.md) 的 S7/S8 记录。

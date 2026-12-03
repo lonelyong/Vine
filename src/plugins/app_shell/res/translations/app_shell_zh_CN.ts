@@ -72,6 +72,14 @@
         <translation>延迟：G-buffer + 一次全屏光照（仅实面）</translation>
     </message>
     <message>
+        <source>Shadows: on/off (a shadow map is a declared input, so the picture is rebuilt)</source>
+        <translation>阴影：开/关（阴影图是被采样 pass 声明的输入，所以会重建画面）</translation>
+    </message>
+    <message>
+        <source>Anti-aliasing: 4x multisampling of the forward picture (rebuilds)</source>
+        <translation>抗锯齿：前向画面 4x 多重采样（会重建）</translation>
+    </message>
+    <message>
         <source>Forward</source>
         <translation>前向</translation>
     </message>
@@ -92,28 +100,8 @@
         <translation>阴影</translation>
     </message>
     <message>
-        <source>Shadows: on/off (planned; not implemented yet)</source>
-        <translation>阴影：开/关（规划中，尚未实现）</translation>
-    </message>
-    <message>
         <source>Anti-aliasing</source>
         <translation>抗锯齿</translation>
-    </message>
-    <message>
-        <source>Anti-aliasing: on/off (planned; not implemented yet)</source>
-        <translation>抗锯齿：开/关（规划中，尚未实现）</translation>
-    </message>
-    <message>
-        <source>This shading mode is a feature of the forward pipeline: switch the pipeline to Forward first</source>
-        <translation>该着色模式属于前向管线：请先切换到“前向”。</translation>
-    </message>
-    <message>
-        <source>Not implemented yet: shadows are a planned feature (see the backlog)</source>
-        <translation>尚未实现：阴影是规划中的特性（见 backlog）。</translation>
-    </message>
-    <message>
-        <source>Not implemented yet: anti-aliasing is a planned feature (see the backlog)</source>
-        <translation>尚未实现：抗锯齿是规划中的特性（见 backlog）。</translation>
     </message>
     <message>
         <source>Display</source>
@@ -284,16 +272,24 @@
         <translation>目标视图没有 3D 区：先显示一块 3D 视图再试</translation>
     </message>
     <message>
+        <source>The change did not take effect: the graphics layer refused it (see the diagnostics)</source>
+        <translation>改动没有生效：图形层拒绝了它（见诊断）</translation>
+    </message>
+    <message>
+        <source>This shading mode needs a picture pass with geometry: a deferred picture has none (switch the pipeline to Forward first)</source>
+        <translation>这个显示模式需要一条画几何的 picture pass：延迟画面没有（先把管线切到前向）</translation>
+    </message>
+    <message>
+        <source>Anti-aliasing is a forward-picture feature: switch the pipeline to Forward first</source>
+        <translation>抗锯齿是前向画面的特性：先把管线切到前向</translation>
+    </message>
+    <message>
         <source>There is no document to close</source>
         <translation>没有要关闭的文档</translation>
     </message>
     <message>
         <source>There is no execution context</source>
         <translation>没有执行上下文</translation>
-    </message>
-    <message>
-        <source>The change did not take effect: the graphics layer refused the rebuild (see the diagnostics)</source>
-        <translation>更改未生效：图形层拒绝了这次重建（见诊断）</translation>
     </message>
     <message>
         <source>Turn logging to the console on or off</source>

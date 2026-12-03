@@ -92,7 +92,8 @@ classDiagram
         +init() bool
         +renderFrame()
         +viewerOptions() ViewerOptions
-        +setViewerOptions(options) bool
+        +setRecipe(recipe) bool
+        +setStyle(style) bool
         +setShadingMode(mode) bool
     }
     class SurfaceWindow {
@@ -107,7 +108,8 @@ classDiagram
     class Viewer {
         +view() SceneView*
         +viewerOptions() ViewerOptions
-        +setViewerOptions(options) bool
+        +setRecipe(recipe) bool
+        +setStyle(style) bool
         +setShadingMode(mode) bool
         +release(view) bool
         +isActive() bool
@@ -204,12 +206,18 @@ int main(int argc, char** argv)
     auto scene = vn::intrusive_ptr<vn::graphics::Scene>(new vn::graphics::Scene());
     control->view()->setScene(scene);          // 内容（相机是视图自带的）
 
-    // ③ 一条请求 = 一条链：建好、采纳、在区上声明，一次做完（默认路径本来就有它，这一步只是改要求）
-    vn::appfw::gui::ViewerOptions request;     // 链 / 档 / HUD / 离屏尺寸 / 内容分层
-    request.path  = vn::graphics::ShadingPath::Deferred;   // 默认就是它
-    request.gizmo = true;                      // 左下角坐标轴
-    // request.layer_mask = 1u << 1;           // 这块区只画 layer 1 的内容（见 §6 的分层一条）
-    control->setViewerOptions(request);        // 控件的老入口 = 作用于它那个视图
+    // ③ 一条 recipe = 一条链：建好、采纳、在区上声明（默认路径本来就有它，这一步只是改要求）
+    vn::appfw::gui::PipelineRecipe recipe;     // 链 / 阴影 / 样本数 / HUD 是否存在 / 离屏尺寸 / 内容分层
+    recipe.shadows       = true;               // 默认就是它
+    recipe.gizmo_overlay = true;               // 左下角坐标轴
+    // recipe.layer_mask = 1u << 1;            // 这块区只画 layer 1 的内容（见 §6 的分层一条）
+    control->setRecipe(recipe);                // 结构性改动 = 一次重建
+
+    // ③' 样式是另一件事：档 + 每个已声明 overlay 显不显示，一次声明差分，永不重建
+    vn::appfw::gui::ViewStyle style;
+    style.mode       = vn::graphics::ShadingMode::Lit;
+    style.show_stats = false;                  // 有读数档但不显示
+    control->setStyle(style);
 
     // ④ 显示：第一拍兜底自动 attach（"配置窗口"：构造之后的同步代码都赶得上）
     window.show();
@@ -220,20 +228,24 @@ int main(int argc, char** argv)
 跑起来之后能直接用的：`control->renderFrame()`（按需出帧）、`control->setContinuousRendering(true)`（连续帧）、
 `control->setShadingMode(...)`（换档：链表达得了就零重建）、`control->fitToScreen()`。
 
-## 5. `setViewerOptions(options)`：三步，以及"这个 View 的 surface 是什么"
+## 5. `setRecipe(recipe)`：三步，以及"这个 View 的 surface 是什么"
 
-`Viewer::setViewerOptions` 把一条请求需要的顺序**一次做完**：
+`Viewer::setRecipe` 把一条请求需要的顺序**一次做完**：
 
-1. **建链**：`BuiltinPipeline::build(engine, options)` 按 `options` 建（相机与内容取自这个视图，HUD 的像素比取自区）；
-2. **采纳**：`view->setChain(...)` —— 视图从此画的就是这条链；
-3. **声明**：`surface->present(view)` —— 区记下"这块窗口由这条链的窗口 pass 画"，并把 `view.setSurface(区)`。
+1. **校验**：当前 style 的档必须能被这份 recipe 描述的画面表达（`style.mode != Lit => recipe.path == Forward`），
+   不满足就**拒绝**，什么都不换；
+2. **建链**：`BuiltinPipeline::build(engine, desc, view)` 按 recipe 建（相机与内容取自这个视图，HUD 的像素比取自区），
+   并以**这个视图**为注册 scope：重建时同名的行原地更新，recipe 不再声明的行被移除（`PlanScope::Replace`）；
+3. **采纳 + 声明 + 重放样式**：`view->setChain(...)`、`surface->present(view)`，然后在新链上重放整份 `ViewStyle`。
 
 **这个 View 的 surface 就是它声明的那块区**（对控件来说 = `control->surface()`），绑定发生在第 3 步里。所以：
 
 - "View 的 surface"不是构造参数，而是**声明关系**：谁声明了它，谁就是它现在的 surface（`presentedView()` 是读法）。
 - 同一时刻一个视图最多呈现在一块区上：已经呈现在别处的视图会被区**拒绝 + 报一次**。
 - 前提：视图必须已绑定**这个引擎**（`view->setEngine(control->engine())`）。
-- 建链失败不会留下半个状态：请求与链都停在调用前（`Viewer` 只在建链成功后才改记住的请求）。
+- 建链失败不会留下半个状态：请求、链与 style 都停在调用前（`Viewer` 只在成功后改记住的 recipe）。
+- `setStyle` 是另一条路：它只改链上的一条声明（picture pass 的档、一个叶子 pass 的 `enabled`），不建链；它可以被拒绝
+  （链表达不了这个档，或声明落在一帧中间），拒绝时什么都不改。`setShadingMode(mode)` 就是"只换档"的那一次。
 - 解除：`viewer->release(view)` —— 区里撤掉声明、`view.setSurface(nullptr)`，视图回到独立形态；链仍**采纳**在视图上（采纳是单向的），宿主换画法用 `setChain`。
 
 ```cpp
