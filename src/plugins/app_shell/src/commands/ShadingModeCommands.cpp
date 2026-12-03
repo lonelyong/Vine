@@ -4,6 +4,7 @@
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/View3D.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/SceneView.hpp>
 
@@ -71,9 +72,10 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
         return false;
     }
     const vn::appfw::gui::ViewerOptions options = control->viewerOptions();
-    // THE MODE GROUP IS THE FORWARD PICTURE'S: a Deferred chain reports `Lit` on its chain (a full-screen picture
-    // carries that absent override), yet no mode button is on - the deferred button is.
-    if (options.recipe.path != vn::graphics::ShadingPath::Forward) {
+    // THE MODE GROUP IS THE PICTURE THAT CAN EXPRESS A MODE: a full-screen picture (the deferred one) expresses only
+    // `Lit` and no mode button is checked there - the pipeline button is. Flat is the representative mode that needs
+    // a geometry pass, so the ask is the builder's own rule instead of a copy of the path condition (`D9`).
+    if (!vn::graphics::BuiltinPipeline::canExpress(options.recipe.path, vn::graphics::ShadingMode::Flat)) {
         return false;
     }
     // WHAT THE PICTURE MEANS is the live chain's answer (so a host chain's mode reads correctly); before the first
@@ -239,9 +241,12 @@ vn::String ToggleShadowsCommand::unavailableDetail() const
 
 bool ToggleAntiAliasingCommand::availableOn(const vn::appfw::gui::RenderControl& control) const
 {
-    // THE FIELD'S OWN PRECONDITION: geometry is rasterised once into the G-buffer, so a Deferred picture cannot be
-    // multisampled (the build refuses it too - this is the button asking the same fact, not restating a rule).
-    return control.viewerOptions().recipe.path == vn::graphics::ShadingPath::Forward;
+    // THE BUILDER'S ASK ABOUT THE COUNT THIS CLICK WOULD STATE: the deferred path refuses multisampling (the build
+    // says so with its own sentence), so the button asks that rule instead of restating it - and asking about the
+    // NEXT count keeps the answer right in both directions of the toggle.
+    vn::appfw::gui::PipelineRecipe next = control.viewerOptions().recipe;
+    choose(next);
+    return vn::graphics::BuiltinPipeline::canSample(next.path, static_cast<std::uint32_t>(next.samples));
 }
 
 vn::String ToggleAntiAliasingCommand::unavailableDetail() const

@@ -370,25 +370,43 @@ class VN_GRAPHICS_API BuiltinPipeline final {
     [[nodiscard]] static intrusive_ptr<PassChain> build(raw_ptr<RenderEngine> engine, const BuiltinPipelineDesc& desc, const void* owner = nullptr);
 
     /**
-     * @brief Answers whether a chain BUILT from @p desc can express @p mode (see PassChain::canExpress).
+     * @brief Answers whether a picture built on @p path can express @p mode (see PassChain::canExpress).
      *
      * @details
-     * - THE DESCRIPTION-SIDE ASK (`G1`): a caller that has to refuse a request before anything is replaced cannot ask
-     *   a chain it has not built yet - and asking by building would already have restated the scope's rows. So the
-     *   builder answers for the shape it assembles, while `PassChain::canExpress` answers for the chain that build
-     *   produced. ONE RULE, TWO DOORS: they are the same predicate about the same picture pass, and a test ties them
-     *   together so they cannot drift.
-     * - THE RULE IS THE PICTURE PASS' (`D9`): a mode other than `Lit` is a per-geometry program override, so it lands
-     *   on the pass that walks geometry (see PassChain::setPicturePass). A FORWARD picture always has one; a DEFERRED
-     *   picture is a full-screen shading of a G-buffer with no geometry left to shade, so only `Lit` - the absent
-     *   override - is expressible there. A multisampled forward picture bakes and presents through a copy, but its
-     *   PICTURE is still the content pass, so its answer is the forward one.
+     * - THE PATH IS THE WHOLE ANSWER (`G1`): a mode is a per-geometry override on the pass that turns geometry into
+     *   the picture, and only the FORWARD picture has such a pass - the DEFERRED picture is a full-screen shading of
+     *   a G-buffer with no geometry left to shade, so it expresses `Lit` (the absent override) and nothing else. A
+     *   multisampled forward picture bakes and presents through a copy, but its PICTURE is still the content pass
+     *   (see PassChain::setPicturePass), so its answer is the forward one.
+     * - THE DESCRIPTION-SIDE ASK: a caller that has to refuse a request before anything is replaced cannot ask a
+     *   chain it has not built yet - and asking by building would already have restated the scope's rows. So this
+     *   answers for the shape a build would assemble, while `PassChain::canExpress` answers for the chain that build
+     *   produced: ONE RULE, TWO DOORS, tied together by a test so they cannot drift.
+     * - It asks about the PATH, not about a built chain: a control that only holds a request can grey a button
+     *   without assembling anything (`D12`).
      *
-     * @param desc The request a build would assemble.
+     * @param path The structural choice a build would take (see BuiltinPipelineDesc::path).
      * @param mode Mode to test.
-     * @return true when a chain built from @p desc can be drawn in @p mode.
+     * @return true when a picture built on @p path can be drawn in @p mode.
      */
-    [[nodiscard]] static bool canExpress(const BuiltinPipelineDesc& desc, ShadingMode mode) noexcept;
+    [[nodiscard]] static bool canExpress(ShadingPath path, ShadingMode mode) noexcept;
+
+    /**
+     * @brief Answers whether a picture built on @p path can be drawn with @p samples samples per pixel.
+     *
+     * @details
+     * - THE SAME KIND OF ASK for the other structural field a control greys: the DEFERRED path rasterises geometry
+     *   ONCE into the G-buffer and shades in a full-screen pass, so resolving a multisampled G-buffer would average
+     *   COMPUTED colours rather than shade per sample. `build` refuses such a request
+     *   (`engine.recipe.samples_refused_on_deferred_path`), and this is that rule asked without building.
+     * - The DEVICE's ceiling is a different question (`Capabilities::limits::max_samples`, refused at build time with
+     *   the requested / supported pair): a control that wants to grey an unsupported count asks the device.
+     *
+     * @param path    The structural choice a build would take.
+     * @param samples Samples per pixel to test (0 and 1 mean "no multisampling", always expressible).
+     * @return true when a picture built on @p path can carry @p samples.
+     */
+    [[nodiscard]] static bool canSample(ShadingPath path, std::uint32_t samples) noexcept;
 
     /**
      * @brief Installs the environment the chain's background samples (see BackgroundOptions).

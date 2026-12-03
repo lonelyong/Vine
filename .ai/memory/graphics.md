@@ -4214,6 +4214,10 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - `BuiltinPipeline::canExpress(desc, mode)` is the description-side ask (`mode == Lit || path == Forward`), the
   counterpart of `PassChain::canExpress` (which reads `DrawKind::Scene` off the built picture pass). One rule, two
   doors; a test builds both paths and requires every mode's answers to agree.
+- 2026-12-03, later the same day: both asks take the PATH - `canExpress(path, mode)` and `canSample(path, samples)` -
+  because a caller (a viewer, a ribbon button) holds a request, never a `BuiltinPipelineDesc`, and the path is the
+  whole answer for either capability. `canSample` is what `buildDeferredPath`'s
+  `samples_refused_on_deferred_path` refusal calls, so the two cannot drift.
 - The header carried the doc block of the deleted `effectivePath` until this batch: a deleted declaration leaves its
   `/** ... */` behind when only the prototype is removed. Read the block after a deletion.
 

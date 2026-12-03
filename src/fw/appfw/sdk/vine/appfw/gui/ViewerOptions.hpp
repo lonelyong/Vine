@@ -94,8 +94,11 @@ struct VN_APPFW_API ViewStyle {
  *   attach, a preset - says both halves here. A live change goes through the verb that states ITS cost, and a setter
  *   over the pair would have to decide which half the caller changed, which is the rule `D13` rejects.
  *
- * @note The pair is never incoherent: `Viewer::setRecipe` refuses a recipe its current style cannot be expressed by,
- *       so `style.mode != Lit => recipe.path == Forward` holds of every value a viewer holds.
+ * @note The pair is coherent when it is ACCEPTED: `Viewer::setRecipe` refuses a recipe its current style cannot be
+ *       expressed by, so `style.mode != Lit => recipe.path == Forward` holds of every pair a live viewer accepted. A
+ *       pair handed at construction (or completed by `setStyle` before the first picture) is validated where it
+ *       BECOMES a picture - the first build refuses an incoherent one with the viewer's own sentence, and the host
+ *       states a coherent pair to draw.
  */
 struct VN_APPFW_API ViewerOptions {
     PipelineRecipe recipe;

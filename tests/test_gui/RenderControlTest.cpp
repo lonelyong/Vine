@@ -401,7 +401,8 @@ vn::intrusive_ptr<vn::graphics::SceneView> secondPane(vn::graphics::RenderEngine
 /**
  * @brief A pane that waits for its chain: a view bound to @p engine, with nothing adopted and nothing declared.
  *
- * The shape Viewer::addView takes (it builds the pane from its request itself), so the test states a request and
+ * The shape `Viewer::takeArea` builds for (it assembles the pane from its request when the area is the viewer's),
+ * so the test states a request and
  * lets the viewer own the build rather than pre-building a chain the way secondPane does.
  *
  * @param engine Engine the pane's chain will be registered on (the control's, in these tests).
@@ -981,6 +982,27 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
     EXPECT_FALSE(live.control()->viewer()->isActive()) << "接管之后：呈现者是宿主自建的 pass";
     EXPECT_EQ(live.control()->area()->presentedView(), nullptr);
     EXPECT_EQ(live.control()->area()->presentingPass(), taken_over->presentingPass());
+}
+
+// takeArea 只建"属于自己的画面"：这块区已经由另一个视图呈现时，第二个查看器一条链都不建 —— 省下的不止一次建链，
+// 还有一条"第二条呈现被拒"的噪音；它也不会为别人的画面去声明。
+TEST(RenderControlTest, ASecondViewersTakeAreaBuildsNothingOnAnAreaAnotherViewOwns)
+{
+    HostedControl host;
+    host.show();
+    ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
+
+    auto* control = host.control();
+    auto* engine  = control->engine();
+    ASSERT_EQ(control->area()->presentedView(), control->view());
+
+    auto second = barePane(engine);
+    vn::appfw::gui::Viewer other(engine, control->area(), second);
+    other.takeArea();
+
+    EXPECT_EQ(second->chain(), nullptr) << "这块区画的是别人的画面：不为它建链";
+    EXPECT_EQ(control->area()->presentedView(), control->view()) << "呈现者没变，也没有第二次声明";
+    EXPECT_FALSE(other.isActive());
 }
 
 // release(view)：撤掉查看器为这个视图做的那条声明 —— 表里没有它，isActive() 也立刻为 false。还给宿主的只是这个

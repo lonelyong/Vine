@@ -448,7 +448,8 @@ state of its own.
 | `restate(desc)` / `restate(descs)` | State one or several of this chain's rows as one plan: all or nothing, and the table follows only a shape the engine took |
 | `pass(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup and the switch over a leaf pass |
 | `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
-| `BuiltinPipeline::canExpress(desc, mode)` | The description-side ask: whether a chain built from `desc` can express `mode` (the same rule `PassChain::canExpress` reads off the built picture pass) |
+| `BuiltinPipeline::canExpress(path, mode)` | The description-side ask: whether a picture built on `path` can express `mode` (the same rule `PassChain::canExpress` reads off the built picture pass) |
+| `BuiltinPipeline::canSample(path, samples)` | The same kind of ask for the sample count: the deferred path refuses multisampling, and this is that rule without a build |
 | `BuiltinPipeline::kMainRole` / `kShadowRole` / `kTransparentRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
 | `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together) |
 

@@ -697,8 +697,9 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // MULTISAMPLING IS NOT EXPRESSIBLE ON THIS PATH, so a request that asks for it is REFUSED instead of drawn at
     // another count: the geometry is rasterised ONCE into the G-buffer and the lighting pass is full-screen, so
     // resolving the G-buffer would average COMPUTED colours rather than shade per sample - the edges it smoothed
-    // would be the G-buffer's, not the picture's (see BuiltinPipelineDesc::samples, backlog S9).
-    if (request.samples > 1U) {
+    // would be the G-buffer's, not the picture's (see BuiltinPipelineDesc::samples, backlog S9). The predicate is the
+    // one a control asks to grey its button (`BuiltinPipeline::canSample`), not a second copy of the rule.
+    if (!BuiltinPipeline::canSample(request.path, request.samples)) {
         reportBuildRefusal(u8"engine.recipe.samples_refused_on_deferred_path",
                            String(u8"this picture was asked for ") + String::number(request.samples) +
                                u8" samples per pixel, and the deferred path cannot draw them: geometry is rasterised once into the "
@@ -973,14 +974,21 @@ intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, co
     return chain;
 }
 
-bool BuiltinPipeline::canExpress(const BuiltinPipelineDesc& desc, ShadingMode mode) noexcept
+bool BuiltinPipeline::canExpress(ShadingPath path, ShadingMode mode) noexcept
 {
-    // THE PICTURE PASS IS THE PASS THAT WALKS GEOMETRY, and this is the description-side reading of the same fact
-    // PassChain::canExpress reads off the built node: the forward path builds a SCENE pass as its picture (the
-    // multisampled one states its content pass explicitly - see buildForwardPath), while the deferred path's picture
-    // is the full-screen lighting result or its composite copy, and a full-screen pass carries the absent override
-    // (Lit) and nothing else. A test builds both paths and requires the two answers to agree for every mode.
-    return mode == ShadingMode::Lit || desc.path == ShadingPath::Forward;
+    // THE PICTURE PASS IS THE PASS THAT WALKS GEOMETRY, and only the forward path builds one as its picture: the
+    // deferred path's picture is the full-screen lighting result or its composite copy, and a full-screen pass carries
+    // the absent override (Lit) and nothing else. A forward picture baked off-screen for multisampling still STATES
+    // its content pass as the picture (see buildForwardPath / PassChain::setPicturePass).
+    return mode == ShadingMode::Lit || path == ShadingPath::Forward;
+}
+
+bool BuiltinPipeline::canSample(ShadingPath path, std::uint32_t samples) noexcept
+{
+    // A DEFERRED PICTURE SHADES PER PIXEL, NOT PER SAMPLE: geometry is rasterised once into the G-buffer and the
+    // lighting is one full-screen pass, so a resolved G-buffer would average computed colours. The refusal in
+    // buildDeferredPath is this predicate's other door.
+    return samples <= 1U || path == ShadingPath::Forward;
 }
 
 VN_GRAPHICS_NS_END

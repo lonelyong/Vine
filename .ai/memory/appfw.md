@@ -470,3 +470,24 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   not sample it. Grep a retired symbol in `src/` and `.ai/design/` after every rename - the code compiled the whole
   time.
 
+## Display model, iteration 3 (2026-12-03, the path asks)
+
+- **The two description-side asks take the PATH, not a desc**: `BuiltinPipeline::canExpress(path, mode)` and the new
+  `canSample(path, samples)`. The path is the whole answer for both (only the forward picture has a geometry pass, and
+  only it can be multisampled), and every consumer - the viewer's pre-rebuild check, the ribbon's mode-group guard,
+  the AA button's grey - holds a `PipelineRecipe`, not a `BuiltinPipelineDesc`. `buildDeferredPath`'s
+  `samples_refused_on_deferred_path` refusal now calls `canSample`, so ask and refusal are one predicate (`T16`).
+- **The AA button asks the count the click would STATE** (`choose(next)` on a copy, then `canSample(next.path,
+  next.samples)`): asking about the current count would leave the toggle one-directional and would not offer the way
+  back from a picture that somehow carries samples on the deferred path.
+- **`takeArea` asks `ownsPicture()` before building**: an area another view already presents keeps its picture, so the
+  second viewer builds nothing (and emits no second-presentation diagnostic). The present half stays independent: a
+  chain the HOST adopted on this view is still declared (`RenderControlTest.ASecondViewersTakeArea...`, red without
+  the guard).
+- **`ViewerOptions`' note is about ACCEPTANCE, not holding**: `setRecipe` refuses an incoherent pair, so a pair a live
+  viewer accepted is coherent; a pair handed at construction (or completed by `setStyle` before the first picture) is
+  validated where it becomes a picture, and the first build refuses it with the viewer's own sentence.
+- Another leftover of the split found by reading tests: `RenderControlTest`'s `barePane` doc still described
+  `Viewer::addView`. Tests teach the API too - grep `src/` AND `tests/` for a withdrawn name.
+
+

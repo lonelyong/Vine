@@ -995,7 +995,10 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
   一份 recipe 建哪条链只看 recipe 字段（`path` / `shadows` / `samples` / overlay 是否存在），所以"延迟请求 + 非 Lit 档"
   是一个**被拒绝**的请求（全屏画面没有几何可着色），不是一条悄悄改成前向的画面 —— 请求怎么写的，画的就是什么。
   链自己不再记"我是哪条链"：它只按结构回答 ——画面 pass 的 `kind` 是 `DrawKind::Scene` 才吃得了着色档；全屏画面
-  （延迟光照、烘焙结果的特写）会如实拒绝，`PassChain::canExpress(mode)` 是不带副作用的那个问法（按钮的可用性问它）。
+  （延迟光照、烘焙结果的特写）会如实拒绝，`PassChain::canExpress(mode)` 是不带副作用的那个问法（按钮的可用性问它）；
+  想在**建链之前**问同一件事（默认画面的对齐、按钮变灰）就问建链器那一侧：`BuiltinPipeline::canExpress(path, mode)`。
+  样本数同理：`BuiltinPipeline::canSample(path, samples)` 是"这条路径能不能画这么多样本"的问法（AA 按钮靠它变灰），
+  `engine.recipe.samples_refused_on_deferred_path` 是同一个谓词的另一扇门。
 - **重建之后谁把 style 搬过去**：`ViewStyle` 就是那份记忆（档 + 每个已声明 overlay 显不显示），`Viewer::setRecipe`
   在新链上重放整份 style —— 关掉的读数因此不会被重建点亮，"recipe 撤掉又装回来"的 overlay 也还记得自己关着。
   直接在链上调 `setPassEnabled` 只是那条链的当下状态，不进 style（要"记住"就走 `setStyle`）。

@@ -157,7 +157,10 @@ class VN_APPFW_API Viewer {
      *
      * A view with no chain gets one built from the recipe (the defaults, when the host never configured it) and is
      * then declared on the area. A pass a host declared means the host took the area over - nothing is built and
-     * nothing is declared. Idempotent: declaring the same view twice is one presentation.
+     * nothing is declared. A picture this viewer does not own is not built beside either (the recipe verbs' own
+     * question, see the class note): an area that already presents ANOTHER view keeps its picture, while a chain the
+     * HOST adopted on this view is still declared, which is how a host's picture reaches the area through the view.
+     * Idempotent: declaring the same view twice is one presentation.
      */
     void takeArea();
 

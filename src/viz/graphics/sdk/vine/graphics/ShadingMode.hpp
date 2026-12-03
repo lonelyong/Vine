@@ -16,8 +16,8 @@ VN_GRAPHICS_NS_BEGIN
  *   (PassChain::canExpress): a mode other than Lit lands on the pass that turns geometry into the picture, and a
  *   Deferred picture - a fullscreen lighting pass over a G-buffer - has no geometry left to shade, so it expresses
  *   Lit (the absent override) and nothing else. A non-Lit mode asked of such a picture is REFUSED, never repaired
- *   into a forward one; a caller that has to know before it builds asks the BUILDER about the description it is
- *   about to assemble (BuiltinPipeline::canExpress), which is the same rule read from the request side.
+ *   into a forward one; a caller that has to know before it builds asks the BUILDER about the path it is about to
+ *   build (`BuiltinPipeline::canExpress`), which is the same rule read from the request side.
  * - PassChain::setShadingMode() is the live switch among the modes a chain can express - one override on the picture
  *   pass, never a rebuild. PassChain::restyle() is how a viewer states a mode together with the rest of its style, as
  *   one plan.

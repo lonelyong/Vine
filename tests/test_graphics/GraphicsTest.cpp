@@ -8021,13 +8021,53 @@ TEST(PassChainTest, TheBuildersModeAnswerAgreesWithTheChainItBuilds)
         ASSERT_NE(built, nullptr) << "path " << static_cast<int>(path);
 
         for (const ShadingMode mode : modes) {
-            EXPECT_EQ(BuiltinPipeline::canExpress(options, mode), built->canExpress(mode))
+            EXPECT_EQ(BuiltinPipeline::canExpress(options.path, mode), built->canExpress(mode))
                 << "described and built disagree about mode " << static_cast<int>(mode) << " on path " << static_cast<int>(path);
         }
         // The two answers are also the ones the pictures are documented to give: a forward picture can be styled, a
         // deferred one expresses Lit (the absent override) and nothing else.
         EXPECT_TRUE(built->canExpress(ShadingMode::Lit));
         EXPECT_EQ(built->canExpress(ShadingMode::Flat), path == ShadingPath::Forward);
+    }
+}
+
+/**
+ * @brief The builder's samples answer and the build it describes are ONE rule.
+ *
+ * A control asks `canSample` to grey the anti-aliasing button (a deferred picture cannot be multisampled); the build
+ * answers the same question by refusing with `engine.recipe.samples_refused_on_deferred_path`. Three answers to one
+ * fact - the ask, the build and the button - so the ask is compared with what the build actually DOES in all four
+ * combinations of path and count, the way the mode ask is compared with the chain it builds.
+ */
+TEST(PassChainTest, TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses)
+{
+    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    backend->capability_max_samples = 4;
+    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    EXPECT_TRUE(BuiltinPipeline::canSample(ShadingPath::Forward, 4U));
+    EXPECT_TRUE(BuiltinPipeline::canSample(ShadingPath::Deferred, 1U));
+    EXPECT_FALSE(BuiltinPipeline::canSample(ShadingPath::Deferred, 4U)) << "a deferred picture shades per pixel, not per sample";
+
+    for (const ShadingPath path : { ShadingPath::Forward, ShadingPath::Deferred }) {
+        BuiltinPipelineDesc options;
+        options.camera           = cam.get();
+        options.content          = content;
+        options.path             = path;
+        options.offscreen_width  = 64;
+        options.offscreen_height = 64;
+
+        for (const std::uint32_t samples : { 1U, 4U }) {
+            options.samples                      = samples;
+            const intrusive_ptr<PassChain> built = BuiltinPipeline::build(engine.get(), options);
+            EXPECT_EQ(BuiltinPipeline::canSample(path, samples), built != nullptr)
+                << "the ask and the build disagree about " << samples << " sample(s) on path " << static_cast<int>(path);
+        }
     }
 }
 

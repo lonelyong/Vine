@@ -199,9 +199,9 @@ struct Viewer::Impl {
 
         // THE PAIR IS CHECKED BEFORE ANYTHING IS REPLACED: a picture whose pass set leaves no geometry to shade cannot
         // carry the current mode, and a build followed by that refusal would already have restated the VIEW's rows
-        // (the rebuild's scope). So the BUILDER answers for the description it is about to assemble - the description
-        // side of the rule `PassChain::canExpress` answers for a live chain (`D9`: one rule, not one per layer).
-        if (!vn::graphics::BuiltinPipeline::canExpress(desc, style.mode)) {
+        // (the rebuild's scope). So the BUILDER answers for the shape it is about to assemble - the description side
+        // of the rule `PassChain::canExpress` answers for a live chain (`D9`: one rule, not one per layer).
+        if (!vn::graphics::BuiltinPipeline::canExpress(desc.path, style.mode)) {
             reportIncoherent(recipe.path);
             return false;
         }
@@ -349,8 +349,10 @@ void Viewer::takeArea()
     if (d->surface->hasPresentation() && d->surface->presentedView() == nullptr) {
         return;
     }
-    if (d->view->chain() == nullptr) {
+    if (d->view->chain() == nullptr && d->ownsPicture()) {
         // The recipe the host stated (the defaults, when it never did) becomes its chain here, where an area exists.
+        // A picture the host already owns is not built beside: the same question the recipe verbs ask (see
+        // ownsPicture) - an area presenting another view, or a chain of the host's on this view, ends it.
         (void)d->rebuild();
     }
     if (d->view->chain() != nullptr) {

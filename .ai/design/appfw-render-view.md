@@ -98,9 +98,9 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 ### 2.9 What a picture can express is answered from both sides, and they agree
 
-- **What it is**: `PassChain::canExpress(mode)` reads the BUILT picture pass (`DrawKind::Scene`); `BuiltinPipeline::canExpress(desc, mode)` reads the DESCRIPTION (`path == Forward`). A viewer asks the description side before it replaces anything - asking the chain would mean building it, and the build restates the VIEW's rows; a ribbon greys a button by asking the live chain.
-- **Why**: the pair rule lived in the viewer as its own copy of the path condition, so the host layer encoded a graphics fact that both the builder and the chain already answer (`G1` / `G2`). The two answers are tied by a test (T14), which is where they have to meet again if a recipe ever grows a geometry pass on the deferred path - or loses the forward one.
-- **Boundary**: `canExpress` is the ASK; the WRITE is `setStyle` / `setRecipe`, and a write refuses by the same rule. The command layer's availability asks the live chain (a greyed button must not write, `D12`).
+- **What it is**: `PassChain::canExpress(mode)` reads the BUILT picture pass (`DrawKind::Scene`); `BuiltinPipeline::canExpress(path, mode)` reads the DESCRIPTION side, and `BuiltinPipeline::canSample(path, samples)` does the same for the other structural fact a control greys (a deferred picture cannot be multisampled). A viewer asks the description side before it replaces anything - asking the chain would mean building it, and the build restates the VIEW's rows; a ribbon greys a button by asking the same pair of predicates (`isCurrentShadingMode`, `ToggleAntiAliasingCommand`).
+- **Why**: each pair rule was copied into the layer above it - the viewer's own `path == Forward`, the AA button's own precondition - so the host layer encoded graphics facts that the builder and the chain already answer (`G1` / `G2`). The two answers are tied by tests (T14 for modes, T16 for samples), which is where they have to meet again if a recipe ever grows a geometry pass on the deferred path, or a sample count the deferred path can carry.
+- **Boundary**: `canExpress` / `canSample` are the ASKS; the WRITE is `setStyle` / `setRecipe` (and the build's own refusal), and a write refuses by the same rule. The command layer's availability asks (a greyed button must not write, `D12`); the device's sample ceiling is a different question, answered at build time with the requested / supported pair.
 
 ## 3. Features
 
@@ -178,7 +178,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 ### 3.1.8 F8 A recipe change is one restatement, in the view's scope
 
-- **Behaviour**: `setRecipe` compares against the realized recipe; equal states nothing; otherwise the pair is validated FIRST (the current style must be expressible by the picture the recipe describes, asked through `BuiltinPipeline::canExpress(desc, mode)` - 2.9), then the recipe is restated as a SCOPED REPLACE in the VIEW's scope - rows the new recipe no longer names are removed, the rest updated in place - and the current style is replayed. A refusal leaves request, chain and style unchanged.
+- **Behaviour**: `setRecipe` compares against the realized recipe; equal states nothing; otherwise the pair is validated FIRST (the current style must be expressible by the picture the recipe describes, asked through `BuiltinPipeline::canExpress(recipe.path, mode)` - 2.9), then the recipe is restated as a SCOPED REPLACE in the VIEW's scope - rows the new recipe no longer names are removed, the rest updated in place - and the current style is replayed. A refusal leaves request, chain and style unchanged.
 - **Constraints**: C8, C10.
 - **Requirements**: R8.
 - **Acceptance** (T9): `TheSameRecipeBuildsNothing`, `ARebuildKeepsItsRowsAndPipelines`, `ADroppedPassLeavesNoRow`.
@@ -353,6 +353,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | T13 | a recipe that drops a pass removes its row; the rows it keeps are the same nodes | `ADroppedPassLeavesNoRow` |
 | T14 | the builder's answer for a description and the chain's answer for the picture it built agree, for every mode on both paths | `TheBuildersModeAnswerAgreesWithTheChainItBuilds` |
 | T15 | a mode and the rows beside it are one statement; a row this chain does not state refuses the whole set | `AModeAndTheRowsBesideItAreOneStatement` |
+| T16 | the samples ask agrees with what the build does, for both paths and both counts | `TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses` |
 
 ## 9. Status and Evolution
 
