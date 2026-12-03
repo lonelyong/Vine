@@ -4095,3 +4095,31 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   mechanical pass. `drift-ok` exempts a block that must quote the defect.
 - **Gates registered**: both are ctest entries beside `check_product_ids`; `vk-backend.md` R5 and
   `graphics-architecture.md` T2 name them. Comment-only batch: no build was run.
+
+## T74 batch (2026-12-03): uploaded bytes are shared by their identity
+
+- **The rule now**: `StreamKey` = `(Buffer address, revision)` is the identity of ONE uploaded copy, and every reader binds it
+  (`ChannelBinding{upload, offset, vertex_count}` / `IndexBinding{upload, first_index, count}`). `impl/StreamKey.hpp` is the value;
+  `ContentCaches::ensureStream` is the only upload path (usage follows the element type through `StreamUsage<T>`), `withdrawStream` the only
+  withdrawal, `dropUploads` the only announced release. `VertexStream` / `IndexStream` / `InstanceStream` / `instance_streams` /
+  `ensureInstanceStream` / `detachStaleStreams` are deleted; the caches keep FIVE tables (programs, geometries, uploads, pipelines, textures).
+- **A published `GeometryEntry` is never mutated**: any binding change (a revision moved, a hole filled, an announced release) publishes a
+  replacement and lets the old object live with the frames that borrowed it. A geometry entry owns no Vulkan object, so nothing is parked for it;
+  the uploads it shared are collected by the stream sweep.
+- **Who keeps an upload**: a reader binds it, or the host still holds the buffer **and it is that buffer's live revision**
+  (`hostHoldsLiveCopy`). Without the revision half a host that edits its instance buffer per frame leaves one upload per revision
+  (`VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload`; the mutation that drops it is red).
+- **Sweep order**: `sweepUnheldGeometries` BEFORE `sweepUnheldStreams`, so an upload whose last reader a withdrawal just dropped leaves in the
+  same frame end (the report a host reads after the frame says what it means).
+- **Numbers that moved**: `ASupersededShapeLeavesTheResidencyItReplaced` uploads 1 instead of 2 and shows 3 live (old positions + shared indices +
+  new positions) - 3 rather than 2 because the case's `Content` still holds the superseded buffer, so the case now drops that member before the
+  frame that expects the bytes to leave. `AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCouldNameIt` parks 2 acts (one per upload) instead
+  of 1 (one entry owning both). `AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDiscarded` now measures "the copy aliases the shared table"
+  (0 allocations on its second frame, and publishing copies nothing) instead of "the copy's bytes die with the frame".
+  New: `StreamKeyTest` (5, device-free), `StreamSharingTest` (4: two geometries over one buffer, an arena sliced twice, the FPS-shaped 6048 B edit,
+  the instance-buffer edits).
+- **Trap**: `check_vk_exposure` (rule V2) refuses an SDK header that names a unit in `internal/` - and `Geometry.hpp`'s `revision()` note said
+  "see `StreamKey`'s revision" from the vsg era, which only became a finding once `internal/StreamKey.hpp` existed. The SDK sentence now states
+  the contract ("an upload's identity includes that revision") instead of naming the unit.
+- **Counts**: `test_vk` 292/292, `test_graphics` 740/740, eleven gates green, `clang-format-diff` empty. T74 is deleted from the backlog; `T67`
+  keeps its own trigger and now has ONE seam to change (`Impl::upload`).

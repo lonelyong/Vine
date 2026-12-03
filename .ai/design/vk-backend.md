@@ -114,23 +114,32 @@ and every cache has a witness a test can read.**
 
 ### 2.5 Content identity, never content comparison
 
-- **What it is**: geometry by `GeometryDescription`'s address + revision, textures by `Texture`'s address + revision, programs by description + variant bits;
-  `releaseContent` only empties the matching streams (leaving a hole) and the next frame fills the holes only. The instance stream is keyed by its
-  `Buffer`'s address **and holds that buffer** (`InstanceStream::source`), which is what makes the key an identity in both directions: no later object can
-  be allocated at an address the entry still names, and `revision` compares versions of the one object the bytes came from.
+- **What it is**: geometry by `GeometryDescription`'s address + revision, textures by `Texture`'s address + revision, programs by description + variant bits,
+  and uploaded bytes by `StreamKey` = the `Buffer`'s address + revision; `releaseContent` only empties the matching streams (leaving a hole) and the next frame
+  fills the holes only. Every address-keyed entry **holds** the object its key names (`StreamEntry::source`, a geometry entry's description, a program entry's
+  description, a texture entry's `Texture`), which is what makes the key an identity in both directions: no later object can be allocated at an address the
+  entry still names, and `revision` compares versions of the one object the bytes came from.
 - **Why**: `G5` (the cache key is identity, release leaves a hole, no traversal to compare) + `G10` (one release, one upload, not one rebuild).
 - **Boundary**: the key holds an `intrusive_ptr`, so an address is never reused by a later object; that is the premise that lets identity be a key
-  (`../decisions/ADR-2026-11-09-address-keys-hold-the-object.md`). The geometry and program entries already held what they were keyed by; the instance
-  stream did not, and because a fresh `Buffer` starts at revision 0, an object allocated at a withdrawn entry's address was served the previous object's
-  bytes **silently** - the revision check passed (review 19 `Z12`).
-- **Withdrawal**: holding the key's buffer makes the cache an owner, so an entry ends two ways - the host's announcement (`releaseContent(Buffer)`),
-  and the frame end at which the cache's share is the last one (`sweepUnheldStreams`, called from `endFrame`). The second arm exists because the shape
-  this table serves - a host that rebuilds its instance buffer per frame - has no way to announce a buffer it no longer holds, and because a share kept
-  for the session's life would trade a stale `VkBuffer` for a stale `VkBuffer` **plus** the host's bytes (`G10`). Cost: one walk of the instance-stream
-  table per frame, O(entries), under the lock `endFrame` already takes (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`).
-- **A refused fill is remembered** (`G11`, review 19 `Z13`): `InstanceStream::failed` records the revision an upload failed
+  (`../decisions/ADR-2026-11-09-address-keys-hold-the-object.md`). A fresh `Buffer` starts at revision 0, so an entry keyed by a predecessor's address used
+  to answer for the new object's bytes **silently** - the revision check passed (review 19 `Z12`).
+- **The unit of residency is the uploaded bytes, not the reader** (`T74`, `G1` / `G6`): one `StreamEntry` per `(Buffer, revision)` owns one `VkBuffer` and the
+  whole buffer's bytes; a geometry entry holds `ChannelBinding` / `IndexBinding` **shares** - where in that upload it reads (`offset`, `first_index`, counts) -
+  so an edit uploads exactly the buffers whose identity moved, two geometries reading one arena copy it once, and the instance stream is one more reader of
+  the same table rather than a second mechanism. The slice is NOT part of the key: it is the reader's view, and keying by it would upload one arena once per
+  segment (`VkResidencyTest.TwoGeometriesReadingOneBufferShareOneUpload`, `AnArenaSlicesOneUpload`, `AShapeEditPaysOnlyForTheBufferThatChanged`).
+- **Withdrawal**: holding the key's buffer makes the cache an owner, so an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, and
+  `releaseContent(Geometry)`, which names the buffers its shape reads), and the frame end at which nothing **outside the table** names it
+  (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the bindings). "Outside the table" is two holders: a READER binds the
+  entry (a geometry's binding, a frame's borrow), or the HOST still holds the `Buffer` **and the entry is that buffer's live revision**
+  (`ContentCaches::hostHoldsLiveCopy`). The second arm is the only one an instance stream has - its reader is a command that lives one frame - and the
+  revision half is what keeps a host that edits its instance buffer every frame from leaving one upload per revision behind
+  (`VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload`). Cost: one walk of the stream table per frame, O(entries), under the lock `endFrame`
+  already takes (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`).
+- **A refused fill is remembered** (`G11`, review 19 `Z13`): `StreamEntry::failed` records the revision an upload failed
   at, so a broken stream answers null from then on - one report, no second allocation or copy - exactly as
-  `ProgramEntry::failed` and `GeometryEntry::failed` already behave. A NEW revision is new bytes, so it retries there.
+  `ProgramEntry::failed` and `GeometryEntry::failed` already behave. A NEW revision is new bytes, so it retries there,
+  and a host's `releaseContent(Geometry)` forgets the refusal of every buffer its shape reads.
 
 ### 2.6 Shape vs extent: a resize does not recompile a pipeline
 
@@ -403,7 +412,7 @@ and every cache has a witness a test can read.**
 ### 2.16 The device is a pool, drivers are frames: caches and frame scratch split (`G1` / `G4` / `G10`)
 
 - **What it is**: the content path is split into `ContentCaches` (the device) and `FrameScratch` (the driver), and `ContentDraw` degrades to a recorder over both.
-  `ContentCaches` holds programs / geometries / instance streams / pipelines / the three set layouts and two pipeline layouts / the pipeline cache / `ContentImages`, plus
+  `ContentCaches` holds programs / geometries / uploaded streams / pipelines / the three set layouts and two pipeline layouts / the pipeline cache / `ContentImages`, plus
   release (`release*`) and the residency account (`Progress`); `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), the descriptor pool, the set
   cache, `draw_set`, `frame_index`, `ring_builds` / `set_builds`.
 - **Why**: the caches are keyed by **host identity** (program revision / geometry revision / buffer address) and rebuilding them is expensive — a second driver wants to
@@ -478,7 +487,7 @@ and every cache has a witness a test can read.**
   engine is still recording. Values that name a record keep it alive — the pass handle for what a frame DRAWS INTO
   (§2.20), `FrameRecording::read_records` for what a frame READS — and both are dropped when the frame ends.
   **Content obeys the same rule** (`G12`: one rule, two tables). Each table holds `shared_ptr` entries
-  (`GeometryEntry`, `InstanceStream`, `PipelineHandle`, `ContentImages::Impl::Entry`), `FrameBuilds::borrow` keeps every
+  (`GeometryEntry`, `StreamEntry`, `PipelineHandle`, `ContentImages::Impl::Entry`), `FrameBuilds::borrow` keeps every
   entry a head resolved until the frame ends, and every release path erases or REPLACES the table's share before it
   parks - replacing rather than mutating, because a table's own share inside a parked entry would make the `use_count`
   probe count it and never destroy anything. Park witnesses: `VkMultiSessionTest.AFrameKeepsTheContentItResolvedUntilTheFrameEnds`
@@ -637,8 +646,8 @@ and every cache has a witness a test can read.**
   allowing any stage list - an empty program is a legal editing state (`clearStages()` then `addStage()`) and a value,
   not a claim about how it will be used (`graphics-rendering.md` F20).
 - **Cost, stated**: the refusal lands after the geometry upload, because the pipeline is resolved last (program ->
-  streams -> instance stream -> pipeline). That is one upload on the first frame that names such a program and nothing
-  after it; moving the check earlier would state the rule in a second place, which is the defect it removes.
+  uploads -> pipeline). That is one upload on the first frame that names such a program and nothing after it; moving the
+  check earlier would state the rule in a second place, which is the defect it removes.
 - **Cases**: `VkContentDrawTest.AProgramWithNoVertexStageIsRefusedAsAProgramFault`,
   `VkContentDrawTest.AFragmentOnlyProgramIsAWholeFullScreenProgram`,
   `VkContentDrawTest.AComputeStageIsRefusedRatherThanDropped` (§8 T12).
@@ -715,11 +724,11 @@ and every cache has a witness a test can read.**
 
 ### 2.25 An entry that holds its key ends when nobody else names the key (`G1` / `G6` / `G10`)
 
-- **What it is**: the caches' four tables keep entries between frames, and every one of them holds the object its key is -
-  an instance stream holds the `Buffer` of its address, a geometry entry the `GeometryDescription` of its shape, a program
-  entry the `ShaderProgramDescription` (with the pipelines compiled for it), a texture entry the `Texture`. At a frame's end
-  `ContentCaches::endFrame` ends every entry whose key has **no holder other than the entry itself**
-  (`sweepUnheldStreams` / `sweepUnheldGeometries` / `sweepUnheldPrograms` / `ContentImages::sweepUnheldTextures`).
+- **What it is**: the caches' five tables keep entries between frames, and every one of them holds the object its key is -
+  an upload holds the `Buffer` of its `(address, revision)` key, a geometry entry the `GeometryDescription` of its shape,
+  a program entry the `ShaderProgramDescription` (with the pipelines compiled for it), a texture entry the `Texture`. At a
+  frame's end `ContentCaches::endFrame` ends every entry nothing outside the table names any more
+  (`sweepUnheldGeometries` then `sweepUnheldStreams`, `sweepUnheldPrograms`, `ContentImages::sweepUnheldTextures`).
   `useCount()` is the whole probe: naming a value requires a share, so the last share outside the cache is exactly "nobody
   can ask for these bytes again". One withdrawal body per table serves both the host's announcement (`releaseContent`) and
   the sweep, so "when does this entry end" has one answer.
@@ -1290,17 +1299,17 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   (`VkMultiSessionTest.AReleaseBetweenTheClaimAndTheRecordStillDrawsTheSampledSource`,
   `AFrameKeepsTheSourceItReadsUntilTheFrameEnds`).
 - **N11 A table entry holds its key, and ends with it**: every cache table whose key is an object holds that object, because
-  naming an entry must be impossible once nobody else can name what it describes - an instance stream holds the `Buffer` of its
-  address, a geometry entry the shape it describes, a program entry its revision (with the pipelines compiled for it), a
+  naming an entry must be impossible once nobody else can name what it describes - an upload holds the `Buffer` of its key,
+  a geometry entry the shape it describes, a program entry its revision (with the pipelines compiled for it), a
   texture entry its texture. The entry ends either on the host's announcement (`releaseContent`) or **at a frame's end once
-  the key has no other holder** (§2.25; the rule used to be implemented for the instance stream alone, which is `review 19`'s
-  `Z13` half). The property both arms protect is the same one: an entry is never left keyed by an address or an identity the
-  caller may hand to a later object, and nothing resident outlives the content that asked for it
-  (`VkBuiltinProgramTest.AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDoes`,
+  nothing outside the table names it** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload whose
+  last reader a withdrawal dropped leaves in the same frame end). The property both arms protect is the same one: an entry
+  is never left keyed by an address or an identity the caller may hand to a later object, and nothing resident outlives
+  the content that asked for it (`VkBuiltinProgramTest.AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDoes`,
   `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`, `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced`,
-  `ContentTheHostNoLongerHoldsLeavesResidencyBehind`). What the sweep does NOT cover: a geometry whose shape moved still
-  uploads every channel of the new revision, changed or not (`ContentCaches`' streams are per entry, not shared by
-  `StreamKey`; backlog `T74`), and a sampler cached by VALUE has no holder to ask (`Z26`, review 21 §4).
+  `ContentTheHostNoLongerHoldsLeavesResidencyBehind`). What the sweep does NOT cover: a sampler cached by VALUE has no
+  holder to ask (`Z26`, review 21 §4), and an upload is the WHOLE buffer, so a host that fills one segment of a large
+  arena pays for the arena (`G8`: no slice-keyed variant before a host ships mostly-unused arenas).
 
 ## 6. Caveats and Traps
 
@@ -1528,7 +1537,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   the pool still holds free bytes, "N free (largest run M)" beside the reserved/in-use totals - so "a large upload
   refused while small ones succeed" is this trade, and "nothing free at all" is a real shortage.
 - **And the retry is per frame, which this path does not remember**: a refused entry was never published, so nothing is
-  left behind - but `ContentImages::viewFor` has no "this revision was refused" fact (the instance stream's `Failed`
+  left behind - but `ContentImages::viewFor` has no "this revision was refused" fact (an upload's `failed`
   revision, §2.5, is the shape that has one), so a texture that cannot be uploaded is attempted again on every frame it
   is bound: the image, its device-local memory and its view are built and destroyed again, plus one created-then-destroyed
   `VkBuffer` and the refused `vkAllocateMemory` - all of it per frame and per texture. The episode rule keeps the report
@@ -1584,7 +1593,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T8 | mutations are load-bearing | recorded in `../memory/graphics.md`: the ring / set, pool and cache-file mutations each turn only their own cases red |
 | T9 | readback | `OffscreenClearTest`, `ContentTargetTest`, `VkMemoryPoolTest.AReadbackGivesItsStagingBytesBack` |
 | T10 | content is resident only when its fill is proven | `VkPrepareUploadTest.APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain` (a refused submit through `Device::refuseNextSubmit`; the mutation that publishes at record time turns it red - §2.21, §6.19) |
-| T11 | a table entry holds its key and ends when nobody else holds it | `VkBuiltinProgramTest.AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDoes` (the cache's share shows in `useCount`; the stream leaves at a frame end with no announcement) and `ARecycledAddressDoesNotInheritThePreviousInstanceBytes` (the picture is the fresh buffer's; under the old rule the previous matrices were drawn at the previous position - verified by reverting the share and the sweep) |
+| T11 | a table entry holds its key and ends when nobody else holds it | `VkBuiltinProgramTest.AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDoes` (the cache's share shows in `useCount`; the stream leaves at a frame end with no announcement), `ARecycledAddressDoesNotInheritThePreviousInstanceBytes` (the picture is the fresh buffer's; under the old rule the previous matrices were drawn at the previous position - verified by reverting the share and the sweep) and `VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload` (five revisions of one host-held instance buffer leave ONE upload - verified by dropping the live-revision half of `hostHoldsLiveCopy`, which turns the count red) |
 | T12 | a pipeline never states a stage without a module, and an incomplete program is reported as a program fault (never as a state the driver refused) | `VkContentDrawTest.AProgramWithNoVertexStageIsRefusedAsAProgramFault` (the code, the sentence naming the stage, the clear picture), `AComputeStageIsRefusedRatherThanDropped`, `AFragmentOnlyProgramIsAWholeFullScreenProgram` (the same program is complete for a full-screen pass - §2.22) |
 | T13 | a refused fill is not retried | `VkResidenceWireTest.ARefusedInstanceUploadIsRememberedInsteadOfRetriedEveryFrame` (with block creation refused, the second frame does not reach `vkAllocateMemory`, and a new revision retries) |
 | T14 | an unready presenter names its own cause | `VkWindowPresentTest.ADetachedPresenterAnswersItsOwnReasonInsteadOfAccusingTheHost` (`presentationState() == Detached`; the frame reports `vk.window.not_ready`, never `presenter_missing`) |

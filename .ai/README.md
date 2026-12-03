@@ -770,12 +770,6 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   sort box is the `N10` object-level boundary, the input events' mixed units are documented, and the chat pass'
   `packLightBlock` count was withdrawn), the industry gaps with their triggers (no IBL, no 1/π diffuse term,
   unitless lights, shadows, tone mapping, world precision, no stencil/clip plane), and the batch plan `R41-1`-`R41-4`.
-- `graphics-2026-12-03-t74-uploaded-bytes-are-shared.md` — the implementation plan for backlog `T74`: the unit of
-  residency becomes the bytes of one `Buffer` revision (shared by every reader) instead of a copy per geometry entry,
-  the reader keeps the binding (location, components, offset, index span), the instance-stream table folds into the same
-  table, and one `createStreamBytes` call is the seam `T67` changes. States the batches, the acceptance cases (a
-  positions-only shape edit uploads 1 stream; two geometries over one buffer share one upload; a released buffer
-  re-uploads once), the rejected options (`G#`-cited) and the one-frame bookkeeping residue the park leaves.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -
