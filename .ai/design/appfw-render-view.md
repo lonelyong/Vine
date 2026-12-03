@@ -17,8 +17,8 @@ Both sides need one clear division.
 
 - A host gets a 3D area that draws, zooms and reacts with one line of configuration.
 - A host that wants to go deeper builds its own chain and declares its own main pass without the higher layer standing in the way.
-- A recipe change pays for one chain build; a run-time switch (shading mode, overlay visibility) rebuilds nothing.
-- The display request is split by what a change costs: a recipe field is one chain build, a style field never builds.
+- A recipe change pays for one chain restatement; a run-time switch (shading mode, overlay visibility) touches one pass' state.
+- The display request is split by what each value OWNS - a recipe field is what the chain is made of, a style field is what one pass draws - which is the axis every peer draws (`2.5`).
 - One area shows one picture, and there is no second answer for clearing, order or presenting.
 
 ### 1.3 Non-goals
@@ -30,7 +30,9 @@ Both sides need one clear division.
 
 ### 1.4 One-paragraph conclusion
 
-`RenderControl` gives the host a 3D area; `Viewer` turns the host's request (`ViewerOptions`) into one `PassChain` and adopts it on the `SceneView`; a host that wants to go deeper calls `BuiltinPipeline::build()` + `view()->setChain()` itself, and the higher layer stands down once the lower one appears. The request is two values - a `PipelineRecipe` that a change rebuilds and a `ViewStyle` that never does - because a per-click choice must not have a build path (`2.5`).
+`RenderControl` gives the host a 3D area; `Viewer` turns the host's request (`ViewerOptions`) into one `PassChain` and adopts it on the `SceneView`; a host that wants to go deeper calls `BuiltinPipeline::build()` + `view()->setChain()` itself, and the higher layer stands down once the lower one appears. The request is two values - a `PipelineRecipe` that owns which passes and
+targets exist, and a `ViewStyle` that owns what one pass draws - because a per-click choice must not have an allocation
+path, and because that is how every renderer splits it (`2.5`).
 
 ## 2. Design Points
 
@@ -52,7 +54,7 @@ Both sides need one clear division.
 ### 2.2 The two API layers
 
 **The fast layer** (`RenderControl` / `Viewer`): `viewerOptions()` / `setViewerOptions()` / `setShadingMode()` / `release(view)` / `view()` / `isActive()` / `takeArea()`.
-`ViewerOptions` is a value: `path`, `mode`, `gizmo` / `stats`, `offscreen_width/height`, `layer_mask`. The graphics recipe's `shadows` and `samples` are NOT fields here yet, and deliberately so: both are chain REBUILDS rather than live switches, so they arrive together with the command that rebuilds (backlog `S8` / `S9`, `N8`).
+`ViewerOptions` is a value: `path`, `mode`, `gizmo` / `stats`, `offscreen_width/height`, `layer_mask`. The graphics recipe's `shadows` and `samples` are NOT fields here yet: they land with the split (`2.5`) as `PipelineRecipe` fields, together with the command that changes them (backlog `S8` / `S9`, `N8`).
 
 **The low level** (the graphics SDK): `BuiltinPipeline::build(engine, desc)` for one of the two built-in pictures, or a `PassChain` of the host's own (`addPass` / `apply`); then `view()->setChain(chain)`, `surface()->present(pass)`, `view()->setManipulator(...)`.
 
@@ -70,23 +72,23 @@ When the host takes over, `surface()->present(pass)` declares its main pass and 
 `SceneView` pushes window events to its manipulator (`CameraManipulator`); a host or plugin that wants interaction swaps the manipulator, and there is no second route through `setInputRouter` / `focusedView`.
 Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectScene`); selection, highlighting and rubber-banding are business logic.
 
-### 2.5 One display request, two costs
+### 2.5 One display request, two owners
 
-- **What it is**: the request is two values. `PipelineRecipe` states what the chain IS (`path`, `shadows`, `samples`, the off-screen sizes, `layer_mask`, which overlays exist) and a change to it is ONE chain build. `ViewStyle` states what the picture MEANS and which declared overlays SHOW (`mode`, overlay visibility) and no change to it ever builds. `ViewerOptions` is the pair, for the places where a whole configuration is stated at once (construction, a preset).
-- **Why**: one type carried both halves, so its own header had to explain two costs, and a per-click choice stayed cheap only through a rule every caller and every shell had to know (`G1`: one concept, one owner; `G7`: the cost rule belongs in the framework). Splitting by cost makes "a click never builds" a property of the type instead of a convention.
-- **Boundary**: the split is by COST, not by UI group or by subsystem. A field is live when the chain can restate it as a declaration diff; a field that decides which passes or targets exist is a recipe field. Today's live set is `mode` and overlay visibility; a new one arrives with its own consumer (`G8`).
+- **What it is**: the request is two values. `PipelineRecipe` owns what the chain IS MADE OF - which passes exist, which targets exist and their shape, `layer_mask`, and the fields that decide those (`path`, `shadows`, `samples`, the off-screen sizes). `ViewStyle` owns what one pass DRAWS - `mode` (with its polygon mode) and which declared overlays show. `ViewerOptions` is the pair, stated at construction; it has no live setter.
+- **Why**: one type carried both halves, so its own header had to explain two costs, and a per-click choice stayed cheap only through a rule every caller and every shell had to know (`G1`: one concept, one owner; `G7`: the rule belongs in the framework). The split is the one industry draws - Vulkan's pipeline state object against its dynamic state, Filament's `RenderTarget` against its `View`, Unreal's project settings against `FEngineShowFlags`, Blender's off-screen target against the `View3DShading` struct - and those pairs are divided by WHAT THE VALUE DESCRIBES, not by what applying it costs.
+- **Boundary**, and it is checkable: a `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`, `polygon_mode`, `enabled`); every other field is a `PipelineRecipe` field, because it decides which rows or targets exist or states a fact on every row. "A style change never allocates" then follows from the mechanism instead of resting on today's implementation (`G9`), and a gate can enforce it (every `ViewStyle` field names a `PassDesc` member). Today's live set is `mode` and two overlay visibilities; a new one arrives with its own consumer (`G8`).
 
-### 2.6 A rebuild is the same scope restated
+### 2.6 A rebuild is the same scope restated, removal included
 
-- **What it is**: `Viewer` builds its chain with the VIEW as the `owner`, so a rebuild updates same-named rows in place - the node and everything the backend keyed by it survives - and `SceneView::~SceneView` takes those rows back (`clearOwnedBy(this)`).
-- **Why**: without the owner the replacement chain is a new registration scope, so every pass is a new node and every pipeline key downstream of it is new. This is `G10` at the one place the cost is decided: a rebuild that recompiles identical text is not the "one build" the design promises.
+- **What it is**: the recipe is restated INTO the chain the viewer holds, in the VIEW's registration scope (`applyPlan(plan, view)`), so a row that still exists is updated in place - the node, and everything the backend keyed by it, survives - and a row the new recipe no longer names is REMOVED from that same scope. `SceneView::~SceneView` takes the scope's rows back (`clearOwnedBy(this)`).
+- **Why**: without the owner the replacement is a new registration scope, so every pass is a new node and every pipeline key downstream of it is new. And an UPSERT is not a replace: a scoped plan never removes (`SessionShape::applyPlanRows`), so a recipe that drops an overlay would leave it drawing. Both halves are `G10` at the one place the cost is decided.
 - **Boundary**: the scope belongs to the VIEW, not to the viewer. A one-off chain a host composes keeps its own scope, and a chain adopted from a host is a different scope on the same view (2.7).
 
 ### 2.7 The picture belongs to the viewer until a host states its own
 
-- **What it is**: the recipe verbs build, adopt and declare only while the picture is the viewer's: nothing presented yet, or the area presents this view AND the chain on it is the one the viewer adopted. A host's main pass (`area()->present(pass)`) or a host's own chain (`view()->setChain(...)`) ends that: the recipe verbs refuse with one sentence and change nothing.
+- **What it is**: the recipe verbs build, adopt and declare only while the picture is the viewer's: nothing presented yet, or the area presents this view AND the view's chain is the one the viewer holds. A host's main pass (`area()->present(pass)`) or a host's own chain (`view()->setChain(...)`) ends that: the recipe verbs refuse with one sentence and change nothing.
 - **Why**: "this area shows my chain" had two answers - the area's presentation and the chain's identity - and asking only the first let a viewer that had been taken over rebuild and adopt, replacing the host's picture (`G1`).
-- **Boundary**: a mode is a CHAIN property, so the style verbs keep answering through whatever chain the view holds: a host chain whose picture pass draws geometry can change its mode; one with a full-screen picture cannot, and says so.
+- **Boundary**, and the other half of the same question: a mode is a CHAIN property, so the style verbs keep answering through whatever chain the view holds - and they do NOT write the viewer's style when that chain is not the viewer's. The live chain is the truth about what is shown; the stored value is the truth about what was asked. A checked state reads the chain and falls back to the value only while no chain exists.
 
 ## 3. Features
 
@@ -101,8 +103,8 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | F5 | Input and picking | events go to the manipulator only; picking is in the SDK, selection in business code | landed |
 | F6 | Several 3D documents, each with its own device | one `RenderControl` per document; the cap is 4 and the fifth fails with a reason | landed |
 | F7 | A style change never builds | `ViewStyle` is one declaration diff on the live chain; a rebuild replays it | not started |
-| F8 | A recipe change is one build, restated in the view's scope | `PipelineRecipe` compares by value: equal states nothing, a difference is one build with the view as `owner` | not started |
-| F9 | The viewer owns only the picture it built | the recipe verbs refuse while a host presents a pass or adopted its own chain; the style verbs answer through the live chain | not started |
+| F8 | A recipe change is one restatement, in the view's scope | `PipelineRecipe` compares by value: equal states nothing, a difference restates the view's rows (removing what the recipe dropped) | not started |
+| F9 | The viewer owns only the picture it built | the recipe verbs refuse while a host presents a pass or holds its own chain; the style verbs answer through the live chain without writing the viewer's style | not started |
 
 ### 3.1.1 F1 Construction only assembles; attaching has an explicit entry
 
@@ -125,7 +127,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 - **Behaviour**: `ViewerOptions` is a build request; one change = one chain build.
   A `ShadingMode` the chain can already express is just one override through `PassChain::setShadingMode()`; overlay visibility is `setPassEnabled(role, on)` (the same verb switches the background - it is about a LEAF pass, one nothing else reads).
   Switching a mode or a toggle **only changes state on the chain and produces no frame by itself**: the area renders on demand (attach, resize, input, `requestFrame()`), so whoever changes the state requests the frame — the model's shading command (`ShadingModeCommand`) calls `requestFrame()` after it changes (a request, not a synchronous `renderFrame()`: the draw lands in the display-sync turn, coalesced within it, and nothing is drawn while off screen).
-- **Constraints** (C3): `PassChain::effectivePath(desc)` is the single rule for "which chain will this request build": a Deferred request with a non-Lit mode builds Forward, but `desc.path` is kept, so switching back to Lit builds Deferred again.
+- **Constraints** (C3): the path decides which picture pass exists, so a Deferred disposition has no geometry pass to shade - a non-Lit mode on it is refused by the chain, and a request that would need both is refused BEFORE anything is built (`B4` deletes the `effectivePath` repair that used to build forward instead).
 - **Requirements** (R3): a run-time switch rebuilds nothing; a rebuild must carry the run-time choices (an overlay the user hid stays hidden).
 - **Acceptance** (T3): `ARebuildCarriesTheLiveChainsRuntimeChoices`.
 - **Caveat** (N3): after `setViewerOptions()` rebuilds, an existing declaration on the area is left alone and re-resolves to the new chain's presenting pass.
@@ -156,23 +158,23 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 ### 3.1.7 F7 A style change never builds
 
-- **Behaviour**: `setStyle` states the mode override (with its polygon mode) and every declared overlay's enabled flag in ONE declaration diff; `setShadingMode(mode)` is that call with one field replaced. A rebuild (F8) replays the whole style on the new chain.
+- **Behaviour**: `setStyle` states the mode override (with its polygon mode) and every declared overlay's enabled flag in ONE declaration diff per field; `setShadingMode(mode)` is that call with one field replaced. It never allocates, and it MAY be refused - the chain refuses a mode its picture pass cannot express, and a shape change landing inside a frame is refused like every other; the outcome carries the sentence. A rebuild (F8) replays the whole style on the new chain.
 - **Constraints**: C7.
 - **Requirements**: R7.
-- **Acceptance** (T8): `AStyleChangeNeverBuilds`.
+- **Acceptance** (T8): `AStyleChangeNeverBuilds`, `ARefusedStyleChangeChangesNothing`.
 - **Caveats**: N9.
 
-### 3.1.8 F8 A recipe change is one build, restated in the view's scope
+### 3.1.8 F8 A recipe change is one restatement, in the view's scope
 
-- **Behaviour**: `setRecipe` compares against the realized recipe; equal states nothing; otherwise one `BuiltinPipeline::build` + `apply` with the VIEW as `owner`, then the current style replayed. `setViewerOptions` routes a recipe difference to `setRecipe` and an equal recipe to `setStyle`. A refusal leaves request, chain and style unchanged.
-- **Constraints**: C8.
+- **Behaviour**: `setRecipe` compares against the realized recipe; equal states nothing; otherwise the pair is validated FIRST (the current style must be expressible, asked through `PassChain::canExpress`), then the recipe is restated as a SCOPED REPLACE in the VIEW's scope - rows the new recipe no longer names are removed, the rest updated in place - and the current style is replayed. A refusal leaves request, chain and style unchanged.
+- **Constraints**: C8, C10.
 - **Requirements**: R8.
-- **Acceptance** (T9): `TheSameRecipeBuildsNothing`, `ARebuildKeepsItsRowsAndPipelines`.
+- **Acceptance** (T9): `TheSameRecipeBuildsNothing`, `ARebuildKeepsItsRowsAndPipelines`, `ADroppedPassLeavesNoRow`.
 - **Caveats**: N10.
 
 ### 3.1.9 F9 The viewer owns only the picture it built
 
-- **Behaviour**: the recipe verbs refuse while a host presents its own pass or has adopted its own chain on the view; the style verbs keep working through the live chain. `release(view)` stays the way a host takes the picture back.
+- **Behaviour**: the recipe verbs refuse while a host presents its own pass or holds its own chain on the view; the style verbs keep working through the live chain, and do NOT write the viewer's style when that chain is not the viewer's. A checked state reads the live chain and falls back to the value only while no chain exists. `release(view)` stays the way a host takes the picture back.
 - **Constraints**: C9.
 - **Requirements**: R9.
 - **Acceptance** (T10): `AHostPassTakesTheAreaAndTheViewerStandsDown`, `AppShellDisplayTest`'s host-chain case.
@@ -217,13 +219,14 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | --- | --- |
 | C1 | Configuration completes before the first attach; no chain is built and no pipeline compiled before it. |
 | C2 | A chain must be built for this view's camera and content; `setChain` does not check and the engine reports a shape mismatch. |
-| C3 | `effectivePath(desc)` is the only request→chain rule; `desc.path` is kept. |
+| C3 | `path` is what the chain is made of and `mode` is what ONE pass draws: a Deferred picture has no geometry pass, so a non-Lit mode on it is refused by the CHAIN (`PassChain::setShadingMode`) rather than repaired into a different picture. |
 | C4 | One area has exactly one presentation; a host pass and the default chain never coexist. |
 | C5 | Input goes through the manipulator only; there is no second route. |
 | C6 | An attach that cannot be served is refused with a reason, never an exception; no device-count ceiling (the old four-device one retired with the reference backend). |
-| C7 | A `ViewStyle` field has a restate rule and nothing else - no pass, no target, no program identity; a per-click choice is never a `PipelineRecipe` field. |
-| C8 | A `PipelineRecipe` field decides which passes or targets exist; it is never restated on a live chain, and it is never edited per frame. |
-| C9 | One area, one picture, one author: the viewer builds and rebuilds only the chain it adopted, and only while the area presents its view or presents nothing. |
+| C7 | A `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`, `polygon_mode`, `enabled`) and restates nothing else - no pass, no target, no program identity; a per-click choice is never a `PipelineRecipe` field. |
+| C8 | A `PipelineRecipe` field decides which passes or targets exist, or states a fact on EVERY row (`layer_mask`); it is never restated on a live chain, and it is never edited per frame. |
+| C9 | One area, one picture, one author: the viewer builds and rebuilds only the chain it holds, and only while the area presents its view or presents nothing. |
+| C10 | A recipe change is a SCOPED REPLACE in the view's scope - the rows the new recipe no longer names are removed, the ones it still names are updated in place. A scoped upsert alone is not a rebuild (`T95`). |
 
 ### 5.2 Requirements (R#)
 
@@ -235,9 +238,9 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | R4 | While the host has taken over, `Viewer` builds and declares nothing; `release(view)` hands the view back. |
 | R5 | Swapping the manipulator must not change navigation; a picking manipulator forwards unchanged. |
 | R6 | A device-cap failure must carry a reason and must not escape to the event loop. |
-| R7 | A style change never builds, registers a pass or draws; the caller requests the frame (`requestFrame()`). |
-| R8 | The same recipe states nothing - including before the first attach, where the FIRST statement still builds because no chain exists; a rebuild keeps the pass rows and the pipelines keyed by them. |
-| R9 | A recipe verb refused because a host owns the picture changes nothing and names the owner; `release(view)` is the way back. |
+| R7 | A style change never builds, never allocates and never draws; it is one declaration diff, MAY be refused (the chain's own sentence, or a frame in flight), and the caller requests the frame (`requestFrame()`). |
+| R8 | The same recipe states nothing - including before the first attach, where the FIRST statement still builds because no chain exists; a rebuild keeps the pass rows and the pipelines keyed by them, and REMOVES the rows the new recipe does not name. |
+| R9 | A recipe verb refused because a host owns the picture changes nothing and names the owner; a style verb answered through the host's chain does not write the viewer's style; `release(view)` is the way back. |
 
 ### 5.3 Invariants (N#)
 
@@ -251,9 +254,10 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | N6 | The public surface has one configuration entry: `ViewerOptions` or `PassChain`, not both. |
 | N7 | With no host request the default chain comes from `Viewer::takeArea()`; with a host main pass it is not built. |
 | N8 | `ViewerOptions` states what the VIEWER can turn into a chain, not every field of `BuiltinPipelineDesc`: `shadows` and `samples` are absent because switching either rebuilds the chain (a shadow map is a declared input; the sample count is the picture target's shape), and a rebuild belongs to the command that asks for it (backlog `S8` / `S9`). A host that needs them today builds its own chain (`BuiltinPipeline::build`) and adopts it. |
-| N9 | The display request is two values with two costs; `ViewerOptions` is only their snapshot. |
-| N10 | `style.mode != Lit => recipe.path == Forward`: an incoherent pair is refused, never repaired into a picture the request does not describe. |
-| N11 | A host chain adopted on the same view is not a takeover of the AREA, but it is not the viewer's chain either: the recipe verbs refuse, the style verbs answer through it. |
+| N9 | The display request is two values split by what they own; `ViewerOptions` is the construction pair, with no live setter. |
+| N10 | `style.mode != Lit => recipe.path == Forward`: an incoherent pair is ASKED about before anything is replaced (`PassChain::canExpress`) and refused, never repaired into a picture the request does not describe. |
+| N11 | A host chain adopted on the same view is not a takeover of the AREA, but it is not the viewer's chain either: the recipe verbs refuse, and the style verbs answer through it without writing the viewer's style. |
+| N12 | The style is remembered independently of the recipe's existence bits: hiding an overlay survives a recipe that drops and then restores it, because the style is the memory (today the live chain carries that fact for exactly one rebuild). |
 
 ## 6. Caveats and Traps
 
@@ -285,13 +289,19 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 - How it fails: a recipe change (or a mode switch) allocates new targets and new program objects, so the backend compiles the same shader text and creates a new pipeline; the change looks free and costs milliseconds.
 - How to detect it: the backend's `program_builds` / `pipeline_builds` counters (`ContentCaches`) grow on a switch that changed no text.
-- How to prevent it: one built-in program object per text (backlog `T93`) and one registration scope per view for a rebuild (backlog `T94`).
+- How to prevent it: one built-in program object per text (backlog `T93`), one registration scope per view for a rebuild, and a SCOPED REPLACE rather than a scoped upsert (backlog `T94` / `T95`).
 
 ### 6.6 A request the picture cannot express
 
 - How it fails: a caller states Deferred with a non-Lit mode and expects both; the recipe can build only one of the two, so a repaired picture is drawn while the request still reads the other.
 - How to detect it: the request differs from the chain actually drawn. With this design that cannot happen, because the pair is refused instead.
-- How to prevent it: state the pair the viewer can honour; the refusal names the path a mode needs.
+- How to prevent it: state the pair the viewer can honour; the refusal names the path a mode needs, and the viewer asks before it replaces anything instead of building and then reporting.
+
+### 6.7 A scoped apply is an upsert, so it is not a rebuild
+
+- How it fails: a chain (or a viewer) restates its rows through a scoped plan, the engine updates the names it sees and leaves every other row of that scope alone - so a pass the new shape no longer names keeps running, keeps drawing, and keeps being found by `pass(role)`. A rebuild that passes the view as `owner` (2.6) loses the removal it used to get from `~PassChain`, and nobody sees the leftover pass until something asks the scope for its plan.
+- How to detect it: compare `planFor(view)` with the recipe that was just stated - the extra name is the row that did not leave. `ADroppedPassLeavesNoRow` is the case.
+- How to prevent it: state the scoped REPLACE (remove this owner's rows the plan does not name, then upsert) as the only way a recipe reaches the chain (backlog `T95`); never "clear the scope then apply", which removes the node identity the in-place update is for.
 
 ## 7. Rejected Options
 
@@ -303,12 +313,13 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | D4 | A host pass coexisting with the default chain | Two pictures in one area have no correct answer for clearing or order. | — |
 | D5 | `setInputRouter` / `focusedView` multi-route input | Input has one channel, the manipulator, and after multi-pane went away there is no second destination. | — |
 | D6 | Putting the recipe back into `SceneView::Options` | The recipe belongs to the chain and the view only adopts it; two configuration surfaces would fork. | — |
-| D7 | Silently downgrading a Deferred request to Forward | Request and result stay apart: `effectivePath()` says which chain was built and `desc.path` is left alone. | — |
+| D7 | Silently downgrading a Deferred request to Forward | It is the defect, not the cure: a picture drawn forward under a Deferred request is a request that disagrees with what is shown. The pair is refused instead, and the repair (`effectivePath`) is deleted (`B4`). | — |
 | D8 | One `ViewerOptions` with a per-field patch rule | Every field needs a patch rule, the first structural field makes the ordinary case an exception, and "which fields are live" becomes an unwritten convention. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
-| D9 | A static path-to-mode support table | A second answer to `effectivePath`, and a wrong one: `Deferred + Flat` is legal (it builds forward). | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
+| D9 | A static path-to-mode support table | A second answer to the chain's own rule, and one that has to be kept in step by hand: `PassChain::canExpress` answers it (`B5`). | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
 | D10 | A `PictureState` aggregate (request + effective path + capabilities) | Three owners and no invariant; `mode` is either a copy of the request or unused, and `State` already means the backend's render state. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
 | D11 | One `ViewStyle` enum per combination | Combinatorial: shadows and samples multiply it, and a new axis renumbers it. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
-| D12 | The command layer computing the rebuild/live split | The rule moves into every UI, and asking the chain by writing to it reports a diagnostic while the button is greyed. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
+| D12 | The command layer computing the rebuild/live split | The rule moves into every UI, and asking the chain by writing to it reports a diagnostic while the button is greyed - so the ASK (`PassChain::canExpress`) is the API, not a table. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
+| D13 | Keeping `ViewerOptions` as a live setter over the pair | A third configuration surface that has to decide which half the caller changed, so the dispatch rule lands in the framework (`G7`); the aggregate stays an input (construction) and the two verbs are the live entries. | `../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` |
 
 ## 8. Tests and Acceptance
 
@@ -321,17 +332,18 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | T5 | input reaches the view, a drag keeps steering | `TheViewReceivesInputAndADragKeepsSteeringIt` |
 | T6 | each document view has its own render area | `MeshStudioTest.EachDocumentViewOwnsItsOwnRenderArea` |
 | T7 | one view with two panes: the target carries the view and the view answers which pane counts | `DocumentViewTest.AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast` |
-| T8 | a style change never builds, registers a pass or draws | `AStyleChangeNeverBuilds` |
+| T8 | a style change never builds, allocates or draws; a refused one changes nothing | `AStyleChangeNeverBuilds`, `ARefusedStyleChangeChangesNothing` |
 | T9 | the same recipe states nothing; a rebuild keeps its rows and pipelines | `TheSameRecipeBuildsNothing`, `ARebuildKeepsItsRowsAndPipelines` |
-| T10 | a host's own picture is not replaced by a recipe verb | `AHostPassTakesTheAreaAndTheViewerStandsDown`, `AppShellDisplayTest` host-chain case |
-| T11 | Deferred with a non-Lit mode is refused and changes nothing | `APairThePictureCannotExpressIsRefused` |
+| T10 | a host's own picture is not replaced by a recipe verb, and its mode does not rewrite the viewer's style | `AHostPassTakesTheAreaAndTheViewerStandsDown`, `AppShellDisplayTest` host-chain case |
+| T11 | Deferred with a non-Lit mode is refused before anything is replaced | `APairThePictureCannotExpressIsRefused` |
 | T12 | one recipe field per feature switch | `TheShadowsButtonRebuildsAndKeepsThePicture`, `TheAntiAliasingButtonGreysOnDeferred` |
+| T13 | a recipe that drops a pass removes its row; the rows it keeps are the same nodes | `ADroppedPassLeavesNoRow` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-F1-F6 are landed. F7-F9 are DECIDED and **not started** (`../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md`): `ViewerOptions` still carries both costs, `setViewerOptions` still rebuilds unconditionally, and the Render tab still restates the forward-pipeline rule.
+F1-F6 are landed. F7-F9 are DECIDED and **not started** (`../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md`): `ViewerOptions` still carries both halves, `setViewerOptions` still rebuilds unconditionally, `BuiltinPipeline::effectivePath` still repairs a Deferred + non-Lit request into a forward chain, and the Render tab still restates the forward-pipeline rule.
 `Viewer` is the request half of one area, and `SceneView` adopts one `PassChain`.
 
 ### 9.2 Known gaps / backlog
@@ -341,7 +353,7 @@ F1-F6 are landed. F7-F9 are DECIDED and **not started** (`../decisions/ADR-2026-
 - **A command finding its view**: dispatch resolves the target (`gui::resolveCommandTarget()`: the current document's view → its document) and carries it with the execution; there is no window-level `primaryRenderControl()` and no publish slot.
   A window shows one view at a time (tabs), and several 3D areas side by side are expressed by the view's panes.
 - Per-instance attributes and GPU indirect are not in the render-view layer, see `../backlog/graphics.md`.
-- The display split (F7-F9) and its two cost prerequisites are open as `T93` / `T94` and `S8` / `S9` in `../backlog/graphics.md`.
+- The display split (F7-F9) and its three prerequisites are open as `T93` / `T94` / `T95` in `../backlog/graphics.md`, with `S8` / `S9` as the two commands it enables.
 
 ### 9.3 Compatibility / migration
 
@@ -349,7 +361,7 @@ The names are `PassChain` / `BuiltinPipelineDesc`, not `Pipeline` / `PipelineOpt
 There is no `RenderControl::present()`, no public `SceneView::removeWindowPass()`, no `setInputRouter` and no `focusedView`.
 New code uses the interface of §4 only.
 `ViewerOptions` is being split into `{recipe, style}`: a read becomes `viewerOptions().recipe.path` / `.style.mode`, and a Deferred request carrying a non-Lit mode becomes a refusal instead of a forward build.
-`setViewerOptions` (now differential) and `setShadingMode` keep their names.
+The aggregate loses its live setter (`D13`): `setRecipe` / `setStyle` are the two live entries and the pair is stated at construction. `setShadingMode` keeps its name as the one-line `setStyle`; `setViewerOptions` is withdrawn. `BuiltinPipelineDesc::mode` and `BuiltinPipeline::effectivePath` go with it (`B4`), so a direct `BuiltinPipeline::build` caller states a coherent request too.
 
 ## 10. References
 

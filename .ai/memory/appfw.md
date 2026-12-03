@@ -386,6 +386,25 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   (`StyleCommand` / `RecipeCommand`), B7 `S8` + `S9`. Tests that change: `RenderControlTest.ADeferredViewerSwitchesChainOnlyWhenTheRequestNeedsIt`,
   `ARebuildCarriesTheLiveChainsRuntimeChoices`, `AppShellDisplayTest`'s host-chain case.
 
+## Display request, revised: split by what it owns (2026-12-03, supersedes the entry above)
+
+- The axis is WHAT A VALUE OWNS, not what a change costs: a `ViewStyle` field is a fact ONE `PassDesc` carries
+  (`program_override` / `polygon_mode` / `enabled`); everything else is a `PipelineRecipe` field (row existence, target
+  existence and shape, and facts stated on every row such as `layer_mask`). Cost is the corollary. The peer pairs and
+  their axis: Vulkan PSO vs dynamic state, Filament `RenderTarget` vs `View`, Unreal project settings vs
+  `FEngineShowFlags`, Blender target vs `View3DShading`.
+- Three review findings landed with it: (a) a scoped `applyPlan` NEVER removes (`SessionShape::applyPlanRows`), so a
+  rebuild that passes the view as `owner` would keep a dropped pass - open as `T95` (scoped REPLACE), which `T94` now
+  depends on; (b) `setStyle` can be REFUSED (the chain's own rule, or a frame in flight), so `StyleCommand` /
+  `RecipeCommand` carry an outcome and availability needs an ASK - `PassChain::canExpress`; (c) a style verb through a
+  host's chain must NOT write the viewer's style, and the checked state reads the live chain (falling back to the
+  request) - that is what closes the old "request stops describing the picture" fact.
+- `BuiltinPipeline::effectivePath` and `BuiltinPipelineDesc::mode` are DELETED (`B4`): the pass set is decided by recipe
+  fields only, so a non-Lit mode no longer builds forward and `Deferred + Flat` is a refusal. `ViewerOptions` keeps no
+  live setter (`D13`); it is the construction pair.
+- Batches: B1 `T93` (a shared program factory), B2 `T95`, B3 `T94`, B4 delete the repair, B5 `ViewStyle` +
+  `canExpress`, B6 `PipelineRecipe`, B7 ownership + truth, B8 the command layer + `S8` / `S9`.
+
 ## EventBus
 
 - Admission and the stop handshake live in one type, `StopGate` (`EventBus.cpp`): `Ticket` admits a call,
