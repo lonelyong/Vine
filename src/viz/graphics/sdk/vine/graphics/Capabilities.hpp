@@ -83,14 +83,15 @@ struct VN_GRAPHICS_API Features {
  * - A LIMIT ANSWERS "how far", a feature answers "at all" (see Features): "anisotropy exists" and "up to which
  *   factor" are different facts, and a host showing or clamping a quality setting needs both.
  * - WHAT HAPPENS ABOVE A LIMIT IS THE FIELD'S OWN CONTRACT, and there are two shapes: a SHAPE the backend cannot
- *   build is REFUSED before anything is created (`max_samples`, `max_color_attachments`, `max_target_extent` - each
- *   reported once with both numbers), while a QUALITY value is CLAMPED to what the device honours (`max_anisotropy`,
- *   `max_line_width` - the sample or the line is still the picture the host asked for, at the device's resolution).
- *   Each field below says which. A host reads these before it authors a pipeline whenever a silent clamp is not
- *   acceptable.
- * - ALL FIVE ARE DEVICE ANSWERS: they come from the physical-device limits the session was opened on, so they describe
- *   the machine rather than a backend's choice; a device without the capability reports the neutral value (1 sample,
- *   1 attachment, a 1-pixel extent, 1.0 width/anisotropy), which is a true answer rather than a missing one.
+ *   build is REFUSED before anything is created (`max_samples`, `max_color_attachments`, `max_target_extent`,
+ *   `max_sampler_count` - each reported once with both numbers), while a QUALITY value is CLAMPED to what the device
+ *   honours (`max_anisotropy`, `max_sampler_lod_bias`, `max_line_width` - the sample, the bias or the line is still the
+ *   picture the host asked for, at the device's resolution). Each field below says which. A host reads these before it
+ *   authors a pipeline whenever a silent clamp is not acceptable.
+ * - EVERY FIELD IS A DEVICE ANSWER: they come from the physical-device limits the session was opened on, so they
+ *   describe the machine rather than a backend's choice. A device without the capability reports the neutral value
+ *   (1 sample, 1 attachment, a 1-pixel extent, 1.0 width/anisotropy), which is a true answer rather than a missing one;
+ *   the two sampler fields default to the Vulkan floors every conformant device offers (a bias of 2.0, 4000 samplers).
  */
 struct VN_GRAPHICS_API Limits {
     /// The largest anisotropic filtering factor the device honours (1 = no anisotropy).
@@ -99,6 +100,14 @@ struct VN_GRAPHICS_API Limits {
     /// request is honoured before the backend clamps it - which is what a host showing or clamping a quality
     /// setting needs.
     float max_anisotropy{ 1.0F };
+
+    /// The largest LOD bias the device honours, in levels (`Sampler::lod_bias` is clamped to ±this).
+    ///
+    /// A QUALITY limit of the same kind as @ref max_anisotropy: a sampler may ask for any finite bias, and the backend
+    /// answers with the device's best instead of failing the create. Vulkan requires a sampler's `mipLodBias` to stay
+    /// within ±this number (`VUID-VkSamplerCreateInfo-mipLodBias-01069`), so a host that shows a bias slider reads it
+    /// rather than assuming any value is legal.
+    float max_sampler_lod_bias{ 2.0F };
 
     /// The largest sample count a render target may ask for (1 = multisampling is not available).
     ///
@@ -119,6 +128,14 @@ struct VN_GRAPHICS_API Limits {
     /// A CEILING, not a promise the engine enforces: a declaration asking for more is refused by the backend that
     /// would have to build the attachment, with a diagnostic naming the count.
     std::uint32_t max_color_attachments{ 1 };
+
+    /// How many distinct sampler states the device can hold at once (4000 = the Vulkan floor).
+    ///
+    /// A CEILING of the same kind as @ref max_color_attachments: the backend caches one device sampler per distinct
+    /// `Sampler` value, and a state beyond this count is refused with a diagnostic naming both numbers (exceeding a
+    /// device's `maxSamplerAllocationCount` is undefined behaviour, so it is never handed to the driver). A host that
+    /// animates a sampler field therefore keeps the number of distinct values it uses bounded.
+    std::uint32_t max_sampler_count{ 4000 };
 
     /// The largest width or height one render target may declare (1 = nothing was answered).
     ///

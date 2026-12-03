@@ -2311,6 +2311,18 @@ void ContentCaches::setMaxTextureExtent(const std::uint32_t max_extent) noexcept
     impl->images.setMaxTextureExtent(max_extent);
 }
 
+void ContentCaches::setMaxSamplerLodBias(const float max_lod_bias) noexcept
+{
+    const Lock held = lock();
+    impl->images.setMaxSamplerLodBias(max_lod_bias);
+}
+
+void ContentCaches::setMaxSamplerCount(const std::uint32_t max_samplers) noexcept
+{
+    const Lock held = lock();
+    impl->images.setMaxSamplerCount(max_samplers);
+}
+
 bool ContentCaches::hasPendingUploads(const ContentImages::BatchId batch) const
 {
     const Lock held = lock();
@@ -2410,7 +2422,14 @@ void ContentCaches::resolveTextures(const vn::graphics::MaterialDescription* con
     }
     head.fallback_view    = impl->images.fallbackView();
     head.fallback_sampler = impl->images.fallbackSampler();
-    head.shadow_sampler   = impl->images.samplerFor(detail::kShadowSampler);
+    vn::String shadow_why;
+    head.shadow_sampler = impl->images.samplerFor(detail::kShadowSampler, &shadow_why);
+    if (head.shadow_sampler == VK_NULL_HANDLE && !shadow_why.empty()) {
+        // THE SHADOW SAMPLER IS THE ONE INTERNAL STATE THIS CACHE CREATES, so a refusal (the device's ceiling, reached
+        // before a host state was) is named here: the recorder falls back to the default sampler, which is a stated
+        // state but not the one the shadow map is meant to be read with.
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(shadow_why));
+    }
     if (material == nullptr) {
         for (FrameHead::SlotBinding& binding : plan.slots) {
             binding.view    = head.fallback_view;
@@ -2440,9 +2459,15 @@ void ContentCaches::resolveTextures(const vn::graphics::MaterialDescription* con
         // THE ENTRY IS THE FRAME'S NOW (see borrow): a `releaseContent(Texture)` that lands while this frame records
         // parks the image behind this share instead of destroying what the command buffer is about to sample.
         builds.borrow(image.owner);
-        const VkSampler authored = impl->images.samplerFor(named.sampler);
+        vn::String      sampler_why;
+        const VkSampler authored = impl->images.samplerFor(named.sampler, &sampler_why);
         if (authored != VK_NULL_HANDLE) {
             binding.sampler = authored;
+        }
+        else if (!sampler_why.empty()) {
+            // THE VIEW IS STILL THE AUTHORED ONE: a refused sampler replaces only the READ state, so this is a different
+            // fact from a skipped slot and carries its own code.
+            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(sampler_why));
         }
     }
 }
@@ -2494,9 +2519,15 @@ void ContentCaches::resolveImports(std::span<const vn::graphics::ImageSource> in
                 // image behind this share instead of destroying what the command buffer is about to sample.
                 builds.borrow(image.owner);
                 if (input.sampler.has_value()) {
-                    const VkSampler authored = impl->images.samplerFor(*input.sampler);
+                    vn::String      sampler_why;
+                    const VkSampler authored = impl->images.samplerFor(*input.sampler, &sampler_why);
                     if (authored != VK_NULL_HANDLE) {
                         binding.sampler = authored;
+                    }
+                    else if (!sampler_why.empty()) {
+                        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                                       contentRefusalCode(ContentRefusalCause::SamplerSkipped),
+                                       std::move(sampler_why));
                     }
                 }
             }

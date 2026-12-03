@@ -618,6 +618,20 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     void setMaxTextureExtent(std::uint32_t max_extent) noexcept;
 
+    /**
+     * @brief Sets the largest LOD bias the device honours (see ContentImages::setMaxSamplerLodBias).
+     *
+     * @param max_lod_bias The device's `maxSamplerLodBias` (the number `Capabilities::limits` reports).
+     */
+    void setMaxSamplerLodBias(float max_lod_bias) noexcept;
+
+    /**
+     * @brief Sets how many distinct sampler states the device can hold at once (see ContentImages::setMaxSamplerCount).
+     *
+     * @param max_samplers The device's `maxSamplerAllocationCount`, or 0 when nothing was answered.
+     */
+    void setMaxSamplerCount(std::uint32_t max_samplers) noexcept;
+
     /** @brief Gets how many times the cache lock was acquired over this device's lifetime (see @ref Lock). */
     [[nodiscard]] std::uint64_t lockAcquisitions() const noexcept;
 

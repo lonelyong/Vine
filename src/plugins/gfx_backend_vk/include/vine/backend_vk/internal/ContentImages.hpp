@@ -138,6 +138,31 @@ class VN_BACKEND_VK_API ContentImages final {
     void setMaxAnisotropy(float max_anisotropy) noexcept;
 
     /**
+     * @brief Sets the largest LOD bias the device honours (see `Capabilities::limits.max_sampler_lod_bias`).
+     *
+     * @details
+     * - `Sampler::lod_bias` is a request and this is the limit it is clamped to: Vulkan requires
+     *   `|mipLodBias| <= maxSamplerLodBias` (`VUID-VkSamplerCreateInfo-mipLodBias-01069`), so a legal host value
+     *   above the device's answer would be a spec-invalid create - the same clamp-not-refuse rule `anisotropy` follows.
+     *
+     * @param max_lod_bias The device's `maxSamplerLodBias` (never negative; 0 clamps every bias to 0).
+     */
+    void setMaxSamplerLodBias(float max_lod_bias) noexcept;
+
+    /**
+     * @brief Sets how many distinct sampler states the device can hold at once (0 = unstated, which refuses nothing).
+     *
+     * @details
+     * - ONE DEVICE SAMPLER PER DISTINCT VALUE is this cache's design, and the spec's own note on
+     *   `maxSamplerAllocationCount` says exceeding it is undefined behaviour - so the cache refuses the state that
+     *   would be the (N+1)th instead of handing the driver a create it is not obliged to answer. The slot keeps its
+     *   default sampler and the refusal names both numbers.
+     *
+     * @param max_samplers The device's `maxSamplerAllocationCount`, or 0 before the device answered.
+     */
+    void setMaxSamplerCount(std::uint32_t max_samplers) noexcept;
+
+    /**
      * @brief Sets the largest texture side the device creates (0 = unstated, which refuses nothing).
      *
      * @details
@@ -302,10 +327,19 @@ class VN_BACKEND_VK_API ContentImages final {
     /**
      * @brief Gets (or creates) the sampler for @p sampler.
      *
+     * @details
+     * - THE TWO QUALITY REQUESTS ARE CLAMPED, never dropped: `anisotropy` to @ref setMaxAnisotropy's number and
+     *   `lod_bias` to ±@ref setMaxSamplerLodBias's, because both above the device's answer are spec-invalid creates.
+     * - A SHAPE THE DRIVER CANNOT BE HANDED IS REFUSED, not approximated: a non-finite field, an inverted LOD range
+     *   (`min_lod > max_lod`, which no level satisfies) and a state beyond @ref setMaxSamplerCount all answer no
+     *   sampler and set @p why. The caller keeps its default sampler, so the draw runs with a stated state instead of
+     *   a spec-invalid one.
+     *
      * @param sampler The read state (a value: equal state is one sampler).
-     * @return The sampler, or `VK_NULL_HANDLE` when it could not be created.
+     * @param why     Receives the reason when no sampler can be served, or null to ignore.
+     * @return The sampler, or `VK_NULL_HANDLE` when it could not be created or was refused (see @p why).
      */
-    [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler);
+    [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler, vn::String* why = nullptr);
 
     /**
      * @brief Creates and uploads the 1x1 white fallback image on first use.

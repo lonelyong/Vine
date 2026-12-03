@@ -339,6 +339,39 @@ void main()
 }
 
 /**
+ * @brief Builds a 2 x 2 texture whose four texels are RED, GREEN, BLUE and WHITE, so a sampler can be READ off the
+ *        picture.
+ *
+ * @details
+ * - `kTextureFragment` samples at (0.5, 0.5), the exact junction of the four texels: NEAREST picks the white one and
+ *   LINEAR averages all four to grey. A case that must prove WHICH sampler a slot ended up with (the default one, after
+ *   a refusal) therefore has a pixel witness instead of a count.
+ *
+ * @return The texture, complete and ready to sample.
+ */
+[[nodiscard]] intrusive_ptr<Texture2D> makeTexelQuad()
+{
+    constexpr std::array<std::array<std::uint8_t, 4>, 4> colours{
+        {
+         { 255U, 0U, 0U, 255U },     // (0, 0) red
+          { 0U, 255U, 0U, 255U },     // (1, 0) green
+          { 0U, 0U, 255U, 255U },     // (0, 1) blue
+          { 255U, 255U, 255U, 255U }, // (1, 1) white
+        }
+    };
+    auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
+    const std::span<std::byte> texels = image->mipData(0);
+    for (std::size_t texel = 0; texel < colours.size(); ++texel) {
+        for (std::size_t channel = 0; channel < 4U; ++channel) {
+            texels[texel * 4U + channel] = static_cast<std::byte>(colours[texel][channel]);
+        }
+    }
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
+    texture->setImage(image);
+    return texture;
+}
+
+/**
  * @brief Builds a quad that fills the clip-space picture and is SYMMETRIC about x = 0, with per-vertex normals.
  *
  * The symmetry is what makes a mirror witness possible: the placement `scale(-1, 1, 1)` maps the quad's covered
@@ -1012,6 +1045,197 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, ALodBiasAboveTheReportedCeilingIsClampedNotRefused)
+{
+    // THE BIAS IS A QUALITY REQUEST (`Capabilities::limits.max_sampler_lod_bias`, review 42 F2): Vulkan requires
+    // |mipLodBias| <= maxSamplerLodBias (VUID-VkSamplerCreateInfo-mipLodBias-01069), so a legal host value above the
+    // device's answer used to reach vkCreateSampler unchanged - a spec-invalid call whose failure reads as "a material's
+    // sampler could not be created". The device's answer is reported and the request is clamped to it.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const float ceiling = backend->capabilities().limits.max_sampler_lod_bias;
+    ASSERT_GE(ceiling, 2.0F) << "Vulkan guarantees maxSamplerLodBias >= 2.0, so there is a range to exceed";
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+
+    auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    const std::span<std::byte> texel = image->mipData(0);
+    for (std::size_t channel = 0; channel < 4U; ++channel) {
+        texel[channel] = std::byte{ 255U };
+    }
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    texture->setImage(image);
+
+    const auto frameWith = [&](const vn::graphics::Sampler& sampler) {
+        const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        material->setTexture(TextureSlot::BaseColor, texture, sampler);
+
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+
+        auto commands = std::make_shared<std::vector<DrawItem>>();
+        commands->push_back(std::move(command));
+
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = commands;
+        return drawingFrame(target.get(), std::move(draw));
+    };
+
+    vn::graphics::Sampler biased;
+    biased.lod_bias = ceiling + 1.0F; // a legal host value, past the device's |mipLodBias| ceiling
+    ASSERT_EQ(backend->executeFrame(frameWith(biased), nullptr), PresentOutcome::Skipped);
+
+    // THE VALIDATION LAYER IS THE ORACLE: the VUID is reported through this device's route, so an unclamped bias makes
+    // this count non-zero. The clamp must also leave the slot served - a quality value is never a refusal.
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U) << "an unclamped mipLodBias reached vkCreateSampler";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U) << "a bias is clamped, never refused";
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 255, 255, 255 }))
+        << "the clamped sampler still read the texture";
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSampler)
+{
+    // `min_lod > max_lod` satisfies no level (VUID-VkSamplerCreateInfo-maxLod-01973), so it is a SHAPE the driver cannot
+    // be handed rather than a quality value that can be clamped: the cache refuses the state BY NAME and the slot reads
+    // with the default sampler. The texture's pixels stay in place - only the read state changed - so the picture is
+    // still the material's texture, sampled linearly instead of with the authored NEAREST.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const intrusive_ptr<Texture2D>     texture  = makeTexelQuad();
+
+    vn::graphics::Sampler inverted;
+    inverted.min_filter = vn::graphics::Sampler::Filter::Nearest;
+    inverted.mag_filter = vn::graphics::Sampler::Filter::Nearest;
+    inverted.min_lod    = 2.0F;
+    inverted.max_lod    = 1.0F;
+
+    const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    material->setTexture(TextureSlot::BaseColor, texture, inverted);
+
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program              = program;
+    command.program_description  = program->description();
+    command.material             = material;
+    command.material_description = material->description();
+
+    auto commands = std::make_shared<std::vector<DrawItem>>();
+    commands->push_back(std::move(command));
+
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = commands;
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), std::move(draw)), nullptr), PresentOutcome::Skipped);
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U) << "the inverted LOD range reached vkCreateSampler";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U) << "one refused state is one report";
+    std::size_t refused = 0;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code == u8"vk.content.sampler_skipped") {
+            ++refused;
+        }
+    }
+    EXPECT_EQ(refused, 1U) << "the refusal carries its own code, not the skipped-slot one";
+
+    // THE PICTURE NAMES THE SAMPLER: the authored NEAREST state would read the white texel; the default LINEAR state
+    // reads the average of the four (grey). The texture's own pixels were not refused with the sampler.
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok());
+    const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    EXPECT_NE(centre, (std::array<int, 4>{ 255, 255, 255, 255 })) << "the authored NEAREST state was applied";
+    for (int channel = 0; channel < 3; ++channel) {
+        EXPECT_GE(centre[channel], 120) << "the default LINEAR state averages the four texels";
+        EXPECT_LE(centre[channel], 136) << "the default LINEAR state averages the four texels";
+    }
+    EXPECT_EQ(centre[3], 255);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt)
+{
+    // THE COUNT IS A CORRECTNESS BOUND (`Capabilities::limits.max_sampler_count`, review 42 F2): the spec's note on
+    // `maxSamplerAllocationCount` says exceeding it is undefined behaviour, so the cache refuses the state that would be
+    // the (N+1)th. `BackendTest` pins the DEVICE's answer (Vulkan guarantees at least 4000); this pins what the cache
+    // does AT a ceiling, through the test door because authoring 4000 states is not a test.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr) << "the registry hands out the vk backend this case is about";
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const intrusive_ptr<Texture2D>     texture  = makeTexelQuad();
+
+    // THE TWO STATES THE BACKEND ITSELF CREATES fill the count (the default sampler and the shadow map's), so the first
+    // AUTHORED state is the one past the ceiling.
+    device->limitSamplerCountForTest(2U);
+
+    vn::graphics::Sampler nearest;
+    nearest.min_filter = vn::graphics::Sampler::Filter::Nearest;
+    nearest.mag_filter = vn::graphics::Sampler::Filter::Nearest;
+
+    const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    material->setTexture(TextureSlot::BaseColor, texture, nearest);
+
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program              = program;
+    command.program_description  = program->description();
+    command.material             = material;
+    command.material_description = material->description();
+
+    auto commands = std::make_shared<std::vector<DrawItem>>();
+    commands->push_back(std::move(command));
+
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = commands;
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), std::move(draw)), nullptr), PresentOutcome::Skipped);
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U) << "a state past the ceiling was still handed to vkCreateSampler";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U) << "the state past the ceiling is one refusal";
+
+    // AND THE SLOT KEEPS THE DEFAULT SAMPLER (LINEAR): the authored NEAREST state would read the white texel.
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok());
+    const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    EXPECT_NE(centre, (std::array<int, 4>{ 255, 255, 255, 255 })) << "the state past the ceiling was applied anyway";
+    for (int channel = 0; channel < 3; ++channel) {
+        EXPECT_GE(centre[channel], 120) << "the slot reads with the default LINEAR sampler";
+        EXPECT_LE(centre[channel], 136) << "the slot reads with the default LINEAR sampler";
+    }
+    EXPECT_EQ(centre[3], 255);
     backend->shutdown();
 }
 

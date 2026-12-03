@@ -127,6 +127,12 @@ TEST(VkBackendTest, TheDeviceComesUpAndGoesDownCleanly)
     // both, so the answer is at least the floor.
     EXPECT_GE(capabilities.limits.max_texture_extent, 4096U);
 
+    // THE SAMPLER LIMITS ARE THE DEVICE'S OWN ANSWERS (review 42 F2): the LOD-bias the image cache clamps against and
+    // the count it refuses past. Vulkan guarantees both floor values on every conformant device, so a smaller answer
+    // would mean the number never came from the device.
+    EXPECT_GE(capabilities.limits.max_sampler_lod_bias, 2.0F);
+    EXPECT_GE(capabilities.limits.max_sampler_count, 4000U);
+
     // IDEMPOTENT, and back to a fresh object: the SDK requires a device whose surface is recreated to take this path.
     backend->shutdown();
     EXPECT_FALSE(backend->initialized());

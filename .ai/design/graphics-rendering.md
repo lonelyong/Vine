@@ -473,7 +473,7 @@ area invents nothing).
 | F12 | imported | `Texture` + revision + an optional `Sampler`; the upload key is `(Texture*, revision)`. |
 | F13 | Declared, not narrowed | `ProducedImage` names ONE attachment and `ProducedTarget` the whole target, and the identity decides the frame's wiring (which producer, which attachment, which edge) - but a full-screen program reads the source by SAMPLER BINDING (`F14`), so declaring one image of an MRT target does not hide its other attachments from a program that reads them, and the declaration's grain never decides which binding a program reads |
 | F14 | Full-screen ABI | Source colour attachments occupy 0..C-1 and the source's sampleable depth picture sits at C; a source with no depth picture (or with `kFullscreenSamplerBindings` colours, which fill every binding) leaves that slot on the stand-in. An imported source (`byTexture`) of a full-screen pass then takes the sampler binding after that picture set, in declaration order; a declaration the picture set leaves no binding for is reported (`vk.content.screen_import_skipped`) and its binding samples the 1x1 stand-in |
-| F15 | Sampler | min/mag, mipmap, address, border, anisotropy, lod bias, LOD range; cached by value. |
+| F15 | Sampler | min/mag, mipmap, address, border, anisotropy, lod bias, LOD range; cached by value (one device sampler per distinct value, up to `Capabilities::limits.max_sampler_count`). `anisotropy` and `lod_bias` are **clamped** to `limits.max_anisotropy` / `limits.max_sampler_lod_bias`; a non-finite field, an inverted LOD range (`min_lod > max_lod`) or a state past the count is **refused** (`vk.content.sampler_skipped`) and the slot reads with the default sampler. |
 | F27 | One input list | `PassDesc::inputs`: one `ImageInput` per declaration, each naming one identity (`byImage` / `byTarget` / `byName` / `byTexture`); resolution, edges, wiring checks, the frame table and `Plan::describe` read that one list in declaration order (2.13). |
 | F31 | One writer predicate | `RenderPass::writesTarget()`: the pass changes its target when it issues a packet or announces an attachment policy (a clear is a write). The scheduler's producer edges, the produced table and the wiring's filler check read that one answer (2.16). |
 
@@ -582,7 +582,7 @@ area invents nothing).
 | N2 | The depth resolve uses `sample0`; averaging would make "turning MSAA on" change depth values. |
 | N3 | The default window / default framebuffer stays single-sampled; anti-aliasing draws into an MS offscreen target and then goes to the screen. |
 | N4 | A produced input binds only the declared attachment in a content pass; do not assume the whole target. |
-| N5 | `Sampler` is a cache key: its fields must be finite; NaN makes the cache miss every frame. |
+| N5 | `Sampler` is a cache key: its fields must be finite; a non-finite field is refused (a NaN would also miss the cache every frame) and the slot reads with the default sampler. |
 | N6 | The material's alpha mode and the drawable's opacity are the two halves of one rule: the mode says how alpha is USED, the opacity is its magnitude - never substitute one for the other (`graphics-material.md` N5), and do not read the mode as "the material's own alpha": Opaque ignores the material's alphas, Mask thresholds them, Blend multiplies them into the output. |
 | N7 | Changing one `ShaderAbi` block layout / location means changing C++ and GLSL together. |
 | N8 | Shadow-casting lights are directional and spot (orthographic / perspective light cameras, the same 2D depth map, the same `VineShadowBlock`); **each chain has only one map** — a second casting light gets no map; a point light needs a six-face cube, and `setCastShadow` on a point light builds no pass. The FOUR reasons for not building (second content caster / content point light / this path produces no lighting / a caster of the transparent scene) are reported separately by `BuiltinPipelineBuilder::reportRequestedShadows`, each counted for the scene it belongs to, see 2.7 and backlog S6 — and NONE of them is reported when the picture shows no shadows at all (`BuiltinPipelineDesc::shadows = false`: no pass, no caster, no gap). The map's edge is smoothed by the 3 x 3 tap grid in the shading term, not by multisampling (2.7, `N16`). CSM / PCSS are not done, and a spot light's grazing receiver has no pixel case yet (backlog S8). |
@@ -704,6 +704,14 @@ See `../backlog/graphics.md`; open items stay by trigger condition.
 ### 9.3 Compatibility / migration
 
 Old names/paths appear only in §7's rejected options or in git history; new code follows §4's interfaces.
+
+2026-12-03 - the backend contract moved to `VN_RENDER_BACKEND_ABI_VERSION` `8u`: `Capabilities::Limits` gained
+`max_sampler_lod_bias` and `max_sampler_count` (review 42 `R42-2`), the same by-value hazard as `4u`/`5u`. What a host
+must change: recompile every backend module; a host that reads the two numbers from a `7u` module would read its
+caller's memory. What a module must change: nothing beyond the rebuild - the fields are defaulted to Vulkan's floors
+(a bias of 2.0, 4000 samplers). Why the host needs them: the bias is a quality value the backend
+CLAMPS, so a slider can show the real range, and the count is a ceiling the backend REFUSES past, so a host that
+animates a sampler field keeps its distinct values bounded.
 
 2026-11-29 - the backend contract moved to `VN_RENDER_BACKEND_ABI_VERSION` `5u`: `Capabilities::Limits` gained
 `max_texture_extent` (review 40), the same by-value hazard as `4u`'s `max_target_extent` - and this time the gate

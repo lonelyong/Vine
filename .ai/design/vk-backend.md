@@ -795,6 +795,9 @@ and every cache has a witness a test can read.**
   as a NUMBER - `Capabilities::Limits` states it to the host, and `TargetTable::Limits` carries the ones a build compares
   against (the sample-count set, the colour-attachment ceiling, the extent ceiling). `properties.limits.` appears in that
   function and nowhere else, which is the same rule `check_vk_exposure.py` applies to `Vk*` in the shell, one level down.
+  The census is a GATE, not a sentence: `scripts/check_vk_limits.py` (ctest `check_vk_limits`) fails when
+  `properties.limits.` appears outside `Device::initialize` - measured 2026-12-03 (review 42 F2), the sentence stood
+  while two fields were consumed and never read.
 - **Why ONE number for the extent**: an attachment is an image (`maxImageDimension2D`), the pass states a framebuffer
   extent (`maxFramebufferWidth` / `maxFramebufferHeight`) and a viewport (`maxViewportDimensions`), and one target must
   fit all of them - so `Capabilities::limits.max_target_extent` is their MINIMUM, read once. A declaration above it is
@@ -822,6 +825,24 @@ and every cache has a witness a test can read.**
   on some device. The same argument covers every uniform descriptor RANGE (review 33): `maxUniformBufferRange`'s floor is
   16384 and the four block sizes are compile-time values, so one `static_assert` holds them under it - while
   `maxStorageBufferRange`'s floor (128 MiB) has no consumer, because this backend writes no storage descriptor.
+- **A SAMPLER'S TWO QUALITY REQUESTS ARE CLAMPED**: `Sampler::anisotropy` and `Sampler::lod_bias` are requests, and a
+  value past `maxSamplerAnisotropy` / `maxSamplerLodBias` is a spec-invalid sampler
+  (`VUID-VkSamplerCreateInfo-maxAnisotropy-01728`, `-mipLodBias-01069`), so `ContentImages::samplerFor` answers with the
+  device's number - which is the number `Capabilities::limits.max_anisotropy` / `max_sampler_lod_bias` reports, so a host
+  showing a slider can read the same answer instead of learning it from a clamp. The anisotropy row ten lines above is
+  the positive control the coverage finding (review 42 F2) was measured against.
+- **A SAMPLER'S COUNT IS REFUSED, NOT CREATED**: the cache creates one device sampler per distinct `Sampler` value, and
+  the spec's note on `maxSamplerAllocationCount` says exceeding it is undefined behaviour - so the (N+1)th state is
+  refused (`vk.content.sampler_skipped`, with both numbers in `DiagnosticLimit`) and the slot reads with the default
+  sampler. `Capabilities::limits.max_sampler_count` is the same number, so a host animating a sampler field knows the
+  bound it is spending. The residual cost is stated where it is paid: samplers are NEVER evicted, because a cached
+  descriptor set and an in-flight frame may still name one, and an eviction protocol (park the sampler, track its
+  readers across drivers) has no consumer today (`G8`). The ceiling is therefore a session-long budget.
+- **A SAMPLER STATE NO DRIVER CAN BE HANDED IS REFUSED, NOT APPROXIMATED**: a non-finite field (which would also miss the
+  cache every frame - a NaN never equals itself) and an inverted LOD range (`min_lod > max_lod`,
+  `VUID-VkSamplerCreateInfo-maxLod-01973`, which no level satisfies) are SHAPES rather than quantities: reinterpreting
+  either would silently change what the host authored, so they take the same named refusal as the count. The texture's
+  pixels are untouched - only the read state is replaced - so this code is separate from the skipped-slot one.
 - **Boundary**: `DynamicRendering`'s stack arrays are sized by the API's 8 (`kMaxColorAttachments`) and trust the table to
   have refused more (review 25 `B1`); the extent has no API ceiling, so it is the device's answer alone.
 - **Cases**: `VkContentTargetTest.ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn` (the request is the REPORTED
@@ -830,7 +851,9 @@ and every cache has a witness a test can read.**
   `VkContentDrawTest.ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagStaysClear` (the texture is ceiling + 1 wide
   with ONE row, so the CPU-side image stays small and the refusal happens before anything is created; the control 1x1
   texture sets the slot's presence bit, the refused one leaves it clear - the probe draws the factor - and ONE
-  `vk.content.material_texture_skipped` names both numbers: `T25`).
+  `vk.content.material_texture_skipped` names both numbers: `T25`). The sampler half: `T27` (the clamp),
+  `T28` (a shape refused), `T29` (the count refused), each with `BackendTest`'s floor assertions
+  (`max_sampler_lod_bias >= 2.0`, `max_sampler_count >= 4000`) beside them.
 
 ### 2.28 The surface is the authority for what a swapchain may be (`G1` / `G3` / `G4` / `G7` / `G12`)
 
@@ -1610,6 +1633,9 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T24 | a window frame's passes load and clear by ONE rule, and the first pass' clear cannot be kept | `VkWindowPresentTest.ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy` (three blocks: a later depth-only pass keeps the drawn picture; a later pass' stated colour clear wipes it - white over the triangle; a FIRST pass that states keep-the-colour still clears it, read after every swapchain image holds the previous picture - `preserve` forced false reddens the first block, forced true reddens the third, and dropping the group colour clear reddens the second - §2.7) |
 | T25 | a texture above the device's extent ceiling is refused by name, and the failed slot's presence bit stays clear | `VkContentDrawTest.ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagStaysClear` (a 1x1 control sets the bit; a ceiling+1 x 1 texture reports one `vk.content.material_texture_skipped` naming both numbers and the probe draws the factor, not the stand-in; forcing every slot's bit set reddens the refusal half, dropping the numbers reddens the message half) and `BackendTest`'s `max_texture_extent >= 4096` - §2.27 |
 | T26 | a draw that announces more typed lights than the block carries reports it once per episode, and the draw still runs | `VkContentDrawTest.ALightOverflowIsReportedOncePerEpisode` (ten directional lights plus an ambient: ONE `ChannelIgnored` / `vk.content.lights_ignored` whose sentence names "8 of the 10" and the capacity; the next frame none; a fitting frame ends the episode; the next overflow reports again; `ContentSkipped` stays 0, so the draw was not refused) and `LightBlockTest.OnlyEightLightsGetSlots` (the SDK side of the arithmetic: ten announced, eight represented) - §2.14 |
+| T27 | a LOD bias above the device's answer is CLAMPED before `vkCreateSampler`, never handed over and never refused | `VkContentDrawTest.ALodBiasAboveTheReportedCeilingIsClampedNotRefused` (the bias is the REPORTED `max_sampler_lod_bias` + 1: the validation layer is the oracle - an unclamped value reports `VUID-VkSamplerCreateInfo-mipLodBias-01069` through this device's route, verified by letting `samplerFor` pass the raw field), the picture still samples the texture, and `ContentSkipped` stays 0 - §2.27 |
+| T28 | a sampler state no driver can be handed is refused by name and the slot keeps the default sampler | `VkContentDrawTest.AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSampler` (`min_lod = 2`, `max_lod = 1`: one `vk.content.sampler_skipped`, no driver message, and the 2 x 2 texel quad reads grey - the default LINEAR state - instead of the authored NEAREST white; removing the pair check reddens both halves) - §2.27 |
+| T29 | a sampler state past the device's count is refused instead of created | `VkContentDrawTest.TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt` (the test door lowers the cache to the two states the backend itself creates - default and shadow - so the first authored state is the one past it: one `vk.content.sampler_skipped`, no driver message, and the slot reads with the default LINEAR sampler; dropping the count check reddens the picture half) and `BackendTest`'s `max_sampler_count >= 4000` - §2.27 |
 
 ## 9. Status and Evolution
 
@@ -1618,7 +1644,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **283 cases / 48 suites** (2026-12-03), `test_graphics` **739 / 86** (2026-12-03, `--gtest_list_tests`). The target map, the shapes and the leases are one
+- `test_vk` **295 cases / 49 suites** (2026-12-03), `test_graphics` **740 / 86** (2026-12-03, `--gtest_list_tests`). The target map, the shapes and the leases are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

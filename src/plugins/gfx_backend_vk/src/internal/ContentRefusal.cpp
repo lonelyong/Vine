@@ -26,6 +26,7 @@ const char8_t* contentRefusalCode(const ContentRefusalCause cause) noexcept
     case ContentRefusalCause::InstanceStreamRefused: return u8"vk.content.instance_stream_refused";
     case ContentRefusalCause::PipelineRefused: return u8"vk.content.pipeline_refused";
     case ContentRefusalCause::MaterialTextureSkipped: return u8"vk.content.material_texture_skipped";
+    case ContentRefusalCause::SamplerSkipped: return u8"vk.content.sampler_skipped";
     case ContentRefusalCause::StandInMissing: return u8"vk.content.stand_in_missing";
     case ContentRefusalCause::UniformRingFull: return u8"vk.content.uniform_ring_full";
     case ContentRefusalCause::DescriptorSetMissing: return u8"vk.content.descriptor_set_missing";

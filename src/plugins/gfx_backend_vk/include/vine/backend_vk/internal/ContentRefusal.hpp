@@ -44,6 +44,8 @@ enum class ContentRefusalCause : std::uint8_t
     WrongPath,              // A draw was planned for the other path (content vs full-screen).
     FullscreenImportSkipped, // A full-screen pass' imported texture could not be bound: the source's picture set
                              // left it no binding, or the cache could not upload it. The binding samples the stand-in.
+    SamplerSkipped,          // A sampler state could not be served (a non-finite value, an inverted LOD range, or the
+                             // device's sampler ceiling): the slot reads with the default sampler.
 
     Count, // Number of causes (not a cause itself; lets a test walk the table).
 };

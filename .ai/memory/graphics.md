@@ -4123,3 +4123,30 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   the contract ("an upload's identity includes that revision") instead of naming the unit.
 - **Counts**: `test_vk` 292/292, `test_graphics` 740/740, eleven gates green, `clang-format-diff` empty. T74 is deleted from the backlog; `T67`
   keeps its own trigger and now has ONE seam to change (`Impl::upload`).
+
+## R42-2 batch (2026-12-03): the sampler limits are read, clamped and refused
+
+- **Finding** (review 42 F2): `ContentImages::samplerFor` copied `Sampler::lod_bias` into `mipLodBias` unchanged
+  (`VUID-VkSamplerCreateInfo-mipLodBias-01069`) and grew one `VkSampler` per distinct value with no cap (the spec's note
+  on `maxSamplerAllocationCount`: exceeding it is undefined behaviour), while `vk-backend.md` 2.27 claimed every
+  `VkPhysicalDeviceLimits` field the backend consumes is read in `Device::initialize`. Neither field was read anywhere.
+- **Contract**: `Capabilities::Limits` gained `max_sampler_lod_bias` (2.0 = Vulkan's floor; a QUALITY value, CLAMPED)
+  and `max_sampler_count` (4000 = the floor; a CEILING, REFUSED with both numbers in `DiagnosticLimit`). The by-value
+  `Limits` moved `VN_RENDER_BACKEND_ABI_VERSION` `7u` -> `8u` and appended the baseline line.
+- **One mapping point** (`ContentImages::samplerFor`): a non-finite field or `min_lod > max_lod` is refused (a shape no
+  driver can be handed; a NaN would also miss the cache every frame and grow it); a state past the count is refused;
+  otherwise `lod_bias` is clamped to ±`max_sampler_lod_bias` (anisotropy keeps its own clamp). The refused slot keeps the
+  default sampler - the texture's pixels are untouched - and the cause is its own code `vk.content.sampler_skipped`
+  (reported through the pass' `ContentRefusal` in the material path, the import path and the internal shadow sampler).
+- **The census is a gate now**: new `scripts/check_vk_limits.py` (ctest `check_vk_limits`) fails when
+  `properties.limits.` appears outside `Device::initialize` and prints the census (15 fields). Mutation: a stray read in
+  the plugin -> 1 finding, exit 1.
+- **Witnesses** (each turns red when its check is removed): `ALodBiasAboveTheReportedCeilingIsClampedNotRefused` (the
+  validation layer is the oracle - the raw field reports `-01069`), `AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSampler`
+  and `TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt` (a 2 x 2 texel quad reads the default LINEAR grey instead
+  of the authored NEAREST white). `BackendTest` asserts both floors. The cap is reached through
+  `Device::limitSamplerCountForTest` (authoring 4000 states is not a test).
+- **Residual cost (`G8`)**: samplers are never evicted - a cached descriptor set and an in-flight frame may still name
+  one - so the ceiling is a session-long budget and a host that animates a sampler field keeps its distinct values
+  bounded.
+- **Counts**: `test_vk` 295/295 (three new cases, validation on), 20 ctest gate entries green, `clang-format-diff` empty.

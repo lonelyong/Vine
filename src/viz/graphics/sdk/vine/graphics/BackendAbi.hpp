@@ -65,8 +65,13 @@
  *      resolve into a picture the host never created and hand a sample buffer to whoever samples the depth.
  *      `LightValue::shadow_strength` is appended (the shadow block's strength field stopped being the constant 1 a
  *      backend wrote): a 6u module reads the shorter value and dims every shadow completely whatever the light states.
+ * 8u - `Limits` (the type of `Capabilities::limits`) gained `max_sampler_lod_bias` and `max_sampler_count` (review 42
+ *      `R42-2`), the same by-value hazard as 4u and 5u: a module built against 7u writes the shorter layout into an 8u
+ *      host's return slot, and both sampler numbers would read whatever the caller's memory held. A host reads them to
+ *      bound the sampler states it authors; a backend clamps `lod_bias` and refuses past the count against the same
+ *      two numbers (the limit census its own design page states).
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 7u
+#define VN_RENDER_BACKEND_ABI_VERSION 8u
 
 VN_GRAPHICS_NS_BEGIN
 

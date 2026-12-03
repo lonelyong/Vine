@@ -365,3 +365,14 @@ Migration and rollback, as the round requires:
 - Specification: `VkSamplerCreateInfo` valid usage — VUID-VkSamplerCreateInfo-mipLodBias-01069,
   VUID-VkSamplerCreateInfo-maxLod-01973, and the `maxSamplerAllocationCount` note ("Exceeding this limit will
   result in undefined behavior"), read from the Khronos reference page on 2026-12-03; glTF 2.0's `+Y` up axis.
+
+## 8. What happened afterwards
+
+- **2026-12-03 — `R42-2` landed.** `Capabilities::Limits` gained `max_sampler_lod_bias` (a quality value the backend
+  CLAMPS) and `max_sampler_count` (a ceiling it REFUSES past), and `VN_RENDER_BACKEND_ABI_VERSION` moved to `8u` for the
+  by-value struct. `ContentImages::samplerFor` is the one mapping point: a non-finite field, an inverted LOD range
+  (`min_lod > max_lod`) and a state past the count are refused (`vk.content.sampler_skipped`) and the slot keeps the
+  default sampler, while `lod_bias` is clamped to the device's answer. The census half is now executable:
+  `scripts/check_vk_limits.py` (ctest `check_vk_limits`) fails when `properties.limits.` appears outside
+  `Device::initialize`. The three witnesses are `T27`-`T29` in `vk-backend.md` §8, each mutation-verified. The residual
+  cost is recorded in §2.27: samplers are never evicted, so the count is a session-long budget.

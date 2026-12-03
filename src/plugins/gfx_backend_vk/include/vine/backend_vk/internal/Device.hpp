@@ -646,6 +646,21 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      */
     void refuseNextSubmit() noexcept;
 
+    /**
+     * @brief LOWERS the number of distinct sampler states the device may hold, so the ceiling is reachable from a test.
+     *
+     * @details
+     * - WHY A DOOR EXISTS, for the reason @ref refuseNextSubmit states: a conformant device reports at least 4000
+     *   samplers (`maxSamplerAllocationCount`'s floor), so the refusal the cache owes the (N+1)th state cannot be
+     *   reached by authoring `N` states in a test. `BackendTest` pins the real answer's floor; this door pins what the
+     *   cache does AT the answer.
+     * - IT CHANGES A NUMBER, NOT A VULKAN OBJECT, under the cache's own lock, so it may be called between frames. The
+     *   next `initialize()` restates the device's own answer.
+     *
+     * @param max_samplers How many sampler states the cache may hold (0 = unstated, which refuses nothing).
+     */
+    void limitSamplerCountForTest(std::uint32_t max_samplers) noexcept;
+
   private:
     /**
      * @brief Brings up the session's window system, opening its connection once.

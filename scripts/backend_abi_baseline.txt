@@ -23,3 +23,8 @@
 #     a 6u module would resolve into a picture nobody created); and `LightValue::shadow_strength` is appended (the shadow
 #     block's strength stopped being a constant). Both are values a module reads by value, so the layouts are the surface.
 7 4fdd3551d338422a7a6c8994a28b09c561f3e6873547eeb5488052b9c56d7e12
+# 8 - `Capabilities::Limits` gained `max_sampler_lod_bias` and `max_sampler_count` (review 42 `R42-2`): the same
+#     by-value hazard as 4u/5u - a 7u module writes the shorter layout into an 8u host's return slot. The two numbers
+#     are what a host keeps its own sampler states in range with: the bias is CLAMPED, the count REFUSED
+#     (`vk-backend.md` 2.27).
+8 2183f14496592bef371123c8792b782750ca2901f033a96eee64599b2abd0e10

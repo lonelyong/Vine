@@ -135,3 +135,10 @@ add_test(NAME check_design_docs
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_design_docs.py)
 add_test(NAME check_cross_refs
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_cross_refs.py)
+
+# A DEVICE LIMIT IS READ ONCE (`vk-backend.md` 2.27): every `properties.limits.*` the plugin consumes is read in
+# `Device::initialize` and nowhere else, so "the backend never compares against a limit it forgot to read" is a
+# property. Measured 2026-12-03 (review 42 F2): `maxSamplerLodBias` and `maxSamplerAllocationCount` were consumed and
+# never read, which the design point's own census sentence said could not happen.
+add_test(NAME check_vk_limits
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_vk_limits.py)

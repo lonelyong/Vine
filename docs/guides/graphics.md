@@ -684,6 +684,10 @@ return pipeline;
   全都解析不出来才报一次 `engine.compile.input_not_produced`。
 - **导入贴图的采样状态属于这次声明**：同一张纹理在不同 pass（或同一 pass 的两次声明）可以用不同的 wrap/filter/mip
   设置；不写 sampler 时用后端的输入采样器。后端的上传仍按 `(texture, revision)` 共享，sampler 按状态值缓存。
+  - **采样器有两个设备上限**：`lod_bias` 会被夹到设备报告的 `Capabilities::limits.max_sampler_lod_bias`
+    （`anisotropy` 同理，夹到 `max_anisotropy`）；每个不同的状态值占一个设备采样器，超过
+    `Capabilities::limits.max_sampler_count` 的状态会被拒绝（`vk.content.sampler_skipped`），该槽回落到默认采样器。
+    非有限值或 `min_lod > max_lod` 的状态同样被拒绝——它们无法合法交给驱动，写错不会被悄悄改写。
   - **cube 也能作 pass 输入**：`byTexture(cube)` + 程序在该 binding 声明 `samplerCube`（上传/绑定都按
     kind 走，建六层 cube view）；不完整的 cube 会绑**白 cube**并报一次。材质贴图路径同样支持 cube
     （`Material::setTexture(TextureSlot::BaseColor, cube)`，demo 天空盒即此路径）。

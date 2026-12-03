@@ -3545,6 +3545,10 @@ bool Device::initialize()
     // THE LIMITS TRAVEL BESIDE THE BITS, and each is the device's own answer: "anisotropy exists" and "how much of
     // it" are different facts, and so are "wide lines are allowed" and "how wide".
     impl->caps.limits.max_anisotropy          = impl->caps.features.supports(vn::graphics::Features::Feature::AnisotropicFiltering) ? properties.limits.maxSamplerAnisotropy : 1.0F;
+    // THE BIAS HAS THE SAME SHAPE ONE FIELD OVER: `|mipLodBias|` above `maxSamplerLodBias` is a spec-invalid sampler
+    // (`VUID-VkSamplerCreateInfo-mipLodBias-01069`), so the device answers the number, the host can bound a slider
+    // with it, and the image cache clamps the request to it (see 2.27).
+    impl->caps.limits.max_sampler_lod_bias    = properties.limits.maxSamplerLodBias;
     // THE RANGE IS ONLY USABLE WITH THE FEATURE THAT LEGALISES IT (`wideLines`): a device without it draws 1-pixel
     // lines whatever `lineWidthRange` says, so the limit is the same gate `max_anisotropy` states above - a limit
     // earns its number only when the switch beside it is on (review 25 `B2`).
@@ -3554,6 +3558,10 @@ bool Device::initialize()
     // THE DEVICE'S OWN COUNT: an off-full-screen pass here can reference as many colour attachments as the device
     // takes, and capping that below what the device offers would be an amputation nothing in this backend needs.
     impl->caps.limits.max_color_attachments   = properties.limits.maxColorAttachments;
+    // ONE DEVICE SAMPLER PER DISTINCT `Sampler` is what the image cache creates, and the spec's note on
+    // `maxSamplerAllocationCount` says exceeding the count is undefined behaviour - so the number is stated to the host
+    // and the cache refuses the state that would be the (N+1)th instead of creating it (see 2.27).
+    impl->caps.limits.max_sampler_count       = properties.limits.maxSamplerAllocationCount;
     // THE EXTENT A TARGET MAY DECLARE IS THE SMALLEST OF FIVE ANSWERS (review 28): an attachment is an image
     // (`maxImageDimension2D`), the pass states a framebuffer extent (`maxFramebufferWidth` / `maxFramebufferHeight`)
     // and a viewport (`maxViewportDimensions`), and one target must fit all of them - so the ceiling is their minimum,
@@ -3605,6 +3613,8 @@ bool Device::initialize()
     // validation error.
     impl->caches.setLineWidthLimit(impl->caps.limits.max_line_width);
     impl->caches.setMaxAnisotropy(impl->caps.limits.max_anisotropy);
+    impl->caches.setMaxSamplerLodBias(impl->caps.limits.max_sampler_lod_bias);
+    impl->caches.setMaxSamplerCount(impl->caps.limits.max_sampler_count);
     // AND THE TEXTURE CEILING: the image cache refuses a texture above it by name, before vkCreateImage could
     // receive a spec-invalid extent (see ContentImages::setMaxTextureExtent).
     impl->caches.setMaxTextureExtent(impl->caps.limits.max_texture_extent);
@@ -3935,6 +3945,13 @@ void Device::noteMemoryRefusal(const MemoryRefusalReport& report)
 void Device::refuseNextSubmit() noexcept
 {
     impl->refuse_submit.store(true, std::memory_order_relaxed);
+}
+
+void Device::limitSamplerCountForTest(const std::uint32_t max_samplers) noexcept
+{
+    // A NUMBER, NOT A VULKAN OBJECT, under the cache's own lock (see the header): a test sets it between frames and the
+    // next sampler state resolved by the frame head is refused past it.
+    impl->caches.setMaxSamplerCount(max_samplers);
 }
 
 void Device::setMemoryBlockCreator(MemoryBlockCreator creator)

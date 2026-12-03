@@ -1,6 +1,7 @@
 #include <vine/backend_vk/internal/ContentImages.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <functional>
@@ -148,6 +149,14 @@ struct ContentImages::Impl {
     /// The largest anisotropy factor the device honours (see setMaxAnisotropy): a sampler built above it would be an
     /// invalid create, so the request is clamped here - the same number the capabilities report.
     float max_anisotropy{ 1.0F };
+
+    /// The largest |mipLodBias| the device accepts (see setMaxSamplerLodBias); the request is clamped to ±it, the same
+    /// number `Capabilities::limits.max_sampler_lod_bias` states.
+    float max_sampler_lod_bias{ 2.0F };
+
+    /// How many samplers the device allows at once (see setMaxSamplerCount): creating the (N+1)th is undefined
+    /// behaviour per the spec's note on `maxSamplerAllocationCount`, so the cache refuses it. 0 = unstated.
+    std::uint32_t max_sampler_count{ 0 };
 
     /// The largest texture side the device creates (see setMaxTextureExtent); 0 = unstated, which refuses nothing.
     std::uint32_t max_texture_extent{ 0 };
@@ -575,6 +584,24 @@ void ContentImages::setMaxTextureExtent(const std::uint32_t max_extent) noexcept
     impl->max_texture_extent = max_extent;
 }
 
+void ContentImages::setMaxSamplerLodBias(const float max_lod_bias) noexcept
+{
+    if (!impl) {
+        return;
+    }
+    // THE SPEC COMPARES THE ABSOLUTE VALUE, so the clamp is symmetric: a device answer below zero is not a smaller
+    // range, it is no range at all, and 0 keeps every bias at 0 rather than inverting the sign.
+    impl->max_sampler_lod_bias = max_lod_bias >= 0.0F ? max_lod_bias : 0.0F;
+}
+
+void ContentImages::setMaxSamplerCount(const std::uint32_t max_samplers) noexcept
+{
+    if (!impl) {
+        return;
+    }
+    impl->max_sampler_count = max_samplers;
+}
+
 void ContentImages::setRetirement(ParkFn park)
 {
     if (!impl) {
@@ -889,7 +916,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& t
     return TextureView{ book.pending.back()->view, book.pending.back() };
 }
 
-VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler)
+VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, vn::String* why)
 {
     if (!impl || impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return VK_NULL_HANDLE;
@@ -898,6 +925,37 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler)
         if (cached == sampler) {
             return handle;
         }
+    }
+
+    // A STATE THE DRIVER CANNOT BE HANDED IS REFUSED BY NAME, never mapped to the nearest legal one (see `Sampler`):
+    // a non-finite field makes `vkCreateSampler` a spec-invalid call (and a NaN would also never equal itself, so the
+    // cache would grow one sampler per frame), and an inverted LOD range satisfies no level at all - answering it with
+    // a different range would silently change what the host authored. The caller keeps its default sampler.
+    if (!std::isfinite(sampler.lod_bias) || !std::isfinite(sampler.min_lod) || !std::isfinite(sampler.max_lod) || !std::isfinite(sampler.anisotropy)) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: a sampler states a non-finite lod_bias / min_lod / max_lod / anisotropy value; "
+                              u8"the slot reads with the default sampler");
+        }
+        return VK_NULL_HANDLE;
+    }
+    if (sampler.min_lod > sampler.max_lod) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: a sampler asks for its LOD range to start after it ends (min_lod > max_lod, "
+                              u8"VUID-VkSamplerCreateInfo-maxLod-01973); the slot reads with the default sampler");
+        }
+        return VK_NULL_HANDLE;
+    }
+    // THE DEVICE'S SAMPLER COUNT IS A CORRECTNESS BOUND, not a cost: the spec's note on `maxSamplerAllocationCount`
+    // says exceeding it is undefined behaviour, so the state that would be the (N+1)th is refused rather than created.
+    // Samplers are never evicted: a cached descriptor set (and an in-flight frame) may still name one, and proving
+    // otherwise would need a lifetime protocol with no consumer today (see `vk-backend.md` 2.27).
+    if (impl->max_sampler_count != 0U && impl->samplers.size() >= static_cast<std::size_t>(impl->max_sampler_count)) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: this device holds at most ") + vn::String::number(static_cast<unsigned long long>(impl->max_sampler_count)) +
+                   u8" sampler states and every one is in use; the slot reads with the default sampler "
+                   u8"(see Capabilities::limits.max_sampler_count)";
+        }
+        return VK_NULL_HANDLE;
     }
 
     VkSamplerCreateInfo info{};
@@ -916,17 +974,19 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler)
     info.addressModeV            = addressModeOf(sampler.address_v);
     info.addressModeW            = addressModeOf(sampler.address_w);
     info.borderColor             = borderColorOf(sampler.border_color);
-    // THE REQUEST IS CLAMPED, NEVER SILENTLY IGNORED: a factor above the device's maximum is an invalid sampler, so
-    // the answer is the device's best - and 1 (feature off) keeps `anisotropyEnable` false, which is what the spec
-    // requires beside a maximum of 1.
+    // THE REQUESTS ARE CLAMPED, NEVER SILENTLY IGNORED: a factor above the device's maximum, or a bias whose
+    // magnitude is past `maxSamplerLodBias`, is an invalid sampler (`VUID-VkSamplerCreateInfo-maxAnisotropy-01728`,
+    // `VUID-VkSamplerCreateInfo-mipLodBias-01069`), so the answer is the device's best - and 1 (feature off) keeps
+    // `anisotropyEnable` false, which is what the spec requires beside a maximum of 1.
     const float anisotropy       = std::clamp(sampler.anisotropy, 1.0F, impl->max_anisotropy);
+    const float lod_bias         = std::clamp(sampler.lod_bias, -impl->max_sampler_lod_bias, impl->max_sampler_lod_bias);
     info.anisotropyEnable        = anisotropy > 1.0F ? VK_TRUE : VK_FALSE;
     info.maxAnisotropy           = anisotropy;
     info.compareEnable           = VK_FALSE;
     info.compareOp               = VK_COMPARE_OP_NEVER;
     info.minLod                  = sampler.min_lod;
     info.maxLod                  = sampler.max_lod;
-    info.mipLodBias              = sampler.lod_bias;
+    info.mipLodBias              = lod_bias;
     info.unnormalizedCoordinates = VK_FALSE;
 
     VkSampler handle = VK_NULL_HANDLE;
