@@ -75,6 +75,17 @@ ShadingMode PassChain::shadingMode() const noexcept
     return mode_;
 }
 
+bool PassChain::canExpress(ShadingMode mode) const
+{
+    const raw_ptr<RenderPass> picture = picturePass();
+    if (picture == nullptr) {
+        return false; // nothing draws: there is no picture pass to override
+    }
+    // Lit is the ABSENT override, which even a full-screen picture carries; every other mode lands on the pass that
+    // walks geometry.
+    return mode == ShadingMode::Lit || picture->declaration().kind == DrawKind::Scene;
+}
+
 bool PassChain::setShadingMode(ShadingMode mode)
 {
     RenderPass* const picture = picturePass();
@@ -82,7 +93,7 @@ bool PassChain::setShadingMode(ShadingMode mode)
         return false; // nothing draws: there is no picture pass to override
     }
     const PassDesc current = picture->declaration();
-    if (mode != ShadingMode::Lit && current.kind != DrawKind::Scene) {
+    if (!canExpress(mode)) {
         // A mode is a PER-GEOMETRY program: the pass it lands on has to walk geometry. A full-screen picture (a
         // deferred lighting pass, or a copy of a baked picture) shades one triangle, so this mode has to be ASSEMBLED
         // for instead - nothing here can make the picture mean it. Reported once per episode, because the alternative

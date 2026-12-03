@@ -2,9 +2,7 @@
 
 #include <utility>
 
-#include <vine/graphics/AxisGizmo.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
-#include <vine/graphics/FpsOverlay.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderEngine.hpp>
@@ -15,86 +13,21 @@ VN_APPFWGUI_NS_BEGIN
 
 struct Viewer::Impl {
     /// The engine the chain is built on and registered with (borrowed; must outlive the viewer).
-    raw_ptr<vn::graphics::RenderEngine> engine   = nullptr;
+    raw_ptr<vn::graphics::RenderEngine> engine = nullptr;
     /// The area this viewer draws (borrowed; must outlive the viewer).
     raw_ptr<vn::graphics::RenderArea> surface = nullptr;
-    /// The view that draws the area, and the request its chain is built from. One area draws one picture: the view
-    /// is the picture's camera and content, the request is how it is drawn.
+    /// The view that draws the area.
     intrusive_ptr<vn::graphics::SceneView> view;
-    ViewerOptions                          options;
-    /// "This view draws through another engine" is one condition, not a per-call event.
-    mutable bool foreign_view_reported = false;
+    /// What the chain is made of, and what its picture means (two owners; see ViewerOptions).
+    PipelineRecipe recipe{};
+    ViewStyle      style{};
+    /// THE CHAIN THIS VIEWER BUILT. Holding it is what answers "is the picture still mine" - a host chain adopted on
+    /// the same view is a different object, so the recipe verbs refuse (2.7 / `N11`).
+    intrusive_ptr<vn::graphics::PassChain> chain;
 
-    /// Whether an overlay the live chain has is currently HIDDEN (a runtime choice a rebuild has to carry).
-    static bool hiddenOverlay(const vn::graphics::PassChain* chain, const char8_t* role)
-    {
-        if (chain == nullptr) {
-            return false;
-        }
-        const vn::String name(role);
-        // The ROW is what says the overlay exists (see PassChain::pass); its content object is the object behind it,
-        // which an overlay need not have.
-        return chain->pass(name) != nullptr && !chain->isPassEnabled(name);
-    }
-
-    /// The recipe request behind @p options, as far as its STRUCTURE goes (path / mode / sizes / layers).
-    static vn::graphics::BuiltinPipelineDesc requestOf(const ViewerOptions& options)
-    {
-        vn::graphics::BuiltinPipelineDesc request;
-        request.path             = options.path;
-        request.mode             = options.mode;
-        request.offscreen_width  = options.offscreen_width;
-        request.offscreen_height = options.offscreen_height;
-        request.layer_mask       = options.layer_mask;
-        return request;
-    }
-
-    /**
-     * @brief Builds the chain from the request (with this area's context), adopts it on the view, and carries the live chain's runtime choices onto it.
-     */
-    bool buildPipeline()
-    {
-        if (engine == nullptr || view == nullptr) {
-            return false;
-        }
-
-        // A rebuild changes the STRUCTURE, never the picture: whether an overlay is showing is a runtime choice that
-        // lives on the live chain (PassChain::setPassEnabled), so it is read from there and re-stated on the new
-        // one. Only an overlay that WAS there and was hidden is carried - one this build adds comes up showing,
-        // because nothing has hidden it yet.
-        vn::graphics::PassChain* const previous         = view->chain();
-        const bool                     gizmo_was_hidden = hiddenOverlay(previous, vn::graphics::BuiltinPipeline::kGizmoRole);
-        const bool                     stats_was_hidden = hiddenOverlay(previous, vn::graphics::BuiltinPipeline::kStatsRole);
-
-        // The request is the host-facing half; the CONTEXTUAL fields are filled in HERE, because this is the party
-        // that knows them: the gizmo mirrors the view's camera (an overlay with no camera to mirror is exactly what
-        // "no overlay" means), and the overlays are laid out in device pixels, so they take the area's ratio.
-        const double ratio = surface != nullptr && surface->pixelRatio() > 0.0 ? surface->pixelRatio() : 1.0;
-
-        vn::graphics::BuiltinPipelineDesc pipeline_options = requestOf(options);
-        pipeline_options.gizmo.source_camera               = options.gizmo ? view->camera() : nullptr;
-        pipeline_options.gizmo.pixel_ratio                 = ratio;
-        pipeline_options.fps.enabled                       = options.stats;
-        pipeline_options.fps.pixel_ratio                   = ratio;
-
-        pipeline_options.camera                             = view->camera();
-        pipeline_options.content                            = view->scene();
-        vn::intrusive_ptr<vn::graphics::PassChain> pipeline = vn::graphics::BuiltinPipeline::build(engine, pipeline_options);
-        if (pipeline == nullptr) {
-            return false; // the build reports what it refused (see BuiltinPipeline::build)
-        }
-        if (gizmo_was_hidden) {
-            (void)pipeline->setPassEnabled(String(vn::graphics::BuiltinPipeline::kGizmoRole), false);
-        }
-        if (stats_was_hidden) {
-            (void)pipeline->setPassEnabled(String(vn::graphics::BuiltinPipeline::kStatsRole), false);
-        }
-        // Adopting the chain is what gives the area its picture: the surface size behind it and the layout steps
-        // are applied by the view itself, and the area keeps resolving the view's pass from the new chain (see
-        // SceneView::setChain).
-        view->setChain(std::move(pipeline));
-        return true;
-    }
+    mutable bool foreign_view_reported  = false;
+    mutable bool not_mine_reported      = false;
+    mutable bool incoherent_reported    = false;
 
     /**
      * @brief Reports, once per viewer, a view that does not draw through this viewer's engine.
@@ -105,29 +38,188 @@ struct Viewer::Impl {
             return;
         }
         foreign_view_reported = true;
-        // A HOST FINDING, NAMED AS ONE: the viewer is the layer above the engine, so the report carries the
-        // Host origin (it does not change the engine's own count, see RenderDiagnostic::origin) and its own
-        // stable code - a host that matches on it is not parsing the sentence (A-06).
+        report(u8"appfw.viewer.foreign_view",
+               u8"Viewer: a view bound to another engine cannot draw this area (its passes are registered on that "
+               u8"engine's frame), so it was refused");
+    }
+
+    /**
+     * @brief Reports, once, that a recipe verb was refused because the picture belongs to a host.
+     */
+    void reportNotMine() const
+    {
+        if (not_mine_reported) {
+            return;
+        }
+        not_mine_reported = true;
+        report(u8"appfw.viewer.picture_not_mine",
+               u8"Viewer: this area's picture is a host's (a pass declared on the area, or a chain adopted on the "
+               u8"view), so the recipe was refused; release() or the host's own verbs own it now");
+    }
+
+    /**
+     * @brief Reports, once, that a recipe was refused because the style cannot be expressed by it.
+     */
+    void reportIncoherent(const vn::graphics::ShadingPath path) const
+    {
+        if (incoherent_reported) {
+            return;
+        }
+        incoherent_reported = true;
+        report(u8"appfw.viewer.incoherent_request",
+               path == vn::graphics::ShadingPath::Deferred
+                   ? u8"Viewer: a Deferred picture has no geometry pass to shade, so the requested shading mode "
+                     u8"cannot be expressed; state Forward first (nothing was changed)"
+                   : u8"Viewer: the requested picture cannot express the current shading mode; nothing was changed");
+    }
+
+    /**
+     * @brief Reports one host finding (the viewer is the layer above the engine, so the origin says so).
+     */
+    void report(const char8_t* code, const char8_t* message) const
+    {
+        if (engine == nullptr) {
+            return;
+        }
         vn::graphics::RenderDiagnostic diagnostic;
         diagnostic.origin   = vn::graphics::DiagnosticOrigin::Host;
         diagnostic.severity = vn::graphics::DiagnosticSeverity::Warning;
         diagnostic.category = vn::graphics::DiagnosticCategory::UnsupportedRequest;
-        diagnostic.code     = u8"appfw.viewer.foreign_view";
-        diagnostic.message  = u8"Viewer: a view bound to another engine cannot draw this area (its passes are "
-                              u8"registered on that engine's frame), so it was refused";
+        diagnostic.code     = code;
+        diagnostic.message  = message;
         engine->reportEngineProblem(diagnostic);
+    }
+
+    /**
+     * @brief Whether this viewer may build, adopt and rebuild: the picture is not yet a host's.
+     *
+     * "Nothing is presented yet, or the area presents this view AND the view's chain is the one this viewer built."
+     * A host's main pass on the area, or the host's own chain on this view, ends it (2.7).
+     */
+    [[nodiscard]] bool ownsPicture() const
+    {
+        if (view == nullptr) {
+            return false;
+        }
+        if (chain != nullptr && view->chain() != chain.get()) {
+            return false; // the host adopted its own chain on this view
+        }
+        if (surface != nullptr && surface->hasPresentation() && surface->presentedView() != view.get()) {
+            return false; // the host declared its own pass on this area
+        }
+        return true;
+    }
+
+    /**
+     * @brief The recipe as far as the builder's STRUCTURE goes (the contextual fields are filled in where it is built).
+     */
+    static vn::graphics::BuiltinPipelineDesc descOf(const PipelineRecipe& recipe)
+    {
+        vn::graphics::BuiltinPipelineDesc desc;
+        desc.path             = recipe.path;
+        desc.shadows          = recipe.shadows;
+        desc.samples          = recipe.samples;
+        desc.offscreen_width  = recipe.offscreen_width;
+        desc.offscreen_height = recipe.offscreen_height;
+        desc.layer_mask       = recipe.layer_mask;
+        return desc;
+    }
+
+    /**
+     * @brief States @p wanted on @p chain: one declaration diff per field, never a build.
+     *
+     * @param chain_to_style The live chain (or the freshly built one, before it is adopted).
+     * @param wanted   The style to state.
+     * @param remember Whether this viewer's stored style follows (only for a chain it built).
+     * @return true when the chain now states @p wanted.
+     */
+    bool styleChain(vn::graphics::PassChain& chain_to_style, const ViewStyle& wanted, const bool remember)
+    {
+        // THE ASK FIRST: a mode this picture cannot express refuses the WHOLE statement, so a refused style leaves
+        // every field (an overlay's visibility included) as it was.
+        if (!chain_to_style.canExpress(wanted.mode)) {
+            return false;
+        }
+        if (!chain_to_style.setShadingMode(wanted.mode)) {
+            return false;
+        }
+        // An overlay's visibility is its LEAF pass' enabled flag, and a style fact for an overlay this recipe does not
+        // declare is remembered rather than reported: it applies again when the overlay comes back (`N12`).
+        const String gizmo(vn::graphics::BuiltinPipeline::kGizmoRole);
+        if (chain_to_style.pass(gizmo) != nullptr && !chain_to_style.setPassEnabled(gizmo, wanted.show_gizmo)) {
+            return false;
+        }
+        const String stats(vn::graphics::BuiltinPipeline::kStatsRole);
+        if (chain_to_style.pass(stats) != nullptr && !chain_to_style.setPassEnabled(stats, wanted.show_stats)) {
+            return false;
+        }
+        if (remember) {
+            style = wanted;
+        }
+        return true;
+    }
+
+    /**
+     * @brief Re-assembles the chain from the recipe, adopts it, and replays the style on it.
+     *
+     * @return true when the view now draws the recipe (the caller keeps or restores the request on false).
+     */
+    bool rebuild()
+    {
+        if (engine == nullptr || view == nullptr) {
+            return false;
+        }
+
+        // THE PAIR IS CHECKED BEFORE ANYTHING IS REPLACED: a Deferred picture has no geometry pass, so a non-Lit mode
+        // is not expressible - and a build followed by a refusal would leave half a statement behind.
+        if (style.mode != vn::graphics::ShadingMode::Lit && recipe.path != vn::graphics::ShadingPath::Forward) {
+            reportIncoherent(recipe.path);
+            return false;
+        }
+
+        // The request is the host-facing half; the CONTEXTUAL fields are filled in HERE, because this is the party
+        // that knows them: the gizmo mirrors the view's camera, and the overlays are laid out in device pixels.
+        const double ratio = surface != nullptr && surface->pixelRatio() > 0.0 ? surface->pixelRatio() : 1.0;
+
+        vn::graphics::BuiltinPipelineDesc desc = descOf(recipe);
+        desc.gizmo.source_camera               = recipe.gizmo_overlay ? view->camera() : nullptr;
+        desc.gizmo.pixel_ratio                 = ratio;
+        desc.fps.enabled                       = recipe.stats_overlay;
+        desc.fps.pixel_ratio                   = ratio;
+        desc.camera                            = view->camera();
+        desc.content                           = view->scene();
+
+        // THE VIEW IS THE SCOPE (`T94` / `T95`): a rebuild states the view's rows again, so the ones that survive are
+        // updated in place (node and backend state kept) and the ones the new recipe dropped are removed.
+        vn::intrusive_ptr<vn::graphics::PassChain> built = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());
+        if (built == nullptr) {
+            return false; // the build reports what it refused
+        }
+        if (!styleChain(*built, style, /*remember*/ false)) {
+            return false;
+        }
+        chain = std::move(built);
+        // Adopting the chain is what gives the area its picture: the surface size behind it and the layout steps are
+        // applied by the view itself, and the area keeps resolving the view's pass from the new chain.
+        view->setChain(chain);
+        return true;
     }
 };
 
-Viewer::Viewer(raw_ptr<vn::graphics::RenderEngine> engine, raw_ptr<vn::graphics::RenderArea> surface, intrusive_ptr<vn::graphics::SceneView> view)
+Viewer::Viewer(raw_ptr<vn::graphics::RenderEngine> engine,
+               raw_ptr<vn::graphics::RenderArea>   surface,
+               intrusive_ptr<vn::graphics::SceneView> view,
+               const ViewerOptions&                initial)
   : d(new Impl())
 {
-    d->engine  = engine;
+    d->engine = engine;
     d->surface = surface;
+    d->recipe  = initial.recipe;
+    d->style   = initial.style;
     if (view != nullptr) {
         // The area's view: registered from the start, but with no chain and no declaration - the first attach is
-        // where the default request becomes a picture (see takeArea), so a host that never touches the viewer pays
-        // no build until there is an area to draw into.
+        // where the request becomes a picture (see takeArea), so a host that never touches the viewer pays no build
+        // until there is an area to draw into.
         d->view = std::move(view);
     }
 }
@@ -139,10 +231,10 @@ Viewer::~Viewer()
 
 ViewerOptions Viewer::viewerOptions() const
 {
-    return d->options;
+    return ViewerOptions{ d->recipe, d->style };
 }
 
-bool Viewer::setViewerOptions(const ViewerOptions& options)
+bool Viewer::setRecipe(const PipelineRecipe& recipe)
 {
     if (d->engine == nullptr || d->view == nullptr) {
         return false;
@@ -151,13 +243,20 @@ bool Viewer::setViewerOptions(const ViewerOptions& options)
         d->reportForeignView();
         return false;
     }
+    if (!d->ownsPicture()) {
+        d->reportNotMine();
+        return false;
+    }
+    if (recipe == d->recipe && d->chain != nullptr && d->view->chain() == d->chain.get()) {
+        return true; // the realized picture is this recipe: nothing to state
+    }
 
-    const ViewerOptions previous = d->options;
-    d->options                   = options;
-    if (!d->buildPipeline()) {
-        // The builder refused the request: the previous chain stays in place, so the previous request does too (the
-        // two describe the same picture - see ViewerOptions).
-        d->options = previous;
+    const PipelineRecipe previous = d->recipe;
+    d->recipe                     = recipe;
+    if (!d->rebuild()) {
+        // The builder (or the pair's coherence) refused the request: the previous chain stays in place, so the previous
+        // recipe does too - the two describe the same picture.
+        d->recipe = previous;
         return false;
     }
 
@@ -169,31 +268,28 @@ bool Viewer::setViewerOptions(const ViewerOptions& options)
     return true;
 }
 
-bool Viewer::setShadingMode(vn::graphics::ShadingMode mode)
+bool Viewer::setStyle(const ViewStyle& style)
 {
     if (d->view == nullptr) {
         return false;
     }
-
-    // The cheap path first, and it has to compare the STRUCTURE of the two requests, not just the mode: a non-Lit
-    // mode is realized on the forward chain while the request still says Deferred (see BuiltinPipeline::effectivePath),
-    // so "the live chain can express this mode" is only the cheap path when the request behind the live chain resolves
-    // to the same chain as this one. Picking Lit again after such a mode therefore REBUILDS the deferred chain - which
-    // is what the host asked for. The request behind the live chain is d->options: a successful build left it
-    // describing exactly the chain that is there.
-    ViewerOptions request = d->options;
-    request.mode          = mode;
-    vn::graphics::PassChain* const pipeline = d->view->chain();
-    if (pipeline != nullptr
-        && vn::graphics::BuiltinPipeline::effectivePath(Impl::requestOf(d->options))
-               == vn::graphics::BuiltinPipeline::effectivePath(Impl::requestOf(request))
-        && pipeline->setShadingMode(mode)) {
-        d->options.mode = mode; // remembered: the next build (any structural change) starts from here
+    vn::graphics::PassChain* const live = d->view->chain();
+    if (live == nullptr) {
+        // Nothing draws yet: the style is what the first build will state.
+        d->style = style;
         return true;
     }
-    // The chain cannot express it (a deferred picture has no geometry pass to shade): the request itself has to
-    // change, and the builder then assembles the chain that CAN express it.
-    return setViewerOptions(request);
+    // THE STORED VALUE FOLLOWS ONLY A CHAIN THIS VIEWER BUILT: a host's picture is the host's, and the request keeps
+    // describing the picture this viewer owns (`G1`).
+    const bool remember = live == d->chain.get();
+    return d->styleChain(*live, style, remember);
+}
+
+bool Viewer::setShadingMode(vn::graphics::ShadingMode mode)
+{
+    ViewStyle style = d->style;
+    style.mode      = mode;
+    return setStyle(style);
 }
 
 bool Viewer::release(raw_ptr<vn::graphics::SceneView> view)
@@ -206,7 +302,8 @@ bool Viewer::release(raw_ptr<vn::graphics::SceneView> view)
         // which is the host's again (see the declaration).
         (void)d->surface->dismiss(view);
     }
-    d->view = nullptr;
+    d->chain = nullptr;
+    d->view  = nullptr;
     return true;
 }
 
@@ -236,9 +333,8 @@ void Viewer::takeArea()
         return;
     }
     if (d->view->chain() == nullptr) {
-        // The defaults, when the host never configured the view: the request becomes its chain here, where an area
-        // to draw into exists.
-        (void)d->buildPipeline();
+        // The recipe the host stated (the defaults, when it never did) becomes its chain here, where an area exists.
+        (void)d->rebuild();
     }
     if (d->view->chain() != nullptr) {
         (void)d->surface->present(*d->view);

@@ -107,11 +107,11 @@ intrusive_ptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc
         background_scene_ = makeBackgroundScene(*request.background);
         pipeline->addOwnedScene(background_scene_); // the chain publishes what it draws (see publishContent)
     }
-    // The chain the REQUEST assembles is not always the chain it names: a mode that needs the geometry pass
-    // decides it (see BuiltinPipeline::effectivePath). NOTHING IS APPLIED HERE - the recipe states every row (the
-    // optional overlays included) and BuiltinPipeline::build commits the shape once, so an overlay may read a name a
-    // pass below it publishes.
-    const ShadingPath path = BuiltinPipeline::effectivePath(request);
+    // THE PATH THE REQUEST NAMES IS THE PATH BUILT (`B4`): a shading mode is a STYLE, so it never decides the pass set -
+    // a mode the built picture cannot express is refused by the chain (PassChain::setShadingMode), not repaired into a
+    // different picture here. NOTHING IS APPLIED HERE - the recipe states every row (the optional overlays included)
+    // and BuiltinPipeline::build commits the shape once, so an overlay may read a name a pass below it publishes.
+    const ShadingPath path = request.path;
     const bool        ok   = (path == ShadingPath::Forward) ? buildForwardPath(*pipeline, request) : buildDeferredPath(*pipeline, request);
     if (!ok) {
         return nullptr;
@@ -468,11 +468,9 @@ intrusive_ptr<const Light> shadowCaster(const BuiltinPipelineDesc& request)
     if (!request.shadows || request.content == nullptr) {
         return nullptr;
     }
-    // THE PICTURE'S MODE DECIDES WHETHER THE MAP HAS A READER: every shading mode is the same program text with a
-    // define, and only Lit and Flat carry the light term the shadow scales.
-    if (request.mode != ShadingMode::Lit && request.mode != ShadingMode::Flat) {
-        return nullptr;
-    }
+    // WHETHER THE MAP HAS A READER IS A STYLE QUESTION, NOT A RECIPE ONE (`B4`): the pass exists because the recipe
+    // says so, and a chain styled Unlit simply does not sample it. One consequence, stated rather than hidden: such a
+    // chain renders the declared map for nothing until it is styled back to a lit mode.
     // The kinds that HAVE a pass today: a directional light gets an orthographic light camera, a spot a perspective
     // one taken from its cone. A POINT light has no pass yet (it needs six faces; see backlog S6) and is reported
     // rather than silently ignored.
@@ -943,18 +941,6 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
 
 } // namespace detail
 
-ShadingPath BuiltinPipeline::effectivePath(const BuiltinPipelineDesc& options) noexcept
-{
-    // A non-Lit mode is a geometry-stage override: it needs the pass that turns geometry into the picture, and a
-    // deferred recipe has no such pass in the picture's path (its window pass is a fullscreen lighting program
-    // reading the G-buffer). So the chain is built forward while such a mode is active - and the REQUEST is left
-    // untouched, so switching back to Lit builds deferred again.
-    if (options.mode != ShadingMode::Lit && options.path == ShadingPath::Deferred) {
-        return ShadingPath::Forward;
-    }
-    return options.path;
-}
-
 bool BuiltinPipeline::setBackgroundMap(PassChain& chain, intrusive_ptr<CubeMap> map)
 {
     // THE MAP AND THE ENABLE ARE ONE ANSWER: the background is a SCENE of its own (see Backdrop), the pass that draws
@@ -985,12 +971,8 @@ intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, co
     if (!chain->apply()) {
         return nullptr;
     }
-    // The build's mode lands as the same override a live switch applies (one place knows what a mode means). Lit is
-    // the state a fresh chain already has, so it is not restated - and a mode the assembled picture cannot express is
-    // a REFUSAL, not a chain that quietly draws something else: the chain has already reported why.
-    if (desc.mode != ShadingMode::Lit && !chain->setShadingMode(desc.mode)) {
-        return nullptr;
-    }
+    // A FRESH CHAIN IS LIT AND SHOWS ITS OVERLAYS: the shaded look is the request half's (ViewStyle), applied after
+    // the build by whoever owns the picture, so the builder never has to know what a mode means (`B4`).
     return chain;
 }
 

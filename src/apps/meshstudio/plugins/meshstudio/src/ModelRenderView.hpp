@@ -184,9 +184,9 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
  *    没有设备数量上限（旧的 4 设备天花板随参考后端一起退役）；服务不了的那一次 attach 仍**以理由失败**
  *    （`RenderControl` 进 `Failed` 并给出 `failureReason()`）。
  *  - **自带灯与帧率读数**：灯挂在场景上（`scene->addLighting(LightRig::studio().castShadow())` —— 主光投影，
- *    其余同预设；没人装就只有后端的常量填充，画面是一片平色），帧率读数由**控件的查看器预设**提供
- *    （`control_->setViewerOptions(... .stats = true)`，尺寸与比例归链维护）—— 读数归本视图，因为"这一份文档的帧率"
- *    就是这一块渲染面的帧率。
+ *    其余同预设；没人装就只有后端的常量填充，画面是一片平色），帧率读数由**控件的 recipe**声明
+ *    （`control_->setRecipe(... .stats_overlay = true)`，尺寸与比例归链维护；同一份 recipe 再送一次是空操作）——
+ *    读数归本视图，因为"这一份文档的帧率"就是这一块渲染面的帧率。
  *  - **回答"命令该作用在哪块区"**：本视图实现 `gui::View3D`，`renderControl()` 返回本视图自己的控件（本视图只有
  *    一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件（外壳的"显示模式"命令、`test_plugin` 的实时
  *    渲染演示）不必认识任何具体视图类，也不用去问窗口“谁是当前的”。
@@ -765,13 +765,12 @@ inline void ModelRenderView::buildScene()
             applyHighlight(selected_node_);
         }
     }
-    // 帧率读数：让控件的查看器预设带上这个 HUD 档 —— 读-改-写，`setViewerOptions()` 收的是整个预设，只送 stats
-    // 会把链、坐标轴那些关掉。以前查看器自己造 `FpsOverlay` 挂引擎（pixel ratio、把逻辑尺寸转给它、resize 再补
-    // 一次，31 行），现在尺寸/比例/摆位/窗口缩放全归链自己维护（见 PassChain）—— 而显示与隐藏是零重建的开关
-    // （`PassChain::setPassEnabled()`，`System` 菜单里的"帧率"项就是它）。
-    vn::appfw::gui::ViewerOptions options = control_->viewerOptions();
-    options.stats                         = true;
-    control_->setViewerOptions(options);
+    // 帧率读数：让控件的 RECIPE 声明这个 HUD 档（"存在"是 recipe 字段，只读-改-写这一个字段；`setRecipe()` 对同一份
+    // recipe 是空操作，所以"每次换模型都调一次"不再重建 —— 以前的无条件 setViewerOptions 每次都建链）。
+    // 显示与隐藏是 style 的零重建开关（`ViewStyle::show_stats`，`System` 菜单里的"帧率"项就是它）。
+    vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
+    recipe.stats_overlay                  = true;
+    control_->setRecipe(recipe);
 }
 
 inline void ModelRenderView::onModelChanged()

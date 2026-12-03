@@ -11,50 +11,95 @@
 VN_APPFWGUI_NS_BEGIN
 
 /**
- * @brief How the area draws: the recipe the viewer builds its chain from.
+ * @brief WHAT THE CHAIN IS MADE OF: the passes and targets a viewer assembles. A change re-assembles the chain.
  *
- * WHAT THIS IS. A render control gives a host a 3D area it does not have to wire itself: the viewer (Viewer)
- * owns one request, builds the area's chain from it (BuiltinPipeline::build with the options derived
- * from here) and adopts it on the area's view. This is the host-facing half of the recipe - the choices the area
- * has - while the CONTEXTUAL fields of BuiltinPipelineDesc (the gizmo's source camera = the area's camera, the pixel
- * ratio both overlays want = the area's ratio) are filled in where the chain is built. A render control's
- * viewerOptions / setViewerOptions / setShadingMode are shortcuts onto the area's viewer.
- *
- * WHAT IT IS NOT. It is not the chain contract: a host that wants more (its own G-buffer or lighting
- * programs, a chain of its own) builds a PassChain (BuiltinPipeline::build) and adopts it (SceneView::setChain)
- * - that view's drawing is then the host's, and this request no longer applies to it.
- *
- * CHANGING IT REBUILDS. A chain, an overlay's existence and the shading mode the chain must be able to express
- * are all build decisions (see BuiltinPipelineDesc), so a change here is one chain build - not a
- * per-frame cost, but not free either. What costs nothing is a mode the built chain can express and the
- * visibility of an overlay it has: those are PassChain::setShadingMode / PassChain::setPassEnabled(role, on),
- * calls on the live chain.
+ * @details
+ * - A RECIPE FIELD IS ONE `PassDesc` CANNOT CARRY (`G14`): it decides which passes exist (`shadows`, `samples`, the
+ *   overlays), which targets exist and what shape they are (the off-screen sizes), or a fact stated on EVERY row
+ *   (`layer_mask`). So a change may allocate - a shadow map is a declared input of the pass that samples it, a sample
+ *   count is the picture target's shape.
+ * - IT NEVER LOOKS AT THE SHADING MODE. A mode is a style (`ViewStyle`), and the pass set no longer depends on it: a
+ *   chain styled Unlit keeps the shadow pass its recipe declared. The old "a non-Lit mode on a Deferred request is
+ *   built forward" repair is gone - the pair is refused instead (`setRecipe`).
+ * - It is compared by value (`operator==`), so stating the same recipe again is nothing.
  */
-struct VN_APPFW_API ViewerOptions {
-    /// How the opaque content is shaded (the structural choice; see ShadingPath).
+struct VN_APPFW_API PipelineRecipe {
+    /// How the opaque content is shaded - the structural choice (see ShadingPath).
     vn::graphics::ShadingPath path{ vn::graphics::ShadingPath::Forward };
 
-    /// What the picture MEANS (see ShadingMode). A non-Lit mode is a geometry-stage override, so a Deferred
-    /// request carrying one is built FORWARD for it (BuiltinPipeline::effectivePath) - the requested path
-    /// is kept, so switching back to Lit builds deferred again.
-    vn::graphics::ShadingMode mode{ vn::graphics::ShadingMode::Lit };
+    /// Whether the picture DRAWS the shadows its lights ask for (see BuiltinPipelineDesc::shadows).
+    bool shadows{ true };
 
-    /// Whether the area HAS an axis-gizmo overlay (its visibility is a switch on the built chain).
-    bool gizmo{ false };
+    /// Samples per pixel the picture is drawn with (1 = none; a Deferred path refuses more than 1).
+    int samples{ 1 };
 
-    /// Whether the area HAS a frame-rate readout (its visibility is a switch on the built chain).
-    bool stats{ false };
+    /// Whether the area HAS an axis-gizmo overlay (whether it SHOWS is `ViewStyle::show_gizmo`).
+    bool gizmo_overlay{ false };
 
-    /// Deferred G-buffer size in pixels; 0 (the default) is the current surface size.
+    /// Whether the area HAS a frame-rate readout (whether it SHOWS is `ViewStyle::show_stats`).
+    bool stats_overlay{ false };
+
+    /// Deferred / multisampled picture size in pixels; 0 is the current surface size.
     int offscreen_width{ 0 };
     int offscreen_height{ 0 };
 
     /// Which layers of the content the area draws (see Node::setLayers / BuiltinPipelineDesc::layer_mask).
-    ///
-    /// The area's own content selection, stated on every pass of the chain that walks the content: an area
-    /// showing one part of a scene while another area (or another pass) shows the rest. kAllLayers (the
-    /// default) draws every layer, so a host that never heard of layers is unaffected.
     std::uint32_t layer_mask{ vn::graphics::kAllLayers };
+
+    /**
+     * @brief Answers whether the two recipes state the same chain.
+     *
+     * @param other Recipe to compare with.
+     * @return true when every field is equal (the rebuild is then nothing at all).
+     */
+    [[nodiscard]] bool operator==(const PipelineRecipe& other) const = default;
+};
+
+/**
+ * @brief WHAT THE PICTURE MEANS AND WHICH DECLARED OVERLAYS SHOW: one pass' state. A change never allocates.
+ *
+ * @details
+ * - A STYLE FIELD IS ONE `PassDesc` MEMBER (`G14`): `mode` is `program_override` + `polygon_mode` on the picture pass,
+ *   and an overlay's visibility is that leaf pass' `enabled`. So a change is ONE declaration diff and can never build
+ *   or allocate - which is why a per-click choice is a style field and not a recipe one.
+ * - IT MAY STILL BE REFUSED: the chain says whether it can express a mode (`PassChain::canExpress`), and a declaration
+ *   diff landing inside a frame is refused like every other shape change. A refusal changes nothing.
+ * - THE STYLE IS REMEMBERED EVEN WHEN THE OVERLAY IS ABSENT (`N12`): hiding the gizmo and then switching to a recipe
+ *   without it must not lose the hide when the overlay comes back.
+ */
+struct VN_APPFW_API ViewStyle {
+    /// What the picture MEANS (see ShadingMode). `Lit` is the absent override, so every chain can express it.
+    vn::graphics::ShadingMode mode{ vn::graphics::ShadingMode::Lit };
+
+    /// Whether a declared gizmo overlay is shown (meaningless while the recipe declares none).
+    bool show_gizmo{ true };
+
+    /// Whether a declared frame-rate readout is shown (meaningless while the recipe declares none).
+    bool show_stats{ true };
+
+    /**
+     * @brief Answers whether the two styles state the same picture.
+     *
+     * @param other Style to compare with.
+     * @return true when every field is equal (the restate is then nothing at all).
+     */
+    [[nodiscard]] bool operator==(const ViewStyle& other) const = default;
+};
+
+/**
+ * @brief The pair, stated at CONSTRUCTION: there is no live setter (`setRecipe` / `setStyle` are the two verbs).
+ *
+ * @details
+ * - ONE AGGREGATE, ONE JOB (`G8`): a place that has to state a whole configuration at once - a control's first
+ *   attach, a preset - says both halves here. A live change goes through the verb that states ITS cost, and a setter
+ *   over the pair would have to decide which half the caller changed, which is the rule `D13` rejects.
+ *
+ * @note The pair is never incoherent: `Viewer::setRecipe` refuses a recipe its current style cannot be expressed by,
+ *       so `style.mode != Lit => recipe.path == Forward` holds of every value a viewer holds.
+ */
+struct VN_APPFW_API ViewerOptions {
+    PipelineRecipe recipe;
+    ViewStyle      style;
 };
 
 VN_APPFWGUI_NS_END

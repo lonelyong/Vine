@@ -153,9 +153,14 @@ ViewerOptions RenderControl::viewerOptions() const
     return viewer()->viewerOptions();
 }
 
-bool RenderControl::setViewerOptions(const ViewerOptions& options)
+bool RenderControl::setRecipe(const PipelineRecipe& recipe)
 {
-    return viewer()->setViewerOptions(options);
+    return viewer()->setRecipe(recipe);
+}
+
+bool RenderControl::setStyle(const ViewStyle& style)
+{
+    return viewer()->setStyle(style);
 }
 
 bool RenderControl::setShadingMode(vn::graphics::ShadingMode mode)

@@ -189,17 +189,6 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
     /** @brief How the opaque content is shaded (the structural choice). */
     ShadingPath path = ShadingPath::Forward;
 
-    /** @brief What the picture MEANS (the viewing mode the chain is built for; see ShadingMode).
-     *
-     * @details
-     * - A mode is a pass property, so this is not a second structural knob: what it decides at BUILD time is whether
-     *   the chain has to be assembled differently to be able to express it - a non-Lit mode needs the geometry pass,
-     *   so a Deferred request is built FORWARD for it (see BuiltinPipeline::effectivePath).
-     * - Switching among the modes the built chain CAN express is one override on a live chain
-     *   (PassChain::setShadingMode).
-     */
-    ShadingMode mode = ShadingMode::Lit;
-
     /**
      * @brief Whether this picture DRAWS the shadows its lights ask for (see Light::setCastShadow).
      *
@@ -210,11 +199,12 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      * - A SUPPRESSED PICTURE IS NOT A GAP: with `false` none of the four "this shadow was not built" reports fires
      *   (second caster / point caster / nothing to shade / transparent scene). Reporting a request the picture itself
      *   switched off would tell the host its picture differs from the one it asked for.
-     * - A MODE WITH NO LIGHT TERM (Unlit, Normals, Wireframe) has nothing for a map to scale, so it builds no pass
-     *   either - and says so under "nothing to shade from". Switching such a chain to Lit is a live override, and it
-     *   shades unshadowed: the map is a build decision (rebuild with `mode` to get it).
-     * - It is a BUILD decision: a shadow map is a declared INPUT of the pass that samples it, so a structural switch
-     *   is a rebuild, not a live toggle (see PassChain::setPassEnabled's leaf-pass rule).
+     * - IT DOES NOT DEPEND ON THE SHADING MODE (`B4`): whether the map has a reader is a STYLE question - a mode with
+     *   no light term simply does not sample what this recipe declared. Letting the mode decide the pass set made a
+     *   style field structural, which is what the request-to-path repair (`effectivePath`) existed to paper over. The
+     *   cost is stated rather than hidden: a chain styled Unlit keeps rendering its declared shadow map for nothing.
+     * - It is a BUILD decision: a shadow map is a declared INPUT of the pass that samples it, so switching it is a
+     *   recipe change, not a live toggle (see PassChain::setPassEnabled's leaf-pass rule).
      */
     bool shadows = true;
 
@@ -236,9 +226,7 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      * - THE DEFERRED PATH CANNOT EXPRESS IT: geometry is rasterised ONCE into the G-buffer and the lighting pass is
      *   full-screen, so a resolved G-buffer would average computed colours rather than shade per sample. A Deferred
      *   request asking for samples is REFUSED with a reason (`engine.recipe.samples_refused_on_deferred_path`; build
-     *   answers null); its answers to edge smoothing are a 2x SSAA composite or a post-process filter (backlog S9). A
-     *   Deferred request a non-Lit mode builds FORWARD (see BuiltinPipeline::effectivePath) IS a forward picture and may
-     *   be multisampled.
+     *   answers null); its answers to edge smoothing are a 2x SSAA composite or a post-process filter (backlog S9).
      * - ASK THE DEVICE FIRST: `Capabilities::limits.max_samples` is the largest count it builds, and the counts are
      *   powers of two. A count above that limit is refused by this build when the engine already has a device (one
      *   report naming the limit); a count that is not a sample count at all is refused by the backend, once. The same
@@ -366,9 +354,9 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      *   it takes its passes out of the frame (see PassChain). No separate builder object has to be kept alive or
      *   kept in step with the request.
      * - A build that cannot assemble the requested picture (a Deferred path without camera/content, a Deferred picture
-     *   asked for multisampling, a shape above the device's own limits) answers per the same rules as ever:
-     *   `effectivePath()` says what will be built, and a refusal answers null after reporting once (see `samples` and
-     *   the shadow boundary above).
+     *   asked for multisampling, a shape above the device's own limits) answers per the same rules as ever: the path
+     *   built is `desc.path`, and a refusal answers null after reporting once (see `samples` and the shadow boundary
+     *   above).
      * - A REBUILD IS THE SAME SCOPE RESTATED: a host that replaces a view's chain passes the VIEW as @p owner, so the
      *   replacement updates the rows in place (the node, and everything the backend keyed by it, survives) instead of
      *   colliding with the rows the outgoing chain still owns. Without an owner the chain is its own scope - right
@@ -395,7 +383,6 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      * @param desc The request.
      * @return The chain the build assembles.
      */
-    [[nodiscard]] static ShadingPath effectivePath(const BuiltinPipelineDesc& desc) noexcept;
 
     /**
      * @brief Installs the environment the chain's background samples (see BackgroundOptions).

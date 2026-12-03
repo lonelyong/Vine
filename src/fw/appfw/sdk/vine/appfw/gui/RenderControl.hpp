@@ -50,7 +50,7 @@ class Viewer;
  * CONSTRUCTION ONLY COMPOSES. The control builds its engine, its view and its viewer and installs the diagnostics
  * route; it does not pick a backend and does not attach. The first attach happens on the first turn of the event loop
  * (a fallback), which is exactly what makes "configure right after new" work: engine()->setDevice(),
- * viewer()->setViewerOptions() (or a host's own view()->setChain()) and content assembly are synchronous code and
+ * viewer()->setRecipe() (or a host's own view()->setChain()) and content assembly are synchronous code and
  * therefore always run BEFORE it. A host that wants the attach inside its
  * own ordering calls init()/initAsync() itself (synchronous, idempotent) - that call IS the attach, and the fallback
  * then finds the session already bound. Window events (show, resize, a recreated platform window) keep the session
@@ -193,7 +193,7 @@ class VN_APPFW_API RenderControl : public Control {
      * ONE control hosts ONE area, and one area draws ONE picture: this is the object that turns "how the host wants
      * it drawn" (ViewerOptions) into the chain that draws it, builds it, adopts it on this control's view and
      * declares the picture on the area. release() gives the view back to a host that draws it itself. The three
-     * calls below (viewerOptions / setViewerOptions / setShadingMode) are that same request, addressed to this
+     * calls below (viewerOptions / setRecipe / setStyle / setShadingMode) are that same request, addressed to this
      * control's view.
      *
      * A host that never reconfigures its picture never has to touch it.
@@ -208,19 +208,23 @@ class VN_APPFW_API RenderControl : public Control {
      */
     ViewerOptions viewerOptions() const;
 
-    /** @brief Changes how this control's view draws, rebuilding its chain.
+    /** @brief Re-assembles this control's view chain from @p recipe: one restatement, in the view's scope.
      *
-     * The one call a host needs to shape the default picture: a chain, an overlay's existence and the mode the
-     * chain must express are build decisions (see ViewerOptions), so this is one pipeline build - at construction
-     * time, before the first attach, it is also what a viewer's settings should be made with (the attach's first
-     * frame then already draws the intended picture). It is the shortcut to Viewer::setViewerOptions.
+     * The allocating verb: a chain, an overlay's existence, the shadow pass and the picture's sample count are build
+     * decisions, so this is one chain restatement - and stating the recipe the picture already is does nothing. It is
+     * also what configures the picture before the first attach (the attach's first frame then already draws it).
      *
-     * @param options How the view draws from now on.
-     * @return true when the chain was built and adopted; false when the builder refused @p options (the previous
-     *         chain then stays in place). Before the first attach there is nothing to refuse it against - a
-     *         build that succeeds is adopted and the attach draws with it.
+     * @param recipe What the chain is to be made of.
+     * @return true when the chain now is @p recipe; false when it was refused (the previous chain then stays in place).
      */
-    bool setViewerOptions(const ViewerOptions& options);
+    bool setRecipe(const PipelineRecipe& recipe);
+
+    /** @brief States @p style on this control's live chain: one declaration diff, no rebuild and no allocation.
+     *
+     * @param style What the picture is to mean and which declared overlays show.
+     * @return true when the live chain now states @p style; false when it was refused (nothing changed).
+     */
+    bool setStyle(const ViewStyle& style);
 
     /** @brief Switches the shading mode of this control's view.
      *

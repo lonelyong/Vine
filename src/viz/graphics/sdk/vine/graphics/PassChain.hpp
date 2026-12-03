@@ -455,6 +455,21 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      */
     bool setShadingMode(ShadingMode mode);
 
+    /**
+     * @brief Answers whether this chain can express @p mode, WITHOUT changing anything.
+     *
+     * @details
+     * - THE ASK `setShadingMode` ANSWERS BY WRITING (`G4`): a ribbon that has to grey a button and a viewer that must
+     *   refuse a recipe before it replaces a picture both need the question without the change - and asking by writing
+     *   also reports the refusal, which a greyed button must not do (the defect `D12` names).
+     * - THE RULE IS THE ONE `setShadingMode` ENFORCES (one predicate, two doors): `Lit` is the absent override and a
+     *   full-screen picture can still carry it, while any other mode needs a picture pass that walks geometry.
+     *
+     * @param mode Mode to test.
+     * @return true when `setShadingMode(mode)` would be accepted right now.
+     */
+    [[nodiscard]] bool canExpress(ShadingMode mode) const;
+
   private:
     /**
      * @brief ONE ROW of this chain's shape: the declaration it hands over, the role it is asked for by, and the

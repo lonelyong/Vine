@@ -6225,13 +6225,10 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
     EXPECT_EQ(rebuilt->shadingMode(), ShadingMode::Lit) << "重建是按选项建的：运行期那一档不跟着走";
 }
 
-// 延迟配方 + 非 Lit 档：模式是**几何阶段**的覆盖，而延迟配方画的最后一步是全屏光照（没有几何可着色）——
-// 所以这一档期间链条按**前向**建（配方字段不动），于是四档在两条配方上都能画出来。切档因此是**一次重建**
-// （链条变了），回到 Lit 再建回延迟；这与"同一链条上换档零重建"是两条规则，各钉一条。
-// 延迟选项 + 非 Lit 档：模式是**几何阶段**的覆盖，而延迟链画的最后一步是全屏光照（没有几何可着色）——所以这一档
-// 期间链按**前向**建（选项字段不动；建成的链画不画 G-buffer 就是"实际建成的"那条链的证据），回到 Lit 就再建回延迟。
-// 这是"选项 → 链"的一次性决定（BuiltinPipeline::effectivePath），与"同一条链上换档零重建"是两条规则，各钉一条。
-TEST(SceneViewViewportTest, ANonLitModeOnADeferredRecipeBuildsTheForwardChain)
+// 延迟链 + 非 Lit 档：模式是**几何阶段**的覆盖，而延迟链的 picture pass 是全屏光照（没有几何可着色）—— 链**拒绝**这
+// 一档，并且什么都不改。`B4` 之后没有"按前向建"这条修复路径：请求怎么写的，就建哪条链（`effectivePath` 已删除），
+// 所以"四条配方 × 四种模式"里画不出来的那一格是一个**回答**，不是一张悄悄改成别的意思的画面。
+TEST(SceneViewViewportTest, ADeferredPictureRefusesANonLitModeAndKeepsItsChain)
 {
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto view   = intrusive_ptr<SceneView>(new SceneView());
@@ -6239,70 +6236,26 @@ TEST(SceneViewViewportTest, ANonLitModeOnADeferredRecipeBuildsTheForwardChain)
 
     BuiltinPipelineDesc options;
     options.path  = ShadingPath::Deferred;
-    options.mode  = ShadingMode::Unlit;
     auto pipeline = buildFor(*view, engine.get(), options);
     ASSERT_NE(pipeline, nullptr);
+    ASSERT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "the recipe named the deferred picture";
 
-    // 选项还是用户写的那个（Deferred），建成的链是前向：没有离屏目标、没有 G-buffer，画面由那条几何 pass 直接产出。
-    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "记的是实际建成的链，不是选项里写的那个";
-    EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Unlit);
-    EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "非 Lit 档不需要 G-buffer";
-    RenderPass* const window = pipeline->presentingPass();
+    RenderPass* const window     = pipeline->presentingPass();
+    const std::size_t pass_count = engine->passCount();
     ASSERT_NE(window, nullptr);
-    ASSERT_NE(window->programOverride(), nullptr) << "画面由这条 pass 用无光照程序产出";
-    EXPECT_NE(window->programOverride()->name().find(u8"builtin_forward_unlit"), vn::String::npos);
 
-    // 线框：同一处再叠一个光栅化覆盖（这就是"四级像素之外还画得出边"的那一半）。
-    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Wireframe));
-    ASSERT_TRUE(window->polygonModeOverride().has_value()) << "线框档必须让几何真的画成线";
-    EXPECT_EQ(*window->polygonModeOverride(), PolygonMode::Line);
+    // THE ASK AND THE ANSWER AGREE: the chain can express Lit (the absent override) and nothing else on this picture.
+    EXPECT_TRUE(pipeline->canExpress(ShadingMode::Lit));
+    EXPECT_FALSE(pipeline->canExpress(ShadingMode::Unlit));
 
-    // 回到 Lit ⇒ 链切回延迟：G-buffer 与离屏目标回来了，pass 上的两个覆盖都清掉。旧的句柄先放掉：链析构会把自己的
-    // pass 摘掉，这样下面数的才只是新那条链。
-    pipeline      = nullptr;
-    options.mode  = ShadingMode::Lit;
-    auto deferred = buildFor(*view, engine.get(), options);
-    ASSERT_NE(deferred, nullptr);
-    EXPECT_NE(deferred->target(BuiltinPipeline::kGBufferTarget), nullptr) << "Lit 档回到延迟：G-buffer 是它的输入";
-    EXPECT_NE(deferred->target(BuiltinPipeline::kGBufferTarget), nullptr) << "Lit 档回到延迟：G-buffer 是它的输入";
-    RenderPass* const lit = deferred->presentingPass();
-    ASSERT_NE(lit, nullptr);
-    EXPECT_EQ(lit->programOverride(), nullptr);
-    EXPECT_FALSE(lit->polygonModeOverride().has_value());
+    EXPECT_FALSE(pipeline->setShadingMode(ShadingMode::Unlit)) << "a full-screen picture has no geometry to shade";
+    EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Lit) << "the refusal changed nothing";
+    EXPECT_EQ(pipeline->presentingPass(), window) << "same chain, same node";
+    EXPECT_EQ(engine->passCount(), pass_count);
+    EXPECT_EQ(window->programOverride(), nullptr);
 
-    // 来回切链走的是"先拆后建"：不该留下重复注册的 pass（拿一个同配置的新视图做对照）。
-    auto fresh_engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto fresh        = intrusive_ptr<SceneView>(new SceneView());
-    fresh->setEngine(fresh_engine.get());
-    ASSERT_NE(buildFor(*fresh, fresh_engine.get(), options), nullptr);
-    EXPECT_EQ(engine->passCount(), fresh_engine->passCount()) << "几次切换之后不该有残留的 pass";
-}
-
-// 链条没变时换档**不重建**（延迟配方 + 非 Lit 档之间的切换都在前向链条上）。
-// 链没变时换档**不重建**（延迟选项 + 非 Lit 档之间：链都是那条前向的几何链，没有 G-buffer 就是证据）。
-TEST(SceneViewViewportTest, SwitchingBetweenNonLitModesOnADeferredRecipeKeepsTheChain)
-{
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
-
-    BuiltinPipelineDesc options;
-    options.path  = ShadingPath::Deferred;
-    options.mode  = ShadingMode::Unlit;
-    auto pipeline = buildFor(*view, engine.get(), options);
-    ASSERT_NE(pipeline, nullptr);
-    ASSERT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
-
-    const std::size_t passes = engine->passCount();
-
-    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Normals));
-    EXPECT_EQ(view->chain(), pipeline.get()) << "同一条链上换档不该重建";
-    EXPECT_EQ(engine->passCount(), passes);
-    EXPECT_NE(pipeline->presentingPass()->programOverride()->name().find(u8"builtin_forward_normals"), vn::String::npos);
-
-    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Wireframe));
-    EXPECT_EQ(view->chain(), pipeline.get());
-    EXPECT_EQ(engine->passCount(), passes);
+    // AND THE G-BUFFER IS STILL THE PICTURE: the refusal did not swap the recipe for a forward one.
+    EXPECT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
 }
 
 TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
@@ -8007,8 +7960,7 @@ TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
 {
     // The deferred path rasterises geometry ONCE into the G-buffer and shades in a full-screen pass, so resolving the
     // G-buffer would average computed colours rather than shade per sample. The build refuses with a reason instead of
-    // drawing at another count - and a mode that only the geometry pass can express builds FORWARD (effectivePath), so
-    // that request is a forward picture and may be multisampled.
+    // drawing at another count.
     auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
@@ -8030,10 +7982,10 @@ TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
     EXPECT_NE(reported[0].message.find(u8"forward"), vn::String::npos) << "the sentence says what to build instead";
 
-    // The same request whose mode only the geometry pass can express is built for the FORWARD path, and that picture
-    // may be multisampled: the refusal follows the path that is BUILT, not the one that was named.
+    // THE PATH IS THE ONE THE RECIPE NAMES (`B4`): a shading mode no longer changes which chain a request assembles,
+    // so the same shape stated FORWARD is multisampled - the refusal is about the path, not about a style.
     reported.clear();
-    deferred.mode = ShadingMode::Unlit;
+    deferred.path = ShadingPath::Forward;
     auto forward  = BuiltinPipeline::build(engine.get(), deferred);
     ASSERT_NE(forward, nullptr);
     EXPECT_TRUE(reported.empty());
@@ -8118,11 +8070,12 @@ TEST(PassChainTest, AnOffscreenShapeAboveTheDeviceLimitsRefusesTheBuild)
     EXPECT_TRUE(reported.empty());
 }
 
-TEST(PassChainTest, APictureWithoutALightTermBuildsNoShadowPass)
+TEST(PassChainTest, AShadowPassFollowsTheRecipeAndNotTheShadingMode)
 {
-    // A MODE IS A PROGRAM, and Unlit / Normals / Wireframe draw the picture without the light term the map scales. A
-    // depth pass would then be a render nobody samples - so the picture builds none, and says so under the report's
-    // "nothing to shade from" reason rather than leaving the host to wonder why the map is missing.
+    // `B4`: the pass set is decided by RECIPE fields only. Whether the map has a READER is a style question, which the
+    // chain answers without re-assembling the picture (a chain styled Unlit keeps the pass its recipe declared, and
+    // renders the map for nothing until it is styled back). The alternative - letting the mode decide the pass set -
+    // is what made a style field structural and needed the `effectivePath` repair.
     auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
@@ -8138,21 +8091,18 @@ TEST(PassChainTest, APictureWithoutALightTermBuildsNoShadowPass)
     options.camera  = cam.get();
     options.content = content;
 
-    // Lit (the default) has a reader: the pass is built and the only report is none at all.
     auto lit = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(lit, nullptr);
     EXPECT_NE(lit->pass(BuiltinPipeline::kShadowRole), nullptr);
     EXPECT_TRUE(reported.empty());
 
-    // Unlit has none: no pass, and one report naming the reason.
+    // THE RECIPE FIELD IS THE ONE THAT DECIDES: switched off, no pass is built and there is no gap to report.
     reported.clear();
-    options.mode = ShadingMode::Unlit;
-    auto unlit   = BuiltinPipeline::build(engine.get(), options);
-    ASSERT_NE(unlit, nullptr);
-    EXPECT_EQ(unlit->pass(BuiltinPipeline::kShadowRole), nullptr) << "a map nobody samples is a pass nobody reads";
-    ASSERT_EQ(reported.size(), 1u);
-    EXPECT_EQ(reported[0].code, String(u8"engine.shadow.not_built"));
-    EXPECT_NE(reported[0].message.find(u8"nothing to shade"), vn::String::npos) << "the sentence names the mode as the reason";
+    options.shadows = false;
+    auto unshadowed = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(unshadowed, nullptr);
+    EXPECT_EQ(unshadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "the picture switched its own shadows off";
+    EXPECT_TRUE(reported.empty()) << "a request the picture honours is not a gap";
 }
 
 TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)

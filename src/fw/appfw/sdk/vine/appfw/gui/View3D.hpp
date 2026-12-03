@@ -22,7 +22,7 @@ class RenderControl;
  * - NOT GATED ON ACTIVATION: this is a query, so an off-screen view returns the same control before and after
  *   `activate()`. WHO may ask is the caller's decision - `gui::resolveCommandTarget()` asks only the host's current
  *   view.
- * - WHAT THE AREA OWNS: the render-effect request (`RenderControl::viewerOptions()` / `setViewerOptions()` /
+ * - WHAT THE AREA OWNS: the render-effect request (`RenderControl::viewerOptions()` / `setRecipe()` / `setStyle()` /
  *   `setShadingMode()` / `requestFrame()`). This interface hands out the area and deliberately carries no look
  *   vocabulary of its own: a second spelling of `setShadingMode()` here would let two implementations disagree about
  *   one request.
