@@ -103,8 +103,11 @@ struct Viewer::Impl {
         if (view == nullptr) {
             return false;
         }
-        if (chain != nullptr && view->chain() != chain.get()) {
-            return false; // the host adopted its own chain on this view
+        // THE VIEW'S CHAIN IS THE QUESTION, not only the one this viewer remembers: a host that adopted its chain
+        // before the viewer's first build leaves `chain` null here, and reading that as "nothing taken over" is how a
+        // recipe verb replaced the host's picture (the demo's order: passes and pipeline first, then the attach).
+        if (view->chain() != nullptr && view->chain() != chain.get()) {
+            return false; // a chain this viewer did not build
         }
         if (surface != nullptr && surface->hasPresentation() && surface->presentedView() != view.get()) {
             return false; // the host declared its own pass on this area
@@ -337,6 +340,11 @@ bool Viewer::isActive() const
     // The area's answer, not a remembered one: a host-declared pass IS the picture there, and a declaration
     // dismissed elsewhere is gone from here too.
     return d->surface->presentedView() == d->view.get();
+}
+
+bool Viewer::ownsPicture() const
+{
+    return d->ownsPicture();
 }
 
 void Viewer::takeArea()

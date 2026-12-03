@@ -38,24 +38,29 @@ inline constexpr const char8_t* kShadowsCommand              = u8"toggle_shadows
 inline constexpr const char8_t* kAntiAliasingCommand         = u8"toggle_anti_aliasing";
 
 /**
- * @brief Answers whether the current command target's 3D area draws in this shading mode on the FORWARD picture.
+ * @brief Answers whether the current command target's 3D area draws in this shading mode on a picture that can carry one.
  *
  * @details
- * - TWO FACTS, TWO OWNERS: the live CHAIN answers what the picture means (so a host's own chain reads correctly), and
- *   the REQUEST answers which button group is on screen at all - a Deferred picture still reports `Lit` on its chain
- *   while no mode button is on, because the mode group is the forward picture's.
- * - Before the first build there is no chain, so the request is all there is.
+ * - TWO FACTS, ONE OWNER: the live CHAIN answers both what the picture means and whether it can carry a mode at all (so
+ *   a host's own chain reads correctly). A picture without a geometry pass - the deferred full-screen one, or a host
+ *   chain built the same way - checks no mode button, because the mode group is the geometry picture's.
+ * - Before the first build there is no chain, and the request stands in: the builder's description-side ask decides
+ *   whether the group is on, the stored style which mode.
  *
  * @param mode Mode to test.
- * @return true when the target area's picture is the forward path in @p mode.
+ * @return true when the target area's live picture is in @p mode and can carry one.
  */
 bool isCurrentShadingMode(vn::graphics::ShadingMode mode);
 
 /**
- * @brief Answers whether the current command target's 3D area was asked to draw on this shading path.
+ * @brief Answers whether the current command target's 3D area shows the built-in picture for this path.
+ *
+ * @details
+ * - Only the viewer's own picture has a path: while a host holds the picture (`Viewer::ownsPicture()` is false) neither
+ *   path is checked, even though the stored request still names one.
  *
  * @param path Path to test (the ribbon asks for Deferred today).
- * @return true when the target area's recipe is @p path.
+ * @return true when the target area's picture is @p path.
  */
 bool isCurrentRenderPath(vn::graphics::ShadingPath path);
 
@@ -88,6 +93,22 @@ class DisplayCommand : public vn::appfw::Command
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 
   protected:
+    /**
+     * @brief Whether this command states a RECIPE field, which re-assembles the chain.
+     *
+     * @details
+     * - A recipe command needs a picture the viewer owns (`Viewer::ownsPicture()`): a host-declared pass or a chain the
+     *   host adopted is not the viewer's to rebuild, so the button is greyed (NotApplicable) instead of failing on the
+     *   click. This is the family's own precondition: a field's `availableOn()` does not repeat it.
+     * - A style command never asks: a mode is a chain property and restates the live chain whoever built it.
+     *
+     * @return true for every recipe command.
+     */
+    virtual bool changesRecipe() const
+    {
+        return false;
+    }
+
     /**
      * @brief Answers whether @p viewer can honour this choice right now.
      *
@@ -130,6 +151,16 @@ class StyleCommand : public DisplayCommand
 class RecipeCommand : public DisplayCommand
 {
   protected:
+    /**
+     * @brief A recipe choice rebuilds the chain, so it needs a picture the viewer owns.
+     *
+     * @return true, always.
+     */
+    bool changesRecipe() const final
+    {
+        return true;
+    }
+
     bool apply(vn::appfw::gui::Viewer& viewer) const final;
 
     /**

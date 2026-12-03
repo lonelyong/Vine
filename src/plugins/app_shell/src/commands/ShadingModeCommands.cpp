@@ -46,6 +46,12 @@ vn::String noGeometryDetail()
     return vn::appfw::translate("app_shell", "This shading mode needs a picture pass with geometry: a deferred picture has none (switch the pipeline to Forward first)");
 }
 
+/// The sentence a recipe button carries while the view draws a picture the viewer does not own.
+vn::String pictureNotMineDetail()
+{
+    return vn::appfw::translate("app_shell", "This view draws its own picture (a pass or a chain of its own): the built-in pipeline does not apply to it");
+}
+
 /// The current window's picture request (the checked-state providers have no target of their own: see the header).
 vn::appfw::gui::Viewer* currentViewer()
 {
@@ -78,26 +84,32 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
     if (viewer == nullptr) {
         return false;
     }
-    const vn::appfw::gui::ViewerOptions options = viewer->viewerOptions();
-    // THE MODE GROUP IS THE PICTURE THAT CAN EXPRESS A MODE: a full-screen picture (the deferred one) expresses only
-    // `Lit` and no mode button is checked there - the pipeline button is. Flat is the representative mode that needs
-    // a geometry pass, so the ask is the builder's own rule instead of a copy of the path condition (`D9`).
-    if (!vn::graphics::BuiltinPipeline::canExpress(options.recipe.path, vn::graphics::ShadingMode::Flat)) {
+    const vn::appfw::gui::ViewerOptions options      = viewer->viewerOptions();
+    const vn::graphics::SceneView* const  view       = viewer->view();
+    const vn::graphics::PassChain* const  live_chain = view != nullptr ? view->chain() : nullptr;
+
+    // WHICH GROUP IS ON, answered by the picture that exists: only a picture pass with geometry can carry a mode, so
+    // the representative ask is `canExpress(Flat)` on the LIVE chain (a host's own chain reads correctly). The
+    // deferred full-screen picture - and a host chain built the same way - checks no mode button. Before the first
+    // build there is no chain, and the builder's description-side ask stands in (`D9`).
+    const bool mode_group_on = live_chain != nullptr
+                                   ? live_chain->canExpress(vn::graphics::ShadingMode::Flat)
+                                   : vn::graphics::BuiltinPipeline::canExpress(options.recipe.path, vn::graphics::ShadingMode::Flat);
+    if (!mode_group_on) {
         return false;
     }
+
     // WHAT THE PICTURE MEANS is the live chain's answer (so a host chain's mode reads correctly); before the first
     // build there is no chain, and the request is all there is.
-    const vn::graphics::SceneView* const view = viewer->view();
-    if (const vn::graphics::PassChain* const chain = view != nullptr ? view->chain() : nullptr; chain != nullptr) {
-        return chain->shadingMode() == mode;
-    }
-    return options.style.mode == mode;
+    return live_chain != nullptr ? live_chain->shadingMode() == mode : options.style.mode == mode;
 }
 
 bool isCurrentRenderPath(vn::graphics::ShadingPath path)
 {
     auto* viewer = currentViewer();
-    return viewer != nullptr && viewer->viewerOptions().recipe.path == path;
+    // THE PATH IS A REQUEST FACT, so it only answers while the request is the picture: a host's own chain is not on
+    // Forward just because the viewer never built one (the demo's shape: its chain is adopted before the first attach).
+    return viewer != nullptr && viewer->ownsPicture() && viewer->viewerOptions().recipe.path == path;
 }
 
 vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::CommandContext& context) const
@@ -111,6 +123,14 @@ vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::Com
         answer.available = false;
         answer.reason    = vn::appfw::CommandAvailabilityReason::NotApplicable;
         answer.detail    = noAreaDetail();
+        return answer;
+    }
+    // A RECIPE VERB REBUILDS THE CHAIN, so it needs a picture the viewer owns: a host's pass or chain is not ours to
+    // replace. Asked before the field's own rule, so the greyed tooltip names the real reason.
+    if (changesRecipe() && !viewer->ownsPicture()) {
+        answer.available = false;
+        answer.reason    = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail    = pictureNotMineDetail();
         return answer;
     }
     if (!availableOn(*viewer)) {
@@ -136,8 +156,12 @@ vn::async::Task<vn::appfw::CommandResult> DisplayCommand::execute(vn::appfw::Com
         // The interface promises a request object; the belt keeps a misbehaving implementation from being dereferenced.
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, noAreaDetail());
     }
-    // THE SAME GUARD availability() EVALUATED: a direct caller (a script, a test) gets the greyed button's answer
-    // rather than a failed call, and the body never states a choice the live chain cannot honour.
+    // THE SAME GUARDS availability() EVALUATED: a direct caller (a script, a test) gets the greyed button's answer
+    // rather than a failed call, and the body never states a choice the live chain cannot honour - nor rebuilds a
+    // picture the host owns.
+    if (changesRecipe() && !viewer->ownsPicture()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, pictureNotMineDetail());
+    }
     if (!availableOn(*viewer)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, unavailableDetail());
     }
@@ -222,7 +246,7 @@ vn::String SetShadingWireframeCommand::unavailableDetail() const
 bool SetPipelineForwardCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
 {
     static_cast<void>(viewer);
-    return true; // a forward picture is always assemblable; a refusal names its own reason
+    return true; // no field precondition: the ownership gate is the family's (DisplayCommand::changesRecipe)
 }
 
 vn::String SetPipelineForwardCommand::unavailableDetail() const

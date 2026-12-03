@@ -94,6 +94,11 @@ void assembleDemoContentLater(std::shared_ptr<DemoScene> demo);
  * The demo belongs to a content plugin, not to the shell: the shell owns the window, the dock layout and the Ribbon,
  * while this class owns what that view draws (the view answers the window through `gui::View3D::viewer()`).
  *
+ * THE PICTURE IS THE DEMO'S, SO THE SHELL'S BUILT-IN SWITCHES DO NOT APPLY: `install()` builds and adopts the chain
+ * itself, so the control's viewer does not own the picture (`Viewer::ownsPicture()` is false) - the Render tab's
+ * pipeline and recipe buttons (`set_pipeline_*`, `toggle_shadows`, `toggle_anti_aliasing`) grey out and neither path
+ * is checked, while the shading-mode buttons keep working through this chain (a mode is a chain property).
+ *
  * ONE CONTENT VOCABULARY, TWO COMPOSITIONS. The forward and Deferred examples draw the same content
  * wherever both paths can draw it identically, and each adds the slices only it can use (buildScene is
  * the one place that states how a path composes them):

@@ -153,6 +153,21 @@ class VN_APPFW_API Viewer {
     [[nodiscard]] bool isActive() const;
 
     /**
+     * @brief Whether this viewer's recipe verbs can act: the area shows this view and the view draws this viewer's chain.
+     *
+     * @details
+     * - true while nobody has taken the picture over: no pass a host declared presents the area, and the view's chain
+     *   is either absent or the one this viewer built.
+     * - false is a real answer, not a failure: a host that declared its own pass or adopted its own chain owns the
+     *   picture - including a chain adopted BEFORE this viewer's first build (the demo's order: passes and pipeline
+     *   first, then the session), which is why the question reads the view and not only the chain this viewer remembers.
+     *   `setRecipe()` refuses in that state; the style verbs still answer through the live chain.
+     *
+     * @return true when the recipe verbs may change the picture.
+     */
+    [[nodiscard]] bool ownsPicture() const;
+
+    /**
      * @brief Claims the area for this viewer's view, if no pass a host declared presents it.
      *
      * A view with no chain gets one built from the recipe (the defaults, when the host never configured it) and is

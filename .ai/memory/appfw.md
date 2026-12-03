@@ -247,10 +247,19 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - Attach reads the scene graph (pipelines are built by passes and the warm-up has to record) ⇒ the host must
   not modify the scene from another thread while attach runs; there is no `isAttaching()` flag today, attach
   and content assembly on the application thread are naturally serial.
-- `Viewer` is the **requesting half** of one render area: `setViewerOptions()` / `setShadingMode()` /
-  `release(view)` / `view()` / `isActive()` / `takeArea()`. One area draws one picture; multi-pane is gone.
+- `Viewer` is the **requesting half** of one render area: `viewerOptions()` / `setRecipe()` / `setStyle()` /
+  `setShadingMode()` / `ownsPicture()` / `release(view)` / `view()` / `isActive()` / `takeArea()`. One area draws
+  one picture; multi-pane is gone.
 - If the host declares its own main pass on the area ⇒ `isActive()` is false and `takeArea()` does nothing;
   to take over, declare first or `release(view)` first.
+- `ownsPicture()` is the recipe verbs' gate: true only while the view's live chain is absent or the viewer's. A host
+  chain adopted **before the viewer's first build** (the demo: `install()` builds and adopts the chain before
+  `initAsync()`) is NOT the viewer's - the old check compared only the viewer's remembered chain and missed it, so a
+  recipe verb replaced the host's picture. The shell's recipe buttons (`set_pipeline_*`, `toggle_shadows`,
+  `toggle_anti_aliasing`) ask this gate and grey; `isCurrentRenderPath()` answers false, so neither path is checked;
+  the style buttons keep working through the host's chain. The mode group's checked state asks the chain too
+  (`canExpress(Flat)` + `shadingMode()`): the demo's forward host chain legitimately checks Lit, while a host chain
+  without a geometry pass checks no mode - the stored request stands in only before the first build.
 - A central-area `setCentralWidget()` reparent recreates the native window ⇒ the `RenderControl` goes
   through `Pending -> Presenting` once.
 
@@ -261,8 +270,9 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - Display controls are a base capability split into TWO dimensions: the two pipeline commands (`set_pipeline_forward` /
   `set_pipeline_deferred`) switch the structural path; the five `set_shading_*` commands are features of the FORWARD
   pipeline and answer NotApplicable (greyed) while the request is Deferred. `toggle_shadows` / `toggle_anti_aliasing`
-  are planned placeholders that always refuse. All nine declare `NeedsView` only and cast the target view to
-  `gui::View3D`; the shell's Render tab hosts their buttons. `model_viewer` owns no ribbon contribution.
+  are recipe switches (one field, one rebuild) and work on a picture the viewer owns; every recipe command is greyed
+  while a host owns the picture. All nine declare `NeedsView` only and cast the target view to `gui::View3D`; the
+  shell's Render tab hosts their buttons. `model_viewer` owns no ribbon contribution.
 - The state of a `setCommand()` item (button, menu item, Backstage) is **derived**: enabled follows
   `isCommandEnabled()` plus the `NeedsDocument` / `NeedsView` requirement on the dispatch target, the tooltip
   follows the description and the checked state comes from `setCheckedProvider()`; the implementation exists

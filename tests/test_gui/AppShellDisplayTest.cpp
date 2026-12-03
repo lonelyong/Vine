@@ -27,6 +27,7 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/Viewer.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/SceneView.hpp>
@@ -230,6 +231,27 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     EXPECT_EQ(host_chain_run.status(), vn::appfw::CommandStatus::Success);
     EXPECT_EQ(scene_view->chain()->shadingMode(), vn::graphics::ShadingMode::Unlit) << "a host-built chain changes mode too";
 
+    // THE CHECKED STATE READS THAT CHAIN: `Unlit` is what the host's picture means now, so that button is checked (a
+    // mode is a chain property and works through a chain the viewer did not build).
+    EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Unlit));
+
+    // A HOST PICTURE THAT CANNOT CARRY A MODE CHECKS NOTHING: the group's "on" answer is the live chain's, not the
+    // request's stale path (this viewer never built a picture, so its request still says Forward).
+    {
+        vn::graphics::BuiltinPipelineDesc deferred_options;
+        deferred_options.path    = vn::graphics::ShadingPath::Deferred;
+        deferred_options.camera  = scene_view->camera();
+        deferred_options.content = scene_view->scene();
+        scene_view->setChain(vn::graphics::BuiltinPipeline::build(control->engine(), deferred_options));
+    }
+    EXPECT_FALSE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit))
+        << "a full-screen host picture is not the mode group, even though the stored request says Forward";
+
+    const auto greyed_mode = commands.commandAvailability(
+        vn::String(vn::app_shell::kShadingModeFlatCommand),
+        vn::appfw::makeCommandContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
+    EXPECT_FALSE(greyed_mode.available) << "the same chain answer greys the mode button";
+
     // Presence: with no current document there is no shown view, so the dispatch resolves an empty target and the
     // framework refuses with NeedsView before the body runs.
     ASSERT_TRUE(documents.setCurrent(nullptr));
@@ -238,6 +260,80 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_FALSE(refused.message().empty()) << "the refusal says what is missing";
     EXPECT_TRUE(vn::appfw::gui::resolveCommandTarget(&window).isEmpty()) << "nothing is shown, so there is no target";
+}
+
+// 画面是宿主的（demo 的形状：视图自己建链、自己往上加自定义 pass）：shell 的"内置管线"这一族按钮必须全部置灰，
+// 两条 path 一个都不勾 —— 请求里记着的 Forward 描述的是一幅没人画的画。
+TEST(AppShellDisplayTest, ARecipeButtonIsGreyedWhileTheHostOwnsThePicture)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    ASSERT_NE(openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh()), nullptr);
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    auto* control = view->renderControl();
+    ASSERT_NE(control, nullptr);
+    auto* scene_view = control->view();
+    ASSERT_NE(scene_view, nullptr);
+    ASSERT_NE(scene_view->chain(), nullptr) << "a shown view has its default chain";
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetShadingLitCommand>(vn::String(vn::app_shell::kShadingModeLitCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetPipelineForwardCommand>(vn::String(vn::app_shell::kPipelineForwardCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::SetPipelineDeferredCommand>(vn::String(vn::app_shell::kPipelineDeferredCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::ToggleShadowsCommand>(vn::String(vn::app_shell::kShadowsCommand)));
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::ToggleAntiAliasingCommand>(vn::String(vn::app_shell::kAntiAliasingCommand)));
+
+    ASSERT_EQ(vn::appfw::gui::MainWindow::current(), &window);
+    ASSERT_TRUE(control->viewer()->ownsPicture());
+
+    // The host adopts its own chain on the view (the demo's shape, one step later): the viewer no longer owns the picture.
+    {
+        vn::graphics::BuiltinPipelineDesc options;
+        options.camera  = scene_view->camera();
+        options.content = scene_view->scene();
+        scene_view->setChain(vn::graphics::BuiltinPipeline::build(control->engine(), options));
+    }
+    EXPECT_FALSE(control->viewer()->ownsPicture());
+
+    // The stored request still says Forward, but nobody draws it: neither path button is checked.
+    EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Forward);
+    EXPECT_FALSE(vn::app_shell::isCurrentRenderPath(vn::graphics::ShadingPath::Forward));
+    EXPECT_FALSE(vn::app_shell::isCurrentRenderPath(vn::graphics::ShadingPath::Deferred));
+
+    // Every recipe-family button is greyed before the click, with the host-picture sentence.
+    const char8_t* const recipe_commands[] = { vn::app_shell::kPipelineForwardCommand, vn::app_shell::kPipelineDeferredCommand,
+                                               vn::app_shell::kShadowsCommand, vn::app_shell::kAntiAliasingCommand };
+    for (const char8_t* name : recipe_commands) {
+        const vn::appfw::CommandAvailability answer = commands.commandAvailability(
+            vn::String(name), vn::appfw::makeCommandContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
+        const std::string label = vn::String(name).as_std_str();
+        EXPECT_FALSE(answer.available) << label;
+        EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NotApplicable) << label;
+        EXPECT_FALSE(answer.detail.empty()) << label;
+    }
+
+    // A direct caller gets the greyed answer, not a failed rebuild, and the host's chain is untouched.
+    auto* const chain_before = scene_view->chain();
+    const auto  forward =
+        commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineForwardCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(forward.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(scene_view->chain(), chain_before);
+
+    // A style button keeps working: a mode is a chain property, and the host's chain has one.
+    const auto lit =
+        commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeLitCommand), vn::appfw::gui::resolveCommandTarget(&window));
+    EXPECT_EQ(lit.status(), vn::appfw::CommandStatus::Success) << lit.message().as_std_str();
 }
 
 TEST(AppShellDisplayTest, AViewWithoutA3DAreaIsRefused)

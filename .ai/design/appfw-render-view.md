@@ -53,7 +53,7 @@ path, and because that is how every renderer splits it (`2.5`).
 
 ### 2.2 The two API layers
 
-**The fast layer** (`RenderControl` / `Viewer`): `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` / `release(view)` / `view()` / `isActive()` / `takeArea()`.
+**The fast layer** (`RenderControl` / `Viewer`): `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` / `release(view)` / `view()` / `isActive()` / `ownsPicture()` / `takeArea()`.
 `ViewerOptions` is the construction pair `{PipelineRecipe, ViewStyle}` and has NO live setter. `PipelineRecipe` states what the chain is made of: `path`, `shadows`, `samples`, `gizmo_overlay` / `stats_overlay` (existence), `offscreen_width/height`, `layer_mask`. `ViewStyle` states `mode` and `show_gizmo` / `show_stats` (visibility).
 A command reaches this layer through the ability, not through the widget: `gui::View3D` answers the borrowed `Viewer` and a frame request, and the control's forwards above are the convenience layer for hosts that already hold the widget (2.10).
 
@@ -87,7 +87,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 ### 2.7 The picture belongs to the viewer until a host states its own
 
-- **What it is**: the recipe verbs build, adopt and declare only while the picture is the viewer's: nothing presented yet, or the area presents this view AND the view's chain is the one the viewer holds. A host's main pass (`area()->present(pass)`) or a host's own chain (`view()->setChain(...)`) ends that: the recipe verbs refuse with one sentence and change nothing.
+- **What it is**: the recipe verbs build, adopt and declare only while the picture is the viewer's: nothing presented yet, or the area presents this view AND the view's chain is the one the viewer holds. A host's main pass (`area()->present(pass)`) or a host's own chain (`view()->setChain(...)`) ends that - including a chain adopted BEFORE the viewer's first build (the demo's order: passes and pipeline first, then the attach): the yes/no answer is the view's live chain, not only the chain the viewer remembers. The recipe verbs refuse with one sentence and change nothing; `ownsPicture()` is that question, public.
 - **Why**: "this area shows my chain" had two answers - the area's presentation and the chain's identity - and asking only the first let a viewer that had been taken over rebuild and adopt, replacing the host's picture (`G1`).
 - **Boundary**, and the other half of the same question: a mode is a CHAIN property, so the style verbs keep answering through whatever chain the view holds - and they do NOT write the viewer's style when that chain is not the viewer's. The live chain is the truth about what is shown; the stored value is the truth about what was asked. A checked state reads the chain and falls back to the value only while no chain exists.
 
@@ -102,6 +102,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 - **What it is**: `PassChain::canExpress(mode)` reads the BUILT picture pass (`DrawKind::Scene`); `BuiltinPipeline::canExpress(path, mode)` reads the DESCRIPTION side, and `BuiltinPipeline::canSample(path, samples)` does the same for the other structural fact a control greys (a deferred picture cannot be multisampled). A viewer asks the description side before it replaces anything - asking the chain would mean building it, and the build restates the VIEW's rows; a ribbon greys a button by asking the same pair of predicates (`isCurrentShadingMode`, `ToggleAntiAliasingCommand`).
 - **Why**: each pair rule was copied into the layer above it - the viewer's own `path == Forward`, the AA button's own precondition - so the host layer encoded graphics facts that the builder and the chain already answer (`G1` / `G2`). The two answers are tied by tests (T14 for modes, T16 for samples), which is where they have to meet again if a recipe ever grows a geometry pass on the deferred path, or a sample count the deferred path can carry.
 - **Boundary**: `canExpress` / `canSample` are the ASKS; the WRITE is `setStyle` / `setRecipe` (and the build's own refusal), and a write refuses by the same rule. The command layer's availability asks (a greyed button must not write, `D12`); the device's sample ceiling is a different question, answered at build time with the requested / supported pair.
+- **The ownership half**: a RECIPE button also asks `Viewer::ownsPicture()` first - while a host holds the picture the recipe verb would refuse (2.7), so the button is greyed before the click and no path is checked (`isCurrentRenderPath()` answers false, even though the stored request still names one). The STYLE buttons do not ask: a mode is a chain property and restates whatever chain is live. The mode GROUP's on/off is that chain's own answer too (`canExpress(Flat)` plus `shadingMode()`), so a host chain without a geometry pass checks no mode button; the stored request stands in only before the first build.
 
 ### 2.10 The ability answers the picture request, not the widget (G1, G14)
 
@@ -201,10 +202,10 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 ### 3.1.9 F9 The viewer owns only the picture it built
 
-- **Behaviour**: the recipe verbs refuse while a host presents its own pass or holds its own chain on the view; the style verbs keep working through the live chain, and do NOT write the viewer's style when that chain is not the viewer's. A checked state reads the live chain and falls back to the value only while no chain exists. `release(view)` stays the way a host takes the picture back.
+- **Behaviour**: the recipe verbs refuse while a host presents its own pass or holds its own chain on the view - including a chain adopted before the viewer's first build (the demo's shape); the style verbs keep working through the live chain, and do NOT write the viewer's style when that chain is not the viewer's. A checked state reads the live chain and falls back to the value only while no chain exists, and no path is checked while the picture is the host's (`ownsPicture()`). `release(view)` stays the way a host takes the picture back.
 - **Constraints**: C9.
 - **Requirements**: R9.
-- **Acceptance** (T10): `AHostPassTakesTheAreaAndTheViewerStandsDown`, `AppShellDisplayTest`'s host-chain case.
+- **Acceptance** (T10): `AHostPassTakesTheAreaAndTheViewerStandsDown`, `AHostChainAdoptedBeforeTheFirstBuildIsNotTheViewers`, `AppShellDisplayTest.ARecipeButtonIsGreyedWhileTheHostOwnsThePicture`.
 - **Caveats**: N11.
 
 ## 4. Public Interface
@@ -228,6 +229,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | `setStyle(style)` | the differing fields, as ONE plan on the live chain (2.8); never builds | returns false when the chain refuses (nothing changed) |
 | `setShadingMode(mode)` | `setStyle` with no rows beside the mode | never builds |
 | `release(view)` | withdraw the declaration, forget the view, drop the reference | the chain stays adopted on the view |
+| `ownsPicture()` | whether the recipe verbs can act: the area shows this view and the view draws this viewer's chain | asked by the recipe buttons (greyed when false); false for a host chain adopted before the first build too |
 | `view()` / `isActive()` | read the area / read the view | keeps no second answer |
 | `takeArea()` | build and declare a default chain when there is none; stand down when a host pass exists | called on attach |
 
@@ -269,7 +271,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | R6 | A device-cap failure must carry a reason and must not escape to the event loop. |
 | R7 | A style change never builds, never allocates and never draws; the differing fields are ONE plan (2.8), MAY be refused (the chain's own sentence, or a frame in flight) and then nothing was stated, and the caller requests the frame (`requestFrame()`). |
 | R8 | The same recipe states nothing - including before the first attach, where the FIRST statement still builds because no chain exists; a rebuild keeps the pass rows and the pipelines keyed by them, and REMOVES the rows the new recipe does not name. |
-| R9 | A recipe verb refused because a host owns the picture changes nothing and names the owner; a style verb answered through the host's chain does not write the viewer's style; `release(view)` is the way back. |
+| R9 | A recipe verb refused because a host owns the picture changes nothing and names the owner - the test is the view's live chain, including one adopted before the viewer's first build; a style verb answered through the host's chain does not write the viewer's style; `release(view)` is the way back. |
 
 ### 5.3 Invariants (N#)
 
@@ -285,7 +287,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | N8 | `ViewerOptions` states what the VIEWER can turn into a chain, not every field of `BuiltinPipelineDesc`: `shadows` and `samples` are absent because switching either rebuilds the chain (a shadow map is a declared input; the sample count is the picture target's shape), and a rebuild belongs to the command that asks for it (backlog `S8` / `S9`). A host that needs them today builds its own chain (`BuiltinPipeline::build`) and adopts it. |
 | N9 | The display request is two values split by what they own; `ViewerOptions` is the construction pair, with no live setter. |
 | N10 | `style.mode != Lit => recipe.path == Forward`: an incoherent pair is ASKED about before anything is replaced - `BuiltinPipeline::canExpress(desc, mode)` for the description `setRecipe` is about to assemble, `PassChain::canExpress(mode)` for a live chain, one rule with two doors (2.9, T14) - and refused, never repaired into a picture the request does not describe. |
-| N11 | A host chain adopted on the same view is not a takeover of the AREA, but it is not the viewer's chain either: the recipe verbs refuse, and the style verbs answer through it without writing the viewer's style. |
+| N11 | A host chain adopted on the same view is not a takeover of the AREA, but it is not the viewer's chain either - whether it was adopted before or after the viewer's first build: the recipe verbs refuse, and the style verbs answer through it without writing the viewer's style. |
 | N12 | The style is remembered independently of the recipe's existence bits: hiding an overlay survives a recipe that drops and then restores it, because the style is the memory (today the live chain carries that fact for exactly one rebuild). |
 
 ## 6. Caveats and Traps
@@ -332,6 +334,12 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 - How to detect it: compare `planFor(view)` with the recipe that was just stated - the extra name is the row that did not leave. `ADroppedPassLeavesNoRow` is the case.
 - How to prevent it: state the scoped REPLACE (remove this owner's rows the plan does not name, then upsert) as the only way a recipe reaches the chain (`PlanScope::Replace`); never "clear the scope then apply", which removes the node identity the in-place update is for.
 
+### 6.8 A host chain adopted before the viewer's first build
+
+- How it fails: the host builds its own chain first (the demo's order: passes and pipeline, then the attach) and the viewer, which never built one, reads "no chain of mine" as "nothing taken over" - so a recipe verb rebuilds and replaces the host's picture, exactly what 2.7 forbids.
+- How to detect it: `Viewer::ownsPicture()` answers false for any chain on the view that is not the viewer's, including the one adopted before its first build; `AHostChainAdoptedBeforeTheFirstBuildIsNotTheViewers` pins it.
+- How to prevent it: compare the view's live chain, never only the chain the viewer remembers - the predicate `ownsPicture()` owns that comparison, and the recipe buttons ask it.
+
 ## 7. Rejected Options
 
 | # | Rejected | Reason | ADR |
@@ -365,7 +373,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | T7 | one view with two panes: the target carries the view and the view answers which pane counts | `DocumentViewTest.AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast` |
 | T8 | a style change never builds, allocates or draws; a refused one changes nothing | `AStyleChangeNeverBuilds`, `ARefusedStyleChangeChangesNothing` |
 | T9 | the same recipe states nothing; a rebuild keeps its rows and pipelines | `TheSameRecipeBuildsNothing`, `ARebuildKeepsItsRowsAndPipelines` |
-| T10 | a host's own picture is not replaced by a recipe verb, and its mode does not rewrite the viewer's style | `AHostPassTakesTheAreaAndTheViewerStandsDown`, `AppShellDisplayTest` host-chain case |
+| T10 | a host's own picture is not replaced by a recipe verb (also when adopted before the first build), its mode does not rewrite the viewer's style, the recipe buttons are greyed while it owns the picture, and a host chain without a geometry pass checks no mode button | `AHostPassTakesTheAreaAndTheViewerStandsDown`, `AHostChainAdoptedBeforeTheFirstBuildIsNotTheViewers`, `AppShellDisplayTest.ARecipeButtonIsGreyedWhileTheHostOwnsThePicture`, `AShadingCommandDrivesTheTargetViews3DArea` (host-chain block) |
 | T11 | Deferred with a non-Lit mode is refused before anything is replaced | `APairThePictureCannotExpressIsRefused` |
 | T12 | one recipe field per feature switch | `TheShadowsButtonRebuildsAndKeepsThePicture`, `TheAntiAliasingButtonGreysOnDeferred` |
 | T13 | a recipe that drops a pass removes its row; the rows it keeps are the same nodes | `ADroppedPassLeavesNoRow` |

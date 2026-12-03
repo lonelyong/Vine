@@ -993,6 +993,37 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
     EXPECT_EQ(live.control()->area()->presentingPass(), taken_over->presentingPass());
 }
 
+// 宿主在查看器第一次建链之前就采纳了自己的链（demo 的顺序：先装 pass 与管线，再建会话）：画面不是查看器的。
+// 判据必须是“视图现在画的是谁的链”，不能只是“查看器记得的那条链”—— 否则第一次建链前的宿主画面会被 setRecipe 换掉。
+TEST(RenderControlTest, AHostChainAdoptedBeforeTheFirstBuildIsNotTheViewers)
+{
+    HostedControl host;
+    auto*         control = host.control();
+    auto*         view    = control->view();
+    ASSERT_NE(view, nullptr);
+    ASSERT_NE(control->viewer(), nullptr);
+
+    vn::graphics::BuiltinPipelineDesc options;
+    options.camera  = view->camera();
+    options.content = view->scene();
+    auto host_chain = vn::graphics::BuiltinPipeline::build(control->engine(), options);
+    ASSERT_NE(host_chain, nullptr);
+    view->setChain(host_chain);
+
+    EXPECT_FALSE(control->viewer()->ownsPicture()) << "视图已经画着一幅查看器没建的画面";
+
+    vn::appfw::gui::PipelineRecipe deferred;
+    deferred.path = vn::graphics::ShadingPath::Deferred;
+    EXPECT_FALSE(control->viewer()->setRecipe(deferred)) << "配方动词拒绝：画面是宿主的";
+    EXPECT_EQ(view->chain(), host_chain.get()) << "宿主的链仍是采纳的那条";
+    EXPECT_EQ(control->viewer()->viewerOptions().recipe.path, vn::graphics::ShadingPath::Forward)
+        << "请求没有把宿主的画面说成自己的";
+
+    host.show();
+    ASSERT_TRUE(pumpUntil([&] { return control->state() == RenderControl::SurfaceState::Presenting; }, 3000));
+    EXPECT_EQ(view->chain(), host_chain.get()) << "attach 只是声明宿主的链，不会另建一条";
+}
+
 // takeArea 只建"属于自己的画面"：这块区已经由另一个视图呈现时，第二个查看器一条链都不建 —— 省下的不止一次建链，
 // 还有一条"第二条呈现被拒"的噪音；它也不会为别人的画面去声明。
 TEST(RenderControlTest, ASecondViewersTakeAreaBuildsNothingOnAnAreaAnotherViewOwns)
