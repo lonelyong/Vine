@@ -57,6 +57,13 @@ refused while a frame records - the same gate `applyPlan` takes, see `graphics-t
 `ChainOutcome` (`Applied` / `NotStated` / `CannotExpress` / `Invalid` + problems / `Refused` + `PlanRefusal`), so a chain edit answers the
 same question at the level the host called it; `SceneView::setScene` returns `SceneBindOutcome` (`Bound` / `NotBound` + the chain's
 `ChainOutcome`), because the view commits the scene only after its chain took it.
+THE SHAPE IS ONE CONVENTION, NOT ONE TYPE (`G6`): a fallible command returns a named value whose closed `Status` / `Outcome` enum
+carries one state per action the caller can take, a positive predicate named after the success (`applied` / `bound` / `ok` /
+`ran`), and the reason as a payload (`problems` / `refusal` / `reason` / `values`); `bool` stays for asks and for the
+declaration-time table edits (`addPass` / `addOverlay` / `setOverlayUpdater`), whose only negative is "the table already says
+otherwise". A wrapper adds its own subject's states and CARRIES the inner answer (`SceneBindOutcome::chain`) instead of copying
+its fields. A single repository-wide outcome type is deliberately not built: each subject's negative states ask for a different
+move, and a shared enum would expose states a call can never return (`G4` / `G8`).
 Why: a silent no-op lets the host take "did not take effect" for "took effect"; the return value is the only answer the call site can judge by. Boundary: `removePass` stays idempotent and returns nothing —
 removing an unregistered pass and removing an already removed pass are the same result. The take-back answers nothing either, and it NEVER fails: a
 take-back that meets a recording frame is accepted and deferred (`graphics-threading.md` 2.19 / C24), because its caller
