@@ -10,7 +10,7 @@ description: |
   Enforces: current design vs history vs backlog separation; one fact one home; numbered
   design points / features / interfaces / caveats / rejected options / tests; no dates in
   design or backlog filenames; ADR for why and rejected alternatives; git is the archive;
-  design points traceable to the global design constraints `G1`–`G13`.
+  design points traceable to the global design constraints `G1`–`G14`.
 
 ---
 
@@ -145,7 +145,7 @@ Every design document uses the same numbered chapters; a chapter with parts cont
 Rules:
 
 - A numbered ID is stable; it is what other documents cite ("see N4").
-- Every design point in §2 names the global constraint it serves or trades against (`G1`–`G13`, see
+- Every design point in §2 names the global constraint it serves or trades against (`G1`–`G14`, see
   `.github/copilot-instructions.md`): which one it satisfies, which one it paid for. A rejected
   option in §7 says which `G#` it avoided, or which `G#` it violated and is therefore not done.
 - §1.3 (non-goals) and §9.2 (known gaps) are the evidence for `G8`: an extension point with no

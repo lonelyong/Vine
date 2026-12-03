@@ -103,6 +103,9 @@ Three lessons follow, and the last two are what this ADR is for:
 
 **One request, split by what it owns.**
 
+This is `G14`: a boundary is drawn by what a value OWNS and how long it lives, never by what applying it costs - so
+the cost of each change is stated below as a consequence of the split, not as the reason for it.
+
 **The rule, and it is checkable.** A `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`,
 `polygon_mode`, `enabled`). Every other field is a `PipelineRecipe` field: which rows exist, which targets exist and
 what shape they are, and any fact stated on EVERY row (`layer_mask`). "A style change cannot allocate" is then a

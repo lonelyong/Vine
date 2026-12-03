@@ -2,7 +2,7 @@
 
 ## Framework Design Constraints
 
-These thirteen principles define what "well designed" means in this repository. They are
+These fourteen principles define what "well designed" means in this repository. They are
 **constraints, not aspirations**: a change that violates one must say so, and say why, at the
 point of violation — in its design doc or in an ADR. Cite them as `G#` from `.ai/design/` and
 from review comments instead of restating the principle.
@@ -22,11 +22,22 @@ from review comments instead of restating the principle.
 | G11 | 易于理解、调试、维护 | Can a failure be located, state observed and the module tested alone, without guessing an implicit mechanism? |
 | G12 | 设计意图体现在代码中 | Do class boundaries show responsibility, interface shape show constraints, dependencies show architecture, names show the domain? |
 | G13 | 建模归建模，几何归几何 | Does a modeling type carry only identity (name, revision, schema attributes) while every geometric fact, algorithm and query lives on the geometry side — reached by one directional conversion, with no shared ownership between the two? |
+| G14 | 按主体与生命周期划分，不按成本划分 | Is each field's home decided by what it DESCRIBES and how long it lives, rather than by what applying it costs? A boundary drawn by cost moves the moment the implementation changes. |
 
 `G8` asks whether a capability should exist; `G13` asks where it goes once it does. So `G13`
 is **not** subject to the "no consumer today" test: a misplaced capability is moved to the
 side that owns it wherever it is found, even when nothing new is being built. `G13` never
 adds a capability, and `G8` never justifies leaving one in the wrong place.
+
+`G14` decides where a value lives; `G10` decides what its cost is. Read together: **a cost not
+paid every frame does not get to decide a boundary.** A rebuild, a configuration change, a click —
+each is measured once and then lives with the result; structure, subject and semantics come first.
+A cost on the per-frame path is the one that may reshape a type or an ownership rule, and there it
+is measured rather than asserted. The test for any split: ask what each half OWNS — if the answer
+is "the same thing", the split is by cost and it will drift. Worked example:
+`.ai/decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md` (its first draft split
+`ViewerOptions` by cost; the adopted axis is what each value owns).
+
 ## Fixing a Finding: the Cause, Not the Symptom
 
 A finding is closed where it comes from, not where it showed up.
@@ -425,4 +436,4 @@ When reviewing code, check:
 * Thread safety.
 * API consistency.
 * Naming and style compliance.
-* Design against `G1`–`G13`; name the violated principle instead of arguing taste.
+* Design against `G1`–`G14`; name the violated principle instead of arguing taste.
