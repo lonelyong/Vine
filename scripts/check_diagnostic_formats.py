@@ -30,8 +30,9 @@ MACROS = ("VN_LOGI", "VN_LOGW", "VN_LOGE", "VN_LOGD")
 # A diagnostic a host cannot match on without parsing prose is a log line. The SDK therefore carries a stable `code`
 # (see RenderDiagnostic), each module names its own (`vk.<class>.<cause>`), and this file keeps the two halves in
 # step:
-#   * every code-shaped literal anywhere under `src/` (a report argument, a refusal builder, a `.code = ...`) is
-#     registered with a meaning, and every registered code is stated by a source;
+#   * every code-shaped literal anywhere under `src/` (a report argument, a refusal builder, a `.code = ...`, a code
+#     handed to a report SINK - see code_sinks) is registered with a meaning, and every registered code is stated by a
+#     source;
 #   * a report call that BUILDS a diagnostic (three or more arguments) must state a code, and may not grow past the
 #     ceiling `diagnostic_code_baseline.txt` records for its file;
 #   * a report call that HANDS OVER one (`reportDiagnostic(diagnostic)`) is exempt, because the value it forwards
@@ -47,6 +48,13 @@ CODE_BUILDER_NAMES = ("deviceDiagnostic", "backendDiagnostic", "targetDiagnostic
 # is the same one.
 CODE_TABLE_NAMES = ("contentRefusalCode",)
 CODE_ASSIGN_RE = re.compile(r'\b\w*code\w*\s*=\s*u8"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,})"')
+# A sink HANDS a code parameter to the diagnostic it builds. The host layer above the engine builds its one diagnostic
+# in a private helper (origin / severity / category in one place) and its call sites state the code as a literal, so the
+# builder scan above cannot see the cause: a definition whose body assigns one of its OWN parameters to a `*code*` field
+# names a sink, and every call of that name states the code.
+CODE_SINK_ASSIGN_RE = re.compile(r'\b\w*code\w*\s*=\s*([A-Za-z_]\w*)\s*;')
+# Openers that are not functions: their "parameter list" means something else and their body is not a report.
+NON_FUNCTION_OPENERS = frozenset({"if", "for", "while", "switch", "catch", "return", "sizeof"})
 CODES_FILE = "scripts/diagnostic_codes.txt"
 BASELINE_FILE = "scripts/diagnostic_code_baseline.txt"
 DEFAULT_GLOBS = (
@@ -182,6 +190,36 @@ def ceilings(root):
     return limits
 
 
+def code_sinks(text):
+    """Names of functions that HAND a code parameter to the diagnostic they build (a report sink).
+
+    `reportDiagnostic(diagnostic)` hands over a whole value, so its cause is named elsewhere (see
+    forwards_a_diagnostic). The host layer's sink is the other shape: it takes the code and the sentence and builds the
+    diagnostic itself, which is the only place origin / severity / category are stated once. Its call sites state the
+    code as a literal - a use this scan must count, or a layer with one sink has no visible codes at all.
+    """
+    sinks = set()
+    # A function names its parameter list without a space (`report(`), a control statement and prose do not (`if (`),
+    # so the no-space anchor is what keeps a doc comment's "finding (the viewer ...)" from matching as a definition.
+    opener = re.compile(r"\b(\w+)\(([^;{}]*)\)[^;{}]*\{")
+    for match in opener.finditer(text):
+        name = match.group(1)
+        if name in NON_FUNCTION_OPENERS:
+            continue
+        index, depth = match.end(), 1
+        while index < len(text) and depth:
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+            index += 1
+        body = text[match.end() : index]
+        params = {part.strip().lstrip("*&").split()[-1] for part in split_top(match.group(2), ",") if part.strip()}
+        if params & set(CODE_SINK_ASSIGN_RE.findall(body)):
+            sinks.add(name)
+    return sinks
+
+
 def forwards_a_diagnostic(args):
     """Answers whether a report call HANDS OVER a whole diagnostic instead of building one.
 
@@ -244,6 +282,13 @@ def check_codes(root):
                     used.setdefault(code, []).append(f"{relative}:{line}")
         for match in CODE_ASSIGN_RE.finditer(text):
             used.setdefault(match.group(1), []).append(f"{relative}:{text[:match.start()].count(chr(10)) + 1}")
+        # A SINK'S CALL SITES state the code (`report(u8"appfw.viewer.foreign_view", u8"...")`): the definition hands
+        # its parameter over, so only the calls can name the cause. Counted apart from REPORT_NAMES because a sink is
+        # not the route (it builds the value the route takes) and it may be any name a layer chose.
+        for name in sorted(code_sinks(text).difference(REPORT_NAMES)):
+            for line, body in split_calls(text, name):
+                for code in CODE_RE.findall(body):
+                    used.setdefault(code, []).append(f"{relative}:{line}")
         for name in REPORT_NAMES:
             # A DEFINITION IS NOT A CALL: `RenderDevice::reportDiagnostic(...)` is where the report is made, and it
             # names no cause because it IS the cause's consumer. The positions come from the same expression

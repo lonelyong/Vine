@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <span>
 #include <vector>
 
 #include <vine/Object.hpp>
@@ -142,6 +143,23 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * @return true when the shape was applied; false when the row is not this chain's or the plan was refused.
      */
     bool restate(const PassDesc& desc);
+
+    /**
+     * @brief States SEVERAL of this chain's declarations as ONE plan: either every one lands or none does.
+     *
+     * @details
+     * - A SET OF FIELDS IS ONE SHAPE CHANGE (`G4` / `G10`): what a picture means is the picture row plus the enabled
+     *   flag of each overlay row, so stating them one commit at a time would let a refusal land between two fields -
+     *   a picture nobody described - and would apply this chain's whole plan once per field for nothing.
+     * - ALL OR NOTHING, like the single-row form (`G4`): the rows are written only when the engine took the whole
+     *   shape, so `false` means "nothing happened", never "some of it did".
+     * - Every name must be a row of this chain. A set naming one it does not state answers false and changes nothing;
+     *   a host's own rows are edited through RenderEngine::applyPlan's scoped form instead.
+     *
+     * @param descs The declarations to state, each replacing the row of the same name (empty states nothing, true).
+     * @return true when the whole shape was applied; false when a name is not this chain's row or the plan was refused.
+     */
+    bool restate(std::span<const PassDesc> descs);
 
     /**
      * @brief States which pass presents the picture to the window, by NAME (applied with this chain's plan).
@@ -470,6 +488,26 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      */
     [[nodiscard]] bool canExpress(ShadingMode mode) const;
 
+    /**
+     * @brief States what the picture MEANS and several of this chain's rows in ONE plan: a whole style, atomically.
+     *
+     * @details
+     * - THE MODE IS THIS CHAIN'S VOCABULARY, NOT THE CALLER'S (`G1`): which override a mode is belongs to the chain
+     *   (the mapping setShadingMode applies), so the caller names the mode and the rows it also wants stated rather
+     *   than spelling the picture row itself.
+     * - ONE COMMIT FOR A WHOLE STYLE (`G4` / `G10`): `setShadingMode` plus one `setPassEnabled` per overlay applies
+     *   this chain's plan once per field, and a refusal between two of them leaves the picture half stated. This is
+     *   the one commit those fields belong to, and a refusal then changes nothing at all.
+     * - @p rows states the OTHER rows - an overlay's enabled flag above all. A row naming the picture pass does not
+     *   override the mode: the mode IS the statement about the picture.
+     * - Refused exactly as setShadingMode is, once per episode, and nothing is stated when it is (`G4`).
+     *
+     * @param mode What the picture is to mean (see ShadingMode).
+     * @param rows The other declarations to state, each replacing the row of the same name (empty: the mode alone).
+     * @return true when the whole shape was applied; false when the mode cannot be expressed or the plan was refused.
+     */
+    bool restyle(ShadingMode mode, std::span<const PassDesc> rows = {});
+
   private:
     /**
      * @brief ONE ROW of this chain's shape: the declaration it hands over, the role it is asked for by, and the
@@ -506,20 +544,19 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
     void reportUnknownRole(const String& role);
 
     /**
-     * @brief Hands this chain's shape to the engine, with ONE row optionally replaced by a candidate declaration.
+     * @brief Hands this chain's shape to the engine, with the given rows replaced by candidate declarations.
      *
      * @details
-     * - ONE COMMIT, TWO CALLERS (`G1`): `apply()` states the rows as they stand and `restate()` states a candidate shape
-     *   - so the plan a live edit is validated against is the shape that would exist, and the row is written afterwards
-     *   (by `restate`) only when the engine took it.
-     * - A row index out of range is `apply()`'s shape (nothing is replaced), which is why the two verbs can share the
-     *   plan-building loop instead of each keeping a copy of it.
+     * - ONE COMMIT, THREE CALLERS (`G1`): `apply()` states the rows as they stand, `restate()` states one or more
+     *   candidates, and `restyle()` states the mode's picture row plus the caller's - so the plan a live edit is
+     *   validated against is the shape that would exist, and the rows are written AFTERWARDS, only when the engine
+     *   took it.
+     * - Every candidate names an existing row (checked before the plan is built); an empty set is `apply()`'s shape.
      *
-     * @param replacement    The candidate declaration, or null to state the rows as they stand.
-     * @param replace_index  Which row @p replacement takes the place of.
+     * @param replacements The candidate declarations, each replacing the row of the same name.
      * @return true when the engine applied the plan; false when it is gone or refused it (reported here).
      */
-    bool commit(const PassDesc* replacement, std::size_t replace_index);
+    bool commit(std::span<const PassDesc> replacements);
 
     // The engine the passes were registered on, held strongly (see the class
     // comment). Declared with a forward declaration and destroyed by the

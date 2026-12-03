@@ -213,7 +213,7 @@ int main(int argc, char** argv)
     // recipe.layer_mask = 1u << 1;            // 这块区只画 layer 1 的内容（见 §6 的分层一条）
     control->setRecipe(recipe);                // 结构性改动 = 一次重建
 
-    // ③' 样式是另一件事：档 + 每个已声明 overlay 显不显示，一次声明差分，永不重建
+    // ③' 样式是另一件事：档 + 每个已声明 overlay 显不显示，只改不同的字段、一次提交（一个 plan），永不重建
     vn::appfw::gui::ViewStyle style;
     style.mode       = vn::graphics::ShadingMode::Lit;
     style.show_stats = false;                  // 有读数档但不显示
@@ -232,7 +232,8 @@ int main(int argc, char** argv)
 
 `Viewer::setRecipe` 把一条请求需要的顺序**一次做完**：
 
-1. **校验**：当前 style 的档必须能被这份 recipe 描述的画面表达（`style.mode != Lit => recipe.path == Forward`），
+1. **校验**：当前 style 的档必须能被这份 recipe 描述的画面表达（`style.mode != Lit => recipe.path == Forward`；
+   问法是建链器那边的 `BuiltinPipeline::canExpress(desc, mode)`，与活链上的 `PassChain::canExpress(mode)` 是同一条规则），
    不满足就**拒绝**，什么都不换；
 2. **建链**：`BuiltinPipeline::build(engine, desc, view)` 按 recipe 建（相机与内容取自这个视图，HUD 的像素比取自区），
    并以**这个视图**为注册 scope：重建时同名的行原地更新，recipe 不再声明的行被移除（`PlanScope::Replace`）；
@@ -244,8 +245,9 @@ int main(int argc, char** argv)
 - 同一时刻一个视图最多呈现在一块区上：已经呈现在别处的视图会被区**拒绝 + 报一次**。
 - 前提：视图必须已绑定**这个引擎**（`view->setEngine(control->engine())`）。
 - 建链失败不会留下半个状态：请求、链与 style 都停在调用前（`Viewer` 只在成功后改记住的 recipe）。
-- `setStyle` 是另一条路：它只改链上的一条声明（picture pass 的档、一个叶子 pass 的 `enabled`），不建链；它可以被拒绝
-  （链表达不了这个档，或声明落在一帧中间），拒绝时什么都不改。`setShadingMode(mode)` 就是"只换档"的那一次。
+- `setStyle` 是另一条路：它只改**跟当前不同**的那些字段（picture pass 的档、各已声明叶子 pass 的 `enabled`），
+  并把它们作为**一次提交**交出去（`PassChain::restyle`），不建链；它可以被拒绝（链表达不了这个档，或声明落在一帧中间），
+  拒绝时一个字段都没改。`setShadingMode(mode)` 就是"只换档"的那一次。
 - 解除：`viewer->release(view)` —— 区里撤掉声明、`view.setSurface(nullptr)`，视图回到独立形态；链仍**采纳**在视图上（采纳是单向的），宿主换画法用 `setChain`。
 
 ```cpp

@@ -60,8 +60,8 @@ struct VN_APPFW_API PipelineRecipe {
  *
  * @details
  * - A STYLE FIELD IS ONE `PassDesc` MEMBER (`G14`): `mode` is `program_override` + `polygon_mode` on the picture pass,
- *   and an overlay's visibility is that leaf pass' `enabled`. So a change is ONE declaration diff and can never build
- *   or allocate - which is why a per-click choice is a style field and not a recipe one.
+ *   and an overlay's visibility is that leaf pass' `enabled`. So a change is one plan of the fields that differ and
+ *   can never build or allocate - which is why a per-click choice is a style field and not a recipe one.
  * - IT MAY STILL BE REFUSED: the chain says whether it can express a mode (`PassChain::canExpress`), and a declaration
  *   diff landing inside a frame is refused like every other shape change. A refusal changes nothing.
  * - THE STYLE IS REMEMBERED EVEN WHEN THE OVERLAY IS ABSENT (`N12`): hiding the gizmo and then switching to a recipe

@@ -1,6 +1,7 @@
 #include <vine/graphics/PassChain.hpp>
 
 #include <algorithm>
+#include <span>
 #include <vector>
 
 #include <vine/graphics/BuiltinShaders.hpp>
@@ -13,6 +14,53 @@
 #include "PixelGeometry.hpp"
 
 VN_GRAPHICS_NS_BEGIN
+
+namespace
+{
+
+/**
+ * @brief The declaration the picture pass takes when it states @p mode (see PassChain::restyle).
+ *
+ * @details
+ * - Every mode is the same built-in program text with one define, applied to the WHOLE picture pass, and Lit is the
+ *   per-geometry program the content came with - which is exactly what a null override means. Wireframe is the same
+ *   idea one layer down: the pass RASTERISES the triangles as their edges (unlit, so the structure reads instead of
+ *   the shading), and clearing that override is how every other mode goes back to surfaces.
+ * - ONE MAPPING (`G1`): the statement a mode is lives here, so `setShadingMode` and `restyle` cannot spell it twice.
+ *
+ * @param mode    What the picture is to mean.
+ * @param current The picture pass' declaration (every other field survives the statement).
+ * @return The declaration the picture pass is to state.
+ */
+PassDesc pictureDeclaration(ShadingMode mode, const PassDesc& current)
+{
+    PassDesc desc = current;
+    switch (mode) {
+    case ShadingMode::Lit:
+        desc.program_override = nullptr;
+        desc.polygon_mode.reset();
+        break;
+    case ShadingMode::Flat:
+        desc.program_override = vn::graphics::flatForwardProgram();
+        desc.polygon_mode.reset();
+        break;
+    case ShadingMode::Unlit:
+        desc.program_override = vn::graphics::unlitForwardProgram();
+        desc.polygon_mode.reset();
+        break;
+    case ShadingMode::Normals:
+        desc.program_override = vn::graphics::normalsForwardProgram();
+        desc.polygon_mode.reset();
+        break;
+    case ShadingMode::Wireframe:
+        desc.program_override = vn::graphics::unlitForwardProgram();
+        desc.polygon_mode    = PolygonMode::Line;
+        break;
+    }
+    return desc;
+}
+
+} // namespace
 
 PassChain::PassChain(PassRegistry registry, DiagnosticsHandle diagnostics, const void* scope)
   : registry_(std::move(registry))
@@ -88,11 +136,24 @@ bool PassChain::canExpress(ShadingMode mode) const
 
 bool PassChain::setShadingMode(ShadingMode mode)
 {
+    // THE MODE AND NOTHING ELSE: the whole-style verb with no row stated beside the picture (see restyle).
+    return restyle(mode);
+}
+
+bool PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
+{
     RenderPass* const picture = picturePass();
     if (picture == nullptr) {
-        return false; // nothing draws: there is no picture pass to override
+        // NOTHING DRAWS: there is no picture pass to override, and the mode is not the problem - the shape is. Once
+        // per episode, because a host that ignored it would be looking at a picture that did not change.
+        if (mode_refused_.shouldReport()) {
+            diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning,
+                                vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                                String(u8"this chain has no picture pass yet, so it has no mode to change: state the pass (or the "
+                                       u8"picture pass' name) when the picture is assembled"));
+        }
+        return false;
     }
-    const PassDesc current = picture->declaration();
     if (!canExpress(mode)) {
         // A mode is a PER-GEOMETRY program: the pass it lands on has to walk geometry. A full-screen picture (a
         // deferred lighting pass, or a copy of a baked picture) shades one triangle, so this mode has to be ASSEMBLED
@@ -109,35 +170,20 @@ bool PassChain::setShadingMode(ShadingMode mode)
     }
     mode_refused_.rearm(); // the condition is over: the next refusal is a new episode
 
-    // Every mode is the same built-in program text with one define, applied to the WHOLE picture pass, and
-    // Lit is the per-geometry program the content came with - which is exactly what a null override means.
-    // Wireframe is the same idea one layer down: the pass RASTERISES the triangles as their edges (unlit, so
-    // the structure reads instead of the shading), and clearing that override is how every other mode goes
-    // back to surfaces. The edit is ONE DECLARATION DIFF (see PassChain::restate): nothing here rebuilds anything.
-    PassDesc desc = current;
-    switch (mode) {
-    case ShadingMode::Lit:
-        desc.program_override = nullptr;
-        desc.polygon_mode.reset();
-        break;
-    case ShadingMode::Flat:
-        desc.program_override = vn::graphics::flatForwardProgram();
-        desc.polygon_mode.reset();
-        break;
-    case ShadingMode::Unlit:
-        desc.program_override = vn::graphics::unlitForwardProgram();
-        desc.polygon_mode.reset();
-        break;
-    case ShadingMode::Normals:
-        desc.program_override = vn::graphics::normalsForwardProgram();
-        desc.polygon_mode.reset();
-        break;
-    case ShadingMode::Wireframe:
-        desc.program_override = vn::graphics::unlitForwardProgram();
-        desc.polygon_mode    = PolygonMode::Line;
-        break;
+    // ONE PLAN FOR THE WHOLE STATEMENT (`G4` / `G10`): the picture row (what the mode means) and the caller's rows
+    // (the fields stated beside it - an overlay's enabled flag above all) are handed over as this chain's shape, so
+    // the engine validates and applies them together; nothing is half stated when it refuses.
+    std::vector<PassDesc> shape;
+    shape.reserve(rows.size() + 1U);
+    shape.push_back(pictureDeclaration(mode, picture->declaration()));
+    const String picture_name = shape.front().name;
+    for (const PassDesc& desc : rows) {
+        // The mode is the statement about the picture: a row naming the same pass does not get to contradict it.
+        if (desc.name != picture_name) {
+            shape.push_back(desc);
+        }
     }
-    if (!restate(desc)) {
+    if (!commit(shape)) {
         return false;
     }
     mode_ = mode;
@@ -414,10 +460,10 @@ bool PassChain::apply()
 {
     // THE ROWS ARE THE SHAPE: every committed edit wrote a row (see restate), so the plan is the projection of this
     // chain's table and nothing has to be read back from the nodes.
-    return commit(nullptr, 0);
+    return commit(std::span<const PassDesc>{});
 }
 
-bool PassChain::commit(const PassDesc* replacement, std::size_t replace_index)
+bool PassChain::commit(std::span<const PassDesc> replacements)
 {
     if (scope_ == nullptr) {
         scope_ = this; // the constructor states it; this is the belt for a moved-from chain
@@ -425,12 +471,27 @@ bool PassChain::commit(const PassDesc* replacement, std::size_t replace_index)
     if (!registry_.isValid()) {
         return false;
     }
+    // EVERY CANDIDATE NAMES ONE OF THIS CHAIN'S ROWS, ASKED BEFORE THE PLAN IS BUILT: a set that is only partly this
+    // chain's states nothing (see restate), and a name this chain does not state is never a row the engine may be told
+    // about - "not this chain's" is an answer, not a refusal to report (a host's own rows go through applyPlan).
+    for (const PassDesc& desc : replacements) {
+        if (rowForName(desc.name) == nullptr) {
+            return false;
+        }
+    }
     // `PassRegistry::apply` takes the plan as a value, so the shape a caller stated and the shape the engine holds
-    // cannot drift - and the ONE row `restate` proposes is stated in the plan, not in the table, until it is taken.
+    // cannot drift - and the rows a live edit proposes are stated in the plan, not in the table, until it is taken.
     Plan plan;
     plan.passes.reserve(rows_.size());
-    for (std::size_t index = 0; index < rows_.size(); ++index) {
-        plan.passes.push_back(replacement != nullptr && index == replace_index ? *replacement : rows_[index].declaration);
+    for (const StatedPass& row : rows_) {
+        const PassDesc* stated = &row.declaration;
+        for (const PassDesc& desc : replacements) {
+            if (desc.name == row.declaration.name) {
+                stated = &desc;
+                break;
+            }
+        }
+        plan.passes.push_back(*stated);
     }
     // THE CHAIN'S ROWS ARE THE SHAPE IT STATES (`PlanScope::Replace`): a declaration this chain no longer has leaves
     // the frame with it. A MERGE here would keep a pass nobody states any more - which is what a rebuilt chain looked
@@ -444,28 +505,32 @@ bool PassChain::commit(const PassDesc* replacement, std::size_t replace_index)
         }
         return false;
     }
+    // THE TABLE FOLLOWS ONLY A TAKEN SHAPE (`G4`): nothing was written above, so `false` means "nothing happened", and
+    // no later, unrelated apply() can publish a change the caller was told had not been made.
+    for (const PassDesc& desc : replacements) {
+        StatedPass* const row = rowForName(desc.name);
+        if (row != nullptr) {
+            row->declaration = desc;
+        }
+    }
     return true;
 }
 
 bool PassChain::restate(const PassDesc& desc)
 {
-    // THE ROW IS WRITTEN ONLY WHEN THE ENGINE TOOK THE SHAPE (`G4`): a row written before the commit would make "false"
-    // mean "refused, but pending", and the next unrelated apply() would publish a change the caller was told had not
-    // happened. The candidate shape is handed over first; the table follows on success.
-    std::size_t index = 0;
-    for (; index < rows_.size(); ++index) {
-        if (rows_[index].declaration.name == desc.name) {
-            break;
-        }
+    // ONE ROW IS THE ONE-ELEMENT CASE OF THE SET (`G1`): the shape, the all-or-nothing answer and "a row is written
+    // only when the engine took it" are the same answers as restate(std::span), not a second copy of them.
+    return restate(std::span<const PassDesc>(&desc, 1U));
+}
+
+bool PassChain::restate(std::span<const PassDesc> descs)
+{
+    // NOTHING TO STATE IS NOT A REFUSAL: an empty statement (every field of a style already what it is) changed
+    // nothing, which is exactly what the caller asked for.
+    if (descs.empty()) {
+        return true;
     }
-    if (index == rows_.size()) {
-        return false; // not this chain's row (a host's own rows are edited through applyPlan's scoped form)
-    }
-    if (!commit(&desc, index)) {
-        return false;
-    }
-    rows_[index].declaration = desc;
-    return true;
+    return commit(descs);
 }
 
 void PassChain::setWindowPass(const String& name)

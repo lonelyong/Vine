@@ -4202,3 +4202,19 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - `ChainPresets::directionalShadowMatrix` floors the fitted radius at 1e-3, because a degenerate box asked for a
   zero-width window the camera now refuses.
 
+## 2026-12-03 — a chain states a whole style in one plan
+
+- `PassChain::commit(std::span<const PassDesc>)` is the ONE commit: `apply()` passes an empty set, `restate(desc)` /
+  `restate(descs)` pass the edited rows, `restyle(mode, rows)` adds the picture row the mode means. Every candidate
+  name is checked against the chain's rows BEFORE the plan is built, so a partly-foreign set changes nothing; the
+  table is written only after the engine took the shape (`G4`).
+- `restyle` is where a mode's mapping lives (`pictureDeclaration`, file-scope in `PassChain.cpp`): the caller names
+  `ShadingMode`, never `program_override` + `polygon_mode`. `setShadingMode` is `restyle(mode)`; a chain with no
+  picture pass now reports its own sentence instead of the "full-screen triangle" one.
+- `BuiltinPipeline::canExpress(desc, mode)` is the description-side ask (`mode == Lit || path == Forward`), the
+  counterpart of `PassChain::canExpress` (which reads `DrawKind::Scene` off the built picture pass). One rule, two
+  doors; a test builds both paths and requires every mode's answers to agree.
+- The header carried the doc block of the deleted `effectivePath` until this batch: a deleted declaration leaves its
+  `/** ... */` behind when only the prototype is removed. Read the block after a deletion.
+
+

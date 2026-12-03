@@ -1009,7 +1009,7 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
   两条请求：`PipelineRecipe`（链 / 阴影 / 样本数 / 两个 overlay 在不在 / 离屏尺寸 / 内容分层）与 `ViewStyle`
   （档 + 两个 overlay 显不显示），建链时再补上上下文字段（gizmo 的源相机 = 视图的相机、两个 HUD 的像素比 = 区比例）。
   `setRecipe(recipe)` = 先校验两者相容、建链 + 采纳 + 在区上声明 + 重放 style（**一块区只画一幅画**：第二条呈现会被拒
-  并报一次）；`setStyle(style)` / `setShadingMode(mode)` = 只在活链上改一条声明，永不重建（链表达不了这个档就拒绝，
+  并报一次）；`setStyle(style)` / `setShadingMode(mode)` = 只改跟当前不同的字段、一次提交（一个 plan），永不重建（链表达不了这个档就拒绝，
   什么都不改）；`release(view)` 把视图还给宿主。`isActive()` / `view()` 读的是**区**（`presentedView()`），查看器自己
   不存第二份答案。
   `RenderControl` 上的同名入口（`viewerOptions()/setRecipe()/setStyle()/setShadingMode()`）就是它的转发。

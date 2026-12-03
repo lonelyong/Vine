@@ -7992,6 +7992,108 @@ TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
     EXPECT_NE(forward->target(BuiltinPipeline::kPictureTarget), nullptr) << "the forward picture was baked and is shown";
 }
 
+/**
+ * @brief The builder's answer for a description and the chain's answer for the built picture are ONE rule.
+ *
+ * `BuiltinPipeline::canExpress(desc, mode)` is what a viewer asks BEFORE it replaces anything - asking a chain would
+ * mean building it, and the build restates the view's rows. `PassChain::canExpress(mode)` is what the live chain
+ * answers for a ribbon. The two read the same predicate off the same picture pass, one from the description side and
+ * one from the built side, so every mode on both built pictures has to get the same answer: this test is where the
+ * two answers meet again if a recipe ever grows a geometry pass on the deferred path (or loses the forward one).
+ */
+TEST(PassChainTest, TheBuildersModeAnswerAgreesWithTheChainItBuilds)
+{
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    const ShadingMode modes[] = { ShadingMode::Lit, ShadingMode::Flat, ShadingMode::Unlit, ShadingMode::Normals, ShadingMode::Wireframe };
+
+    for (const ShadingPath path : { ShadingPath::Forward, ShadingPath::Deferred }) {
+        BuiltinPipelineDesc options;
+        options.camera           = cam.get();
+        options.content          = content;
+        options.path             = path;
+        options.offscreen_width  = 64;
+        options.offscreen_height = 64;
+
+        auto built = BuiltinPipeline::build(engine.get(), options);
+        ASSERT_NE(built, nullptr) << "path " << static_cast<int>(path);
+
+        for (const ShadingMode mode : modes) {
+            EXPECT_EQ(BuiltinPipeline::canExpress(options, mode), built->canExpress(mode))
+                << "described and built disagree about mode " << static_cast<int>(mode) << " on path " << static_cast<int>(path);
+        }
+        // The two answers are also the ones the pictures are documented to give: a forward picture can be styled, a
+        // deferred one expresses Lit (the absent override) and nothing else.
+        EXPECT_TRUE(built->canExpress(ShadingMode::Lit));
+        EXPECT_EQ(built->canExpress(ShadingMode::Flat), path == ShadingPath::Forward);
+    }
+}
+
+/**
+ * @brief A style is ONE plan: the picture's mode and the rows stated beside it land together, or not at all.
+ *
+ * `setShadingMode` plus one `setPassEnabled` per overlay applies this chain's whole shape once per field, and a
+ * refusal between two of them would leave the picture half styled - a mode nobody asked for beside an overlay that is
+ * still shown. `restyle` is the one commit those fields belong to (a `ViewStyle` states exactly them), and a row the
+ * chain does not state refuses the whole set rather than only itself.
+ */
+TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
+{
+    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    BuiltinPipelineDesc options;
+    options.camera              = cam.get();
+    options.content             = content;
+    options.gizmo.source_camera = cam.get();
+    options.fps.enabled         = true;
+
+    auto chain = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(chain, nullptr);
+
+    const String gizmo(BuiltinPipeline::kGizmoRole);
+    const String stats(BuiltinPipeline::kStatsRole);
+    ASSERT_TRUE(chain->isPassEnabled(gizmo));
+    ASSERT_TRUE(chain->isPassEnabled(stats));
+    EXPECT_TRUE(chain->shadingMode() == ShadingMode::Lit);
+
+    // The mode and the two overlay flags are ONE statement - what a ViewStyle states (see Viewer).
+    std::vector<PassDesc> rows;
+    PassDesc              gizmo_row = chain->pass(gizmo)->declaration();
+    gizmo_row.enabled               = false;
+    rows.push_back(gizmo_row);
+    PassDesc stats_row = chain->pass(stats)->declaration();
+    stats_row.enabled  = false;
+    rows.push_back(stats_row);
+
+    ASSERT_TRUE(chain->restyle(ShadingMode::Unlit, rows));
+    EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
+    EXPECT_FALSE(chain->isPassEnabled(gizmo));
+    EXPECT_FALSE(chain->isPassEnabled(stats));
+    EXPECT_NE(chain->picturePass()->programOverride(), nullptr) << "the mode landed on the pass that draws";
+
+    // A ROW THIS CHAIN DOES NOT STATE REFUSES THE WHOLE SET: the mode does not change either, which is what "one plan"
+    // means - the same all-or-nothing answer setShadingMode gives for a picture it cannot draw.
+    PassDesc       foreign;
+    foreign.name                  = u8"not_this_chains_pass";
+    const PassDesc foreign_rows[] = { foreign };
+    EXPECT_FALSE(chain->restyle(ShadingMode::Normals, foreign_rows)) << "a row this chain does not state refuses the set";
+    EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
+    EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "a refused statement changes nothing";
+
+    // The one-row case is the whole-style verb with no rows beside it (setShadingMode IS this call).
+    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe));
+    EXPECT_TRUE(chain->shadingMode() == ShadingMode::Wireframe);
+    EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "the rows stated before stay stated";
+}
+
 TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)
 {
     // ASK BEFORE ASKING IT TO BUILD: a count above the limit the device states is refused here, once, carrying the pair

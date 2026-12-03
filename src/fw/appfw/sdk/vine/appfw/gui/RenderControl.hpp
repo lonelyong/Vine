@@ -219,7 +219,7 @@ class VN_APPFW_API RenderControl : public Control {
      */
     bool setRecipe(const PipelineRecipe& recipe);
 
-    /** @brief States @p style on this control's live chain: one declaration diff, no rebuild and no allocation.
+    /** @brief States @p style on this control's live chain: only the fields that differ, as one plan, no rebuild.
      *
      * @param style What the picture is to mean and which declared overlays show.
      * @return true when the live chain now states @p style; false when it was refused (nothing changed).
@@ -228,18 +228,19 @@ class VN_APPFW_API RenderControl : public Control {
 
     /** @brief Switches the shading mode of this control's view.
      *
-     * The cheap switch: a mode the built chain can express is one override on the live pipeline, taking effect on
-     * the next frame with no rebuild. When the chain cannot express it, the picture is rebuilt from the current
-     * request carrying the requested mode. It is the shortcut to Viewer::setShadingMode.
+     * The cheap switch: a mode the live chain can express is one override on the picture pass, taking effect on the
+     * next frame with no rebuild. When the chain cannot express it, the call is REFUSED - the picture is not rebuilt
+     * into a different one (state a Forward recipe first, see setRecipe). It is the shortcut to
+     * Viewer::setShadingMode.
      *
      * @note The next frame is the CALLER's: a control renders on demand, so a host that wants the switch on screen
      *       asks for one with requestFrame() after this call returns true. Before the first attach that request
      *       draws nothing - the attach's own frame draws the mode.
      *
      * @param mode The viewing mode to switch to.
-     * @return true when the view now shades in @p mode; false when the rebuild failed (the previous pipeline stays
-     *         in place). With no chain yet the call builds the chain from its request first, so it is also the way
-     *         to state a mode before the first attach.
+     * @return true when the view now shades in @p mode; false when the live chain refuses it (nothing changed - a
+     *         Deferred picture has no geometry pass to shade, state a Forward recipe first). With no chain yet the
+     *         style is stored for the first build, so it is also the way to state a mode before the first attach.
      */
     bool setShadingMode(vn::graphics::ShadingMode mode);
 

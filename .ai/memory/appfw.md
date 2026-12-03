@@ -448,3 +448,25 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - TSan over `test_gui` (2026-11-18): 12 reports, all Qt's DBus / `QWaitCondition` teardown inside the fixture's
   `QCoreApplication` destruction, none with a frame in `EventBus.cpp`; the repo's TSan gate is graphics-scoped, so a
   clean `test_gui` TSan run is not something to expect. `scripts/asan_check.sh` is the EventBus gate.
+
+## Display model, iteration 2 (2026-12-03, after `B1`-`B8`)
+
+- **A style statement is ONE plan.** `PassChain::restyle(mode, rows)` states the picture's mode and the other rows
+  (an overlay's `enabled`) in ONE plan; `setShadingMode(mode)` is that call with no rows, and `restate(desc)` /
+  `restate(std::span<const PassDesc>)` are the general per-row forms. The table follows only a shape the engine took.
+  `Viewer::Impl::styleChain` reads every field off the LIVE chain (`shadingMode()`, `isPassEnabled(role)`) and states
+  only the differences, so an equal style commits nothing (a host may restate its style on every refresh - a model
+  change, a repaint). Before: three plan applications per statement, and a refusal between two of them left the
+  picture half styled.
+- **One authority for "can this picture express this mode".** `BuiltinPipeline::canExpress(desc, mode)` answers from
+  the DESCRIPTION (`mode == Lit || path == Forward`); `PassChain::canExpress(mode)` answers from the built picture
+  pass (`DrawKind::Scene`). A viewer asks the builder before a rebuild - asking the chain would mean building it, and
+  the build already restates the view's rows - and the ribbon asks the chain. `T14`
+  (`PassChainTest.TheBuildersModeAnswerAgreesWithTheChainItBuilds`) ties the two answers together.
+- **Trap found on the way**: `BuiltinPipeline.hpp` still carried a doc block for the deleted `effectivePath` (teaching
+  "a Deferred request carrying a non-Lit mode is built forward"), `ShadingMode.hpp` and `graphics-rendering.md` §2.7
+  still said the mode decides the shadow pass, and `appfw-render-surface.md` §2.2 still called the withdrawn
+  `setViewerOptions`. Since `B4` a mode never decides a pass set: a chain styled Unlit keeps its declared map and does
+  not sample it. Grep a retired symbol in `src/` and `.ai/design/` after every rename - the code compiled the whole
+  time.
+

@@ -200,9 +200,9 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      *   (second caster / point caster / nothing to shade / transparent scene). Reporting a request the picture itself
      *   switched off would tell the host its picture differs from the one it asked for.
      * - IT DOES NOT DEPEND ON THE SHADING MODE (`B4`): whether the map has a reader is a STYLE question - a mode with
-     *   no light term simply does not sample what this recipe declared. Letting the mode decide the pass set made a
-     *   style field structural, which is what the request-to-path repair (`effectivePath`) existed to paper over. The
-     *   cost is stated rather than hidden: a chain styled Unlit keeps rendering its declared shadow map for nothing.
+     *   no light term simply does not sample what this recipe declared, so a chain styled Unlit keeps rendering its
+     *   declared shadow map for nothing. Letting the mode decide the pass set would make a style field structural,
+     *   which is the defect a style change never rebuilding exists to rule out (see ViewStyle).
      * - It is a BUILD decision: a shadow map is a declared INPUT of the pass that samples it, so switching it is a
      *   recipe change, not a live toggle (see PassChain::setPassEnabled's leaf-pass rule).
      */
@@ -369,20 +369,26 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      */
     [[nodiscard]] static intrusive_ptr<PassChain> build(raw_ptr<RenderEngine> engine, const BuiltinPipelineDesc& desc, const void* owner = nullptr);
 
-    /** @brief The chain a build with @p desc assembles, given what the requested mode needs.
+    /**
+     * @brief Answers whether a chain BUILT from @p desc can express @p mode (see PassChain::canExpress).
      *
      * @details
-     * - A shading mode is a GEOMETRY-stage override, and a Deferred picture comes out of a fullscreen lighting pass
-     *   that has no geometry left to shade - so a non-Lit mode can only be expressed by the FORWARD chain, and a
-     *   Deferred request carrying one is built forward for it (the requested path in @p desc is untouched: switching
-     *   back to Lit builds deferred again).
-     * - Public because it is the rule a host reasons about: `desc.path` is what a host ASKS for, this is what it
-     *   gets, and a chain a build produced answers which one it is through its own structure (its picture pass is a
-     *   scene pass, or a full-screen one).
+     * - THE DESCRIPTION-SIDE ASK (`G1`): a caller that has to refuse a request before anything is replaced cannot ask
+     *   a chain it has not built yet - and asking by building would already have restated the scope's rows. So the
+     *   builder answers for the shape it assembles, while `PassChain::canExpress` answers for the chain that build
+     *   produced. ONE RULE, TWO DOORS: they are the same predicate about the same picture pass, and a test ties them
+     *   together so they cannot drift.
+     * - THE RULE IS THE PICTURE PASS' (`D9`): a mode other than `Lit` is a per-geometry program override, so it lands
+     *   on the pass that walks geometry (see PassChain::setPicturePass). A FORWARD picture always has one; a DEFERRED
+     *   picture is a full-screen shading of a G-buffer with no geometry left to shade, so only `Lit` - the absent
+     *   override - is expressible there. A multisampled forward picture bakes and presents through a copy, but its
+     *   PICTURE is still the content pass, so its answer is the forward one.
      *
-     * @param desc The request.
-     * @return The chain the build assembles.
+     * @param desc The request a build would assemble.
+     * @param mode Mode to test.
+     * @return true when a chain built from @p desc can be drawn in @p mode.
      */
+    [[nodiscard]] static bool canExpress(const BuiltinPipelineDesc& desc, ShadingMode mode) noexcept;
 
     /**
      * @brief Installs the environment the chain's background samples (see BackgroundOptions).

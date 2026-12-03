@@ -1,12 +1,14 @@
 #include <vine/appfw/gui/Viewer.hpp>
 
 #include <utility>
+#include <vector>
 
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/RenderArea.hpp>
+#include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/SceneView.hpp>
 
 VN_APPFWGUI_NS_BEGIN
@@ -126,7 +128,14 @@ struct Viewer::Impl {
     }
 
     /**
-     * @brief States @p wanted on @p chain: one declaration diff per field, never a build.
+     * @brief States @p wanted on @p chain_to_style: the fields that DIFFER, as one plan, and never a build.
+     *
+     * @details
+     * - WHAT ALREADY IS WHAT THE STYLE SAYS IS NOT RESTATED: a host may call setStyle on every refresh (a model
+     *   change, a widget repaint), and a rebuild replays a style the fresh chain may already mean - so the statement
+     *   is the diff, and an equal style commits nothing at all.
+     * - THE DIFF IS ONE PLAN (`G4` / `G10`): the picture's mode and each declared overlay's enabled flag are stated
+     *   together (see PassChain::restyle), so a refusal leaves the picture as it was instead of half styled.
      *
      * @param chain_to_style The live chain (or the freshly built one, before it is adopted).
      * @param wanted   The style to state.
@@ -135,28 +144,34 @@ struct Viewer::Impl {
      */
     bool styleChain(vn::graphics::PassChain& chain_to_style, const ViewStyle& wanted, const bool remember)
     {
-        // THE ASK FIRST: a mode this picture cannot express refuses the WHOLE statement, so a refused style leaves
-        // every field (an overlay's visibility included) as it was.
-        if (!chain_to_style.canExpress(wanted.mode)) {
-            return false;
+        const bool mode_changes = chain_to_style.shadingMode() != wanted.mode;
+
+        std::vector<vn::graphics::PassDesc> rows;
+        const auto overlay_row = [&chain_to_style, &rows](const char8_t* role_name, const bool show) {
+            // An overlay's visibility is its LEAF pass' enabled flag, and a style fact for an overlay this recipe does
+            // not declare is remembered rather than reported: it applies again when the overlay comes back (`N12`).
+            vn::graphics::RenderPass* const pass = chain_to_style.pass(String(role_name));
+            if (pass == nullptr || pass->isEnabled() == show) {
+                return; // not declared by this recipe, or already what the style says
+            }
+            vn::graphics::PassDesc desc = pass->declaration();
+            desc.enabled                = show;
+            rows.push_back(std::move(desc));
+        };
+        overlay_row(vn::graphics::BuiltinPipeline::kGizmoRole, wanted.show_gizmo);
+        overlay_row(vn::graphics::BuiltinPipeline::kStatsRole, wanted.show_stats);
+
+        if (!mode_changes && rows.empty()) {
+            if (remember) {
+                style = wanted;
+            }
+            return true;
         }
-        if (!chain_to_style.setShadingMode(wanted.mode)) {
-            return false;
-        }
-        // An overlay's visibility is its LEAF pass' enabled flag, and a style fact for an overlay this recipe does not
-        // declare is remembered rather than reported: it applies again when the overlay comes back (`N12`).
-        const String gizmo(vn::graphics::BuiltinPipeline::kGizmoRole);
-        if (chain_to_style.pass(gizmo) != nullptr && !chain_to_style.setPassEnabled(gizmo, wanted.show_gizmo)) {
-            return false;
-        }
-        const String stats(vn::graphics::BuiltinPipeline::kStatsRole);
-        if (chain_to_style.pass(stats) != nullptr && !chain_to_style.setPassEnabled(stats, wanted.show_stats)) {
-            return false;
-        }
-        if (remember) {
+        const bool stated = mode_changes ? chain_to_style.restyle(wanted.mode, rows) : chain_to_style.restate(rows);
+        if (stated && remember) {
             style = wanted;
         }
-        return true;
+        return stated;
     }
 
     /**
@@ -167,13 +182,6 @@ struct Viewer::Impl {
     bool rebuild()
     {
         if (engine == nullptr || view == nullptr) {
-            return false;
-        }
-
-        // THE PAIR IS CHECKED BEFORE ANYTHING IS REPLACED: a Deferred picture has no geometry pass, so a non-Lit mode
-        // is not expressible - and a build followed by a refusal would leave half a statement behind.
-        if (style.mode != vn::graphics::ShadingMode::Lit && recipe.path != vn::graphics::ShadingPath::Forward) {
-            reportIncoherent(recipe.path);
             return false;
         }
 
@@ -188,6 +196,15 @@ struct Viewer::Impl {
         desc.fps.pixel_ratio                   = ratio;
         desc.camera                            = view->camera();
         desc.content                           = view->scene();
+
+        // THE PAIR IS CHECKED BEFORE ANYTHING IS REPLACED: a picture whose pass set leaves no geometry to shade cannot
+        // carry the current mode, and a build followed by that refusal would already have restated the VIEW's rows
+        // (the rebuild's scope). So the BUILDER answers for the description it is about to assemble - the description
+        // side of the rule `PassChain::canExpress` answers for a live chain (`D9`: one rule, not one per layer).
+        if (!vn::graphics::BuiltinPipeline::canExpress(desc, style.mode)) {
+            reportIncoherent(recipe.path);
+            return false;
+        }
 
         // THE VIEW IS THE SCOPE (`T94` / `T95`): a rebuild states the view's rows again, so the ones that survive are
         // updated in place (node and backend state kept) and the ones the new recipe dropped are removed.

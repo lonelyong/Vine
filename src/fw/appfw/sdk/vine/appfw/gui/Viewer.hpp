@@ -24,8 +24,8 @@ VN_APPFWGUI_NS_BEGIN
  *
  * One render area draws one picture (see RenderArea), and this is the object that turns "how the host wants it
  * drawn" into the chain that draws it. The request is TWO VALUES with two owners (`G14`): a `PipelineRecipe` decides
- * what the chain is made of (a change re-assembles it), a `ViewStyle` decides what its picture means (a change is one
- * declaration diff and never allocates). The aggregate `ViewerOptions` states both at construction and has no live
+ * what the chain is made of (a change re-assembles it), a `ViewStyle` decides what its picture means (a change states
+ * the fields that differ, as one plan, and never allocates). The aggregate `ViewerOptions` states both at construction and has no live
  * setter (`D13`) - `setRecipe` and `setStyle` are the two verbs, each stating its own cost.
  *
  * WHAT IT IS NOT. It is not an owner of the area's presentation: isActive() READS it (a pass a host declared there, a
@@ -85,9 +85,11 @@ class VN_APPFW_API Viewer {
      * @details
      * - IT IS A RESTATEMENT OF THE VIEW'S SCOPE (`T94`): the rows are updated in place and the ones the new recipe no
      *   longer names are removed (`T95`), so a row that survives keeps its node and everything the backend keyed by it.
-     * - THE PAIR IS VALIDATED FIRST: when the current style's mode cannot be expressed by the chain @p recipe
-     *   describes (`style.mode != Lit => recipe.path == Forward`), the call is refused BEFORE anything is replaced,
-     *   with the chain's own sentence. A refused call changes nothing - recipe, chain and style stay as they were.
+     * - THE PAIR IS VALIDATED FIRST: when the current style's mode cannot be expressed by the picture @p recipe
+     *   describes (`style.mode != Lit => recipe.path == Forward`), the call is refused BEFORE anything is replaced.
+     *   The ask is the BUILDER's (`BuiltinPipeline::canExpress`), not the chain's: asking the chain would mean building
+     *   it, and the build already restates this view's rows. A refused call changes nothing - recipe, chain and style
+     *   stay as they were.
      * - THE CURRENT STYLE IS REPLAYED on the new chain, so a rebuild never resets the picture the user set up.
      * - STATING THE SAME RECIPE IS NOTHING (`operator==`), including before the first attach.
      *
@@ -100,11 +102,12 @@ class VN_APPFW_API Viewer {
      * @brief States @p style on the live chain: the one non-allocating verb.
      *
      * @details
-     * - ONE DECLARATION DIFF per field: the picture pass' program override and polygon mode, and one leaf pass'
-     *   enabled flag per overlay. It never builds, registers a pass or allocates.
+     * - ONLY THE FIELDS THAT DIFFER, AS ONE PLAN: the picture pass' program override and polygon mode, and one leaf
+     *   pass' enabled flag per declared overlay (see PassChain::restyle). It never builds, registers a pass or
+     *   allocates.
      * - IT CAN BE REFUSED: the chain refuses a mode its picture pass cannot express (a full-screen picture has no
-     *   geometry to shade), and a declaration diff landing inside a frame is refused like every other shape change.
-     *   A refusal changes nothing.
+     *   geometry to shade), and a shape change landing inside a frame is refused like every other. A refusal changes
+     *   nothing - not even the fields stated beside the refused one.
      * - THROUGH A CHAIN THIS VIEWER DID NOT BUILD the change still lands - a mode is a chain property - but it is NOT
      *   remembered in this viewer's style: the host's picture is the host's, and the stored value keeps describing the
      *   picture this viewer built (`G1`; the defect the old `d->options.mode` write was).

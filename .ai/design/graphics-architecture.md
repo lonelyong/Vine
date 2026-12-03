@@ -373,10 +373,10 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 | # | Feature | Notes |
 |---|---|---|
-| F9 | Building a chain | `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`: the built-in recipe - it states its passes on a `PassChain` and returns the handle. The request carries the structural choice (`path`), the viewing mode, the background, `shadows` (does this picture show them) and `samples` (forward only; see `graphics-rendering.md` 2.7 / 2.17). `PassChain` itself is composed by the host. |
+| F9 | Building a chain | `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`: the built-in recipe - it states its passes on a `PassChain` and returns the handle. The request carries the structural choice (`path`), the background, `shadows` (does this picture show them) and `samples` (forward only; see `graphics-rendering.md` 2.7 / 2.17). A shading mode is a STYLE, never a request field: what the built picture can express is asked of the description (`BuiltinPipeline::canExpress`) or of the chain (`PassChain::canExpress`) - one rule, two doors. `PassChain` itself is composed by the host. |
 | F10 | Unregistration | Chain destruction hands the registered passes back to the engine; the engine dies first ⇒ the handle is invalid and the chain idles. |
 | F11 | Picture facts | `draws(scene)` / `presentingPass()` / `picturePass()` / `target(name)` (a recipe's names are its public constants: `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`). |
-| F12 | Runtime switches | `setShadingMode` / `setPassEnabled(role, on)` (a LEAF pass: an overlay, a background) / `resize`. A structural pass is chosen by the recipe's request value, never switched (`G1` / `G10`). |
+| F12 | Runtime switches | `setShadingMode` / `restyle(mode, rows)` (a whole style: the mode and the rows stated beside it, ONE plan) / `setPassEnabled(role, on)` (a LEAF pass: an overlay, a background) / `resize`. A structural pass is chosen by the recipe's request value, never switched (`G1` / `G10`). |
 | F13 | overlay | role + content object + pass, one row; `pass(role)` / `overlayContent(role)`; a third overlay changes no class. |
 | F14 | Composition | `addPass` / `addOverlay` / `apply` / `setWindowPass` / `setPicturePass` / `addTarget` / `addOwnedScene` / `rebindContent`: a host builds and maintains its own chain without the recipe. Every registration is a DECLARATION and `apply()` is the chain's only commit. |
 
@@ -444,9 +444,11 @@ state of its own.
 | `rebindContent(previous, replacement)` | Restates every pass that draws that content |
 | `isValid()` / `draws(scene)` | Whether the engine is alive / whether this chain draws that scene |
 | `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit |
-| `setShadingMode()` / `canExpress(mode)` / `shadingMode()` | What the picture means, and the ASK that says whether this chain can say it (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
+| `setShadingMode()` / `restyle(mode, rows)` / `canExpress(mode)` / `shadingMode()` | What the picture means, how a mode and the rows beside it are stated as ONE plan, and the ASK that says whether this chain can say it (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
+| `restate(desc)` / `restate(descs)` | State one or several of this chain's rows as one plan: all or nothing, and the table follows only a shape the engine took |
 | `pass(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup and the switch over a leaf pass |
 | `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
+| `BuiltinPipeline::canExpress(desc, mode)` | The description-side ask: whether a chain built from `desc` can express `mode` (the same rule `PassChain::canExpress` reads off the built picture pass) |
 | `BuiltinPipeline::kMainRole` / `kShadowRole` / `kTransparentRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
 | `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together) |
 

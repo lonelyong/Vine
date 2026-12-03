@@ -158,3 +158,5 @@ vk.target.claim_conflict                  — another frame driver holds this ta
 
 # --- host layer (see DiagnosticOrigin): a finding the layer above injects through the engine ---
 appfw.viewer.foreign_view     — a view bound to another engine cannot draw this viewer's area: it was refused
+appfw.viewer.picture_not_mine — a recipe verb was refused: this area's picture is a host's (a declared pass or an adopted chain)
+appfw.viewer.incoherent_request — the request and the current style disagree about what the picture can express: nothing changed

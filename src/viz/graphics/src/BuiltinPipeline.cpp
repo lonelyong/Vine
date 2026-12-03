@@ -362,8 +362,8 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
     //
     //   1. the chain builds ONE map, so a SECOND caster has none (by design, see graphics-rendering.md N8);
     //   2. a POINT light cannot be put in that map at all: it needs six faces of one (backlog S6);
-    //   3. a path with no lit shading to shadow - the host's own lighting program, or a mode that does not shade
-    //      (shadowCaster reads the mode) - builds no pass even for the first caster;
+    //   3. the shading is the HOST'S (a Deferred request carrying its own lighting program): the map would be a pass
+    //      nothing samples, so the first caster gets none;
     //   4. a caster of the TRANSPARENT scene: the map is rendered from the opaque content, so blended content is
     //      shadowed by it and cannot cast into it.
     //
@@ -411,8 +411,8 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
     if (buildable > shadows_built_) {
         const std::string unbuilt = std::to_string(buildable - shadows_built_);
         if (shadows_built_ == 0U) {
-            report(unbuilt + " shadow-casting light(s) have no shadow pass: this chain's path builds none (its"
-                             " lighting program is the host's, or its shading mode has nothing to shade from). See"
+            report(unbuilt + " shadow-casting light(s) have no shadow pass: this picture supplies its own lighting"
+                             " program, so a map it would not shade with was not built. See"
                              " .ai/design/graphics-rendering.md §2.7");
         }
         else {
@@ -452,16 +452,13 @@ namespace
  * A PICTURE THAT SHOWS NO SHADOWS NOMINATES NOBODY (BuiltinPipelineDesc::shadows): the pass would have no reader, so
  * the flag is read HERE - the one place a caster is chosen - rather than at each of the two paths that call this.
  *
- * AND A MODE WITH NO LIGHT TERM HAS NO READER EITHER: the map scales N.L, and Unlit / Normals / Wireframe draw the
- * picture without one - so those build no pass and no map is rendered for content nobody shades (the report at the end
- * of build() says so under its "nothing to shade from" reason). Switching such a chain to Lit later is a live override
- * by design, and it shades with `params.x = 0` (the content set binds the backend's fallback map) - an unshadowed
- * picture, which is what the chain was BUILT for: rebuild with the mode to get the map.
+ * THE MODE IS NOT READ (`B4`): whether the map has a reader is a STYLE question (see ViewStyle), so a chain styled
+ * Unlit keeps the map this chose and simply does not sample it - styling it back to Lit is a live override, and the
+ * map it then shades with was never rebuilt.
  *
- * @param request The build's request (its content is scanned; its shadows flag and its mode decide whether at all).
- * @return A strong handle to the light that casts the shadow, or null when the content asks for none
- *         (or the picture shows none, or draws none): the shadow map states whose it is (RenderTarget::setShadowOf) and
- *         therefore holds it.
+ * @param request The build's request (its content is scanned; its `shadows` flag decides whether at all).
+ * @return A strong handle to the light that casts the shadow, or null when the content asks for none or the picture
+ *         shows none: the shadow map states whose it is (RenderTarget::setShadowOf) and therefore holds it.
  */
 intrusive_ptr<const Light> shadowCaster(const BuiltinPipelineDesc& request)
 {
@@ -974,6 +971,16 @@ intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, co
     // A FRESH CHAIN IS LIT AND SHOWS ITS OVERLAYS: the shaded look is the request half's (ViewStyle), applied after
     // the build by whoever owns the picture, so the builder never has to know what a mode means (`B4`).
     return chain;
+}
+
+bool BuiltinPipeline::canExpress(const BuiltinPipelineDesc& desc, ShadingMode mode) noexcept
+{
+    // THE PICTURE PASS IS THE PASS THAT WALKS GEOMETRY, and this is the description-side reading of the same fact
+    // PassChain::canExpress reads off the built node: the forward path builds a SCENE pass as its picture (the
+    // multisampled one states its content pass explicitly - see buildForwardPath), while the deferred path's picture
+    // is the full-screen lighting result or its composite copy, and a full-screen pass carries the absent override
+    // (Lit) and nothing else. A test builds both paths and requires the two answers to agree for every mode.
+    return mode == ShadingMode::Lit || desc.path == ShadingPath::Forward;
 }
 
 VN_GRAPHICS_NS_END

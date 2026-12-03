@@ -43,7 +43,7 @@ Each of them needs a stated rule rather than a timer — a moment guessed by a r
 ### 2.2 Construction only assembles
 
 When `new RenderControl()` returns: the engine, view, viewer and diagnostic routing exist; **no backend is chosen and nothing is attached**; `state()==Pending`, `engine()->device()==nullptr`, and there is no pass or chain.
-That way `engine()->setDevice()`, `viewer()->setViewerOptions()` (or the host's own `view()->setChain()`) and the content assembly all run synchronously before the first attach, with **zero rebuilds**.
+That way `engine()->setDevice()`, `viewer()->setRecipe(...)` / `setStyle(...)` (or the host's own `view()->setChain()`) and the content assembly all run synchronously before the first attach, with **zero rebuilds**.
 
 ### 2.3 The two attach entries
 
