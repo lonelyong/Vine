@@ -954,7 +954,7 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, intrusive_ptr<CubeMap> 
     // Read BEFORE the handle is moved into the scene: the answer is what this call states about the pass.
     const bool draws = map != nullptr;
     backdrop->setEnvironment(std::move(map));
-    return chain.setPassEnabled(String(kBackgroundRole), draws);
+    return chain.setPassEnabled(String(kBackgroundRole), draws).applied();
 }
 
 intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, const BuiltinPipelineDesc& desc, const void* owner)
@@ -966,7 +966,7 @@ intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, co
     if (chain == nullptr) {
         return nullptr;
     }
-    if (!chain->apply()) {
+    if (!chain->apply().applied()) {
         return nullptr;
     }
     // A FRESH CHAIN IS LIT AND SHOWS ITS OVERLAYS: the shaded look is the request half's (ViewStyle), applied after

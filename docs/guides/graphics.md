@@ -640,7 +640,7 @@ hud.depth_policy  = DepthPolicy::TestAndWrite; // 所以三根轴像实体一样
 // 登记是**声明**：加叠层也是往链的同一张行表里放一行，由下表这次 apply 一起提交
 // （所以叠层可以读后面那条 pass 发布的名字）。
 pipeline->addOverlay(u8"gizmo", gizmo.get(), hud);
-pipeline->apply();
+(void)pipeline->apply();
 
 return pipeline;
 ```
@@ -1343,7 +1343,7 @@ pipeline->addOverlay(
         corner_readout->onSurfaceResized(w, h);
         return corner_readout->boxViewport();
     });
-pipeline->apply();                                 // 一次提交：链的每一行一起生效
+(void)pipeline->apply();                           // 一次提交：链的每一行一起生效
 
 pipeline->pass(vn::String(u8"corner"));            // 画它的那条 pass
 pipeline->overlayContent(vn::String(u8"corner"));  // 内容对象（裸指针，要类型就 obj_cast）

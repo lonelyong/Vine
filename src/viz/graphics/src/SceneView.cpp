@@ -221,45 +221,57 @@ intrusive_ptr<Scene> SceneView::scene() const
     return scene_;
 }
 
-void SceneView::setScene(intrusive_ptr<Scene> scene)
+SceneBindOutcome SceneView::setScene(intrusive_ptr<Scene> scene)
 {
     if (scene_ == scene) {
-        return;
+        return SceneBindOutcome{ SceneBindOutcome::Status::Bound };
     }
-    intrusive_ptr<Scene> previous = scene_;
-    scene_                        = std::move(scene);
+    // THE CHAIN GOES FIRST: a scene the chain refused must not become the view's statement, or `scene()` and
+    // `chain()->draws(scene())` would name different pictures until the next scene change (see SceneBindOutcome).
     // The adopted chain was built for the scene that was current then, and a pass' content is bound to the pass, not
     // to this view: without re-binding EVERY pass that names it the view would keep drawing the replaced scene - and
     // only part of it, because a baked picture draws the content far below its presenting pass (see
     // PassChain::rebindContent). Re-binding the presenting pass alone is the defect this replaces.
-    if (pipeline_ != nullptr && previous != nullptr) {
+    if (pipeline_ != nullptr && scene_ != nullptr) {
         if (raw_ptr<RenderEngine> engine = engine_.get(); engine != nullptr) {
-            // A BIND IS A SHAPE CHANGE, so a frame being recorded refuses it (see ContentBindOutcome and C20).
+            // A BIND IS A SHAPE CHANGE, so a frame being recorded refuses it (see ChainOutcome and C20).
             // THE RULE'S OWN REMEDY IS TAKEN HERE, at the one place a host arrives by (the same way a resize
             // waits out the frame it cannot apply a plan into): wait the frame out and bind once more. Bounded,
             // because this runs on the application thread, and normally already done - an inline engine, or a
             // threaded one between frames, refuses nothing.
-            bool rebound = pipeline_->rebindContent(previous.get(), scene_);
-            if (!rebound) {
+            ChainOutcome rebound = pipeline_->rebindContent(scene_.get(), scene);
+            if (rebound.refused() && rebound.refusal == PlanRefusal::Busy) {
                 (void)engine->waitForFrame(std::chrono::milliseconds(250));
-                rebound = pipeline_->rebindContent(previous.get(), scene_);
+                rebound = pipeline_->rebindContent(scene_.get(), scene);
             }
-            if (!rebound && content_bind_.shouldReport()) {
-                // Still recording after the wait: the picture really does keep the OLD scene, so say that here
-                // instead of letting checkChainContent read it as "the chain was built for other content".
-                engine->reportEngineProblem(
-                    detail::engineProblem(u8"engine.view.content_not_bound",
-                                          vn::graphics::DiagnosticCategory::ContentSkipped,
-                                          u8"this view's scene could not be rebound on its chain: a frame was being recorded when the"
-                                          u8" rebind was asked for, and another one after waiting for it - the view keeps drawing the"
-                                          u8" previous scene. Set the scene between frames (wait for them with"
-                                          u8" RenderEngine::waitForFrame)"));
+            if (!rebound.applied()) {
+                if (content_bind_.shouldReport()) {
+                    // The scene was NOT changed, so say that here instead of letting checkChainContent read a torn
+                    // state - and name the reason the chain answered, because the two ask for different moves.
+                    if (rebound.invalid()) {
+                        engine->reportEngineProblem(
+                            detail::engineProblem(u8"engine.view.content_not_bound",
+                                                  vn::graphics::DiagnosticCategory::ContentSkipped,
+                                                  u8"this view's scene was not changed: its chain refused the rebind because the shape"
+                                                  u8" is invalid (see the chain's own report). The view keeps the previous scene;"
+                                                  u8" repair the chain's declarations and call setScene again"));
+                    }
+                    else {
+                        engine->reportEngineProblem(
+                            detail::engineProblem(u8"engine.view.content_not_bound",
+                                                  vn::graphics::DiagnosticCategory::ContentSkipped,
+                                                  u8"this view's scene was not changed: its chain could not be rebound while a frame"
+                                                  u8" was being recorded, and another one after waiting for it. The view keeps the"
+                                                  u8" previous scene; retry between frames (wait for them with"
+                                                  u8" RenderEngine::waitForFrame)"));
+                    }
+                }
+                return SceneBindOutcome{ SceneBindOutcome::Status::NotBound, rebound };
             }
-            else if (rebound) {
-                content_bind_.rearm(); // the wire is right again: a later refusal is a new episode
-            }
+            content_bind_.rearm(); // the wire is right again: a later refusal is a new episode
         }
     }
+    scene_ = std::move(scene);
     // A scene-aware manipulator (the lazily created orbit default) holds a
     // NON-OWNING pointer to the scene it was given, for ray picking and
     // fitToScreen(). Re-point it, or it would keep navigating the replaced
@@ -271,6 +283,7 @@ void SceneView::setScene(intrusive_ptr<Scene> scene)
     // Rebinding may have been exactly what the adopted chain drew: the wire is right again, so a later break is a
     // new episode (see checkChainContent).
     checkChainContent();
+    return SceneBindOutcome{ SceneBindOutcome::Status::Bound };
 }
 
 raw_ptr<CameraManipulator> SceneView::manipulator()

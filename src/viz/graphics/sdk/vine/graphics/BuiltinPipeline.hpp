@@ -315,7 +315,7 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
  *   can address what the recipe built instead of string-matching it.
  * - A host that wants its own composition does not come here: it states its passes on a PassChain (addPass / apply)
  *   or through RenderEngine::applyPlan. This type exists because the two shipped pictures are products - what
- *   ViewerOptions::path selects and what the Render tab shows - not because composition needs a recipe.
+ *   PipelineRecipe::path selects and what the Render tab shows - not because composition needs a recipe.
  * - Structural passes (shadow, G-buffer, lighting, background, present) are chosen by a DIFFERENT REQUEST VALUE, never
  *   by a switch: they are declared consumers of each other, and disabling a producer would leave its consumer bound
  *   to a pass that no longer runs.

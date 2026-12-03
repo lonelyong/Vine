@@ -1,6 +1,7 @@
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Capabilities.hpp>
 #include <vine/graphics/FrameDescription.hpp>
+#include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/PassDesc.hpp>
 #include <vine/graphics/Plan.hpp>
 #include <vine/graphics/PresentTarget.hpp>
@@ -656,6 +657,41 @@ TEST(PlanTest, ABusyEngineRefusesThePlanInsteadOfBlamingItsShape)
     EXPECT_EQ(engine->passCount(), 1u) << "the whole-session form replaced main with hud";
     EXPECT_NE(engine->pass(String(u8"hud")), nullptr);
 
+    engine->setFrameThreading(FrameThreading::Inline);
+}
+
+/*
+ * @brief A chain commit inside a frame answers Busy, not a bare false.
+ *
+ * A chain's live edit is one plan scoped to the chain (`PassChain::commit`), so it meets the same busy window as
+ * `applyPlan`: a frame being recorded refuses it, and the caller has to know that the SAME call works between
+ * frames rather than that its shape is wrong. The answer carries the reason and an empty problem list.
+ */
+TEST(PlanTest, AChainCommitInsideAFrameAnswersBusyInsteadOfBareFalse)
+{
+    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto camera = vn::make_intrusive<Camera>();
+    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    ASSERT_TRUE(chain->addPass(namedPass(u8"main", colourTarget(), 0, camera), String(u8"main_role")));
+    ASSERT_TRUE(chain->apply().applied());
+
+    engine->setFrameThreading(FrameThreading::EngineThread);
+    backend->arm();
+    ASSERT_TRUE(engine->frame().submitted());
+    backend->waitEntered();
+
+    const ChainOutcome busy = chain->setPassEnabled(String(u8"main_role"), false);
+    EXPECT_TRUE(busy.refused()) << "a commit inside a frame answers the reason, not only no";
+    EXPECT_EQ(busy.refusal, PlanRefusal::Busy);
+    EXPECT_TRUE(busy.problems.empty()) << "busy is not a shape defect";
+
+    backend->release();
+    ASSERT_TRUE(engine->waitForFrame());
+    EXPECT_TRUE(chain->setPassEnabled(String(u8"main_role"), false).applied()) << "the same commit works between frames";
     engine->setFrameThreading(FrameThreading::Inline);
 }
 

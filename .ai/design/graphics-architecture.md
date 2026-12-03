@@ -53,6 +53,10 @@ It satisfies `G1` / `G4`; for `G1` it gives up "one instance, several contents".
 refused while a frame records - the same gate `applyPlan` takes, see `graphics-threading.md` 2.18),
 `frame()`'s `FrameCallOutcome` answers only Ran / Submitted (`NotReady` + `EngineNotReadyReason` is a precondition, not a frame ending),
 `prepare()` reuses the same `EngineNotReadyReason`.
+`PassChain`'s commit verbs (`apply` / `restate` / `rebindContent` / `restyle` / `setShadingMode` / `setPassEnabled`) return the five-state
+`ChainOutcome` (`Applied` / `NotStated` / `CannotExpress` / `Invalid` + problems / `Refused` + `PlanRefusal`), so a chain edit answers the
+same question at the level the host called it; `SceneView::setScene` returns `SceneBindOutcome` (`Bound` / `NotBound` + the chain's
+`ChainOutcome`), because the view commits the scene only after its chain took it.
 Why: a silent no-op lets the host take "did not take effect" for "took effect"; the return value is the only answer the call site can judge by. Boundary: `removePass` stays idempotent and returns nothing —
 removing an unregistered pass and removing an already removed pass are the same result. The take-back answers nothing either, and it NEVER fails: a
 take-back that meets a recording frame is accepted and deferred (`graphics-threading.md` 2.19 / C24), because its caller
@@ -434,7 +438,9 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 ### 4.3 `PassChain` and `BuiltinPipeline`
 
 `PassChain` is the chain a host composes; `BuiltinPipeline` is the two built-in recipes over it and keeps no runtime
-state of its own.
+state of its own. `addPass` / `addOverlay` answer whether the declaration was taken; the commit verbs (`apply` /
+`restate` / `rebindContent` / `restyle` / `setShadingMode` / `setPassEnabled`) answer `ChainOutcome` (see 2.7), so a
+refusal's reason is part of the call's answer, not only its diagnostic.
 
 | Interface | Purpose |
 |---|---|
@@ -460,7 +466,7 @@ state of its own.
 
 | Interface | Purpose |
 |---|---|
-| `SceneView::setEngine()` / `setScene()` / `setCamera()` | Binding |
+| `SceneView::setEngine()` / `setScene()` / `setCamera()` | Binding; `setScene()` answers `SceneBindOutcome` and commits only after its chain re-binds (2.7) |
 | `SceneView::setChain()` / `chain()` | Adopt the recipe |
 | `SceneView::presentingPass()` | Forward the surface's question |
 | `SceneView::resize()` / `addSurfaceResizeHandler()` | Follow the size |

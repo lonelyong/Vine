@@ -74,7 +74,7 @@ class Scene;
  * hud.content = intrusive_ptr<Scene>(fps->content());
  * hud.viewport = fps->boxViewport(); hud.clear_enabled = false; hud.depth_policy = DepthPolicy::Disabled;
  * chain->addOverlay(u8"stats", fps.get(), hud);    // the layout below keeps it alive
- * chain->apply();                              // ...and one commit states every row of the chain
+ * (void)chain->apply();                              // ...and one commit states every row of the chain
  * \endcode
  */
 class VN_GRAPHICS_API FpsOverlay : public Object, public RefCounted<FpsOverlay>, public FrameUpdate {

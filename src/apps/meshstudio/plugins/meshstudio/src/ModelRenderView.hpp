@@ -84,7 +84,7 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
   public:
     void apply() override
     {
-        inner_->apply();
+        (void)inner_->apply();
     }
 
     bool fitToScreen() override

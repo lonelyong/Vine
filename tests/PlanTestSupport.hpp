@@ -191,7 +191,7 @@ inline bool restatePassForTest(vn::graphics::PassChain& chain, vn::raw_ptr<vn::g
     }
     vn::graphics::PassDesc desc = pass->declaration();
     std::forward<Edit>(edit)(desc);
-    return chain.restate(desc);
+    return chain.restate(desc).applied();
 }
 
 /**

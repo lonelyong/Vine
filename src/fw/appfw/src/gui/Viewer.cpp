@@ -167,7 +167,7 @@ struct Viewer::Impl {
             }
             return true;
         }
-        const bool stated = mode_changes ? chain_to_style.restyle(wanted.mode, rows) : chain_to_style.restate(rows);
+        const bool stated = (mode_changes ? chain_to_style.restyle(wanted.mode, rows) : chain_to_style.restate(rows)).applied();
         if (stated && remember) {
             style = wanted;
         }

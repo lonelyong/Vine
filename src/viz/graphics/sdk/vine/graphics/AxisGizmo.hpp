@@ -50,7 +50,7 @@ inline constexpr int kAxisGizmoBoxSize = 128;
  * hud.clear_depth     = true;                      // ...and the depth inside the box is the marker's own
  * hud.depth_policy      = DepthPolicy::TestAndWrite;   // so the arrows occlude each other like solids
  * chain->addOverlay(u8"gizmo", gizmo.get(), hud);   // the layout below keeps it alive
- * chain->apply();                              // ...and one commit states every row of the chain
+ * (void)chain->apply();                              // ...and one commit states every row of the chain
  * \endcode
  */
 class VN_GRAPHICS_API AxisGizmo : public Object, public RefCounted<AxisGizmo>, public FrameUpdate {

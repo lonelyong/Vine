@@ -2,6 +2,7 @@
 #include "graphics_global.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <span>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "PassDesc.hpp"
 #include "PassRegistry.hpp"
 #include "PassStage.hpp"
+#include "Plan.hpp"
 #include "ReportOnce.hpp"
 #include "Scene.hpp"
 #include "ShaderProgram.hpp"
@@ -32,6 +34,87 @@ class RenderEngine;
 class RenderPass;
 class RenderTarget;
 class Scene;
+
+/**
+ * @brief What one chain commit answered: applied, a name this chain does not state, a style it cannot express,
+ *        or the engine's own problem / refusal answer.
+ *
+ * @details
+ * - FIVE MUTUALLY EXCLUSIVE ANSWERS (`G4`), because each asks for a different move: #Status::Applied is done;
+ *   #Status::NotStated means the call named a row this chain does not own (edit it through
+ *   RenderEngine::applyPlan's scoped form instead); #Status::CannotExpress means the picture pass cannot mean the
+ *   requested style; #Status::Invalid carries the plan's problems; #Status::Refused is the between-frames rule and
+ *   the same call works later (see PlanRefusal).
+ * - THE ENGINE'S HALF IS NOT REPEATED: `problems` and `refusal` are the PlanResult fields the commit received, so
+ *   a caller reads the reason the engine already answered instead of a second diagnostic parse.
+ */
+struct VN_GRAPHICS_API ChainOutcome {
+    /**
+     * @brief The answer (see the struct's own note for what each one means).
+     */
+    enum class Status : std::uint8_t
+    {
+        Applied,       // The plan was valid and is now the engine's shape.
+        NotStated,     // A name this call states is not a row of this chain; nothing changed.
+        CannotExpress, // The chain's picture pass cannot mean the requested style; nothing changed.
+        Invalid,       // The plan has problems; nothing changed (see problems).
+        Refused,       // A precondition failed; nothing changed (see refusal).
+    };
+
+    Status                   status{ Status::Refused };     ///< Which answer this is.
+    std::vector<PlanProblem> problems;                      ///< The engine's problems when #status is #Status::Invalid.
+    PlanRefusal              refusal{ PlanRefusal::Busy };  ///< The failed precondition when #status is #Status::Refused.
+
+    /**
+     * @brief Gets whether the shape became the engine's.
+     *
+     * @return true when @ref status is #Status::Applied.
+     */
+    [[nodiscard]] bool applied() const noexcept
+    {
+        return status == Status::Applied;
+    }
+
+    /**
+     * @brief Gets whether the call named a row this chain does not state.
+     *
+     * @return true when @ref status is #Status::NotStated.
+     */
+    [[nodiscard]] bool notStated() const noexcept
+    {
+        return status == Status::NotStated;
+    }
+
+    /**
+     * @brief Gets whether the picture pass cannot mean the requested style.
+     *
+     * @return true when @ref status is #Status::CannotExpress.
+     */
+    [[nodiscard]] bool cannotExpress() const noexcept
+    {
+        return status == Status::CannotExpress;
+    }
+
+    /**
+     * @brief Gets whether the engine found problems in the plan (see @ref problems).
+     *
+     * @return true when @ref status is #Status::Invalid.
+     */
+    [[nodiscard]] bool invalid() const noexcept
+    {
+        return status == Status::Invalid;
+    }
+
+    /**
+     * @brief Gets whether a precondition refused the commit (see @ref refusal).
+     *
+     * @return true when @ref status is #Status::Refused.
+     */
+    [[nodiscard]] bool refused() const noexcept
+    {
+        return status == Status::Refused;
+    }
+};
 
 /**
  * @brief A group of passes registered as ONE scope, which a host can state and fill itself.
@@ -119,10 +202,10 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   edit is a restate() of one declaration.
      * - Idempotent: applying twice is the same shape.
      *
-     * @return true when the plan was applied; false when the engine is gone or the plan was refused (the reason is
-     *         reported through this chain's diagnostic route).
+     * @return What the commit did (see ChainOutcome): applied, a name this chain does not state, the engine's
+     *         problems, or the precondition that refused it (also reported through this chain's diagnostic route).
      */
-    bool apply();
+    [[nodiscard]] ChainOutcome apply();
 
     /** @brief Restates ONE of this chain's declarations (the explicit diff a live edit is).
      *
@@ -132,17 +215,17 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   whole shape again, so the engine validates the diff as one plan and the node keeps its identity (and every
      *   backend state keyed by it).
      * - THE ROW IS WRITTEN ONLY WHEN THE ENGINE TOOK IT (`G4`): the candidate shape is handed over first, so a refused
-     *   commit leaves this chain stating exactly the shape the engine holds - `false` means "nothing happened", and no
-     *   later, unrelated `apply()` can publish the change the caller was told had not been made.
-     * - A name this chain did not state answers false and changes nothing: a host that owns its own rows edits them
-     *   with `RenderEngine::applyPlan` (the scoped form) instead.
+     *   commit leaves this chain stating exactly the shape the engine holds - a non-applied answer means "nothing
+     *   happened", and no later, unrelated `apply()` can publish the change the caller was told had not been made.
+     * - A name this chain did not state answers `NotStated` and changes nothing: a host that owns its own rows edits
+     *   them with `RenderEngine::applyPlan` (the scoped form) instead.
      * - The chain uses it for its own live switches (a leaf pass' enabled flag, see setPassEnabled; and the shading
      *   mode), which is why a host and the chain change a pass the same way (see E-04).
      *
      * @param desc The declaration to state (its name is the row it replaces).
-     * @return true when the shape was applied; false when the row is not this chain's or the plan was refused.
+     * @return What the commit did (see ChainOutcome); `NotStated` when @p desc names no row of this chain.
      */
-    bool restate(const PassDesc& desc);
+    [[nodiscard]] ChainOutcome restate(const PassDesc& desc);
 
     /**
      * @brief States SEVERAL of this chain's declarations as ONE plan: either every one lands or none does.
@@ -152,14 +235,14 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   flag of each overlay row, so stating them one commit at a time would let a refusal land between two fields -
      *   a picture nobody described - and would apply this chain's whole plan once per field for nothing.
      * - ALL OR NOTHING, like the single-row form (`G4`): the rows are written only when the engine took the whole
-     *   shape, so `false` means "nothing happened", never "some of it did".
-     * - Every name must be a row of this chain. A set naming one it does not state answers false and changes nothing;
-     *   a host's own rows are edited through RenderEngine::applyPlan's scoped form instead.
+     *   shape, so a non-applied answer means "nothing happened", never "some of it did".
+     * - Every name must be a row of this chain. A set naming one it does not state answers `NotStated` and changes
+     *   nothing; a host's own rows are edited through RenderEngine::applyPlan's scoped form instead.
      *
-     * @param descs The declarations to state, each replacing the row of the same name (empty states nothing, true).
-     * @return true when the whole shape was applied; false when a name is not this chain's row or the plan was refused.
+     * @param descs The declarations to state, each replacing the row of the same name (empty states nothing).
+     * @return What the commit did (see ChainOutcome); `NotStated` when any name is not this chain's row.
      */
-    bool restate(std::span<const PassDesc> descs);
+    [[nodiscard]] ChainOutcome restate(std::span<const PassDesc> descs);
 
     /**
      * @brief States which pass presents the picture to the window, by NAME (applied with this chain's plan).
@@ -257,11 +340,11 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *
      * @param previous    The content the rows draw now (borrowed; must be the value they were declared with).
      * @param replacement What they draw from now on (null clears the binding).
-     * @return true when the rows now name @p replacement - including "no row named @p previous", which is nothing to
-     *         do rather than a failure; false only when the plan was refused (a frame being recorded, or an invalid
-     *         shape).
+     * @return What the commit did (see ChainOutcome): `Applied` when the rows now name @p replacement - including
+     *         "no row named @p previous", which is nothing to do rather than a failure; `NotStated` when @p previous
+     *         is null; otherwise the engine's answer (a frame being recorded, or an invalid shape).
      */
-    bool rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene> replacement);
+    [[nodiscard]] ChainOutcome rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene> replacement);
 
     /**
      * @brief Publishes the scenes this chain owns (see addOwnedScene).
@@ -408,14 +491,14 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   (see BuiltinPipelineDesc), not by this call (`G1` / `G10`).
      * - A row's EXISTENCE is the decision of whoever stated it (addPass / addOverlay); this is the runtime switch over
      *   that row - the pass' enabled flag, the one state a reader sees (see isPassEnabled).
-     * - A role this chain has no row for answers false and says so once per episode: a switch that silently did
-     *   nothing would leave a host believing the overlay was just hidden.
+     * - A role this chain has no row for answers `NotStated` and says so once per episode: a switch that silently
+     *   did nothing would leave a host believing the overlay was just hidden.
      *
      * @param role Role the pass is asked for by (see addPass / addOverlay).
      * @param on   True to draw it, false to skip it.
-     * @return true when this chain HAS that row (its pass is now enabled = @p on); false when it has none.
+     * @return What the commit did (see ChainOutcome); `NotStated` when this chain has no row for @p role.
      */
-    bool setPassEnabled(const String& role, bool on);
+    [[nodiscard]] ChainOutcome setPassEnabled(const String& role, bool on);
 
     /** @brief Gets whether the pass a role names is currently enabled (see setPassEnabled).
      *
@@ -464,16 +547,16 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   re-registered.
      * - A MODE IS A PER-GEOMETRY PROGRAM, so the picture pass has to walk geometry to mean anything: a full-screen
      *   picture (a deferred lighting pass, or a copy of a baked picture the host did not point setPicturePass at)
-     *   has none to shade, and the call answers false without changing anything. Such a picture states its mode
-     *   when it is assembled instead.
-     * - The false answer is reported once per episode, because a host that ignored it would be looking at a picture
-     *   that did not change and would call that "switched".
+     *   has none to shade, and the call answers `CannotExpress` without changing anything. Such a picture states its
+     *   mode when it is assembled instead.
+     * - The refusal is reported once per episode, because a host that ignored it would be looking at a picture that
+     *   did not change and would call that "switched".
      *
      * @param mode Mode to draw with.
-     * @return true when this chain's picture now means @p mode (its picture pass was overridden); false when its
-     *         picture pass cannot express it (nothing changed).
+     * @return What the commit did (see ChainOutcome); `CannotExpress` when the picture pass cannot mean @p mode
+     *         (nothing changed).
      */
-    bool setShadingMode(ShadingMode mode);
+    [[nodiscard]] ChainOutcome setShadingMode(ShadingMode mode);
 
     /**
      * @brief Answers whether this chain can express @p mode, WITHOUT changing anything.
@@ -506,9 +589,10 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *
      * @param mode What the picture is to mean (see ShadingMode).
      * @param rows The other declarations to state, each replacing the row of the same name (empty: the mode alone).
-     * @return true when the whole shape was applied; false when the mode cannot be expressed or the plan was refused.
+     * @return What the commit did (see ChainOutcome); `CannotExpress` when the picture pass cannot mean @p mode,
+     *         `NotStated` when a row is not this chain's.
      */
-    bool restyle(ShadingMode mode, std::span<const PassDesc> rows = {});
+    [[nodiscard]] ChainOutcome restyle(ShadingMode mode, std::span<const PassDesc> rows = {});
 
   private:
     /**
@@ -556,9 +640,9 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * - Every candidate names an existing row (checked before the plan is built); an empty set is `apply()`'s shape.
      *
      * @param replacements The candidate declarations, each replacing the row of the same name.
-     * @return true when the engine applied the plan; false when it is gone or refused it (reported here).
+     * @return What the commit did (see ChainOutcome); every refusal is also reported here.
      */
-    bool commit(std::span<const PassDesc> replacements);
+    ChainOutcome commit(std::span<const PassDesc> replacements);
 
     // The engine the passes were registered on, held strongly (see the class
     // comment). Declared with a forward declaration and destroyed by the

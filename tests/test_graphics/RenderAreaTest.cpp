@@ -407,7 +407,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
     {
         vn::graphics::PassDesc desc = window->declaration();
         desc.clear_enabled          = false;
-        ASSERT_TRUE(view->chain()->restate(desc));
+        ASSERT_TRUE(view->chain()->restate(desc).applied());
     }
     BuiltinPipelineDesc with_gizmo;
     with_gizmo.gizmo.source_camera = view->camera();

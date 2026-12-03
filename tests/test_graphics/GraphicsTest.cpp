@@ -5666,7 +5666,7 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
 
     // The view's content catches up with the chain it adopted (setScene rebinds the window pass): the wire is right,
     // so the next break is a NEW episode rather than the same silence.
-    view->setScene(third);
+    ASSERT_TRUE(view->setScene(third).bound());
     ASSERT_TRUE(view->chain()->draws(view->scene().get()));
 
     auto      fourth = intrusive_ptr<Scene>(new Scene());
@@ -5857,10 +5857,10 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
     ASSERT_NE(readout, nullptr);
 
     for (int i = 0; i < 10; ++i) {
-        EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, false));
+        EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, false).applied());
         EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
         EXPECT_FALSE(readout->isEnabled());
-        EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, true));
+        EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, true).applied());
         EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
         EXPECT_TRUE(readout->isEnabled());
     }
@@ -5873,7 +5873,7 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
     {
         PassDesc desc = readout->declaration();
         desc.enabled  = false;
-        ASSERT_TRUE(pipeline->restate(desc));
+        ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
@@ -5881,8 +5881,8 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
     auto              bare        = buildFor(*view, engine.get());
     const std::size_t diagnostics = engine->diagnosticCount();
     ASSERT_NE(bare, nullptr);
-    EXPECT_FALSE(bare->setPassEnabled(BuiltinPipeline::kStatsRole, true));
-    EXPECT_FALSE(bare->setPassEnabled(BuiltinPipeline::kGizmoRole, true));
+    EXPECT_FALSE(bare->setPassEnabled(BuiltinPipeline::kStatsRole, true).applied());
+    EXPECT_FALSE(bare->setPassEnabled(BuiltinPipeline::kGizmoRole, true).applied());
     EXPECT_EQ(engine->diagnosticCount(), diagnostics + 1u) << "one episode, one report (the second call is quiet)";
     EXPECT_FALSE(bare->isPassEnabled(BuiltinPipeline::kStatsRole));
 }
@@ -5904,7 +5904,7 @@ TEST(SceneViewViewportTest, AHiddenOverlayIsHiddenOnTheChainItWasStatedOnAndNowh
     ASSERT_NE(pipeline, nullptr);
     ASSERT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
-    EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, false));
+    EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, false).applied());
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
     ASSERT_NE(pipeline->pass(BuiltinPipeline::kStatsRole), nullptr);
     EXPECT_FALSE(pipeline->pass(BuiltinPipeline::kStatsRole)->isEnabled());
@@ -5942,8 +5942,8 @@ TEST(SceneViewViewportTest, AddingAnOverlayIsABuildOptionAndShowingItIsNot)
 
     // 从这里开始又是旗标了：再也不会建链。"还是同一条管线"不能拿地址比（放掉的那条会把内存还回去，下一条可能正好落在
     // 那个地址上 —— 弱身份断言就是这样错的），所以这里拿住句柄比对象。
-    EXPECT_TRUE(readout->setPassEnabled(BuiltinPipeline::kStatsRole, false));
-    EXPECT_TRUE(readout->setPassEnabled(BuiltinPipeline::kStatsRole, true));
+    EXPECT_TRUE(readout->setPassEnabled(BuiltinPipeline::kStatsRole, false).applied());
+    EXPECT_TRUE(readout->setPassEnabled(BuiltinPipeline::kStatsRole, true).applied());
     EXPECT_EQ(view->chain(), readout.get());
     EXPECT_EQ(engine->passCount(), 2u);
 }
@@ -5986,7 +5986,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
     {
         PassDesc desc      = window->declaration();
         desc.polygon_mode  = PolygonMode::Fill;
-        ASSERT_TRUE(pipeline->restate(desc));
+        ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->polygonModeOverride(), PolygonMode::Fill);
     engine->frame();
@@ -5997,7 +5997,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
     {
         PassDesc desc     = window->declaration();
         desc.polygon_mode.reset();
-        ASSERT_TRUE(pipeline->restate(desc));
+        ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->polygonModeOverride().has_value());
     engine->frame();
@@ -6043,7 +6043,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
     {
         PassDesc desc     = window->declaration();
         desc.point_size   = 6.0F;
-        ASSERT_TRUE(pipeline->restate(desc));
+        ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->pointSizeOverride(), 6.0F);
     engine->frame();
@@ -6054,7 +6054,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
     {
         PassDesc desc   = window->declaration();
         desc.point_size.reset();
-        ASSERT_TRUE(pipeline->restate(desc));
+        ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->pointSizeOverride().has_value());
     engine->frame();
@@ -6095,7 +6095,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
     {
         PassDesc desc   = window->declaration();
         desc.line_width = 5.0F;
-        ASSERT_TRUE(pipeline->restate(desc));
+        ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->lineWidthOverride(), 5.0F);
     engine->frame();
@@ -6105,7 +6105,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
     {
         PassDesc desc   = window->declaration();
         desc.line_width.reset();
-        ASSERT_TRUE(pipeline->restate(desc));
+        ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->lineWidthOverride().has_value());
     engine->frame();
@@ -6163,7 +6163,7 @@ TEST(SceneViewViewportTest, WireframeIsAnEdgePassWithTheUnlitColourAndNoRebuild)
     const std::size_t pass_count = engine->passCount();
     ASSERT_FALSE(window->polygonModeOverride().has_value());
 
-    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Wireframe));
+    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Wireframe).applied());
     EXPECT_EQ(view->chain(), pipeline.get()) << "换到线框不该重建管线";
     EXPECT_EQ(engine->passCount(), pass_count);
     ASSERT_TRUE(window->polygonModeOverride().has_value());
@@ -6173,7 +6173,7 @@ TEST(SceneViewViewportTest, WireframeIsAnEdgePassWithTheUnlitColourAndNoRebuild)
         << "线框用无光照的表面色（这就是 wireframe 的惯例：看结构，不看明暗）";
 
     // Back to Lit: BOTH overrides go away (and again with no rebuild).
-    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Lit));
+    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Lit).applied());
     EXPECT_EQ(view->chain(), pipeline.get());
     EXPECT_FALSE(window->polygonModeOverride().has_value());
     EXPECT_EQ(window->programOverride(), nullptr);
@@ -6200,7 +6200,7 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
     // The four modes are three overrides plus Lit - and every one of them is a PASS property: same chain, same
     // registered passes, so the switch costs an assignment instead of a build.
     for (const auto mode : { ShadingMode::Flat, ShadingMode::Unlit, ShadingMode::Normals, ShadingMode::Lit }) {
-        EXPECT_TRUE(pipeline->setShadingMode(mode));
+        EXPECT_TRUE(pipeline->setShadingMode(mode).applied());
         EXPECT_EQ(pipeline->shadingMode(), mode);
         EXPECT_EQ(view->chain(), pipeline.get()) << "换着色模式不该重建管线";
         EXPECT_EQ(engine->passCount(), pass_count) << "换着色模式不该动 pass 表";
@@ -6209,7 +6209,7 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
     }
 
     // ... and the override is a REAL program (a name the backend diagnostics can name), not an empty placeholder.
-    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Unlit));
+    EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Unlit).applied());
     ASSERT_NE(window->programOverride(), nullptr);
     EXPECT_NE(window->programOverride()->name().find(u8"builtin_forward"), vn::String::npos);
 
@@ -6248,7 +6248,8 @@ TEST(SceneViewViewportTest, ADeferredPictureRefusesANonLitModeAndKeepsItsChain)
     EXPECT_TRUE(pipeline->canExpress(ShadingMode::Lit));
     EXPECT_FALSE(pipeline->canExpress(ShadingMode::Unlit));
 
-    EXPECT_FALSE(pipeline->setShadingMode(ShadingMode::Unlit)) << "a full-screen picture has no geometry to shade";
+    const ChainOutcome unlit = pipeline->setShadingMode(ShadingMode::Unlit);
+    EXPECT_TRUE(unlit.cannotExpress()) << "a full-screen picture has no geometry to shade";
     EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Lit) << "the refusal changed nothing";
     EXPECT_EQ(pipeline->presentingPass(), window) << "same chain, same node";
     EXPECT_EQ(engine->passCount(), pass_count);
@@ -6541,7 +6542,7 @@ TEST(SceneViewTest, SetSceneReachesDefaultWindowPassAndSceneAwareManipulator)
     replacement->setRoot(intrusive_ptr<Group>(new Group()));
     const auto original_walks = engine->contentCollectCount();
 
-    view->setScene(replacement);
+    ASSERT_TRUE(view->setScene(replacement).bound());
     EXPECT_EQ(view->scene().get(), replacement.get());
     EXPECT_EQ(orbit->scene(), replacement.get());
 
@@ -6553,6 +6554,54 @@ TEST(SceneViewTest, SetSceneReachesDefaultWindowPassAndSceneAwareManipulator)
     EXPECT_EQ(engine->contentCollectCount() - original_walks, 1u) << "the replacement scene's view was walked once";
     EXPECT_EQ(replacement->contentCollectCount(), 0u) << "the content's own collect is not called by a frame any more";
     EXPECT_EQ(original->contentCollectCount(), 0u);
+}
+
+TEST(SceneViewTest, ARefusedSceneRebindKeepsTheViewAndItsChainOnTheSameScene)
+{
+    // THE VIEW AND ITS CHAIN NAME ONE SCENE (`G1`): when the chain refuses the re-bind, the view must keep the
+    // scene the chain still draws, and the reason must travel with the answer. The old order committed `scene_`
+    // first, so a refused rebind left `scene()` and `chain()->draws(scene())` disagreeing - and the diagnostic's
+    // own remedy ("set the scene between frames") was a no-op, because the same pointer early-returned.
+    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto view   = intrusive_ptr<SceneView>(new SceneView());
+    view->setEngine(engine.get());
+
+    auto original = view->scene();
+    original->setRoot(intrusive_ptr<Group>(new Group()));
+
+    auto replacement = intrusive_ptr<Scene>(new Scene());
+    replacement->setRoot(intrusive_ptr<Group>(new Group()));
+    ASSERT_TRUE(view->setScene(replacement).bound());
+    ASSERT_NE(buildFor(*view, engine.get()), nullptr);
+
+    // A ROW THE PLAN CANNOT STATE: a transient target with no identity is invalid, so every commit of this chain's
+    // shape is refused until it is repaired - the "not Busy" half of a refused rebind.
+    const PassDesc valid = view->chain()->presentingPass()->declaration();
+    PassDesc       broken = valid;
+    broken.name          = u8"broken_row";
+    broken.target.kind   = Target::Kind::Transient; // a transient needs a name (see Target::isValid)
+    ASSERT_TRUE(view->chain()->addPass(broken));
+    ASSERT_TRUE(view->chain()->apply().invalid());
+
+    auto third = intrusive_ptr<Scene>(new Scene());
+    third->setRoot(intrusive_ptr<Group>(new Group()));
+
+    const SceneBindOutcome refused = view->setScene(third);
+    EXPECT_FALSE(refused.bound());
+    EXPECT_TRUE(refused.chain.invalid()) << "the chain's answer is the reason, not a bare false";
+    EXPECT_EQ(view->scene().get(), replacement.get()) << "the view did not name a scene its chain does not draw";
+    EXPECT_TRUE(view->chain()->draws(view->scene().get()));
+
+    // REPAIR AND RETRY WITH THE SAME SCENE: the view still names `replacement`, so the retry is a real one - the
+    // same pointer early-returned under the old order, which is the defect this case pins.
+    PassDesc fixed = valid;
+    fixed.name     = u8"broken_row";
+    ASSERT_TRUE(view->chain()->addPass(fixed));
+    ASSERT_TRUE(view->chain()->apply().applied());
+
+    EXPECT_TRUE(view->setScene(third).bound()) << "the retry with the same scene reaches the chain";
+    EXPECT_EQ(view->scene().get(), third.get());
+    EXPECT_TRUE(view->chain()->draws(third.get()));
 }
 
 TEST(RenderEngineTest, DefaultContentProgramForwardedToBackend)
@@ -7656,9 +7705,9 @@ TEST(PassChainTest, AChainOutlivingItsEngineNeitherHoldsNorCallsIntoIt)
 
     // Everything a host could still call on the kept chain has to survive that: the engine is the only place these
     // would have reached, and each one asks the lease first.
-    EXPECT_FALSE(pipeline->setShadingMode(ShadingMode::Wireframe))
+    EXPECT_FALSE(pipeline->setShadingMode(ShadingMode::Wireframe).applied())
         << "a declaration is restated through the engine's plan: with the engine gone there is no table to state it in";
-    EXPECT_FALSE(pipeline->setPassEnabled(BuiltinPipeline::kGizmoRole, true)) << "no gizmo was built; the refusal has nobody to report to";
+    EXPECT_FALSE(pipeline->setPassEnabled(BuiltinPipeline::kGizmoRole, true).applied()) << "no gizmo was built; the refusal has nobody to report to";
     pipeline.reset(); // unregistering its passes is a no-op: the engine took them with it
 }
 
@@ -7888,7 +7937,7 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
     EXPECT_EQ(picture->picturePass()->renderTarget(), target) << "the pass that draws into the picture owns it";
 
     // A mode is a per-geometry override, so it has to land on the pass with geometry - not on the copy.
-    ASSERT_TRUE(picture->setShadingMode(ShadingMode::Flat));
+    ASSERT_TRUE(picture->setShadingMode(ShadingMode::Flat).applied());
     EXPECT_NE(picture->picturePass()->programOverride(), nullptr);
     EXPECT_EQ(picture->presentingPass()->programOverride(), nullptr);
 
@@ -7929,8 +7978,8 @@ TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
 
     auto picture = BuiltinPipeline::build(engine.get(), options);
     ASSERT_NE(picture, nullptr);
-    ASSERT_TRUE(picture->setPassEnabled(String(BuiltinPipeline::kBackgroundRole), true)) << "the background declares a pass to switch on";
-    ASSERT_TRUE(picture->apply());
+    ASSERT_TRUE(picture->setPassEnabled(String(BuiltinPipeline::kBackgroundRole), true).applied()) << "the background declares a pass to switch on";
+    ASSERT_TRUE(picture->apply().applied());
 
     const vn::raw_ptr<RenderTarget> shared = picture->target(BuiltinPipeline::kPictureTarget);
     ASSERT_NE(shared, nullptr) << "the recipe publishes the picture it bakes";
@@ -8113,7 +8162,7 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
     stats_row.enabled  = false;
     rows.push_back(stats_row);
 
-    ASSERT_TRUE(chain->restyle(ShadingMode::Unlit, rows));
+    ASSERT_TRUE(chain->restyle(ShadingMode::Unlit, rows).applied());
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
     EXPECT_FALSE(chain->isPassEnabled(gizmo));
     EXPECT_FALSE(chain->isPassEnabled(stats));
@@ -8124,12 +8173,13 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
     PassDesc       foreign;
     foreign.name                  = u8"not_this_chains_pass";
     const PassDesc foreign_rows[] = { foreign };
-    EXPECT_FALSE(chain->restyle(ShadingMode::Normals, foreign_rows)) << "a row this chain does not state refuses the set";
+    const ChainOutcome foreign_outcome = chain->restyle(ShadingMode::Normals, foreign_rows);
+    EXPECT_TRUE(foreign_outcome.notStated()) << "a row this chain does not state refuses the set";
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
     EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "a refused statement changes nothing";
 
     // The one-row case is the whole-style verb with no rows beside it (setShadingMode IS this call).
-    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe));
+    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe).applied());
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Wireframe);
     EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "the rows stated before stay stated";
 }
@@ -9511,7 +9561,7 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
     hud.kind          = DrawKind::Scene;
     hud.clear_enabled = false;
     ASSERT_TRUE(chain->addOverlay(String(u8"counted"), overlay.get(), hud));
-    ASSERT_TRUE(chain->apply());
+    ASSERT_TRUE(chain->apply().applied());
     ASSERT_NE(chain->pass(String(u8"counted")), nullptr);
 
     chain->update(engine->frameContext());
@@ -9566,7 +9616,7 @@ TEST(PassChainTest, AnOverlaysWorkerCanBeStatedAsAnotherObject)
     hud.kind          = DrawKind::Scene;
     hud.clear_enabled = false;
     ASSERT_TRUE(chain->addOverlay(String(u8"controlled"), content.get(), hud));
-    ASSERT_TRUE(chain->apply());
+    ASSERT_TRUE(chain->apply().applied());
 
     chain->update(engine->frameContext());
     EXPECT_EQ(content->updates, 1) << "the content is the worker addOverlay discovered";
@@ -9619,7 +9669,7 @@ TEST(PassChainTest, OneUpdateHandsEveryOverlayTheSameFrameContext)
     ASSERT_TRUE(chain->addOverlay(String(u8"first"), first.get(), hud));
     hud.name = u8"second_overlay";
     ASSERT_TRUE(chain->addOverlay(String(u8"second"), second.get(), hud));
-    ASSERT_TRUE(chain->apply());
+    ASSERT_TRUE(chain->apply().applied());
 
     FrameContext stated;
     stated.frame_number    = 42;
@@ -9835,7 +9885,7 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
     broken.kind      = DrawKind::Fullscreen;
     broken.inputs.push_back(ImageInput::byName(u8"nobody_publishes_this"));
     ASSERT_TRUE(chain->addPass(broken));
-    EXPECT_FALSE(chain->apply()) << "the shape is invalid while the reader names a name nobody serves";
+    EXPECT_FALSE(chain->apply().applied()) << "the shape is invalid while the reader names a name nobody serves";
     EXPECT_EQ(chain->pass(u8"overlay"), nullptr) << "nothing was registered, so nothing can be read back yet";
 
     // The surface change is refused too - and it must state nothing.
@@ -9845,7 +9895,7 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
     // one the refused resize computed - otherwise the refusal was only a report and the layout landed later.
     PassDesc fixed = broken;
     fixed.inputs.clear();
-    ASSERT_TRUE(chain->restate(fixed));
+    ASSERT_TRUE(chain->restate(fixed).applied());
     const vn::raw_ptr<RenderPass> overlay_pass = chain->pass(u8"overlay");
     ASSERT_NE(overlay_pass, nullptr);
     ASSERT_TRUE(overlay_pass->hasViewport());
@@ -13680,7 +13730,7 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     auto surface = engine->createArea();
     auto view    = intrusive_ptr<SceneView>(new SceneView());
     view->setEngine(engine.get());
-    view->setScene(scene); // the view's picture is THIS scene: publishContent publishes what the chain draws
+    ASSERT_TRUE(view->setScene(scene).bound()); // the view's picture is THIS scene: publishContent publishes what the chain draws
     ASSERT_NE(buildFor(*view, engine.get()), nullptr);
     ASSERT_TRUE(surface->present(*view));
 

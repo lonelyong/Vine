@@ -134,13 +134,13 @@ bool PassChain::canExpress(ShadingMode mode) const
     return mode == ShadingMode::Lit || picture->declaration().kind == DrawKind::Scene;
 }
 
-bool PassChain::setShadingMode(ShadingMode mode)
+ChainOutcome PassChain::setShadingMode(ShadingMode mode)
 {
     // THE MODE AND NOTHING ELSE: the whole-style verb with no row stated beside the picture (see restyle).
     return restyle(mode);
 }
 
-bool PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
+ChainOutcome PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
 {
     RenderPass* const picture = picturePass();
     if (picture == nullptr) {
@@ -152,7 +152,7 @@ bool PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
                                 String(u8"this chain has no picture pass yet, so it has no mode to change: state the pass (or the "
                                        u8"picture pass' name) when the picture is assembled"));
         }
-        return false;
+        return ChainOutcome{ ChainOutcome::Status::CannotExpress };
     }
     if (!canExpress(mode)) {
         // A mode is a PER-GEOMETRY program: the pass it lands on has to walk geometry. A full-screen picture (a
@@ -166,7 +166,7 @@ bool PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
                                        u8"the shading mode was not changed. State the mode when the picture is assembled (a "
                                        u8"Non-Lit mode needs the geometry pass, see ShadingMode)"));
         }
-        return false;
+        return ChainOutcome{ ChainOutcome::Status::CannotExpress };
     }
     mode_refused_.rearm(); // the condition is over: the next refusal is a new episode
 
@@ -183,11 +183,12 @@ bool PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
             shape.push_back(desc);
         }
     }
-    if (!commit(shape)) {
-        return false;
+    ChainOutcome outcome = commit(shape);
+    if (!outcome.applied()) {
+        return outcome;
     }
     mode_ = mode;
-    return true;
+    return outcome;
 }
 
 bool PassChain::addOverlay(const String& role, raw_ptr<Object> content, const PassDesc& desc, OverlayPlacement layout)
@@ -245,7 +246,7 @@ raw_ptr<Object> PassChain::overlayContent(const String& role) const noexcept
     return row != nullptr ? row->content : nullptr;
 }
 
-bool PassChain::setPassEnabled(const String& role, bool on)
+ChainOutcome PassChain::setPassEnabled(const String& role, bool on)
 {
     StatedPass* const row = rowForRole(role);
     if (row == nullptr) {
@@ -253,7 +254,7 @@ bool PassChain::setPassEnabled(const String& role, bool on)
         // is whoever stated it. Once per episode, because a host may ask every frame and the condition - not the call
         // - is the news.
         reportUnknownRole(role);
-        return false;
+        return ChainOutcome{ ChainOutcome::Status::NotStated };
     }
     role_refused_.rearm();
     // The ROW is the statement (a switch is one declaration diff, see restate), so this works on a chain whose rows
@@ -346,10 +347,10 @@ void PassChain::addOwnedScene(intrusive_ptr<Scene> scene)
     }
 }
 
-bool PassChain::rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene> replacement)
+ChainOutcome PassChain::rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene> replacement)
 {
     if (previous == nullptr) {
-        return false; // nothing identifies the rows
+        return ChainOutcome{ ChainOutcome::Status::NotStated }; // nothing identifies the rows
     }
     // Match the DECLARATIONS, not the nodes: the rows are what apply() hands over, and a plan identifies a pass by
     // name - so the edit is expressed once and every other part of each row is untouched.
@@ -360,7 +361,7 @@ bool PassChain::rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene
         }
     }
     if (rows.empty()) {
-        return true; // no row draws it: there is nothing to rebind, which is not a failure
+        return ChainOutcome{ ChainOutcome::Status::Applied }; // no row draws it: there is nothing to rebind
     }
     // THE CANDIDATES ARE WHAT COMMITS (`G4`), through the same protocol as every other live edit: a refused plan
     // leaves the previous declarations stated, which is why the rollback this used to spell by hand is gone - it was
@@ -458,27 +459,28 @@ bool PassChain::addPass(const PassDesc& desc, const String& role)
     return true;
 }
 
-bool PassChain::apply()
+ChainOutcome PassChain::apply()
 {
     // THE ROWS ARE THE SHAPE: every committed edit wrote a row (see restate), so the plan is the projection of this
     // chain's table and nothing has to be read back from the nodes.
     return commit(std::span<const PassDesc>{});
 }
 
-bool PassChain::commit(std::span<const PassDesc> replacements)
+ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
 {
     if (scope_ == nullptr) {
         scope_ = this; // the constructor states it; this is the belt for a moved-from chain
     }
     if (!registry_.isValid()) {
-        return false;
+        // The handle's engine is gone: the same answer PassRegistry::apply gives, so a caller has one spelling.
+        return ChainOutcome{ ChainOutcome::Status::Refused, {}, PlanRefusal::EngineGone };
     }
     // EVERY CANDIDATE NAMES ONE OF THIS CHAIN'S ROWS, ASKED BEFORE THE PLAN IS BUILT: a set that is only partly this
     // chain's states nothing (see restate), and a name this chain does not state is never a row the engine may be told
     // about - "not this chain's" is an answer, not a refusal to report (a host's own rows go through applyPlan).
     for (const PassDesc& desc : replacements) {
         if (rowForName(desc.name) == nullptr) {
-            return false;
+            return ChainOutcome{ ChainOutcome::Status::NotStated };
         }
     }
     // `PassRegistry::apply` takes the plan as a value, so the shape a caller stated and the shape the engine holds
@@ -498,39 +500,42 @@ bool PassChain::commit(std::span<const PassDesc> replacements)
     // THE CHAIN'S ROWS ARE THE SHAPE IT STATES (`PlanScope::Replace`): a declaration this chain no longer has leaves
     // the frame with it. A MERGE here would keep a pass nobody states any more - which is what a rebuilt chain looked
     // like before `T95` gave the engine the removal half.
-    const PlanResult result = registry_.apply(plan, scope_, PlanScope::Replace);
+    PlanResult result = registry_.apply(plan, scope_, PlanScope::Replace);
     if (!result.applied()) {
         for (const PlanProblem& problem : result.problems) {
             diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning,
                                 vn::graphics::DiagnosticCategory::PassProtocolViolation,
                                 String(u8"chain pass refused [") + detail::planCodeText(problem.code) + String(u8"]: ") + problem.detail);
         }
-        return false;
+        if (result.refused()) {
+            return ChainOutcome{ ChainOutcome::Status::Refused, {}, result.refusal };
+        }
+        return ChainOutcome{ ChainOutcome::Status::Invalid, std::move(result.problems), PlanRefusal::Busy };
     }
-    // THE TABLE FOLLOWS ONLY A TAKEN SHAPE (`G4`): nothing was written above, so `false` means "nothing happened", and
-    // no later, unrelated apply() can publish a change the caller was told had not been made.
+    // THE TABLE FOLLOWS ONLY A TAKEN SHAPE (`G4`): nothing was written above, so a non-applied answer means "nothing
+    // happened", and no later, unrelated apply() can publish a change the caller was told had not been made.
     for (const PassDesc& desc : replacements) {
         StatedPass* const row = rowForName(desc.name);
         if (row != nullptr) {
             row->declaration = desc;
         }
     }
-    return true;
+    return ChainOutcome{ ChainOutcome::Status::Applied };
 }
 
-bool PassChain::restate(const PassDesc& desc)
+ChainOutcome PassChain::restate(const PassDesc& desc)
 {
     // ONE ROW IS THE ONE-ELEMENT CASE OF THE SET (`G1`): the shape, the all-or-nothing answer and "a row is written
     // only when the engine took it" are the same answers as restate(std::span), not a second copy of them.
     return restate(std::span<const PassDesc>(&desc, 1U));
 }
 
-bool PassChain::restate(std::span<const PassDesc> descs)
+ChainOutcome PassChain::restate(std::span<const PassDesc> descs)
 {
     // NOTHING TO STATE IS NOT A REFUSAL: an empty statement (every field of a style already what it is) changed
     // nothing, which is exactly what the caller asked for.
     if (descs.empty()) {
-        return true;
+        return ChainOutcome{ ChainOutcome::Status::Applied };
     }
     return commit(descs);
 }

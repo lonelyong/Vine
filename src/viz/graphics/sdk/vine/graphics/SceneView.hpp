@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -31,6 +32,45 @@ class RenderEngine;
 class RenderPass;
 class RenderArea;
 class Scene;
+
+/**
+ * @brief What one SceneView::setScene answered: the view names the requested scene, or it kept the previous one
+ *        because its chain could not be re-bound.
+ *
+ * @details
+ * - TWO MUTUALLY EXCLUSIVE ANSWERS (`G4`): #Status::Bound means the view and its chain name the same scene;
+ *   #Status::NotBound means the chain refused the re-bind, so the view did NOT change - calling setScene again with
+ *   the same scene retries it.
+ * - THE NEGATIVE CARRIES THE CHAIN'S OWN ANSWER: `chain` is the rebind's `ChainOutcome`, so a caller tells a
+ *   #PlanRefusal::Busy (retry between frames) from an invalid chain shape (repair it) instead of parsing a
+ *   diagnostic - the two ask for different moves (`G4`).
+ * - THE VIEW NEVER NAMES A SCENE ITS CHAIN DOES NOT DRAW (`G1`): the scene is committed only after the chain took
+ *   it, so `scene()` and `PassChain::draws(scene())` cannot disagree after a refused call.
+ */
+struct VN_GRAPHICS_API SceneBindOutcome {
+    /**
+     * @brief The answer (see the struct's own note for what each one means).
+     */
+    enum class Status : std::uint8_t
+    {
+        Bound,    // The view and its chain now name the requested scene.
+        NotBound, // The chain kept the view on its previous scene; see `chain` for why.
+    };
+
+    Status status{ Status::Bound }; ///< Which answer this is.
+    /// The rebind's answer when #status is #Status::NotBound (Busy = retry, Invalid = repair the chain); Applied otherwise.
+    ChainOutcome chain{ ChainOutcome::Status::Applied };
+
+    /**
+     * @brief Gets whether the view now names the requested scene.
+     *
+     * @return true when @ref status is #Status::Bound.
+     */
+    [[nodiscard]] bool bound() const noexcept
+    {
+        return status == Status::Bound;
+    }
+};
 
 /**
  * @brief Host-agnostic interactive primary view: camera + content + navigation.
@@ -88,9 +128,17 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
 
     /** @brief Sets the content scene drawn by this view (the view keeps a reference).
      *
+     * @details
+     * - THE VIEW AND ITS CHAIN CHANGE TOGETHER: when an adopted chain draws the previous scene, it is re-bound
+     *   FIRST, and the view commits the new scene only when the chain took it - a refused re-bind leaves the view
+     *   naming the previous scene (see SceneBindOutcome::chain for why), so a retry with the same scene reaches the
+     *   chain instead of being a no-op.
+     *
      * @param scene Content scene, or null to clear (draws nothing).
+     * @return What the call did (see SceneBindOutcome); `NotBound` means nothing changed and the call may be
+     *         retried between frames.
      */
-    void setScene(intrusive_ptr<Scene> scene);
+    [[nodiscard]] SceneBindOutcome setScene(intrusive_ptr<Scene> scene);
 
     /**
      * @brief Does the per-frame work of what this view adopted: its chain's overlays (see FrameUpdate).
