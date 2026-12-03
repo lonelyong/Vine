@@ -22,9 +22,12 @@ VN_GRAPHICS_NS_BEGIN
  *   implicit lookup. Two
  *   built-in programs exist because they differ in the TEXT (one define), not because the engine has
  *   two "modes".
- * - A backend materialises whatever program it is handed; the SDK never compiles. A program is
- *   returned fresh per call, like the other SDK factories; the caller caches whatever it compiles,
- *   keyed by the program's revision.
+ * - A backend materialises whatever program it is handed; the SDK never compiles.
+ * - ONE OBJECT PER TEXT, FOR THE PROCESS (backlog `T93`): every factory below answers the same handle on every call.
+ *   A backend keys its compiled-program cache by the program's description, and a description belongs to one object
+ *   per (identity, revision) - so a factory that built a new object per call made every chain build and every
+ *   shading-mode switch compile identical text again. Treat the answer as IMMUTABLE: a chain, an engine and every
+ *   thread of the process share it.
  * - A program is NAMED AFTER THE FILE IT IS BUILT FROM: `builtin_forward.vert` / `builtin_forward.frag`
  *   make the program `builtin_forward`, and a file that serves more than one program adds the
  *   difference as a suffix (`builtin_forward_flat`, `builtin_deferred_lighting_shadowed`). A
@@ -46,7 +49,7 @@ VN_GRAPHICS_NS_BEGIN
  * - The G-buffer and this program read the SAME factors and derive the same diffuse/reflectance split, so the two
  *   paths agree on what a material is at every step of the material work (graphics-material.md §9.2).
  *
- * @return The vertex + fragment program (fresh per call).
+ * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> forwardProgram();
 
@@ -63,7 +66,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> forwardProgram();
  * - NOT unlit: turning the lights off still darkens it, and two faces at different angles still shade
  *   differently — flat says WHERE the normal comes from, not whether lighting happens.
  *
- * @return The vertex + fragment program (fresh per call).
+ * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> flatForwardProgram();
 
@@ -79,7 +82,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> flatForwardProgram();
  *   shading?" - and to show a data-driven preview's authored colour as it was written, with nothing
  *   invented on top.
  *
- * @return The vertex + fragment program (fresh per call).
+ * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> unlitForwardProgram();
 
@@ -96,7 +99,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> unlitForwardProgram();
  *   (per-face derivatives) reads the same facets this program's smooth form hides - see the fragment
  *   source.
  *
- * @return The vertex + fragment program (fresh per call).
+ * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> normalsForwardProgram();
 
@@ -124,7 +127,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> normalsForwardProgram();
  *   program's vertex stage is the same text those variants are written against. The fragment stage names the same
  *   texcoord the vertex stage interpolates, so a Mask caster's cut-out follows the material's own map.
  *
- * @return The vertex + fragment program (fresh per call).
+ * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> depthOnlyProgram();
 
@@ -169,7 +172,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> gbufferGeometryProgram();
  * - The chain that declares a background (`BuiltinPipelineDesc::background`) builds the box, the material and the pass, and
  *   states this program and this state itself - a host only reaches for the pair when it draws its own background.
  *
- * @return The vertex + fragment program (fresh per call).
+ * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> skyboxProgram();
 
@@ -208,7 +211,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> skyboxProgram();
  *   has been sampled through since long before it was written down here). A backend may use its own
  *   vertex stage instead, but it has to provide THIS interface — the fragment stages cannot tell.
  *
- * @return The vertex program (fresh per call; a backend composes it with a fragment stage).
+ * @return The vertex program (one object per process; a backend composes it with a fragment stage).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> fullscreenVertexProgram();
 
@@ -242,7 +245,8 @@ enum class FullscreenCopyChannels
  *
  * @param attachment Colour attachment of the source to sample (binding index in the generated text).
  * @param channels   Which channels of it are written (see FullscreenCopyChannels).
- * @return The fragment program (fresh per call; see fullscreenVertexProgram for the vertex stage).
+ * @return The fragment program: one object per (attachment, channels), shared for the process (see
+ *         fullscreenVertexProgram for the vertex stage).
  */
 VN_GRAPHICS_API intrusive_ptr<ShaderProgram> fullscreenCopyProgram(int attachment = 0, FullscreenCopyChannels channels = FullscreenCopyChannels::All);
 

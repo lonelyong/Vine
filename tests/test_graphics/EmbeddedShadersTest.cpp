@@ -671,4 +671,31 @@ TEST(EmbeddedShadersTest, EveryShaderNameFollowsTheInventorysRule)
     EXPECT_TRUE(nameRuleViolation("builtin_fullscreen_copy.frag").empty());
 }
 
+TEST(EmbeddedShadersTest, EveryBuiltInProgramIsOneObjectPerText)
+{
+    // T93: the backend keys its compiled-program cache by the program's DESCRIPTION pointer, so a factory that built a
+    // new object per call recompiled identical text on every chain build and every shading-mode switch. The identity
+    // is process-wide on purpose: two engines drawing with one built-in text must name ONE compiled program.
+    ASSERT_NE(forwardProgram(), nullptr);
+    ASSERT_NE(deferredLightProgram(), nullptr);
+    ASSERT_NE(shadowedDeferredLightProgram(), nullptr);
+    EXPECT_EQ(forwardProgram().get(), forwardProgram().get());
+    EXPECT_EQ(flatForwardProgram().get(), flatForwardProgram().get());
+    EXPECT_EQ(unlitForwardProgram().get(), unlitForwardProgram().get());
+    EXPECT_EQ(normalsForwardProgram().get(), normalsForwardProgram().get());
+    EXPECT_EQ(gbufferGeometryProgram().get(), gbufferGeometryProgram().get());
+    EXPECT_EQ(depthOnlyProgram().get(), depthOnlyProgram().get());
+    EXPECT_EQ(skyboxProgram().get(), skyboxProgram().get());
+    EXPECT_EQ(fullscreenVertexProgram().get(), fullscreenVertexProgram().get());
+    EXPECT_EQ(deferredLightProgram().get(), deferredLightProgram().get());
+    EXPECT_EQ(shadowedDeferredLightProgram().get(), shadowedDeferredLightProgram().get());
+    EXPECT_EQ(fullscreenCopyProgram().get(), fullscreenCopyProgram().get());
+
+    // A DIFFERENT STATEMENT IS A DIFFERENT PROGRAM: the table must not collapse the argument away.
+    EXPECT_NE(flatForwardProgram().get(), unlitForwardProgram().get());
+    EXPECT_NE(deferredLightProgram().get(), shadowedDeferredLightProgram().get());
+    EXPECT_NE(fullscreenCopyProgram(1).get(), fullscreenCopyProgram(2).get());
+    EXPECT_NE(fullscreenCopyProgram(1).get(), fullscreenCopyProgram(1, FullscreenCopyChannels::Alpha).get());
+}
+
 } // namespace
