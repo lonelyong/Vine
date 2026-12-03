@@ -1,9 +1,20 @@
 # RenderEngine::addPass dereferences an empty pass before it checks it
 
-- **Status**: Open; the existing tests cover only "empty pass with empty content" and "a valid pass", not an empty pass with content.
+- **Status**: Closed (2026-12-03) by the chain/recipe redesign, not by a null check at the old call site: the
+  pass-handle registration entry point no longer exists. `5fd04bc8` ("Make the plan the only way a pass reaches the
+  table") replaced `addPass(pass, content, order)` with `Plan`/`PassChain::addPass(PassDesc)`, so an empty pass can no
+  longer be stated at all - a declaration is a value and the node is built from it (`SessionShape::makePassNode`). Every
+  pass-handle entry point that remains (`SessionShape::insertSlot`, `bindPassContent`, `contentOf`, `passOrder`,
+  `RenderArea::present` / `dismiss`) guards the null first and answers null/false before any dereference. Witnesses:
+  `RenderEngineTest.PassOrderAnswersWhereARegisteredPassRuns` (`passOrder(nullptr)`),
+  `RenderEngineTest.PassContentLivesInThePassDeclaration` (`contentOf(nullptr)`, `bindPassContent(nullptr, ...)`
+  answers `notRegistered`), `ChainRegistrationTest` (an unnamed declaration is refused by `PassChain::addPass`), and
+  `RenderAreaTest.APassThatIsNotInTheFrameCannotPresentTheArea` (`present(nullptr)` / `dismiss(nullptr)`, with no
+  diagnostic). The verification plan's `addPass(nullptr, scene, 0)` case is deliberately not expressible any more;
+  what replaced it is that the null input has no parameter to arrive in.
 - **Found**: 2026-11-02
 - **Module**: `src/viz/graphics`
-- **Files**: `RenderEngine::addPass(intrusive_ptr<RenderPass>, intrusive_ptr<Scene>, int)`, `RenderEngine::insertSlot`
+- **Files**: `src/viz/graphics/src/SessionShape.cpp` (`insertSlot`, `bindPassContent`), `src/viz/graphics/src/RenderArea.cpp` (`present` / `dismiss`), `src/viz/graphics/src/PassChain.cpp` (`addPass`)
 
 ## Symptom and impact
 

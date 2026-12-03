@@ -292,6 +292,13 @@ TEST(RenderAreaTest, APassThatIsNotInTheFrameCannotPresentTheArea)
     auto pass      = intrusive_ptr<RenderPass>(new RenderPass());
     vn::graphics::detail::PassNode::adopt(*pass, pass_desc);
 
+    // A null handle asks for nothing: refused before any pass is read, and not a wiring report (see the bug
+    // graphics-renderengine-addpass-null-pass-crash: the old registration entry point dereferenced an empty pass).
+    RenderPass* const no_pass = nullptr;
+    EXPECT_FALSE(surface->present(no_pass));
+    EXPECT_FALSE(surface->dismiss(no_pass));
+    EXPECT_EQ(engine->diagnosticCount(), 0u) << "a null handle is not a pass that is missing from the frame";
+
     EXPECT_FALSE(surface->present(pass.get())) << "a pass the engine never registered draws nothing here";
     EXPECT_FALSE(surface->hasPresentation());
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1u);
