@@ -770,6 +770,21 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   sort box is the `N10` object-level boundary, the input events' mixed units are documented, and the chat pass'
   `packLightBlock` count was withdrawn), the industry gaps with their triggers (no IBL, no 1/π diffuse term,
   unitless lights, shadows, tone mapping, world precision, no stencil/clip plane), and the batch plan `R41-1`-`R41-4`.
+- `graphics-2026-12-03-review-42.md` — the forty-second pass, on the enforcement point every closed-set rule names:
+  the build compiles with **no warning flags** (`CMAKE_CXX_FLAGS` empty, no `-Wall`/`-Wswitch`, MSVC gets no `/W4`), so
+  the default-less switches that `StateMapping.hpp` and `graphics-rendering.md 2.12` cite as "the compiler points at
+  this file" are silent, and "0 warnings" in earlier rounds is vacuous; two `VkPhysicalDeviceLimits` fields are consumed
+  without being read (`maxSamplerLodBias` reaches `vkCreateSampler` unclamped, `maxSamplerAllocationCount` bounds an
+  unbounded sampler intern) under `vk-backend.md 2.27`'s claim that the census is complete; `~RenderEngine` calls
+  `shutdown()`, which is legitimately refused from the engine's own frame, and then destroys a pump whose runner cannot
+  join itself (a joinable `std::thread` terminate that names nothing, where `appfw-eventbus.md` §6.3 states the same
+  limit for `~EventBus`); `deferTakeBack` is `noexcept` over a `push_back`; `kColorFormats` is a literal array with no
+  relation to its enum and the full-screen set writes `kTextureSlots` descriptors into a `kFullscreenSamplerBindings`
+  layout (review 40 §5's examined-not-scheduled item, given a batch); plus `Camera::setPerspective`'s unenforced
+  `zNear > 0`, the stale README counts (62/130 against 64/131), `D32`'s silent float substitution, and the up-axis gap
+  that lives only in `graphics-navigation.md 9.2`. Also withdraws one chat claim (a truncated grep said
+  `setBackgroundMap` had no consumer; the demo and a case call it) and records what held (the seam, the single
+  `writesTarget()` predicate, the depth-promotion key, the T74 stream shape). Batch plan `R42-1`-`R42-4`.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -
