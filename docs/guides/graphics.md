@@ -238,8 +238,8 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
    `Node::announceContentChange()` 公告，规则见 §2.2；公告沿父链走到根，所以只作废**这个场景**的记忆体，
    别的场景照常命中；直接写缓冲这类 Scene 看不见的改动要宿主自己调 `Scene::invalidateContent()`）。
    相机自带画面的形状（见 §2.1 的 `Camera` 段），剔除用的视锥与画面用的投影是从
-   **同一个数**推出来的：改相机的形状就是改整个视图（memo 以 view-projection 为键，天然区分两种形状，
-   不会拿一个形状的走树结果去回答另一个）。返回的是**视锥剔除后**的列表：
+   **同一个数**推出来的：改相机的形状就是改整个视图（memo 以整个相机值——projection / view / eye /
+   target / up——为键，天然区分两种形状，不会拿一个形状的走树结果去回答另一个）。返回的是**视锥剔除后**的列表：
    `isVisible()` 是硬门，包围盒完全在视锥外（p-vertex 测试）的节点**整棵子树**被剪掉，被剔除的几何体
    根本不在列表里；后端的保留节点则从根上摘下但不销毁，回来时直接复用 —— 离开多久都不会被回收
    （只有宿主自己放手才算删除，细节见 [`.ai/design/graphics-content-lifecycle.md`](../../.ai/design/graphics-content-lifecycle.md)）。
@@ -1510,7 +1510,8 @@ root->addChild(label);
 
 规则：
 
-- **每个视图一次**：收集表按相机视图 memo（view-projection + eye）。只有节点声明了
+- **每个视图一次**：收集表按相机视图 memo（整个相机值 projection / view / eye / target / up + publication
+  revision）。只有节点声明了
   `ViewDependence::ViewAndViewport`（自动缩放）时，设备像素 viewport 才进 memo 键；普通场景即使画到两个
   不同矩形也仍是一次收集。
 - **viewport 从哪来**：`RenderPass` 自动填——子视口优先，其次 target 尺寸，最后是窗口 pass 的 surface

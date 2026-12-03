@@ -52,15 +52,14 @@ std::shared_ptr<const std::vector<vn::graphics::DrawItem>> SnapshotSource::colle
         return std::make_shared<const std::vector<vn::graphics::DrawItem>>();
     }
 
-    const auto view_proj = view.viewProjection();
-    if (DrawListMemo::Entry* entry = memo_.find(view_proj, view.camera.eye, view.viewport, view.layer_mask, snapshot->revision)) {
+    if (DrawListMemo::Entry* entry = memo_.find(view.camera, view.viewport, view.layer_mask, snapshot->revision)) {
         entry->last_used_frame = frame_;
         return entry->commands;
     }
 
     Selection selection = selectSnapshot(*snapshot, view);
     auto      shared    = std::make_shared<const std::vector<vn::graphics::DrawItem>>(std::move(selection.commands));
-    (void)memo_.store(view_proj, view.camera.eye, view.viewport, view.layer_mask, selection.viewport_used, snapshot->revision, shared, frame_);
+    (void)memo_.store(view.camera, view.viewport, view.layer_mask, selection.viewport_used, snapshot->revision, shared, frame_);
     return shared;
 }
 

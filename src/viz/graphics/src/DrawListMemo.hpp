@@ -5,14 +5,11 @@
 #include <memory>
 #include <vector>
 
+#include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/Viewport.hpp>
-#include <vine/math/Matrix4x4.hpp>
-#include <vine/math/Vector3.hpp>
 
 VN_GRAPHICS_NS_BEGIN
-
-using vn::math::Vec3d;
 
 namespace detail
 {
@@ -25,10 +22,15 @@ namespace detail
  *   serves it belongs to the thing that answers a view - and BOTH answers have it: the `Scene` (whose content is the
  *   graph) and a content's mirror (whose content is its rows). Written twice it would drift, and the drift would be
  *   invisible: the picture would be right and one of the two would simply do more work (G1/G5).
- * - THE KEY IS THE VIEW, NOT THE CAMERA. Two passes that state the same camera share an entry by construction, a camera
- *   edited between two passes misses (and gets a fresh collection), and nothing is assumed about the camera's lifetime -
- *   a camera may be a stack object (see RenderPass::setCamera), so an owning key would be wrong and a bare address key
- *   could not notice an edit in place.
+ * - THE KEY IS THE VIEW'S CAMERA VALUE, NOT THE CAMERA. Two passes that state the same camera share an entry by
+ *   construction, a camera edited between two passes misses (and gets a fresh collection), and nothing is assumed about
+ *   the camera's lifetime - a camera may be a stack object (see RenderPass::setCamera), so an owning key would be wrong
+ *   and a bare address key could not notice an edit in place.
+ * - WHY THE WHOLE VALUE AND NOT A PRODUCT OF IT (`G1` / `G4` / `G12`). The collection reads the projection, the view,
+ *   the eye and the up; a key built from `projection * view` plus the eye omitted the view and the up, so two views
+ *   whose products agree while their view (or up) differs shared an entry and answered the OTHER view's billboard
+ *   (`../bugs/graphics-scene-memo-key-missing-view-basis.md`). Keying on the value the collection consumed means a
+ *   per-view read added later cannot be left out of the key again.
  * - THE MASK AND (CONDITIONALLY) THE VIEWPORT ARE PART OF THE KEY. Two passes may draw one camera and still want
  *   different lists (a shadow pass drawing only casters), and a node whose placement DECLARES `ViewAndViewport`
  *   produces a different list per rectangle - so a list built with such a node is only reused for the same one. A list
@@ -54,8 +56,8 @@ class DrawListMemo {
      * @brief One view's collected list.
      */
     struct Entry {
-        Mat4d   view_proj;
-        Vec3d   eye;
+        /// The camera VALUE the list was collected for: every number the collection reads (see the class note).
+        CameraSnapshot camera;
         Viewport viewport;
         /// The caller's state version the list was collected from (see the class note).
         std::uint64_t revision = 0;
@@ -77,20 +79,19 @@ class DrawListMemo {
     /**
      * @brief Finds a list this view may reuse at @p revision.
      *
-     * @param view_proj    The view-projection (the key's identity).
-     * @param eye          The eye point the sort keys were measured from.
-     * @param viewport     The device-pixel rectangle the caller draws into.
-     * @param layer_mask   Layers the caller draws.
-     * @param revision     The caller's state version.
+     * @param camera     The view's camera value (projection, view, eye, target, up); the key's identity (see the
+     *                   class note - the WHOLE value, never a product of two of its fields).
+     * @param viewport   The device-pixel rectangle the caller draws into.
+     * @param layer_mask Layers the caller draws.
+     * @param revision   The caller's state version.
      * @return The entry, or null when the caller has to collect.
      */
-    [[nodiscard]] Entry* find(const Mat4d& view_proj, const Vec3d& eye, const Viewport& viewport, std::uint32_t layer_mask, std::uint64_t revision);
+    [[nodiscard]] Entry* find(const CameraSnapshot& camera, const Viewport& viewport, std::uint32_t layer_mask, std::uint64_t revision);
 
     /**
      * @brief Stores (or replaces) the list for a view that just missed.
      *
-     * @param view_proj          The view-projection.
-     * @param eye                The eye point the sort keys were measured from.
+     * @param camera             The view's camera value (see find).
      * @param viewport           The device-pixel rectangle the caller draws into.
      * @param layer_mask         Layers the list draws.
      * @param viewport_sensitive Whether the list depends on the device-pixel rectangle.
@@ -99,14 +100,13 @@ class DrawListMemo {
      * @param frame              The frame asking for it (see beginFrame).
      * @return The stored entry (valid until the next store).
      */
-    Entry& store(const Mat4d&                     view_proj,
-                 const Vec3d&                     eye,
-                 const Viewport&                  viewport,
-                 std::uint32_t                    layer_mask,
-                 bool                             viewport_sensitive,
-                 std::uint64_t                    revision,
+    Entry& store(const CameraSnapshot&                        camera,
+                 const Viewport&                              viewport,
+                 std::uint32_t                                layer_mask,
+                 bool                                         viewport_sensitive,
+                 std::uint64_t                                revision,
                  std::shared_ptr<const std::vector<DrawItem>> commands,
-                 std::uint64_t                    frame);
+                 std::uint64_t                                frame);
 
     /**
      * @brief Drops every list nothing asked for in the previous frame, and starts a new one.

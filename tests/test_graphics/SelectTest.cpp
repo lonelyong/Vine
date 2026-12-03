@@ -351,6 +351,86 @@ TEST(SelectTest, AViewportlessCollectionIsNotReusedForAViewportView)
 }
 
 /*
+ * @brief The memo key is the WHOLE camera value: a product of two of its fields has a hole.
+ *
+ * A key built from `projection * view` plus the eye cannot tell apart two views whose products agree while their VIEW
+ * BASIS differs, and `RotateToScreen` resolves from `view` itself - so the second view reused the first one's billboard.
+ * The fixture is the dangerous pair by construction rather than by luck: with F = diag(-1, -1, 1) (a 180-degree turn
+ * about Z, whose entries are exact), view B = F * view A and projection B = projection A * F multiply out to bitwise
+ * the same product, and F is its own inverse. The second half is the same hole on another field: one view with a
+ * different `up`, which `RotateToCamera` reads and the product does not carry.
+ */
+TEST(SelectTest, AViewWhoseProductAgreesButWhoseBasisDiffersIsNotReused)
+{
+    const auto collect = [](vn::graphics::AutoTransform::AutoRotateMode mode) {
+        Scene scene;
+        auto  root = intrusive_ptr<vn::graphics::Group>(new vn::graphics::Group());
+        scene.setRoot(root);
+        auto billboard = intrusive_ptr<vn::graphics::AutoTransform>(new vn::graphics::AutoTransform());
+        billboard->setAutoRotateMode(mode);
+        billboard->addChild(triangleGeometry());
+        root->addChild(billboard);
+        return SceneRows::snapshot(scene);
+    };
+
+    {
+        const View base = viewFrom(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Viewport{ 0, 0, 800, 600 });
+        Mat4d      flip; // identity, then an exact 180-degree turn about Z
+        flip.element(0, 0)       = -1.0;
+        flip.element(1, 1)       = -1.0;
+        View turned              = base;
+        turned.camera.view       = flip * base.camera.view;
+        turned.camera.projection = base.camera.projection * flip; // flip is its own inverse
+        ASSERT_EQ(base.viewProjection(), turned.viewProjection()) << "the fixture must be the dangerous pair";
+        ASSERT_FALSE(base.camera.view == turned.camera.view) << "the basis is what the product does not carry";
+
+        const auto snapshot   = collect(vn::graphics::AutoTransform::AutoRotateMode::RotateToScreen);
+        const auto expected_a = selectSnapshot(*snapshot, base).commands;
+        const auto expected_b = selectSnapshot(*snapshot, turned).commands;
+        ASSERT_EQ(expected_a.size(), 1U);
+        ASSERT_EQ(expected_b.size(), 1U);
+        ASSERT_FALSE(expected_a.front().model_matrix == expected_b.front().model_matrix)
+            << "the two views must draw the billboard differently, or the case proves nothing";
+
+        SnapshotSource source;
+        source.setSnapshot(snapshot);
+        source.beginFrame(1U);
+        ASSERT_EQ(source.collectDrawItems(base)->size(), 1U);
+        source.beginFrame(2U);
+        const auto second = source.collectDrawItems(turned);
+        ASSERT_EQ(second->size(), 1U);
+        EXPECT_EQ(source.memoHits(), 0U) << "an equal product is not an equal view";
+        EXPECT_EQ(source.memoStores(), 2U);
+        const auto diff = diffDrawLists(*second, expected_b);
+        EXPECT_TRUE(diff.same) << "the second view must resolve its own billboard (index " << diff.index << ": " << diff.field << ")";
+    }
+
+    {
+        const View same_view = viewFrom(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Viewport{ 0, 0, 800, 600 });
+        View       rolled    = same_view;
+        rolled.camera.up     = Vec3d(1.0, 0.0, 0.0); // the eye and the product do not carry it
+        ASSERT_EQ(same_view.viewProjection(), rolled.viewProjection());
+        ASSERT_FALSE(same_view.camera.up == rolled.camera.up);
+
+        const auto snapshot = collect(vn::graphics::AutoTransform::AutoRotateMode::RotateToCamera);
+        const auto expected = selectSnapshot(*snapshot, rolled).commands;
+        ASSERT_EQ(expected.size(), 1U);
+
+        SnapshotSource source;
+        source.setSnapshot(snapshot);
+        source.beginFrame(1U);
+        ASSERT_EQ(source.collectDrawItems(same_view)->size(), 1U);
+        source.beginFrame(2U);
+        const auto second = source.collectDrawItems(rolled);
+        ASSERT_EQ(second->size(), 1U);
+        EXPECT_EQ(source.memoHits(), 0U) << "RotateToCamera reads the up, so the up is part of the key";
+        EXPECT_EQ(source.memoStores(), 2U);
+        const auto diff = diffDrawLists(*second, expected);
+        EXPECT_TRUE(diff.same) << "the rolled view must resolve its own billboard (index " << diff.index << ": " << diff.field << ")";
+    }
+}
+
+/*
  * @brief T24: culling is decided PER ROW, never per block - one chunk may hold segments under different parents.
  *
  * `SceneSnapshot` shares its rows in fixed-size chunks (`kRowsPerChunk`), and a chunk is a SHARING unit, not a culling

@@ -1,11 +1,18 @@
 # The collection memo key omits the view basis and up, so it can return another view's billboard
 
-- **Status**: Open; hard to hit with ordinary `Camera` use (the projection and the view come from one source), but reachable when a `CollectView` is constructed directly.
+- **Status**: Fixed (2026-12-03). The memo now keys on the WHOLE camera value (`CameraSnapshot`: `projection`, `view`,
+  `eye`, `target`, `up`) instead of a derived subset (`projection * view` + `eye`), so a field the collection reads
+  cannot be left out of the key again: a per-view placement added later reads the value the key already covers. The
+  decision lives in `DrawListMemo::find` / `store`; both collection entry points pass `view.camera`
+  (`SnapshotSource::collectDrawItems`, `ScenePublisher::collectDrawItems`). `target` is compared although nothing reads
+  it yet - one comparison in exchange for the rule staying true. Witnesses:
+  `SelectTest.AViewWhoseProductAgreesButWhoseBasisDiffersIsNotReused` (two views whose `projection * view` products are
+  bitwise equal through an exact `diag(-1, -1, 1)` compensation, with different `view`: the second is a MISS and draws
+  its own `RotateToScreen` billboard; then one `view` with a different `up` for `RotateToCamera`: also a MISS).
 - **Found**: 2026-11-02
 - **Module**: `src/viz/graphics`
-- **Files**: the memo decision in `Scene::collectRenderCommands(const CollectView&, std::uint32_t)`
-  (`src/viz/graphics/src/Scene.cpp:700-710`), `CollectView` (`sdk/vine/graphics/CollectView.hpp`),
-  `AutoTransform::localToWorldForView` (`src/viz/graphics/src/AutoTransform.cpp:278-321`)
+- **Files**: `src/viz/graphics/src/DrawListMemo.{hpp,cpp}`, `src/viz/graphics/src/SnapshotSource.cpp`,
+  `src/viz/graphics/src/ScenePublisher.cpp`, `src/viz/graphics/src/AutoTransform.cpp` (`AutoTransformPlacement`)
 
 ## Symptom and impact
 

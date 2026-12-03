@@ -11,8 +11,6 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-using vn::math::Vec3d;
-
 namespace detail
 {
 
@@ -90,13 +88,12 @@ ScenePublisher::collectDrawItems(const vn::graphics::View& view) const
     // The memo is the same `DrawListMemo` the frame's source uses, keyed by the publication's revision: a new
     // snapshot (an edit, a moved box, a value that moved) is a new key, so invalidation is the snapshot's own
     // rule rather than a second epoch to compare.
-    const Mat4d view_proj = view.viewProjection();
     const bool  memoising = content_frame_ != 0; // nothing is memoised until a frame is open (a caller drives it)
     if (memoising && content_memo_ == nullptr) {
         content_memo_ = std::make_unique<DrawListMemo>();
     }
     if (memoising) {
-        if (DrawListMemo::Entry* hit = content_memo_->find(view_proj, view.camera.eye, view.viewport, view.layer_mask, current->revision)) {
+        if (DrawListMemo::Entry* hit = content_memo_->find(view.camera, view.viewport, view.layer_mask, current->revision)) {
             ++content_reuse_count_;
             hit->last_used_frame = content_frame_;
             return hit->commands;
@@ -108,13 +105,13 @@ ScenePublisher::collectDrawItems(const vn::graphics::View& view) const
     // Into the shared list by MOVE: the selection's result is the only copy that ever exists.
     auto shared = std::make_shared<const std::vector<vn::graphics::DrawItem>>(std::move(selection.commands));
     if (memoising) {
-        if (DrawListMemo::Entry* entry = content_memo_->find(view_proj, view.camera.eye, view.viewport, view.layer_mask, current->revision)) {
+        if (DrawListMemo::Entry* entry = content_memo_->find(view.camera, view.viewport, view.layer_mask, current->revision)) {
             entry->commands           = shared;
             entry->viewport_sensitive = selection.viewport_used;
             entry->last_used_frame    = content_frame_;
         }
         else {
-            (void)content_memo_->store(view_proj, view.camera.eye, view.viewport, view.layer_mask, selection.viewport_used, current->revision, shared, content_frame_);
+            (void)content_memo_->store(view.camera, view.viewport, view.layer_mask, selection.viewport_used, current->revision, shared, content_frame_);
         }
     }
     return shared;
