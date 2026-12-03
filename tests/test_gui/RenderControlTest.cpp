@@ -614,9 +614,18 @@ TEST(RenderControlTest, ContinuousRenderingDrivesFramesWithoutInput)
     host.control()->setContinuousRendering(true, 10);
     EXPECT_TRUE(pumpUntil([&] { return host.stub()->surface_half.presents.load() >= idle_before + 3; }, 3000)) << "连续渲染开着时应当自己出帧（不需要任何输入）";
 
-    // 关掉：帧数必须停住。给足两倍以上的滴答周期，避免把"刚好在跑的那一帧"当成还在继续。
+    // 关掉计时器不会召回在途的那一帧：先等计数安静下来（一次采样内不再变化），再钉住之后的窗口里一点都不再出。
+    // 计时器没停时计数永远追不上自己，循环跑满后下面的窗口仍会长出十几帧，用例照样红。
     host.control()->setContinuousRendering(false);
-    const int stopped_at = host.stub()->surface_half.presents.load();
+    int stopped_at = host.stub()->surface_half.presents.load();
+    for (int i = 0; i < 10; ++i) {
+        pumpUntil([] { return false; }, 20);
+        const int now = host.stub()->surface_half.presents.load();
+        if (now == stopped_at) {
+            break;
+        }
+        stopped_at = now;
+    }
     pumpUntil([] { return false; }, 120);
     EXPECT_EQ(host.stub()->surface_half.presents.load(), stopped_at) << "关掉之后不该再出帧";
 
