@@ -4046,3 +4046,52 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Trap**: `dFdx`/`dFdy` are undefined in NON-uniform control flow. The shadow term's branch on
   `params.x && vn_i == params.w` is uniform per draw; the branch on "is this fragment inside the map's rectangle" is
   per fragment. The receiver-slope bias therefore lives in the former, never the latter.
+
+## Review 41 batch R41-2 (2026-12-03): four edges get their one owner
+
+- **V5 (a dropped light is reported)**: the recorder packs the block, so it answers the counts
+  (`ContentDraw::LightCounts` = enabled non-ambient lights announced / represented; an announced ambient is on neither
+  side - it fills the ambient field - and an unplaced positional light lands in the difference like one the block had no
+  room for). The device reports ONE `ChannelIgnored` per driver episode (`FrameDriver::lights_report`, re-armed when a
+  frame's draws all fit) with the new code `vk.content.lights_ignored`, sentence naming carried / announced /
+  capacity. It is NOT a refusal: the draw records and `content_refused` stays clear. Witness
+  `VkContentDrawTest.ALightOverflowIsReportedOncePerEpisode`.
+- **V6 (the picture's empty colour has one owner)**: the deferred lighting program `discard`s where the G-buffer's
+  write mask says nothing was drawn, and the recipe states the lighting pass' clear (`clear_enabled = true` in BOTH
+  shapes: the window pass and the composite writer) - a stated clear is honoured every frame while a fresh-target
+  coercion is not, so a host's changed `clear_color` reaches the next frame as on the forward path. Witnesses
+  `VkDeferredTest.ABackgroundPixelKeepsTheLightingPassesClearColour` and
+  `RenderAreaTest.TheAreaDoesNotTouchTheClearPolicyOfItsPicture` (its deferred half now expects the clear).
+- **V7 (one spot-cone ceiling)**: `kMaxSpotConeDegrees = 85` (`Light.hpp`) is read by `setInner/setOuterConeAngle` and by
+  `spotShadowMatrix`'s clamp, so a cone that lights is always a cone the map covers. 85 and not 90: a hemisphere's
+  perspective map is a 180-degree field of view (degenerate; `Camera::setPerspective` validates nothing). Witness
+  `PassChainTest.ASpotAtTheConeCeilingIsAConeItsShadowCameraCovers`.
+- **V8 (the memo key is the DECLARATION)**: `selectRows` sets `Selection::viewport_used` from
+  `declaredDependence() == ViewAndViewport`, not from `dependence(view)` - a viewport-less collection is stored
+  viewport-sensitive, so a later view with the same camera and a rectangle cannot reuse it. Witness
+  `SelectTest.AViewportlessCollectionIsNotReusedForAViewportView` (and its rotation-only half: a HIT across rectangles).
+- **Trap**: a FullscreenPass asks for no clear BY DEFAULT; a recipe that starts stating one makes every test that read
+  the default THROUGH the recipe (here `RenderAreaTest`) a statement about the old recipe. When a recipe starts stating
+  a field, grep the tests that assert the default through a recipe-built chain, not only the field's own docs.
+
+## Review 41 batch R41-3 (2026-12-03): the comments name what exists
+
+- **V9 (stale `Class::member` pointers)**: the cause fix is `scripts/check_header_symbols.py` (ctest
+  `check_header_symbols`) - a symbol table over 480 public SDK headers (classes / structs / unions / enums
+  with members, nested types and bases, enumerators) and a resolver for every `Class::member` a comment
+  names; a class the SDK does not declare is skipped, and a line carrying `drift-ok` is exempt. Red-first:
+  51 findings, 0 after the sweep. Traps: a forward declaration is not a type (Qt's `QObject` made every
+  `QObject::tr` a false finding); splitting an enum body must NOT count angle brackets, or
+  `LongRunning = 1u << 1` swallows every later enumerator; `Key::operator<` spells no identifier; the ABI
+  revision lists name removed members on purpose and keep them behind `drift-ok`.
+- **V9's guide half**: `check_doc_symbols.py` gained rule 4 - the SAME resolver over the two living guides
+  (they taught `RenderPass::setDepthView` / `setPolygonModeOverride`; red-first with a stale sentence, and a
+  foreign name in a comparison table carries `<!-- drift-ok -->`).
+- **V10 (doubled `@brief`)**: the cause fix is `scripts/check_comment_blocks.py` (ctest
+  `check_comment_blocks`): one `@brief` per `/** */` block and per `///` run, and it opens the block
+  (`@file` above it is Doxygen's file-block convention and is allowed). Sweep: 356 `@brief @brief` lines in
+  87 files, plus one stray `@brief` line the conversion had inserted above a real block
+  (`ContentTargetTest.cpp`'s `kPointVertexStage`), which the gate's "carries 2" rule found after the
+  mechanical pass. `drift-ok` exempts a block that must quote the defect.
+- **Gates registered**: both are ctest entries beside `check_product_ids`; `vk-backend.md` R5 and
+  `graphics-architecture.md` T2 name them. Comment-only batch: no build was run.

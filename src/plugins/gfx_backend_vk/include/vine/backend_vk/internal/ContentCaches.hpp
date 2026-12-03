@@ -91,7 +91,7 @@ VN_BACKEND_VK_NS_BEGIN
 class VN_BACKEND_VK_API ContentCaches final {
   public:
     /**
-     * @brief @brief One program revision's compiled modules (the description is held so the key cannot be reused).
+     * @brief One program revision's compiled modules (the description is held so the key cannot be reused).
      *
      * A STAGE MAY BE ABSENT: the SDK's verbs allow any stage list (`clearStages`, a fragment-only file), so this value
      * answers what the text DID resolve and judges nothing. Whether that is enough is the pipeline's question (see
@@ -142,7 +142,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     };
 
     /**
-     * @brief @brief One uploaded vertex channel.
+     * @brief One uploaded vertex channel.
      */
     struct VertexStream {
         VkBuffer      buffer{ VK_NULL_HANDLE };
@@ -155,7 +155,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     };
 
     /**
-     * @brief @brief One uploaded index stream (per primitive).
+     * @brief One uploaded index stream (per primitive).
      */
     struct IndexStream {
         VkBuffer      buffer{ VK_NULL_HANDLE };
@@ -167,7 +167,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     };
 
     /**
-     * @brief @brief One geometry revision's uploaded streams.
+     * @brief One geometry revision's uploaded streams.
      *
      * A HOLE IS "NOT UPLOADED": a stream a host released keeps its slot with a null buffer, and the next
      * `ensureGeometry` uploads exactly the holes - which is what makes releasing one `Buffer` cost one upload.
@@ -181,7 +181,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     };
 
     /**
-     * @brief @brief One uploaded instance stream: the per-instance model matrices a command reads at locations 12-15.
+     * @brief One uploaded instance stream: the per-instance model matrices a command reads at locations 12-15.
      *
      * THE ENTRY HOLDS THE BUFFER ITS KEY NAMES (`ADR-2026-11-09-address-keys-hold-the-object`, and
      * `ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end`): the table is keyed by that buffer's address, and
@@ -206,7 +206,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     };
 
     /**
-     * @brief @brief One built pipeline, held as a share so a frame that resolved it can keep it alive (see `borrow`).
+     * @brief One built pipeline, held as a share so a frame that resolved it can keep it alive (see `borrow`).
      */
     struct PipelineHandle {
         VkPipeline pipeline{ VK_NULL_HANDLE };
@@ -560,7 +560,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     [[nodiscard]] ContentImages::Progress imageProgress() const;
 
     /**
-     * @brief @brief Both halves of the content numbers, read under ONE hold (what a frame's books ask for).
+     * @brief Both halves of the content numbers, read under ONE hold (what a frame's books ask for).
      */
     struct Numbers {
         Progress                content{}; ///< Streams, programs and pipelines (see @ref Progress).

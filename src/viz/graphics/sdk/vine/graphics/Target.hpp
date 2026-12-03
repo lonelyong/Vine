@@ -61,7 +61,7 @@ struct VN_GRAPHICS_API TransientShape {
  * - `Window` is the default: the pass draws into the frame's presenting surface (no target object exists for it).
  *   `Explicit` is a target the host created and keeps (see RenderTarget); `Transient` is the pass saying WHAT it
  *   needs - the compile allocates it, shares it with every pass declaring the same identity and shape, and is the
- *   one that hands the resolved target back (see RenderPass::resolvedTarget).
+ *   one that hands the resolved target back (see RenderPass::renderTarget).
  * - The compile no longer rewrites this declaration with the target it resolved: "I asked for a transient" and "the
  *   target that answered it" are two facts, and only the first belongs to the declaration (see RenderPass).
  *
@@ -124,7 +124,7 @@ struct VN_GRAPHICS_API Target {
     }
 
     /**
-     * @brief @brief Gets whether this states the window (draws into the frame's presenting surface).
+     * @brief Gets whether this states the window (draws into the frame's presenting surface).
      */
     [[nodiscard]] bool isWindow() const noexcept
     {
@@ -132,7 +132,7 @@ struct VN_GRAPHICS_API Target {
     }
 
     /**
-     * @brief @brief Gets whether this states an explicit target.
+     * @brief Gets whether this states an explicit target.
      */
     [[nodiscard]] bool isExplicit() const noexcept
     {
@@ -140,7 +140,7 @@ struct VN_GRAPHICS_API Target {
     }
 
     /**
-     * @brief @brief Gets whether this declares a transient target by identity.
+     * @brief Gets whether this declares a transient target by identity.
      */
     [[nodiscard]] bool isTransient() const noexcept
     {

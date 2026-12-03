@@ -7,7 +7,8 @@ VN_GRAPHICS_NS_BEGIN
  * @brief Where a pass enters the frame's order.
  *
  * @details
- * - A frame is a list of passes the engine runs in ascending order, and a pass an EFFECT adds has to enter at the
+ * - A frame is a list of passes the engine runs in the order the pass graph resolves (dependencies first, the
+ *   announced order as the tie-break), and a pass an EFFECT adds has to enter at the
  *   right place without knowing the numbers the passes around it happened to use: a shadow map belongs before every
  *   pass that samples it, a screen-space effect between the geometry that produced its inputs and the shading that
  *   consumes them.

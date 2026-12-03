@@ -165,7 +165,7 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      * - Constraints: both targets are off-screen and equally sized, the source renders earlier in the frame, and the
      *   source's depth is not promoted to a sampled texture (see setDepthPromotion).
      * - THE EDGE IS A VALUE (see DepthView): it names an image, keeps the lender alive, and can be declared on the
-     *   PASS that draws against it (RenderPass::setDepthView) instead of on the target - a pass is what draws, so it
+     *   PASS that draws against it (PassDesc::depth_view) instead of on the target - a pass is what draws, so it
      *   is what states the edge; the target's field is the mechanism a backend builds its framebuffer from.
      * - An invalid view clears the sharing: this target goes back to owning its depth.
      *

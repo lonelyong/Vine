@@ -45,7 +45,7 @@ namespace
 {
 
 /**
- * @brief @brief A triangle with the channels @p with_colour / @p texcoord_components ask for (normals always fed).
+ * @brief A triangle with the channels @p with_colour / @p texcoord_components ask for (normals always fed).
  *
  * The engine's builtin vertex stages read positions (0) and normals (1) unconditionally; the colour and texcoord
  * channels are what the variant switches look at, so they are the knobs here.
@@ -89,7 +89,7 @@ namespace
 }
 
 /**
- * @brief @brief A white material, with a 1x1 map in its base-colour slot when @p with_texture.
+ * @brief A white material, with a 1x1 map in its base-colour slot when @p with_texture.
  */
 [[nodiscard]] intrusive_ptr<Material> makeMaterial(bool with_texture)
 {
@@ -103,7 +103,7 @@ namespace
 }
 
 /**
- * @brief @brief The vertex stage of @p program's text (the one the variant's attribute names live in).
+ * @brief The vertex stage of @p program's text (the one the variant's attribute names live in).
  */
 [[nodiscard]] const ShaderStage* vertexStageOf(const vn::graphics::ShaderProgramDescription& program)
 {

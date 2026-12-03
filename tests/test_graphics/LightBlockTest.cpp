@@ -29,7 +29,7 @@ namespace
 {
 
 /**
- * @brief @brief One announced light as the frame remembers it (the plan's own type).
+ * @brief One announced light as the frame remembers it (the plan's own type).
  */
 LightValue makeLight(LightType type, double r, double g, double b, float intensity, bool enabled = true)
 {
@@ -42,7 +42,7 @@ LightValue makeLight(LightType type, double r, double g, double b, float intensi
 }
 
 /**
- * @brief @brief A camera at +Z looking at the origin, up +Y: its view matrix is the world's own axes.
+ * @brief A camera at +Z looking at the origin, up +Y: its view matrix is the world's own axes.
  */
 CameraSnapshot cameraAtPlusZ()
 {
@@ -54,7 +54,7 @@ CameraSnapshot cameraAtPlusZ()
 }
 
 /**
- * @brief @brief A camera at the origin looking along +X, up +Y: its right is world +Z and its backward world -X.
+ * @brief A camera at the origin looking along +X, up +Y: its right is world +Z and its backward world -X.
  */
 CameraSnapshot cameraLookingAlongPlusX()
 {

@@ -52,7 +52,7 @@ namespace
 {
 
 /**
- * @brief @brief A frame value whose one pass draws one view of @p content - the shape RenderPass::describe produces.
+ * @brief A frame value whose one pass draws one view of @p content - the shape RenderPass::describe produces.
  *
  * @param content The publication's source the draw names (null: nothing was published for it), exactly what the
  *                frame's bind step wrote.
@@ -85,7 +85,7 @@ FrameDescription onePassFrame(const vn::graphics::DrawListSource* content)
 }
 
 /**
- * @brief @brief The view the frames above state, so the content's own answer is asked with the same numbers.
+ * @brief The view the frames above state, so the content's own answer is asked with the same numbers.
  */
 View theView()
 {
@@ -95,7 +95,7 @@ View theView()
 }
 
 /**
- * @brief @brief A triangle-list leaf at @p x (one primitive, positions only).
+ * @brief A triangle-list leaf at @p x (one primitive, positions only).
  */
 GeometryPtr triangleAt(double x)
 {
@@ -108,7 +108,7 @@ GeometryPtr triangleAt(double x)
 }
 
 /**
- * @brief @brief The source a frame built NOW binds its scene draws to (what RenderEngine::buildFrameValue does).
+ * @brief The source a frame built NOW binds its scene draws to (what RenderEngine::buildFrameValue does).
  */
 SnapshotSource* frameSourceFor(PublicationStore& store, Scene& scene)
 {
@@ -116,7 +116,7 @@ SnapshotSource* frameSourceFor(PublicationStore& store, Scene& scene)
 }
 
 /**
- * @brief @brief Collects the commands of the frame's one draw.
+ * @brief Collects the commands of the frame's one draw.
  */
 const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 {

@@ -77,7 +77,7 @@ namespace
 constexpr int kTargetSize = 64;
 
 /**
- * @brief @brief A 64x64 RGBA8 + D24 target (the shape every device case in this suite uses).
+ * @brief A 64x64 RGBA8 + D24 target (the shape every device case in this suite uses).
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
@@ -90,7 +90,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief A triangle in clip space with the channels the engine's vertex stages read.
+ * @brief A triangle in clip space with the channels the engine's vertex stages read.
  *
  * POSITIONS AND NORMALS ARE ALWAYS FED: the engine's forward vertex stage declares both unconditionally, and a
  * backend that leaves a declared attribute unfed draws undefined values (validation says so, and the picture would
@@ -140,7 +140,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief A 1x1 map of one colour (no filtering freedom, so "sampled" is a byte-exact claim).
+ * @brief A 1x1 map of one colour (no filtering freedom, so "sampled" is a byte-exact claim).
  */
 [[nodiscard]] intrusive_ptr<Texture2D> makePixel(const std::uint8_t r, const std::uint8_t g, const std::uint8_t b)
 {
@@ -156,7 +156,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief The engine's UNLIT forward program: the surface colour is the answer, so each case's pixel is the variant's own evidence (a lighting term would
+ * @brief The engine's UNLIT forward program: the surface colour is the answer, so each case's pixel is the variant's own evidence (a lighting term would
  *   blur "the define arrived" into "the lights were packed").
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> unlitProgram()
@@ -167,7 +167,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief One command of @p geometry through @p program, shaded with @p material.
+ * @brief One command of @p geometry through @p program, shaded with @p material.
  */
 [[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program, const intrusive_ptr<Material>& material)
 {
@@ -180,7 +180,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief A frame with ONE pass: it clears @p target black and issues @p commands through the identity camera.
+ * @brief A frame with ONE pass: it clears @p target black and issues @p commands through the identity camera.
  */
 [[nodiscard]] FrameDescription frameWith(RenderTarget* target, const std::shared_ptr<const std::vector<DrawItem>>& commands)
 {
@@ -209,7 +209,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the builtin target.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the builtin target.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
@@ -218,7 +218,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief An instance buffer holding ONE column-major identity matrix translated to @p x (16 floats).
+ * @brief An instance buffer holding ONE column-major identity matrix translated to @p x (16 floats).
  */
 [[nodiscard]] intrusive_ptr<vn::Buffer<float>> oneInstanceAt(const float x)
 {
@@ -232,7 +232,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief The live count of the Streams row, or 0 when the report keeps no such row.
+ * @brief The live count of the Streams row, or 0 when the report keeps no such row.
  */
 [[nodiscard]] std::uint32_t streamsLive(const vn::graphics::FrameReport& report)
 {

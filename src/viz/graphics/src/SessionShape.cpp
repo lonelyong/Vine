@@ -377,7 +377,7 @@ intrusive_ptr<RenderPass> SessionShape::insertSlot(Slot slot)
 intrusive_ptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
 {
     // The declaration is turned into the execution node of its kind ONCE, and the node then IS the declaration
-    // (RenderPass::setDesc): a descriptor-declared pass and a hand-built one cannot drift apart, because by the time
+    // (RenderPass::declaration): a descriptor-declared pass and a hand-built one cannot drift apart, because by the time
     // the engine holds it, it is a hand-built pass (which is also what keeps the escape hatch the same thing).
     intrusive_ptr<RenderPass> node;
     if (desc.kind == DrawKind::Fullscreen) {
@@ -393,7 +393,7 @@ intrusive_ptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
     //     once, and never silently turned into "the whole image";
     //   * a target draws against ONE depth image, so a second, DIFFERENT declaration is refused too, once per
     //     (target, image) pair - the first declaration stands;
-    //   * otherwise the declaration becomes the target's mechanism (setDesc applies it, and the pass keeps it, so a
+    //   * otherwise the declaration becomes the target's mechanism (adoptDesc applies it, and the pass keeps it, so a
     //     later setRenderTarget carries the edge along).
     // A refused view is dropped from what the pass adopts rather than left to the pass: the refusal is this compile's
     // judgement, and a declaration the SDK cannot honour must not look accepted on the node.

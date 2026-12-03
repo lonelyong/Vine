@@ -32,7 +32,7 @@
  * 3u: ProgressHost moved from the base progress module into appfw, so plugs that
  * reported progress through vn::progress::ProgressHost include it from here now.
  *
- * 4u: Application::init() was folded into the constructor. The virtual was removed
+ * 4u: Application::init() was folded into the constructor. The virtual was removed [drift-ok]
  * from the middle of Application's vtable, so every slot after it moved - a plugin
  * built against 3u would call the wrong ones. AppConfig/SplashConfig also moved to
  * their own header (AppBuilder.hpp includes it, so existing includes still work).
@@ -54,18 +54,18 @@
  * 7u: the SDK's text and its cross-thread helpers were unified. The text a plugin hands
  * to the framework is vn::String, not std::string: StartupProgress::stage()/setLabel()/
  * label(), ProgressHost::setLabel()/label()/scope() and the AppConfig/SplashConfig
- * fields. StartupProgress::advance() became setDone() (the count was always absolute,
+ * fields. StartupProgress::advance() became setDone() (the count was always absolute, [drift-ok]
  * the name said otherwise) and its isCounted()/fraction() pair became one
  * std::optional<double> fraction() - there is no longer a flag a caller can pair with
  * the wrong number. The MainThreadDispatcher helpers a worker can reach without an
  * object are static now (isMainThread(), hasEventLoop(), postToMainThread(),
  * invokeOnMainThread(), resumeOnMainThread()) and the instance-only postToMain() is
- * gone. Application::startupProgress() is gone too: StartupProgress::current() is the
+ * gone. Application::startupProgress() is gone too: StartupProgress::current() is the [drift-ok]
  * one way to reach the boot's sink.
  *
- * 8u: the GUI's boolean getters follow the is/has convention the rest of the framework uses. `Control::enabled()`
- * became `isEnabled()` and `Control::visible()` became `isVisible()`; `RibbonAction::enabled()/checkable()/checked()`
- * and `RibbonButton::checkable()/checked()` became `isEnabled()/isCheckable()/isChecked()`. The setters are
+ * 8u: the GUI's boolean getters follow the is/has convention the rest of the framework uses. `Control::enabled()` [drift-ok]
+ * became `isEnabled()` and `Control::visible()` became `isVisible()`; `RibbonAction::enabled()/checkable()/checked()` [drift-ok]
+ * and `RibbonButton::checkable()/checked()` became `isEnabled()/isCheckable()/isChecked()`. The setters are [drift-ok]
  * unchanged, and `ProgressPresenter` inherits the renamed getters.
  *
  * 9u: `DocumentView` gained `renderControl() const` (appended last, so the earlier virtuals keep their slots) - the
@@ -73,7 +73,7 @@
  * than a second accessor beside it. It is what lets the window DERIVE its primary control instead of taking a pointer
  * a view published into a window-wide slot - two visible areas cannot share one slot (see
  * `.ai/decisions/ADR-2026-10-24-command-target.md`). The slot went with it, and so did the window-level query:
- * `MainWindow::setPrimaryRenderControl()` and `primaryRenderControl()` are removed, replaced by the execution target
+ * `MainWindow::setPrimaryRenderControl()` and `primaryRenderControl()` are removed, replaced by the execution target [drift-ok]
  * (`gui::resolveCommandTarget()` at dispatch) - no active document, no target. The command side moved too: `CommandFlags` gained `NeedsDocument`/`NeedsView`,
  * and `CommandExecutionContext` gained `target()` returning a `CommandTarget{document, view}` (appended last), so the framework refuses a command whose
  * declared layer is missing instead of every command writing its own empty-chain guard.

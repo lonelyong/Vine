@@ -420,6 +420,9 @@ struct FrameRecording {
     bool window_written{ false };
     /// Whether a draw this frame named could not be recorded (the refused-content episode stays open).
     bool content_refused{ false };
+    /// Whether a draw this frame announced more typed lights than the block carries (the light-overflow episode stays
+    /// open - see `FrameDriver::lights_report`). It is NOT a content refusal: the draw is recorded without them.
+    bool lights_dropped{ false };
     /// What the frame states it ran (see FrameCounters): counted from the frame's SHAPE, not from the commands.
     vn::graphics::FrameCounters counters{};
     /// The depths THIS frame lends (`RenderTarget::shareDepth`), so the map a pass samples skips them. A frame lends a
@@ -499,6 +502,7 @@ struct FrameRecording {
         refused_pass     = false;
         window_written   = false;
         content_refused  = false;
+        lights_dropped   = false;
         per_pass_clock   = false;
         query_count      = 0U;
         frame_labelled   = false;
@@ -537,7 +541,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
 
   public:
     /**
-     * @brief @brief What `create()` refused, so the device can report which object never came up.
+     * @brief What `create()` refused, so the device can report which object never came up.
      */
     enum class CreateRefusal : std::uint8_t
     {
@@ -556,7 +560,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
 
   public:
     /**
-     * @brief @brief What one pass walk is FOR (see claimPasses): a recorded frame, or a warm-up's build.
+     * @brief What one pass walk is FOR (see claimPasses): a recorded frame, or a warm-up's build.
      */
     enum class PassMode : std::uint8_t
     {
@@ -565,7 +569,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
     };
 
     /**
-     * @brief @brief What a pass walk answered (see claimPasses).
+     * @brief What a pass walk answered (see claimPasses).
      */
     enum class PassWalk : std::uint8_t
     {
@@ -765,6 +769,11 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
     /// so once per episode. They are per DRIVER because two drivers' frames may both be in flight - one shared flag
     /// would let one engine's refusal silence the other's, and would be a data race besides.
     vn::graphics::ReportOnce content_report{};
+    /// A draw this driver recorded announced more typed lights than the light block carries (`LightAbi.hpp`'s
+    /// `kMaxLights` note promises ONE `ChannelIgnored` per episode, and this is that episode). It is separate from
+    /// `content_report` because a dropped light is not a skipped draw: the frame still runs, so the refusal episode must
+    /// not be held open by it. Re-armed by a frame whose draws all fit (see `executeFrame`).
+    vn::graphics::ReportOnce lights_report{};
     /// This driver ran a frame with no pass it could serve.
     vn::graphics::ReportOnce no_targets_report{};
     /// The ONE-FRAME-AT-A-TIME gate: one per driver, which is what will make two of them concurrent (see FrameGate).
@@ -2268,6 +2277,27 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
         // indexed draw). The frame's DRAWING-CALL count was taken from the frame's shape above - a packet is the
         // description, not its commands.
         const FrameHead::Pass& pass_head = passes[pass_index];
+        // THE LIGHT OVERFLOW IS REPORTED WHERE THE BLOCK IS PACKED (see ContentDraw::LightCounts): the recorder
+        // answers how many announced typed lights the block carries, and a draw that leaves one out says so ONCE per
+        // episode - the promise `LightAbi.hpp`'s `kMaxLights` note makes. It does not set `content_refused`: the draw
+        // itself was recorded, and a persistent overflow must not keep the refusal episode open.
+        const auto report_dropped_lights = [this](const ContentDraw::LightCounts& lights) {
+            if (!lights.dropsAny()) {
+                return;
+            }
+            recording.lights_dropped = true;
+            if (!lights_report.shouldReport()) {
+                return;
+            }
+            owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+                                          DiagnosticCategory::ChannelIgnored,
+                                          u8"vk.content.lights_ignored",
+                                          vn::String(u8"vk: the light block carries ") + vn::String::number(lights.represented) +
+                                              vn::String(u8" of the ") + vn::String::number(lights.announced) +
+                                              vn::String(u8" typed lights this draw announced (it has ") +
+                                              vn::String::number(vn::graphics::kMaxLights) +
+                                              vn::String(u8" slots); the rest light nothing")));
+        };
         for (std::size_t packet_index = 0; packet_index < draw.packets.size(); ++packet_index) {
             const DrawPacket&        description = draw.packets[packet_index];
             const FrameHead::Packet& packet      = pass_head.packets[packet_index];
@@ -2279,7 +2309,8 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
                     owner.report(deviceDiagnostic(DiagnosticSeverity::Warning, packet.refusal.category(), packet.refusal.code(), packet.refusal.message()));
                 }
             }
-            ContentRefusal refusal;
+            ContentRefusal          refusal;
+            ContentDraw::LightCounts lights;
             if (description.kind == vn::graphics::DrawKind::Fullscreen) {
                 // THE FULL-SCREEN ABI: the source's colour attachments, bound in order - from the record the CLAIM
                 // resolved (see resolveReadSet), which the pass slot keeps alive for the whole pass. A source this
@@ -2297,11 +2328,12 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
                         source.depth_view = source_entry->depthPictureView();
                     }
                 }
-                recorder.recordFullscreen(scope, description, packet.plans.front(), source, &refusal);
+                recorder.recordFullscreen(scope, description, packet.plans.front(), source, &refusal, &lights);
             }
             else {
-                recorder.record(scope, description, packet.plans, &refusal);
+                recorder.record(scope, description, packet.plans, &refusal, &lights);
             }
+            report_dropped_lights(lights);
             if (refusal.isRefused()) {
                 recording.content_refused = true;
                 if (content_report.shouldReport()) {
@@ -2330,6 +2362,9 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
     }
     if (!recording.content_refused) {
         content_report.rearm(); // every draw the frame named was recorded: the episode is over
+    }
+    if (!recording.lights_dropped) {
+        lights_report.rearm(); // every draw's lights fit the block: the light-overflow episode is over
     }
 
     // THE PRESENT TRANSITION, after the window's last pass and before the command buffer ends: every window pass

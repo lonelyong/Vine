@@ -32,9 +32,13 @@ void main()
     // Background: nothing was drawn here. The G-buffer's position attachment is cleared to transparent
     // black and every fragment the geometry pass writes carries w = 1 (builtin_gbuffer.frag), so the WRITE
     // MASK - not the distance - separates background from geometry. A distance test cannot: the fragment
-    // the camera is touching stores view position ~(0,0,0), and shading it as background paints a fixed
-    // 0.06-grey hole over geometry that is right in front of the lens (registered as D4, fixed 2026-09-25).
-    if (vn_pos4.a < 0.5) { vn_out_color = vec4(vec3(0.06), 1.0); return; }
+    // the camera is touching stores view position ~(0,0,0), and testing it as background painted a fixed
+    // hole over geometry that is right in front of the lens (registered as D4, fixed 2026-09-25).
+    // NOTHING IS WRITTEN THERE: a pixel no geometry wrote keeps the PASS' CLEAR COLOUR, which is the one
+    // declaration the forward path's background already answers from - so the two paths present one colour
+    // instead of two constants that disagree. Discarding writes nothing; the attachment keeps its clear value,
+    // alpha included, exactly as a forward pass' untouched pixel does (review 41 V6).
+    if (vn_pos4.a < 0.5) { discard; }
     vec3 vn_pos = vn_pos4.xyz;
     // The surface, rebuilt exactly as the forward stage built it: base colour from attachment 0, the shading
     // normal and the two factors from attachment 1, emission and occlusion from attachment 2. The reflectance

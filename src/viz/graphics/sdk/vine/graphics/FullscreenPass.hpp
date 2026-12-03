@@ -18,8 +18,8 @@ class ShaderProgram;
  *
  * @details
  * - It renders no scene geometry: it samples the inputs it received (@ref RenderPass::resolveInputTextures)
- *   and draws a full-screen triangle through its fragment program (setProgram) into this pass's output target -
- *   or the backbuffer when no target is set - optionally into a sub-viewport rectangle (setViewport).
+ *   and draws a full-screen triangle through its fragment program (PassDesc::program_override) into this pass's output target -
+ *   or the backbuffer when no target is set - optionally into a sub-viewport rectangle (PassDesc::viewport).
  * - A PROGRAM IS REQUIRED and there is no implicit one: a pass with no program draws NOTHING (reported once
  *   at wiring time). The common cases have SDK programs (BuiltinShaders::fullscreenCopyProgram for a copy,
  *   deferredLightProgram for deferred lighting); anything else is a program the host writes - the picture is
@@ -54,7 +54,7 @@ class VN_GRAPHICS_API FullscreenPass : public RenderPass {
 
     /** @brief Receives the engine-resolved input sources.
      *
-     * Stores the first resolved PRODUCED target (an ImageSource::ProducedImage or ProducedTarget) as the source
+     * Stores the first resolved PRODUCED target (an `ImageSource::Kind::Image` or `Kind::Target` declaration) as the source
      * to sample. Imported textures in the same input list take the sampler bindings after the source's picture set,
      * in declaration order - the source's colour attachments at 0..C-1, its sampleable depth at C, then the imports
      * (design `graphics-rendering.md` F14). A declaration the picture set leaves no binding for is reported and its

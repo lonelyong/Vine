@@ -140,7 +140,7 @@ struct WarningCapture {
 };
 
 /**
- * @brief @brief Attaches a warning capture to the logger the VN_LOG* macros write to.
+ * @brief Attaches a warning capture to the logger the VN_LOG* macros write to.
  *
  * @return The capture, to assert on.
  */

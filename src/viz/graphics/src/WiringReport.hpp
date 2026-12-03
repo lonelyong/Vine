@@ -86,53 +86,53 @@ struct WiringReport {
     std::vector<OutputIdentity> promised_images;
 
     /**
-     * @brief @brief Empties every table, keeping its capacity.
+     * @brief Empties every table, keeping its capacity.
      */
     void clear() noexcept;
 
     /**
-     * @brief @brief Finds who fills @p target, or null.
+     * @brief Finds who fills @p target, or null.
      */
     [[nodiscard]] const Declaration* findFilled(raw_ptr<const RenderTarget> target) const noexcept;
 
     /**
-     * @brief @brief Records @p declaration as a filler, unless the target already has one.
+     * @brief Records @p declaration as a filler, unless the target already has one.
      */
     void noteFilled(Declaration declaration);
 
     /**
-     * @brief @brief Finds who claims @p identity, or null.
+     * @brief Finds who claims @p identity, or null.
      */
     [[nodiscard]] const Declaration* findClaimed(const OutputIdentity& identity) const noexcept;
 
     /**
-     * @brief @brief Records @p identity as claimed by two passes, once.
+     * @brief Records @p identity as claimed by two passes, once.
      */
     void noteColliding(const OutputIdentity& identity);
 
     /**
-     * @brief @brief Whether two passes already claim @p identity.
+     * @brief Whether two passes already claim @p identity.
      */
     [[nodiscard]] bool isColliding(const OutputIdentity& identity) const noexcept;
 
     /**
-     * @brief @brief Records that @p pass declared @p image without binding it to a target, once per image.
+     * @brief Records that @p pass declared @p image without binding it to a target, once per image.
      */
     void noteUnbound(raw_ptr<const ImageRef> image, raw_ptr<const RenderPass> pass, bool as_output);
 };
 
 /**
- * @brief @brief Names a target in a wiring message: null reads as `(no target)`, an unnamed one as `(unnamed target)`.
+ * @brief Names a target in a wiring message: null reads as `(no target)`, an unnamed one as `(unnamed target)`.
  */
 [[nodiscard]] String targetName(raw_ptr<const RenderTarget> target);
 
 /**
- * @brief @brief Names what a pass draws into for a promise message: null is the window, a wire of its own.
+ * @brief Names what a pass draws into for a promise message: null is the window, a wire of its own.
  */
 [[nodiscard]] String drawnIntoName(raw_ptr<const RenderPass> pass);
 
 /**
- * @brief @brief Names a claimed image for a collision message ("the images of target 'x'", "the depth of target 'x'", ...).
+ * @brief Names a claimed image for a collision message ("the images of target 'x'", "the depth of target 'x'", ...).
  */
 [[nodiscard]] String identityName(const OutputIdentity& identity);
 

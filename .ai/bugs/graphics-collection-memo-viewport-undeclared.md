@@ -1,6 +1,12 @@
 # Bug: a viewport-less collection with auto-scaled content is cached as viewport-insensitive, and a later view with a viewport reuses it
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-03, review 41 `V8` / batch `R41-2`). `selectRows` answers `Selection::viewport_used` from
+  each placement's DECLARATION (`ViewPlacement::declaredDependence() == ViewAndViewport`, true whenever auto-scale is on),
+  not from what one view resolved - so a viewport-less collection is stored `viewport_sensitive = true` and a later view
+  with the same camera and a viewport cannot reuse it. The declaration gains its first caller; no key, type or ABI
+  changed. Witness: `SelectTest.AViewportlessCollectionIsNotReusedForAViewportView` (an auto-scaled billboard: the
+  viewport-less collect then the same camera with 640x480 is a MISS and the height differs; a rotation-only billboard
+  still shares one list across two rectangles - a HIT).
 - **Found**: 2026-12-02
 - **Module**: `src/viz/graphics`
 - **Files**: `src/viz/graphics/src/AutoTransform.cpp` (`dependence`), `src/viz/graphics/src/DrawListBake.hpp`

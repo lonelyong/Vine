@@ -83,6 +83,19 @@ add_test(
     NAME check_product_ids
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_product_ids.py)
 
+# A public header's comment is where a host reads the contract, so a `Class::member` it names must be a member
+# the SDK declares (review 41 V9: `RenderPass::setDepthView` outlived the setter). check_doc_symbols.py applies
+# the same resolver to the two living guides.
+add_test(
+    NAME check_header_symbols
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_header_symbols.py)
+
+# One doc block carries one `@brief`, and it opens the block (review 41 V10: the 2026-12-02 comment conversion
+# duplicated the tag in 87 files and nothing compiled the tag structure).
+add_test(
+    NAME check_comment_blocks
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_comment_blocks.py)
+
 # THE BACKEND CONTRACT IS FROZEN AT ITS REVISION (.ai/design/graphics-architecture.md 2.16): a backend module is
 # compiled against VN_RENDER_BACKEND_ABI_VERSION, and a value type or virtual set that crosses the boundary moves the
 # revision with it. The registry already refuses a module that states another revision; this gate covers the other

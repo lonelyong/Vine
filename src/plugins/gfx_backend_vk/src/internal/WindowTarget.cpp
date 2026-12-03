@@ -25,7 +25,7 @@ constexpr VkFormat kDepthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
 constexpr std::uint64_t kAcquireTimeoutNanoseconds = 1'000'000'000ULL;
 
 /**
- * @brief @brief How well one surface format pair fits this backend: 2 = 8-bit sRGB, 1 = some sRGB colour space, 0 = anything.
+ * @brief How well one surface format pair fits this backend: 2 = 8-bit sRGB, 1 = some sRGB colour space, 0 = anything.
  *
  * THE PASSES WRITE LINEAR AND THE TARGET FORMAT CARRIES THE TRANSFER FUNCTION (see `RenderTarget::ColorFormat` and
  * `ADR-2026-11-26-linear-light-is-encoded-by-the-target-format`): an off-screen 8-bit target stores linear bytes and

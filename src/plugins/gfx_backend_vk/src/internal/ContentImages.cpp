@@ -122,7 +122,7 @@ namespace
 
 struct ContentImages::Impl {
     /**
-     * @brief @brief One uploaded texture revision.
+     * @brief One uploaded texture revision.
      *
      * THE ENTRY IS THE SHAREABLE UNIT (see ParkFn): the table owns one, and every frame that resolved its view holds
      * one too - so a release can erase the table's share while a recording frame keeps reading the image, and the park

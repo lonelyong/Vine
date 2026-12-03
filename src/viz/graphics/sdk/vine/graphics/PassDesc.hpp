@@ -34,7 +34,7 @@ VN_GRAPHICS_NS_BEGIN
  * @details
  * - What the engine does with it: `RenderEngine::applyPlan` turns the descriptor into the execution node for its
  *   kind (Scene -> RenderPass, Fullscreen -> FullscreenPass) and keeps that node as the single storage of the declaration -
- *   the node and the descriptor cannot drift apart, because the node IS a PassDesc (see RenderPass::setDesc).
+ *   the node and the descriptor cannot drift apart, because the node IS a PassDesc (see RenderPass::declaration).
  * - `engine->applyPlan(Plan{ { desc } }, owner)` is the one way a declaration reaches the table (a pass that needs
  *   something the descriptor cannot state has no spelling: what is custom about a picture is data, not a subclass).
  * - What is NOT here: a descriptor cannot invent an execution (that is DrawKind), cannot be a subtree of
@@ -66,7 +66,8 @@ struct VN_GRAPHICS_API PassDesc {
     ///
     /// ONE FIELD, TWO READINGS - and the pass' KIND says which one applies: a Scene pass DRAWS this content, while a
     /// FULL-SCREEN pass draws one triangle and never walks it, so there the field states the content its picture SHOWS.
-    /// That is not a decoration: `RenderEngine` answers `presented_snapshot` (and `presentedCamera` its camera half)
+    /// That is not a decoration: `RenderEngine::frameResult()` answers `query.view` / `query.snapshot`
+    /// (and `presentedCamera()` its camera half)
     /// from the pass a `RenderArea` presents with, so a baked picture whose window pass is a copy has to state what the
     /// copy shows or a query against "what the user sees" has nothing to aim with.
     intrusive_ptr<Scene> content{ nullptr };

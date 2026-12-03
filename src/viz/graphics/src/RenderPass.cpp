@@ -50,7 +50,7 @@ void RenderPass::adoptDesc(PassDesc desc)
     // A STATED view is applied to the declared target; an absent one is not a statement about the target, so
     // re-stating a declaration never un-says another pass' edge (which is what the engine relies on when it
     // refuses a conflicting view and adopts the rest). An INVALID view is the stated form of "no borrowed depth"
-    // and clears the mechanism it set (the old setDepthView(DepthView{}) contract).
+    // and clears the mechanism it set (the old `PassDesc::depth_view = {}` contract).
     if (desc_.target.target != nullptr && desc_.depth_view.has_value()) {
         const DepthView view = depthView();
         if (view.layer() == 0) {

@@ -42,7 +42,7 @@ namespace
 {
 
 /**
- * @brief @brief A 64x64 RGBA8 + D24 target, the shape M1 serves.
+ * @brief A 64x64 RGBA8 + D24 target, the shape M1 serves.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
@@ -55,7 +55,7 @@ namespace
 }
 
 /**
- * @brief @brief A frame with ONE pass that names @p target and clears it to @p colour (and draws nothing).
+ * @brief A frame with ONE pass that names @p target and clears it to @p colour (and draws nothing).
  */
 [[nodiscard]] FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
 {

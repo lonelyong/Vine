@@ -22,7 +22,7 @@ namespace
 {
 
 /**
- * @brief @brief A trivially copyable element, standing in for a vertex.
+ * @brief A trivially copyable element, standing in for a vertex.
  */
 struct Vec3 {
     float x = 0.0f;

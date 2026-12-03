@@ -35,7 +35,7 @@ struct DeviceOffer {
 };
 
 /**
- * @brief @brief Why a candidate cannot serve a session: the floor that stopped it (see @ref candidateRefusal).
+ * @brief Why a candidate cannot serve a session: the floor that stopped it (see @ref candidateRefusal).
  */
 enum class FloorRefusal : std::uint8_t
 {

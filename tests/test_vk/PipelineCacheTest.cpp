@@ -65,7 +65,7 @@ namespace
 constexpr int kTargetSize = 64;
 
 /**
- * @brief @brief A key that names a device this machine is not (the case that must never be trusted).
+ * @brief A key that names a device this machine is not (the case that must never be trusted).
  */
 [[nodiscard]] PipelineCacheKey foreignKey()
 {
@@ -85,7 +85,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief A directory of its own under the system temp dir, removed when the case ends.
+ * @brief A directory of its own under the system temp dir, removed when the case ends.
  */
 struct TempDirectory {
     std::filesystem::path path{};
@@ -110,7 +110,7 @@ struct TempDirectory {
     TempDirectory& operator=(const TempDirectory&) = delete;
 
     /**
-     * @brief @brief The directory as the SDK spells it (UTF-8 bytes, see DeviceDesc::cache_directory).
+     * @brief The directory as the SDK spells it (UTF-8 bytes, see DeviceDesc::cache_directory).
      */
     [[nodiscard]] vn::String asDeviceDesc() const
     {
@@ -197,7 +197,7 @@ void main()
 }
 
 /**
- * @brief @brief One frame that BUILDS A PIPELINE: a cache only becomes non-empty when a pipeline is created.
+ * @brief One frame that BUILDS A PIPELINE: a cache only becomes non-empty when a pipeline is created.
  */
 [[nodiscard]] FrameDescription pipelineFrame(RenderTarget* target)
 {
@@ -232,7 +232,7 @@ void main()
 }
 
 /**
- * @brief @brief One device session over @p directory: initialize, one pipeline-building frame, answer the pixels, shut down.
+ * @brief One device session over @p directory: initialize, one pipeline-building frame, answer the pixels, shut down.
  */
 struct Session {
     intrusive_ptr<vn::graphics::RenderBackend> backend;

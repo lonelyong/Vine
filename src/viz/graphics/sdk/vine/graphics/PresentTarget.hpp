@@ -80,7 +80,7 @@ class VN_GRAPHICS_API PresentTarget {
      *   frame at most, and only when the number changed. A host announces a size to the area (RenderArea::resize),
      *   the area records it, and the next frame hands it here; nothing on the host's side waits for the device.
      * - The engine records the announced numbers either way: its frame context is what the passes that lay themselves
-     *   out on the surface size read (see RenderEngine::resize, which is the announcement's way in).
+     *   out on the surface size read (see RenderArea::resize, which is the announcement's way in).
      *
      * @param width  Announced surface width in pixels.
      * @param height Announced surface height in pixels.

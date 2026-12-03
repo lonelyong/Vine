@@ -25,7 +25,7 @@ namespace detail {
 namespace {
 
 /**
- * @brief @brief Everything @ref install resolved, in the shape the crash path needs: plain buffers, no allocation, no lookups.
+ * @brief Everything @ref install resolved, in the shape the crash path needs: plain buffers, no allocation, no lookups.
  */
 struct Resolved
 {

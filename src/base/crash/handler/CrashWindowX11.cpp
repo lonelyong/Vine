@@ -28,7 +28,7 @@ constexpr int kWindowWidth{ 900 };
 constexpr int kWindowHeight{ 640 };
 
 /**
- * @brief @brief Whether the byte at @p index starts a UTF-8 sequence rather than continuing one.
+ * @brief Whether the byte at @p index starts a UTF-8 sequence rather than continuing one.
  */
 bool isSequenceStart(char byte) noexcept
 {
@@ -83,7 +83,7 @@ struct Opener
 };
 
 /**
- * @brief @brief The UNC path Windows uses to reach a WSL path, e.g. `\\wsl.localhost\Ubuntu\tmp\x`.
+ * @brief The UNC path Windows uses to reach a WSL path, e.g. `\\wsl.localhost\Ubuntu\tmp\x`.
  */
 std::string wslUncPath(const std::string& path)
 {
@@ -199,7 +199,7 @@ bool launch(const std::vector<std::string>& command, bool trust_spawn) noexcept
 }
 
 /**
- * @brief @brief Percent-encodes @p text for a `mailto:` URL, keeping CRLF readable as a line break.
+ * @brief Percent-encodes @p text for a `mailto:` URL, keeping CRLF readable as a line break.
  */
 std::string percentEncode(const std::string& text)
 {
@@ -224,7 +224,7 @@ std::string percentEncode(const std::string& text)
 }
 
 /**
- * @brief @brief Splits text into lines, accepting both line endings.
+ * @brief Splits text into lines, accepting both line endings.
  */
 std::vector<std::string> splitLines(const std::string& text)
 {
@@ -246,7 +246,7 @@ std::vector<std::string> splitLines(const std::string& text)
 }
 
 /**
- * @brief @brief The directory part of @p path, without the trailing slash; empty when @p path has none.
+ * @brief The directory part of @p path, without the trailing slash; empty when @p path has none.
  */
 std::string directoryOf(const std::string& path)
 {
@@ -292,7 +292,7 @@ class Dialog
                 const std::string& mailto);
 
     /**
-     * @brief @brief Serves events until the user closes the window.
+     * @brief Serves events until the user closes the window.
      */
     void run();
 

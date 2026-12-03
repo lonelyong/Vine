@@ -107,7 +107,7 @@ constexpr std::array<int, 4> kContent{ 0, 255, 0, 255 };
 constexpr double kFovY = 1.04719755119659758;
 
 /**
- * @brief @brief A 64x64 RGBA8 + D24 target: the depth attachment is what the background's test needs.
+ * @brief A 64x64 RGBA8 + D24 target: the depth attachment is what the background's test needs.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
@@ -120,7 +120,7 @@ constexpr double kFovY = 1.04719755119659758;
 }
 
 /**
- * @brief @brief A camera whose matrices are identities: every vertex keeps w = 1, which is the ORTHOGRAPHIC shape.
+ * @brief A camera whose matrices are identities: every vertex keeps w = 1, which is the ORTHOGRAPHIC shape.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -132,7 +132,7 @@ constexpr double kFovY = 1.04719755119659758;
 }
 
 /**
- * @brief @brief A perspective camera standing five units back from the world origin, looking at it.
+ * @brief A perspective camera standing five units back from the world origin, looking at it.
  */
 [[nodiscard]] CameraSnapshot perspectiveCamera()
 {
@@ -145,7 +145,7 @@ constexpr double kFovY = 1.04719755119659758;
 }
 
 /**
- * @brief @brief A cube map whose six faces are six different colours, so a sampled pixel says WHICH face was chosen.
+ * @brief A cube map whose six faces are six different colours, so a sampled pixel says WHICH face was chosen.
  */
 [[nodiscard]] intrusive_ptr<vn::graphics::CubeMap> makeCubeMap()
 {
@@ -163,7 +163,7 @@ constexpr double kFovY = 1.04719755119659758;
 }
 
 /**
- * @brief @brief The unit DIRECTION BOX the chain's builder makes: positions plus a three-scalar texcoord carrying the corner vector the fragment stage samples
+ * @brief The unit DIRECTION BOX the chain's builder makes: positions plus a three-scalar texcoord carrying the corner vector the fragment stage samples
  *   the map with.
  *
  * @note The winding is the tessellation's ("counter-clockwise seen from outside"), which is the convention CullMode
@@ -184,7 +184,7 @@ constexpr double kFovY = 1.04719755119659758;
 }
 
 /**
- * @brief @brief A quad facing +Z (the camera), fifty units in front of the eye, large enough to cover the centre of the frame.
+ * @brief A quad facing +Z (the camera), fifty units in front of the eye, large enough to cover the centre of the frame.
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeQuad()
 {
@@ -231,7 +231,7 @@ void main()
 )";
 
 /**
- * @brief @brief The solid content program (see the two stages above).
+ * @brief The solid content program (see the two stages above).
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeSolidProgram()
 {
@@ -243,7 +243,7 @@ void main()
 }
 
 /**
- * @brief @brief The BACKGROUND command: the SDK's box, program and state, exactly as a host or the chain states them.
+ * @brief The BACKGROUND command: the SDK's box, program and state, exactly as a host or the chain states them.
  */
 [[nodiscard]] DrawItem backgroundCommand(const intrusive_ptr<Geometry>& box, const intrusive_ptr<vn::graphics::CubeMap>& cube)
 {
@@ -263,7 +263,7 @@ void main()
 }
 
 /**
- * @brief @brief The CONTENT command: the quad through the solid program, with no authored state (the pass decides).
+ * @brief The CONTENT command: the quad through the solid program, with no authored state (the pass decides).
  */
 [[nodiscard]] DrawItem contentCommand(const intrusive_ptr<Geometry>& quad, const intrusive_ptr<ShaderProgram>& program)
 {
@@ -279,7 +279,7 @@ void main()
 }
 
 /**
- * @brief @brief One scene pass that clears to @p kClear and issues @p commands through @p camera.
+ * @brief One scene pass that clears to @p kClear and issues @p commands through @p camera.
  */
 [[nodiscard]] FrameDescription backgroundFrame(RenderTarget* target, const CameraSnapshot& camera, std::vector<DrawItem> commands)
 {
@@ -309,7 +309,7 @@ void main()
 }
 
 /**
- * @brief @brief The pixel at (@p x, @p y) of a read-back frame, as rgba.
+ * @brief The pixel at (@p x, @p y) of a read-back frame, as rgba.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {

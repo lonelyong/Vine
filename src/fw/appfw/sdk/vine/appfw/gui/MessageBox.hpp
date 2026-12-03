@@ -50,9 +50,9 @@ enum class MessageBoxIcon : uint8_t
  * MessageBox box(parent);
  * box.setWindowTitle(u8"删除");
  * box.setText(u8"确定删除该对象？");
- * box.setIcon(MessageBox::Icon::Question);
- * box.setButtons(MessageBox::Button::YesNoCancel);
- * if (box.exec() == MessageBox::Button::Yes) {
+ * box.setIcon(MessageBoxIcon::Question);
+ * box.setButtons(MessageBoxButton::Yes | MessageBoxButton::No | MessageBoxButton::Cancel);
+ * if (box.exec() == MessageBoxButton::Yes) {
  *     // ...
  * }
  *

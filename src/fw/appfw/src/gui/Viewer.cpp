@@ -97,7 +97,7 @@ struct Viewer::Impl {
     }
 
     /**
-     * @brief @brief Reports, once per viewer, a view that does not draw through this viewer's engine.
+     * @brief Reports, once per viewer, a view that does not draw through this viewer's engine.
      */
     void reportForeignView() const
     {

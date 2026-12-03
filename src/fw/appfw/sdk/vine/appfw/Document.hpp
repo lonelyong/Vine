@@ -30,7 +30,7 @@ struct VN_APPFW_API DocumentSource {
     String address;
 
     /**
-     * @brief @brief Reports whether this source names anything.
+     * @brief Reports whether this source names anything.
      *
      * @return true when the document is backed by something a save could write to.
      */

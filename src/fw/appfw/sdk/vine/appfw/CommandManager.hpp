@@ -582,7 +582,7 @@ class VN_APPFW_API CommandManager {
      * Two callers it cannot help, both of which end up with false after burning the
      * whole bound: a command that calls this from inside its own execution (the chain
      * it runs on is part of the drain and only finishes after it returns - a command
-     * that wants to stop the application should request Application::quit() and let
+     * that wants to stop the application should request Application::exit(code) and let
      * the host run the teardown), and a chain waiting for user input, which the
      * manager cannot unblock (the host cancels the read first:
      * UserIO::cancelPendingInput()).

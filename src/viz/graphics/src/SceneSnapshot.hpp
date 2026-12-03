@@ -111,12 +111,12 @@ using SceneSnapshotPtr = std::shared_ptr<const SceneSnapshot>;
  * - It reads only @p snapshot and @p view; it never asks a Scene, a Node or a material for anything.
  * - It is the same `selectRows` the Scene's own collector runs, so its list is directly comparable with
  *   `Scene::collectDrawItems` for the same view - one rule, one implementation (`G1`).
- * - `Selection::viewport_used` reports whether a viewport-dependent placement was resolved, exactly as the Scene's
- *   collector reports it to its memo.
+ * - `Selection::viewport_used` reports whether the collected list DEPENDS on the device-pixel viewport (a placement
+ *   the walk reached declares `ViewAndViewport`), exactly as the Scene's collector reports it to its memo.
  *
  * @param snapshot The published rows to select from.
  * @param view     The view value to select for (camera value, device-pixel area and layer mask).
- * @return The commands, in draw order, and whether the viewport took part (see Selection).
+ * @return The commands, in draw order, and whether the list depends on the viewport (see Selection).
  */
 [[nodiscard]] Selection selectSnapshot(const SceneSnapshot& snapshot, const View& view);
 

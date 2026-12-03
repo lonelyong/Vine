@@ -41,7 +41,7 @@ LRESULT CALLBACK ownWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM 
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 /**
- * @brief @brief `VkXcbSurfaceCreateInfoKHR` without including the platform header (same field order and sizes).
+ * @brief `VkXcbSurfaceCreateInfoKHR` without including the platform header (same field order and sizes).
  */
 struct XcbSurfaceCreateInfo {
     VkStructureType          sType;

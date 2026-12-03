@@ -146,7 +146,7 @@ void Light::setInnerConeAngle(double degrees)
 {
     // Clamped against the OUTER angle, so the pair always describes a cone with a non-negative soft edge: a
     // caller that states them in the other order still gets a usable light (see setOuterConeAngle).
-    inner_cone_degrees_ = std::clamp(degrees, 0.0, 90.0);
+    inner_cone_degrees_ = std::clamp(degrees, 0.0, kMaxSpotConeDegrees);
     if (inner_cone_degrees_ > outer_cone_degrees_) {
         inner_cone_degrees_ = outer_cone_degrees_;
     }
@@ -160,7 +160,9 @@ double Light::outerConeAngle() const
 
 void Light::setOuterConeAngle(double degrees)
 {
-    outer_cone_degrees_ = std::clamp(degrees, 0.0, 90.0);
+    // THE LIGHT'S CEILING IS THE SHADOW CAMERA'S (see kMaxSpotConeDegrees): one constant, so a cone that lights is a
+    // cone `spotShadowMatrix` covers.
+    outer_cone_degrees_ = std::clamp(degrees, 0.0, kMaxSpotConeDegrees);
     if (outer_cone_degrees_ < inner_cone_degrees_) {
         inner_cone_degrees_ = outer_cone_degrees_;
     }

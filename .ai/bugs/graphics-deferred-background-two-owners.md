@@ -1,6 +1,15 @@
 # Bug: the deferred path's background colour has two owners, so the same scene presents two different blacks
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-03, review 41 `V6` / batch `R41-2`). One owner: the LIGHTING PASS' clear. The deferred
+  lighting program writes nothing where the G-buffer's write mask says no geometry was drawn (`discard` replaces the
+  literal `vec3(0.06)`), so the attachment keeps the pass' clear value - alpha included, the same answer a forward pass'
+  untouched pixel gives - and the recipe states that clear (`clear_enabled = true` on the lighting pass in BOTH shapes:
+  the window pass and the composite writer), which is what makes it honoured on every frame rather than only when the
+  target is fresh. No block, binding or ABI changed: the value never enters the shader. Witnesses:
+  `VkDeferredTest.ABackgroundPixelKeepsTheLightingPassesClearColour` (the corner reads the pass' stated opaque black; a
+  stated `(0.2, 0.4, 0.6)` reads its bytes; the lit centre is unchanged) and
+  `RenderAreaTest.TheAreaDoesNotTouchTheClearPolicyOfItsPicture` (the deferred picture pass states the clear it owns; the
+  area invents nothing).
 - **Found**: 2026-12-02
 - **Module**: `src/viz/graphics` (built-in programs) + `src/plugins/gfx_backend_vk`
 - **Files**: `src/viz/graphics/shaders/builtin_deferred_lighting.frag` (the background branch),

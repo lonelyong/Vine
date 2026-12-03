@@ -172,7 +172,7 @@ struct VN_GRAPHICS_API FrameLocking {
  *
  * @details
  * - WHAT IT ANSWERS: "how much memory is this device holding for me" - the pool's own byte account, which is what a
- *   HUD, a budget gate or a trim decision reads (see Features::MemoryUsage for the branch that comes first).
+ *   HUD, a budget gate or a trim decision reads (see Features::Feature::MemoryUsage for the branch that comes first).
  * - IT IS THE WHOLE-DEVICE FIGURE, and that is why it is not the ledger: `RetentionStats::residency` counts entries
  *   per kind and totals no bytes (see `ResidencyLedger::live`), because no GPU API reports the memory a compiled
  *   pipeline occupies - a per-kind byte total could never include `Programs` while looking complete.

@@ -66,6 +66,7 @@ vk.content.material_texture_skipped — a material's texture could not be made r
 vk.content.nothing_to_draw          — the draw named neither an index stream nor vertices: it drew nothing
 vk.content.plan_missing           — the frame head did not resolve every command of a draw packet: the recorder refused rather than guessing
 vk.content.no_runnable_pass         — the frame had no pass this backend can run: nothing was submitted
+vk.content.lights_ignored           — a draw announced more typed lights than the block carries (or one the packer gives no slot): the extra ones light nothing, said once per episode
 
 # --- vk backend: the device gate (see vk-backend.md 2.11) ---
 vk.device.reentry                   — a host verb was called from inside a frame body: it did nothing (it would wait for itself)

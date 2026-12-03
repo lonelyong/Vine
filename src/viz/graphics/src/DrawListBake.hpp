@@ -502,13 +502,16 @@ void sortCollected(std::vector<DrawItem>& commands, std::span<const SortKey> key
  * @details
  * - SORTED, NOT WALK ORDER: `selectRows` fills the commands while it walks the rows and then applies the total order
  *   `SortKey` states, so a caller never has to know which of the two orders it is holding.
- * - `viewport_used` records whether a per-view placement resolved against the device-pixel viewport. A caller that
- *   memoises the list has to key it by the viewport too when it is true, and may share it across rectangles when it
- *   is false (see DrawListMemo).
+ * - `viewport_used` records whether the collected list DEPENDS on the device-pixel viewport: it is set when a per-view
+ *   placement the walk reached DECLARES `ViewDependence::ViewAndViewport`, not when one view happened to resolve the
+ *   viewport. A caller that memoises the list has to key it by the viewport too when it is true, and may share it
+ *   across rectangles when it is false (see DrawListMemo). Deriving it from the resolution is how a viewport-less
+ *   collection was stored as viewport-insensitive and a later view with a viewport reused it (review 41 `V8`): the
+ *   declaration is the widest answer, which is what a cache key must cover.
  */
 struct Selection {
     std::vector<DrawItem> commands{};             ///< The commands, in draw order (see SortKey).
-    bool                  viewport_used{ false }; ///< A per-view row resolved against the device-pixel viewport.
+    bool                  viewport_used{ false }; ///< A placement the walk reached declares `ViewAndViewport`.
 };
 
 /**
@@ -562,10 +565,15 @@ template <class RowAt>
         Mat4d world    = row.resolved.world;
         bool  resolved = false;
         if (row.own.fold.placement != nullptr) {
-            const ViewDependence dependence = localToWorldForView(*row.own.fold.placement, parent_world, view, world);
-            if (dependence == ViewDependence::ViewAndViewport) {
+            // THE MEMO'S KEY IS WHAT THE PLACEMENT **DECLARES**, NOT WHAT THIS VIEW RESOLVED (review 41 `V8`): a view
+            // without a viewport resolves an auto-scaled billboard like a camera-only one, so asking `dependence(view)`
+            // keyed the list without the rectangle - and a later view with the same camera and a viewport reused the
+            // billboards at their authored scale, silently. The declaration is the widest answer, which is what a cache
+            // key has to cover.
+            if (row.own.fold.placement->declaredDependence() == ViewDependence::ViewAndViewport) {
                 selection.viewport_used = true;
             }
+            const ViewDependence dependence = localToWorldForView(*row.own.fold.placement, parent_world, view, world);
             if (dependence == ViewDependence::None) {
                 world = parent_world * row.own.fold.local; // this view keeps the node's own placement
             }

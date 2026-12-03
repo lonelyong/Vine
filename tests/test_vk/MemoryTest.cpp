@@ -73,7 +73,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief One frame with one pass clearing @p target and drawing nothing (a clear is a frame a target must exist for).
+ * @brief One frame with one pass clearing @p target and drawing nothing (a clear is a frame a target must exist for).
  */
 [[nodiscard]] FrameDescription clearingFrame(RenderTarget* target)
 {
@@ -91,7 +91,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief One frame with one pass clearing @p target and drawing one textured triangle.
+ * @brief One frame with one pass clearing @p target and drawing one textured triangle.
  */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, std::shared_ptr<const std::vector<DrawItem>> commands)
 {
@@ -185,7 +185,7 @@ void main()
 }
 
 /**
- * @brief @brief A target too large for the blocks the pool already has open: serving it needs a NEW block.
+ * @brief A target too large for the blocks the pool already has open: serving it needs a NEW block.
  *
  * WHY THE SIZE MATTERS. `vkAllocateMemory` runs when the pool creates a BLOCK, not when it carves a slice - so a
  * failure case has to ask for something the open blocks cannot hold. 4096x4096 RGBA8 is 64 MiB, which is the pool's
@@ -364,7 +364,7 @@ namespace
 {
 
 /**
- * @brief @brief A device to open an allocator against: the case skips (never fails) on a machine with no Vulkan device.
+ * @brief A device to open an allocator against: the case skips (never fails) on a machine with no Vulkan device.
  */
 struct AllocationDevice {
     vn::intrusive_ptr<vn::graphics::RenderBackend> backend;
@@ -413,7 +413,7 @@ struct AllocationDevice {
     }
 
     /**
-     * @brief @brief A requirement set every memory type of this device can serve (the caller states only size and alignment).
+     * @brief A requirement set every memory type of this device can serve (the caller states only size and alignment).
      */
     [[nodiscard]] static VkMemoryRequirements requirement(const VkDeviceSize size, const VkDeviceSize alignment) noexcept
     {
@@ -438,7 +438,7 @@ struct AllocationDevice {
 constexpr VkDeviceSize kFabricatedBufferCeiling = 1024U * 1024U;
 
 /**
- * @brief @brief An allocator opened on the fixture's device against a FABRICATED memory shape.
+ * @brief An allocator opened on the fixture's device against a FABRICATED memory shape.
  *
  * THE DEVICE IS REAL, THE FACTS ARE NOT: a healthy machine states a heap and a single-allocation ceiling far above
  * anything a case would request, so the two ceilings the pool enforces cannot be reached through the real shape. The

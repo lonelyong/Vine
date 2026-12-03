@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **276 cases / 48 suites** (2026-11-29).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **283 cases / 48 suites** (2026-12-03).
 
 ### 1.2 Goals
 
@@ -372,6 +372,12 @@ and every cache has a witness a test can read.**
 - **The two halves of the gate**: a report call that **constructs** a diagnostic (≥3 arguments) must write a code; one that **forwards** a `RenderDiagnostic`
   (`reportDiagnostic(diagnostic)`) does not count — the code travels inside the value and a sink cannot drop it. `check_diagnostic_formats.py` checks the registry both
   ways at once: what is used must be registered, and what is registered must be used by some builder / code table / report.
+- **A dropped light is NOT a refusal** (review 41 `V5`, 2026-12-03): a draw that announces more typed lights than the block carries is still recorded, so the
+  overflow cannot travel in `ContentRefusal` (first reason wins, and the draw was not refused). `ContentDraw::record` / `recordFullscreen` answer the two counts
+  instead (`ContentDraw::LightCounts`: enabled non-ambient lights announced, and how many the block represents - the synthesized ambient fill excluded on the
+  block's side, an unplaced positional light counted like one the block had no room for), and the device reports ONE `ChannelIgnored` per driver episode
+  (`FrameDriver::lights_report`) with `vk.content.lights_ignored`: the sentence names the carried / announced / capacity numbers, `content_refused` stays clear,
+  and a frame whose draws all fit ends the episode. The promise is `LightAbi.hpp`'s `kMaxLights` note (and `graphics-scene.md` §2.7); the witness is `T26`.
 
 ### 2.15 Release is handed to the queue, not destroyed at once (`G4` / `G10`)
 
@@ -1254,7 +1260,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **R4** The witnesses are readable numbers: every conclusion about the cost model and the caches has a number on `Device`, and a test reads it instead of counting
   driver calls.
 - **R5** Every gate green: `check_ai_docs --strict`, `check_design_docs`, `check_cross_refs`, `check_doc_symbols`, `check_include_hygiene`, `check_api_style`,
-  `check_public_docs`, `check_export_annotations`, `check_vk_exposure`, `check_vk_layout_literals`, `check_vk_bindings`, `check_diagnostic_formats`.
+  `check_public_docs`, `check_header_symbols`, `check_comment_blocks`, `check_export_annotations`, `check_vk_exposure`, `check_vk_layout_literals`, `check_vk_bindings`, `check_diagnostic_formats`.
 - **R6** Mutations are load-bearing: every guard has a record that "remove it and the matching case goes red".
 
 ### 5.3 Invariants (N#)
@@ -1568,7 +1574,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 276 cases / 48 suites on 2026-11-29); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 283 cases / 48 suites on 2026-12-03); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -1594,6 +1600,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T23 | the clock and `GpuTimings` read the CHOSEN family's timestamp bits (and the period), and the advertised feature always has a report behind it | `VkDeviceChoiceTest.TheFamilysZeroBitsAnswerNoClockWhateverTheDeviceReports` / `TheFamilysLowestLegalAnswerIsAUsableClock` / `ABitCountVulkanDoesNotDefineIsNotAClock` / `ATickWithoutAPeriodIsNotAClock` (fabricated answers; the `>= 36` → `> 0` mutation reddens exactly the 20-bit case) and `VkPassTimingTest` (with the pool disabled while the feature stays on, both cases redden) - §2.29 |
 | T24 | a window frame's passes load and clear by ONE rule, and the first pass' clear cannot be kept | `VkWindowPresentTest.ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy` (three blocks: a later depth-only pass keeps the drawn picture; a later pass' stated colour clear wipes it - white over the triangle; a FIRST pass that states keep-the-colour still clears it, read after every swapchain image holds the previous picture - `preserve` forced false reddens the first block, forced true reddens the third, and dropping the group colour clear reddens the second - §2.7) |
 | T25 | a texture above the device's extent ceiling is refused by name, and the failed slot's presence bit stays clear | `VkContentDrawTest.ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagStaysClear` (a 1x1 control sets the bit; a ceiling+1 x 1 texture reports one `vk.content.material_texture_skipped` naming both numbers and the probe draws the factor, not the stand-in; forcing every slot's bit set reddens the refusal half, dropping the numbers reddens the message half) and `BackendTest`'s `max_texture_extent >= 4096` - §2.27 |
+| T26 | a draw that announces more typed lights than the block carries reports it once per episode, and the draw still runs | `VkContentDrawTest.ALightOverflowIsReportedOncePerEpisode` (ten directional lights plus an ambient: ONE `ChannelIgnored` / `vk.content.lights_ignored` whose sentence names "8 of the 10" and the capacity; the next frame none; a fitting frame ends the episode; the next overflow reports again; `ContentSkipped` stays 0, so the draw was not refused) and `LightBlockTest.OnlyEightLightsGetSlots` (the SDK side of the arithmetic: ten announced, eight represented) - §2.14 |
 
 ## 9. Status and Evolution
 
@@ -1602,7 +1609,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **276 cases / 48 suites** (2026-11-29), `test_graphics` **715 / 86** (2026-11-29, `--gtest_list_tests`). The target map, the shapes and the leases are one
+- `test_vk` **283 cases / 48 suites** (2026-12-03), `test_graphics` **739 / 86** (2026-12-03, `--gtest_list_tests`). The target map, the shapes and the leases are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

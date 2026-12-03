@@ -75,7 +75,7 @@ using vn::backend_vk::ResidencyClaims;
 constexpr int kTargetSize = 32;
 
 /**
- * @brief @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
+ * @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
  *
  * @param vertex_count How many vec3 positions the buffer holds; the first three are the triangle (the index span
  *                     reads those, so a bigger stream only makes the upload bigger - see the refused-build case).
@@ -108,7 +108,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A 32x32 RGBA8 target (no depth: these cases are about streams, not about the depth policy).
+ * @brief A 32x32 RGBA8 target (no depth: these cases are about streams, not about the depth policy).
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
 {
@@ -120,7 +120,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -133,7 +133,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A program that ignores every block and writes red: the picture says "this frame drew" and nothing else.
+ * @brief A program that ignores every block and writes red: the picture says "this frame drew" and nothing else.
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> redProgram()
 {
@@ -162,7 +162,7 @@ void main()
 }
 
 /**
- * @brief @brief One scene draw that NAMES its program (no default program, so the frame is self-contained).
+ * @brief One scene draw that NAMES its program (no default program, so the frame is self-contained).
  */
 [[nodiscard]] DrawPacket programDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
 {
@@ -180,7 +180,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE pass into @p target: a clear, then @p draw when it is engaged.
+ * @brief A frame with ONE pass into @p target: a clear, then @p draw when it is engaged.
  */
 [[nodiscard]] FrameDescription passFrame(RenderTarget* target, std::optional<DrawPacket> draw)
 {
@@ -214,7 +214,7 @@ void main()
 }
 
 /**
- * @brief @brief The centre pixel as RGBA bytes.
+ * @brief The centre pixel as RGBA bytes.
  */
 [[nodiscard]] std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
 {
@@ -224,7 +224,7 @@ void main()
 }
 
 /**
- * @brief @brief Asserts the centre pixel is the red the program writes.
+ * @brief Asserts the centre pixel is the red the program writes.
  */
 void expectRed(const std::vector<std::uint8_t>& pixels, const char* what)
 {

@@ -20,7 +20,7 @@ namespace
 {
 
 /**
- * @brief @brief A material with every value stated, so "inherited" and "overridden" are distinguishable.
+ * @brief A material with every value stated, so "inherited" and "overridden" are distinguishable.
  */
 intrusive_ptr<Material> makeStatedMaterial()
 {

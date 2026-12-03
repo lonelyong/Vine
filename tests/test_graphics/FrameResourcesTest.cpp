@@ -21,7 +21,7 @@ namespace
 {
 
 /**
- * @brief @brief A colour target at @p width x @p height, with no device behind it (the tables need none).
+ * @brief A colour target at @p width x @p height, with no device behind it (the tables need none).
  */
 intrusive_ptr<RenderTarget> colourTarget(int width, int height)
 {

@@ -55,7 +55,7 @@ namespace
 {
 
 /**
- * @brief @brief A frame value whose one pass draws one view of @p content (the shape RenderPass::describe produces).
+ * @brief A frame value whose one pass draws one view of @p content (the shape RenderPass::describe produces).
  */
 FrameDescription onePassFrame(const vn::graphics::DrawListSource& content){
     CameraSnapshot camera;
@@ -82,7 +82,7 @@ FrameDescription onePassFrame(const vn::graphics::DrawListSource& content){
 }
 
 /**
- * @brief @brief Two triangles, one of them under a transform: enough that a wrong fold shows up in a matrix.
+ * @brief Two triangles, one of them under a transform: enough that a wrong fold shows up in a matrix.
  */
 intrusive_ptr<Group> twoLeafAssembly()
 {
@@ -103,7 +103,7 @@ intrusive_ptr<Group> twoLeafAssembly()
 }
 
 /**
- * @brief @brief Collects the commands of the frame's one draw.
+ * @brief Collects the commands of the frame's one draw.
  */
 const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 {
@@ -116,7 +116,7 @@ const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 }
 
 /**
- * @brief @brief Asserts two command lists are the same picture, field for field.
+ * @brief Asserts two command lists are the same picture, field for field.
  */
 void expectSamePicture(const std::vector<DrawItem>& actual, const std::vector<DrawItem>& expected)
 {

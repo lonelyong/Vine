@@ -92,7 +92,7 @@ namespace
 constexpr int kTargetSize = 64;
 
 /**
- * @brief @brief The camera both passes draw through: identities, so clip space IS the picture.
+ * @brief The camera both passes draw through: identities, so clip space IS the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -105,7 +105,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief A triangle in clip space at depth 0.5, with the view-space normal the G-buffer writer stores.
+ * @brief A triangle in clip space at depth 0.5, with the view-space normal the G-buffer writer stores.
  *
  * The z is 0.5 and not 0: the backend renders reverse-Z (the far plane is 0, which is what a depth buffer is cleared
  * to) and the default pass policy TESTS depth, so a fragment at the far plane would fail every comparison.
@@ -129,7 +129,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief The material the G-buffer projects: the engine's default surface, so the factors are the block's defaults.
+ * @brief The material the G-buffer projects: the engine's default surface, so the factors are the block's defaults.
  */
 [[nodiscard]] intrusive_ptr<Material> makeMaterial()
 {
@@ -144,7 +144,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief The 64x64 RGBA8 + D24 target the lit picture (and each copy) is read from.
+ * @brief The 64x64 RGBA8 + D24 target the lit picture (and each copy) is read from.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeColorTarget()
 {
@@ -157,7 +157,7 @@ constexpr int kTargetSize = 64;
 }
 
 /**
- * @brief @brief What both cases share: the targets, the drawable and the SDK's three programs.
+ * @brief What both cases share: the targets, the drawable and the SDK's three programs.
  */
 struct Scene {
     intrusive_ptr<RenderTarget>  gbuffer;         // The canonical four-attachment G-buffer (ChainPresets).
@@ -169,7 +169,7 @@ struct Scene {
 };
 
 /**
- * @brief @brief Builds the scene.
+ * @brief Builds the scene.
  */
 [[nodiscard]] Scene makeScene()
 {
@@ -184,7 +184,7 @@ struct Scene {
 }
 
 /**
- * @brief @brief One scene draw packet: the triangle through the G-buffer program, shaded with the scene's material.
+ * @brief One scene draw packet: the triangle through the G-buffer program, shaded with the scene's material.
  */
 [[nodiscard]] DrawPacket gbufferDraw(const Scene& scene)
 {
@@ -205,7 +205,7 @@ struct Scene {
 }
 
 /**
- * @brief @brief The G-buffer pass: the scene draw into the canonical target, every attachment cleared.
+ * @brief The G-buffer pass: the scene draw into the canonical target, every attachment cleared.
  *
  * The clear states attachment 0's colour only and leaves `extra_colors` EMPTY on purpose: attachments 1..3 are then
  * cleared to transparent black, which is the G-buffer's own "nothing was drawn here" (attachment 3's alpha is the
@@ -230,7 +230,7 @@ struct Scene {
 }
 
 /**
- * @brief @brief The one ambient light the lighting call announces (the analytic fill the deferred program multiplies by).
+ * @brief The one ambient light the lighting call announces (the analytic fill the deferred program multiplies by).
  */
 [[nodiscard]] LightValue ambientLight()
 {
@@ -243,7 +243,7 @@ struct Scene {
 }
 
 /**
- * @brief @brief The frame: the G-buffer pass, then the deferred lighting pass that samples it.
+ * @brief The frame: the G-buffer pass, then the deferred lighting pass that samples it.
  *
  * The lighting pass DECLARES the G-buffer as an input (`FrameDescription::Pass::inputs`) and names it as the full-screen
  * draw's source - the two halves of one statement, and the one this backend reads the sampled attachments from.
@@ -281,7 +281,7 @@ struct Scene {
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears @p destination and copies one attachment of @p source into it.
+ * @brief A frame with ONE pass that clears @p destination and copies one attachment of @p source into it.
  */
 [[nodiscard]] FrameDescription copyFrame(RenderTarget* source, RenderTarget* destination, const intrusive_ptr<ShaderProgram>& program)
 {
@@ -312,7 +312,7 @@ struct Scene {
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
@@ -321,7 +321,7 @@ struct Scene {
 }
 
 /**
- * @brief @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by the caller).
+ * @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by the caller).
  */
 [[nodiscard]] int byteOf(float value)
 {
@@ -354,7 +354,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 )";
 
 /**
- * @brief @brief A positions-only triangle in clip space at depth 0.5 (the near half under reverse-Z, so a TestAndWrite pass accepts it against the cleared far
+ * @brief A positions-only triangle in clip space at depth 0.5 (the near half under reverse-Z, so a TestAndWrite pass accepts it against the cleared far
  *   plane - see makeTriangle).
  */
 [[nodiscard]] intrusive_ptr<Geometry> makePlainTriangle()
@@ -376,7 +376,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 }
 
 /**
- * @brief @brief The 64x64 RGBA8 target with NO depth attachment: its picture set is its one colour attachment, so the first binding after it is the first free
+ * @brief The 64x64 RGBA8 target with NO depth attachment: its picture set is its one colour attachment, so the first binding after it is the first free
  *   slot a full-screen import can take.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeColorOnlyTarget()
@@ -389,7 +389,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 }
 
 /**
- * @brief @brief The 64x64 RGBA8 + D32F target the depth picture is read from (D32F is the depth format a readback decodes).
+ * @brief The 64x64 RGBA8 + D32F target the depth picture is read from (D32F is the depth format a readback decodes).
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeDepthSourceTarget()
 {
@@ -402,7 +402,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 }
 
 /**
- * @brief @brief A 1x1 RGBA8 texture whose texel is opaque GREEN: a colour neither the clear (black), the 1x1 stand-in (white) nor a depth sample (red only) can
+ * @brief A 1x1 RGBA8 texture whose texel is opaque GREEN: a colour neither the clear (black), the 1x1 stand-in (white) nor a depth sample (red only) can
  *   produce, so "the import was bound" is one byte-exact claim.
  */
 [[nodiscard]] intrusive_ptr<vn::graphics::Texture2D> makeImportedTexture()
@@ -420,7 +420,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 }
 
 /**
- * @brief @brief The scene pass that BUILDS a full-screen source: it clears the target and draws one depth-writing triangle into it (a target no pass has drawn
+ * @brief The scene pass that BUILDS a full-screen source: it clears the target and draws one depth-writing triangle into it (a target no pass has drawn
  *   into has no picture set to sample).
  */
 [[nodiscard]] FrameDescription::Pass writerEntry(RenderTarget* source)
@@ -457,7 +457,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 }
 
 /**
- * @brief @brief ONE full-screen pass copying a sampler binding of @p source into @p destination, with @p texture DECLARED as an imported input - the resolved
+ * @brief ONE full-screen pass copying a sampler binding of @p source into @p destination, with @p texture DECLARED as an imported input - the resolved
  *   form `ImageInput::byTexture` becomes for a frame.
  */
 [[nodiscard]] FrameDescription::Pass importCopyPass(RenderTarget*                       source,
@@ -472,7 +472,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
 }
 
 /**
- * @brief @brief A 2x2 RGBA8 texture whose texel 0 is RED and whose other three are GREEN: sampling it OUTSIDE [0, 1] distinguishes the declared address mode
+ * @brief A 2x2 RGBA8 texture whose texel 0 is RED and whose other three are GREEN: sampling it OUTSIDE [0, 1] distinguishes the declared address mode
  *   (ClampToEdge reads an edge texel) from the backend's default (Repeat wraps to texel 0).
  */
 [[nodiscard]] intrusive_ptr<vn::graphics::Texture2D> makeEdgeTexture()
@@ -499,7 +499,7 @@ void main() { out_color = texture(vn_import_map, vec2(1.25, 1.25)); }
 )";
 
 /**
- * @brief @brief One frame that writes DEPTH into @p source and then copies one sampler binding of it into @p destination.
+ * @brief One frame that writes DEPTH into @p source and then copies one sampler binding of it into @p destination.
  *
  * The pass spells the rasterisation facts a depth write needs (a TestAndWrite policy and a clear), and the copy is
  * the SDK's own plain-copy program with the binding stated in its text - the full-screen ABI's "binding N reads the
@@ -575,6 +575,48 @@ TEST(VkDeferredTest, TheDeferredFrameLightsTheGbuffer)
             << "the driver rejected an object of the deferred frame: "
             << std::string(reinterpret_cast<const char*>(message.message.data()), message.message.size());
     }
+
+    backend->shutdown();
+}
+
+TEST(VkDeferredTest, ABackgroundPixelKeepsTheLightingPassesClearColour)
+{
+    // REVIEW 41 V6: the picture's empty colour has ONE owner - the lighting pass' clear. A pixel the G-buffer marks as
+    // background keeps that colour (the lighting program writes nothing there), which is the same declaration the
+    // forward path's background answers from. Before the fix the shader wrote a literal vec3(0.06) whatever the pass
+    // declared, so switching the shading path changed the background along with the shading.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Scene scene = makeScene();
+    const auto background_of = [&backend, &scene](FrameDescription frame) {
+        const PresentOutcome outcome = backend->executeFrame(std::move(frame), nullptr);
+        EXPECT_EQ(outcome, PresentOutcome::Skipped) << "a device with no window presents nothing";
+        const ColorReadback read = backend->readColorImage(scene.result.get(), 0);
+        EXPECT_TRUE(read.ok());
+        // The top-left corner: outside the triangle, so no geometry wrote it.
+        return pixelAt(read.values, 0, 0);
+    };
+
+    // The fixture's lighting pass states opaque black, and the background must BE that (it used to read the 0.06 grey
+    // the shader wrote instead).
+    EXPECT_EQ(background_of(deferredFrame(scene)), (std::array<int, 4>{ 0, 0, 0, 255 }))
+        << "the background is not the clear the pass declared";
+
+    // A stated colour reaches the picture, which is what makes the lighting pass' declaration the owner.
+    FrameDescription tinted = deferredFrame(scene);
+    ASSERT_EQ(tinted.passes.size(), 2U);
+    ASSERT_TRUE(tinted.passes[1].draw.has_value());
+    ASSERT_TRUE(tinted.passes[1].draw->attachment_policy.has_value());
+    tinted.passes[1].draw->attachment_policy->color = Colorf(0.2F, 0.4F, 0.6F, 1.0F);
+    const std::array<int, 4> corner = background_of(std::move(tinted));
+    EXPECT_NEAR(corner[0], byteOf(0.2F), 1) << "the stated clear's red";
+    EXPECT_NEAR(corner[1], byteOf(0.4F), 1) << "the stated clear's green";
+    EXPECT_NEAR(corner[2], byteOf(0.6F), 1) << "the stated clear's blue";
+    EXPECT_EQ(corner[3], 255);
 
     backend->shutdown();
 }

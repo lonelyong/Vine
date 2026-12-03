@@ -69,7 +69,7 @@ namespace
 {
 
 /**
- * @brief @brief One frame whose single pass draws one view of @p scene, as `RenderPass::describe` produces it.
+ * @brief One frame whose single pass draws one view of @p scene, as `RenderPass::describe` produces it.
  *
  * The pass states the view and the store says whose publication answers it - exactly the two steps a frame's
  * content half performs (see detail::bindSceneDraws).
@@ -87,7 +87,7 @@ FrameDescription describedFrame(RenderPass& pass, const intrusive_ptr<Scene>& sc
 }
 
 /**
- * @brief @brief The commands the frame's one draw packet collected (empty when it collected nothing).
+ * @brief The commands the frame's one draw packet collected (empty when it collected nothing).
  */
 const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 {
@@ -100,7 +100,7 @@ const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 }
 
 /**
- * @brief @brief A two-stage program whose text says which revision it is (the stage source is the witness).
+ * @brief A two-stage program whose text says which revision it is (the stage source is the witness).
  */
 intrusive_ptr<ShaderProgram> programWhoseTextSays(const char8_t* text)
 {
@@ -111,7 +111,7 @@ intrusive_ptr<ShaderProgram> programWhoseTextSays(const char8_t* text)
 }
 
 /**
- * @brief @brief One triangle, so the frame has a real draw to collect.
+ * @brief One triangle, so the frame has a real draw to collect.
  */
 intrusive_ptr<Geometry> oneTriangle()
 {

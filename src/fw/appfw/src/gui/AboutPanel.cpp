@@ -27,7 +27,7 @@ namespace
 constexpr int kLogoSize = 48;
 
 /**
- * @brief @brief Style of a secondary line: follows the theme's mid colour instead of pinning one.
+ * @brief Style of a secondary line: follows the theme's mid colour instead of pinning one.
  */
 QString secondaryStyle()
 {
@@ -70,7 +70,7 @@ struct AboutPanel::Impl : public ControlData {
     QLabel*      credits           = nullptr;
 
     /**
-     * @brief @brief Drops everything that came from the previous info (facts, links, credits).
+     * @brief Drops everything that came from the previous info (facts, links, credits).
      */
     void clearDetails()
     {
@@ -91,7 +91,7 @@ struct AboutPanel::Impl : public ControlData {
     }
 
     /**
-     * @brief @brief Pushes the current info into the widget tree.
+     * @brief Pushes the current info into the widget tree.
      */
     void applyContent()
     {

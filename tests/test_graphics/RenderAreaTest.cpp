@@ -410,8 +410,9 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
         << "the rebuilt chain states its own (default) ask, and the statement is what the node now is - the area "
            "invents nothing either way";
 
-    // Deferred: the picture is a fullscreen pass over the whole area, whose program is a FullscreenPass and therefore asks
-    // for no clear at all - being the area's picture does not make it want one.
+    // Deferred: the picture is a fullscreen pass, and its recipe STATES the clear it owns - a pixel the G-buffer marks
+    // as background is not written by the lighting program, so the pass' clear is the picture's empty colour (review 41
+    // V6). The area still invents nothing: it presents the pass, and the pass' own declaration states the clear.
     auto      deferred_engine = intrusive_ptr<RenderEngine>(new RenderEngine());
     BuiltinPipelineDesc deferred;
     deferred.path      = ShadingPath::Deferred;
@@ -419,7 +420,8 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
     auto deferred_area = deferred_engine->createArea();
     ASSERT_TRUE(deferred_area->present(*deferred_view));
     ASSERT_NE(deferred_view->chain()->presentingPass(), nullptr);
-    EXPECT_FALSE(deferred_view->chain()->presentingPass()->isClearEnabled());
+    EXPECT_TRUE(deferred_view->chain()->presentingPass()->isClearEnabled())
+        << "the deferred picture owns its background through its own clear (review 41 V6)";
 }
 
 TEST(RenderAreaTest, APresentedViewThatDiesLeavesTheSurface)

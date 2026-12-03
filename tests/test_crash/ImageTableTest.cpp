@@ -14,7 +14,7 @@
 namespace {
 
 /**
- * @brief @brief A report whose frames are the addresses given, in order.
+ * @brief A report whose frames are the addresses given, in order.
  */
 vn::crash::Report reportWithFrames(const std::initializer_list<std::uintptr_t>& addresses)
 {

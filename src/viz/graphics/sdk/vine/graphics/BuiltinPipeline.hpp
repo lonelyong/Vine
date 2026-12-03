@@ -264,15 +264,15 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
     int offscreen_width  = 0;
     int offscreen_height = 0;
 
-    /** @brief Which layers of the CONTENT the built chain draws (see Node::setLayers / RenderPass::setLayerMask).
+    /** @brief Which layers of the CONTENT the built chain draws (see Node::setLayers / PassDesc::layer_mask).
      *
      * @details
      * - Stamped on every pass of the chain that walks this content (shadow, forward opaque, forward transparent,
      *   G-buffer, deferred transparent, preview): one recipe, one mask, so "this chain draws only casters" is a
      *   property of the recipe rather than of each pass the builder happens to create.
      * - A fullscreen pass walks no content, so the mask changes no draw there - but the passes that PRESENT the picture
-     *   (the deferred lighting pass, or its present copy) still state it, because `presented_view` /
-     *   `presented_snapshot` describe them and a query against the picture must aim with the picture's own selection.
+     *   (the deferred lighting pass, or its present copy) still state it, because `frameResult().query.view` /
+     *   `query.snapshot` describe them and a query against the picture must aim with the picture's own selection.
      *   The HUD / gizmo overlays are not stamped: they are UI, and a content selection must not hide the reader's own
      *   tools.
      * - kAllLayers (the default) draws every layer, which is what a host that never heard of layers gets. A mask of 0

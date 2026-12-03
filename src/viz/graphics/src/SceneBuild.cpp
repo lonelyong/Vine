@@ -56,7 +56,7 @@ struct Conversion {
     std::vector<bool>                                              on_path;
 
     /**
-     * @brief @brief Builds one node and its subtree, or returns null for a reference that cannot be built.
+     * @brief Builds one node and its subtree, or returns null for a reference that cannot be built.
      */
     NodePtr node(std::uint32_t index)
     {
@@ -142,7 +142,7 @@ struct Conversion {
     }
 
     /**
-     * @brief @brief Answers the graphics material for one source material, converting it once.
+     * @brief Answers the graphics material for one source material, converting it once.
      */
     MaterialPtr sharedMaterial(const vn::models::Material& source)
     {

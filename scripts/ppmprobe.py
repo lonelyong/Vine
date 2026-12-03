@@ -11,10 +11,12 @@ and, when a colour is given, a second one:
     share <r>,<g>,<b> +-<tolerance>: <pixels> pixel(s) (<percent>%)
 
 The SHARE answers a question the max and the mean cannot: "how much of this rectangle is FLAT at this one
-colour". Measured 2026-09-25 (the demo's deferred view, 378x247): the shader's flat background colour
-(linear 0.06, sRGB-encoded) covers 0.00% of a healthy picture and 14.53% when the G-buffer stops marking
-its pixels as written - while BOTH existing criteria (the window's non-black share and the preview strip's
-max) stayed satisfied, because the flat colour is not near-black and the previews keep their own content.
+colour". Measured 2026-09-25 (the demo's deferred view, 378x247): the picture's flat background colour - then
+the deferred shader's `vec3(0.06)`, since review 41 `V6` the lighting pass' clear - covered 0.00% of a healthy
+picture and 14.53% when the G-buffer stops marking its pixels as written - while BOTH existing criteria (the
+window's non-black share and the preview strip's max) stayed satisfied, because the flat colour is not
+near-black and the previews keep their own content. The colour is an ARGUMENT because the picture's empty
+colour is the pass declaration's, not a constant here.
 The default tolerance of 4 absorbs the encoding and the read-back path's rounding.
 
 WHY IT EXISTS. The gates judge pictures that already exist as files (scripts/xwin2ppm.py writes them), and the

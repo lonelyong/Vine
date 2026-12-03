@@ -53,7 +53,7 @@ class Connection {
 
   public:
     /**
-     * @brief @brief Creates a handle that owns nothing.
+     * @brief Creates a handle that owns nothing.
      */
     Connection() noexcept = default;
 
@@ -67,7 +67,7 @@ class Connection {
     {}
 
     /**
-     * @brief @brief Cancels what this handle owns. Destroying an empty handle does nothing.
+     * @brief Cancels what this handle owns. Destroying an empty handle does nothing.
      */
     ~Connection()
     {

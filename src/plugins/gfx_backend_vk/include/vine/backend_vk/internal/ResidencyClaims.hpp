@@ -60,7 +60,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
     using FrameDriverId = vn::graphics::FrameDriverId;
 
     /**
-     * @brief @brief What the table knows about a key.
+     * @brief What the table knows about a key.
      */
     enum class State : std::uint8_t
     {
@@ -121,7 +121,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
     };
 
     /**
-     * @brief @brief What one @ref admit answered: what this driver may do with the key, and the ticket when it may build.
+     * @brief What one @ref admit answered: what this driver may do with the key, and the ticket when it may build.
      */
     struct Decision {
         enum class Kind : std::uint8_t
@@ -209,7 +209,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
     friend class Claim;
 
     /**
-     * @brief @brief What one live key remembers: its state, the driver building it and that claim's token.
+     * @brief What one live key remembers: its state, the driver building it and that claim's token.
      */
     struct Entry {
         State         state{ State::Absent };

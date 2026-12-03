@@ -36,8 +36,8 @@ struct ConsoleProgressOptions {
  *
  * Nothing is polled: a line is written when the state actually moved. Lines are still deliberately
  * coarse, because the operation's own output shares the same stream: nothing is written for the
- * first Options::show_delay, then one line per Options::step_percent of progress or whenever the
- * stage label changes, at most one line per Options::interval, and one closing line when the
+ * first ConsoleProgressOptions::show_delay, then one line per ConsoleProgressOptions::step_percent of progress or
+ * whenever the stage label changes, at most one line per ConsoleProgressOptions::interval, and one closing line when the
  * operation ends. A terminal therefore gets a readable trickle of lines rather than a redrawn one,
  * and a non-interactive stdout (a log file, a CI transcript) stays meaningful.
  *

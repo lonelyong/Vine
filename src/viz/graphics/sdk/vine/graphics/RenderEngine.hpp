@@ -206,8 +206,9 @@ enum class FrameThreading : std::uint8_t
  *
  * @details
  * - It imposes NO fixed pipeline: nothing renders unless the caller states passes (applyPlan, or a chain). Each
- *   frame() runs the registered passes in ascending order, then ends and swaps; a top / HUD pass is just a
- *   pass registered with a higher order - there is no separate overlay concept.
+ *   frame() runs the registered passes in the order the pass graph resolves (dependencies first, the announced order
+ *   as the tie-break), then ends and swaps; a top / HUD pass is just a pass whose stage / order places it last -
+ *   there is no separate overlay concept.
  * - A pure scheduler: it carries no content scene, no camera and no input forwarding. Every pass draws the
  *   content its own declaration states (PassDesc::content) or nothing; the primary interactive view
  *   lives in a SceneView that borrows this engine. Which pass draws into which SURFACE is the surface's own
@@ -550,8 +551,8 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - Nothing is drawn when no pass is registered. The frame is COMPILED first (compileFrame): the
      *   declarations are read as they stand - which pass runs when, what its declared inputs resolve to,
      *   what is wrong with the set - and that same pass produces the frame's VALUE (FrameDescription).
-     * - What the frame RUNS is that value: a disabled pass (RenderPass::setEnabled) has no entry and does
-     *   not run, and no pass is described or executed a second time. A pass whose work must run therefore
+     * - What the frame RUNS is that value: a disabled pass (its chain's PassChain::setPassEnabled) has no entry and
+     *   does not run, and no pass is described or executed a second time. A pass whose work must run therefore
      *   puts it where the compile looks - see RenderPass::execute.
      *
      * - The frame is what the declarations ARE: there is no clock and no per-frame context to pass in. Content that
@@ -1214,7 +1215,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @details
      * - ONE WRITER for both an answered frame and a failed one: a host reading the answer must not have to know which
      *   produced it, and the completion a `waitForFrame` blocks on happens exactly here.
-     * - The frame's PER-PASS COST is part of that answer (see `FrameTable::PassRow::record_micros`): it was measured on
+     * - The frame's PER-PASS COST is part of that answer (see `PassRow::record_micros`): it was measured on
      *   the frame's own value by both halves and is handed over here, under one lock, so a table read after
      *   `waitForFrame` reports the frame that just finished and a frame still in flight reports nothing new.
      *
@@ -1225,7 +1226,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     /** @brief Answers the frame's draws: one expansion per described pass.
      *
      * @details
-     * - The ENGINE HALF of a frame (design 2.12): every draw `buildFrameValue` described is asked of its source here,
+     * - The ENGINE HALF of a frame (design 2.12): every draw the compiled frame value described is asked of its source here,
      *   after every pass has been described - so one frame answers ONE publication (N16), and nothing in this
      *   function reads content: the content half already bound every scene draw to its publication (see
      *   detail::bindSceneDraws), so this half reads values only.
@@ -1333,7 +1334,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     ReportOnce shutdown_episode_;
 
     /**
-     * @brief @brief Decides whether a session-shape change may be applied now, and answers the gate that keeps it so.
+     * @brief Decides whether a session-shape change may be applied now, and answers the gate that keeps it so.
      *
      * @details
      * - THE ONE PLACE THE RULE IS SPELLED OUT (design graphics-threading.md 2.12, C20): the pass slots, the resources

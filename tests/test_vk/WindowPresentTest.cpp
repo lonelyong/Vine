@@ -94,7 +94,7 @@ constexpr int kWindowWidth  = 128;
 constexpr int kWindowHeight = 96;
 
 /**
- * @brief @brief Paints the whole window white WITHOUT the backend: the instrument check that runs before a frame.
+ * @brief Paints the whole window white WITHOUT the backend: the instrument check that runs before a frame.
  *
  * @details
  * - X11 fills a rectangle through a GC on the test's own connection; Win32 fills through GDI, the same call the
@@ -201,7 +201,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE window pass (target null) that clears MAGENTA and draws the green triangle.
+ * @brief A frame with ONE window pass (target null) that clears MAGENTA and draws the green triangle.
  *
  * @details
  * - The clear is magenta rather than the old red for one reason: it has to be told apart from the triangle's green
@@ -244,7 +244,7 @@ void main()
 }
 
 /**
- * @brief @brief Runs @p frame until it presents (a freshly created swapchain's first acquires may answer Lost while the surface settles), or answers the last
+ * @brief Runs @p frame until it presents (a freshly created swapchain's first acquires may answer Lost while the surface settles), or answers the last
  *   outcome after @p attempts frames.
  */
 [[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::raw_ptr<vn::graphics::WindowPresentTarget> target, int attempts)

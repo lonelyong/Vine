@@ -25,7 +25,7 @@ namespace
 {
 
 /**
- * @brief @brief A matrix whose element (row, column) is `row * 10 + column`: every element distinct, not symmetric.
+ * @brief A matrix whose element (row, column) is `row * 10 + column`: every element distinct, not symmetric.
  */
 Mat4d nonSymmetric()
 {

@@ -12,7 +12,7 @@ VN_GRAPHICS_NS_BEGIN
  *   same lights produce outlines instead of surfaces.
  * - It is declared at the scope that owns the intent: a StateNode sets it for its subtree (the
  *   CONTENT's own look), and a pass overrides it for everything it draws
- *   (RenderPass::setPolygonModeOverride - a VIEWING decision, which "wireframe" is).
+ *   (PassDesc::polygon_mode - a VIEWING decision, which "wireframe" is).
  * - ADDING AN ENUMERATOR IS A BACKEND QUESTION, NOT ONLY AN SDK ONE: what a mode means to a device
  *   (a fill / line / point rasterisation mode, plus the dynamic-state command that announces it) is the
  *   backend's mapping, and a device that cannot draw lines reports it rather than serving a filled picture.

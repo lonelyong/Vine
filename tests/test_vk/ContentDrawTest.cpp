@@ -267,7 +267,7 @@ void main()
 )";
 
 /**
- * @brief @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
+ * @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
 {
@@ -279,7 +279,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds the material-base-colour program.
+ * @brief Builds the material-base-colour program.
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
 {
@@ -287,7 +287,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a program that declares ONE fragment stage: a whole full-screen program and no content program.
+ * @brief Builds a program that declares ONE fragment stage: a whole full-screen program and no content program.
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeFragmentOnlyProgram(const char8_t* fragment_source)
 {
@@ -298,7 +298,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds an opaque material of one colour.
+ * @brief Builds an opaque material of one colour.
  */
 [[nodiscard]] intrusive_ptr<vn::graphics::Material> makeMaterial(const Colorf& color)
 {
@@ -308,7 +308,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a triangle in clip space, indexed, as the one command of its geometry.
+ * @brief Builds a triangle in clip space, indexed, as the one command of its geometry.
  *
  * The z values are 0.5, not 0: the backend renders reverse-Z (the far plane is 0, which is what a depth buffer is
  * cleared to), and the default pass policy TESTS depth - a fragment at the far plane would fail every comparison.
@@ -339,7 +339,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a quad that fills the clip-space picture and is SYMMETRIC about x = 0, with per-vertex normals.
+ * @brief Builds a quad that fills the clip-space picture and is SYMMETRIC about x = 0, with per-vertex normals.
  *
  * The symmetry is what makes a mirror witness possible: the placement `scale(-1, 1, 1)` maps the quad's covered
  * pixels onto themselves, so both placements can be sampled at the SAME pixel.
@@ -395,7 +395,7 @@ void main()
 }
 
 /**
- * @brief @brief The filling quad with an AUTHORED normal of its own (the geometry is only the coverage fixture).
+ * @brief The filling quad with an AUTHORED normal of its own (the geometry is only the coverage fixture).
  *
  * The authored normal is deliberately independent of the quad's plane: what a vertex stage transforms is the
  * attribute, and a direction with a component on every axis a placement can scale separately is what makes a
@@ -415,7 +415,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a program from the ENGINE'S OWN forward vertex stage and the normal probe fragment.
+ * @brief Builds a program from the ENGINE'S OWN forward vertex stage and the normal probe fragment.
  *
  * The stage is taken from the shipped program rather than from a copy of its text: what this program draws with is
  * byte-for-byte the vertex stage `forwardProgram()` ships, so a change there cannot leave the probe behind.
@@ -437,7 +437,7 @@ void main()
 }
 
 /**
- * @brief @brief A 64x64 RGBA8 + D24 target.
+ * @brief A 64x64 RGBA8 + D24 target.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
@@ -450,7 +450,7 @@ void main()
 }
 
 /**
- * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -463,7 +463,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
@@ -485,7 +485,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears NOTHING and issues @p draw (the full-screen-pass shape).
+ * @brief A frame with ONE pass that clears NOTHING and issues @p draw (the full-screen-pass shape).
  */
 [[nodiscard]] FrameDescription fullscreenFrame(RenderTarget* target, DrawPacket draw)
 {
@@ -507,7 +507,7 @@ void main()
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
@@ -1057,6 +1057,102 @@ TEST(VkContentDrawTest, TheLightBlockCarriesTheAmbientTerm)
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, ALightOverflowIsReportedOncePerEpisode)
+{
+    // THE PROMISE `LightAbi.hpp` MAKES (`kMaxLights`' note): a draw announcing more typed lights than the block carries
+    // has the extra ones reported - a ChannelIgnored warning, ONCE per episode. Ten directional lights against eight
+    // slots: the first frame says "8 of the 10"; the second frame drops the same two and says nothing new; a frame whose
+    // lights fit ends the episode, so the overflow after it is reported again. An announced ambient light is not one of
+    // the ten - it fills the ambient field rather than a slot.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = makeProgram();
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    const auto lights = [](std::size_t typed, bool with_ambient) {
+        std::vector<LightValue> values;
+        if (with_ambient) {
+            LightValue ambient;
+            ambient.enabled   = true;
+            ambient.type      = LightType::Ambient;
+            ambient.color     = Colorf(0.2F, 0.2F, 0.2F, 1.0F);
+            ambient.intensity = 1.0F;
+            values.push_back(ambient);
+        }
+        for (std::size_t index = 0; index < typed; ++index) {
+            LightValue sun;
+            sun.enabled       = true;
+            sun.type          = LightType::Directional;
+            sun.has_direction = true;
+            sun.direction     = vn::math::Vec3d(0.0, 0.0, 1.0);
+            sun.color         = Colorf(1.0F, 1.0F, 1.0F, 1.0F);
+            sun.intensity     = 0.08F;
+            values.push_back(sun);
+        }
+        return values;
+    };
+    const auto frame_with = [&target, &program, &geometry](std::vector<LightValue> announced) {
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program             = program;
+        command.program_description = program->description();
+
+        auto commands = std::make_shared<std::vector<DrawItem>>();
+        commands->push_back(std::move(command));
+
+        DrawPacket draw;
+        draw.kind         = DrawKind::Scene;
+        draw.view.camera  = identityCamera();
+        draw.commands     = std::move(commands);
+        draw.light_values = vn::graphics::LightSet::create(std::move(announced));
+        return drawingFrame(target.get(), std::move(draw));
+    };
+    const auto overflow_reports = [&reported]() {
+        std::vector<vn::graphics::RenderDiagnostic> found;
+        for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+            if (diagnostic.category == vn::graphics::DiagnosticCategory::ChannelIgnored) {
+                found.push_back(diagnostic);
+            }
+        }
+        return found;
+    };
+
+    (void)backend->executeFrame(frame_with(lights(10U, true)), nullptr);
+    {
+        const std::vector<vn::graphics::RenderDiagnostic> dropped = overflow_reports();
+        ASSERT_EQ(dropped.size(), 1U) << "ten typed lights against eight slots is one report (the ambient adds none)";
+        EXPECT_EQ(dropped.front().severity, vn::graphics::DiagnosticSeverity::Warning);
+        EXPECT_TRUE(dropped.front().code.std_u8str_view() == u8"vk.content.lights_ignored");
+        const std::u8string_view message = dropped.front().message.std_u8str_view();
+        EXPECT_NE(message.find(u8"8 of the 10"), std::u8string_view::npos)
+            << "the sentence names how many the block carries and how many were announced";
+        EXPECT_NE(message.find(u8"8 slots"), std::u8string_view::npos) << "and the block's capacity";
+    }
+
+    reported.clear();
+    (void)backend->executeFrame(frame_with(lights(10U, true)), nullptr);
+    EXPECT_TRUE(overflow_reports().empty()) << "the same overflow is one episode, not one report per frame";
+
+    // Eight typed lights fit exactly, so the episode ends here even though nothing is reported.
+    (void)backend->executeFrame(frame_with(lights(8U, false)), nullptr);
+    EXPECT_TRUE(overflow_reports().empty()) << "a frame whose lights fit reports nothing";
+
+    reported.clear();
+    (void)backend->executeFrame(frame_with(lights(10U, false)), nullptr);
+    EXPECT_EQ(overflow_reports().size(), 1U) << "the overflow after a fitting frame is a new episode";
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U)
+        << "a dropped light is a warning about the picture, not a skipped draw";
     backend->shutdown();
 }
 

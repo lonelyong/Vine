@@ -176,12 +176,12 @@ class FrameRunner {
     };
 
     /**
-     * @brief @brief The engine thread's body: wait for a job, run it, tell the waiter it is done.
+     * @brief The engine thread's body: wait for a job, run it, tell the waiter it is done.
      */
     void loop();
 
     /**
-     * @brief @brief Runs a job on the calling thread and counts it (the inline path).
+     * @brief Runs a job on the calling thread and counts it (the inline path).
      */
     void runHere(const Job& job);
 

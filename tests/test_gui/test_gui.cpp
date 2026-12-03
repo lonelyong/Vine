@@ -772,7 +772,7 @@ class RibbonProbeView final : public guifw::DocumentView, public guifw::View3D {
 // ---------------------------------------------------------------------------
 
 /**
- * @brief @brief 有界地处理事件，直到 @p done 为真或 @p timeout_ms 用完。
+ * @brief 有界地处理事件，直到 @p done 为真或 @p timeout_ms 用完。
  */
 template <typename Predicate>
 bool pumpUntil(Predicate done, int timeout_ms = 200)
@@ -785,7 +785,7 @@ bool pumpUntil(Predicate done, int timeout_ms = 200)
 }
 
 /**
- * @brief @brief 点坐标的 "(x, y)" 文本，用于失败信息（QPoint 没有给 std::ostream 的 operator<<）。
+ * @brief 点坐标的 "(x, y)" 文本，用于失败信息（QPoint 没有给 std::ostream 的 operator<<）。
  *
  * @param point 要写的点。
  * @return "(x, y)"。
@@ -796,7 +796,7 @@ QString pointText(const QPoint& point)
 }
 
 /**
- * @brief @brief 把顶层窗口挪到 @p target，并观察一小段时间，确认窗口管理器没有把它改回去。
+ * @brief 把顶层窗口挪到 @p target，并观察一小段时间，确认窗口管理器没有把它改回去。
  *
  * @details
  * - `QWidget::move()` 会先乐观地写好 `pos()`，所以紧随其后的读数证明不了任何事；拒绝这次放置的

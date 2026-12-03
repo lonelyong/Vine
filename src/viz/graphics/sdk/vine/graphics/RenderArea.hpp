@@ -46,7 +46,7 @@ class SurfaceLedger; // the ONE creator (createArea), which owns the result (see
  *   WindowPresentTarget::setWindowHandle).
  *
  * @note
- * - Presentation used to be INFERRED (RenderEngine::hasWindowPass): a global, order-sensitive guess that silently
+ * - Presentation used to be INFERRED (RenderEngine::hasWindowPass) [drift-ok]: a global, order-sensitive guess that silently
  *   dropped the second view sharing a camera and could not tell "draws HERE" from "exists". Declaring replaced it.
  * - It is not a framebuffer and holds no pixel (the target owns the window's images, a RenderTarget an off-screen
  *   picture), does not divide into panes, route input or hold a focus - one area draws one view, and layout, hit
@@ -123,9 +123,9 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
     /** @brief Whether anything PRESENTS this area (not merely "something was declared").
      *
      * @details
-     * - A declaration whose pass has left the frame (RenderEngine::removePass, a cleared pass list) presents
-     *   nothing and answers false: the default-path host then builds its own picture instead of leaving the window
-     *   to a pass that does not run.
+     * - A declaration whose pass has left the frame (a whole-session `RenderEngine::applyPlan` that no longer names it)
+     *   presents nothing and answers false: the default-path host then builds its own picture instead of leaving the
+     *   window to a pass that does not run.
      *
      * @return true when a presentation is in the frame.
      */
@@ -164,7 +164,7 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
      *   the engine hands this number to the target at the frame's head, once, and only when it changed (see
      *   PresentTarget::resize). Nothing here waits on the device: a host may announce a size while a frame runs.
      * - A pass a host declared itself is not fed: it has no view, and such a pass states its own rectangle in
-     *   device pixels (see RenderPass::setViewport).
+     *   device pixels (see PassDesc::viewport).
      *
      * @param width        Surface width in logical pixels (<= 0 is ignored, with the ratio).
      * @param height       Surface height in logical pixels (<= 0 is ignored, with the ratio).

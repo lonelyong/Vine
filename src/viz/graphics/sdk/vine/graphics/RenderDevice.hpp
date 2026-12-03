@@ -319,12 +319,12 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Forgets every piece of state the device keyed by this pass' identity.
      *
      * @details
-     * - WHAT THIS IS: the host (through RenderEngine::removePass) says "this pass will not exist again", so a
-     *   backend may drop whatever it retained UNDER THAT IDENTITY. A backend that retains nothing by pass
+     * - WHAT THIS IS: the host (through RenderEngine::removePassesOwnedBy, or a whole-session applyPlan) says "this
+     *   pass will not exist again", so a backend may drop whatever it retained UNDER THAT IDENTITY. A backend that retains nothing by pass
      *   identity has nothing to forget; one that keys a slot by it forgets that slot.
      * - WHAT THIS IS NOT: it does not free a target. A pass owns no target - what a pass draws into is either the
      *   host's (released by releaseRenderTarget) or the frame's transient (owned by the engine's resource table),
-     *   and RenderEngine::removePass releases the explicit one in the same place. Nor does any backend keep a
+     *   and RenderEngine::removePassesOwnedBy releases the explicit one in the same place. Nor does any backend keep a
      *   compiled pipeline per pass identity (pipelines are keyed by their own description), so "free the pass'
      *   GPU objects" is not a statement a backend can keep.
      * - It is separate from releaseRenderTarget() because the two identities are separate: a target may outlive

@@ -6,7 +6,7 @@ VN_CRASH_NS_BEGIN
 namespace {
 
 /**
- * @brief @brief Copies @p text into a fixed field, always terminated and never splitting a UTF-8 sequence.
+ * @brief Copies @p text into a fixed field, always terminated and never splitting a UTF-8 sequence.
  */
 void copyField(char* out, std::size_t capacity, std::string_view text) noexcept
 {
@@ -24,7 +24,7 @@ void copyField(char* out, std::size_t capacity, std::string_view text) noexcept
 }
 
 /**
- * @brief @brief Removes the separator spaces a key/value line leaves in front of its value.
+ * @brief Removes the separator spaces a key/value line leaves in front of its value.
  */
 std::string_view skipSpaces(std::string_view text) noexcept
 {
@@ -35,7 +35,7 @@ std::string_view skipSpaces(std::string_view text) noexcept
 }
 
 /**
- * @brief @brief Splits off the next space-separated token of @p rest and advances it past that token.
+ * @brief Splits off the next space-separated token of @p rest and advances it past that token.
  */
 std::string_view takeToken(std::string_view& rest) noexcept
 {
@@ -47,7 +47,7 @@ std::string_view takeToken(std::string_view& rest) noexcept
 }
 
 /**
- * @brief @brief Parses a hexadecimal number, with or without the `0x` prefix.
+ * @brief Parses a hexadecimal number, with or without the `0x` prefix.
  */
 bool parseHex(std::string_view text, std::uint64_t& value) noexcept
 {
@@ -78,7 +78,7 @@ bool parseHex(std::string_view text, std::uint64_t& value) noexcept
 }
 
 /**
- * @brief @brief Parses a decimal number, including the leading `-` the image index uses for "no image".
+ * @brief Parses a decimal number, including the leading `-` the image index uses for "no image".
  */
 bool parseDecimal(std::string_view text, long long& value) noexcept
 {
@@ -104,7 +104,7 @@ bool parseDecimal(std::string_view text, long long& value) noexcept
 }
 
 /**
- * @brief @brief Whether @p line is the magic line of a report version this reader understands.
+ * @brief Whether @p line is the magic line of a report version this reader understands.
  */
 bool hasKnownHeader(std::string_view line) noexcept
 {

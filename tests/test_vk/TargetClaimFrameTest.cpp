@@ -56,7 +56,7 @@ using vn::graphics::Topology;
 constexpr int kTargetSize = 32;
 
 /**
- * @brief @brief A 32x32 RGBA8 + D24 target (its shape is irrelevant here; its IDENTITY is what is claimed).
+ * @brief A 32x32 RGBA8 + D24 target (its shape is irrelevant here; its IDENTITY is what is claimed).
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
@@ -69,7 +69,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A triangle in clip space; the pass is skipped before it is drawn, so the content is only a valid shape.
+ * @brief A triangle in clip space; the pass is skipped before it is drawn, so the content is only a valid shape.
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
@@ -93,7 +93,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief An identity camera, so the triangle's clip-space positions are the picture.
+ * @brief An identity camera, so the triangle's clip-space positions are the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -106,7 +106,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief One scene draw with one command (it names a geometry and no program: the pass never gets to draw it).
+ * @brief One scene draw with one command (it names a geometry and no program: the pass never gets to draw it).
  */
 [[nodiscard]] DrawPacket makeDraw()
 {
@@ -121,7 +121,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
@@ -143,7 +143,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief How many claim-conflict sentences @p reported holds.
+ * @brief How many claim-conflict sentences @p reported holds.
  */
 [[nodiscard]] std::size_t conflictsIn(const std::vector<RenderDiagnostic>& reported)
 {

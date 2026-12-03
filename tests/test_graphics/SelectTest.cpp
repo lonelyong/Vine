@@ -18,6 +18,7 @@
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/View.hpp>
+#include <vine/graphics/AutoTransform.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
@@ -285,6 +286,68 @@ TEST(SelectTest, SameInputSameList)
     }
     EXPECT_EQ(mismatches.load(), 0) << "thread " << first_bad_thread.load()
                                     << " answered a different list than the serial select";
+}
+
+/*
+ * @brief REVIEW 41 `V8`: the memo's key is what a placement DECLARES, not what one view happened to resolve.
+ *
+ * An auto-scaled billboard collected for a view WITHOUT a device-pixel rectangle resolves at its authored scale, so
+ * the old key (built from the resolved dependence) omitted the rectangle - and a later view with the same camera and
+ * a 640x480 viewport hit that entry and drew the billboard at the authored scale, silently. The declaration says
+ * `ViewAndViewport` whenever auto-scale is on, which is what the key must cover. The second half pins the other side:
+ * a billboard that only ROTATES declares `View` and still shares one list across two rectangles.
+ */
+TEST(SelectTest, AViewportlessCollectionIsNotReusedForAViewportView)
+{
+    const auto billboardHeight = [](const DrawItem& command) {
+        return (command.model_matrix * Point3d(0.0, 1.0, 0.0) - command.model_matrix * Point3d(0.0, 0.0, 0.0)).length();
+    };
+    const auto collect = [](bool auto_scale) {
+        Scene scene;
+        auto  root = intrusive_ptr<vn::graphics::Group>(new vn::graphics::Group());
+        scene.setRoot(root);
+        auto billboard = intrusive_ptr<vn::graphics::AutoTransform>(new vn::graphics::AutoTransform());
+        billboard->setAutoRotateMode(vn::graphics::AutoTransform::AutoRotateMode::RotateToScreen);
+        billboard->setAutoScaleToScreen(auto_scale);
+        billboard->addChild(triangleGeometry());
+        root->addChild(billboard);
+        return SceneRows::snapshot(scene);
+    };
+
+    const View without_viewport = viewFrom(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Viewport{});
+    const View with_viewport    = viewFrom(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Viewport{ 0, 0, 640, 480 });
+    ASSERT_FALSE(without_viewport.hasViewport());
+    ASSERT_TRUE(with_viewport.hasViewport());
+
+    {
+        SnapshotSource source;
+        source.setSnapshot(collect(/*auto_scale*/ true));
+
+        source.beginFrame(1U);
+        const auto first = source.collectDrawItems(without_viewport);
+        ASSERT_EQ(first->size(), 1U);
+        const double authored_height = billboardHeight(first->front());
+
+        source.beginFrame(2U);
+        const auto second = source.collectDrawItems(with_viewport);
+        ASSERT_EQ(second->size(), 1U);
+        EXPECT_EQ(source.memoHits(), 0U) << "a viewport may not reuse a list whose placement declares the viewport";
+        EXPECT_EQ(source.memoStores(), 2U);
+        EXPECT_NE(billboardHeight(second->front()), authored_height)
+            << "the viewport view must resolve the billboard's screen scale, not the authored one";
+    }
+
+    {
+        SnapshotSource source;
+        source.setSnapshot(collect(/*auto_scale*/ false));
+
+        source.beginFrame(1U);
+        ASSERT_EQ(source.collectDrawItems(without_viewport)->size(), 1U);
+        source.beginFrame(2U);
+        ASSERT_EQ(source.collectDrawItems(with_viewport)->size(), 1U);
+        EXPECT_EQ(source.memoHits(), 1U) << "a rotation-only placement declares View: the rectangle is not part of its key";
+        EXPECT_EQ(source.memoStores(), 1U);
+    }
 }
 
 /*

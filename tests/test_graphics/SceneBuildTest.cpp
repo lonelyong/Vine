@@ -43,7 +43,7 @@ namespace
 {
 
 /**
- * @brief @brief One triangle, named, ready to be put in a model entry.
+ * @brief One triangle, named, ready to be put in a model entry.
  */
 vn::intrusive_ptr<TriangleMesh> makeTriangle(const char8_t* name)
 {
@@ -55,7 +55,7 @@ vn::intrusive_ptr<TriangleMesh> makeTriangle(const char8_t* name)
 }
 
 /**
- * @brief @brief The first Geometry under @p node (the conversion attaches a node's own parts before its children).
+ * @brief The first Geometry under @p node (the conversion attaches a node's own parts before its children).
  */
 const Geometry* firstGeometry(const Group& group)
 {

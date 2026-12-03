@@ -243,7 +243,7 @@ struct VN_GRAPHICS_API PassDraw {
     /// list the colour passes draw (the same trade, for the same reason - see @ref program_override).
     PassSelection selection{ PassSelection::All };
     /// The program this pass draws ALL of its content with, or null for per-geometry programs (see
-    /// RenderPass::setProgramOverride).
+    /// PassDesc::program_override).
     ///
     /// THE BACKEND APPLIES IT, the way it applies @ref state: the pass states the override ONCE and the draw list
     /// stays the shared, immutable list it was collected as. Rewriting every command's program instead cost a
@@ -285,7 +285,7 @@ struct VN_GRAPHICS_API PassDraw {
  *
  * A PASS THAT ISSUES NOTHING IS STILL AN ENTRY. "This pass ran and had nothing to issue" is a fact of the frame
  * (its scope opens and closes, the backend keys per-pass retained state by it), and it is a DIFFERENT fact from
- * "this pass did not run at all" (disabled, or removed): the first is an entry with no @ref Pass::description,
+ * "this pass did not run at all" (disabled, or removed): the first is an entry with no @ref Pass::draw,
  * the second is no entry. Confusing the two is what made an empty draw packet look like a drawing of nothing.
  *
  * WHAT IT COSTS TO BUILD: nothing is collected here that the frame was not going to compute anyway - a pass
@@ -310,7 +310,7 @@ struct VN_GRAPHICS_API FrameDescription {
         std::optional<PassDraw> draw;
     };
 
-    /// The passes of this frame, in EXECUTION order (one entry per ENABLED pass; see Pass::description).
+    /// The passes of this frame, in EXECUTION order (one entry per ENABLED pass; see @ref Pass::draw).
     /// The engine's scheduler produced it, and a backend runs it as it stands.
     std::vector<Pass> passes;
 };

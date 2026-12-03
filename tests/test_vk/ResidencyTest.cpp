@@ -131,7 +131,7 @@ void main()
 )";
 
 /**
- * @brief @brief Everything one drawn frame needs, held so a test can release any piece of it by name.
+ * @brief Everything one drawn frame needs, held so a test can release any piece of it by name.
  */
 struct Content {
     intrusive_ptr<ShaderProgram>                  program;
@@ -141,7 +141,7 @@ struct Content {
 };
 
 /**
- * @brief @brief Builds the two-stage program every content case shades with.
+ * @brief Builds the two-stage program every content case shades with.
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
 {
@@ -153,7 +153,7 @@ struct Content {
 }
 
 /**
- * @brief @brief Builds the material-base-colour program.
+ * @brief Builds the material-base-colour program.
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
 {
@@ -161,7 +161,7 @@ struct Content {
 }
 
 /**
- * @brief @brief An opaque material of one colour.
+ * @brief An opaque material of one colour.
  */
 [[nodiscard]] intrusive_ptr<vn::graphics::Material> makeMaterial(const Colorf& color)
 {
@@ -171,7 +171,7 @@ struct Content {
 }
 
 /**
- * @brief @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
+ * @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
  */
 [[nodiscard]] Content makeContent()
 {
@@ -194,7 +194,7 @@ struct Content {
 }
 
 /**
- * @brief @brief A 64x64 RGBA8 + D24 target.
+ * @brief A 64x64 RGBA8 + D24 target.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
@@ -207,7 +207,7 @@ struct Content {
 }
 
 /**
- * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -220,7 +220,7 @@ struct Content {
 }
 
 /**
- * @brief @brief A scene draw of @p content under @p material (or the default material when null).
+ * @brief A scene draw of @p content under @p material (or the default material when null).
  */
 [[nodiscard]] DrawPacket sceneDraw(const Content& content, const intrusive_ptr<vn::graphics::Material>& material)
 {
@@ -243,7 +243,7 @@ struct Content {
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
@@ -265,7 +265,7 @@ struct Content {
 }
 
 /**
- * @brief @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
+ * @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
  */
 [[nodiscard]] std::optional<ResidencyRow> rowOf(const FrameReport& report, ResidencyKind kind)
 {
@@ -281,7 +281,7 @@ struct Content {
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {

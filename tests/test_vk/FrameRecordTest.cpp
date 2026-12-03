@@ -131,7 +131,7 @@ void main()
 )";
 
 /**
- * @brief @brief Builds a two-stage program (a fresh object per call, like every SDK factory).
+ * @brief Builds a two-stage program (a fresh object per call, like every SDK factory).
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source, const char8_t* name)
 {
@@ -143,7 +143,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds an opaque material of one colour.
+ * @brief Builds an opaque material of one colour.
  */
 [[nodiscard]] intrusive_ptr<Material> makeMaterial(const Colorf& color)
 {
@@ -153,7 +153,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a triangle in clip space at depth @p z, indexed, as the one primitive of its geometry.
+ * @brief Builds a triangle in clip space at depth @p z, indexed, as the one primitive of its geometry.
  *
  * The z values are inside (-1, 1): the identity projection leaves clip z as authored, and a fragment at the far plane
  * would fail every depth comparison.
@@ -183,7 +183,7 @@ void main()
 }
 
 /**
- * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -195,7 +195,7 @@ void main()
 }
 
 /**
- * @brief @brief One collected command: @p geometry through @p program, shaded with @p material.
+ * @brief One collected command: @p geometry through @p program, shaded with @p material.
  */
 [[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry,
                                  const intrusive_ptr<ShaderProgram>& program,
@@ -210,7 +210,7 @@ void main()
 }
 
 /**
- * @brief @brief The shared, immutable list a frame's draw packet carries.
+ * @brief The shared, immutable list a frame's draw packet carries.
  */
 [[nodiscard]] std::shared_ptr<const std::vector<DrawItem>> commandsOf(std::vector<DrawItem> commands)
 {
@@ -218,7 +218,7 @@ void main()
 }
 
 /**
- * @brief @brief The draw packet that renders @p commands through the identity camera.
+ * @brief The draw packet that renders @p commands through the identity camera.
  */
 [[nodiscard]] DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands)
 {
@@ -230,7 +230,7 @@ void main()
 }
 
 /**
- * @brief @brief A colour target the size every case in this file uses.
+ * @brief A colour target the size every case in this file uses.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeColourTarget()
 {
@@ -241,7 +241,7 @@ void main()
 }
 
 /**
- * @brief @brief What one frame answered: its outcome, its record and (when it had a target) its picture.
+ * @brief What one frame answered: its outcome, its record and (when it had a target) its picture.
  */
 struct Ran {
     PresentOutcome            present{ PresentOutcome::Skipped };
@@ -251,7 +251,7 @@ struct Ran {
 };
 
 /**
- * @brief @brief Runs @p frame and reads @p target's colour attachment 0 back.
+ * @brief Runs @p frame and reads @p target's colour attachment 0 back.
  */
 [[nodiscard]] Ran run(RenderBackend& backend, const FrameDescription& frame, const RenderTarget* target)
 {
@@ -265,7 +265,7 @@ struct Ran {
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of a `kSide`-square target.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of a `kSide`-square target.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
@@ -274,7 +274,7 @@ struct Ran {
 }
 
 /**
- * @brief @brief Asserts the record a frame must produce: an off-screen present, the asked scopes and no invalid schedule.
+ * @brief Asserts the record a frame must produce: an off-screen present, the asked scopes and no invalid schedule.
  */
 void expectRecord(const Ran& ran, std::uint64_t passes, std::uint64_t packets, const char* what)
 {
@@ -287,7 +287,7 @@ void expectRecord(const Ran& ran, std::uint64_t passes, std::uint64_t packets, c
 }
 
 /**
- * @brief @brief Opens a backend for one case (the case skips when the machine has none).
+ * @brief Opens a backend for one case (the case skips when the machine has none).
  */
 [[nodiscard]] intrusive_ptr<RenderBackend> openBackend()
 {

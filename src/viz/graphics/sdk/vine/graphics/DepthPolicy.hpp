@@ -11,7 +11,7 @@ VN_GRAPHICS_NS_BEGIN
  *   does not author a depth state of its own (DrawItem::authored_state.depth): TestAndWrite for opaque
  *   scene content, TestOnly for translucent content that tests against existing depth without writing,
  *   Disabled for HUD content drawn on top.
- * - Independent of clearing (RenderPass::setClearEnabled) and of lighting: whether the content is lit
+ * - Independent of clearing (RenderPass::attachmentPolicy) and of lighting: whether the content is lit
  *   comes from the lights of the scene it renders.
  * - A POLICY, not a state: it is what the pass chooses for content that authored no depth state, which is why this
  *   type is separate from `DepthState` (a draw's own test/write/compare value, see RenderState.hpp).

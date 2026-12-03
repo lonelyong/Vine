@@ -645,7 +645,8 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     }
     // THE COPY THAT SHOWS IT: the window cannot be multisampled, so the picture's resolved colour reaches it through
     // one full-screen pass - the shape the Deferred recipe uses for its composite (the same program, the same
-    // statement of camera / content / selection on the pass a `presented_view` / `presented_snapshot` query describes).
+    // statement of camera / content / selection on the pass a `frameResult().query.view` / `query.snapshot` statement
+    // describes).
     PassDesc present_desc;
     present_desc.name       = u8"present";
     present_desc.stage      = PassStage::Present;
@@ -794,7 +795,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         light_desc.camera        = intrusive_ptr<Camera>(request.camera);
         light_desc.content       = request.content;
         // THE PICTURE'S SELECTION, even though a fullscreen pass walks no content: the presenting pass is what
-        // `presented_view` / `presented_snapshot` describe (RenderEngine), so a picture built for a layer mask must
+        // `frameResult().query.view` / `query.snapshot` describe (RenderEngine), so a picture built for a layer mask must
         // say so here or a query against it would aim at every layer.
         light_desc.layer_mask    = request.layer_mask;
         // It reads the WHOLE G-buffer: a fullscreen program receives every colour attachment of its
@@ -809,6 +810,10 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
             light_desc.inputs.push_back(ImageInput::byTarget(shadow_map));
         }
         light_desc.program                    = std::move(light_program);
+        // THE PICTURE'S EMPTY COLOUR IS THIS PASS' CLEAR (review 41 V6): the lighting program writes nothing where
+        // the G-buffer says no geometry was drawn, so an untouched pixel keeps this clear - the same declaration the
+        // forward path's window pass answers its background with, instead of a literal inside the shader.
+        light_desc.clear_enabled              = true;
         pipeline.addPass(light_desc);
 
         pipeline.addTarget(String(BuiltinPipeline::kGBufferTarget), std::move(gbuffer));
@@ -837,7 +842,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     light_desc.kind          = DrawKind::Fullscreen;
     light_desc.camera        = intrusive_ptr<Camera>(request.camera);
     light_desc.content       = request.content;
-    // It presents the composite, so it is the pass `presented_view` / `presented_snapshot` describe: the picture's
+    // It presents the composite, so it is the pass `frameResult().query.view` / `query.snapshot` describe: the picture's
     // camera, selection and content live here even though a fullscreen pass walks nothing (see the other lighting
     // pass above).
     light_desc.layer_mask    = request.layer_mask;
@@ -847,6 +852,10 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         light_desc.inputs.push_back(ImageInput::byTarget(shadow_map));
     }
     light_desc.program    = std::move(light_program);
+    // THE PICTURE'S EMPTY COLOUR IS THIS PASS' CLEAR (review 41 V6): a pixel the G-buffer marks as background is not
+    // written by the lighting program, so it keeps this clear - one owner, the same declaration the forward path's
+    // window pass clears to, and a stated clear is honoured on every frame (not only when the composite is fresh).
+    light_desc.clear_enabled = true;
     // The edge, stated by the pass that draws against it (see DepthView): the composite has no depth of its
     // own, so what it tests against is the G-buffer's.
     light_desc.depth_view = depthViewOf(gbuffer);
@@ -914,7 +923,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     present_desc.stage                      = PassStage::Present;
     present_desc.kind                       = DrawKind::Fullscreen;
     present_desc.camera                     = intrusive_ptr<Camera>(request.camera);
-    // The picture `presented_view` / `presented_snapshot` describe is the one this pass shows: state its camera,
+    // The picture `frameResult().query.view` / `query.snapshot` describe is the one this pass shows: state its camera,
     // selection and content here, not only on the passes below (a fullscreen pass walks no content, so the mask
     // changes no draw - it is what a query against the picture aims with).
     present_desc.content                    = request.content;

@@ -1,6 +1,16 @@
 # Bug: the light overflow is never reported, although the header and the design page promise one report per episode
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-03, review 41 `V5` / batch `R41-2`). The recorder is the party that packs the block, so it
+  answers the two counts (`ContentDraw::LightCounts`): the enabled non-ambient lights the draw announced, and how many of
+  them `packLightBlock`'s count says the block represents (an announced ambient light sits on neither side - it fills the
+  ambient field - and a positional light nobody placed lands in the difference like one the block had no room for).
+  `Device` reports ONE `ChannelIgnored` per driver episode (`FrameDriver::lights_report`, re-armed by a frame whose draws
+  all fit) with the new code `vk.content.lights_ignored` and a sentence naming carried / announced / capacity.
+  It is NOT a refusal: the draw is recorded and `content_refused` stays clear, so a persistent overflow cannot hold the
+  refused-content episode open. Witnesses: `VkContentDrawTest.ALightOverflowIsReportedOncePerEpisode` (ten typed lights
+  plus one ambient: one Warning naming "8 of the 10" and "8 slots"; the second frame none; eight lights end the episode;
+  the next overflow reports again; `ContentSkipped` stays 0) and `LightBlockTest.OnlyEightLightsGetSlots` (the SDK half:
+  ten announced, eight represented).
 - **Found**: 2026-12-02
 - **Module**: `src/plugins/gfx_backend_vk` + `src/viz/graphics`
 - **Files**: `src/plugins/gfx_backend_vk/src/internal/ContentDraw.cpp` (four `(void)packLightBlock(...)`

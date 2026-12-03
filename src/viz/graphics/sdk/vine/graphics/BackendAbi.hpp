@@ -44,13 +44,13 @@
  * 3u - `PrepareReport`'s `passes` / `draw_packets` / `draws` widened from `std::uint32_t` to `std::uint64_t` so the
  *      asked workload and the recorded frame's `FrameCounters` use one width; a backend built against 2u reads a
  *      different layout of the report it returns from `prepareFrame`.
- * 4u - `Capabilities::Limits` gained `max_target_extent` (review 28). `capabilities()` returns the struct BY VALUE,
+ * 4u - `Limits` (the type of `Capabilities::limits`) gained `max_target_extent` (review 28). `capabilities()` returns the struct BY VALUE,
  *      so a backend built against 3u writes the shorter layout into a 4u host's return slot, and the field the host
  *      reads past it is whatever the caller's memory held - a garbage extent ceiling, never a refusal. The revision
  *      was FORGOTTEN in the batch that added the field, which is the failure this number exists to prevent; the
  *      answer is the gate `scripts/check_backend_abi.py` (ctest `backend_abi`): it hashes the contract surface and
  *      refuses a changed surface at an unchanged revision, so the two cannot move apart silently again.
- * 5u - `Capabilities::Limits` gained `max_texture_extent` (review 40), the same by-value hazard as 4u: a module built
+ * 5u - `Limits` (the type of `Capabilities::limits`) gained `max_texture_extent` (review 40), the same by-value hazard as 4u: a module built
  *      against 4u writes the shorter layout into a 5u host's return slot, and the texture ceiling the host reads is
  *      garbage. The gate refuses that move at 4u now, which is why this bump is the field's own commit and not a
  *      later repair.

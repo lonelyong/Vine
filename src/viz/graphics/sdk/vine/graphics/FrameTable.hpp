@@ -42,7 +42,7 @@ struct VN_GRAPHICS_API PassRow {
     raw_ptr<const Scene> content       = nullptr;
     /// The camera it draws through, or null (a fullscreen / screen-space pass).
     raw_ptr<const Camera> camera       = nullptr;
-    /// Which layers of the content it draws (see RenderPass::setLayerMask), kAllLayers by default.
+    /// Which layers of the content it draws (see PassDesc::layer_mask), kAllLayers by default.
     ///
     /// Per pass rather than per frame, because it is the pass that decides what it draws: a frame with a
     /// shadow pass (casters only) and a main pass (everything) says so here, one row each.
@@ -79,7 +79,7 @@ struct VN_GRAPHICS_API PassRow {
     /// This is the WHOLE declaration list, so an input stated by object (a shadow map, an MRT g-buffer)
     /// appears here too. Text for reading: never a lookup key.
     std::vector<String> inputs;
-    /// The name it publishes its result under, or empty (see RenderPass::setOutputName).
+    /// The name it publishes its result under, or empty (see PassDesc::output).
     String output;
     /// How long the last ANSWERED frame's record of this pass took, in microseconds.
     ///
@@ -93,7 +93,7 @@ struct VN_GRAPHICS_API PassRow {
     /// Zero before this pass has ever run, and for a pass that did not run in that frame (a disabled one, or one
     /// registered since). A pass that REPLACED another answers 0 too, never the removed pass' number: the join is the
     /// row's registration ticket, not the node's address (a successor node is often handed its predecessor's block).
-    /// WHAT THAT COST IS: the frame is compiled before it runs (see RenderEngine::buildFrameValue), so a pass'
+    /// WHAT THAT COST IS: the frame is compiled before it runs (see RenderEngine::compileFrame), so a pass'
     /// share of a frame is its hook, its inputs, its own description AND the expansion that collects the view it
     /// stated (see DrawListSource) - and not the wire announcements that follow (those are the backend's, see
     /// FrameCounters).

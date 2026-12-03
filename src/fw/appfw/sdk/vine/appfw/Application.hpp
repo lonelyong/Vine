@@ -107,8 +107,8 @@ class VN_APPFW_API Application : public Object {
      * @brief Completes construction: creates the user IO, applies the configuration file, then the UI language.
      *
      * The configuration file is loaded here (immediately, not at the start of run()) and saved by shutdown(); an
-     * explicit AppConfig::config_file wins over AppConfig::persist_config, which only decides whether the framework
-     * layout under the user's data directory is used at all.
+     * explicit AppConfig::config_file supplies the file to load and save, while AppConfig::config_persistence decides
+     * whether it is read, written, or neither.
      *
      * The UI language follows the configuration, so it can only be applied here: the catalogs are installed before any
      * window exists (a constructor sets its text right away), and the language item is registered afterwards, because an
@@ -445,7 +445,7 @@ class VN_APPFW_API Application : public Object {
      *
      * <data directory>/config/<application name>.json. It is loaded and saved
      * when persistence is enabled: the application builders enable it unless
-     * AppConfig::persist_config is false (tests), and an explicit
+     * AppConfig::config_persistence is ConfigPersistence::None (tests), and an explicit
      * AppConfig::config_file or setConfigFile() takes precedence.
      *
      * @return The default config file path.
@@ -740,7 +740,7 @@ class VN_APPFW_API Application : public Object {
     vn::async::DetachedTask startupSequence();
 
     /**
-     * @brief The framework's half of the second beat: loads the plugins when AppConfig::load_plugins asks for it, and returns once the load is through.
+     * @brief The framework's half of the second beat: loads the plugins when AppConfig::plugins.load asks for it, and returns once the load is through.
      *
      * A step of its own so the virtual stays readable: startup() is the beat a host overrides, and a host's own work
      * starts by awaiting it - which is this load. The load reports through PluginManager ("Loading plugins", then one

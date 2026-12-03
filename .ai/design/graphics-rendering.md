@@ -43,7 +43,7 @@ This file defines the current design of graphics rendering: targets, MSAA, image
 
   **The built-in shadow pipeline's capability boundary** (the one `BuiltinPipeline::build` builds, not the pass model's ceiling):
   - **One image**: each chain builds one shadow map, serving **one light** — the first enabled, `isCastingShadow`, buildable directional or spot light in the content. A second casting light gets no map.
-  - **Two light cameras**: a directional light uses an orthographic fit (`directionalShadowMatrix`), a spot light a perspective fit (eye at the light position, cone angle = outer cone angle × 1.02, `spotShadowMatrix`); both exits are the same `VineShadowBlock` (one matrix), shading does not branch.
+  - **Two light cameras**: a directional light uses an orthographic fit (`directionalShadowMatrix`), a spot light a perspective fit (eye at the light position, half-angle = outer cone angle × 1.02, clamped to `kMaxSpotConeDegrees` - the LIGHT's own ceiling - `spotShadowMatrix`); both exits are the same `VineShadowBlock` (one matrix), shading does not branch. A cone that lights is therefore always a cone the map covers (review 41 `V7`).
   - **Point lights unsupported**: a point light's shadow is six faces of the same map, and today's ABI has no multi-matrix / cube, so `setCastShadow` on a point light never builds a pass in this pipeline (backlog S6).
   - **Four reasons for not building are reported separately** (once per build, `UnsupportedRequest`, each counted per SCENE): a second casting light of the content / a content point light that cannot be represented / this path produces no lighting at all (the host's own lighting program, or a mode that does not need shading) / a caster of the TRANSPARENT scene, whose map is rendered from the opaque content. Counting them separately is what lets "N lights cast no shadow" be located instead of guessed; two scenes had to be counted apart because one of the four is not a property of the content at all.
   - **The map reaches every pass that SHADES with it**: the opaque content pass and the blended (transparent / overlay) pass both declare it, so a pane standing in the opaque scene's shadow is dimmed by the same map. The block switches itself off when the casting light is not one of that pass' own lights (the backend matches the map's light by identity), which is the honest answer for a blended scene lit by its own lights - and blended content never CASTS (a `Blend` drawable is not in the sort's opaque queue).
@@ -416,6 +416,29 @@ the recipe answers in exactly one way per path.
   colour, 33 MB of D24), one colour resolve per pass that writes the picture, NO depth resolve, and one extra
   full-screen draw. It is a build decision (the shape is part of every pipeline keyed by it), not a live switch.
 
+2.18 **A pixel nobody drew is the PASS' clear, on either shading path** (`G1` / `G4` / `G12`; review 41 `V6`, 2026-12-03):
+
+The picture's empty colour is one fact and it belongs to the pass that presents the picture - `PassDesc::clear_color`,
+whose default is the #333333 grey `kDefaultClearColor` decodes. A forward pass leaves an untouched pixel at its clear;
+the deferred lighting pass writes every pixel it can shade and used to pick the background inside its program
+(`vec3(0.06)`), so one scene presented two different blacks depending on `ShadingPath`, and a host's stated colour
+reached only one of them.
+
+- **The program does not write background pixels**: where the G-buffer's write mask says nothing was drawn, the lighting
+  program `discard`s and the attachment keeps the pass' clear value (alpha included, exactly as a forward pass' untouched
+  pixel does). No colour crosses the seam and no binding is added - the value never enters the shader.
+- **The recipe states the clear**: the deferred lighting pass declares `clear_enabled = true` in both shapes (the window
+  pass when there is no forward-only content, the composite writer otherwise), because a stated clear is honoured on
+  every frame while a fresh-target coercion is not - a host that changes `clear_color` sees it on the next frame, as on
+  the forward path.
+- Boundary: a host that supplies its own lighting program owns its background (its program writes or discards what it
+  likes); this point states the RECIPE's program and pass.
+
+The witnesses: `VkDeferredTest.ABackgroundPixelKeepsTheLightingPassesClearColour` (a background pixel is the lighting
+pass' stated opaque black; a stated `(0.2, 0.4, 0.6)` reads its bytes; the lit centre is unchanged) and
+`RenderAreaTest.TheAreaDoesNotTouchTheClearPolicyOfItsPicture` (the deferred picture pass states the clear it owns; the
+area invents nothing).
+
 ## 3. Features
 
 ### 3.1 Targets
@@ -469,7 +492,7 @@ the recipe answers in exactly one way per path.
 | F21 | Built-in programs | forward / flat / gbuffer / deferred lighting / shadowed; `builtin_<role>.<stage>`. |
 | F22 | ABI | Vertex locations, `VinePushRange` (the 128 B projection + model-view a content draw hands its program, and the whole host-program contract - see `graphics-shader-params.md` §2.8) / `VineDrawBlock` / `VineMaterialBlock` / `VineShadowBlock`. |
 | F23 | Transparency | TWO INPUTS, ONE RULE: the magnitude is the drawable's `opacity` × the material's own alpha × the base map's alpha, and the material's `AlphaMode` says what that product means (Opaque ignores it, Mask thresholds it, Blend uses it as the output alpha) - sorting and shading read the same pair (`graphics-material.md` §2.7). Blending is not a pipeline constant: `blendEnable` is baked false and switched per draw through `VK_EXT_extended_dynamic_state3` (`StateCommands`), and a draw in the transparent queue that authored no blend resolves to the default pair ENABLED (`resolveRenderState(..., transparent)`) - so the classification the sort used is the one that opens the blend. |
-| F24 | Shadows | `Light::setCastShadow` + `ShadowSettings{resolution, bias}`; `BuiltinPipelineDesc::shadows` is the PICTURE's show flag (off builds no pass and reports no gap). The light camera is derived by `directionalShadowMatrix` (orthographic) / `spotShadowMatrix` (perspective), and the shading term averages a 3 x 3 tap grid. **One map per chain, one light (the first buildable directional or spot light)**, point lights unsupported (see 2.7). |
+| F24 | Shadows | `Light::setCastShadow` + `ShadowSettings{resolution, bias}`; `BuiltinPipelineDesc::shadows` is the PICTURE's show flag (off builds no pass and reports no gap). The light camera is derived by `directionalShadowMatrix` (orthographic) / `spotShadowMatrix` (perspective, half-angle = outer cone × 1.02 clamped to `kMaxSpotConeDegrees` - the light's ceiling, so a lit cone is always a mapped one, 2.7 / review 41 `V7`), and the shading term averages a 3 x 3 tap grid. **One map per chain, one light (the first buildable directional or spot light)**, point lights unsupported (see 2.7). |
 | F26 | Line width | `StateNode::setLineWidth` / `RenderPass::setLineWidthOverride`: the width of **line primitives** (`Topology::Lines`), framebuffer pixels, dynamic state (`vkCmdSetLineWidth`) so no rebuild; `wideLines` is a required device feature, the limit is the device's `lineWidthRange` (`Capabilities::limits.max_line_width`), the floor 1.0. It does **not** widen `PolygonMode::Line` wireframe edges. |
 | F29 | Background | `BuiltinPipelineDesc::background` (`BackgroundOptions{map, world_to_map}`): the chain builds the SDK's unit direction box, its material, its scene and its pass; the pass is `skybox` at stage `Transparent` order `-1` (after the shading, before the transparent content), keeps its target, tests depth and writes none. A null map builds the row DISABLED, and `BuiltinPipeline::setBackgroundMap(map)` / `pass(BuiltinPipeline::kBackgroundRole)` are the install and the switch. |
 | F30 | Background program + state | `skyboxProgram()` (direction lookup at the far plane, centred on the eye, scaled to an orthographic window) and `skyboxRenderState()` (`DepthState{test, !write, LessEqual}` + `CullMode::Front`). A host that draws its own sky states both; the chain's background states them for it. |
@@ -509,7 +532,7 @@ the recipe answers in exactly one way per path.
 | `BuiltinPipelineDesc::shadows` | Whether the picture shows the shadows its lights ask for (a build decision) |
 | `BuiltinPipelineDesc::samples` / `BuiltinPipeline::kPictureTarget` | Samples per pixel of a forward picture, and the target it bakes (2.17) |
 | `directionalShadowMatrix(light, box, ...)` | Light camera (directional, orthographic) |
-| `spotShadowMatrix(light, box, ...)` | Light camera (spot, perspective, eye at the light position, cone angle = outer cone angle × 1.02) |
+| `spotShadowMatrix(light, box, ...)` | Light camera (spot, perspective, eye at the light position, half-angle = outer cone angle × 1.02 clamped to `kMaxSpotConeDegrees`) |
 | `RenderTarget::shadowOf()` / `setShadowOf()` | Shadow-target declaration |
 
 ### 4.4 Background
@@ -662,6 +685,8 @@ the recipe answers in exactly one way per path.
 | T9 | The background: `VkBackgroundTest.TheBackgroundFollowsTheCameraAndHoldsTheFarPlane` (content 50 units away beats a unit box, and the frame is the map five units from the box's origin), `VkBackgroundTest.AnOrthographicViewKeepsTheShellItsRaysLeaveThrough` (an identity camera never samples the antipodal face), `PassChainTest.ABackgroundIsAChainOwnedPassAboveTheShading` (own scene, own state, row order in the frame table, published by the chain), `PassChainTest.ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap` (the composite, the borrowed depth, the live map switch, the refusal). |
 | T10 | One writer predicate: `PassScheduleTest.TheWriterPredicateIsTheShapeOfTheAnnouncement` (seven pass shapes, `writesTarget()` equals "the announced entry changes its target" including the camera-less clear and the announces-nothing shapes), `PassScheduleTest.AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget` (the order and the resolved wire), `PlanTest.APassThatAnnouncesNothingDoesNotFillItsTarget` (a declared target is not a filled one, and content makes it one), `RenderEngineTest.TheFrameValueIsEveryPassAndEveryDrawTheFrameRan` (a camera-less pass clearing the target a composite samples is ordered first). |
 | T11 | The recipe's shadow switch and multisampling: `PassChainTest.APictureThatShowsNoShadowsBuildsNoneAndSaysNothing` (no pass, no report, the picture still drawn) / `ADeferredPictureRefusesToBeDrawnMultisampled` (the refusal, and a Deferred request built forward for its mode) / `AMultisampledForwardPictureIsBakedAndPresented` (the baked target's count, its RGBA16F colour, its depth declared unread, the copy as the presenting pass, the drawn pass as the picture pass) / `ASampleCountAboveTheDeviceLimitRefusesTheBuild` and `AnOffscreenShapeAboveTheDeviceLimitsRefusesTheBuild` (both terms of the one shape rule, each with its requested / supported pair) / `APictureWithoutALightTermBuildsNoShadowPass` (the mode gate and its report) / `ABlendedPassShadesWithTheSameMapAsTheOpaqueContent` (the blended pass declares the shadow's own target, forward and deferred), `LightRigTest.CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn`, `EmbeddedShadersTest.TheShadowTermAveragesATapGridBecauseMultisamplingCannotSmoothIt` (the grid, the two-term bias, the light's strength), and the device witnesses `VkMsaaTest.AMultisampledPictureIsWhatTheFullScreenCopyShows` (the resolved MS picture is what the copy samples) and `VkContentTargetTest.AnUnreadMultisampledDepthDrawsItsColourAndHasNoPicture` (an unread depth draws, owns no picture, and refuses a readback). |
+| T12 | The picture's empty colour: `VkDeferredTest.ABackgroundPixelKeepsTheLightingPassesClearColour` (a background pixel is the lighting pass' stated opaque black instead of the old literal grey; a stated `(0.2, 0.4, 0.6)` reads its bytes; the lit centre is unchanged - 2.18) and `RenderAreaTest.TheAreaDoesNotTouchTheClearPolicyOfItsPicture` (the deferred picture pass states the clear it owns; the area invents nothing). |
+| T13 | A spot at the cone ceiling is a cone its map covers: `PassChainTest.ASpotAtTheConeCeilingIsAConeItsShadowCameraCovers` (an 88-degree request states `kMaxSpotConeDegrees`; a receiver just inside the light's own cone projects inside the fit; a 90-degree request states the same ceiling - review 41 `V7`). |
 
 ## 9. Status and Evolution
 

@@ -11,7 +11,7 @@ accumulates until a reader follows a pointer that leads nowhere (``drawScreenTex
 function by two weeks; ``renderOffscreenTarget`` and ``window_layers`` described a model that had been
 replaced).
 
-Only the two claims a script can decide EXACTLY are gated:
+Only the claims a script can decide EXACTLY are gated:
 
   1. A ``Foo.hpp`` / ``Foo.cpp`` a living document names must exist. Prose can be wrong in ways a regex
      cannot judge (a sentence may name a symbol that is deliberately absent, or a foreign type), so
@@ -25,6 +25,12 @@ Only the two claims a script can decide EXACTLY are gated:
   3. A code fence must end where the page means it to end: an unclosed fence, or one interrupted by a
      line that starts another block, renders whole sections as code - and because every other rule
      here skips fenced blocks, it hides that damage from all of them (see ``fence_findings``).
+  4. A ``Class::member`` a living document names must name a member the SDK declares (or one it
+     inherits from a base the SDK declares). The resolver is ``check_header_symbols.py``'s - one rule,
+     one implementation - so a class the SDK does not declare (Qt's, a namespace, another engine's
+     type in a comparison table) is skipped and only the SDK's own vocabulary is judged. It catches
+     the sentence that taught a removed setter (review 41 V9: ``RenderPass::setDepthView`` survived the
+     API in these pages).
 
 What is skipped, on purpose:
   * fenced code blocks (``\\`\\`\\``` ...) — a snippet is not a claim about the module's files;
@@ -44,6 +50,9 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_header_symbols import REFERENCE_RE, SDK_GLOB, resolve, symbol_table  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "src" / "plugins" / "gfx_backend_vk"
@@ -187,11 +196,12 @@ def known_units() -> set[str]:
     return names
 
 
-def check_doc(path: Path, unit_names: set[str], known: set[str], text: str) -> list[str]:
-    """Return one finding per unit the doc names but the tree does not have."""
-    findings: list[str] = []
-    # A frozen section stays frozen for its SUB-sections too: the history tables carry their own
-    # headings (### 13.5 …), and those must not un-freeze the section they belong to.
+def living_lines(text: str):
+    """(line number, line) for every line a living document STATES: fences and frozen history skipped.
+
+    A frozen section stays frozen for its SUB-sections too: the history tables carry their own headings
+    (`### 13.5 ...`), and those must not un-freeze the section they belong to.
+    """
     frozen_level = 0
     in_fence = False
     for number, line in enumerate(text.splitlines(), start=1):
@@ -208,12 +218,40 @@ def check_doc(path: Path, unit_names: set[str], known: set[str], text: str) -> l
             if any(marker in line for marker in FROZEN_SECTION_MARKERS):
                 frozen_level = level
             continue
-        if frozen_level != 0 or DRIFT_OK_MARKER in line:
+        if frozen_level != 0:
+            continue
+        yield number, line
+
+
+def check_doc(path: Path, unit_names: set[str], known: set[str], text: str) -> list[str]:
+    """Return one finding per unit the doc names but the tree does not have."""
+    findings: list[str] = []
+    for number, line in living_lines(text):
+        if DRIFT_OK_MARKER in line:
             continue
         for mentioned in UNIT_RE.findall(line):
             if mentioned in known or mentioned in unit_names:
                 continue  # a unit this repository has (the plugin's own included)
             findings.append(f"{path.name}:{number}: no such unit: `{mentioned}`")
+    return findings
+
+
+def member_findings(path: Path, types, text: str) -> list[str]:
+    """One finding per `Class::member` the page names that the SDK does not declare.
+
+    The resolver is `check_header_symbols.py`'s (one rule, one implementation): a class the SDK does
+    not declare is skipped, so a page may name Qt's `QObject::tr`, a namespace, or another engine's
+    type in a comparison table; a class it does declare must have the member.
+    """
+    findings: list[str] = []
+    for number, line in living_lines(text):
+        if DRIFT_OK_MARKER in line:
+            continue
+        for class_name, member in REFERENCE_RE.findall(line):
+            if member == "operator":
+                continue  # an operator's spelling is punctuation, not an identifier
+            if resolve(types, class_name, member, set()) is False:
+                findings.append(f"{path.name}:{number}: no such member: `{class_name}::{member}`")
     return findings
 
 
@@ -235,9 +273,18 @@ def main() -> int:
         unit_names |= units_of(directory)
     known = known_units()
 
+    sdk_sources = {
+        str(path.relative_to(ROOT)): path.read_text(encoding="utf-8", errors="replace")
+        for path in sorted(ROOT.glob(SDK_GLOB))
+    }
+    if not sdk_sources:
+        findings.append(f"{SDK_GLOB} matched no file - the member rule would silently cover nothing")
+    symbol_types = symbol_table(sdk_sources)
+
     for doc in DOCS:
         doc_text = doc.read_text(encoding="utf-8", errors="replace")
         findings.extend(check_doc(doc, unit_names, known, doc_text))
+        findings.extend(member_findings(doc, symbol_types, doc_text))
         findings.extend(example_findings(doc, doc_text))
         findings.extend(fence_findings(doc, doc_text))
 

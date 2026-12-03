@@ -260,7 +260,8 @@
   `Body` change is `RowRefresh::RebuildTable`. Both groups compare as a whole (defaulted equality), so the classification carries no hand-written field list.
 - **The select is one call** (`G4`): `detail::selectRows` (one template over a row accessor, so the flat `SceneBake` and the chunked
   `SceneSnapshot` run the same algorithm) returns a `detail::Selection` - the commands already in draw order (`sortCollected` runs inside) and
-  `viewport_used` for the memo's key.
+  `viewport_used` for the memo's key, answered from what each placement DECLARES (`ViewPlacement::declaredDependence`) rather than from what
+  one view happened to resolve: a viewport-less collection still says "this list depends on the rectangle" (review 41 `V8`).
 - **The fold's one rule** (`G1` / `G12`): a row stores what the fold derived for it in one value (`detail::ResolvedRow`), and one function stores it
   (`storeResolved`, which moves the row's serial only when the answer changed). What a row hands its children is that value — including the state, material and program it
   inherited — so a re-fold below it starts from what the whole chain above says, whether or not the row itself draws. Storing only for drawing rows is precisely how an edited

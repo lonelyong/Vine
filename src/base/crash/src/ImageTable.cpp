@@ -70,7 +70,7 @@ bool readHex(std::string_view text, std::size_t& pos, std::uintptr_t& value) noe
 }
 
 /**
- * @brief @brief Skips spaces and tabs at @p pos.
+ * @brief Skips spaces and tabs at @p pos.
  */
 void skipSpaces(std::string_view text, std::size_t& pos) noexcept
 {
@@ -97,7 +97,7 @@ bool skipField(std::string_view text, std::size_t& pos) noexcept
 }
 
 /**
- * @brief @brief The text after the last `/` of @p path, i.e. the file name.
+ * @brief The text after the last `/` of @p path, i.e. the file name.
  */
 std::string_view fileName(std::string_view path) noexcept
 {

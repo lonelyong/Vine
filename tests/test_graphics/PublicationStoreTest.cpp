@@ -29,7 +29,7 @@ namespace
 {
 
 /**
- * @brief @brief A triangle-list leaf at @p x (one primitive, positions only).
+ * @brief A triangle-list leaf at @p x (one primitive, positions only).
  */
 GeometryPtr triangleAt(double x)
 {

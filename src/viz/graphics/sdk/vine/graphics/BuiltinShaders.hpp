@@ -201,7 +201,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> skyboxProgram();
  *     destination rectangle with (0, 0) at the TOP-LEFT of the source image AS THE READ-BACK API
  *     RETURNS IT — a copy samples it directly, with no Y flip;
  *   - it declares its own outputs (`layout(location = 0) out vec4 vn_out_color;`);
- *   - source textures arrive at binding 0..N-1 (see FullscreenPass::setProgram);
+ *   - source textures arrive at binding 0..N-1 (see PassDesc::program_override);
  *   - there is no vertex buffer and no vertex-side push constant: the triangle is three vertices
  *     generated from gl_VertexIndex.
  * - The engine owns this text (a full-screen triangle is what every fullscreen picture in the engine
@@ -235,7 +235,7 @@ enum class FullscreenCopyChannels
  * @details
  * - The text behind what a bare FullscreenPass used to get implicitly — now a program the host NAMES, so a
  *   copy that wants different filtering, a colour transform or a tonemap is a different program rather
- *   than a backend setting (see FullscreenPass::setProgram).
+ *   than a backend setting (see PassDesc::program_override).
  * - The BINDING is the attachment: @p attachment is written into the fragment stage as its sampler's
  *   binding, which is how the fullscreen program ABI says "the source's attachment N". Use 0 for the
  *   common copy of a target's first colour attachment.

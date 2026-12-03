@@ -33,7 +33,7 @@ namespace detail
  *   publication gets its own source: a frame that was already built keeps drawing the value it took, and a publish
  *   landing while it is answered cannot change its picture (`G4`: the guarantee is the value, not an ordering rule).
  *   A scene that publishes nothing new re-uses its previous source, so a static scene's per-view memo still survives.
- * - WHY IT IS NOT PART OF THE EXPANSION. The content half (see `RenderEngine::buildFrameValue`) takes the publication
+ * - WHY IT IS NOT PART OF THE EXPANSION. The content half (see `SessionShape::buildFrameValue`) takes the publication
  *   and binds each draw; the engine half (see `detail::expandFrame`) only reads the values it is handed. The
  *   dependency is one-directional: the content half reads this table, the engine half's single call is `beginFrame`
  *   (the token the memos share).
@@ -145,7 +145,7 @@ class PublicationStore {
 
   private:
     /**
-     * @brief @brief One publication's source, owned by the store.
+     * @brief One publication's source, owned by the store.
      */
     struct Publication {
         /// The scene the publication belongs to: its HANDLE, so a recycled address is a different key.
@@ -158,7 +158,7 @@ class PublicationStore {
     };
 
     /**
-     * @brief @brief One scene's explicit override (see bindSnapshot / unbindSnapshot).
+     * @brief One scene's explicit override (see bindSnapshot / unbindSnapshot).
      */
     struct Binding {
         /// The scene the override belongs to: its HANDLE, so a recycled address cannot inherit it.
@@ -167,17 +167,17 @@ class PublicationStore {
     };
 
     /**
-     * @brief @brief The source of @p scene's @p snapshot, attaching one when this store has not seen it yet.
+     * @brief The source of @p scene's @p snapshot, attaching one when this store has not seen it yet.
      */
     [[nodiscard]] SnapshotSource* sourceForLocked(Scene& scene, const SceneSnapshotRef& snapshot);
 
     /**
-     * @brief @brief The publication record of the scene @p content has at @p revision, or null.
+     * @brief The publication record of the scene @p content has at @p revision, or null.
      */
     [[nodiscard]] Publication* publicationOfLocked(SceneId content, std::uint64_t revision) noexcept;
 
     /**
-     * @brief @brief The override bound for the scene @p content has, or null.
+     * @brief The override bound for the scene @p content has, or null.
      */
     [[nodiscard]] const Binding* bindingOfLocked(SceneId content) const noexcept;
 

@@ -120,7 +120,7 @@ class Spinner : public QWidget {
     }
 
     /**
-     * @brief @brief Reports whether it is turning; a still indicator would be a picture that claims nothing is happening.
+     * @brief Reports whether it is turning; a still indicator would be a picture that claims nothing is happening.
      */
     [[nodiscard]] bool isRunning() const noexcept
     {

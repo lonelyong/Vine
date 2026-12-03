@@ -1,6 +1,6 @@
 # Bug: SDK comments name setters and an accessor the property spelling replaced, and one states the old scheduler
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-03, review 41 V9 / batch `R41-3`)
 - **Found**: 2026-12-02
 - **Module**: `src/viz/graphics` (SDK headers)
 - **Files**: `sdk/vine/graphics/RenderPass.hpp`, `FrameDescription.hpp`, `StateResolution.hpp`,
@@ -49,6 +49,35 @@ other gates use. The gate is the cause fix; the sentence edits are the sweep.
 - A header comment naming `RenderPass::setDepthView` fails the extended gate; naming `PassDesc::depth_view`
   passes. Both directions are asserted in the gate's own fixture (the scripts' tests or a `--self-test`).
 - The existing gates stay green (`check_doc_symbols.py`, `check_cross_refs.py`, `check_public_docs.py`).
+
+## Fix (2026-12-03)
+
+The cause fix is `scripts/check_header_symbols.py` (ctest `check_header_symbols`): it parses every public
+SDK header (`src/**/sdk/**/*.hpp`, 480 files) into a symbol table - classes / structs / unions with their
+fields, methods, nested types and bases, plus enum enumerators - and resolves every `Class::member` a
+comment names. A class the SDK does not declare is skipped (Qt, a namespace, another engine's type); a
+class it declares must have the member, inherited members included. A line carrying `drift-ok` is exempt.
+`--self-test` asserts both directions (a missing member fails; declared, inherited, enumerator and foreign
+references pass).
+
+Red-first on the pre-sweep tree: **51 findings** in the 480 headers - the six sentences in the record, the
+second `setLayerMask` site (`Node.hpp`), `setViewport`, `setOutputName`, `setClearEnabled`,
+`RenderEngine::clearPasses` / `removePass` / `hasWindowPass` / `resize` / `buildFrameValue`,
+`FrameTable::PassRow`, `Pass::description`, `DrawPacket::opacity`, `ImageSource::ProducedImage`,
+`Features::MemoryUsage`, `Capabilities::Limits`, and the appfw examples (`MessageBox::Icon` / `Button`,
+`AppConfig::persist_config` / `load_plugins`, `Application::quit`, `ConsoleProgressReporter`'s `Options`).
+Every sentence now names the value that exists (`RenderPass::declaration`, `PassDesc::depth_view` /
+`program_override` / `polygon_mode` / `layer_mask` / `viewport` / `output`, `frameResult()`,
+`compileFrame`, `PassRow`, `draw`, `DrawItem::opacity`, `Features::Feature::MemoryUsage`, ...). Eight
+lines in the ABI revision lists name removed members ON PURPOSE ("4u: `Application::init()` was folded");
+they carry the `drift-ok` marker instead of being rewritten into history that never happened.
+
+The same stale pointers lived outside the gate's surface and were swept by hand: `SessionShape.cpp` /
+`RenderPass.cpp` / `BuiltinPipeline.cpp` / `PublicationStore.hpp` comments, and the two living guides,
+which taught `RenderPass::setDepthView` and `RenderPass::setPolygonModeOverride`. The guides are now covered:
+`check_doc_symbols.py` rule 4 applies the SAME resolver to `docs/guides/graphics.md` and
+`graphics-backends.md` (red-first: appending a sentence naming `RenderPass::setDepthView` fails it; the one
+foreign name in a comparison table, another engine's `RenderPass::Command`, carries `<!-- drift-ok -->`).
 
 ## Design constraints
 

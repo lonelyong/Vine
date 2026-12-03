@@ -117,7 +117,7 @@ void main()
 )";
 
 /**
- * @brief @brief Everything one textured frame needs, held together so the frame's borrowed pointers stay valid.
+ * @brief Everything one textured frame needs, held together so the frame's borrowed pointers stay valid.
  */
 struct TexturedScene {
     intrusive_ptr<RenderTarget>  target;
@@ -129,7 +129,7 @@ struct TexturedScene {
 };
 
 /**
- * @brief @brief A 64x64 RGBA8 + D24 target.
+ * @brief A 64x64 RGBA8 + D24 target.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
 {
@@ -142,7 +142,7 @@ struct TexturedScene {
 }
 
 /**
- * @brief @brief The two-stage program whose fragment half samples the first texture slot.
+ * @brief The two-stage program whose fragment half samples the first texture slot.
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeTextureProgram()
 {
@@ -154,7 +154,7 @@ struct TexturedScene {
 }
 
 /**
- * @brief @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
+ * @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
@@ -181,7 +181,7 @@ struct TexturedScene {
 }
 
 /**
- * @brief @brief A 1x1 RGBA8 texture whose single texel is @ref kTextureColour, installed as the base-colour slot.
+ * @brief A 1x1 RGBA8 texture whose single texel is @ref kTextureColour, installed as the base-colour slot.
  */
 [[nodiscard]] intrusive_ptr<Texture2D> makeTexture()
 {
@@ -198,7 +198,7 @@ struct TexturedScene {
 }
 
 /**
- * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -211,7 +211,7 @@ struct TexturedScene {
 }
 
 /**
- * @brief @brief Builds the scene both cases prepare: one off-screen target and one draw whose material samples a texture.
+ * @brief Builds the scene both cases prepare: one off-screen target and one draw whose material samples a texture.
  */
 [[nodiscard]] TexturedScene makeTexturedScene()
 {
@@ -255,7 +255,7 @@ struct TexturedScene {
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {

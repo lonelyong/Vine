@@ -145,8 +145,11 @@ Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bound
     const double far_plane  = std::max(axis_max, near_plane + 1.0);
 
     // The cone the map covers is the spot's OUTER cone plus a small margin: the map edge then sits where the light is
-    // already at zero strength (see vnEvaluateLight), so nothing fades at the map's border.
-    const double half_angle = std::clamp(light.outerConeAngle() * 1.02, 0.5, 85.0);
+    // already at zero strength (see vnEvaluateLight), so nothing fades at the map's border. The ceiling is the LIGHT's
+    // own (kMaxSpotConeDegrees, review 41 V7), so the lit cone and the shadowed cone are one rule: at the widest cones
+    // the margin is eaten by the clamp instead of leaving a lit ring no map covers - and there the light is at zero
+    // strength exactly at the map's edge.
+    const double half_angle = std::clamp(light.outerConeAngle() * 1.02, 0.5, kMaxSpotConeDegrees);
     const double fov_y      = 2.0 * half_angle;
 
     camera.lookAt(eye, eye + basis.forward, basis.up);

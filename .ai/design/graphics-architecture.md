@@ -548,7 +548,7 @@ state of its own.
 | # | Criterion |
 |---|---|
 | T1 | `test_graphics` / `test_gui` / `test_core` all green. |
-| T2 | `check_ai_docs.py --strict` / `check_doc_symbols.py` / `check_public_docs.py` 0 findings. |
+| T2 | `check_ai_docs.py --strict` / `check_doc_symbols.py` / `check_public_docs.py` / `check_header_symbols.py` / `check_comment_blocks.py` 0 findings. |
 | T3 | `test_vk` on the lavapipe + validation device: 0 VUID, no skipped device case, and the window pixels asserted through `TestHostWindow.hpp`. |
 | T4 | The ABI gate: `test_graphics`'s `RenderBackendRegistryTest` covers equality, both refusals and the report on the route; `test_vk` passes with the plugin's own `vineRenderBackendAbi()` (a module that states nothing cannot register); ctest `backend_abi` reports 0 findings against the frozen surface, and a probe that adds a field to `Capabilities::Limits` at that revision reports 1. |
 | T5 | `test_graphics` runs its whole suite under AddressSanitizer with no ODR report, and its binary references no graphics library | `VN_ASAN_TARGET=test_graphics VN_ASAN_FILTER='*' scripts/asan_check.sh` → `RESULT: PASS`; `ldd bin/test_graphics` names no `libvnGraphics` (C6, 2.19) |

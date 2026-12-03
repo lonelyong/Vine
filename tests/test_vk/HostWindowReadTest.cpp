@@ -144,7 +144,7 @@ constexpr int kWidth  = 64;
 constexpr int kHeight = 48;
 
 /**
- * @brief @brief Paints the whole client area with @p colour, the way a host that draws with GDI would.
+ * @brief Paints the whole client area with @p colour, the way a host that draws with GDI would.
  */
 void fill(HWND window, COLORREF colour)
 {

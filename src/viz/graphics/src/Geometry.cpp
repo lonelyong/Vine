@@ -275,7 +275,7 @@ namespace
 {
 
 /**
- * @brief @brief Whether two primitives describe the same draw (an assignment that changes nothing).
+ * @brief Whether two primitives describe the same draw (an assignment that changes nothing).
  */
 bool samePrimitive(const Primitive& a, const Primitive& b) noexcept
 {

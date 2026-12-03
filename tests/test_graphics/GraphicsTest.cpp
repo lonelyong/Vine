@@ -2048,7 +2048,7 @@ namespace
 {
 
 /**
- * @brief @brief A whole-instance stream holding @p count column-major identity matrices.
+ * @brief A whole-instance stream holding @p count column-major identity matrices.
  *
  * @param count Instances to build.
  * @return Storage whose slices cover whole matrices.
@@ -2531,7 +2531,7 @@ namespace
 {
 
 /**
- * @brief @brief Collects the commands of a scene rooted at @p root.
+ * @brief Collects the commands of a scene rooted at @p root.
  */
 std::vector<DrawItem> commandsOf(const intrusive_ptr<Node>& root, Camera& camera)
 {
@@ -4284,7 +4284,7 @@ class MockBackend : public RenderBackend {
 
   private:
     /**
-     * @brief @brief Records one pass' own facts and its draw packets (the inside of the walk above).
+     * @brief Records one pass' own facts and its draw packets (the inside of the walk above).
      */
     void consume(const PassDraw& description)
     {
@@ -4323,7 +4323,7 @@ class MockBackend : public RenderBackend {
     }
 
     /**
-     * @brief @brief Records one content draw packet's commands (the scene kind of the two).
+     * @brief Records one content draw packet's commands (the scene kind of the two).
      *
      * The pass' program override is applied here, exactly as a real backend applies it (see PassDraw::program_override
      * and FrameRecorder::render): the commands handed over are the shared list the engine collected, never a rewrite.
@@ -5273,7 +5273,7 @@ namespace
 {
 
 /**
- * @brief @brief A manipulator that only records which call it received: the router's half of the contract, in isolation.
+ * @brief A manipulator that only records which call it received: the router's half of the contract, in isolation.
  */
 class RecordingManipulator : public CameraManipulator {
   public:
@@ -7255,7 +7255,7 @@ namespace
 {
 
 /**
- * @brief @brief A pass whose whole behaviour is `describe()`: the one extension point a subclass has.
+ * @brief A pass whose whole behaviour is `describe()`: the one extension point a subclass has.
  */
 class DescribeOnlyPass : public RenderPass {
   public:
@@ -8476,6 +8476,35 @@ TEST(PassChainTest, TheSpotShadowCameraFramesTheConeFromTheLightsPosition)
     const vn::math::Point3<double> near_point = view_projection * vn::math::Point3<double>(0.0, 0.0, 8.0);
     const vn::math::Point3<double> far_point  = view_projection * vn::math::Point3<double>(0.0, 0.0, -5.0);
     EXPECT_LT(near_point.z, far_point.z) << "2 units away is nearer than 15";
+}
+
+/**
+ * @brief REVIEW 41 `V7`: the lit cone and the shadowed cone are ONE rule (`kMaxSpotConeDegrees`).
+ *
+ * A spot asking for 88 degrees is clamped to the ceiling, and the map covers the whole lit cone - its edge may sit AT
+ * the light's zero-strength edge, never inside a lit ring. Before the fix the light kept its 88 degrees while the fit
+ * clamped to 85, so the ring between 85 and 88 was lit by a light that could never receive a shadow.
+ */
+TEST(PassChainTest, ASpotAtTheConeCeilingIsAConeItsShadowCameraCovers)
+{
+    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 88.0, 50.0F));
+    ASSERT_DOUBLE_EQ(spot->outerConeAngle(), vn::graphics::kMaxSpotConeDegrees) << "one ceiling for the lit cone and the fit";
+
+    // A receiver just inside the light's OWN cone, ten units in front of it: the edge is at tan(outer) * 10.
+    const double outer_radians = spot->outerConeAngle() * 3.14159265358979323846 / 180.0;
+    const double edge_offset   = 10.0 * std::tan(outer_radians) * 0.999;
+    const vn::geom::spatial::Aabb<double> bounds(vn::math::Point3<double>(-0.01, -0.01, -0.01),
+                                                 vn::math::Point3<double>(0.01, 0.01, 0.01));
+    auto                  camera          = intrusive_ptr<Camera>(new Camera());
+    const vn::math::Mat4d view_projection = spotShadowMatrix(*spot, bounds, *camera);
+
+    const vn::math::Point3<double> inside = view_projection * vn::math::Point3<double>(0.0, edge_offset, 0.0);
+    EXPECT_LE(std::abs(inside.x), 1.0) << "the widest lit angle lies inside the shadow map";
+    EXPECT_LE(std::abs(inside.y), 1.0) << "the widest lit angle lies inside the shadow map";
+
+    // The boundary itself: 90 degrees is a hemisphere (a degenerate perspective), so the ceiling wins instead.
+    auto wider = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 90.0, 50.0F));
+    EXPECT_DOUBLE_EQ(wider->outerConeAngle(), vn::graphics::kMaxSpotConeDegrees) << "a hemisphere is a point light with a direction";
 }
 
 /**
@@ -11914,7 +11943,7 @@ namespace
 {
 
 /**
- * @brief @brief A camera that sees world x in [3.5, 7.5] and y in [-1.5, 2.5] - the region the invalidation firewalls below move content into (a unit triangle
+ * @brief A camera that sees world x in [3.5, 7.5] and y in [-1.5, 2.5] - the region the invalidation firewalls below move content into (a unit triangle
  *   at the origin is out of view for it). The ortho bounds are CAMERA space, and the eye sits at x = 5.5, so the visible world window is x ~ [3.5, 7.5].
  */
 void pointCameraAtX5(Camera& camera)
@@ -11924,7 +11953,7 @@ void pointCameraAtX5(Camera& camera)
 }
 
 /**
- * @brief @brief Sums Node::cacheStats().bounds_recomputes over @p node's subtree (the per-node bounds cache's witness).
+ * @brief Sums Node::cacheStats().bounds_recomputes over @p node's subtree (the per-node bounds cache's witness).
  */
 std::uint32_t sumBoundsRecomputes(const Node* node)
 {
@@ -11938,7 +11967,7 @@ std::uint32_t sumBoundsRecomputes(const Node* node)
 }
 
 /**
- * @brief @brief A node whose placement lives OUTSIDE the engine's setters - the case Node::invalidateBounds() exists for: the node announces its own changes
+ * @brief A node whose placement lives OUTSIDE the engine's setters - the case Node::invalidateBounds() exists for: the node announces its own changes
  *   through the hook.
  */
 class ShiftedGroup : public Group {
@@ -13715,7 +13744,7 @@ TEST(RenderEngineTest, AnOutOfDateChainReAnnouncesTheSizeOnTheNextFrame)
 }
 
 /**
- * @brief @brief A backend whose frame body throws, to pin "a frame is answered even then" (see RenderEngine::frame).
+ * @brief A backend whose frame body throws, to pin "a frame is answered even then" (see RenderEngine::frame).
  */
 class ThrowingFrameBackend : public MockBackend {
   public:
@@ -13903,7 +13932,7 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
 }
 
 /**
- * @brief @brief A backend that stops INSIDE a frame until the test lets it go.
+ * @brief A backend that stops INSIDE a frame until the test lets it go.
  *
  * @details
  * - The only way to make "a frame is being recorded" a deterministic fact: every question about what may happen while
@@ -13912,7 +13941,7 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
 class GatedBackend : public MockBackend {
   public:
     /**
-     * @brief @brief Arms the gate: from now on a frame stops inside executeFrame until release().
+     * @brief Arms the gate: from now on a frame stops inside executeFrame until release().
      *
      * @details
      * - ARMED EXPLICITLY, because a frame is not always somebody else's: an inline frame IS the caller's own call, so a

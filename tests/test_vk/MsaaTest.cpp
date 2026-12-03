@@ -117,7 +117,7 @@ void main()
 constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
 
 /**
- * @brief @brief The sample count the picture cases ask for: four, or the largest the device offers when that is lower.
+ * @brief The sample count the picture cases ask for: four, or the largest the device offers when that is lower.
  */
 [[nodiscard]] std::uint32_t pictureSamples(const std::uint32_t max_samples) noexcept
 {
@@ -125,7 +125,7 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
 }
 
 /**
- * @brief @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
+ * @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
 {
@@ -137,7 +137,7 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
 }
 
 /**
- * @brief @brief A full-screen COPY program: it samples the source colour at the centre of the picture.
+ * @brief A full-screen COPY program: it samples the source colour at the centre of the picture.
  *
  * A FRAGMENT-ONLY program is a whole full-screen program for this backend (the vertex stage is the engine's own, and
  * the full-screen ABI puts the source's colour attachments at bindings 0..C-1), which is exactly what the built-in
@@ -163,7 +163,7 @@ void main()
 }
 
 /**
- * @brief @brief A triangle in clip space that covers the whole viewport, so centre AND corner are inside it.
+ * @brief A triangle in clip space that covers the whole viewport, so centre AND corner are inside it.
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeFullScreenTriangle()
 {
@@ -178,7 +178,7 @@ void main()
 }
 
 /**
- * @brief @brief A triangle in clip space that covers the CENTRE of the viewport only.
+ * @brief A triangle in clip space that covers the CENTRE of the viewport only.
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeCentreTriangle()
 {
@@ -193,7 +193,7 @@ void main()
 }
 
 /**
- * @brief @brief A 64x64 RGBA8 + D24 target drawn with @p samples samples per pixel.
+ * @brief A 64x64 RGBA8 + D24 target drawn with @p samples samples per pixel.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const std::uint32_t samples)
 {
@@ -207,7 +207,7 @@ void main()
 }
 
 /**
- * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -220,7 +220,7 @@ void main()
 }
 
 /**
- * @brief @brief One scene draw of the full-screen triangle through @p program.
+ * @brief One scene draw of the full-screen triangle through @p program.
  */
 [[nodiscard]] DrawPacket constantDraw(const intrusive_ptr<ShaderProgram>& program, const intrusive_ptr<Geometry>& geometry)
 {
@@ -239,7 +239,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
@@ -262,7 +262,7 @@ void main()
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
@@ -271,7 +271,7 @@ void main()
 }
 
 /**
- * @brief @brief Prints a pixel under the test's own prefix.
+ * @brief Prints a pixel under the test's own prefix.
  */
 void printPixel(const char* label, const std::array<int, 4>& pixel)
 {
@@ -279,7 +279,7 @@ void printPixel(const char* label, const std::array<int, 4>& pixel)
 }
 
 /**
- * @brief @brief Asserts that @p pixel is the fragment stage's colour (the UNORM conversion may round by one).
+ * @brief Asserts that @p pixel is the fragment stage's colour (the UNORM conversion may round by one).
  */
 void expectFragmentColor(const std::array<int, 4>& pixel, const char* label)
 {

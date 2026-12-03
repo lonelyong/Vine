@@ -62,7 +62,7 @@ namespace
 {
 
 /**
- * @brief @brief One line of the target-plan table.
+ * @brief One line of the target-plan table.
  */
 struct TargetCase {
     const char*  what;
@@ -75,7 +75,7 @@ struct TargetCase {
 };
 
 /**
- * @brief @brief The compatible shape most cases share: one RGBA8 colour attachment, no depth.
+ * @brief The compatible shape most cases share: one RGBA8 colour attachment, no depth.
  */
 vn::graphics::RenderPassCompatibility singleColorShape()
 {
@@ -85,7 +85,7 @@ vn::graphics::RenderPassCompatibility singleColorShape()
 }
 
 /**
- * @brief @brief A shape with a depth attachment, used to move compatibility.
+ * @brief A shape with a depth attachment, used to move compatibility.
  */
 vn::graphics::RenderPassCompatibility colorAndDepthShape()
 {

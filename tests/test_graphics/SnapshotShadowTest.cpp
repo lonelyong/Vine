@@ -44,7 +44,7 @@ namespace
 {
 
 /**
- * @brief @brief The clip box [-1, 1]^3, eye on +Z: the view both the source and the Scene are asked with.
+ * @brief The clip box [-1, 1]^3, eye on +Z: the view both the source and the Scene are asked with.
  */
 View clipBoxView()
 {
@@ -54,7 +54,7 @@ View clipBoxView()
 }
 
 /**
- * @brief @brief One triangle-list draw (positions only, one primitive).
+ * @brief One triangle-list draw (positions only, one primitive).
  */
 GeometryPtr triangle()
 {
@@ -65,7 +65,7 @@ GeometryPtr triangle()
 }
 
 /**
- * @brief @brief A transform node at @p x, @p y, @p z.
+ * @brief A transform node at @p x, @p y, @p z.
  */
 intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
 {
@@ -75,7 +75,7 @@ intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
 }
 
 /**
- * @brief @brief A small articulated assembly whose edits cover every shadow-relevant row field.
+ * @brief A small articulated assembly whose edits cover every shadow-relevant row field.
  */
 struct Assembly {
     intrusive_ptr<Group>           root;
@@ -106,7 +106,7 @@ Assembly makeAssembly()
 }
 
 /**
- * @brief @brief Asserts the published source's list and the Scene's direct list are field-exact for @p view.
+ * @brief Asserts the published source's list and the Scene's direct list are field-exact for @p view.
  */
 void expectSourceAgrees(SnapshotSource& source, const Scene& scene, const View& view, const char* what)
 {

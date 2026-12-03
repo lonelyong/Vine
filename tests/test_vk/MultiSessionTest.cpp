@@ -80,7 +80,7 @@ using vn::graphics::Topology;
 constexpr int kTargetSize = 32;
 
 /**
- * @brief @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
+ * @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
@@ -104,7 +104,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A 32x32 RGBA8 + D24 target (the pass' depth policy tests, so the target carries depth).
+ * @brief A 32x32 RGBA8 + D24 target (the pass' depth policy tests, so the target carries depth).
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
 {
@@ -117,7 +117,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -130,7 +130,7 @@ constexpr int kTargetSize = 32;
 }
 
 /**
- * @brief @brief A program that ignores every block and writes @p colour: the only difference between the two drivers.
+ * @brief A program that ignores every block and writes @p colour: the only difference between the two drivers.
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> solidProgram(const char8_t* name, const char8_t* fragment_body)
 {
@@ -175,7 +175,7 @@ void main()
 }
 
 /**
- * @brief @brief One scene draw with one command that names NO program: the driver's default is what shades it.
+ * @brief One scene draw with one command that names NO program: the driver's default is what shades it.
  */
 [[nodiscard]] DrawPacket programlessDraw(const intrusive_ptr<Geometry>& geometry)
 {
@@ -190,7 +190,7 @@ void main()
 }
 
 /**
- * @brief @brief One scene draw whose command names @p material (and no program: the driver's default shades it).
+ * @brief One scene draw whose command names @p material (and no program: the driver's default shades it).
  */
 [[nodiscard]] DrawPacket materialDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<Material>& material)
 {
@@ -208,7 +208,7 @@ void main()
 }
 
 /**
- * @brief @brief A material with a complete 1x1 base-colour texture: its first frame records an upload, which is the point.
+ * @brief A material with a complete 1x1 base-colour texture: its first frame records an upload, which is the point.
  */
 [[nodiscard]] intrusive_ptr<Material> texturedMaterial(const char8_t* name)
 {
@@ -229,7 +229,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE pass whose draw packets are issued in order (a good draw, then a refusing one).
+ * @brief A frame with ONE pass whose draw packets are issued in order (a good draw, then a refusing one).
  */
 [[nodiscard]] FrameDescription drawingFrameWith(RenderTarget* target, std::vector<DrawPacket> draws)
 {
@@ -251,7 +251,7 @@ void main()
 }
 
 /**
- * @brief @brief One frame with ONE pass that clears @p target to @p colour and draws nothing.
+ * @brief One frame with ONE pass that clears @p target to @p colour and draws nothing.
  */
 [[nodiscard]] FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
 {
@@ -272,7 +272,7 @@ void main()
 }
 
 /**
- * @brief @brief One scene draw that NAMES its program (so the frame records it without a default program).
+ * @brief One scene draw that NAMES its program (so the frame records it without a default program).
  */
 [[nodiscard]] DrawPacket programDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
 {
@@ -290,7 +290,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears @p target and issues @p draw.
+ * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
@@ -312,7 +312,7 @@ void main()
 }
 
 /**
- * @brief @brief The centre pixel as RGBA bytes.
+ * @brief The centre pixel as RGBA bytes.
  */
 [[nodiscard]] std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
 {
@@ -322,7 +322,7 @@ void main()
 }
 
 /**
- * @brief @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
+ * @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
  */
 [[nodiscard]] std::optional<vn::graphics::ResidencyRow> rowOf(const vn::graphics::FrameReport& report, const vn::graphics::ResidencyKind kind)
 {

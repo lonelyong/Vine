@@ -45,7 +45,7 @@ struct PassNode;
  *
  * @details
  * - ONE FACT, ONE STORAGE. The pass IS its declaration: every accessor below reads or writes a field of declaration(), and a
- *   descriptor stated through `RenderEngine::applyPlan` is adopted as-is (see setDesc). There is no second
+ *   descriptor stated through `RenderEngine::applyPlan` is adopted as-is (see declaration()). There is no second
  *   copy of the clear colour, the camera, the inputs or the layer mask to keep in step, so "the value form and the
  *   node form disagree" is not a defect this type can have.
  * - WHAT IS NOT HERE: the facts the FRAME produces - the transient target a compile resolved, the measured record
@@ -64,7 +64,7 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
 
   public:
     /**
-     * @brief @brief Constructs a Scene pass: the ordinary stage that draws content through a camera.
+     * @brief Constructs a Scene pass: the ordinary stage that draws content through a camera.
      */
     RenderPass();
     ~RenderPass() override;
@@ -125,7 +125,7 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     /**
      * @brief Gets the depth image this pass draws against.
      *
-     * @return The view stated by setDepthView, or an invalid view when the pass uses its target's own depth.
+     * @return The view stated by `PassDesc::depth_view`, or an invalid view when the pass uses its target's own depth.
      */
     [[nodiscard]] DepthView depthView() const
     {

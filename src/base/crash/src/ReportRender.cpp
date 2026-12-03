@@ -7,7 +7,7 @@ VN_CRASH_NS_BEGIN
 namespace {
 
 /**
- * @brief @brief One text line being assembled.
+ * @brief One text line being assembled.
  *
  * @details
  * - A fixed buffer rather than a string: this code runs inside a crashing process, where the heap and the CRT's locks are
@@ -70,7 +70,7 @@ class Line
 };
 
 /**
- * @brief @brief Line-accumulating writer that never emits a partial line.
+ * @brief Line-accumulating writer that never emits a partial line.
  *
  * @details
  * - Writing stops at the first line that does not fit, so the result is a *prefix* of the full report. Dropping only the
@@ -109,7 +109,7 @@ class Writer
 };
 
 /**
- * @brief @brief Writes `"<key> <value>"` as one line, skipping the line entirely when the value is empty.
+ * @brief Writes `"<key> <value>"` as one line, skipping the line entirely when the value is empty.
  */
 void keyed(Writer& writer, std::string_view key, const char* value) noexcept
 {

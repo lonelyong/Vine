@@ -15,7 +15,7 @@ namespace
 {
 
 /**
- * @brief @brief ONE leaf's own bound as the node states it, and the frame it stated it in.
+ * @brief ONE leaf's own bound as the node states it, and the frame it stated it in.
  *
  * @details
  * - The engine's leaf answers in its own frame (`Geometry::subtreeBounds`), and so does any node that can; that box is
@@ -33,7 +33,7 @@ struct LeafBox {
 };
 
 /**
- * @brief @brief Reads @p node's own bound.
+ * @brief Reads @p node's own bound.
  *
  * @param node The leaf to read.
  * @return The box and the frame it was stated in (see LeafBox).
@@ -52,7 +52,7 @@ LeafBox readLeafBox(const Node& node)
 }
 
 /**
- * @brief @brief Writes @p box into @p body and says whether that changed anything the fold depends on.
+ * @brief Writes @p box into @p body and says whether that changed anything the fold depends on.
  *
  * @details
  * - It writes only the body side. The resolved box is the FOLD's derivation (see foldRow), which is what keeps
@@ -74,7 +74,7 @@ bool recordLeafBox(RowOwn::Body& body, const LeafBox& box)
 }
 
 /**
- * @brief @brief Stores the fold's answer for one row, moving the row's serial only when the answer actually moved.
+ * @brief Stores the fold's answer for one row, moving the row's serial only when the answer actually moved.
  *
  * @details
  * - THE ONLY WAY THE RESOLVED SIDE IS WRITTEN, which is what makes `Row::resolved_serial` truthful: a row whose
@@ -98,7 +98,7 @@ void storeResolved(SceneBake& bake, Row& row, ResolvedRow&& next) noexcept
 }
 
 /**
- * @brief @brief Replays the fold for one row given what it inherits, and recurses into its children.
+ * @brief Replays the fold for one row given what it inherits, and recurses into its children.
  *
  * @param bake   The table being folded.
  * @param index  The row to fold (the root of the subtree being re-derived).
@@ -148,7 +148,7 @@ void foldDown(SceneBake& bake, std::uint32_t index, const ResolvedRow& parent)
 }
 
 /**
- * @brief @brief Recomputes ONE row's boxes and union from its children's rows, which must already be folded.
+ * @brief Recomputes ONE row's boxes and union from its children's rows, which must already be folded.
  *
  * @details
  * - A box climbs: a row's own box is its leaf answer or the union of its children's, so the fold is bottom-up and
@@ -219,7 +219,7 @@ void foldRow(SceneBake& bake, std::uint32_t index)
 }
 
 /**
- * @brief @brief Recomputes one subtree's boxes and layer unions bottom-up.
+ * @brief Recomputes one subtree's boxes and layer unions bottom-up.
  */
 void foldUp(SceneBake& bake, std::uint32_t index)
 {
@@ -233,7 +233,7 @@ void foldUp(SceneBake& bake, std::uint32_t index)
 }
 
 /**
- * @brief @brief Reads @p node's own facts: the row's half of the fold, and the only place a node is read for one.
+ * @brief Reads @p node's own facts: the row's half of the fold, and the only place a node is read for one.
  *
  * @details
  * - A FRESH VALUE, never a merge: the caller stores it as it is, so a field added to `RowOwn` can never survive an

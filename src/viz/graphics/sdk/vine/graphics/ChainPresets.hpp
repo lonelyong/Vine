@@ -105,9 +105,9 @@ class ShaderProgram;
  * - Creates an order < 0 scene pass rendering into a @p rt_width x @p rt_height RenderTarget (publishing its colour as
  *   @p output_name), an order > 0 FullscreenPass that samples @p output_name into the @p pip sub-viewport.
  * - OWNERSHIP: both passes are registered on the engine IMMEDIATELY and the engine keeps them alive - they are NOT
- *   owned by any PassChain, so only RenderEngine::clearPasses() removes them (removePass(screen) alone would leave the
- *   off-full-screen pass drawing into a target nobody samples).
- * - The caller re-anchors the PiP viewport once the surface size is known (see RenderPass::setViewport).
+ *   owned by any PassChain, so only the whole-session `RenderEngine::applyPlan` removes them (a plan that drops the
+ *   screen pass alone would leave the off-screen pass drawing into a target nobody samples).
+ * - The caller re-anchors the PiP viewport once the surface size is known (see PassDesc::viewport).
  *
  * @param engine        Engine the passes are registered on (null answers null).
  * @param camera        View camera the preview scene pass draws through (null answers null).

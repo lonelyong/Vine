@@ -111,6 +111,48 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
 }
 
 /**
+ * @brief Packs a draw's announced lights and counts what the block does not represent.
+ *
+ * @details
+ * - THE ONE ARITHMETIC `LightAbi.hpp` DESCRIBES, in the party that packs the block (`G4`): `packLightBlock` answers how
+ *   many announced lights the block represents (the synthesized ambient fill excluded), and the difference from how many
+ *   TYPED lights the draw announced is what a backend reports once per episode. Counting the ambient out is why the two
+ *   halves are counted here rather than by comparing `values().size()` with the count: an ambient light takes no slot.
+ * - A light that takes no slot for its own reason (a positional light nobody placed) lands in the difference too: it is
+ *   a light the picture does not have, which is exactly what the report states.
+ * - It runs once per draw on the recording path and adds no allocation: one walk over the announced values.
+ *
+ * @param draw  The draw whose light announcement is packed.
+ * @param block Receives the block (every field written; see `packLightBlock`).
+ * @return The announced / represented typed-light counts (see ContentDraw::LightCounts).
+ */
+[[nodiscard]] ContentDraw::LightCounts packLights(const vn::graphics::DrawPacket& draw, vn::graphics::VineLightsBlock& block) noexcept
+{
+    if (draw.light_values == nullptr) {
+        (void)vn::graphics::packLightBlock({}, draw.view.camera, block);
+        return {}; // nothing announced, nothing left out
+    }
+    const std::span<const vn::graphics::LightValue> values      = draw.light_values->values();
+    const std::size_t                               represented = vn::graphics::packLightBlock(values, draw.view.camera, block);
+    ContentDraw::LightCounts                        counts{};
+    bool                                             ambient_announced = false;
+    for (const vn::graphics::LightValue& light : values) {
+        if (!light.enabled) {
+            continue;
+        }
+        if (light.type == vn::graphics::LightType::Ambient) {
+            ambient_announced = true; // the ambient field is not a slot (see kMaxLights' note)
+            continue;
+        }
+        ++counts.announced;
+    }
+    // AN UNLIT BLOCK (no camera) REPRESENTS NOTHING, the ambient included: every announced typed light is then in the
+    // difference, which is the truth - the picture is unlit (`packLightBlock` answers 0 for that case).
+    counts.represented = represented - ((ambient_announced && represented > 0U) ? 1U : 0U);
+    return counts;
+}
+
+/**
  * @brief Packs the shadow block one draw packet shades with (see ShaderAbi.hpp `VineShadowBlock`).
  *
  * @details
@@ -389,11 +431,15 @@ ContentDraw::DrawScope ContentDraw::DrawScope::forPass(const VkCommandBuffer    
 void ContentDraw::record(const DrawScope&                         scope,
                          const vn::graphics::DrawPacket&          draw,
                          const std::span<const FrameHead::DrawPlan> plans,
-                         ContentRefusal* const                    refusal)
+                         ContentRefusal* const                    refusal,
+                         LightCounts* const                       lights)
 {
     ContentRefusal  local;
     ContentRefusal& out = refusal != nullptr ? *refusal : local;
     out.clear();
+    if (lights != nullptr) {
+        *lights = LightCounts{};
+    }
 
     if (!caches.ready() || !scratch.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE || draw.commands == nullptr) {
         return;
@@ -470,13 +516,12 @@ void ContentDraw::record(const DrawScope&                         scope,
         }
 
         // THE LIGHTS: the draw's announcement, packed in view space (see LightAbi.hpp's packLightBlock). No
-        // announcement and an empty one both mean the backend default, an ambient-lit scene.
+        // announcement and an empty one both mean the backend default, an ambient-lit scene. The counts travel out so
+        // a light the block leaves out is REPORTED by the device rather than dropped silently (kMaxLights' note).
         vn::graphics::VineLightsBlock lights_block{};
-        if (draw.light_values != nullptr) {
-            (void)vn::graphics::packLightBlock(draw.light_values->values(), draw.view.camera, lights_block);
-        }
-        else {
-            (void)vn::graphics::packLightBlock({}, draw.view.camera, lights_block);
+        const LightCounts             packed_lights = packLights(draw, lights_block);
+        if (lights != nullptr) {
+            *lights = packed_lights;
         }
 
         // THE SHADOW: the map the pass samples becomes a block for THIS call (the caster's slot, its bias and the
@@ -593,11 +638,15 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
                                    const vn::graphics::DrawPacket& draw,
                                    const FrameHead::DrawPlan&      plan,
                                    const FullscreenSource          source,
-                                   ContentRefusal* const           refusal)
+                                   ContentRefusal* const           refusal,
+                                   LightCounts* const              lights)
 {
     ContentRefusal  local;
     ContentRefusal& out = refusal != nullptr ? *refusal : local;
     out.clear();
+    if (lights != nullptr) {
+        *lights = LightCounts{};
+    }
 
     if (!caches.ready() || !scratch.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE) {
         return;
@@ -675,12 +724,12 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
         slots[slot_index].imageLayout = sampled_layout;
     }
 
+    // THE LIGHTS: the same block and the same rule as the content path (a full-screen program reads it at the same
+    // binding), the counts included - a dropped light is reported wherever the block is packed.
     vn::graphics::VineLightsBlock lights_block{};
-    if (draw.light_values != nullptr) {
-        (void)vn::graphics::packLightBlock(draw.light_values->values(), draw.view.camera, lights_block);
-    }
-    else {
-        (void)vn::graphics::packLightBlock({}, draw.view.camera, lights_block);
+    const LightCounts             packed_lights = packLights(draw, lights_block);
+    if (lights != nullptr) {
+        *lights = packed_lights;
     }
 
     // THE SHADOW THIS CALL SHADES WITH: the map the pass resolved (the same resolution a content draw uses - see

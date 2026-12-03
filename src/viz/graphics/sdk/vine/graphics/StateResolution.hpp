@@ -67,7 +67,7 @@ inline bool operator!=(const ResolvedRenderState& lhs, const ResolvedRenderState
  *   be able to veto.
  * - `program` is deliberately NOT here: it is not a render state but a different SHADING, so it travels as its own
  *   field of the pass draw (PassDraw::program_override) and the backend resolves it per command exactly the way it
- *   resolves `state` - the command list itself is never rewritten (RenderPass::setProgramOverride).
+ *   resolves `state` - the command list itself is never rewritten (PassDesc::program_override).
  */
 struct VN_GRAPHICS_API PassRenderState {
     DepthPolicy                  depth{ DepthPolicy::TestAndWrite }; // Depth policy for content that authored none.

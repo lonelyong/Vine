@@ -13,7 +13,7 @@ namespace {
 constexpr int kUnusableArguments{ 1 };
 
 /**
- * @brief @brief Parsed command line of the handler.
+ * @brief Parsed command line of the handler.
  */
 struct Arguments
 {

@@ -37,7 +37,7 @@ struct TabEntry
 };
 
 /**
- * @brief @brief Whether the tab must stay in the terminal suffix.
+ * @brief Whether the tab must stay in the terminal suffix.
  */
 bool isTerminal(const RibbonTab* tab)
 {
@@ -45,7 +45,7 @@ bool isTerminal(const RibbonTab* tab)
 }
 
 /**
- * @brief @brief Index of the first terminal tab, or the list size when there is none.
+ * @brief Index of the first terminal tab, or the list size when there is none.
  */
 int terminalBegin(const std::vector<TabEntry>& placed)
 {
@@ -58,7 +58,7 @@ int terminalBegin(const std::vector<TabEntry>& placed)
 }
 
 /**
- * @brief @brief Append index for a role: role-bearing tabs sort by role value among themselves.
+ * @brief Append index for a role: role-bearing tabs sort by role value among themselves.
  *
  * Role-less tabs are transparent for this scan: a role only orders against other roles.
  *
@@ -86,7 +86,7 @@ int appendIndexForRole(const std::vector<TabEntry>& placed, RibbonTabRole role, 
 }
 
 /**
- * @brief @brief Where a tab goes in the current logical order, and why.
+ * @brief Where a tab goes in the current logical order, and why.
  */
 struct Resolved
 {
@@ -95,7 +95,7 @@ struct Resolved
 };
 
 /**
- * @brief @brief Resolves one tab against the tabs placed before it (registration order).
+ * @brief Resolves one tab against the tabs placed before it (registration order).
  *
  * Anchors only look backwards: a tab registered later cannot be an anchor, so the resolution
  * is a single pass and cannot form a cycle.
@@ -186,7 +186,7 @@ struct RibbonBar::Impl : public ControlData {
     }
 
     /**
-     * @brief @brief Index of a tab in the logical order, or -1.
+     * @brief Index of a tab in the logical order, or -1.
      */
     int indexOf(const RibbonTab* tab) const
     {

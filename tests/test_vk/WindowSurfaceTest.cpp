@@ -34,7 +34,7 @@ using vn::backend_vk::SurfaceRefusal;
 using vn::backend_vk::SurfaceSwapchain;
 
 /**
- * @brief @brief A capability block that allows a window target (`VkSurfaceCapabilitiesKHR` as every desktop states it).
+ * @brief A capability block that allows a window target (`VkSurfaceCapabilitiesKHR` as every desktop states it).
  */
 [[nodiscard]] VkSurfaceCapabilitiesKHR allowedCapabilities() noexcept
 {
@@ -52,7 +52,7 @@ using vn::backend_vk::SurfaceSwapchain;
 }
 
 /**
- * @brief @brief The 8-bit sRGB pair every desktop surface lists first.
+ * @brief The 8-bit sRGB pair every desktop surface lists first.
  */
 [[nodiscard]] VkSurfaceFormatKHR sRGBPair() noexcept
 {

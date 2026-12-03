@@ -6,7 +6,7 @@ namespace handler {
 namespace {
 
 /**
- * @brief @brief Formats an address the way the report file does: `0x` followed by sixteen hex digits.
+ * @brief Formats an address the way the report file does: `0x` followed by sixteen hex digits.
  */
 std::string hex(std::uintptr_t value)
 {

@@ -152,7 +152,7 @@ class VN_GRAPHICS_API Node : public Object, public RefCounted<Node> {
     /** @brief Declares which layers this subtree belongs to.
      *
      * @details
-     * - A pass draws the content whose layers intersect its mask (see RenderPass::setLayerMask) - this is
+     * - A pass draws the content whose layers intersect its mask (see PassDesc::layer_mask) - this is
      *   how content is kept out of a pass that draws other layers (a shadow pass drawing only casters; two
      *   passes showing different parts of one scene). Independent of visibility.
      * - It covers the whole subtree and the NEAREST declaration wins, exactly like the state a StateNode

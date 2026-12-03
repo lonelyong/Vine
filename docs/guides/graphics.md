@@ -205,7 +205,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - `RenderTarget` —— 若干彩色附件 + 可选深度：`attachColor(fmt)` / `attachDepth(fmt)` / `setSize(w,h)`，
   以及 `shareDepth(DepthView)`（借别人的深度；`DepthView` 是个值，命名一张 target 的深度图并保活它）与
   `setDepthPromotion(bool)`（深度是否变成可采样）。借来的深度也可以由**画它的那条 pass** 声明：
-  `RenderPass::setDepthView(depthViewOf(other))`（`depthViewOf()` 是由 raw pointer 构造 view 的简写）。
+  `PassDesc::depth_view = depthViewOf(other)`（`depthViewOf()` 是由 raw pointer 构造 view 的简写）。
   **样本数也是目标的属性**：`setSamples(n)`（默认 1，0 当 1）—— 离屏目标会自建多重采样图并把**颜色**
   解析成一张单采样图，那张图就是它的彩色内容；上限问 `capabilities().limits.max_samples`，用法与三条限制见 §3.20。
 - `BuiltinPipeline::build(engine, const BuiltinPipelineDesc&)` —— 配方层（结构选择只有一个：
@@ -809,7 +809,7 @@ layout(push_constant) uniform PC { /* 顶点阶段 128 字节 */ };
 
 | 内容 | 位置 |
 | --- | --- |
-| 内建前向着色（引擎默认内容程序，`forwardProgram()`；同一段文本 + 一个 `#define` 出 `flatForwardProgram()` / `unlitForwardProgram()` / `normalsForwardProgram()` 三种查看模式，见 `vn::graphics::ShadingMode`，线框 = 无光照 + `RenderPass::setPolygonModeOverride(Line)`） | `src/viz/graphics/shaders/builtin_forward.*` |
+| 内建前向着色（引擎默认内容程序，`forwardProgram()`；同一段文本 + 一个 `#define` 出 `flatForwardProgram()` / `unlitForwardProgram()` / `normalsForwardProgram()` 三种查看模式，见 `vn::graphics::ShadingMode`，线框 = 无光照 + `PassDesc::polygon_mode = PolygonMode::Line`） | `src/viz/graphics/shaders/builtin_forward.*` |
 | 延迟管线的 G-buffer 几何 / 全屏光照 | `src/viz/graphics/shaders/builtin_gbuffer.*` / `builtin_deferred_lighting.frag` |
 | 天空盒（`skyboxProgram()`，无光照 cube map 方向采样） | `src/viz/graphics/shaders/builtin_skybox.*` |
 | 纯深度（`depthOnlyProgram()`：内容自己的顶点段 + 一个**不写任何输出**的片元段；阴影 pass 用它，深度图没有颜色附件） | `src/viz/graphics/shaders/builtin_depth.frag` |
@@ -1722,7 +1722,7 @@ ctest --test-dir build                # CTest 视角（见下面那段的口径�
 | 相机 + 画面区域 | `View`（一帧内的值）/ `SceneView`（窗口控制器，见 §5.6） | `View` | `RPI::View` | `FSceneView` |
 | 一条 pass 的声明 | `PassDesc`（注册后的对象是 `RenderPass`） | 没有（`Renderer` 自己决定 pass） | `RPI::Pass` | RDG 的 pass |
 | 一个可画项 | `DrawItem` | `Renderable` / `RenderableManager` | `RPI::DrawItem` | `FMeshBatch` |
-| 一次绘制调用（一次提交） | `DrawItem`（一次提交就是一个项） | `RenderPass::Command` | `RPI::DrawItem` | `FMeshDrawCommand` |
+| 一次绘制调用（一次提交） | `DrawItem`（一次提交就是一个项） | `RenderPass::Command` <!-- drift-ok --> | `RPI::DrawItem` | `FMeshDrawCommand` |
 | 一个 pass 对一个视图的绘制包 | `DrawPacket`（包住 N 个 `DrawItem`） | 没有同名值（`RenderPass` 的 command list 是相近角色） | `RPI::DrawPacket` | 没有同名值（`FParallelMeshDrawCommandPass` 持有逐视图命令） |
 | 编译后的整帧 | `FrameDescription`（喂后端）/ `FrameTable`（给人看，见 §5.3） | 没有 | pass 树 + `RPI::FrameGraph` | `FRDGBuilder` 建出来的图 |
 | 帧结束的答案 | `FrameResult` | 没有一一对应 | 没有一一对应 | 没有一一对应 |

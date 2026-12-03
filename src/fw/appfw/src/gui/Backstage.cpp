@@ -47,7 +47,7 @@ namespace
 {
 
 /**
- * @brief @brief Converts the framework's UTF-16 string to Qt.
+ * @brief Converts the framework's UTF-16 string to Qt.
  */
 QString toQString(const String& text)
 {
@@ -61,7 +61,7 @@ constexpr int kRailWidth = 240;
 constexpr int kNavRowHeight = 40;
 
 /**
- * @brief @brief Icon slot of one navigation row, one command row and the rail's back button.
+ * @brief Icon slot of one navigation row, one command row and the rail's back button.
  */
 const QSize kRailIconSize(20, 20);
 
@@ -315,7 +315,7 @@ class BackstageWindow final : public QWidget {
     std::function<void()> hidden;
 
     /**
-     * @brief @brief Places and sizes the window over the main window's client area.
+     * @brief Places and sizes the window over the main window's client area.
      */
     void syncToMainWindow()
     {
@@ -795,7 +795,7 @@ struct PageEntry {
 };
 
 /**
- * @brief @brief Whether the page must stay in the terminal suffix.
+ * @brief Whether the page must stay in the terminal suffix.
  */
 bool isTerminal(const BackstagePage* page)
 {
@@ -803,7 +803,7 @@ bool isTerminal(const BackstagePage* page)
 }
 
 /**
- * @brief @brief Index of the first terminal page, or the list size when there is none.
+ * @brief Index of the first terminal page, or the list size when there is none.
  */
 int terminalBegin(const std::vector<PageEntry>& placed)
 {
@@ -816,7 +816,7 @@ int terminalBegin(const std::vector<PageEntry>& placed)
 }
 
 /**
- * @brief @brief Append index for a role: role-bearing pages sort by role value among themselves.
+ * @brief Append index for a role: role-bearing pages sort by role value among themselves.
  *
  * Role-less pages are transparent for this scan: a role only orders against other roles.
  *
@@ -844,7 +844,7 @@ int appendIndexForRole(const std::vector<PageEntry>& placed, BackstagePageRole r
 }
 
 /**
- * @brief @brief Where a page goes in the current logical order, and why.
+ * @brief Where a page goes in the current logical order, and why.
  */
 struct Resolved {
     int                  index  = -1;
@@ -852,7 +852,7 @@ struct Resolved {
 };
 
 /**
- * @brief @brief Resolves one page against the pages placed before it (registration order).
+ * @brief Resolves one page against the pages placed before it (registration order).
  *
  * This is the rule RibbonBar resolves tabs with, applied to pages: anchors only look backwards, so
  * the resolution is a single pass and cannot form a cycle.
@@ -956,7 +956,7 @@ struct Backstage::Impl : public WindowData {
     }
 
     /**
-     * @brief @brief Picks the next visible page after @p from (wrapping), or clears the selection.
+     * @brief Picks the next visible page after @p from (wrapping), or clears the selection.
      */
     void selectNextVisible(int from)
     {

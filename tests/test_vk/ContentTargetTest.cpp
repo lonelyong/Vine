@@ -121,7 +121,6 @@ void main()
 }
 )";
 
-/// @brief Builds a two-stage program (fresh object per call, like every SDK factory).
 /// @brief A vertex stage that ALSO states a point size: a POINT_LIST pipeline is invalid without one
 ///        (VUID-VkGraphicsPipelineCreateInfo-topology-00737), which is the layer's way of saying the size is
 ///        authored by the shader and not by the pipeline.
@@ -152,7 +151,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a two-stage program with an explicit vertex stage (see kPointVertexStage).
+ * @brief Builds a two-stage program with an explicit vertex stage (see kPointVertexStage).
  */
 [[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWithVertex(const char8_t* vertex_source, const char8_t* fragment_source)
 {
@@ -164,7 +163,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds an indexed triangle in clip space at depth @p z (a SMALLER z is nearer: the SDK projection puts the near plane at clip z = -1, which the
+ * @brief Builds an indexed triangle in clip space at depth @p z (a SMALLER z is nearer: the SDK projection puts the near plane at clip z = -1, which the
  *   backend stores as the larger device depth).
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle(float z)
@@ -189,7 +188,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a target with @p color_count RGBA8 attachments and D24 depth.
+ * @brief Builds a target with @p color_count RGBA8 attachments and D24 depth.
  */
 [[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(int color_count, int width = 64, int height = 64)
 {
@@ -204,7 +203,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a 64x64-style target with one RGBA8 attachment and a depth attachment of @p format.
+ * @brief Builds a 64x64-style target with one RGBA8 attachment and a depth attachment of @p format.
  *
  * D32F is the format a depth READBACK can decode: D24 is Vulkan's COMBINED depth/stencil image, which has no plain
  * depth copy (see the refusal case at the end of this file, and the SDK's own `depthBytesPerTexel`).
@@ -221,7 +220,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds an indexed quad in clip space at depth @p z, covering x in [-1, 0] and y in [0, 1].
+ * @brief Builds an indexed quad in clip space at depth @p z, covering x in [-1, 0] and y in [0, 1].
  *
  * The SDK's clip space is y-UP and the backend folds y down, so this quad is the image's TOP-LEFT quarter. One
  * readback can then pin two facts about the packed copy at once: row-major (the depth sits in the first half of the
@@ -250,7 +249,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds an indexed quad in clip space at depth @p z, covering x in [@p x0, @p x1] and y in [@p y0, @p y1].
+ * @brief Builds an indexed quad in clip space at depth @p z, covering x in [@p x0, @p x1] and y in [@p y0, @p y1].
  *
  * The general form of makeCornerQuad: a case that needs "this pass covered THIS region and no other" states the
  * region rather than reusing a quarter and hunting for pixels near its edge.
@@ -278,7 +277,7 @@ void main()
 }
 
 /**
- * @brief @brief A camera with identity matrices, so the triangle's clip-space positions ARE the picture.
+ * @brief A camera with identity matrices, so the triangle's clip-space positions ARE the picture.
  */
 [[nodiscard]] CameraSnapshot identityCamera()
 {
@@ -291,7 +290,7 @@ void main()
 }
 
 /**
- * @brief @brief One command drawing @p geometry with @p program.
+ * @brief One command drawing @p geometry with @p program.
  */
 [[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
 {
@@ -302,7 +301,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE pass that clears @p target (with @p clear) and issues @p commands.
+ * @brief A frame with ONE pass that clears @p target (with @p clear) and issues @p commands.
  */
 [[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, const AttachmentPolicy& clear, PassRenderState state, std::vector<DrawItem> commands)
 {
@@ -327,7 +326,7 @@ void main()
 }
 
 /**
- * @brief @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of @p width pixels per row.
+ * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of @p width pixels per row.
  */
 [[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int width, int x, int y)
 {
@@ -336,7 +335,7 @@ void main()
 }
 
 /**
- * @brief @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by callers).
+ * @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by callers).
  */
 [[nodiscard]] int byteOf(float value)
 {
@@ -344,7 +343,7 @@ void main()
 }
 
 /**
- * @brief @brief Asserts one pixel is @p expected within one UNORM step.
+ * @brief Asserts one pixel is @p expected within one UNORM step.
  */
 void expectPixel(const std::vector<std::uint8_t>& pixels, int width, int x, int y, const std::array<int, 4>& expected, const char* what)
 {

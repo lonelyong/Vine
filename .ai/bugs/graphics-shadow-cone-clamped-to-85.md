@@ -1,6 +1,14 @@
 # Bug: the shadow camera clamps a spot cone to 85° while the light accepts 90°, so a wide spot lights but never casts
 
-- **Status**: Open
+- **Status**: Fixed (2026-12-03, review 41 `V7` / batch `R41-2`). One ceiling, `kMaxSpotConeDegrees = 85` (`Light.hpp`):
+  `Light::setInnerConeAngle` / `setOuterConeAngle` clamp to it, and `spotShadowMatrix` clamps its half-angle to the same
+  constant, so a cone that lights is always a cone the map covers (at the widest cones the 1.02 margin is eaten by the
+  clamp exactly where the light is at zero strength). The ceiling is 85 and not 90 because a 90-degree half-angle is a
+  hemisphere whose perspective map would be a 180-degree field of view - a degenerate projection
+  (`Camera::setPerspective` validates nothing). Witness:
+  `PassChainTest.ASpotAtTheConeCeilingIsAConeItsShadowCameraCovers` (an 88-degree request states the ceiling, and a
+  receiver just inside the light's OWN cone projects inside the fit; a 90-degree request states the same ceiling). The
+  GPU path is exercised through the recipe's directional cases (`ShadowTest`); the fit is the cause this record fixes.
 - **Found**: 2026-12-02
 - **Module**: `src/viz/graphics`
 - **Files**: `src/viz/graphics/src/ChainPresets.cpp` (the shadow pass' light camera),

@@ -107,7 +107,7 @@ void main()
 }
 
 /**
- * @brief @brief Builds a triangle in clip space, indexed, as the one primitive of its geometry.
+ * @brief Builds a triangle in clip space, indexed, as the one primitive of its geometry.
  */
 [[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
 {
@@ -131,7 +131,7 @@ void main()
 }
 
 /**
- * @brief @brief A frame with ONE window pass (target null = the default framebuffer the frame is presented through).
+ * @brief A frame with ONE window pass (target null = the default framebuffer the frame is presented through).
  */
 [[nodiscard]] FrameDescription windowFrame()
 {
@@ -170,7 +170,7 @@ void main()
 }
 
 /**
- * @brief @brief Runs @p frame until it presents (a freshly mapped window's first acquires may answer Lost while the surface settles), or answers the last
+ * @brief Runs @p frame until it presents (a freshly mapped window's first acquires may answer Lost while the surface settles), or answers the last
  *   outcome after @p attempts frames.
  */
 [[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::raw_ptr<vn::graphics::WindowPresentTarget> target, int attempts)

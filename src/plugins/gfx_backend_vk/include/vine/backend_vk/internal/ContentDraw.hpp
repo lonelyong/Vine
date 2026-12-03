@@ -99,6 +99,30 @@ class VN_BACKEND_VK_API ContentDraw final {
     using ShadowSource = ::vn::backend_vk::ShadowSource;
 
     /**
+     * @brief How many lights a draw announced and how many of them the light block represents (see record's `lights`).
+     *
+     * @details
+     * - THE REPORT'S TWO NUMBERS, COUNTED WHERE THE PACKING HAPPENS (`G4`): `LightAbi.hpp` promises that a draw
+     *   announcing more typed lights than `kMaxLights` has the extra ones reported once per episode, so the party that
+     *   packs the block - this recorder - is the one that can say how many were left out. The device adds the
+     *   sentence and the episode; this value is what it needs to do that.
+     * - BOTH HALVES COUNT TYPED LIGHTS ONLY: an enabled ambient light fills the ambient field rather than a slot, so
+     *   it is in neither number - "10 announced, 8 represented" means eight of ten TYPED lights light nothing.
+     * - A light the packer gives no slot for its own reason (a positional light nobody placed) is in `announced` and
+     *   not in `represented`, exactly like one the block had no room for: both are lights the picture does not have.
+     */
+    struct LightCounts {
+        std::size_t announced{ 0 };   ///< Enabled, non-ambient lights the draw announced.
+        std::size_t represented{ 0 }; ///< Of those, how many the block carries (`packLightBlock`'s count minus the ambient).
+
+        /** @brief Answers whether the block leaves an announced light out. */
+        [[nodiscard]] bool dropsAny() const noexcept
+        {
+            return represented < announced;
+        }
+    };
+
+    /**
      * @brief WHAT ONE PASS RECORDS WITH: its command buffer, its rectangle, the frame's head and the shadow it resolved.
      *
      * @details
@@ -198,11 +222,15 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @param plans   One resolved plan per command of @p draw, from the frame head (same order).
      * @param refusal Receives the first reason a command was skipped (cleared on entry; empty when every
      *                command was recorded), or null.
+     * @param lights  Receives how many lights the draw announced and how many the block represents (cleared on entry;
+     *                see LightCounts), or null. A light left out is NOT a refusal: the draw is recorded without it, and
+     *                the device reports the difference once per episode (`LightAbi.hpp`'s `kMaxLights` note).
      */
     void record(const DrawScope&                         scope,
                 const vn::graphics::DrawPacket&          draw,
                 std::span<const FrameHead::DrawPlan>      plans,
-                ContentRefusal*                           refusal = nullptr);
+                ContentRefusal*                           refusal = nullptr,
+                LightCounts*                              lights  = nullptr);
 
     /**
      * @brief Records one SCREEN draw description: a full-screen triangle sampling @p source.
@@ -228,12 +256,16 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @param source  The source target's views (see FullscreenSource): its colour attachments in order, then its depth
      *                picture.
      * @param refusal Receives the reason when the draw was skipped (cleared on entry), or null.
+     * @param lights  Receives how many lights the draw announced and how many the block represents (cleared on entry;
+     *                see LightCounts), or null - the same report the content path makes, because a full-screen
+     *                program reads the same light block.
      */
     void recordFullscreen(const DrawScope&                scope,
                           const vn::graphics::DrawPacket& draw,
                           const FrameHead::DrawPlan&      plan,
                           FullscreenSource                source,
-                          ContentRefusal*                 refusal = nullptr);
+                          ContentRefusal*                 refusal = nullptr,
+                          LightCounts*                    lights  = nullptr);
 
   private:
     /**
