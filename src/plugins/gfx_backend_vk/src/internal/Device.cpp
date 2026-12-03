@@ -2023,11 +2023,11 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
             session->closeFrameBooks(before, counters);
         }
     } books_closer{ this, before, recording.counters };
+
     // THIS FRAME'S ADMISSIONS (F4): the geometries it resolves are asked of the DEVICE's residence table in this
     // driver's name, a build it wins is PUBLISHED below once the fence says the fill is provably complete, and a
-    // competitor's temporary copy dies with this object (see ContentCaches::FrameBuilds). Declared here, OUTSIDE the
-    // head's hold, because its destructor takes the cache lock to dispose a copy.
-    ContentCaches::FrameBuilds frame_builds(owner.caches, clock_window);
+    // competitor's temporary copy dies with this object (see ContentCaches::FrameBuilds).
+    ContentCaches::FrameBuilds frame_builds(clock_window);
 
     // THE PASSES THIS FRAME WILL RUN ARE CLAIMED BY ONE WALKER, SHARED WITH THE WARM-UP (see claimPasses): "which
     // passes can this device run, and which claims does each take" has ONE answer, so a warm-up cannot miss a claim a
@@ -2624,7 +2624,7 @@ vn::graphics::PrepareReport Device::FrameDriver::prepareFrame(const FrameDescrip
     FrameTokenCloser                        warmup_close{ owner.clock, owner.retirement, owner.clock_mutex, warmup_token };
     // THE WARM-UP'S ADMISSIONS (F4): a warm-up may BUILD a geometry too, and it publishes on its own evidence - the
     // return of its transfer-only submit (see `ResidencyClaims` rule 2 and `ContentCaches::FrameBuilds`).
-    ContentCaches::FrameBuilds warmup_builds(owner.caches, clock_window);
+    ContentCaches::FrameBuilds warmup_builds(clock_window);
     const ContentTotals before = owner.contentNumbers();
     PrepareReport             report;
     report.outcome = PrepareReport::Outcome::Prepared;

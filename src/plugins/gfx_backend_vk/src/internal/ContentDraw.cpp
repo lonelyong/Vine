@@ -603,9 +603,11 @@ void ContentDraw::record(const DrawScope&                         scope,
         // their storage is allocated once - when the widest geometry this driver has seen binds for the first time.
         bind_buffers_.clear();
         bind_offsets_.clear();
-        for (const VkBuffer stream : plan.vertex_streams) {
-            bind_buffers_.push_back(stream);
-            bind_offsets_.push_back(0U);
+        for (const FrameHead::DrawPlan::VertexBinding& stream : plan.vertex_streams) {
+            // THE OFFSET IS THE CHANNEL'S, not zero: a segment of an arena binds the shared upload where its own first
+            // vertex is (`ContentCaches::fillStreams` derived it as first_scalar * sizeof(float)).
+            bind_buffers_.push_back(stream.buffer);
+            bind_offsets_.push_back(stream.offset);
         }
         if (plan.instance_buffer != VK_NULL_HANDLE) {
             // THE INSTANCE STREAM is the LAST binding, matching the layout `ensureContentPipeline` built for it
@@ -620,8 +622,10 @@ void ContentDraw::record(const DrawScope&                         scope,
         const std::uint32_t instance_count = plan.instance_buffer != VK_NULL_HANDLE ? command.instance_count : 1U;
         const std::uint32_t first_instance = plan.instance_buffer != VK_NULL_HANDLE ? command.first_instance : 0U;
         if (plan.index_buffer != VK_NULL_HANDLE) {
+            // ONE UPLOAD, N PRIMITIVES: the shared index stream starts at the buffer's own first element, so where this
+            // primitive begins is `firstIndex` - a draw argument, not a second copy of the arena.
             caches.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, 0U, VK_INDEX_TYPE_UINT32);
-            caches.table().vkCmdDrawIndexed(commands, plan.index_count, instance_count, 0U, 0, first_instance);
+            caches.table().vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
         }
         else if (plan.vertex_count > 0U) {
             caches.table().vkCmdDraw(commands, plan.vertex_count, instance_count, 0U, first_instance);

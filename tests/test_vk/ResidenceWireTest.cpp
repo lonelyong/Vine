@@ -278,12 +278,14 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     EXPECT_EQ(numbers.resident, 1U) << "the copy was published as if it were the shared entry (only the warm-up's is)";
     EXPECT_EQ(device->residence().stateOf(description.get()), ResidencyClaims::State::Uploading);
 
-    // FRAME TWO, MEASURED: the copy is exactly the geometry's two streams, and NOTHING of it survives the frame.
+    // FRAME TWO, MEASURED: the copy uploads through the SHARED stream table (one upload per `(buffer, revision)`, see
+    // ContentCaches::ensureStream), so this frame's copy ALIASED the first one's bytes and copied nothing - a competitor
+    // pays for the geometry once, not once per frame.
     const MemoryStats before = device->memoryStats();
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
     const MemoryStats after = device->memoryStats();
-    EXPECT_EQ(after.allocations - before.allocations, 2U) << "a copied frame uploaded something other than the geometry's two streams";
-    EXPECT_EQ(after.used_bytes, before.used_bytes) << "the copy was not discarded: its bytes are still live";
+    EXPECT_EQ(after.allocations - before.allocations, 0U) << "a second copy re-uploaded bytes the first copy had put in the table";
+    EXPECT_EQ(after.used_bytes, before.used_bytes) << "a steady copy frame allocated nothing";
     EXPECT_EQ(device->residence().numbers().copies, 2U) << "the second frame did not copy too";
 
     // THE OTHER DRIVER ABANDONS ITS FILL: the key returns to Absent (P1's prevention), so the next frame may build it.
@@ -299,7 +301,9 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     EXPECT_EQ(numbers.resident, 2U) << "the published key is not resident beside the warm-up's";
     EXPECT_EQ(numbers.uploading, 0U) << "a published key was left Uploading";
     EXPECT_EQ(device->residence().stateOf(description.get()), ResidencyClaims::State::Resident);
-    EXPECT_GT(device->memoryStats().used_bytes, before.used_bytes) << "a published entry's streams must be resident";
+    // PUBLISHING NAMES THE BYTES THE COPIES ALREADY UPLOADED - it does not copy them again (see `ensureStream`). That the
+    // published entry really is resident is what frame four proves: a USED key allocates nothing.
+    EXPECT_EQ(device->memoryStats().used_bytes, before.used_bytes) << "publishing uploaded bytes that were already resident";
     const ColorReadback published_read = backend->readColorImage(target.get(), 0);
     ASSERT_TRUE(published_read.ok());
     expectRed(published_read.values, "the frame that built the shared entry");

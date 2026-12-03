@@ -31,6 +31,8 @@ add_executable(${TEST_NAME}
         SessionShapeTest.cpp
         ShadowTest.cpp
         StateMappingTest.cpp
+        StreamKeyTest.cpp
+        StreamSharingTest.cpp
         TargetClaimFrameTest.cpp
         TargetTableTest.cpp
         VariantTest.cpp

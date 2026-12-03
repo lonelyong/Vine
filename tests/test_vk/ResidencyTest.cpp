@@ -432,7 +432,9 @@ TEST(VkResidencyTest, ReleasingAGeometryLowersResidencyAndTheNextFrameUploadsItA
 
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
 
-    // RESIDENCY DROPS IMMEDIATELY: this device's queue is idle between frames, so a release is a destruction.
+    // RESIDENCY DROPS IMMEDIATELY: this device's queue is idle between frames, so a release is a destruction. The
+    // shape's channels and primitives ARE the buffers it reads, so the announcement names those bytes and the shared
+    // uploads leave with the entry (see ContentCaches::releaseGeometry).
     const FrameReport released = backend->frameReport();
     const std::optional<ResidencyRow> after = rowOf(released, ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());
@@ -483,12 +485,14 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
 
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
 
-    // THE CACHE FORGOT IT, AND THE OBJECTS ARE PARKED RATHER THAN DESTROYED.
+    // THE CACHE FORGOT IT, AND THE OBJECTS ARE PARKED RATHER THAN DESTROYED. ONE ACT PER UPLOADED BUFFER: an upload is
+    // the unit of residency now, so the queue holds two entries (the vertex and index streams) instead of one entry
+    // that owned both.
     const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());
     EXPECT_EQ(after->live, 0U) << "a released geometry holds no streams";
     const vn::backend_vk::Device::RetirementNumbers parked = device->retirementNumbers();
-    EXPECT_EQ(parked.pending, before.pending + 1U) << "the release was destroyed instead of handed to the queue";
+    EXPECT_EQ(parked.pending, before.pending + 2U) << "the release was destroyed instead of handed to the queue";
     EXPECT_EQ(parked.released, before.released) << "it was released before its frame was proven complete";
     EXPECT_EQ(parked.device_waits, 0U) << "parking a release must not idle the device";
 
@@ -498,13 +502,13 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
     const vn::backend_vk::Device::RetirementNumbers drained = device->retirementNumbers();
     EXPECT_EQ(drained.pending, 0U) << "the parked release never became due";
-    EXPECT_EQ(drained.released, before.released + 1U) << "the parked release never ran";
+    EXPECT_EQ(drained.released, before.released + 2U) << "the parked release never ran";
     EXPECT_EQ(drained.device_waits, 0U) << "the drain idled the device";
 
     // AND A TEARDOWN FLUSHES WHAT IS STILL PARKED: a release followed by shutdown must leave nothing behind, or every
     // parked object would leak with the session that outlived the queue's turn.
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
-    EXPECT_EQ(device->retirementNumbers().pending, 1U);
+    EXPECT_EQ(device->retirementNumbers().pending, 2U);
     backend->shutdown();
     EXPECT_EQ(device->retirementNumbers().pending, 0U) << "shutdown left releases parked (a leak)";
     EXPECT_EQ(device->memoryStats().blocks_live, 0U) << "shutdown left blocks allocated";
@@ -911,14 +915,20 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
     const FrameReport replaced = backend->frameReport();
     ASSERT_TRUE(replaced.uploads.has_value());
-    EXPECT_EQ(replaced.uploads->stream_uploads, 2U) << "the new revision's entry uploads its own streams";
+    EXPECT_EQ(replaced.uploads->stream_uploads, 1U)
+        << "only the buffer whose identity moved was uploaded: the index stream is the same buffer at the same revision";
     const std::optional<ResidencyRow> both = rowOf(replaced, ResidencyKind::Geometry);
     ASSERT_TRUE(both.has_value());
-    EXPECT_EQ(both->live, 4U) << "the old shape is still named, so it is still resident (and parked behind that hold)";
+    EXPECT_EQ(both->live, 3U) << "old positions, the shared index stream and the new positions: the index upload is NOT duplicated";
+    EXPECT_EQ(both->bytes.value_or(0U), 12U + 36U + 36U) << "the shared index stream's bytes are counted once";
 
     // NOTHING NAMES THE PREVIOUS SHAPE ANY MORE: its streams must leave at the frame end (the residency this backend
-    // promises for content that left - see vk-backend.md N11).
-    held = DrawPacket{};
+    // promises for content that left - see vk-backend.md N11). THE HOST LETS GO OF THE BUFFER IT REPLACED TOO: an
+    // upload is shared, so it is resident while a reader binds it OR the host still holds its bytes (see
+    // ContentCaches::sweepUnheldStreams) - and `FpsOverlay::writePattern`, the in-tree host this case models, drops the
+    // buffer it replaced because the geometry's next revision names the new one.
+    held              = DrawPacket{};
+    content.positions = nullptr;
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
     const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());

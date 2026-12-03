@@ -101,8 +101,18 @@ class FrameHead final {
      *   buffer-to-image copy and an image barrier, neither of which is legal inside a rendering instance (the same rule
      *   `ContentCaches::resolveTextures` states for both frame verbs). The copies land on the frame's own command buffer,
      *   ahead of every pass.
+     * - A VERTEX STREAM IS A HANDLE AND AN OFFSET (see `VertexBinding`): two channels of one arena share ONE uploaded
+     *   buffer and differ only where they start, so a `VkBuffer` alone cannot say what this draw reads.
      */
     struct DrawPlan {
+        /**
+         * @brief Where one vertex-input binding reads: the shared upload and the byte offset this channel starts at.
+         */
+        struct VertexBinding {
+            VkBuffer     buffer{ VK_NULL_HANDLE }; ///< The uploaded buffer this channel reads (shared with other readers).
+            VkDeviceSize offset{ 0 };              ///< Bytes from the buffer's start where this channel's first vertex is.
+        };
+
         VkPipeline                         pipeline{ VK_NULL_HANDLE };
         vn::graphics::ResolvedCommandState resolved{};
         /// The colour attachment count this plan was resolved against: the length of the blend commands the recorder
@@ -112,11 +122,12 @@ class FrameHead final {
         /// The content call's payload (empty for a full-screen packet).
         vn::graphics::MaterialDescriptionPtr material{}; ///< The material it is shaded with, or null (defaults).
         vn::graphics::ProgramVariant         variant{};  ///< What the program was compiled under.
-        std::vector<VkBuffer>                vertex_streams{}; ///< The geometry's non-empty channels, in binding order.
+        std::vector<VertexBinding>           vertex_streams{}; ///< The geometry's non-empty channels, in binding order.
         std::uint32_t                        vertex_count{ 0 };
         VkBuffer                             instance_buffer{ VK_NULL_HANDLE }; ///< The LAST binding, or null.
         VkBuffer                             index_buffer{ VK_NULL_HANDLE };    ///< This command's primitive, or null.
         std::uint32_t                        index_count{ 0 };
+        std::uint32_t                        first_index{ 0 }; ///< Where this primitive starts in the shared index upload.
 
         /// The texture slots a CONTENT call binds (all of them absent for a full-screen packet, whose source and
         /// imported textures are the two fields below).
@@ -141,6 +152,7 @@ class FrameHead final {
             instance_buffer = VK_NULL_HANDLE;
             index_buffer    = VK_NULL_HANDLE;
             index_count     = 0;
+            first_index       = 0;
             slots           = {};
             imports         = {};
             import_count    = 0U;

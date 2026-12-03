@@ -767,7 +767,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   edit ends.
      * - This number is NOT about bytes, and it is NOT a fallback for a buffer that was never announced:
      *   the renderer re-uploads a stream when the STREAM's own buffer announces (Buffer::setRevision), and
-     *   treats bytes nobody announced as unchanged (see StreamKey's revision). What this number drives is
+     *   treats bytes nobody announced as unchanged (an upload's identity includes that revision). What this number drives is
      *   the DESCRIPTION: a backend rebuilds the geometry's fact row (layout, channel set, counts) when it
      *   moves - and by doing so picks up a replaced buffer, a new slice or an added channel.
      *
