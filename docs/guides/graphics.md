@@ -176,6 +176,10 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - `Camera` —— 观看（eye / target / up）+ 投影**参数**（fov / near / far、类型、正交盒）**与画面的形状**：
   `lookAt()`、`setPerspective(fov, near, far)`、`setOrthographic(...)`、
   `setAspect(w / h)` / `aspect()`、`projectionMatrix()`（**每次现算**）、`screenToWorldRay(pos)`。
+  **参数造不出矩阵时会抛 `std::invalid_argument`**（2026-12-03 起）：fov 严格在 (0, 180) 度、`0 < near < far`；
+  正交窗口必须有宽高、深度两端不能重合（**镜像窗口与 `near = 0` 是合法的**，平行画面没有眼睛）；`lookAt` 要求
+  有限值、eye ≠ target、up 长度非 0。被拒的调用**什么都不改**，相机保持上一次的投影与机位；up 的**长度不参与**
+  视图（`(0, 1e-12, 0)` 就是 `(0, 1, 0)`）。
   **一台相机 = 一张画面**（2026-10-11 定，见 §3.11）：形状是相机自己的状态，投影、剔除、拾取射线读的都是
   同这一个数，于是"矩形变了投影没跟上"这类错在结构上不存在。同一台相机放进**形状不同**的两块矩形不再被
   悄悄拉伸，而是被引擎在编译期**报出来**（`RenderEngine` 的 frame plan 诊断：pass 的矩形 vs 相机的画面形状）；

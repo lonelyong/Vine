@@ -67,6 +67,7 @@
 #include <cstdio>
 #include <functional>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -1222,6 +1223,89 @@ TEST(CameraTest, TheProjectionIsBuiltForTheCamerasOwnShape)
     const Mat4d square_window = ortho.projectionMatrix();
     ortho.setAspect(16.0 / 9.0);
     EXPECT_TRUE(square_window.isEqual(ortho.projectionMatrix(), 1e-12)) << "an orthographic window carries its own shape, whatever the camera's aspect says";
+}
+
+TEST(CameraTest, AProjectionThatCannotExistIsRefusedInsteadOfDrawn)
+{
+    // REVIEW 42 F6. The matrix takes `1 / tan(fovy / 2)` - zero or infinite at 0 and 180 degrees - and divides by
+    // `(z_near - z_far)`, which is zero when the planes meet, so each of those states produced a matrix of NaNs and a
+    // frame drew nothing at all, with no report. Invalid input throws (the Texture precedent) and stores NOTHING.
+    Camera cam;
+    cam.setPerspective(60.0, 0.1, 100.0);
+    const Mat4d before = cam.projectionMatrix();
+
+    EXPECT_THROW(cam.setPerspective(0.0, 0.1, 100.0), std::invalid_argument) << "tan(0) is zero";
+    EXPECT_THROW(cam.setPerspective(180.0, 0.1, 100.0), std::invalid_argument) << "tan(90 degrees) is infinite";
+    EXPECT_THROW(cam.setPerspective(std::nan(""), 0.1, 100.0), std::invalid_argument) << "a non-finite field of view lies in no range";
+    EXPECT_THROW(cam.setPerspective(60.0, 0.0, 100.0), std::invalid_argument) << "the near plane is stated > 0";
+    EXPECT_THROW(cam.setPerspective(60.0, -1.0, 100.0), std::invalid_argument);
+    EXPECT_THROW(cam.setPerspective(60.0, 1.0, 1.0), std::invalid_argument) << "planes that meet divide by zero";
+    EXPECT_THROW(cam.setPerspective(60.0, 2.0, 1.0), std::invalid_argument) << "the far plane is behind the near one";
+    EXPECT_THROW(cam.setPerspective(60.0, 0.1, std::numeric_limits<double>::infinity()), std::invalid_argument)
+        << "an infinite far plane leaves the z row as infinity / infinity";
+
+    EXPECT_NEAR(cam.fieldOfView(), 60.0, 1e-12);
+    EXPECT_DOUBLE_EQ(cam.nearPlane(), 0.1);
+    EXPECT_DOUBLE_EQ(cam.farPlane(), 100.0);
+    EXPECT_TRUE(before.isEqual(cam.projectionMatrix(), 1e-12)) << "a refused projection changed nothing";
+
+    // THE RANGE'S EDGES ARE LEGAL: only the singular values are refused.
+    EXPECT_NO_THROW(cam.setPerspective(0.5, 1e-4, 1e6));
+    EXPECT_NO_THROW(cam.setPerspective(179.5, 0.1, 0.2));
+}
+
+TEST(CameraTest, AViewThatCannotExistIsRefusedInsteadOfDrawingNothing)
+{
+    // REVIEW 42 F6, the view half. `vn::math::lookAt` normalises `eye - target`, and a zero vector normalises to zero,
+    // so a camera whose eye IS its target got a ZERO view matrix - every draw collapsed into nothing, with no report.
+    // A zero up cannot be stated back either. A PARALLEL up is the documented legal case (the view basis picks the
+    // axis least parallel to the direction, which is what a camera looking straight up needs), so it stays accepted.
+    Camera      cam;
+    const Mat4d before = cam.viewMatrix();
+
+    EXPECT_THROW(cam.lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 5), Vec3d(0, 1, 0)), std::invalid_argument) << "a zero direction has no view";
+    EXPECT_THROW(cam.lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 0, 0)), std::invalid_argument) << "a zero up cannot be stored normalised";
+    EXPECT_THROW(cam.lookAt(Vec3d(std::nan(""), 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0)), std::invalid_argument);
+    EXPECT_THROW(cam.lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, std::numeric_limits<double>::infinity(), 0)), std::invalid_argument);
+
+    EXPECT_TRUE(before.isEqual(cam.viewMatrix(), 1e-12)) << "a refused view changed nothing";
+    EXPECT_EQ(cam.eye(), Vec3d(0, 0, 5)) << "the view in force stays in force";
+
+    EXPECT_NO_THROW(cam.lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 0, 1))) << "an up parallel to the view is resolved by the basis, not refused";
+    EXPECT_EQ(cam.up(), Vec3d(0, 0, 1)) << "the accessors answer what was stated (see lookAt)";
+
+    // A DIRECTION'S LENGTH IS NOT PART OF IT: the maths is handed the NORMALISED up, so a host that states
+    // (0, 1e-12, 0) gets the same view as (0, 1, 0). The raw vector would have failed the maths' parallelism test
+    // (`isZero((up x f).length2(), 1e-8)` - a scaled quantity) and rolled the picture instead. This is also why the
+    // refusal above is `length2() > 0` and not a magnitude threshold: only a vector that cannot be normalised has no
+    // direction.
+    Camera plain;
+    plain.lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
+    cam.lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1e-12, 0));
+    EXPECT_TRUE(plain.viewMatrix().isEqual(cam.viewMatrix(), 1e-12)) << "a short up states the same direction";
+    EXPECT_EQ(cam.up(), Vec3d(0, 1, 0)) << "and it is stored as the direction, not as the length";
+}
+
+TEST(CameraTest, AnOrthographicWindowThatCannotExistIsRefusedInsteadOfDrawingNothing)
+{
+    // The sibling rule: `vn::math::ortho` divides by (right - left), (top - bottom) and (z_far - z_near), so a window
+    // with no width or height, or two planes that meet, builds an infinite matrix that draws nothing. A MIRRORED window
+    // (left > right) and a zero near plane are LEGAL - a parallel picture has no eye and the shadow preset starts at
+    // 0 - so the test is "not degenerate", not a range.
+    Camera cam;
+    cam.setOrthographic(-2.0, 2.0, -1.0, 1.0, 0.5, 100.0);
+    const Mat4d before = cam.projectionMatrix();
+
+    EXPECT_THROW(cam.setOrthographic(1.0, 1.0, -1.0, 1.0, 0.5, 100.0), std::invalid_argument) << "no width";
+    EXPECT_THROW(cam.setOrthographic(-2.0, 2.0, 1.0, 1.0, 0.5, 100.0), std::invalid_argument) << "no height";
+    EXPECT_THROW(cam.setOrthographic(-2.0, 2.0, -1.0, 1.0, 5.0, 5.0), std::invalid_argument) << "the planes meet";
+    EXPECT_THROW(cam.setOrthographic(-2.0, std::numeric_limits<double>::infinity(), -1.0, 1.0, 0.5, 100.0), std::invalid_argument);
+
+    EXPECT_TRUE(before.isEqual(cam.projectionMatrix(), 1e-12)) << "a refused window changed nothing";
+    EXPECT_EQ(cam.projectionType(), Camera::ProjectionType::Orthographic);
+
+    EXPECT_NO_THROW(cam.setOrthographic(2.0, -2.0, 1.0, -1.0, 0.0, 100.0)) << "a mirrored window flips an axis";
+    EXPECT_DOUBLE_EQ(cam.nearPlane(), 0.0) << "a parallel picture may start at 0";
 }
 
 // ============ CameraManipulator ============

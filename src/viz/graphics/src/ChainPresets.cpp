@@ -100,7 +100,11 @@ Mat4d directionalShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd
     const Vec3d centre = valid ? Vec3d(bounds.center().x, bounds.center().y, bounds.center().z) : Vec3d(0.0, 0.0, 0.0);
     // Every orientation of the box fits in this sphere, so the window does not shrink when the sun
     // moves; the margin keeps a caster standing exactly on the border out of the depth clamp.
-    const double     radius = extent.length() * 0.5;
+    //
+    // A DEGENERATE BOX STILL NEEDS A WINDOW (`G4`): a single point (or a flat one) gives radius 0, and a zero-width
+    // window is a projection that cannot exist - Camera::setOrthographic refuses it. The floor is 1e-3 world units,
+    // far under any content that has a bound at all, so the frustum stays valid without inventing scale.
+    const double     radius = std::max(extent.length() * 0.5, 1e-3);
     const double     depth  = radius * 4.0 + 1.0;
     const LightBasis basis  = lightBasis(light);
     const Vec3d      eye    = centre - basis.forward * (radius * 2.0 + 1.0);

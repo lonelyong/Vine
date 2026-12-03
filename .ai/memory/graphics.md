@@ -4187,5 +4187,14 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `decodeDepth`'s 4-byte path memcpys floats. `graphics-rendering.md` F2 says the same at the feature.
 - Backlog `T90` = no importer reports a source's up axis (glTF +Y in a Z-up world); `T91` = only the frame's entries
   hold the engine alive (`applyPlan`'s refusals and `initialize()` do not). Both design pages link their row.
-- `F6` (`Camera::setPerspective` validation) is NOT done: it changes public behaviour and needs an explicit decision.
+- `F6` landed on a go and now covers the camera's whole domain: `setPerspective` (fov strictly inside (0, 180) degrees,
+  `0 < zNear < zFar`), `setOrthographic` (width, height and a non-degenerate depth range; a MIRRORED window and
+  `zNear = 0` stay legal), `lookAt` (finite vectors, eye != target, up with a length). All throw `std::invalid_argument`
+  and store NOTHING. The tests are EXACT boundaries, never magnitude thresholds - a direction is scale-invariant, so
+  `(0, 1e-12, 0)` is `(0, 1, 0)`; the repo's 1e-9/1e-6 constants are for COMPUTED lengths, a different question.
+- Found on the way: `math::lookAt` tests "up parallel to the view" as `isZero((up x f).length2(), 1e-8)`, a SCALED
+  quantity, so with a raw short up it fell back to a reference axis and rolled the picture. `Camera::lookAt` hands it
+  the NORMALISED up (pinned by `CameraTest.AViewThatCannotExist...`); do not "simplify" that back to the raw vector.
+- `ChainPresets::directionalShadowMatrix` floors the fitted radius at 1e-3, because a degenerate box asked for a
+  zero-width window the camera now refuses.
 

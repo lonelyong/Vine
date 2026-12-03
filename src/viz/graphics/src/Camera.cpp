@@ -1,5 +1,8 @@
 ﻿#include <vine/graphics/Camera.hpp>
 
+#include <cmath>
+#include <stdexcept>
+
 #include <vine/graphics/CameraSnapshot.hpp>
 
 #include <vine/math/Transform3.hpp>
@@ -7,6 +10,17 @@
 VN_GRAPHICS_NS_BEGIN
 
 VN_OBJECT_META_IMPL(Camera, vn::Object);
+
+namespace
+{
+
+/// A vector the projection math can read: one NaN or infinity anywhere makes every row it touches NaN.
+bool isFinite(const Vec3d& value) noexcept
+{
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+}
+
+} // namespace
 
 Camera::Camera()
 {
@@ -33,14 +47,59 @@ Camera::ProjectionType Camera::projectionType() const
 
 void Camera::lookAt(const Vec3d& eye, const Vec3d& center, const Vec3d& up)
 {
+    // A VIEW THAT CANNOT EXIST IS REFUSED, NOT STORED (`G4`, the rule setPerspective states): `vn::math::lookAt`
+    // normalises `eye - target`, and a zero vector normalises to zero - so a camera whose eye IS its target used to get
+    // a ZERO view matrix, which collapses every draw into nothing with no report. An up vector of zero length is the
+    // same kind of lie: the accessors promise the view that was stated, and zero cannot be stated back. A PARALLEL up
+    // stays LEGAL - the view basis resolves it by picking the axis least parallel to the direction, which is what a
+    // camera looking straight up needs (OrbitCameraManipulator does exactly that at the poles). NOTHING IS STORED
+    // before every input is known to be usable.
+    //
+    // WHY `> 0` AND NOT A TOLERANCE (evaluated 2026-12-03): these two comparisons are the EXACT boundary of the
+    // operation that fails, not sloppy approximations. `Vector3::normalize()` answers a zero vector iff `length()` is
+    // zero, and `length()` is zero iff the squared length rounds to zero in double - so `length2() > 0` refuses exactly
+    // the vectors that cannot be turned into a direction, and nothing else. A magnitude threshold (1e-9, 1e-6) would
+    // be a different rule: a DIRECTION is scale-invariant, so a host that states (0, 1e-12, 0) states (0, 1, 0) and
+    // gets a perfectly good view - refusing it would be a false refusal, and `G4` says the stated rule has to be the
+    // real one. Where a tolerance IS right is a COMPUTED length (two world points that should coincide, a cross
+    // product): that is what `CameraMirror` / `lightBasis` mean by 1e-9, and it is not this call.
+    if (!isFinite(eye) || !isFinite(center) || !isFinite(up)) {
+        throw std::invalid_argument("Camera: lookAt takes finite vectors");
+    }
+    if (!((center - eye).length2() > 0.0)) {
+        throw std::invalid_argument("Camera: the eye and the target must differ (a zero direction has no view)");
+    }
+    if (!(up.length2() > 0.0)) {
+        throw std::invalid_argument("Camera: the up vector must have a length (a zero one cannot be stated back)");
+    }
     eye_    = eye;
     center_ = center;
     up_     = up.normalized();
+    // THE MATHS IS HANDED THE NORMALISED UP, NOT THE STATED ONE (`G4` / `G10`): its "up is parallel to the view" test
+    // asks `isZero((up x f).length2(), 1e-8)` - a SCALED quantity - so with the raw vector a host's short up would be
+    // classified as parallel while `up()` reported the direction it really has, and the picture came out rolled. With
+    // a unit up the test is the ANGLE between the two (sin^2 <= 1e-8, about 0.006 degrees), which is what "parallel"
+    // means here, and the basis follows the direction the host stated at any scale.
     view_   = vn::math::lookAt(vn::math::Point3d(eye.x, eye.y, eye.z), vn::math::Point3d(center.x, center.y, center.z), up_);
 }
 
 void Camera::setPerspective(double fovy, double zNear, double zFar)
 {
+    // A PROJECTION THAT CANNOT EXIST IS REFUSED HERE, NOT COMPILED INTO A BLACK FRAME (`G4`, review 42 `F6`): the
+    // matrix takes `1 / tan(fovy / 2)`, which is zero or infinite at 0 and 180 degrees, and divides by
+    // `(z_near - z_far)`, which is zero when the planes meet - so each of those states produced a matrix of NaNs, and a
+    // frame drew nothing at all without a report (a camera is a value; the throw is the `Texture` precedent).
+    // NOTHING IS STORED BEFORE ALL THREE ARE KNOWN: a refused call leaves the camera it had, so a host correcting one
+    // field never holds a half-stated projection.
+    if (!(fovy > 0.0 && fovy < 180.0)) {
+        throw std::invalid_argument("Camera: the vertical field of view must lie strictly inside (0, 180) degrees");
+    }
+    if (!(zNear > 0.0) || !std::isfinite(zNear)) {
+        throw std::invalid_argument("Camera: the near plane must be finite and positive");
+    }
+    if (!(zFar > zNear) || !std::isfinite(zFar)) {
+        throw std::invalid_argument("Camera: the far plane must be finite and beyond the near plane");
+    }
     projection_type_ = ProjectionType::Perspective;
     fov_             = fovy;
     near_plane_      = zNear;
@@ -49,6 +108,17 @@ void Camera::setPerspective(double fovy, double zNear, double zFar)
 
 void Camera::setOrthographic(double left, double right, double bottom, double top, double zNear, double zFar)
 {
+    // THE SAME RULE AS setPerspective (`G4`, review 42 `F6`): `vn::math::ortho` divides by `(right - left)`,
+    // `(top - bottom)` and `(z_far - z_near)`, so a window with no width or height, or two planes that meet, builds an
+    // infinite matrix that draws nothing with no report. A MIRRORED window (left > right, bottom > top) is LEGAL - it
+    // flips that axis, which is how a flipped picture is stated - so the test is "not degenerate", not a range, and
+    // zNear has no sign rule here (a parallel picture has no eye, and ChainPresets states a shadow frustum at 0).
+    if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(bottom) || !std::isfinite(top) || !std::isfinite(zNear) || !std::isfinite(zFar)) {
+        throw std::invalid_argument("Camera: setOrthographic takes finite bounds");
+    }
+    if (right == left || top == bottom || zFar == zNear) {
+        throw std::invalid_argument("Camera: the orthographic window and its depth range must not be degenerate");
+    }
     projection_type_ = ProjectionType::Orthographic;
     // The window is kept whole (see the header): the height alone is enough for a query but not for a
     // consumer that rebuilds the projection, which would then render a centred frustum while the engine

@@ -86,6 +86,10 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      * @param eye    Camera eye position (world space).
      * @param center Point the camera looks at (world space).
      * @param up     Up vector (does not need to be orthogonal).
+     *
+     * @throws std::invalid_argument when a vector is not finite, when @p eye and @p center coincide (the direction is
+     *         zero, and a zero direction has no view), or when @p up has no length (it is stored normalised, and a
+     *         zero one states a direction the camera does not have). A refused call changes NOTHING.
      */
     void lookAt(const Vec3d& eye, const Vec3d& center, const Vec3d& up);
 
@@ -95,10 +99,18 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      * - The picture's SHAPE is not among them: it is the camera's own state (see setAspect), because it is
      *   what the projection is built with and the same number must be read by everything that projects or
      *   culls.
+     * - A PROJECTION THAT CANNOT EXIST IS REFUSED, NOT STORED (`G4`): at 0 or 180 degrees the tangent is zero or
+     *   infinite, and planes that meet divide by zero, so each of those states builds a matrix of NaNs that a frame
+     *   draws as nothing at all - with nothing to report, because a camera is a value (the same rule `Texture`
+     *   states). A refused call changes NOTHING: the projection in force stays in force, so a host that corrects
+     *   one field keeps the camera it had.
      *
-     * @param fovy    Vertical field of view in degrees.
-     * @param zNear   Near clipping plane distance (> 0).
-     * @param zFar    Far clipping plane distance.
+     * @param fovy    Vertical field of view in degrees, strictly inside (0, 180).
+     * @param zNear   Near clipping plane distance (finite, > 0).
+     * @param zFar    Far clipping plane distance (finite, > @p zNear).
+     *
+     * @throws std::invalid_argument when any range above is violated - a non-finite value violates it too, because
+     *         it cannot lie in the range.
      */
     void setPerspective(double fovy, double zNear, double zFar);
 
@@ -130,13 +142,21 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      * - All four window bounds are kept (what the projection uses and what a backend that rebuilds it from
      *   parameters must take, see the class note), so an off-centre window - a tiled view, one eye of a
      *   stereo pair, a shifted shadow frustum - survives the round trip instead of being silently centred.
+     * - A WINDOW THAT CANNOT EXIST IS REFUSED, NOT STORED (`G4`, the rule `setPerspective` states): a window with no
+     *   width or height, or a depth range whose two planes coincide, divides by zero and builds an infinite matrix
+     *   that draws nothing. A MIRRORED window (`left > right`, `bottom > top`) is LEGAL - it is how a flipped axis is
+     *   stated - and `zNear` has no sign rule: a parallel picture has no eye, and a shadow frustum legitimately
+     *   starts at 0 (`ChainPresets`). A refused call changes NOTHING.
      *
      * @param left   Left clipping plane.
-     * @param right  Right clipping plane.
+     * @param right  Right clipping plane (must differ from @p left).
      * @param bottom Bottom clipping plane.
-     * @param top    Top clipping plane.
-     * @param zNear  Near clipping plane distance.
+     * @param top    Top clipping plane (must differ from @p bottom).
+     * @param zNear  Near clipping plane distance (must differ from @p zFar).
      * @param zFar   Far clipping plane distance.
+     *
+     * @throws std::invalid_argument when a bound is not finite, or when @p right equals @p left, @p top equals
+     *         @p bottom, or @p zFar equals @p zNear.
      */
     void setOrthographic(double left, double right, double bottom, double top, double zNear, double zFar);
 

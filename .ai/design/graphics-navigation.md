@@ -183,6 +183,7 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 | C4 | A wheel notch changes the picture's scale by one factor and nothing else; a perspective zoom stops before the picked anchor crosses the near plane. |
 | C5 | A parallel picture's window is written only by a zoom, a resize's reshape and `fitToScreen`, each of which preserves the other three bounds' meaning. |
 | C6 | The anchor's picture offset (lateral over depth for perspective, window offset for parallel) is unchanged by a pinned zoom. |
+| C7 | **A projection's parameters are its DOMAIN, and a state outside it is refused, not stored** (`G4`): `Camera::setPerspective` requires a field of view strictly inside (0, 180) degrees and `0 < zNear < zFar`, all finite; `Camera::setOrthographic` requires a window with width and height and a depth range whose planes differ (a MIRRORED window and a zero near plane stay legal - a parallel picture has no eye); `Camera::lookAt` requires finite vectors, an eye that differs from its target, and an up with a length. Each test is the EXACT boundary of the operation that fails - `1 / tan(fovy / 2)` at 0 or 180 degrees, `(a - b)` over a zero difference, `normalize()` of a zero vector - and NEVER a magnitude threshold, because a direction is scale-invariant (a host that states `(0, 1e-12, 0)` states `(0, 1, 0)`). A refused call throws `std::invalid_argument` (the `Texture` rule) and changes NOTHING, so a host correcting one field keeps the camera it had. A PARALLEL up is not a mistake: the view basis picks the axis least parallel to the direction, and the maths is handed the NORMALISED up so that test is the angle between the two rather than the vector's scale (with the raw vector a short up was misread as parallel and the picture came out rolled). |
 | R1 | `apply()` writes the camera's view and never its projection. |
 | R2 | The viewport used by the interaction is the pixel extent a resize stated; the picture's shape is the camera's. |
 | R3 | One zoom implementation: the wheel calls `dolly`, and `dollyToCursor` is read there and nowhere else. |
@@ -232,6 +233,7 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 | T9 | `Mode` is settable and changes the drag's meaning | `CameraManipulatorTest.AFirstPersonLookTurnsAboutTheEye` |
 | T10 | A pick names a pixel's centre and a miss falls back | `CameraManipulatorTest.SetCenterFromScreenRecentersOnPick`, `PressOnEmptyKeepsCentre` |
 | T11 | An arrow key looks about the eye and does not travel it; the opposite key undoes the step | `CameraManipulatorTest.AFirstPersonArrowKeyLooksAboutTheEyeWithoutTravelling` |
+| T12 | A projection or a view that cannot exist is refused and nothing is stored; the edges of the range stay legal (a mirrored orthographic window, a zero near plane, an up parallel to the view, an up stated a factor 1e12 short) | `CameraTest.AProjectionThatCannotExistIsRefusedInsteadOfDrawn` / `CameraTest.AViewThatCannotExistIsRefusedInsteadOfDrawingNothing` / `CameraTest.AnOrthographicWindowThatCannotExistIsRefusedInsteadOfDrawingNothing` |
 
 ## 9. Status and Evolution
 

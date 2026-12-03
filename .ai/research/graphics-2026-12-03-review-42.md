@@ -398,6 +398,16 @@ Migration and rollback, as the round requires:
   `readDepthImage` answers `Unsupported`), and `D32` states its substitution - Vulkan has no unsigned 32-bit depth
   format, so it renders as the float one, which is why `decodeDepth`'s 4-byte path reads float bits - with the same
   sentence at `graphics-rendering.md` F2. The up-axis gap is backlog `T90` and 2.21's boundary gap is `T91`, so each
-  design page states the gap and the backlog owns the item. `F6` (`Camera::setPerspective` validating its range) changes
-  public behaviour on a call that is legal-looking today, so it is left for an explicit decision instead of being folded
-  into a statement sweep.
+  design page states the gap and the backlog owns the item. `F6` landed separately, on an explicit go, and covers the
+  camera's whole DOMAIN rather than the one setter the finding named: `setPerspective` refuses a field of view outside
+  (0, 180) degrees and a plane range that is not `0 < zNear < zFar`; `setOrthographic` refuses a window with no width
+  or height and a depth range whose planes meet (a mirrored window and a zero near plane stay legal); `lookAt` refuses
+  non-finite vectors, an eye equal to its target (the maths answered a ZERO view matrix) and an up of zero length. All
+  three throw `std::invalid_argument` (the `Texture` precedent) and store NOTHING, and each test is the exact boundary of
+  the operation that fails rather than a magnitude threshold - a direction is scale-invariant, so `(0, 1e-12, 0)` is
+  `(0, 1, 0)`. That evaluation also found a real scale dependence in the maths' "up parallel to the view" test: it reads
+  `isZero((up x f).length2(), 1e-8)`, so with the RAW up a short vector was misread as parallel and the picture came out
+  rolled; `lookAt` now hands it the NORMALISED up, which makes the test the angle between the two (~0.006 degrees).
+  `graphics-navigation.md` C7 / T12 pin it, the three `CameraTest` cases are the witnesses, and each guard (plus that
+  one-line normalisation) turns its case red when removed. `ChainPresets`' shadow matrix gained a 1e-3 floor on the
+  fitted radius, because a degenerate box otherwise asks for a zero-width window the camera now refuses.
