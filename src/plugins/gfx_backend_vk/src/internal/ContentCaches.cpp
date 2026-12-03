@@ -240,18 +240,6 @@ struct ContentCaches::Impl {
     using StreamTable = std::unordered_map<StreamKey, std::shared_ptr<StreamEntry>, StreamKeyHash>;
     StreamTable streams;
 
-    /**
-     * @brief One entry per INSTANCE buffer a command read, keyed by that buffer's address (see InstanceStream).
-     *
-     * @details
-     * - THE ENTRY KEEPS ITS KEY ALIVE, so a key that is still in this table names the object it was built from: the
-     *   allocator cannot hand the address to a later `Buffer`, and `revision` compares versions of ONE object.
-     * - WHAT THAT COSTS, AND WHO PAYS IT: the cache is now a strong owner of the host's bytes, so an entry nobody else
-     *   holds must END (`sweepUnheldInstanceStreams`) instead of turning a stale VkBuffer into a stale VkBuffer plus
-     *   the host's memory.
-     */
-    using InstanceStreamTable = std::unordered_map<const vn::Buffer<float>*, std::shared_ptr<InstanceStream>>;
-    InstanceStreamTable instance_streams;
     /// The built pipelines, as SHARED HANDLES (see PipelineHandle): a frame that resolved one keeps it alive.
     std::unordered_map<ContentPipelineKey, std::shared_ptr<PipelineHandle>, ContentPipelineKeyHash> pipelines;
 
@@ -452,9 +440,9 @@ struct ContentCaches::Impl {
      * @details
      * - TWO HOLDERS COUNT, AND THE TABLE'S OWN SHARE IS NEITHER (`G10`). A READER binds the entry (a geometry's
      *   `ChannelBinding` / `IndexBinding`, or a frame that borrowed the entry it resolved); and the HOST's own `Buffer`
-     *   share says the bytes are still addressable, which is the one holder an INSTANCE stream has - its reader is a
-     *   command that lives one frame, so nothing else could pin it. When neither names the entry, nobody can ever ask
-     *   for the key again and the bytes go.
+     *   share pins the one kind of upload that has no binding - an INSTANCE stream, read by a command that lives one
+     *   frame - and only while it is that buffer's live revision (see `hostHoldsLiveCopy`). When neither names the
+     *   entry, nobody can ever ask for the key again and the bytes go.
      * - WHY THE CACHE MUST ASK AT ALL: holding the buffer is what makes the key an identity, and it also makes the
      *   cache an owner - without this sweep an entry would keep the host's bytes AND a VkBuffer for the session's life.
      *   The announcement (`releaseContent(Buffer)`, `releaseContent(Geometry)`) ends an entry at once and remains how a
@@ -470,15 +458,33 @@ struct ContentCaches::Impl {
         for (auto entry = streams.begin(); entry != streams.end();) {
             auto next = entry;
             ++next;
-            const std::shared_ptr<StreamEntry>& held         = entry->second;
-            const bool                          reader_holds = held.use_count() > 1U;
-            const bool                          host_holds =
-                held != nullptr && std::visit([](const auto& source) { return source != nullptr && source->useCount() > 1U; }, held->source);
-            if (!reader_holds && !host_holds) {
+            const std::shared_ptr<StreamEntry>& upload       = entry->second;
+            const bool                          reader_holds = upload == nullptr || upload.use_count() > 1U;
+            if (!reader_holds && !hostHoldsLiveCopy(*upload)) {
                 (void)withdrawStream(entry);
             }
             entry = next;
         }
+    }
+
+    /**
+     * @brief Whether the HOST still names @p entry's bytes AND they are still that buffer's CURRENT content.
+     *
+     * @details
+     * - TWO FACTS, BECAUSE A READER-LESS UPLOAD HAS NO BINDING TO HOLD IT: an instance stream's reader is a command that
+     *   lives one frame, so what keeps it is the host's own `Buffer` (see `resolveInstanceStream`). `useCount() > 1` is
+     *   that share - the entry's own hold is the 1.
+     * - THE REVISION MATCH IS WHAT KEEPS A REGENERATED BUFFER FROM ACCUMULATING: a command always reads the revision the
+     *   buffer has NOW, so an older copy of a buffer nobody binds can never be asked for again - and a host that edits
+     *   its instance buffer once per frame would otherwise leave one upload per revision in the table.
+     *
+     * @param entry The upload to judge.
+     * @return true when a host share of the source exists and the entry is that source's live revision.
+     */
+    [[nodiscard]] static bool hostHoldsLiveCopy(const StreamEntry& entry) noexcept
+    {
+        return std::visit([&entry](const auto& source) { return source != nullptr && source->useCount() > 1U && source->revision() == entry.revision; },
+                          entry.source);
     }
 
     /**
@@ -532,144 +538,34 @@ struct ContentCaches::Impl {
     }
 
     /**
-     * @brief Gets (or uploads) one instance stream: the per-instance model matrices a command reads.
+     * @brief Resolves an INSTANCE stream: the per-instance model matrices a command reads at locations 12-15.
      *
      * @details
-     * - KEYED BY THE BUFFER'S ADDRESS, AND THE ENTRY HOLDS THAT BUFFER (see InstanceStream): an address is an
-     *   identity only while something occupies it, and the share taken here is that something - so a later `Buffer`
-     *   can never be allocated at a key this table still holds, and the revision below is read from the very object
-     *   the bytes came from (`ADR-2026-11-09-address-keys-hold-the-object`). A command's instance data is announced
-     *   through the buffer, not through a geometry revision.
-     * - A REFUSED UPLOAD IS REMEMBERED (`G11`, review 19 `Z13`): an empty view or a refused allocation marks the
-     *   entry with the revision it failed at, so the next frames answer null without allocating, copying or reporting
-     *   again - the rule `ensureProgram` and `ensureGeometry` already apply, and the reason the report's episode is
-     *   not the whole answer (a saved report still paid a failed allocation per frame). A NEW revision is new bytes,
-     *   so it retries.
-     * - The bytes are the WHOLE buffer: `first_instance` / `instance_count` are DRAW parameters, so one upload
-     *   serves every draw that reads the same buffer.
+     * - IT IS ONE MORE READER OF UPLOADED BYTES (`StreamEntry`), not a second mechanism (`G1` / `G6`): its key is
+     *   already `(buffer, revision)`, its bytes are already the WHOLE buffer, and `first_instance` / `instance_count`
+     *   are DRAW arguments - so one upload serves every draw that reads the buffer. The table it used to have stated the
+     *   same rule a second time, and `T74` is the report that the other two readers needed exactly that rule.
+     * - AN EMPTY TRANSFORM LIST IS A REFUSAL, NOT A HOLE: a command that says "draw instanced" and carries no matrix
+     *   cannot be drawn, while an empty CHANNEL is a segment the host has not filled yet (see `fillStreams`).
+     * - A REFUSED UPLOAD IS REMEMBERED BY `ensureStream` at the revision it failed at (`G11`, review 19 `Z13`), so a
+     *   broken stream costs one allocation attempt and one report per revision rather than one per frame.
      *
      * @param transforms The instance segment the command reads (its buffer is not null: only an instanced command
      *                   reaches this, see `planCommand`).
      * @param why        Receives the reason when the bytes could not be uploaded.
-     * @return The stream, or null when it could not be uploaded.
+     * @return The shared upload, or null when it could not be built.
      */
-    [[nodiscard]] std::shared_ptr<InstanceStream> ensureInstanceStream(const vn::BufferSlice<float>& transforms, vn::String& why)
+    [[nodiscard]] std::shared_ptr<const StreamEntry> resolveInstanceStream(const vn::BufferSlice<float>& transforms, vn::String& why)
     {
-        std::shared_ptr<InstanceStream>& slot = instance_streams[transforms.values.get()];
-        if (!slot) {
-            slot         = std::make_shared<InstanceStream>();
-            slot->source = transforms.values; // THE KEY, HELD (see the type's note): the address stays ours
-        }
-        const std::uint64_t revision = slot->source->revision();
-        if (slot->failed && slot->revision == revision) {
-            // THE REFUSAL WAS REPORTED WHEN IT HAPPENED (see ProgramEntry / GeometryEntry): this answers null without an
-            // allocation, a copy or a second message, and the caller's generic sentence covers the empty reason.
-            return nullptr;
-        }
-        if (slot->buffer != VK_NULL_HANDLE && slot->revision == revision) {
-            return slot;
-        }
-        // A NEW REVISION REPLACES THE BYTES, AND THE OLD ENTRY IS PARKED (see releaseLater): a frame that resolved the
-        // previous revision holds THAT entry and may still be recording, so the buffer it copied must outlive it. The
-        // table's share moves to a fresh entry, which is what makes the park's probe count frames and nothing else.
-        if (slot->buffer != VK_NULL_HANDLE) {
-            std::shared_ptr<InstanceStream> previous = std::move(slot);
-            slot                                     = std::make_shared<InstanceStream>();
-            slot->source                             = transforms.values; // the new entry holds the key too
-            const std::weak_ptr<const void> named    = previous;
-            releaseLater(named, [target = this, entry = std::move(previous)]() mutable { target->destroyBuffer(entry->buffer, entry->memory); });
-        }
-        // A FAILED ENTRY WHOSE REVISION MOVED RETRIES on the new bytes (see the struct's `failed`): the flag describes
-        // the revision it was set with, never the buffer in general.
-        slot->failed = false;
-        // THE BYTES ARE THE BUFFER'S, READ WHERE THEY ARE: `Buffer` is single-writer and holds no lock (`G10`, see
-        // `Edit`'s note and ADR-2026-11-26). What makes this upload coherent is the caller's rule - a writer rewrites
-        // the same elements and announces, and does not grow the storage while a frame that reads it is in flight - so
-        // the span below is stable for the copy, and the geometry is never copied twice.
-        const std::span<const float> floats = transforms.values->view();
-        if (floats.empty()) {
+        if (transforms.values == nullptr || transforms.values->empty()) {
             why = vn::String(u8"vk: an instance stream carries no transforms");
-            slot->failed   = true;
-            slot->revision = revision;
             return nullptr;
         }
-        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte*>(floats.data()), floats.size() * sizeof(float));
-        if (!upload(bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, slot->buffer, slot->memory)) {
+        const std::shared_ptr<const StreamEntry> upload = ensureStream(transforms.values);
+        if (upload == nullptr) {
             why = vn::String(u8"vk: an instance stream could not be uploaded");
-            slot->failed   = true;
-            slot->revision = revision;
-            return nullptr;
         }
-        slot->bytes    = bytes.size();
-        slot->revision = revision;
-        ++stream_builds_;
-        stream_bytes_ += slot->bytes;
-        return slot;
-    }
-
-    /**
-     * @brief Withdraws ONE instance stream: the table's entry leaves now, its VkBuffer follows when the device says it
-     *        may.
-     *
-     * @details
-     * - TWO TRIGGERS, ONE BODY: the host's announcement (`releaseStreams`) and the last-share sweep
-     *   (`sweepUnheldInstanceStreams`) both say "this entry is not ours to keep", so both run this - a second
-     *   withdrawal body would be a second answer to when an entry ends.
-     * - THE PARK STILL NAMES THE ENTRY. A frame that borrowed it (`FrameBuilds::borrow`) may still be recording what the
-     *   VkBuffer is bound into, and the parked act's own share is what the park's `use_count` probe counts; detaching
-     *   the handles into a capture with no share would make "nobody else holds it" read the frame's share as zero.
-     * - THE SOURCE SHARE LEAVES WITH THE TABLE. It is the share that kept the host's bytes alive (see InstanceStream),
-     *   so a withdrawal that carried it into the park would extend the lifetime it exists to end - the act keeps the
-     *   ENTRY only because the probe needs an object to count, and the entry dies with the act.
-     *
-     * @param entry The table iterator for the entry this withdraws (erased by this call).
-     * @return true when a live stream was withdrawn; false when the entry held no uploaded buffer.
-     */
-    bool withdrawInstanceStream(InstanceStreamTable::iterator entry)
-    {
-        const std::shared_ptr<InstanceStream> doomed = std::move(entry->second);
-        instance_streams.erase(entry);
-        if (doomed == nullptr || doomed->buffer == VK_NULL_HANDLE) {
-            return false;
-        }
-        ++stream_releases_;
-        const std::weak_ptr<const void> named = doomed;
-        releaseLater(named, [target = this, entry = std::move(doomed)]() { target->destroyBuffer(entry->buffer, entry->memory); });
-        return true;
-    }
-
-    /**
-     * @brief Ends every instance stream whose buffer the host has let go: the entry holds its key, so the cache is the
-     *        one that has to notice it is the last holder.
-     *
-     * @details
-     * - THE CACHE'S SHARE IS THE LAST ONE, and that is observable: a `Buffer` is reached through `intrusive_ptr` (see
-     *   RefCounted), so every holder IS a count - `source->useCount()` reading 1 means this entry and nobody else. A
-     *   frame that is about to record the stream holds the ENTRY (`FrameBuilds::borrow`) and the command holds the
-     *   BUFFER, so a stream a frame names cannot be swept here.
-     * - WHY THE CACHE MUST ASK AT ALL: holding the buffer is what makes the key an identity, and it also makes the
-     *   cache an owner - without this sweep an entry would keep the host's bytes AND a VkBuffer for the session's life,
-     *   which is the leak it replaced made larger. The announcement (`releaseContent(Buffer)`) still ends an entry, and
-     *   remains how a host that KEEPS the buffer says "not resident"; this is the arm for the host that stopped
-     *   holding it - the shape a host that rebuilds its instance buffer every frame has, and has no verb to announce.
-     * - WHERE: a frame's end, once (see ContentCaches::endFrame). A value nobody holds is not a frame's business, but a
-     *   frame's end is where the cache already settles what the host let go, and walking the table there is O(entries).
-     * - WHAT IT DOES NOT COVER: a GEOMETRY entry is withdrawn by the host's announcement only. Its key is a scene
-     *   object whose residency follows the SDK's rows (`graphics-content-lifecycle.md` 2.9), while a `Buffer` is content
-     *   DATA with no row that could declare it gone - so this table is the one that must look at holdings itself. The
-     *   residual is `N11` in `vk-backend.md`.
-     */
-    void sweepUnheldInstanceStreams()
-    {
-        for (auto entry = instance_streams.begin(); entry != instance_streams.end();) {
-            auto next = entry;
-            ++next;
-            const bool held = entry->second != nullptr && entry->second->source != nullptr && entry->second->source->useCount() > 1U;
-            if (!held) {
-                (void)withdrawInstanceStream(entry);
-            }
-            entry = next;
-        }
+        return upload;
     }
 
     /**
@@ -1676,9 +1572,9 @@ struct ContentCaches::Impl {
                            build_why.empty() ? vn::String(u8"vk: the geometry's streams could not be uploaded") : std::move(build_why));
             return false;
         }
-        std::shared_ptr<InstanceStream> instances;
+        std::shared_ptr<const StreamEntry> instances;
         if (instanced) {
-            instances = ensureInstanceStream(command.instance_transforms, build_why);
+            instances = resolveInstanceStream(command.instance_transforms, build_why);
             if (instances == nullptr) {
                 refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                                contentRefusalCode(ContentRefusalCause::InstanceStreamRefused),
@@ -1847,16 +1743,6 @@ struct ContentCaches::Impl {
         streams.clear();
     }
 
-    /** @brief Destroys every uploaded instance stream. */
-    void destroyInstanceStreams() noexcept
-    {
-        for (auto& [buffer, entry] : instance_streams) {
-            (void)buffer;
-            destroyBuffer(entry->buffer, entry->memory);
-        }
-        instance_streams.clear();
-    }
-
     /** @brief Destroys every pipeline. */
     void destroyPipelines() noexcept
     {
@@ -1895,15 +1781,8 @@ struct ContentCaches::Impl {
                 out.stream_bytes_live += entry->bytes;
             }
         }
-        // The instance streams are streams too: a command that read one paid for its bytes and fills a row of the same
-        // ledger (see ResidencyKind::Geometry), so a host release that drops one is visible there like any other.
-        for (const auto& [buffer, entry] : instance_streams) {
-            (void)buffer;
-            if (entry->buffer != VK_NULL_HANDLE) {
-                ++out.streams_live;
-                out.stream_bytes_live += entry->bytes;
-            }
-        }
+        // The uploads are streams too: a command that read one paid for its bytes and fills a row of the same ledger
+        // (see ResidencyKind::Geometry), so a host release that drops one is visible there like any other.
         return out;
     }
 
@@ -1929,7 +1808,6 @@ struct ContentCaches::Impl {
             destroyPrograms();
             destroyGeometries();
             destroyStreams();
-            destroyInstanceStreams();
             if (pipeline_cache != VK_NULL_HANDLE) {
                 table->vkDestroyPipelineCache(device, pipeline_cache, nullptr);
                 pipeline_cache = VK_NULL_HANDLE;
@@ -2505,14 +2383,6 @@ std::size_t ContentCaches::releaseStreams(const void* buffer)
     // THE HOST NAMED BYTES: every upload of this buffer leaves, and every geometry that binds one is re-pointed at a
     // hole (see dropUploads). A frame still recording keeps what it resolved.
     std::size_t dropped = impl->dropUploads(buffer);
-    // AN INSTANCE STREAM IS RELEASED BY THE SAME ANNOUNCEMENT (`releaseContent(Buffer)` names a vertex-or-instance
-    // stream, see RenderDevice): the next draw that reads this buffer uploads it again, exactly like a vertex one.
-    // THE ENTRY LEAVES THE TABLE instead of becoming a placeholder: an entry IS the share of the key it holds (see
-    // InstanceStream), so the only two states of this table are "held" and "absent".
-    const auto instance = impl->instance_streams.find(static_cast<const vn::Buffer<float>*>(buffer));
-    if (instance != impl->instance_streams.end() && impl->withdrawInstanceStream(instance)) {
-        ++dropped;
-    }
     return dropped;
 }
 
@@ -2656,7 +2526,6 @@ void ContentCaches::endFrame(const ContentImages::BatchId batch, const bool comp
         // GEOMETRIES BEFORE STREAMS, because withdrawing a geometry entry drops the bindings that keep its uploads
         // alive: doing it in this order lets a stream whose only reader left be collected in THIS frame end (the
         // report a host reads after the frame then says what it means).
-        impl->sweepUnheldInstanceStreams();
         impl->sweepUnheldGeometries();
         impl->sweepUnheldStreams();
         impl->sweepUnheldPrograms();

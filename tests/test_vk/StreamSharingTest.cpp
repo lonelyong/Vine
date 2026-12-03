@@ -23,6 +23,7 @@
 
 #include <vine/Buffer.hpp>
 #include <vine/String.hpp>
+#include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/FrameDescription.hpp>
@@ -405,6 +406,116 @@ TEST(VkResidencyTest, AShapeEditPaysOnlyForTheBufferThatChanged)
     ASSERT_TRUE(resident.has_value());
     EXPECT_EQ(resident->live, 3U) << "the superseded positions upload stayed resident beside the new one";
     EXPECT_EQ(resident->bytes.value_or(0U), 6048U + 6048U + 3024U);
+
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
+{
+    // T74 B2's qualifier, and the case that needed it. An INSTANCE stream has no binding to hold it - its reader is a
+    // command that lives one frame - so the HOST's own buffer is what keeps it resident (see
+    // `ContentCaches::hostHoldsLiveCopy`). That rule needs one more fact or a regenerating host leaks: a command always
+    // reads the revision the buffer has NOW, so an older copy of a buffer nobody binds can never be asked for again. The
+    // witness: five edits, five frames, ONE instance upload - not one per revision.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    // The engine's own unlit program declares the instance matrix (locations 12-15) under its instanced variant, so a
+    // command that carries `instance_transforms` compiles the shape this case measures.
+    const intrusive_ptr<ShaderProgram> program = vn::graphics::unlitForwardProgram();
+    ASSERT_NE(program, nullptr);
+    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+
+    // A TRIANGLE WITH POSITIONS AND NORMALS: the forward vertex stage reads both, so both are streamed.
+    auto geometry = intrusive_ptr<Geometry>(new Geometry());
+    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+      -0.5F,
+      -0.5F,
+      0.5F,
+      0.5F,
+      -0.5F,
+      0.5F,
+      0.0F,
+      0.5F,
+      0.5F,
+    })));
+    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(9U, 0.0F))));
+    Primitive primitive;
+    primitive.topology = Topology::Triangles;
+    primitive.indices =
+        Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0U, 1U, 2U })));
+    geometry->clearPrimitives();
+    geometry->addPrimitive(primitive);
+    geometry->bumpRevision();
+
+    // ONE INSTANCE MATRIX, and the command that reads it. `first_instance` / `instance_count` are draw arguments, so the
+    // upload serves every draw that names the buffer.
+    auto       instances      = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+      1.0F,
+      0.0F,
+      0.0F,
+      0.0F,
+      0.0F,
+      1.0F,
+      0.0F,
+      0.0F,
+      0.0F,
+      0.0F,
+      1.0F,
+      0.0F,
+      0.0F,
+      0.0F,
+      0.0F,
+      1.0F,
+    }));
+    const auto instancedFrame = [&]() {
+        DrawItem command(geometry, material, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        command.instance_transforms  = vn::BufferSlice<float>::whole(instances);
+        command.first_instance       = 0U;
+        command.instance_count       = 1U;
+
+        auto commands = std::make_shared<std::vector<DrawItem>>();
+        commands->push_back(std::move(command));
+
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = commands;
+        return drawingFrame(target.get(), std::move(draw));
+    };
+
+    ASSERT_EQ(backend->executeFrame(instancedFrame()), PresentOutcome::Skipped);
+    ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    const std::optional<ResidencyRow> opened = rowOf(backend->frameReport(), ResidencyKind::Geometry);
+    ASSERT_TRUE(opened.has_value());
+    ASSERT_EQ(opened->live, 4U) << "positions, normals, indices and the instance stream";
+    const std::uint64_t instance_bytes = opened->bytes.value_or(0U) - (36U + 36U + 12U);
+    ASSERT_EQ(instance_bytes, 64U) << "the instance matrix is one 16-float upload";
+
+    // FIVE EDITS, FIVE FRAMES: every frame announces a new revision of the SAME buffer, so every frame uploads it once.
+    for (int edit_index = 0; edit_index < 5; ++edit_index) {
+        {
+            auto         edit   = instances->edit();
+            float* const values = edit.data();
+            values[12]          = 0.1F * static_cast<float>(edit_index); // the translation column moves: new bytes
+        }
+        ASSERT_EQ(backend->executeFrame(instancedFrame()), PresentOutcome::Skipped);
+        const FrameReport edited = backend->frameReport();
+        ASSERT_TRUE(edited.uploads.has_value());
+        EXPECT_EQ(edited.uploads->stream_uploads, 1U) << "an edit of the instance buffer uploaded something else too";
+        const std::optional<ResidencyRow> resident = rowOf(edited, ResidencyKind::Geometry);
+        ASSERT_TRUE(resident.has_value());
+        EXPECT_EQ(resident->live, 4U) << "the superseded instance revision stayed resident beside the new one";
+        EXPECT_EQ(resident->bytes.value_or(0U), 36U + 36U + 12U + 64U);
+    }
 
     backend->shutdown();
 }
