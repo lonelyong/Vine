@@ -901,7 +901,7 @@ PlanResult RenderEngine::applyPlan(const Plan& plan)
     return applyPlan(plan, nullptr);
 }
 
-PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner)
+PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope)
 {
     const auto keep                                     = self();
     // THE SHAPE IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
@@ -914,7 +914,7 @@ PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner)
         refused.refusal = PlanRefusal::Busy;
         return refused;
     }
-    return shape_->applyPlan(plan, owner, device_.get());
+    return shape_->applyPlan(plan, owner, scope, device_.get());
 }
 
 bool RenderEngine::releaseContent(raw_ptr<const Object> content)

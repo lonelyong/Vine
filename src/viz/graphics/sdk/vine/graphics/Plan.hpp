@@ -73,6 +73,24 @@ enum class PlanRefusal : std::uint8_t
 };
 
 /**
+ * @brief What a SCOPED apply does with the rows of its scope that the plan does not name.
+ *
+ * @details
+ * - #Merge is the upsert: a scoped plan states what this contributor draws, so a row it does not name is somebody
+ *   else's business (or its own row from an earlier statement) and stays.
+ * - #Replace is the restatement: @p owner's rows become EXACTLY the plan's rows, so a pass the new shape no longer
+ *   states is removed from the frame. This is what a recipe change needs - without it a rebuild that drops an overlay
+ *   leaves the old pass drawing (backlog `T95`).
+ * - It has no meaning without an owner: the whole-session form always replaces (a pass the plan omits is removed),
+ *   which is stated once in `applyPlan`'s contract instead of being asked of the caller twice.
+ */
+enum class PlanScope : std::uint8_t
+{
+    Merge,   // Upsert this owner's rows; every other row of the scope stays.
+    Replace, // This owner's rows become exactly the plan's rows (the rest of that scope is removed).
+};
+
+/**
  * @brief What one applyPlan() call answered: the shape is applied, the shape is invalid, or it was refused.
  *
  * @details

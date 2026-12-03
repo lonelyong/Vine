@@ -870,8 +870,11 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   a host's overlay), and each states its own rows. A scoped apply resolves the plan against the rows @p owner
      *   already has: a name it already owns is updated IN PLACE (the node, and every backend state keyed by it,
      *   survives), a name it does not own is ADDED, and every row owned by someone else is left exactly as it is.
-     * - IT DOES NOT REMOVE: a scoped plan states what this contributor draws, not what the session is. Removal is
-     *   either the whole-session form above or the owner going away (see RenderEngine::removePassesOwnedBy).
+     * - WHAT IT DOES WITH THE ROWS IT NO LONGER NAMES is @p scope's answer (`PlanScope`): #PlanScope::Merge leaves
+     *   them (a scoped plan states what this contributor draws, not what the session is), #PlanScope::Replace removes
+     *   them, so this scope's rows become exactly the plan's rows - which is what a rebuild needs (a recipe that drops
+     *   an overlay must leave no pass drawing it, backlog `T95`). Removal of a whole owner is still
+     *   RenderEngine::removePassesOwnedBy (a destructor's take-back).
      * - A NAME ANOTHER OWNER HAS IS REFUSED (`DuplicatePassName`): one table, one row per name, so a scoped plan
      *   cannot take a pass somebody else draws.
      *
@@ -881,9 +884,11 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *
      * @param plan  The rows this contributor states (name = identity, as in the whole-session form).
      * @param owner The contributor the rows belong to (an identity; null means the whole session, see above).
+     * @param scope What to do with this owner's rows the plan does not name (see PlanScope; meaningless without an
+     *              owner, where the whole-session form always replaces).
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope = PlanScope::Merge);
 
     /**
      * @brief Finds the registered pass whose name is @p name.

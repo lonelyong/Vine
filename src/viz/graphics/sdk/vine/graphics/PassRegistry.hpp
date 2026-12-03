@@ -111,10 +111,12 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @param plan  The rows this contributor states.
      * @param owner The contributor the rows belong to.
+     * @param scope What to do with this owner's rows the plan does not name (see PlanScope): a chain states its WHOLE
+     *              row set, so it passes #PlanScope::Replace - a row it no longer states leaves the frame.
      * @return What the call did (see PlanResult); a handle whose engine is gone answers
      *         `Refused` with `PlanRefusal::EngineGone`.
      */
-    [[nodiscard]] PlanResult apply(const Plan& plan, const void* owner);
+    [[nodiscard]] PlanResult apply(const Plan& plan, const void* owner, PlanScope scope = PlanScope::Merge);
 
     /**
      * @brief Finds the registered pass whose name is @p name.

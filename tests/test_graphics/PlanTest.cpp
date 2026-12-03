@@ -312,6 +312,50 @@ TEST(PlanTest, ARenamedPassLeavesExactlyTheDeclaredNames)
 }
 
 /*
+ * @brief A SCOPED replace speaks for its own rows: a name it drops leaves the frame, a sibling's row does not (T95).
+ *
+ * This is the removal half a rebuild needs. A scoped MERGE is an upsert - "not in my plan" there means "not mine" - so
+ * a chain whose recipe no longer declares a pass would leave it drawing behind the picture. Replace makes this scope's
+ * rows exactly the plan's rows, and it must not reach into anybody else's.
+ */
+TEST(PlanTest, AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose)
+{
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto camera = vn::make_intrusive<Camera>();
+
+    int mine   = 0; // stands in for a chain / a view
+    int theirs = 0; // stands in for another contributor on the same engine
+
+    Plan first;
+    first.passes.push_back(namedPass(u8"a", colourTarget(), 0, camera));
+    first.passes.push_back(namedPass(u8"b", colourTarget(), 10, camera));
+    ASSERT_TRUE(engine->applyPlan(first, &mine, PlanScope::Replace).applied());
+
+    Plan sibling;
+    sibling.passes.push_back(namedPass(u8"host", colourTarget(), 20, camera));
+    ASSERT_TRUE(engine->applyPlan(sibling, &theirs, PlanScope::Merge).applied());
+
+    const raw_ptr<RenderPass> a_before = engine->pass(u8"a");
+    ASSERT_NE(a_before, nullptr);
+
+    // A MERGE that omits "b" is an upsert: the row belongs to "not mine", so it stays.
+    Plan fewer;
+    fewer.passes.push_back(namedPass(u8"a", colourTarget(), 0, camera));
+    ASSERT_TRUE(engine->applyPlan(fewer, &mine, PlanScope::Merge).applied());
+    EXPECT_NE(engine->pass(u8"b"), nullptr) << "a scoped MERGE never speaks for the rows it does not name";
+
+    // THE REPLACE: this scope's rows become the plan's rows.
+    ASSERT_TRUE(engine->applyPlan(fewer, &mine, PlanScope::Replace).applied());
+    EXPECT_EQ(engine->pass(u8"b"), nullptr) << "a row the new shape no longer states leaves the frame";
+    EXPECT_EQ(engine->pass(u8"a"), a_before) << "the row it keeps is the same node (the backend state keyed by it survives)";
+    EXPECT_NE(engine->pass(u8"host"), nullptr) << "another contributor's row is not this scope's to remove";
+}
+
+/*
  * @brief A changed target under an UNCHANGED name is an update in place - same node, same backend state.
  *
  * P7's failure mode is the opposite: "same name, different content" read as remove + add, which throws away the

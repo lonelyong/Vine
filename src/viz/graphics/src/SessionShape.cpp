@@ -158,7 +158,7 @@ FrameTable SessionShape::frameTable(std::span<const PassCost> answered) const
     return table;
 }
 
-PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, RenderBackend* device)
+PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device)
 {
     // The host's own bindings serve names too (see RenderEngine::publish), so validation must know them or it would
     // refuse a plan that reads a picture the host hands in. A SCOPED plan also reads names its siblings publish: those
@@ -193,21 +193,25 @@ PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, RenderBa
         return result;
     }
 
-    applyPlanRows(plan, owner, device);
+    applyPlanRows(plan, owner, scope, device);
     return result;
 }
 
-void SessionShape::applyPlanRows(const Plan& plan, const void* owner, RenderBackend* device)
+void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device)
 {
     // PHASE 1 - REMOVE what the plan no longer names. Collected first: removePass() mutates the table and releases
     // backend state, so it must run once per pass and never while the table is being walked.
     //
-    // ONLY THE WHOLE-SESSION FORM REMOVES: a scoped plan states one contributor's rows and never speaks for the
-    // session, so "not in my plan" there means "not mine", not "gone" (see RenderEngine::applyPlan's note).
+    // WHOSE ROWS ARE SPEAKING: the whole-session form speaks for every row and always replaces; a scoped plan speaks
+    // for its owner's rows only, and removes them only when it states a REPLACE - a MERGE plan's "not in my plan"
+    // means "not mine", never "gone" (see PlanScope).
     std::vector<raw_ptr<RenderPass>> doomed;
     for (const Slot& slot : slots_) {
-        if (slot.pass == nullptr || owner != nullptr) {
-            continue; // a scoped plan states rows; it never speaks for the session
+        if (slot.pass == nullptr) {
+            continue;
+        }
+        if (owner != nullptr && (scope == PlanScope::Merge || slot.owner != owner)) {
+            continue;
         }
         const String name  = slot.pass->name();
         const bool   named = std::any_of(plan.passes.begin(), plan.passes.end(), [&name](const PassDesc& desc) { return desc.name == name; });

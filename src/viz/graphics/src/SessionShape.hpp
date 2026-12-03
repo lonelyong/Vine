@@ -162,7 +162,7 @@ class SessionShape {
      * @param device Device to tell about released backend state / an owned target (may be null).
      * @return What the call did (applied, invalid with every problem).
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, RenderBackend* device);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device);
 
     /** @brief Rebinds which scene a registered pass renders (the declaration's one storage). */
     bool bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content);
@@ -329,7 +329,7 @@ class SessionShape {
     [[nodiscard]] intrusive_ptr<RenderPass> makePassNode(const PassDesc& desc);
 
     /** @brief Applies a plan that has already been validated (update, add, remove, re-order). */
-    void applyPlanRows(const Plan& plan, const void* owner, RenderBackend* device);
+    void applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device);
 
     /** @brief Drops one registered pass and releases what the backend retained for it. */
     void removePass(raw_ptr<RenderPass> pass, RenderBackend* device);

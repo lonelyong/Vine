@@ -421,7 +421,10 @@ bool PassChain::commit(const PassDesc* replacement, std::size_t replace_index)
     for (std::size_t index = 0; index < rows_.size(); ++index) {
         plan.passes.push_back(replacement != nullptr && index == replace_index ? *replacement : rows_[index].declaration);
     }
-    const PlanResult result = registry_.apply(plan, scope_);
+    // THE CHAIN'S ROWS ARE THE SHAPE IT STATES (`PlanScope::Replace`): a declaration this chain no longer has leaves
+    // the frame with it. A MERGE here would keep a pass nobody states any more - which is what a rebuilt chain looked
+    // like before `T95` gave the engine the removal half.
+    const PlanResult result = registry_.apply(plan, scope_, PlanScope::Replace);
     if (!result.applied()) {
         for (const PlanProblem& problem : result.problems) {
             diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning,

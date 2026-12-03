@@ -16,10 +16,10 @@ bool PassRegistry::isValid() const noexcept
     return engine_.get() != nullptr;
 }
 
-PlanResult PassRegistry::apply(const Plan& plan, const void* owner)
+PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope scope)
 {
     if (raw_ptr<RenderEngine> engine = engine_.get()) {
-        return engine->applyPlan(plan, owner);
+        return engine->applyPlan(plan, owner, scope);
     }
     PlanResult refused;
     refused.outcome = PlanResult::Outcome::Refused;
