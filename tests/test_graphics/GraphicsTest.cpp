@@ -66,6 +66,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -13809,6 +13811,105 @@ TEST(RenderEngineTest, AThrowingEngineHalfIsAnsweredInsteadOfKillingTheThread)
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Failed);
     EXPECT_EQ(engine->frameResult().present, PresentOutcome::Failed);
     EXPECT_NE(failureReport(reported), nullptr) << "the threaded frame reported the same failure";
+}
+
+namespace
+{
+
+/**
+ * @brief Something whose DEATH is observable: the sink closure that captures it is owned by the engine's diagnostics
+ *        route, so the last copy goes away with the engine (`G11`: the test waits on the fact, not on a sleep).
+ */
+struct EngineDeath {
+    std::promise<void> promise;
+
+    ~EngineDeath()
+    {
+        promise.set_value();
+    }
+};
+
+} // namespace
+
+/**
+ * @brief A host that releases its LAST reference from the frame's own thread: the engine is torn down AFTER the frame,
+ *        not underneath it (review 42 `F3`, design `graphics-threading.md` 2.21).
+ *
+ * The sink runs on the frame thread, inside the frame's engine half - the exact shape of the vk backend's lost-device
+ * report reaching a host that decides to drop the engine. Before the interval held the engine, the destructor ran
+ * there, the teardown was refused, and the process died on a joinable thread with a message about the join rather than
+ * about the engine being destroyed from its own frame. Now the frame's own reference is the last one, and it dies at
+ * the end of the job - after the answer was published.
+ */
+TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame)
+{
+    auto backend = intrusive_ptr<ThrowingFrameBackend>(new ThrowingFrameBackend());
+    // THE HOST'S ONLY OWNER, reached from the sink: where a real host's reference lives.
+    auto holder  = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
+    (*holder)->setDevice(backend);
+    ASSERT_TRUE((*holder)->initialize());
+
+    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
+    auto camera = intrusive_ptr<Camera>(new Camera());
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.camera  = camera;
+    pass_desc.content = scene;
+    (void)vn::test::applyPassForTest(**holder, std::move(pass_desc), 0);
+    ASSERT_TRUE((*holder)->setFrameThreading(FrameThreading::EngineThread).applied());
+
+    auto              death     = std::make_shared<EngineDeath>();
+    std::future<void> torn_down = death->promise.get_future();
+    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) {
+        // The host gives up its last reference ON THE FRAME THREAD. The frame's own reference keeps the engine whole
+        // until its job ends, so this returns with a live engine on the stack above it.
+        holder->reset();
+    });
+    death.reset(); // the engine's route is the only owner now, so its death is the wait below
+
+    ASSERT_TRUE((*holder)->frame().submitted());
+    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
+        << "the engine was torn down after its frame instead of leaving a joinable thread behind";
+    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
+}
+
+/**
+ * @brief The same release with no thread at all: the sink runs on the caller's thread, inside `frame()`, and the
+ *        engine dies when that call is over - not during the report that released it.
+ */
+TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns)
+{
+    auto backend = intrusive_ptr<ThrowingFrameBackend>(new ThrowingFrameBackend());
+    auto holder  = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
+    (*holder)->setDevice(backend);
+    ASSERT_TRUE((*holder)->initialize());
+
+    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
+    auto camera = intrusive_ptr<Camera>(new Camera());
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.camera  = camera;
+    pass_desc.content = scene;
+    (void)vn::test::applyPassForTest(**holder, std::move(pass_desc), 0);
+
+    auto              death     = std::make_shared<EngineDeath>();
+    std::future<void> torn_down = death->promise.get_future();
+    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) {
+        // THE REPORT IS NOT THE END OF THE CALL: the failure path still publishes the frame's answer after the sink
+        // returns, so destroying the engine here would be a use-after-free. It waits for the reference the interval
+        // itself holds.
+        holder->reset();
+    });
+    death.reset();
+
+    ASSERT_TRUE((*holder)->frame().ran());
+    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
+        << "the engine died when frame() was over, and the report that released it ran to its end";
+    EXPECT_EQ(holder->get(), nullptr);
 }
 
 TEST(RenderEngineTest, AThrowingSinkStillLeavesTheFrameAnswered)

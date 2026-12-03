@@ -69,6 +69,11 @@ FramePump::Build::Refusal FramePump::takeInterval() noexcept
     // driver. A claim that WINS on the engine thread is the same self-wait one step later (`waitIdle` would wait for
     // the job this thread is inside), so it is refused here, before anything reads a slot - which is what lets
     // `frame()` / `prepare()` / `setThreaded()` state the rule once, in the class that owns the thread.
+    //
+    // AND IT STAYS A REFUSAL FOR EVERY ENTRY, because no host code runs on the engine thread outside a recorded half:
+    // the one thing that happens there after the answer is the ENGINE'S OWN TEARDOWN, and that does not ask for the
+    // interval at all (see RenderEngine::teardown - a destructor cannot be refused, so it does not call a refusable
+    // verb; `G4`).
     if (!claimInterval()) {
         return s_building_ == this ? Build::Refusal::Reentrant : Build::Refusal::Concurrent;
     }

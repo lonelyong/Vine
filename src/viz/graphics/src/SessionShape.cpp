@@ -290,14 +290,14 @@ raw_ptr<Scene> SessionShape::contentOf(raw_ptr<RenderPass> pass) const
     return nullptr;
 }
 
-void SessionShape::removePassesOwnedBy(const void* owner, RenderBackend* device) noexcept
+void SessionShape::removePassesOwnedBy(const void* owner, RenderBackend* device)
 {
     // EVERY row of that owner: the bound is the ticket not handed out yet, so every row that exists now is inside
     // it. (A deferred take-back passes the ticket it recorded when it was asked, see applyDeferredTakeBacks.)
     removeOwnedRows(owner, next_registration_, device);
 }
 
-void SessionShape::deferTakeBack(const void* owner) noexcept
+void SessionShape::deferTakeBack(const void* owner)
 {
     if (owner == nullptr) {
         return; // unowned passes belong to whoever added them; no chain can take them back
@@ -323,7 +323,7 @@ void SessionShape::applyDeferredTakeBacks(RenderBackend* device)
     }
 }
 
-void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, RenderBackend* device) noexcept
+void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, RenderBackend* device)
 {
     if (owner == nullptr) {
         return; // unowned passes belong to whoever added them; no chain can take them back

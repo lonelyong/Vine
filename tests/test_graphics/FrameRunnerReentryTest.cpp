@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <memory>
 
 #include "FrameRunner.hpp"
 
@@ -56,6 +57,39 @@ TEST(FrameRunnerReentryTest, AStopAskedFromTheFrameThreadLeavesTheJoinToAnotherT
     runner.stop(); // the join, from a thread that is not the frame thread
     EXPECT_FALSE(runner.busy());
     runner.stop(); // idempotent
+}
+
+TEST(FrameRunnerReentryTest, AHandleReleasedOnTheFrameThreadDetachesInsteadOfTerminating)
+{
+    // A FRAME INTERVAL HOLDS ITS ENGINE ALIVE, so the engine's LAST reference can be released by the job itself (design
+    // graphics-threading.md 2.21). The handle is then destroyed on the very thread it drives - and a joinable
+    // `std::thread` destructor is a `std::terminate`, which is what a teardown from its own frame used to be. The
+    // answer is a DETACH: the loop owns the handshake block, so it still clears the request and wakes its waiter, and
+    // then leaves on its own terms.
+    std::promise<void> handed_over;
+    std::future<void>  handed_over_future = handed_over.get_future();
+    std::promise<void> job_done;
+    std::future<void>  job_finished = job_done.get_future();
+    auto               runner       = std::make_shared<FrameRunner>(RunnerMode::Threaded);
+
+    std::atomic<bool> destroyed_inside{ false };
+    std::atomic<bool> woken_after{ false };
+    runner->submit([&]() {
+        // THE HAND-OVER HAS RETURNED before anything is destroyed, so this test cannot race `submit`'s own last
+        // statement (a real interval has the same ordering: the frame is released long after its call returned).
+        handed_over_future.wait();
+        runner.reset(); // THE LAST HANDLE: `~FrameRunner` runs here, on the frame thread
+        destroyed_inside = true;
+        job_done.set_value();
+        woken_after = true;
+    });
+    handed_over.set_value();
+
+    EXPECT_EQ(job_finished.wait_for(std::chrono::seconds(5)), std::future_status::ready)
+        << "the job ran to its end after destroying the runner it was running on";
+    EXPECT_TRUE(destroyed_inside.load()) << "the destruction really happened on the frame thread";
+    EXPECT_TRUE(woken_after.load()) << "the loop's own epilogue (request cleared, waiter woken) still ran";
+    EXPECT_EQ(runner, nullptr);
 }
 
 TEST(FrameRunnerReentryTest, ARunnerAStopHasLeftRunsTheNextJobOnTheCaller)

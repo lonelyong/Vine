@@ -45,6 +45,17 @@ enum class RunnerMode : std::uint8_t
  *   which the answer says "the thread" while the job runs here, and a `stop()` asked from the frame thread itself
  *   makes the runner inline BEFORE it returns (the loop can no longer take a job, even though the thread still has
  *   to be joined by somebody).
+ * - THE HANDSHAKE OUTLIVES THE HANDLE (`G10`): every fact a job's completion is decided on - the mutex, both
+ *   condition variables, the request, the counters, the phase - lives in ONE block the loop and the handle share.
+ *   A frame interval may hold the engine alive (see `RenderEngine`), so the last owner of the engine can be released
+ *   BY THE JOB ITSELF: the handle is then destroyed on the very thread it drives, and the loop still has to run its
+ *   own epilogue (`has_request` cleared, the waiter woken) and leave. The block is what makes that state an ordinary
+ *   one instead of a use-after-free.
+ * - A THREAD CANNOT JOIN ITSELF, SO IT DETACHES (`G4`): `~FrameRunner` on the runner's own thread detaches after
+ *   `stop()` has asked the loop to leave. The thread then finishes its last job, clears the handshake and exits,
+ *   owning the block of its own until its last statement - which is a defined state, not the `std::terminate` a
+ *   joinable `std::thread` destructor used to produce. Every other thread still JOINS (see `stop`): a teardown that
+ *   returns from anywhere else has the thread gone.
  *
  * @warning Every call may block: `submit` until the previous job finished, `wait` until this one does. Nothing here is
  * reentrant, and the job itself is single-threaded by contract: what it touches is touched by the engine thread and
@@ -61,7 +72,13 @@ class FrameRunner {
      */
     explicit FrameRunner(RunnerMode mode = RunnerMode::Threaded);
 
-    /** @brief Stops the engine thread (if any) and joins it. */
+    /** @brief Stops the engine thread (if any) and joins it.
+     *
+     * @details
+     * - RELEASED ON THE THREAD IT DRIVES it asks the loop to leave and DETACHES: a thread cannot join itself, and the
+     *   loop keeps the handshake block alive until its last statement (see the class's ownership note). Every other
+     *   thread joins, so a teardown that returns has the thread gone.
+     */
     ~FrameRunner();
 
     FrameRunner(const FrameRunner&)            = delete;
@@ -175,10 +192,31 @@ class FrameRunner {
         Stopped,  ///< The thread was joined: an inline runner from here on.
     };
 
+    /// The handshake the HANDLE and the LOOP share: everything a job's completion is decided on (see the class's
+    /// ownership note). Owned by whichever of the two is still running.
+    struct Loop {
+        /// WHERE THE THREAD IS IN ITS LIFE (`G1`: one fact, not `live_` plus `stopping_`). ATOMIC, because its
+        /// readers are not its writer: a caller that only WAITS (`wait` / `waitIdle`, and the pump's `waitForFrame`
+        /// from any thread) asks while another thread may be inside `stop()`.
+        std::atomic<State> state{ State::Inline };
+        /// The frame thread's id, taken once at start: what onRunnerThread compares against.
+        std::thread::id         thread_id{};
+        mutable std::mutex      mutex;
+        std::condition_variable wake; ///< Engine thread: a job arrived, or the runner is stopping.
+        std::condition_variable done; ///< Caller: the job in flight finished.
+        Job                     request;
+        bool                    has_request{ false }; ///< A job was handed over and has not finished.
+        std::uint64_t           frames{ 0 };
+        std::uint64_t           failures{ 0 }; ///< Jobs that threw (see failures).
+    };
+
     /**
      * @brief The engine thread's body: wait for a job, run it, tell the waiter it is done.
+     *
+     * @param state The handshake block, taken by the loop itself: the loop must be able to finish after the handle
+     *              that started it is gone (see the class's ownership note).
      */
-    void loop();
+    static void loop(std::shared_ptr<Loop> state);
 
     /**
      * @brief Runs a job on the calling thread and counts it (the inline path).
@@ -186,21 +224,12 @@ class FrameRunner {
     void runHere(const Job& job);
 
   private:
-    RunnerMode              mode_;
-    std::thread             thread_;
-    /// The frame thread's id, taken once at start: what onRunnerThread compares against.
-    std::thread::id         thread_id_{};
-    /// WHERE THE THREAD IS IN ITS LIFE (`G1`: one fact, not `live_` plus `stopping_`). ATOMIC, because its readers are
-    /// not its writer: a caller that only WAITS (`wait` / `waitIdle`, and the pump's `waitForFrame` from any thread)
-    /// asks while another thread may be inside `stop()`, and reading `thread_.joinable()` there would race the join.
-    std::atomic<State>      state_{ State::Inline };
-    mutable std::mutex      mutex_;
-    std::condition_variable wake_; ///< Engine thread: a job arrived, or the runner is stopping.
-    std::condition_variable done_; ///< Caller: the job in flight finished.
-    Job                     request_;
-    bool                    has_request_{ false }; ///< A job was handed over and has not finished.
-    std::uint64_t           frames_{ 0 };
-    std::uint64_t           failures_{ 0 }; ///< Jobs that threw (see failures).
+    RunnerMode mode_;
+    /// The handshake (see the class's ownership note): shared, because the loop may outlive this handle.
+    std::shared_ptr<Loop> loop_;
+    /// The thread this handle started; joined by `stop()` from any other thread, detached here when this handle is
+    /// destroyed on that thread (see ~FrameRunner).
+    std::thread thread_;
 };
 
 } // namespace detail

@@ -57,7 +57,15 @@ Lease<RenderEngine> RenderEngine::lease() noexcept
 
 RenderEngine::~RenderEngine()
 {
-    shutdown();
+    // A DESTRUCTOR CANNOT BE REFUSED, SO IT DOES NOT CALL A REFUSABLE VERB (`G4`): `shutdown()` answers a HOST - it
+    // reports why it tore nothing down and leaves the engine whole - and a destructor has no answer to give and no
+    // later call to retry with. It also never needs one: THE ENTRIES THAT RUN HOST CODE FOR A FRAME HOLD A REFERENCE
+    // (see frame / prepare, `graphics-threading.md` 2.21), so a host that releases its last one from a hook or a sink
+    // destroys the engine AFTER that verb returned, and the engine half's own reference dies at the end of its job,
+    // after the answer was published. The interval is therefore free here, and the teardown runs - on whichever
+    // thread released the last reference, which is `FrameRunner`'s business to survive (it is the thread the job
+    // ran on; see its ownership note).
+    teardown();
     // The area is the SURFACE LEDGER's (createArea), and the ledger outlives this destructor's body by design: the area
     // is released while the engine is still an object, its lease reads empty, and a host still holding a handle keeps
     // a surface whose engine is gone rather than a dangling one.
@@ -266,7 +274,11 @@ void RenderEngine::shutdown()
         return;
     }
     shutdown_episode_.rearm();
+    teardown();
+}
 
+void RenderEngine::teardown()
+{
     // THE ANSWER IN FLIGHT IS FINISHED FIRST, then the thread goes: a frame still executing while this call hands the
     // device back would touch objects its creator may already own (design F10 / N11), and the thread is joined, never
     // detached.
@@ -335,6 +347,14 @@ PrepareReport RenderEngine::prepare()
         return PrepareReport{ PrepareReport::Outcome::NotReady, EngineNotReadyReason::NotInitialized };
     }
 
+    // THE INTERVAL HOLDS THE ENGINE ALIVE (design `graphics-threading.md` 2.21): the compile below runs host code - a
+    // pass' `describe`, a frame hook, and the report a diagnostic sink watches - and a host may release its last
+    // reference from any of them. Destruction must not land inside a frame: the teardown would have to wait for the
+    // work this call is inside, which is exactly what a thread cannot do for itself. So the interval takes a
+    // reference of its own, declared BEFORE the build guard so it is released AFTER it - the teardown always finds
+    // the interval free, whichever of the two the host released last.
+    const intrusive_ptr<RenderEngine> keep(this);
+
     // A REQUEST FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT WAITED OUT: the frame in flight IS the caller (a
     // hook or a diagnostic sink driving the same engine), so `waitIdle` below would be the thread waiting for itself.
     // The refusal is the pump's now (see FramePump::takeInterval), which is the class that owns the thread: it answers
@@ -392,6 +412,15 @@ FrameCallOutcome RenderEngine::frame()
         return FrameCallOutcome{ FrameCallOutcome::Status::NotReady, EngineNotReadyReason::NotInitialized };
     }
 
+    // THE INTERVAL HOLDS THE ENGINE ALIVE (design `graphics-threading.md` 2.21): everything below runs host code - a
+    // pass' `describe`, a frame hook, and the report a diagnostic sink watches - and a host may release its last
+    // reference from any of them. Destruction must not land inside a frame: the teardown would have to wait for the
+    // job this call is inside, and a thread cannot wait for itself. So the interval takes a reference of its own:
+    // here it covers the content half, and the job below takes another for the engine half. `keep` is declared
+    // BEFORE the build guard so it is released AFTER it - and after `submit` has handed the frame over, so the
+    // teardown always finds the interval free (see FramePump::takeInterval).
+    const intrusive_ptr<RenderEngine> keep(this);
+
     // A FRAME ASKED FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT QUEUED: the content half is built on the
     // caller's thread and `beginFrame` waits for the frame in flight, which - on the frame thread - is the caller
     // itself. The pump owns that answer (see FramePump::takeInterval), because it is the class that knows where the
@@ -430,7 +459,11 @@ FrameCallOutcome RenderEngine::frame()
         return FrameCallOutcome{ FrameCallOutcome::Status::Ran };
     }
     detail::EngineFrame* const submitted = &next;
-    pump_->submit([this, submitted]() { answerEngineHalf(*submitted); });
+    // THE JOB OWNS A REFERENCE TOO (see `keep` above): the engine half is the last half of the interval, and a host
+    // may release its last reference from a diagnostic sink watching it - the frame the job is answering must not be
+    // torn down underneath the job. The reference dies with the job, after the answer was published, so the teardown
+    // lands at a moment the interval is free (`FramePump::takeInterval`).
+    pump_->submit([keep, this, submitted]() { answerEngineHalf(*submitted); });
     return FrameCallOutcome{ FrameCallOutcome::Status::Submitted };
 }
 
@@ -824,7 +857,7 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const
     return std::nullopt;
 }
 
-void RenderEngine::removePassesOwnedBy(const void* owner) noexcept
+void RenderEngine::removePassesOwnedBy(const void* owner)
 {
     // A TAKE-BACK IS THE ONE SHAPE CHANGE ITS CALLER CANNOT RETRY (review 19 Z22): a destructor asks for it
     // (`~PassChain`, `~SceneView`) and there is no later call. So it is never REFUSED - between frames it is applied

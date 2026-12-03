@@ -490,10 +490,14 @@ There is exactly one answer to "when does this copy expire": the publication val
   the drain holds it only across the swap and releases backend state after it, as `FrameResources` releases a transient
   after `tables_mutex_`.
 - **Cost**: one lock-guarded vector append per dead owner (2.8 ns uncontended, the same plain mutex C22 / C23 use) and
-  one `swap` per frame, empty in the steady state.
+  one `swap` per frame, empty in the steady state. THE APPEND CAN ALLOCATE, and the declarations say so: the record
+  count is the host's number of dead owners during one frame, so there is no table capacity a fixed buffer could state,
+  and `deferTakeBack` / `removePassesOwnedBy` therefore claim no `noexcept` (review 42 `F4`). The caller is a
+  destructor, so memory exhaustion still terminates - that is the stated cost of never dropping a take-back (review 19
+  `Z22`), not a `noexcept` that hides it.
 - **Boundary**: `applyPlan` and `bindPassContent` stay refusals - they are retryable, and the refusal is what tells the
   host to wait. Nothing ELSE becomes deferred: the take-back is the only ask whose caller is a destructor.
-- **Acceptance**: T44.
+- **Acceptance**: T44, and `ChainRegistrationTest`'s two `static_assert`s on the declarations.
 
 ### 2.20 A teardown is an interval entry, and a runner says where a job will run (`G1` / `G4` / `G10`)
 
@@ -532,6 +536,43 @@ There is exactly one answer to "when does this copy expire": the publication val
 - **Boundary**: the engine decides `Ran` / `Submitted` from `threaded()` before handing the frame over, and a mode
   change cannot land between the two decisions (2.17's interval).
 - **Acceptance**: T45.
+
+### 2.21 The interval owns the engine, and a thread handle may be released by its own thread (`G4` / `G10`)
+
+- **What it is**: two ownership facts that together remove "destroyed from inside its own frame" as a state:
+  - **a frame interval holds a reference to its engine**. `RenderEngine::frame()` and `prepare()` take an
+    `intrusive_ptr<RenderEngine>` of their own on entry (before the build guard, so it is released after it), and the
+    job handed to the frame thread carries one too. The engine is therefore alive for the whole interval, and a host
+    MAY release its last reference from a hook, a pass' `describe` or a diagnostic sink: destruction is deferred to
+    the end of the half that is running - the return of `frame()` / `prepare()`, or the end of the job.
+  - **the runner's handshake outlives its handle, and a handle released on its own thread DETACHES**. Every fact a
+    job's completion is decided on (mutex, both condition variables, the request, the counters, the phase) lives in
+    one block the loop and the handle share. `~FrameRunner` on the runner's own thread asks the loop to leave and
+    detaches; every other thread still joins.
+- **Why**: the defect (review 42 `F3`) was a destructor calling a verb that could refuse it. `~RenderEngine` called
+  `shutdown()`, which answers `engine.shutdown.refused_from_frame` from the frame's own thread - and the destructor
+  then went on to release the driver, remove the diagnostics route and destroy the pump while the frame's engine half
+  was using all three. The process died on `~std::thread` with "a joinable thread", a message about the join rather
+  than about the engine being destroyed from its own frame.
+- **Why this shape and not an abort** (`G4`, "fix the cause"): a destructor reporting a sentence and aborting only
+  names the symptom. The cause is that nothing owned the engine during the interval, while the repo's own callback
+  rule already says a callback may capture the registrant - it just has to be kept alive. With the interval holding
+  it, the destructor never runs inside a frame, so it needs no refusable entry at all: `~RenderEngine` calls the
+  teardown body directly (`RenderEngine::teardown`), and the interval is free there by construction. `shutdown()`'s
+  two refusals stay, because a host CAN be told.
+- **What the detach costs, stated**: a `FrameRunner` handle released on the frame thread leaves a DETACHED thread that
+  finishes its last statement and exits, so `stop()` afterwards cannot report "joined" - it reports the truth
+  (`accepting()` false, nothing in flight) and there is nothing left to join. Every other thread still joins, which is
+  what `shutdown()` relies on. The handshake block is one allocation per threaded runner; the inline mode allocates
+  nothing extra the engine did not already have.
+- **The one ordering the loop owes** (`G10`): the caller's closure is released OUTSIDE the handshake lock. The
+  closure holds the reference that may run this very engine's teardown, and that teardown asks `stop()` - the lock.
+  Released under the lock it would deadlock the thread against itself, which is exactly the class of defect the block
+  exists to remove.
+- **Boundary**: this is about the FRAME interval. A verb that reports to a host sink outside a frame (`applyPlan`'s
+  refusals, `initialize`) can still run host code while the engine is on the stack; the rule "every entry that can
+  run host code holds a reference" is the target, and those entries are the remaining work (9.2).
+- **Acceptance**: T47.
 
 ## 3. Features
 
@@ -668,6 +709,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 | C23 | **A door is gated or locked, never neither: the two families a host can reach while a frame records each have ONE rule, enforced by the type that owns the state** (`G1` / `G4` / `G6`). The session shape's mutators all take `RenderEngine::beginShapeChange` (C20) - except the take-back, which takes the same gate and is deferred instead of refused (C24). The image tables (`detail::FrameResources`: the standing bindings, the frame's publications, the transients) take `tables_mutex_` in every verb a host can reach - `publish` / `unpublish` / `resolve` / `transientTarget` / `transientCount` may run during a frame and never tear - and the frame head copies the host's bindings (`beginFrame`), so the seeding, the wiring checks and the input resolution of one frame answer ONE set, while the host's own `resolve` still answers the live table (the compile resolves through `resolveForFrame`). The lock covers a lookup, an insert or an eviction, never a device call; it makes READERS safe, not a concurrent edit (as C22 does for descriptions), and a borrowed answer (`raw_ptr`) means "the instance that was live at this instant", not "it survives". |
 | C24 | **A take-back is accepted, never refused, and it names the rows its owner had when it asked** (`G4` / `G7` / `G10`). `RenderEngine::removePassesOwnedBy` (reached from `~PassChain`, `PassRegistry::clearOwnedBy`, `~SceneView`) is the one shape change whose caller is a destructor and cannot retry: between frames it is applied at once (backend release included), and while a frame records it is recorded and applied at the **next compile head** - and by `shutdown()` after the pump stopped, so it never outlives the engine. It does NOT report `engine.pass.changed_during_frame`, because that sentence asks for a retry a destructor cannot make. The record carries the registration ticket current when it was asked (`Slot::registration`, stamped by `insertSlot` under the same `phaseGate`), so the drain removes the rows that existed THEN and never a row a new object at a recycled address registered meanwhile; a frame already built keeps the shape it compiled, and a drained removal runs the same `removePass` walk (and release) an immediate one does. `applyPlan` / `bindPassContent` stay refusals (C20) - they are retryable, and the refusal is the whole answer to a caller that can wait. |
 | C25 | **A teardown is an interval entry, and a runner answers where a job will run before one is handed to it** (`G1` / `G4` / `G10`). `RenderEngine::shutdown()` takes the lease `prepare()` takes (`FramePump::beginBuild`) and holds it across the whole teardown (pump stopped, deferred take-backs applied, transients released, surface detached); a call from a frame body refuses with `engine.shutdown.refused_from_frame`, one from another host thread mid-build with `engine.shutdown.refused_in_flight` - one report per episode, and NOTHING is torn down - while a frame ANSWERED on the engine thread is waited for and joined, as a device verb waits. `detail::FrameRunner` has ONE life fact (`Inline` / `Running` / `Stopping` / `Stopped`): `accepting()` answers "a job submitted now is handed to the engine thread", `stop()` publishes `Stopping` under the lock `submit` decides under BEFORE it returns - including from the frame thread, where the join belongs to somebody else - a job handed over just before the stop is still run, and `wait` / `waitIdle` answer from the job in flight, never from "is there a thread". `FramePump::threaded()` publishes the runner's own answer, so the fact `frame()` reads stops being true when the stop is ASKED for, not when somebody joins. |
+| C26 | **The frame interval owns its engine, a destructor calls no refusable verb, and a thread handle may be released by the thread it drives** (`G4` / `G10`). `RenderEngine::frame()` and `prepare()` hold an `intrusive_ptr<RenderEngine>` for their whole duration (taken before the build guard, released after it) and the job handed to the frame thread holds one too, so a host may release its last reference from a hook or a diagnostic sink and destruction lands at the end of that half. `~RenderEngine` therefore calls the teardown body directly (`teardown`) instead of `shutdown()`: a destructor cannot be refused and has no later call to retry with, and the interval is free there by construction. `detail::FrameRunner`'s handshake lives in a block the loop and the handle share; `~FrameRunner` on the runner's own thread asks the loop to leave and DETACHES (every other thread joins), and the loop releases the caller's closure OUTSIDE the handshake lock, because that closure may run the teardown that asks `stop()`. |
 ### 5.2 Requirements (R#)
 
 | # | Requirement |
@@ -808,6 +850,7 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 | T44 | a take-back is never refused: asked from inside a compile it leaves the row the compile walks, reports no refusal, lands at the next frame head with its backend release, removes only the rows that existed when it asked (a row a later object registers at the same address survives), applies at once between frames, is applied by `shutdown()` when no frame came, and WAITS while the engine half answers a frame (the shipped host's order) | `PlanTest.ATakeBackAskedInsideAFrameLandsOnTheNextFrame` / `PlanTest.ATakeBackThatWaitedLeavesRowsRegisteredAfterTheAskAlone` / `PlanTest.ATakeBackStillWaitingWhenTheEngineStopsIsApplied` / `PlanTest.ATakeBackWhileAFrameIsAnsweredWaitsForTheNextHead` | implemented |
 | T45 | a teardown is an interval entry and a runner says where a job will run: a shutdown from the frame thread (a sink reacting to a device report) is refused with the cause, said once, and tears nothing down - the engine keeps driving and the next frame is answered; a shutdown from another host thread mid-build is refused the same way and lands between frames; a stop asked from the frame thread leaves an inline runner and an inline pump BEFORE the join, and the next job runs instead of being handed to a loop that left | `RenderEngineTest.AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunning` / `RenderEngineTest.ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBuilt` / `FrameRunnerReentryTest.ARunnerAStopHasLeftRunsTheNextJobOnTheCaller` / `FramePumpTest.AStopAskedFromTheFrameThreadLeavesAnInlinePump` | implemented |
 | T46 | an override is keyed by the scene's identity and ends with a withdrawal or with its scene: an empty handle binds an empty picture (not the withdrawal), `unbindSnapshot` hands the scene's latest publication back, a scene at a recycled address does not inherit the override, and the dead scene's row leaves the table at the frame open | `PublicationStoreTest.ABindingOverridesTheScenesLatestPublication` / `PublicationStoreTest.ASceneAtARecycledAddressDoesNotInheritAnOverride` / `FrameExpandTest.ABoundPublicationIsThePictureTheFrameDraws` | implemented |
+| T47 | the interval owns the engine, and a handle released on the frame thread detaches: an engine released from a diagnostic sink ON the frame thread is torn down at the end of its job (the answer still published, no UAF), the same release inline is honoured when `frame()` returns, and a runner handle released by its own job detaches instead of terminating - with the two take-back declarations pinned as non-`noexcept` | `RenderEngineTest.AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame` / `RenderEngineTest.AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns` / `FrameRunnerReentryTest.AHandleReleasedOnTheFrameThreadDetachesInsteadOfTerminating` + `ChainRegistrationTest`'s `static_assert`s + `scripts/asan_check.sh` / `scripts/tsan_check.sh` | implemented |
 
 ## 9. Status and Evolution
 
@@ -822,6 +865,9 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 ### 9.2 Known gaps
 
 - **Derivation-layer parallelism** (F11): done only when measurement shows "the select step takes more than the budget of a frame".
+- **Every entry that can run host code should hold a reference** (2.21): the frame interval does today; `applyPlan`'s
+  refusals and `initialize()` report to a host sink with the engine on the stack and do not. No consumer has reported
+  it, and the rule is stated in 2.21's boundary rather than silently assumed.
 - **The public face has no readback of "which publication this frame drew"**: `FrameResult`'s target shape (`graphics-frame-pipeline.md` F12) will add
   `snapshot` / `view`; the present equivalent is `presentRecord().frame` plus the host's own `SceneSnapshotRef`.
 

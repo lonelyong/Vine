@@ -4150,3 +4150,31 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   one - so the ceiling is a session-long budget and a host that animates a sampler field keeps its distinct values
   bounded.
 - **Counts**: `test_vk` 295/295 (three new cases, validation on), 20 ctest gate entries green, `clang-format-diff` empty.
+
+## R42-3 batch (2026-12-03): the interval owns the engine, a handle may be released by its own thread
+
+- **Finding** (review 42 F3 / F4): `~RenderEngine` called `shutdown()`, which REFUSES from the frame thread with
+  `engine.shutdown.refused_from_frame`; the destructor then released the driver, removed the diagnostics route and
+  destroyed the pump under the frame's engine half, and the process died on a joinable `~std::thread`. And
+  `SessionShape::deferTakeBack` claimed `noexcept` while appending to a `std::vector`.
+- **The two framework rules** (`graphics-threading.md` 2.21 / C26): (1) `frame()` / `prepare()` hold an
+  `intrusive_ptr<RenderEngine>` for the interval (taken BEFORE the build guard so it is released after it) and the
+  submitted job holds one, so a host may release its last reference from a hook or a sink - destruction lands at the
+  end of that half; (2) `~RenderEngine` calls the private `teardown()` (the body `shutdown()` also calls), never the
+  refusable public verb - a destructor cannot be retried; (3) `FrameRunner`'s handshake lives in a `Loop` block the
+  loop and the handle share, and `~FrameRunner` released on the runner's own thread DETACHES (every other thread still
+  joins). One-order rule in the loop: the caller's closure is released OUTSIDE the handshake lock, because it may run
+  the teardown that asks `stop()` (that deadlock was the first version's bug).
+- **F4**: `deferTakeBack` / `removePassesOwnedBy` / `removeOwnedRows` lost their `noexcept`; the record count is the
+  host's number of dead owners per frame, so no fixed cap could be stated - the allocation is the stated cost of never
+  dropping a take-back (review 19 `Z22`).
+- **Witnesses** (`T47`): `RenderEngineTest.AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame` (sink on the frame
+  thread; a `shared_ptr` probe whose death is awaited proves the engine's destruction), `...InlineIsTornDownWhenThe
+  CallReturns` (the failure answer is still published after the sink returned), `FrameRunnerReentryTest.AHandleReleased
+  OnTheFrameThreadDetachesInsteadOfTerminating`, plus two `static_assert`s in `ChainRegistrationTest` for F4.
+- **Mutations**: no interval reference -> segfault (threaded) / segfault after the sink (inline); no self-detach ->
+  "terminate called without an active exception"; re-added `noexcept` -> static_assert error.
+- **Counts**: `test_graphics` 743/743, `test_vk` 295/295, ASan + TSan on the new cases clean, 20 gate entries green.
+- **Remaining**: every OTHER entry that can run host code (a sink report from `applyPlan`, `initialize`) still holds no
+  reference - stated in 2.21's boundary and 9.2, no consumer yet.
+

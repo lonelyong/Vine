@@ -183,7 +183,7 @@ class SessionShape {
      * @param owner  Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
      * @param device Device to tell about the state the removed passes retained (may be null).
      */
-    void removePassesOwnedBy(const void* owner, RenderBackend* device) noexcept;
+    void removePassesOwnedBy(const void* owner, RenderBackend* device);
 
     /**
      * @brief Accepts a take-back the frame interval would not allow now, to be applied at the next frame head.
@@ -197,10 +197,14 @@ class SessionShape {
      *   current ticket and `applyDeferredTakeBacks` removes only the rows registered before it.
      * - Called with the engine's phase gate held - the same gate every registration takes - so the ticket it reads
      *   cannot move under it, and no row can slip between the refusal and this record.
+     * - THIS CALL MAY ALLOCATE, and its declaration says so (`G10`): the record is a list that grows with the
+     *   number of owners taken back during one frame, and that number is the host's, not the table's - so it has no
+     *   capacity a fixed buffer could state. The caller is a destructor (`~PassChain`, `~SceneView`) and therefore
+     *   terminates if memory is exhausted, which is the stated cost of never dropping a take-back (review 19 `Z22`).
      *
      * @param owner The scope whose rows are taken back (null is a no-op, as removePassesOwnedBy).
      */
-    void deferTakeBack(const void* owner) noexcept;
+    void deferTakeBack(const void* owner);
 
     /**
      * @brief Applies every take-back `deferTakeBack` accepted, then forgets them.
@@ -331,7 +335,7 @@ class SessionShape {
     void removePass(raw_ptr<RenderPass> pass, RenderBackend* device);
 
     /** @brief Removes every row @p owner registered before ticket @p before (the one walk both take-back forms use). */
-    void removeOwnedRows(const void* owner, std::uint64_t before, RenderBackend* device) noexcept;
+    void removeOwnedRows(const void* owner, std::uint64_t before, RenderBackend* device);
 
   private:
     Diagnostics&       diagnostics_;

@@ -376,3 +376,18 @@ Migration and rollback, as the round requires:
   `scripts/check_vk_limits.py` (ctest `check_vk_limits`) fails when `properties.limits.` appears outside
   `Device::initialize`. The three witnesses are `T27`-`T29` in `vk-backend.md` §8, each mutation-verified. The residual
   cost is recorded in §2.27: samplers are never evicted, so the count is a session-long budget.
+- **2026-12-03 — `R42-3` landed.** `F4` first: the take-back chain (`SessionShape::deferTakeBack`,
+  `removePassesOwnedBy`, `removeOwnedRows`) records its ask in a list that grows with the host's dead owners, so none of
+  them claims `noexcept` any more; two `static_assert`s in `ChainRegistrationTest` pin the declarations (a dropped
+  take-back would leave a dead owner's rows and skip the backend release, review 19 `Z22`, so the allocation is the
+  stated cost, not a fixed cap).
+  `F3` was fixed as the CAUSE and not by aborting on the symptom: the frame interval now HOLDS the engine
+  (`intrusive_ptr` in `frame()` / `prepare()`, taken before the build guard, and in the job handed to the frame thread),
+  `~RenderEngine` calls the teardown body directly instead of the refusable `shutdown()`, and `FrameRunner`'s handshake
+  moved into a block the loop and the handle share so a handle released ON the frame thread detaches instead of
+  terminating. Design points 2.21 / C26, `T47`. Three witnesses, each mutation-verified: removing the interval's
+  reference segfaults (the UAF this finding described), removing the self-detach gives "terminate called without an
+  active exception", and the inline half of the reference is what keeps a frame's own failure answer alive after the
+  sink that released the engine returned. `test_graphics` 743/743, `test_vk` 295/295, ASan and TSan runs of the new
+  cases clean, 20 gate entries green. The review's death-test requirement is replaced by three positive cases: with the
+  declined abort, no message is what a host sees - the frame completes.

@@ -464,6 +464,11 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   tears NOTHING down and says why once (`engine.shutdown.refused_from_frame` / `refused_in_flight`) - a frame
      *   asked for its own teardown cannot wait for itself, and a half-stopped pump is the state that wedged the engine
      *   (review 19 `Z21`). A frame ANSWERED on the thread is waited for, as before.
+     * - THE DESTRUCTOR DOES NOT GO THROUGH THIS VERB (`graphics-threading.md` 2.21): a destructor cannot be refused
+     *   and has no later call to retry with, so it tears the session down directly (`teardown`). It can, because
+     *   the frame's entries hold a reference (see `frame` / `prepare`): the last release always happens outside a
+     *   frame, and the engine half's own release happens after its answer was published - the interval is free there
+     *   by construction, not by luck.
      */
     void shutdown();
 
@@ -538,6 +543,8 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   EngineNotReadyReason::Concurrent - the same two answers `frame()` gives, from the same claim.
      * - A prepared identity only helps while it stays the same one: an edit between the call and the frame is a new
      *   identity, and that frame compiles it (correct, and the price of the edit).
+     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21): the compile runs host `describe` hooks, so a host
+     *   that releases its last reference from one is honoured when the call returns - never underneath it.
      *
      * @return What the request did, with what it built (see PrepareReport); `outcome` is `NotReady` with `reason`
      *         (`NoDevice` / `NotInitialized` / `Reentrant` / `Concurrent`) when this engine cannot prepare anything
@@ -565,6 +572,11 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   the interval (a hook or a diagnostic sink driving the same engine, see setFrameThreading) is
      *   EngineNotReadyReason::Reentrant, and one from ANOTHER host thread is EngineNotReadyReason::Concurrent.
      *   Nothing is queued - a second frame is not this design's pipeline (`graphics-threading.md` 2.17).
+     * - THE FRAME HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21): the content half, the hooks it runs and
+     *   the engine half the job answers all hold a reference, so a host MAY release its last one from a hook or a
+     *   diagnostic sink - the destruction then lands after the frame's half returned (here for an inline frame, at
+     *   the end of its job on a frame thread), and the teardown it runs always finds the interval free. There is no
+     *   state in which the engine is destroyed underneath a frame that is still using it.
      *
      * @return What the call did (see FrameCallOutcome): `status.ran()` when this engine has no frame thread and the frame
      *         was answered before returning, `status.submitted()` when it was handed to one; `NotReady` with
@@ -1190,6 +1202,18 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      */
     void runEngineHalf(detail::EngineFrame& frame);
 
+    /** @brief Releases what a driving session holds: the frame in flight, the thread, the transients and the surface.
+     *
+     * @details
+     * - THE BODY BOTH SPELLINGS SHARE (`G1`): `shutdown()` takes the interval first and answers a refusal to the
+     *   host; the destructor calls this directly, because a destructor cannot be refused (`G4`) and the interval is
+     *   free there by construction - every entry that runs host code holds a reference (see `frame` / `prepare`), so
+     *   the last release always happens outside a frame.
+     * - It finishes the frame in flight and stops the thread, so the caller must NOT be inside a frame's build or
+     *   answer when it runs; `shutdown()`'s interval entry is what guarantees that for a host.
+     */
+    void teardown();
+
     /** @brief Runs one frame's engine half, turning a throw into a frame answer (see @ref runEngineHalf).
      *
      * @details
@@ -1242,7 +1266,8 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     /** @brief Removes every pass whose slot is owned by @p owner, or records the take-back for the next frame head.
      *
      * @details
-     * - Ownership is ONE SLOT TABLE with an owner pointer per row (see PassChain): a row is removed by its own name inside that owner's scope, and taking a whole owner back is one walk.
+     * - Ownership is ONE SLOT TABLE with an owner pointer per row (see PassChain): a row is removed by its own name inside that owner's scope, and taking a
+     * whole owner back is one walk.
      *
      * - THE ONE SHAPE CHANGE THAT IS NEVER REFUSED (see `graphics-threading.md` 2.19): its caller is a destructor
      *   (`~PassChain`, `~SceneView`) and cannot retry, so between frames it is applied now and inside one it is
@@ -1251,10 +1276,13 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - A frame already built or being answered keeps the shape it compiled: the rows hold their camera, content,
      *   program and target by strong reference, so a dead owner's passes are drawn once more at most - and the next
      *   frame no longer announces them.
+     * - A DEFERRED TAKE-BACK RECORDS ITSELF IN A LIST THAT CAN GROW (`G10`), so this call may allocate and is not
+     *   `noexcept`: its caller is a destructor (`~PassChain`, `~SceneView`) with no later call to retry, so under
+     *   memory exhaustion that destructor terminates - the cost of never dropping a take-back (review 19 `Z22`).
      *
      * @param owner Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
      */
-    void removePassesOwnedBy(const void* owner) noexcept;
+    void removePassesOwnedBy(const void* owner);
 
     /** @brief Returns the first enabled pass that needs a target this backend cannot draw into.
      *
