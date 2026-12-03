@@ -41,6 +41,11 @@ if(MSVC)
     add_compile_options(/utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus /bigobj)
 endif()
 
+# The enum-switch warning the library, plugin and product targets get through vn_compile_options, applied to this
+# directory's own targets (they are added with plain add_library / add_executable): the same list, one scope further out
+# (review 42 F1). It is the compiler enforcement point the SDK's closed-set mappings name.
+vn_directory_compile_options()
+
 add_subdirectory(test_math)
 add_subdirectory(test_geom_planar)
 add_subdirectory(test_geom_spatial)
@@ -104,3 +109,29 @@ add_test(
 add_test(
     NAME backend_abi
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_backend_abi.py --root ${CMAKE_SOURCE_DIR})
+
+# THE REMAINING STATIC GATES RUN WITH CTEST (review 42 F10). Each rule below is named by a design page or a header as
+# the enforcement point of a contract, and a gate nobody runs is worse than no gate: before this block they were
+# mentioned only in comments, so a green `ctest` said nothing about the seam, the module layering, the export boundary
+# or the docs. Every script resolves the repository root from its own path, so the build directory it runs in does not
+# matter.
+add_test(NAME check_include_hygiene
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_include_hygiene.py)
+add_test(NAME check_geom_layering
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_geom_layering.py)
+add_test(NAME check_api_style
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_api_style.py)
+add_test(NAME check_public_docs
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_public_docs.py)
+add_test(NAME check_export_annotations
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_export_annotations.py)
+add_test(NAME check_diagnostic_formats
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_diagnostic_formats.py)
+add_test(NAME check_doc_symbols
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_doc_symbols.py)
+add_test(NAME check_ai_docs
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_ai_docs.py --strict)
+add_test(NAME check_design_docs
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_design_docs.py)
+add_test(NAME check_cross_refs
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_cross_refs.py)

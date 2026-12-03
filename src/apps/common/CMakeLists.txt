@@ -10,9 +10,7 @@ add_library(ProductIdentity STATIC
     src/ProductIdentity.cpp
     src/ProductRun.cpp)
 
-if(MSVC)
-    target_compile_options(ProductIdentity PRIVATE /utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus)
-endif()
+vn_compile_options(ProductIdentity)
 
 set_target_properties(ProductIdentity PROPERTIES FOLDER vine/apps)
 

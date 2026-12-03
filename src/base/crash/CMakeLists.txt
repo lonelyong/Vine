@@ -76,9 +76,7 @@ if(VN_CRASH_HANDLER_SOURCES)
 
     # The same UTF-8 source options the libraries get (vn_add_library applies them to its own target only): this module's
     # strings are Chinese, and without them MSVC reads the sources in the machine's code page.
-    if(MSVC)
-        target_compile_options(CrashHandler PRIVATE /utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus)
-    endif()
+    vn_compile_options(CrashHandler)
 
     target_link_libraries(CrashHandler PRIVATE vn::Crash ${VN_CRASH_HANDLER_LIBRARIES})
 

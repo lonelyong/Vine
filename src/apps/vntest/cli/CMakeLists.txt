@@ -7,9 +7,7 @@ file(GLOB_RECURSE HEADER_FILE_LIST LIST_DIRECTORIES false *.hpp *.h)
 
 add_executable(${APP_TARGET_NAME} ${SRC_FILE_LIST} ${HEADER_FILE_LIST})
 
-if(MSVC)
-    target_compile_options(${APP_TARGET_NAME} PRIVATE /utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus)
-endif()
+vn_compile_options(${APP_TARGET_NAME})
 
 # A console product: WIN32_EXECUTABLE FALSE is the contract that keeps stdout/stderr attached on Windows (C6). The
 # product root one directory up states the id (vn_begin_product(vntest)), so being the same product as the GUI front end

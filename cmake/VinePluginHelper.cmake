@@ -216,7 +216,7 @@ function(vn_add_plugin target_name_var short_name)
     # MODULE: a loadable DLL that is not linked against (no import library).
     add_library(${target_name} MODULE ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})
 
-    vn_msvc_compile_options(${target_name})
+    vn_compile_options(${target_name})
 
     # The layout answers where products put their executables. CMAKE_RUNTIME_OUTPUT_DIRECTORY is the top-level contract
     # both products inherit; a multi-config generator appends the configuration to it, so the plugin's output directory

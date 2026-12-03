@@ -465,15 +465,22 @@ struct TargetObjects {
  * @brief EVERY colour format the SDK's vocabulary defines, in declaration order.
  *
  * @details
- * - The list exists so that "every value" is one thing to iterate (`buildableColorFormats`) instead of one thing to
- *   remember: a value added to `RenderTarget::ColorFormat` is added here, and `colorFormatOf`'s switch reports the
- *   omission as a warning, so the three cannot drift apart silently.
+ * - THE LIST IS DERIVED FROM THE ENUM, NOT COPIED (review 42 F5): `RenderTarget::ColorFormat`'s values are the
+ *   contiguous integers `0..RG32F`, so the array is built from that range instead of a second hand-written list. A
+ *   value inserted anywhere before `RG32F` is therefore covered without editing this file, and `buildableColorFormats`
+ *   cannot answer "this device does not back it" for a format it never asked about.
+ * - THE ONE EDIT THIS FILE STILL OWNS: a value appended AFTER `RG32F` moves the end of the range. The mapping switches
+ *   in this backend do not compile until the new value is handled (`vn_compile_options` makes an unhandled enumerator
+ *   an error), and that is the moment to extend the bound here.
  */
-inline constexpr std::array<vn::graphics::RenderTarget::ColorFormat, 9> kColorFormats{
-    vn::graphics::RenderTarget::ColorFormat::RGBA8, vn::graphics::RenderTarget::ColorFormat::RGBA16F, vn::graphics::RenderTarget::ColorFormat::RGBA32F,
-    vn::graphics::RenderTarget::ColorFormat::R8,    vn::graphics::RenderTarget::ColorFormat::RG8,     vn::graphics::RenderTarget::ColorFormat::R16F,
-    vn::graphics::RenderTarget::ColorFormat::RG16F, vn::graphics::RenderTarget::ColorFormat::R32F,    vn::graphics::RenderTarget::ColorFormat::RG32F,
-};
+inline constexpr auto kColorFormats = [] {
+    constexpr std::size_t kCount = static_cast<std::size_t>(vn::graphics::RenderTarget::ColorFormat::RG32F) + 1U;
+    std::array<vn::graphics::RenderTarget::ColorFormat, kCount> formats{};
+    for (std::size_t index = 0; index < kCount; ++index) {
+        formats[index] = static_cast<vn::graphics::RenderTarget::ColorFormat>(index);
+    }
+    return formats;
+}();
 
 /**
  * @brief Gets the Vulkan format a target's colour attachment asks for.

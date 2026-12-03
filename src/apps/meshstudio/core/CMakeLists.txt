@@ -22,8 +22,8 @@ target_link_libraries(MeshStudioCore PUBLIC vn::Models vn::MeshIO vn::Appfw)
 target_compile_definitions(MeshStudioCore PRIVATE VN_MESHSTUDIOCORE_LIB)
 
 # A product library is not a framework module, so it does not go through vn_add_library(); it still needs the same
-# MSVC options, which are stated once in vn_msvc_compile_options rather than copied here (G1).
-vn_msvc_compile_options(MeshStudioCore)
+# compile options, which are stated once in vn_compile_options rather than copied here (G1).
+vn_compile_options(MeshStudioCore)
 
 set_target_properties(MeshStudioCore PROPERTIES
     FOLDER vine/apps

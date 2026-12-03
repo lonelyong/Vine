@@ -92,9 +92,10 @@ function(vn_add_library target_name_var short_name)
         add_library(${shared_target} INTERFACE ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})
     endif()
 
-    # The MSVC options are stated once in vn_msvc_compile_options, not once per helper (G1).
+    # The compile options (the MSVC set and the enum-switch warning) are stated once in vn_compile_options, not once
+    # per helper (G1).
     if(src_file_list)
-        vn_msvc_compile_options(${compiling_target})
+        vn_compile_options(${compiling_target})
     endif()
     # 设置目标别名，仅影响build阶段，不影响install
     add_library(${target_alias} ALIAS ${shared_target})

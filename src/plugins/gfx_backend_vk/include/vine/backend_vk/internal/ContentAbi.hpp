@@ -112,6 +112,12 @@ static_assert(kFullscreenSamplerBindingBase + kFullscreenSamplerBindings <= kLig
 // `maxPerStageDescriptorSamplers >= 16`, and a content pass binds the texture slots plus the shadow map.
 static_assert(kTextureSlots + 1U <= 16U,
               "Vulkan guarantees maxPerStageDescriptorSamplers >= 16: the texture slots and the shadow map must fit under it");
+// AND THE FULL-SCREEN SET'S WRITE FITS ITS LAYOUT: `FrameScratch::buildFullscreenSet` writes `kTextureSlots` sampler
+// descriptors at binding 0, while the layout it writes into offers `kFullscreenSamplerBindings` of them. Equality is not
+// required (spare bindings are legal); a write past the last one is not, and a sixth material slot would otherwise
+// overwrite the lights binding with a sampler (review 42 F5).
+static_assert(kTextureSlots <= kFullscreenSamplerBindings,
+              "the full-screen set writes kTextureSlots sampler descriptors into a layout sized by kFullscreenSamplerBindings");
 
 /**
  * @brief How a shadow map is read: nearest texels, clamped to the edge, no mip interpolation.

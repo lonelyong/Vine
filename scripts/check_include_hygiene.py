@@ -101,6 +101,11 @@ STD_HEADERS = frozenset((
 
 INCLUDE = re.compile(r'^#include\s*([<"])([^>"]+)[>"]\s*$')
 DEFAULT_PATHS = ("src", "tests", "tools")
+# The default tree is resolved against the REPOSITORY ROOT, not the caller's working directory: this script runs as a
+# ctest entry whose working directory is the build tree, and a relative `src/` there scans nothing - which the "no file
+# to scan" finding exists to report, but a gate should not report it on every run (review 42 F10). An explicitly passed
+# path keeps the CLI's normal meaning.
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKIP_PARTS = ("build/", "_deps/")
 # The graphics module (its SDK and its sources) must stay API-agnostic (see
 # .ai/design/graphics-architecture.md): it may include the standard library and its own headers, but
@@ -368,7 +373,7 @@ def check_file(path):
 
 def collect(arguments):
     """Expand the command line into the files to check."""
-    paths = arguments or list(DEFAULT_PATHS)
+    paths = arguments or [str(ROOT / name) for name in DEFAULT_PATHS]
     files = []
     for raw in paths:
         path = pathlib.Path(raw)

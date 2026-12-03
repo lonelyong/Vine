@@ -1014,6 +1014,12 @@ void VisualUserIO::Impl::parseAndComplete(PendingRead kind, const String& text)
         break;
     }
 
+    case PendingRead::Arguments:
+        // A parameter set is collected by the generated FORM, never by this line: onLineEntered() refuses an
+        // `Arguments` read before calling here, and the widget answers through readArguments(). The case is stated
+        // rather than defaulted so a new read kind cannot be added without deciding what its console answer is.
+        break;
+
     case PendingRead::None: break;
     }
 }

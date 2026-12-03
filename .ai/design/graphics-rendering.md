@@ -262,7 +262,10 @@ normal is two channels.
     answers `std::nullopt` and a read answers `Unsupported`, because the verb copies texels and converts nothing, and a
     byte count alone does not describe a half or a full float to a caller decoding bytes (`D10`).
 - **The mapping is the rule**: `R8` is `R8_UNORM`, `RG16F` is `R16G16_SFLOAT`. A value added to the enum is added to
-  the backend's "every value" list (`kColorFormats`) and to `colorBytesPerTexel`; the two switches report an omission.
+  the backend's "every value" list (`kColorFormats`, derived from the enum's contiguous range rather than copied) and
+  to every switch that maps it (`colorFormatOf`, `colorFormatName`, `colorBytesPerTexel`); the switches are
+  default-less and the build makes an unhandled enumerator an error (`-Wswitch -Werror=switch` / `/we4062`,
+  `vn_compile_options`), so the consumers cannot drift apart silently.
 - **A format is a target only when the device backs every use a target has** (`C6`): drawn into, sampled by a later
   pass and copied by a readback. That is the DEVICE's answer (`vkGetPhysicalDeviceFormatProperties`, asked once at
   session open), and a target asking for a format the device does not back is refused BY NAME

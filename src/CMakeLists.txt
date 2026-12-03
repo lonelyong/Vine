@@ -15,7 +15,6 @@ endif()
 
 set(VN_SHARED_LIBRARY_PREFIX vn)
 
-include(VineCompileOptions)
 include(VineLibraryHelper)
 include(VinePluginHelper)
 

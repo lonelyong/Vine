@@ -267,6 +267,12 @@ pattern: one `kColorFormatCount` sentinel + `static_assert(kColorFormats.size() 
 `static_assert(kTextureSlots == kFullscreenSamplerBindings)`. Both are one line each and make the defect
 unexpressible.
 
+**As built (2026-12-03)**: the list carries no copy to forget - `kColorFormats` is derived at compile time from the
+enum's contiguous `0..RG32F` range, so a value inserted before the last one is covered without editing the file; a
+value appended after it still needs the bound extended, and the `-Wswitch` error at the three mapping switches is the
+moment that edit is forced. The descriptor count is guarded by `static_assert(kTextureSlots <= kFullscreenSamplerBindings)`
+(a spare binding is legal, a write past the last one is not).
+
 ## 4. What is not a defect
 
 ### 4.1 The `ColorFormat` / `PixelFormat` split is stated

@@ -9,9 +9,7 @@ file(GLOB_RECURSE RC_FILE_LIST LIST_DIRECTORIES false *.rc)
 
 qt_add_executable(${APP_TARGET_NAME} ${SRC_FILE_LIST} ${HEADER_FILE_LIST} ${RC_FILE_LIST})
 
-if(MSVC)
-    target_compile_options(${APP_TARGET_NAME} PRIVATE /utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus)
-endif()
+vn_compile_options(${APP_TARGET_NAME})
 
 # The product contract - windowed subsystem, executable name, folder, install rule - is one statement
 # (see VineProductHelper.cmake). The id comes from the product root one directory up (vn_begin_product(meshstudio));

@@ -48,6 +48,10 @@ HALVES = ((
     tuple(f"src/viz/graphics/sdk/vine/graphics/{name}" for name in SHARED_MECHANISM_HEADERS),
     tuple(f"src/viz/graphics/src/{name}" for name in SHARED_MECHANISM_SOURCES),
 ),)
+# The default halves are resolved against the REPOSITORY ROOT: this script runs as a ctest entry whose working directory
+# is the build tree, and the relative defaults there name no file (the "file does not exist" finding, which is how the
+# gate noticed - review 42 F10). An explicitly passed path keeps the CLI's normal meaning.
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Where private headers live (the appfw convention: next to their .cpp, included with "..."). A
 # declaration that crosses the DLL boundary must sit in the installed API root instead; this mirror
@@ -168,7 +172,7 @@ def private_header_findings():
     """
     findings = []
     for root in PRIVATE_HEADER_ROOTS:
-        for path in sorted(pathlib.Path(root).rglob("*.hpp")):
+        for path in sorted((ROOT / root).rglob("*.hpp")):
             for number, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").split("\n"), 1):
                 if "VN_GRAPHICS_API" in line:
                     findings.append((path, number,
@@ -182,7 +186,8 @@ def main():
     arguments = sys.argv[1:]
     for index in range(0, len(arguments) - 1, 2):
         halves.append((arguments[index], arguments[index + 1]))
-    halves = halves or list(HALVES)
+    if not halves:
+        halves = [([str(ROOT / name) for name in sdk], [str(ROOT / name) for name in src]) for sdk, src in HALVES]
 
     total = 0
     for sdk_paths, src_paths in halves:

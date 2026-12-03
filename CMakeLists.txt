@@ -98,6 +98,12 @@ include(VineTranslate)
 include(VineGlslang)
 vn_provide_glslang()
 
+# vn_compile_options() / vn_directory_compile_options(): the ONE statement of the options every target built from this
+# repository's own sources needs, including the enum-switch warning the SDK's closed-set mappings are enforced by
+# (see cmake/VineCompileOptions.cmake, review 42 F1). Included at the top level because a variable is directory-scoped:
+# src/, tools/ and tests/ must see the same lists, and a second copy per directory is the drift this helper removes.
+include(VineCompileOptions)
+
 add_subdirectory(third_party)
 add_subdirectory(src)
 add_subdirectory(tools/urdf2vine)
