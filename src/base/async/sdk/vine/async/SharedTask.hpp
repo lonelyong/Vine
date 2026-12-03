@@ -148,15 +148,6 @@ class SharedTaskAwaiter {
     }
 
     /**
-     * @brief Starts the source on the first await, then suspends until done.
-     *
-     * The source is spawned before this awaiter registers itself, so a source
-     * that completes synchronously never resumes the still-suspending
-     * coroutine (no re-entrancy).
-     *
-     * @return false to resume inline when already completed.
-     */
-    /**
      * @brief Registers as a waiter, starting the shared computation on the first one.
      *
      * @details

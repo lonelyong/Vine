@@ -12,23 +12,29 @@ Nothing compiled the tag structure, so the regression landed green - `check_publ
 documented symbols, not duplicated tags. This gate is the cause fix; the sweep that removed the 356
 duplicates is the repair.
 
-THE TWO RULES, exactly:
+THE THREE RULES, exactly:
 
   1. One block carries AT MOST ONE `@brief`. A `/** ... */` block and a run of `///` lines are both
      blocks; two `@brief` tags (on one line or apart) are a finding on the block's first line.
   2. `@brief` is the block's FIRST tag when the block carries one: a `@param` or `@details` line above
      it means the brief does not open the block, which is the shape the conversion also produced
-     (a bare `@brief` line followed by the real one). ONE exception, because it is Doxygen's own
-     file-block convention rather than a second brief: `@file` may stand above `@brief`.
+     (a bare `@brief` line followed by the real one). The exception is Doxygen's own entity-block
+     convention, not a second brief: an ENTITY tag (`@file`, `@namespace`, `@class`, `@defgroup`, ...)
+     names what the block documents and `@brief` follows it.
+  3. A block that documents no entity is followed by the declaration it documents, never by another
+     doc block. Two adjacent blocks are an ORPHAN - a deleted declaration's block left behind, or a
+     note stating a fact with no home - and both read as a contract for whatever follows: `AxisGizmo`
+     kept a second `onFrame` brief whose wording had been replaced, `FrameDescription` kept two
+     `depthOnly` notes, and two tests kept a brief for a test that no longer exists.
 
 WHAT IS NOT CHECKED: the prose, a tag's spelling, `@param` completeness (that is
-`check_public_docs.py`), or blocks that document no symbol. Only the tag structure the conversion
-broke is decided.
+`check_public_docs.py`), or whether a block's subject matches its declaration. Rule 3 decides only
+that SOMETHING a reader can point at follows the block; it does not read the sentence.
 
 THE ESCAPE HATCH: a block carrying `drift-ok` is skipped - for a comment that must reproduce the
 doubled shape (a record's quotation of the defect, a check's own docstring).
 
-SELF-TEST: `--self-test` runs both rules on synthetic blocks in both directions.
+SELF-TEST: `--self-test` runs all three rules on synthetic blocks in both directions.
 
 Usage:
     python3 scripts/check_comment_blocks.py
@@ -50,6 +56,10 @@ DOC_BLOCK_RE = re.compile(r"/\*\*.*?\*/", re.S)
 LINE_DOC_RE = re.compile(r"^\s*///")
 TAG_RE = re.compile(r"(?<![\w@])@([A-Za-z]\w*)")
 BRIEF_RE = re.compile(r"(?<![\w@])@brief\b")
+# Doxygen's entity tags: they name WHAT a block documents, so `@brief` legally follows one.
+ENTITY_TAGS = frozenset({
+    "file", "namespace", "class", "struct", "union", "enum", "defgroup", "dir", "page", "mainpage", "interface",
+})
 
 
 def block_lines(text: str) -> list[tuple[int, str]]:
@@ -96,12 +106,34 @@ def block_findings(name: str, first_line: int, block: str) -> list[str]:
         findings.append(f"{name}:{first_line}: the doc block carries {briefs} `@brief` tags (one per block)")
     if briefs > 0:
         tags = TAG_RE.findall(block)
-        # Doxygen's file-block convention: `@file` names the unit, `@brief` follows it.
-        file_block = len(tags) > 1 and tags[0] == "file" and tags[1] == "brief"
-        if tags and tags[0] != "brief" and not file_block:
+        # An entity tag names the block's subject and the brief follows it (`@file` was the first one met).
+        entity_block = len(tags) > 1 and tags[0] in ENTITY_TAGS and tags[1] == "brief"
+        if tags and tags[0] != "brief" and not entity_block:
             findings.append(
                 f"{name}:{first_line}: `@{tags[0]}` opens the doc block; `@brief` must be its first tag"
             )
+    return findings
+
+
+def orphan_findings(name: str, text: str) -> list[str]:
+    """The third rule: two doc blocks in a row mean the first documents nothing that follows it (rule 3)."""
+    findings: list[str] = []
+    blocks = list(DOC_BLOCK_RE.finditer(text))
+    for current, following in zip(blocks, blocks[1:]):
+        if text[current.end() : following.start()].strip():
+            continue
+        block = current.group(0)
+        if ESCAPE_MARKER in block:
+            continue
+        tags = TAG_RE.findall(block)
+        if tags and tags[0] in ENTITY_TAGS:
+            continue
+        line = text[: current.start()].count("\n") + 1
+        subject = tags[0] if tags else "no tag"
+        findings.append(
+            f"{name}:{line}: the doc block ({subject}) is followed by another doc block, so it documents no "
+            f"declaration: attach it with an entity tag (`@file` / `@namespace`), or delete it"
+        )
     return findings
 
 
@@ -110,6 +142,7 @@ def check_sources(sources: dict[str, str]) -> list[str]:
     for name in sorted(sources):
         for first_line, block in block_lines(sources[name]):
             findings.extend(block_findings(name, first_line, block))
+        findings.extend(orphan_findings(name, sources[name]))
     return findings
 
 
@@ -144,6 +177,26 @@ int run();
 
 /// @brief @brief Exempt: this block quotes the defect. drift-ok
 int exempt();
+
+/**
+ * @brief A note no declaration follows.
+ */
+/** @brief The declaration after it. */
+void orphaned();
+
+/**
+ * @file self2.hpp
+ * @brief A file block may stand above another block.
+ */
+/** @brief Declared after the file block. */
+void after_file();
+
+/**
+ * @namespace self::detail
+ * @brief A namespace note may stand above another block.
+ */
+/** @brief Declared after the namespace note. */
+void after_namespace();
 '''
 
 
@@ -162,12 +215,18 @@ def self_test() -> int:
         problems.append("the `@file` block was reported")
     if any("Self.hpp:30" in finding for finding in findings):
         problems.append("the drift-ok block was not exempt")
+    orphans = [finding for finding in findings if "documents no declaration" in finding]
+    orphan_line = SELF_TEST_SOURCE[: SELF_TEST_SOURCE.index("A note no declaration follows")].count("\n")
+    if len(orphans) != 1 or f"Self.hpp:{orphan_line}" not in orphans[0]:
+        problems.append("the orphaned block was not reported once, at its own line")
+    if any("`@namespace` opens the doc block" in finding for finding in findings):
+        problems.append("a `@namespace` entity block was reported by rule 2")
     for problem in problems:
         print(f"self-test: {problem}")
     if problems:
         print(f"self-test findings were: {findings}")
         return 1
-    print("self-test: OK (doubled tags and a late brief are refused; honest, @file and exempt blocks pass).")
+    print("self-test: OK (doubled tags, a late brief and an orphaned block are refused; entity, honest and exempt blocks pass).")
     return 0
 
 

@@ -9,6 +9,7 @@
 VN_GRAPHICS_NS_BEGIN
 
 /**
+ * @file BuiltinShaders.hpp
  * @brief The engine's built-in shading programs.
  *
  * @details

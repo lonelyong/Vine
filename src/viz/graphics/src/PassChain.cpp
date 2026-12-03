@@ -287,25 +287,30 @@ void PassChain::resize(int width, int height, double pixel_ratio)
     // Each overlay lays ITSELF out (see addOverlay): the chain hands over the surface size and the ratio, and the
     // overlay restates its own content's box and ANSWERS the rectangle its pass draws into - the chain states that
     // rectangle, so a layout callback never writes pass state outside it. A third overlay therefore needs no change
-    // here, and every rectangle is committed by the ONE apply() below (a surface change used to be one shape change
-    // per overlay, so a refusal half way left the chain half laid out).
-    bool laid_out = false;
-    for (StatedPass& row : rows_) {
+    // here, and every rectangle is ONE statement (a surface change used to be one shape change per overlay, so a
+    // refusal half way left the chain half laid out).
+    // THE CANDIDATES ARE WHAT COMMITS (`G4`), through the one all-or-nothing protocol every live edit takes
+    // (restate -> commit): the rows follow only when the engine took the whole shape, so a refused surface change
+    // leaves this chain stating the rectangles the engine holds. Writing the rows first and applying afterwards
+    // would leave them diverged, and the next unrelated apply() - a switch, a mode, a rebuild - would publish
+    // rectangles nobody accepted.
+    std::vector<PassDesc> laid_out;
+    laid_out.reserve(rows_.size());
+    for (const StatedPass& row : rows_) {
         if (!row.layout) {
             continue;
         }
-        const Viewport box = row.layout(width, height, ratio.value);
+        PassDesc       desc = row.declaration;
+        const Viewport box  = row.layout(width, height, ratio.value);
         if (box.isValid()) {
-            row.declaration.viewport = box;
+            desc.viewport = box;
         }
         else {
-            row.declaration.viewport.reset();
+            desc.viewport.reset();
         }
-        laid_out = true;
+        laid_out.push_back(std::move(desc));
     }
-    if (laid_out) {
-        (void)apply();
-    }
+    (void)restate(std::span<const PassDesc>(laid_out));
 }
 
 void PassChain::addTarget(const String& name, intrusive_ptr<RenderTarget> target)
@@ -357,20 +362,17 @@ bool PassChain::rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene
     if (rows.empty()) {
         return true; // no row draws it: there is nothing to rebind, which is not a failure
     }
-    std::vector<PassDesc> previous_rows;
-    previous_rows.reserve(rows.size());
+    // THE CANDIDATES ARE WHAT COMMITS (`G4`), through the same protocol as every other live edit: a refused plan
+    // leaves the previous declarations stated, which is why the rollback this used to spell by hand is gone - it was
+    // a second implementation of "the table follows only a taken shape" (see commit).
+    std::vector<PassDesc> candidates;
+    candidates.reserve(rows.size());
     for (const std::size_t index : rows) {
-        previous_rows.push_back(rows_[index].declaration);
-        rows_[index].declaration.content = replacement;
+        PassDesc desc   = rows_[index].declaration;
+        desc.content    = replacement;
+        candidates.push_back(std::move(desc));
     }
-    if (apply()) {
-        return true;
-    }
-    // A refused plan must not leave the stated shape diverged from the live one: put the declarations back.
-    for (std::size_t offset = 0; offset < rows.size(); ++offset) {
-        rows_[rows[offset]].declaration = std::move(previous_rows[offset]);
-    }
-    return false;
+    return restate(std::span<const PassDesc>(candidates));
 }
 
 void PassChain::publishContent()

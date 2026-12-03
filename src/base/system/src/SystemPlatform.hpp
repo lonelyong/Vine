@@ -22,6 +22,7 @@ namespace detail
 {
 
 /**
+ * @namespace vn::detail
  * @brief Platform half of the system module: one implementation file per platform family.
  *
  * @details

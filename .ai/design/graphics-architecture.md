@@ -343,7 +343,10 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     Boundary: a REGISTRATION is a declaration; `apply()` is the chain's only commit, and `addOverlay` follows the same
     rule (it applied on the spot only to hand back a node, which also meant an overlay could not read a name a later
     pass publishes). One commit is not a cost per edit: `apply()` is the plan diff the engine already computes, and a
-    surface resize lays every overlay out in ONE apply instead of one per overlay. The role-keyed switch is
+    surface resize lays every overlay out in ONE apply instead of one per overlay. That apply is the same
+    all-or-nothing statement every other live edit is (`restate`), so a refused surface change states NOTHING: the
+    rows keep the rectangles the engine holds, instead of a layout a later, unrelated `apply()` would publish (`G4`).
+    The role-keyed switch is
     `setPassEnabled(role, on)` - named for what it does, because the background (also a leaf pass, also switched at
     runtime) goes through the same verb; a STRUCTURAL pass is chosen by the recipe's request value and never switched
     (`G1` / `G10`; ADR-2026-12-02's rejected option E is about that case, not about this one).
@@ -378,7 +381,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | F11 | Picture facts | `draws(scene)` / `presentingPass()` / `picturePass()` / `target(name)` (a recipe's names are its public constants: `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`). |
 | F12 | Runtime switches | `setShadingMode` / `restyle(mode, rows)` (a whole style: the mode and the rows stated beside it, ONE plan) / `setPassEnabled(role, on)` (a LEAF pass: an overlay, a background) / `resize`. A structural pass is chosen by the recipe's request value, never switched (`G1` / `G10`). |
 | F13 | overlay | role + content object + pass, one row; `pass(role)` / `overlayContent(role)`; a third overlay changes no class. |
-| F14 | Composition | `addPass` / `addOverlay` / `apply` / `setWindowPass` / `setPicturePass` / `addTarget` / `addOwnedScene` / `rebindContent`: a host builds and maintains its own chain without the recipe. Every registration is a DECLARATION and `apply()` is the chain's only commit. |
+| F22 | Composition | `addPass` / `addOverlay` / `apply` / `setWindowPass` / `setPicturePass` / `addTarget` / `addOwnedScene` / `rebindContent`: a host builds and maintains its own chain without the recipe. Every registration is a DECLARATION and `apply()` is the chain's only commit. |
 
 ### 3.4 One frame
 

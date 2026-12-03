@@ -185,13 +185,6 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public RefCounted<AxisGizmo>, p
      */
     void setAreaOrigin(int x, int y);
 
-    /** @brief Does the gizmo's per-frame work: mirror the source camera's orientation.
-     *
-     * @details
-     * - The one thing that must happen before the gizmo is drawn, and the reason it implements FrameUpdate: a
-     *   chain (or a host driving the engine) calls it once per frame before the frame is built. It writes this
-     *   object's framing camera and touches no backend.
-     */
     /** @brief Mirrors the source camera's orientation into this overlay's own camera and posts the result.
      *
      * @details

@@ -691,14 +691,6 @@ TEST(VkContentTargetTest, AMultisampledTargetsDepthReadsItsResolvePicture)
 }
 
 /**
- * @brief Every depth-readback refusal is classified, and every one of them is a different thing for a caller to do.
- *
- * The reasons are the SDK's, not this backend's: a target it never built is NotReady (a later frame can make it
- * readable), a request with no target or no depth attachment is Invalid (the request names nothing), a BORROWED depth
- * is Invalid too (the image belongs to the lender, so the caller reads the source target), and a COMBINED
- * depth/stencil format is Unsupported (the SDK's readback table has no plain copy for it, whatever frames run).
- */
-/**
  * @brief A multisampled target that declares its depth UNREAD draws its colour, owns no depth picture, refuses a readback.
  *
  * THE DECLARATION IS `RenderTarget::setDepthPromotion(false)`, and it is what a picture drawn for humans uses (see

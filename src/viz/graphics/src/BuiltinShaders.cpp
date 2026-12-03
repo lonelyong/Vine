@@ -221,21 +221,6 @@ bool insertShadowAbi(std::u8string& source, std::u8string_view declarations, std
 } // namespace
 
 /**
- * @brief One object per built-in program text, for the process (backlog `T93`).
- *
- * @details
- * - WHY ONE OBJECT. The backend keys its compiled-program cache by the program's DESCRIPTION pointer
- *   (`ContentCaches::ProgramKey`), and a description belongs to one object per (identity, revision) - so a factory
- *   that built a new object per call made every chain build and every shading-mode switch compile identical text
- *   again. The identity is process-wide on purpose: two engines drawing with one built-in text must name one
- *   compiled program.
- * - EACH FACTORY HOLDS ITS OWN `static const` HANDLE, so the object outlives every device that compiled it (the
- *   content registry behind its id is never destroyed either, see ContentRegistry::instance).
- * - TREAT IT AS IMMUTABLE: a chain, an engine and every thread of the process hold the same object; mutating it
- *   would move the revision under the backend's cache and a published frame's value at once.
- */
-
-/**
  * @brief The forward fragment source: the shipped file with the shadow ABI at its markers.
  *
  * Both forward programs (smooth and flat) are built from THIS text, which is what keeps the flat

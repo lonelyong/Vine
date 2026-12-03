@@ -13,6 +13,7 @@ namespace vn::meshstudio
 {
 
 /**
+ * @file TestModelData.hpp
  * @brief 测试用的模型数据：两个内存网格 + 一个最小 STL 写盘。
  *
  * 这个插件是**测试用**的，所以数据自己带：仓库里没有随包发布的网格文件（`test_data/` 只有图像和机器人），

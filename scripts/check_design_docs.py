@@ -24,6 +24,14 @@ The template is defined in `.github/skills/design-docs/SKILL.md` and summarised 
       `getBoolAsync` never existed). Only the first cell of a table row is read -
       the template puts the names there - and only as a word in the tree, so
       prose stays out of reach. A line carrying `<!-- drift-ok -->` is exempt.
+  R8  A stable ID (`F#` / `C#` / `R#` / `T#` / `N#` / `D#`) is defined in ONE
+      feature area. The IDs exist so a page can say "see F7" and be followed, so
+      two rows claiming `F14` make every cross-reference to it a coin toss -
+      `graphics-architecture.md` carried a `Composition` and a `Compilation` F14
+      for months, and nothing failed. A repeat is allowed only between a
+      subsection and its own child (`3.1` indexing, `3.1.1` elaborating), which
+      is how a feature index and its detail tables are written; anywhere else a
+      new ID takes the next free number and stays where the fact belongs.
 
 Usage:
     python3 scripts/check_design_docs.py [--strict]
@@ -174,6 +182,8 @@ def check(path: pathlib.Path) -> list[str]:
     findings.extend(out_of_order(path.name, text))
     # R7: the public-interface chapter names symbols, and a symbol that is not in the tree is drift.
     findings.extend(interface_names(path.name, lines))
+    # R8: one ID, one definition site (a child subsection may elaborate its parent's index).
+    findings.extend(duplicate_ids(path.name, text))
     return findings
 
 
@@ -199,8 +209,37 @@ def out_of_order(name: str, text: str) -> list[str]:
     return findings
 
 
+ID_ROW = re.compile(r"^\|\s*`?([FCRTND]\d+)`?\s*\|")
+H3_SECTION = re.compile(r"^###\s+(\d+\.\d+(?:\.\d+)?)(?:\.\d+)?\s")
+
+
+def duplicate_ids(name: str, text: str) -> list[str]:
+    """Returns the findings for a stable ID defined twice (rule R8)."""
+    findings: list[str] = []
+    section = "0"
+    defined: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        heading = H3_SECTION.match(line)
+        if heading:
+            section = heading.group(1)
+            continue
+        row = ID_ROW.match(line)
+        if row:
+            defined.setdefault(row.group(1), []).append(section)
+    for identifier, sections in sorted(defined.items()):
+        distinct = sorted(set(sections))
+        for left, right in zip(distinct, distinct[1:]):
+            if left == right or left.startswith(right + ".") or right.startswith(left + "."):
+                continue
+            findings.append(
+                f"ERROR {name}: `{identifier}` is defined in both {left} and {right} - a stable id names ONE fact "
+                f"(a new one takes the next free number, and a child subsection may only elaborate its parent)"
+            )
+            break
+    return findings
+
+
 def interface_names(name: str, lines: list[str]) -> list[str]:
-    """Returns the findings for public-interface names the tree does not have (rule R7)."""
     findings: list[str] = []
     names = code_names()
     in_chapter = False

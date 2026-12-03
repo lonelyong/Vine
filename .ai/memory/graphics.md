@@ -4222,3 +4222,22 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `/** ... */` behind when only the prototype is removed. Read the block after a deletion.
 
 
+
+## 2026-12-03 — a refused surface change states nothing; two gates learn their rule
+
+- `PassChain::resize()` and `rebindContent()` now state their edit as `restate(candidates)`: the rows are written only
+  when the engine took the whole shape. `resize` used to write `row.declaration.viewport` first and `(void)apply()`
+  afterwards, so a refused resize left the chain stating rectangles the engine never took, and the next unrelated
+  `apply()` (a switch, a mode, a rebuild) published them. Witness
+  `PassChainTest.ARefusedSurfaceChangeStatesNothing` (red on the old body: 400 vs 100). `rebindContent`'s hand-rolled
+  rollback is gone too - `commit` is the one "the table follows only a taken shape" implementation
+  (`graphics-architecture.md` 2.21).
+- `check_comment_blocks.py` rule 3: a doc block that names no entity is followed by the declaration it documents,
+  never by another doc block - the orphan class the previous section's last bullet describes. An ENTITY tag
+  (`@file` / `@namespace` / `@class` / `@defgroup`, ...) may open a block with `@brief` after it; the old exception
+  knew only `@file`. Seven orphans left the tree (`AxisGizmo::onFrame` and `AttachmentPolicy::depthOnly` each carried
+  a second brief, `SharedTask::await_suspend`, two test briefs for tests that no longer exist, and the `.cpp` copy of
+  BuiltinShaders' ONE-OBJECT note); three floating notes became `@file` / `@namespace` blocks.
+- `check_design_docs.py` rule R8: a stable ID is defined in ONE feature area (a child subsection may elaborate its
+  parent's index). `graphics-architecture.md` defined `F14` twice - Composition in 3.3, Compilation in 3.4 - and no
+  gate failed, so every later reference to F14 was ambiguous. Composition is now `F22`, the next free number.

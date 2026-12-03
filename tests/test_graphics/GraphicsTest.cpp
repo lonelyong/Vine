@@ -9801,6 +9801,61 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
     EXPECT_EQ(gizmo_rect.y, 600 * 2 - 16 - 128) << "anchored on the LOGICAL surface (600), ratio applied once";
 }
 
+/**
+ * @brief A surface change is ONE plan: a refused resize states nothing, and no later apply() publishes it.
+ *
+ * `resize` lays every overlay out and hands the rectangles over as this chain's shape. It used to write the rows
+ * first and apply afterwards, ignoring the answer - so a refusal left the chain stating rectangles the engine never
+ * took, and the next unrelated `apply()` (a switch, a mode, a rebuild) published them: an overlay pinned for a
+ * surface size no picture was ever drawn at. The surface change is now the same all-or-nothing statement every other
+ * live edit is (`restate`), so `false` from the commit means the shape the caller stated is still the shape the
+ * engine holds.
+ */
+TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
+{
+    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+
+    // Half the surface's width: a layout whose answer is visibly different for the two sizes below.
+    const auto half_width = [](int width, int /*height*/, double /*ratio*/) { return Viewport{ 0, 0, width / 2, 100 }; };
+
+    PassDesc hud;
+    hud.name          = u8"laid_out_overlay";
+    hud.stage         = PassStage::Overlay;
+    hud.kind          = DrawKind::Scene;
+    hud.clear_enabled = false;
+    hud.viewport      = Viewport{ 0, 0, 100, 100 };
+    ASSERT_TRUE(chain->addOverlay(u8"overlay", nullptr, hud, half_width));
+
+    // A ROW THE PLAN CANNOT STATE: a name input no pass publishes and no host binding serves, which the plan's own
+    // validation refuses (plan-time, not a frame report), so every commit of this chain fails until it is fixed.
+    PassDesc broken;
+    broken.name = u8"broken_reader";
+    broken.stage     = PassStage::Overlay;
+    broken.kind      = DrawKind::Fullscreen;
+    broken.inputs.push_back(ImageInput::byName(u8"nobody_publishes_this"));
+    ASSERT_TRUE(chain->addPass(broken));
+    EXPECT_FALSE(chain->apply()) << "the shape is invalid while the reader names a name nobody serves";
+    EXPECT_EQ(chain->pass(u8"overlay"), nullptr) << "nothing was registered, so nothing can be read back yet";
+
+    // The surface change is refused too - and it must state nothing.
+    chain->resize(800, 600, 1.0);
+
+    // Fix the plan. This commit publishes the whole shape; the overlay must carry the rectangle it DECLARED, not the
+    // one the refused resize computed - otherwise the refusal was only a report and the layout landed later.
+    PassDesc fixed = broken;
+    fixed.inputs.clear();
+    ASSERT_TRUE(chain->restate(fixed));
+    const vn::raw_ptr<RenderPass> overlay_pass = chain->pass(u8"overlay");
+    ASSERT_NE(overlay_pass, nullptr);
+    ASSERT_TRUE(overlay_pass->hasViewport());
+    EXPECT_EQ(overlay_pass->viewport().width, 100) << "the refused surface change is not published by a later apply()";
+
+    // ...and a resize the engine DOES take states the layout (the refusal above was about the plan, not about resize).
+    chain->resize(800, 600, 1.0);
+    EXPECT_EQ(overlay_pass->viewport().width, 400) << "the accepted surface change is exactly one statement";
+}
+
 // ============ HUD passes (top / overlay content) ============
 
 TEST(HudPassTest, EngineDrawsPassesInOrderAndSkipsDisabled)
@@ -17119,13 +17174,6 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     EXPECT_TRUE(received.empty() || received.size() >= 2u);
 }
 
-/**
- * @brief A FullscreenPass that declares no input at all is reported, once per episode.
- *
- * A FullscreenPass samples exactly one input and returns without it, so with no input declared it can
- * never draw — the frame silently loses its content. "No input" is not "an input whose producer is
- * missing": resolvePassInputs only watches declared names, so this would otherwise be invisible.
- */
 /**
  * @brief A FullscreenPass that can never draw is reported, not left silent.
  *

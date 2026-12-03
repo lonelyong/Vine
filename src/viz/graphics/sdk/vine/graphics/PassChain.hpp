@@ -251,8 +251,8 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * - "This chain is for that content" is a property of the whole chain, not of its presenting pass: a deferred
      *   chain draws the content in its G-buffer pass and presents a full-screen result, so rebinding only what
      *   presents leaves the picture drawing the replaced scene.
-     * - ONE PLAN: every matching row is restated and committed together, so a refusal changes nothing (the previous
-     *   declarations are put back).
+     * - ONE PLAN: every matching row is restated and committed together through the same all-or-nothing protocol as
+     *   restate(), so a refusal changes nothing at all - the rows keep the declarations the engine holds.
      * - A null @p previous is refused: nothing identifies the rows, and a full-screen pass carries no content either.
      *
      * @param previous    The content the rows draw now (borrowed; must be the value they were declared with).
@@ -439,8 +439,10 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * - The host owns the surface, so it is the only party that knows the ratio. Handing both consumers the same
      *   number is what this used to do, and it laid a gizmo out on the device size (twice its box on a high-DPI
      *   display) until the host undid it with a second call.
-     * - ONE COMMIT: every overlay's rectangle is restated and handed over in ONE apply(), so a surface change is one
-     *   shape change (and one refusal) instead of one per overlay.
+     * - ONE COMMIT, AND A REFUSAL STATES NOTHING: every overlay's rectangle is restated as ONE plan (the protocol
+     *   restate() and apply() take), so a surface change is one shape change instead of one per overlay - and a
+     *   refused one leaves the rows stating the rectangles the engine holds, never a layout a later, unrelated
+     *   apply() would publish.
      *
      * @param width       New surface width in LOGICAL pixels (<= 0 is ignored), as reported to SceneView::resize.
      * @param height      New surface height in LOGICAL pixels (<= 0 is ignored).
