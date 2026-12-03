@@ -4175,8 +4175,12 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Mutations**: no interval reference -> segfault (threaded) / segfault after the sink (inline); no self-detach ->
   "terminate called without an active exception"; re-added `noexcept` -> static_assert error.
 - **Counts**: `test_graphics` 743/743, `test_vk` 295/295, ASan + TSan on the new cases clean, 20 gate entries green.
-- **Remaining**: every OTHER entry that can run host code (a sink report from `applyPlan`, `initialize`) still holds no
-  reference - stated in 2.21's boundary and 9.2, no consumer yet.
+- **Closed 2026-12-03 (backlog T91 retired)**: EVERY entry that can run host code holds the engine - `initialize`,
+  `setDevice`, `applyPlan`/`bindPassContent`, `shutdown`, `setFrameThreading`, `publish`, `removePassesOwnedBy`,
+  `setDefaultContentProgram` each start with `const auto keep = self();`. `self()` answers an EMPTY reference when
+  `useCount() == 0`: a stack-built engine is unowned, and an unconditional `intrusive_ptr(this)` deletes it (measured:
+  "double free or corruption" in `AnEngineBorrowsADriver...`). Value getters take none; `teardown`/`~RenderEngine` must
+  NOT (the count is already zero - a reference would resurrect a dying object).
 
 ## R42-4 (statements) batch (2026-12-03): counts dropped, D32 stated, two gaps owned
 
@@ -4185,8 +4189,8 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - `RenderTarget::DepthFormat` documents what was only a backend comment: `D24` is depth+stencil on the shipped backend
   (`readDepthImage` -> `Unsupported`), and `D32` renders as the 32-bit FLOAT format there, which is why
   `decodeDepth`'s 4-byte path memcpys floats. `graphics-rendering.md` F2 says the same at the feature.
-- Backlog `T90` = no importer reports a source's up axis (glTF +Y in a Z-up world); `T91` = only the frame's entries
-  hold the engine alive (`applyPlan`'s refusals and `initialize()` do not). Both design pages link their row.
+- Backlog `T90` = no importer reports a source's up axis (glTF +Y in a Z-up world). `T91` (only the frame's entries
+  hold the engine alive) was closed the same day - see the R42-3 section's last bullet.
 - `F6` landed on a go and now covers the camera's whole domain: `setPerspective` (fov strictly inside (0, 180) degrees,
   `0 < zNear < zFar`), `setOrthographic` (width, height and a non-degenerate depth range; a MIRRORED window and
   `zNear = 0` stay legal), `lookAt` (finite vectors, eye != target, up with a length). All throw `std::invalid_argument`

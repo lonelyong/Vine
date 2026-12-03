@@ -220,6 +220,16 @@ enum class FrameThreading : std::uint8_t
  *   (PresentTarget::present). A device that presents nothing presents nothing - a frame is complete
  *   without one.
  * - Drawing itself is delegated to the RenderDevice supplied via setDevice().
+ * - EVERY ENTRY THAT CAN RUN HOST CODE HOLDS THIS ENGINE (`graphics-threading.md` 2.21 / C26): a report reaches the
+ *   host's sink, and a device call reports through this engine's own route, so both run host code with a verb on the
+ *   stack. A host may release its LAST reference from that sink (an engine that is normally released last is still
+ *   allowed to be released there), so each such verb takes `const auto keep = self();` as its first statement and the
+ *   destruction lands when the verb returns - never underneath it, which was freed memory. `self()` answers an EMPTY
+ *   reference for an engine nobody owns (a stack-built one), because the guard may not delete what it does not own.
+ *   `frame()` and `prepare()` also give that reference to the job, so the engine half keeps it too. The VALUE GETTERS
+ *   (`capabilities`, `device`, `frameReport`, `diagnosticCount`, ...) take none: they answer a stored value and run no
+ *   host code. `teardown()` and `~RenderEngine` take none by necessity: the count is already zero there, and a
+ *   reference would resurrect a dying object.
  */
 class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngine> {
     VN_OBJECT_META_DECL;
@@ -250,6 +260,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @return A lease of this engine (empty never; invalidated by this engine's destructor).
      */
     [[nodiscard]] Lease<RenderEngine> lease() noexcept;
+
 
     /** @brief Gets the pass registry: the ONE table a frame runs from (see PassRegistry).
      *
@@ -1201,6 +1212,24 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @param frame The frame value to answer (borrowed; it outlives the call because it is one of this engine's slots).
      */
     void runEngineHalf(detail::EngineFrame& frame);
+
+    /** @brief A reference to keep this engine alive for the duration of a HOST-FACING ENTRY (empty for an unowned one).
+     *
+     * @details
+     * - THE RULE THIS SPELLS (`graphics-threading.md` 2.21 / C26): every entry that can run host code holds the engine
+     *   for its whole body, so a sink that releases the host's LAST reference destroys it when the verb returns instead
+     *   of underneath the member writes that follow the report.
+     * - MANAGED ENGINES ONLY (`G10`): `RenderEngine` is `RefCounted`, so `intrusive_ptr(this)` on an engine NOBODY owns -
+     *   a host or a test that builds one on the stack - takes the count from 0 to 1 and, at the end of the entry,
+     *   deletes an object it does not own. An unowned engine cannot be released by a sink either, so this answers an
+     *   EMPTY reference there and the guard costs nothing: the entry is already the only thing using the engine.
+     * - `const` because half of these entries are not: the reference count is mutable state, and `RefCounted::release`
+     *   already destroys through a `const Derived*`. NEVER in `teardown()` or `~RenderEngine`: the count is zero there
+     *   by construction, so a reference would resurrect a dying object and free it twice.
+     *
+     * @return An owning reference while an owner exists, otherwise an empty one (borrowed for the caller's scope).
+     */
+    [[nodiscard]] intrusive_ptr<RenderEngine> self() const;
 
     /** @brief Releases what a driving session holds: the frame in flight, the thread, the transients and the surface.
      *

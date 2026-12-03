@@ -569,9 +569,20 @@ There is exactly one answer to "when does this copy expire": the publication val
   closure holds the reference that may run this very engine's teardown, and that teardown asks `stop()` - the lock.
   Released under the lock it would deadlock the thread against itself, which is exactly the class of defect the block
   exists to remove.
-- **Boundary**: this is about the FRAME interval. A verb that reports to a host sink outside a frame (`applyPlan`'s
-  refusals, `initialize`) can still run host code while the engine is on the stack; the rule "every entry that can
-  run host code holds a reference" is the target, and those entries are the remaining work (9.2).
+- **Boundary: the rule is EVERY entry that can run host code, not only the frame's** (`G4`; review 42's teardown finding, closed for every entry). Host
+  code runs from two places - a report to the host's sink, and a device call, whose backend reports through this
+  engine's own route - and both can arrive from a verb that is not a frame: `initialize()` (a device that is not up),
+  `setDevice()` (a driver that reports as it is borrowed), `applyPlan` / `bindPassContent` (a refusal), `shutdown`,
+  `setFrameThreading`, `publish`, `removePassesOwnedBy`, `setDefaultContentProgram`. Each takes
+  `const auto keep = self();` as its FIRST statement, so the destruction a sink may trigger lands when the verb returns
+  - the verb's own member writes after the report used to land in freed memory (ASan: heap-use-after-free at
+  `setDevice`'s `session_` assignment). `self()` answers an EMPTY reference for an engine NOBODY owns: `RenderEngine` is
+  `RefCounted`, so `intrusive_ptr(this)` on a stack-built engine would take the count from 0 to 1 and delete an object it
+  does not own (measured: "double free or corruption" when that condition is removed) - and a sink cannot release an
+  engine nobody holds. Listed rather than guessed: the VALUE GETTERS (`capabilities`, `device`, `frameReport`,
+  `diagnosticCount`, ...) run no host code and take none, and `teardown()` / `~RenderEngine` take none because the count
+  is already zero there (a reference would resurrect a dying object).
+  `frame()` / `prepare()` keep the same reference for the whole interval, and the job carries one for the engine half.
 - **Acceptance**: T47.
 
 ## 3. Features
@@ -850,7 +861,7 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 | T44 | a take-back is never refused: asked from inside a compile it leaves the row the compile walks, reports no refusal, lands at the next frame head with its backend release, removes only the rows that existed when it asked (a row a later object registers at the same address survives), applies at once between frames, is applied by `shutdown()` when no frame came, and WAITS while the engine half answers a frame (the shipped host's order) | `PlanTest.ATakeBackAskedInsideAFrameLandsOnTheNextFrame` / `PlanTest.ATakeBackThatWaitedLeavesRowsRegisteredAfterTheAskAlone` / `PlanTest.ATakeBackStillWaitingWhenTheEngineStopsIsApplied` / `PlanTest.ATakeBackWhileAFrameIsAnsweredWaitsForTheNextHead` | implemented |
 | T45 | a teardown is an interval entry and a runner says where a job will run: a shutdown from the frame thread (a sink reacting to a device report) is refused with the cause, said once, and tears nothing down - the engine keeps driving and the next frame is answered; a shutdown from another host thread mid-build is refused the same way and lands between frames; a stop asked from the frame thread leaves an inline runner and an inline pump BEFORE the join, and the next job runs instead of being handed to a loop that left | `RenderEngineTest.AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunning` / `RenderEngineTest.ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBuilt` / `FrameRunnerReentryTest.ARunnerAStopHasLeftRunsTheNextJobOnTheCaller` / `FramePumpTest.AStopAskedFromTheFrameThreadLeavesAnInlinePump` | implemented |
 | T46 | an override is keyed by the scene's identity and ends with a withdrawal or with its scene: an empty handle binds an empty picture (not the withdrawal), `unbindSnapshot` hands the scene's latest publication back, a scene at a recycled address does not inherit the override, and the dead scene's row leaves the table at the frame open | `PublicationStoreTest.ABindingOverridesTheScenesLatestPublication` / `PublicationStoreTest.ASceneAtARecycledAddressDoesNotInheritAnOverride` / `FrameExpandTest.ABoundPublicationIsThePictureTheFrameDraws` | implemented |
-| T47 | the interval owns the engine, and a handle released on the frame thread detaches: an engine released from a diagnostic sink ON the frame thread is torn down at the end of its job (the answer still published, no UAF), the same release inline is honoured when `frame()` returns, and a runner handle released by its own job detaches instead of terminating - with the two take-back declarations pinned as non-`noexcept` | `RenderEngineTest.AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame` / `RenderEngineTest.AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns` / `FrameRunnerReentryTest.AHandleReleasedOnTheFrameThreadDetachesInsteadOfTerminating` + `ChainRegistrationTest`'s `static_assert`s + `scripts/asan_check.sh` / `scripts/tsan_check.sh` | implemented |
+| T47 | the interval owns the engine, and a handle released on the frame thread detaches: an engine released from a diagnostic sink ON the frame thread is torn down at the end of its job (the answer still published, no UAF), the same release inline is honoured when `frame()` returns, a release from a sink OUTSIDE a frame (`initialize`, and `setDevice`'s borrowed driver reporting) is torn down when that verb returns, and a runner handle released by its own job detaches instead of terminating - with the two take-back declarations pinned as non-`noexcept` | `RenderEngineTest.AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame` / `RenderEngineTest.AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringSetDeviceIsTornDownWhenTheCallReturns` / `FrameRunnerReentryTest.AHandleReleasedOnTheFrameThreadDetachesInsteadOfTerminating` + `ChainRegistrationTest`'s `static_assert`s + `scripts/asan_check.sh` (the ASan run is what turns the last two red without their guard) / `scripts/tsan_check.sh` | implemented |
 
 ## 9. Status and Evolution
 
@@ -865,9 +876,6 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 ### 9.2 Known gaps
 
 - **Derivation-layer parallelism** (F11): done only when measurement shows "the select step takes more than the budget of a frame".
-- **Every entry that can run host code should hold a reference** (2.21): the frame interval does today; `applyPlan`'s
-  refusals and `initialize()` report to a host sink with the engine on the stack and do not. No consumer has reported
-  it, and the rule is stated in 2.21's boundary rather than silently assumed. Owned by backlog `T91`.
 - **The public face has no readback of "which publication this frame drew"**: `FrameResult`'s target shape (`graphics-frame-pipeline.md` F12) will add
   `snapshot` / `view`; the present equivalent is `presentRecord().frame` plus the host's own `SceneSnapshotRef`.
 

@@ -411,3 +411,18 @@ Migration and rollback, as the round requires:
   `graphics-navigation.md` C7 / T12 pin it, the three `CameraTest` cases are the witnesses, and each guard (plus that
   one-line normalisation) turns its case red when removed. `ChainPresets`' shadow matrix gained a 1e-3 floor on the
   fitted radius, because a degenerate box otherwise asks for a zero-width window the camera now refuses.
+
+- **2026-12-03 — the last gap closed: every entry that can run host code holds the engine (backlog `T91`, retired).** The
+  teardown batches fixed the FRAME interval; the same undefined behaviour remained on the verbs outside it, because host
+  code arrives from two places - a report to the host's sink, and a device call whose backend reports through this
+  engine's own route. `initialize()` (a device that is not up), `setDevice()` (a driver that reports as it is borrowed),
+  `applyPlan` / `bindPassContent` (a refusal), `shutdown`, `setFrameThreading`, `publish`, `removePassesOwnedBy` and
+  `setDefaultContentProgram` now take `const intrusive_ptr<RenderEngine> keep(this);` as their first statement, so a sink
+  that releases the host's last reference destroys the engine when the verb RETURNS - not underneath the member writes
+  that follow the report. The value getters take none (they answer a stored value and run no host code), and `teardown()`
+  / `~RenderEngine` take none because the count is already zero there. Witnesses:
+  `RenderEngineTest.AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTheCallReturns` (the ordering) and
+  `...DuringSetDeviceIsTornDownWhenTheCallReturns` (the verb that keeps writing after the report), with the ASan run as
+  the proof of the absence of UB: guards in place -> PASS, `setDevice`'s guard removed -> heap-use-after-free at the
+  `session_` assignment.
+

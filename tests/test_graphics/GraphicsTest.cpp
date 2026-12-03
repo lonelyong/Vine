@@ -13913,6 +13913,19 @@ struct EngineDeath {
     }
 };
 
+/**
+ * @brief A device that reports from INSIDE a call the engine makes, after the route is installed: the shape a backend's
+ *        own report has, and the one where the enclosing verb keeps using the engine afterwards.
+ */
+class ReportingFrameDriverBackend : public MockBackend {
+  public:
+    vn::graphics::RenderFrameExecutor* createFrameDriver() override
+    {
+        emitDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the driver is late");
+        return MockBackend::createFrameDriver();
+    }
+};
+
 } // namespace
 
 /**
@@ -13993,6 +14006,58 @@ TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCal
     ASSERT_TRUE((*holder)->frame().ran());
     EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
         << "the engine died when frame() was over, and the report that released it ran to its end";
+    EXPECT_EQ(holder->get(), nullptr);
+}
+
+/**
+ * @brief The same release from a sink OUTSIDE a frame: `initialize()` reports a device that is not up, and that report
+ *        is host code with the verb on the stack (review 42 `F3`'s rule, closed for every entry that reports).
+ *
+ * An engine is normally released last, but "normally" is not a contract: a host whose sink tears the control down is
+ * allowed to let go of the engine there, and doing it during `initialize()` used to run the teardown underneath the
+ * report - `initialize()` then wrote `initialized_ = false` into freed memory.
+ */
+TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTheCallReturns)
+{
+    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    backend->up  = false; // the device its creator never brought up: the one state that reports
+
+    auto holder = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
+    (*holder)->setDevice(backend);
+
+    auto              death     = std::make_shared<EngineDeath>();
+    std::future<void> torn_down = death->promise.get_future();
+    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
+    death.reset();
+
+    EXPECT_FALSE((*holder)->initialize()) << "a device that is not up fails the attach, after saying why";
+    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
+        << "the engine died when initialize() was over, not underneath the report that released it";
+    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
+}
+
+/**
+ * @brief The case the guard exists for: a report arrives from INSIDE a device call and the verb KEEPS USING the engine
+ *        afterwards (`setDevice()` stores the driver it just borrowed).
+ *
+ * Without the entry's own reference the engine died inside the report, and every member written after it was freed
+ * memory - a corrupt heap that a plain build may not even notice, which is why the ASan run is the witness (see the
+ * commit's `Verified`): `scripts/asan_check.sh` with this filter PASSES with the guard and reports heap-use-after-free
+ * at the `session_` assignment without it.
+ */
+TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringSetDeviceIsTornDownWhenTheCallReturns)
+{
+    auto backend = intrusive_ptr<ReportingFrameDriverBackend>(new ReportingFrameDriverBackend());
+    auto holder  = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
+
+    auto              death     = std::make_shared<EngineDeath>();
+    std::future<void> torn_down = death->promise.get_future();
+    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
+    death.reset();
+
+    (*holder)->setDevice(backend); // borrows the driver, which reports once on the way
+    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
+        << "the engine died when setDevice() was over, not underneath the report that released it";
     EXPECT_EQ(holder->get(), nullptr);
 }
 

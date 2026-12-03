@@ -55,6 +55,17 @@ Lease<RenderEngine> RenderEngine::lease() noexcept
     return Lease<RenderEngine>(lease_cell_);
 }
 
+intrusive_ptr<RenderEngine> RenderEngine::self() const
+{
+    // AN UNOWNED ENGINE HAS NOTHING TO KEEP AND NOTHING TO LOSE (see the declaration): the count is 0 for one built on
+    // the stack, and `intrusive_ptr(this)` there would delete an object this guard does not own. A sink cannot release
+    // an engine nobody holds either, so the empty answer is the truthful one.
+    if (useCount() == 0U) {
+        return intrusive_ptr<RenderEngine>();
+    }
+    return intrusive_ptr<RenderEngine>(const_cast<RenderEngine*>(this));
+}
+
 RenderEngine::~RenderEngine()
 {
     // A DESTRUCTOR CANNOT BE REFUSED, SO IT DOES NOT CALL A REFUSABLE VERB (`G4`): `shutdown()` answers a HOST - it
@@ -96,6 +107,7 @@ raw_ptr<RenderBackend> RenderEngine::device() const
 
 void RenderEngine::setDevice(intrusive_ptr<RenderBackend> device)
 {
+    const auto keep = self();
     // Re-assigning the same device is a no-op (idempotent).
     if (device_ == device) {
         return;
@@ -242,6 +254,7 @@ bool RenderEngine::initialize()
 
 void RenderEngine::shutdown()
 {
+    const auto keep                      = self();
     // A TEARDOWN IS AN INTERVAL ENTRY (design 2.20 / C25): what it releases - the transients the frame allocates and
     // the surface it presents through - is what a frame being BUILT or ANSWERED on any thread is using, and it joins
     // the thread that answers. So it takes the pump's lease the way prepare() does, and answers the same two refusals:
@@ -353,7 +366,7 @@ PrepareReport RenderEngine::prepare()
     // work this call is inside, which is exactly what a thread cannot do for itself. So the interval takes a
     // reference of its own, declared BEFORE the build guard so it is released AFTER it - the teardown always finds
     // the interval free, whichever of the two the host released last.
-    const intrusive_ptr<RenderEngine> keep(this);
+    const auto keep = self();
 
     // A REQUEST FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT WAITED OUT: the frame in flight IS the caller (a
     // hook or a diagnostic sink driving the same engine), so `waitIdle` below would be the thread waiting for itself.
@@ -419,7 +432,7 @@ FrameCallOutcome RenderEngine::frame()
     // here it covers the content half, and the job below takes another for the engine half. `keep` is declared
     // BEFORE the build guard so it is released AFTER it - and after `submit` has handed the frame over, so the
     // teardown always finds the interval free (see FramePump::takeInterval).
-    const intrusive_ptr<RenderEngine> keep(this);
+    const auto keep = self();
 
     // A FRAME ASKED FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT QUEUED: the content half is built on the
     // caller's thread and `beginFrame` waits for the frame in flight, which - on the frame thread - is the caller
@@ -469,6 +482,7 @@ FrameCallOutcome RenderEngine::frame()
 
 FrameThreadingOutcome RenderEngine::setFrameThreading(FrameThreading mode)
 {
+    const auto keep                                 = self();
     // A SWITCH IS AN ENTRY LIKE A FRAME'S (see FramePump::setThreaded): it takes the same interval and answers the same
     // two refusals, because it changes the fact a frame asks before it builds and ends by joining the thread an answer
     // runs on. THE ANSWER LEAVES AS A VALUE, ALWAYS (`G4`, review 19 Z3): the pump's refusal used to be reported only
@@ -859,6 +873,7 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const
 
 void RenderEngine::removePassesOwnedBy(const void* owner)
 {
+    const auto keep                   = self();
     // A TAKE-BACK IS THE ONE SHAPE CHANGE ITS CALLER CANNOT RETRY (review 19 Z22): a destructor asks for it
     // (`~PassChain`, `~SceneView`) and there is no later call. So it is never REFUSED - between frames it is applied
     // now, and inside one it is DEFERRED to the next frame head (see SessionShape::deferTakeBack). The gate's
@@ -882,11 +897,13 @@ void RenderEngine::removePassesOwnedBy(const void* owner)
 
 PlanResult RenderEngine::applyPlan(const Plan& plan)
 {
+    const auto keep = self();
     return applyPlan(plan, nullptr);
 }
 
 PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner)
 {
+    const auto keep                                     = self();
     // THE SHAPE IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
     // the one rule every shape change obeys still holds here (see beginShapeChange). A busy engine is a REFUSAL, not a
     // problem with the shape: the plan was not even examined, and the same call works between frames.
@@ -925,6 +942,7 @@ std::size_t RenderEngine::passCount() const
 
 ContentBindOutcome RenderEngine::bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content)
 {
+    const auto keep                                     = self();
     // A CONTENT BIND IS A SHAPE CHANGE (see beginShapeChange): it rewrites the pass' declaration - "the same one
     // storage a plan writes and the compile reads" - so it takes the same gate and answers the same refusal. It used
     // to be the one door that skipped the gate, which is a race against the compile rather than a value the host can
@@ -1011,6 +1029,7 @@ void RenderEngine::expandFrameValue(detail::EngineFrame& frame)
 
 void RenderEngine::publish(const String& name, intrusive_ptr<RenderTarget> target)
 {
+    const auto   keep    = self();
     const String problem = resources_->publish(name, std::move(target));
     if (!problem.empty()) {
         reportEngineProblem(detail::engineProblem(u8"engine.target.publish_refused", vn::graphics::DiagnosticCategory::ContentSkipped, problem));
@@ -1033,6 +1052,7 @@ void RenderEngine::unpublish(const String& name)
 
 void RenderEngine::setDefaultContentProgram(intrusive_ptr<const ShaderProgram> program)
 {
+    const auto keep          = self();
     default_content_program_ = std::move(program);
     if (session_ != nullptr) {
         // Forwarded straight away: the driver treats a call before initialize() as the session
