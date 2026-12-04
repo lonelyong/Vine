@@ -143,8 +143,8 @@ classDiagram
         +rebindContent(old, new)
     }
     class WindowPresentTarget {
-        +setWindowHandle(handle)
-        +nativeHandle() void*
+        +setWindowHandle(NativeWindowHandle)
+        +nativeHandle() NativeWindowHandle
     }
     class PresentTarget {
         +resize(w, h)

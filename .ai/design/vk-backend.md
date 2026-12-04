@@ -42,8 +42,8 @@
   and needs an ADR; it is recorded in the backlog, not in the code.
 - **A dedicated transfer queue / queue-family ownership transfer** (audit F11): the gain under the synchronous submission model is tiny (`G8`).
 - **`VMA`**: no third-party dependency; the hand-written pool already covers today's consumers (§2.4, `MemoryAllocator`).
-- **Wayland** (backlog T13): **NOT served** - there is no Wayland branch (`instanceExtension()` answers
-  `VK_KHR_xcb_surface` on Linux, and `WindowSystem` has one file per served platform: X11 and Win32), so a Wayland-only
+- **Wayland** (backlog T13): **NOT served** - there is no Wayland branch (`instanceExtensions()` answers
+  `VK_KHR_xcb_surface` + `VK_KHR_xlib_surface` on Linux, and `WindowSystem` has one file per served platform: X11 and Win32), so a Wayland-only
   host gets `UnsupportedSurface` from every window target and the session runs off-screen. Measured 2026-11-28 on a
   host that has both `DISPLAY` and `WAYLAND_DISPLAY`: with `DISPLAY` unset `WindowSystem::open()` answers "no X display
   is reachable (is DISPLAY set?)" and all eight `test_vk` window/probe cases SKIP, because the instrument connects with
@@ -975,7 +975,7 @@ and every cache has a witness a test can read.**
 
 ### 3.1.3 F3 Window and swap chain
 
-- **Behaviour**: `WindowSystem` creates the surface (X11 / xcb); the swap chain is FIFO, and its format pair, extent,
+- **Behaviour**: `WindowSystem` creates the surface for a TAGGED handle (X11: `NativeApi::Xcb` uses `vkCreateXcbSurfaceKHR` on its xcb connection, `NativeApi::Xlib` uses `vkCreateXlibSurfaceKHR` on its Xlib display - the window `windowing::createWindow()` makes is Xlib; Win32: `NativeApi::Win32` uses `vkCreateWin32SurfaceKHR`); the swap chain is FIFO, and its format pair, extent,
   image count and composite mode are the surface's own answers, resolved once (see the next bullet); **one present-wait
   semaphore per swap-chain image**; `vkAcquireNextImageKHR` has a 1 s timeout, and a timeout skips "this frame got no
   image" and reports once per episode; `OUT_OF_DATE` rebuilds and asks once more, while `SUBOPTIMAL` is an image WITH A REBUILD
@@ -1235,7 +1235,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame lease + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |
 | `DynamicRendering` | one dynamic-rendering instance: the attachment transitions (through `BarrierBatch::order`), `vkCmdBeginRendering` / `vkCmdEndRendering`, the resolve fields, and `resolveAttachmentOps` (the per-attachment load/store rule, one place) | F4 / §2.7 |
-| `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and the surface's answers resolved into the request (`surfaceSwapchain`, `SurfaceSwapchain`) | F3 / §2.28 |
+| `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and surface creation for a tagged handle (`NativeApi` picks xcb / xlib / win32) with the surface's answers resolved into the request (`surfaceSwapchain`, `SurfaceSwapchain`) | F3 / §2.28 |
 | `MemoryAllocator` | the device memory pool (blocks / slices / mapping) and the two single-resource size ceilings it answers (`maxMemoryAllocationSize` at placement, `maxBufferSize` at creation) | F10 / §2.12 |
 | `PipelineCacheFile` | the cache file format, validation, the atomic write | F12 |
 | `ReadbackStaging` | one readback's staging sequence (the copy states the caller's `transferReadState().layout`; the unit names no render-seam type) | F11 |
@@ -1681,7 +1681,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   record "a Wayland-only host runs off-screen" and pin it with a case that needs no X - see 1.3) and a performance reading
   the gate accepts.
 - **Backlog `T12` / `T13`**: `T12` landed 2026-11-23 (the Win32 pixel read through `PrintWindow`); `T13` is the Wayland
-  question - there is no Wayland branch in this backend (`instanceExtension()` is xcb on Linux), so what a Wayland-only
+  question - there is no Wayland branch in this backend (`instanceExtensions()` is xcb + xlib on Linux), so what a Wayland-only
   host gets is the off-screen session (1.3), measured 2026-11-28.
 - **`T60` (the retirement) landed 2026-11-23**: this backend is the one the retirement leaves in place. The floor is Vulkan 1.3 with `synchronization2` +
   `dynamicRendering`, the pipeline key has no state half, and the backend has no render-pass or framebuffer object left; the retired plugin's codes and the comparison
@@ -1694,6 +1694,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 ### 9.3 Compatibility / migration
 
 - **SDK**: `DeviceDesc` gains `cache_directory` (it has a default, so the old two-argument aggregate initialisation is unchanged).
+- **SDK (W2)**: `DeviceDesc::native_handle` and `WindowPresentTarget::setWindowHandle` / `nativeHandle()` carry a `windowing::NativeWindowHandle` (value + `NativeApi`), so a host states which library owns its window; an aggregate that passed a bare `void*` states the tag once. A `Probe` device no longer creates a window: it asks `windowing::createWindow()` and pumps it at each presenting frame's start (`../design/windowing-design.md` 2.6).
 - **Plugin ABI**: only `RenderBackend` / `RenderBackendFactory` face the host; the internal headers (`internal/`) promise no stability.
 - **Residency, not ABI**: a host that drops its last reference to a `Buffer` without announcing a release now sees that stream leave
   residency at the next frame end (§2.5), where it previously stayed for the session. Nothing about the API changed, and a host that
@@ -1712,7 +1713,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   extension is refused with `vk.init.dynamic_state_missing`. Multisample depth resolve is one attachment field of dynamic
   rendering (the 1.3 floor guarantees it), and creation feedback is core 1.3, so neither needs an extension or a version
   check any more.
-- **Platforms**: Linux/X11 and Win32 both have a `WindowSystem` implementation and both are measured with a pixel instrument; Wayland is implemented against the WSI
+- **Platforms**: Linux/X11 (two surface APIs: xcb for a host's xcb window, Xlib for a `windowing`-created one) and Win32 both have a `WindowSystem` implementation and both are measured with a pixel instrument; a `Probe` device's window comes from `windowing::createWindow()` (the backend creates none). Wayland is implemented against the WSI
   contract only.
 
 ## 10. References

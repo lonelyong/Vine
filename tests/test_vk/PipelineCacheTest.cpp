@@ -241,7 +241,7 @@ struct Session {
 
     [[nodiscard]] bool run(const vn::String& cache_directory)
     {
-        backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr, cache_directory });
+        backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, {}, cache_directory });
         if (backend == nullptr || !backend->initialize()) {
             return false;
         }

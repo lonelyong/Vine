@@ -4257,13 +4257,13 @@ class MockBackend : public RenderBackend {
      */
     class MockSurface : public WindowPresentTarget {
       public:
-        void setWindowHandle(void* handle) override
+        void setWindowHandle(vn::windowing::NativeWindowHandle handle) override
         {
             adopted_handle = handle;
             handle_sets.push_back(handle);
         }
 
-        [[nodiscard]] void* nativeHandle() const override
+        [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
         {
             return adopted_handle;
         }
@@ -4283,13 +4283,13 @@ class MockBackend : public RenderBackend {
 
       public:
         /// What this target answers (a case that wants a lost frame makes it answer Lost).
-        PresentOutcome     present_outcome      = PresentOutcome::Presented;
-        int                present_calls       = 0;
-        int                resize_calls        = 0;
-        int                last_surface_width  = 0;
-        int                last_surface_height = 0;
-        void*              adopted_handle      = nullptr;
-        std::vector<void*> handle_sets;
+        PresentOutcome                        present_outcome      = PresentOutcome::Presented;
+        int                                   present_calls        = 0;
+        int                                   resize_calls         = 0;
+        int                                   last_surface_width   = 0;
+        int                                   last_surface_height  = 0;
+        vn::windowing::NativeWindowHandle     adopted_handle{};
+        std::vector<vn::windowing::NativeWindowHandle> handle_sets;
     };
 
     bool ok = false;
@@ -4313,7 +4313,7 @@ class MockBackend : public RenderBackend {
     /// How many targets were asked for (see createSurfaceTarget), and the one this double handed out.
     int target_creations = 0;
 
-    [[nodiscard]] vn::raw_ptr<WindowPresentTarget> createSurfaceTarget(void* native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] vn::raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
     {
         ++target_creations;
         if (!has_surface) {
@@ -10675,20 +10675,22 @@ TEST(RenderBackendRegistryTest, TheDescriptionReachesTheFactory)
     DeviceDesc desc;
     desc.presentation  = DevicePresentation::Handle;
     int window         = 0;
-    desc.native_handle = &window;
+    desc.native_handle = vn::windowing::NativeWindowHandle{ &window, vn::windowing::NativeApi::Xlib };
 
     const auto backend = registry.create(u8"mockdesc", desc);
     ASSERT_NE(backend, nullptr);
     EXPECT_EQ(factory.created, 1);
     EXPECT_EQ(factory.last_desc.presentation, DevicePresentation::Handle);
-    EXPECT_EQ(factory.last_desc.native_handle, static_cast<void*>(&window));
+    EXPECT_EQ(factory.last_desc.native_handle, desc.native_handle);
+    EXPECT_EQ(factory.last_desc.native_handle.value, static_cast<void*>(&window));
+    EXPECT_EQ(factory.last_desc.native_handle.api, vn::windowing::NativeApi::Xlib);
 
     // The default is the shape a host that says nothing gets: asked for, but with no window named.
     const auto plain = registry.create(u8"mockdesc");
     ASSERT_NE(plain, nullptr);
     EXPECT_EQ(factory.created, 2);
     EXPECT_EQ(factory.last_desc.presentation, DevicePresentation::Probe);
-    EXPECT_EQ(factory.last_desc.native_handle, nullptr);
+    EXPECT_FALSE(factory.last_desc.native_handle.isValid());
 }
 
 TEST(RenderBackendRegistryTest, EnumerateNames)

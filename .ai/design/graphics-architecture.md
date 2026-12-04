@@ -202,7 +202,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       device never will", and a host gates its feature on it); something to READ and act on (`FrameReport::retention` for
       trimming, `FrameReport`, `PrepareReport`).
     * **Three exclusions.** A resource TYPE or handle - a host never names a GPU object, and the SDK's only `void*` members
-      name content identities (`DrawState::material`, `Geometry::Facts::buffer`) or a window (`DeviceDesc::native_handle`);
+      name content identities (`DrawState::material`, `Geometry::Facts::buffer`) or carry a window (`DeviceDesc::native_handle`, a `NativeWindowHandle`);
       a SEMANTIC only one API family has (`DrawState::ImageLayout` used to be this example: T15 moved it into
       each backend on 2026-11-23, which is the exclusion APPLIED rather than an exception to it); an
       internal POLICY (a cache, a barrier, a table - T10).

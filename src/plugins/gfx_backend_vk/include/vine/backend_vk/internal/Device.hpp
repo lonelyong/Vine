@@ -12,6 +12,7 @@
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/FrameGate.hpp>
 #include <vine/graphics/RenderBackend.hpp>
+#include <vine/windowing/NativeWindowHandle.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -27,7 +28,8 @@ VN_BACKEND_VK_NS_BEGIN
  *   `vkCmdDrawIndexed`.
  * - WHAT IT DOES, MILESTONE BY MILESTONE. M4 landed the engine's content ABI (material, texture slots, lights, the
  *   draw block and the 128-byte camera push) and the full-screen draw path; M5 serves a HOST window
- *   (`DevicePresentation::Handle`) through a per-window swapchain, and brings up its OWN window for a `Probe` device;
+ *   (`DevicePresentation::Handle`) through a per-window swapchain, and asks `windowing::createWindow()` for the window
+ *   a `Probe` device owns (the backend creates none of its own, `windowing-design.md` 2.6);
  *   M6 makes residency an answered question - `releaseContent` lets go of what a host names, `prepareFrame` builds a
  *   frame's content without running it, and `frameReport` says what the last frame did and what is resident; M8
  *   compiles the engine's own programs under the variant names their drawables ask for; M9 records a DEPTH-ONLY pass
@@ -69,7 +71,10 @@ VN_BACKEND_VK_NS_BEGIN
  *          a frame. The verbs that cannot overlap a frame - `readColorImage`, `readDepthImage`,
  *          `setDefaultContentProgram`, `createSurfaceTarget`, the diagnostic readers, `shutdown` - take the gate
  *          EXCLUSIVELY and may WAIT for the frames in flight; they do not race them. `initialize()` is the creator's
- *          call, made with no frame in flight.
+ *          call, made with no frame in flight. THE `Probe` WINDOW IS THE ONE THREAD-BOUND RESOURCE: it is created on
+ *          the thread that first asks for it (`initialize` or `createSurfaceTarget`) and pumped at each presenting
+ *          frame's start, so its frames are driven from that thread - a window belongs to the thread that owns its
+ *          message queue / display connection.
  *
  * @note A FRAME CONSULTS THE CACHES ONCE (S6c-1). The frame head resolves every program, stream, pipeline and texture
  *       upload under one cache hold and keeps the answers as values (`FrameHead`); the recording path
@@ -204,18 +209,24 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @details
      * - ONE LIVE TARGET PER WINDOW: a second ask for the same handle answers `WindowOccupied` and hands none out
      *   (the host already holds the target the first ask answered).
-     * - A NULL HANDLE IS THE DEVICE'S OWN WINDOW on a `Probe` device: the window is brought up here (or when the
-     *   device came up, whichever is first) and the target presents through it. On a `Handle` device a null handle
-     *   is wiring it cannot repair, so it answers `UnsupportedSurface` and reports it once.
+     * - AN INVALID HANDLE IS THE DEVICE'S OWN WINDOW on a `Probe` device: the window is created through
+     *   `windowing::createWindow()` here (or when the device came up, whichever is first) and the target presents
+     *   through it. On a `Handle` device an invalid handle is wiring it cannot repair, so it answers
+     *   `UnsupportedSurface` and reports it once.
+     * - A VALID HANDLE ON A `Probe` DEVICE IS REFUSED unless it is the window that device created: `Probe` is the
+     *   mode where the DEVICE owns the window, and a host that brings one states `Handle` (`DevicePresentation`).
+     * - The handle is TAGGED with the API that may interpret it (`windowing::NativeWindowHandle`); an API this
+     *   backend does not serve is refused by name (`WindowSystem::createArea`), never guessed.
      * - `DevicePresentation::None` answers `NoPresentation` silently.
      * - The target is BORROWED and the device owns it (it lives until `shutdown()`); a target created before
      *   `initialize()` is attached when the device comes up, which is the shape the SDK's contract describes.
      *
-     * @param native_handle Native window handle (`HWND` on Windows), or null for the device's own window.
+     * @param native_handle The window to present through, tagged with its platform API (an `HWND` on Win32, an xcb or
+     *                      Xlib window on X11); an invalid handle asks for the device's own window.
      * @param why           Receives why no target was created (Ok when one was), or null to ignore.
      * @return The target, or null (see @p why).
      */
-    [[nodiscard]] vn::raw_ptr<vn::graphics::WindowPresentTarget> createSurfaceTarget(void* native_handle,
+    [[nodiscard]] vn::raw_ptr<vn::graphics::WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle,
                                                                                   vn::graphics::SurfaceTargetResult* why = nullptr) override;
 
     /**

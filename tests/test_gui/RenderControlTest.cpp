@@ -55,13 +55,13 @@ class StubBackend : public vn::graphics::RenderBackend {
      */
     class StubSurface : public vn::graphics::WindowPresentTarget {
       public:
-        void setWindowHandle(void* handle) override
+        void setWindowHandle(vn::windowing::NativeWindowHandle handle) override
         {
             last_handle = handle;
             ++handle_calls;
         }
 
-        [[nodiscard]] void* nativeHandle() const override
+        [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
         {
             return last_handle;
         }
@@ -88,7 +88,7 @@ class StubBackend : public vn::graphics::RenderBackend {
         std::atomic<int> handle_calls{ 0 };
         std::atomic<int> resize_calls{ 0 };
         std::atomic<int> presents{ 0 };
-        void* last_handle{ nullptr };
+        vn::windowing::NativeWindowHandle last_handle{};
         int   width{ 0 };
         int   height{ 0 };
     };
@@ -162,7 +162,7 @@ class StubBackend : public vn::graphics::RenderBackend {
      *   was made for THIS window" is checkable without a GPU. A stub whose `presents_nothing` is set answers the way a display-less device does, without a
      *   report.
      */
-    [[nodiscard]] vn::raw_ptr<vn::graphics::WindowPresentTarget> createSurfaceTarget(void*                              native_handle,
+    [[nodiscard]] vn::raw_ptr<vn::graphics::WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle          native_handle,
                                                                                      vn::graphics::SurfaceTargetResult* why = nullptr) override
     {
         ++target_calls;
@@ -426,7 +426,7 @@ TEST(RenderControlTest, AttachesItselfOnceTheBackendAndWindowAreThere)
     // 窗口一显示（容器的 show ⇒ 控件自己的重试）会话就起来了，那一帧也落了进去。
     ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
     EXPECT_GT(host.stub()->initialize_calls, 0);
-    EXPECT_NE(host.stub()->surface_half.last_handle, nullptr);
+    EXPECT_TRUE(host.stub()->surface_half.last_handle.isValid());
     EXPECT_GT(host.stub()->surface_half.width, 0);
     EXPECT_GT(host.stub()->surface_half.height, 0);
 
@@ -882,8 +882,8 @@ TEST(RenderControlTest, FollowsARecreatedSurfaceWithoutTheHost)
     ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
     ASSERT_NE(host.surface(), nullptr);
 
-    void* first_handle = host.stub()->surface_half.last_handle;
-    ASSERT_NE(first_handle, nullptr);
+    const vn::windowing::NativeWindowHandle first_handle = host.stub()->surface_half.last_handle;
+    ASSERT_TRUE(first_handle.isValid());
     const int handle_calls_before = host.stub()->surface_half.handle_calls.load();
 
     std::vector<RenderControl::SurfaceState> seen;
@@ -1128,7 +1128,7 @@ TEST(RenderControlTest, TheControlAsksItsDeviceForTheTargetOfTheWindowItGot)
     EXPECT_EQ(surface->target(), &host.stub()->surface_half);
     EXPECT_EQ(host.stub()->target_calls, 1) << "只问一次：控件所在的这个窗口";
     EXPECT_EQ(host.stub()->surface_half.handle_calls.load(), 1) << "窗口句柄是造目标时的输入";
-    EXPECT_NE(surface->target()->nativeHandle(), nullptr) << "设备拿到的就是宿主这个窗口";
+    EXPECT_TRUE(surface->target()->nativeHandle().isValid()) << "设备拿到的就是宿主这个窗口";
 
     // 一帧解析到的是**区**那把目标：引擎交给执行器的 present_to 就是它，帧尾的 present 也走它。
     control->renderFrame();

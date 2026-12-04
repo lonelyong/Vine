@@ -29,6 +29,17 @@ namespace
 {
 
 /**
+ * @brief A tagged handle around a case's marker: the fakes here copy it and never interpret it.
+ *
+ * @param marker The value a case compares back (an address, never a real window).
+ * @return The marker tagged with an API value no fake looks at.
+ */
+[[nodiscard]] vn::windowing::NativeWindowHandle testHandle(void* marker)
+{
+    return vn::windowing::NativeWindowHandle{ marker, vn::windowing::NativeApi::Xlib };
+}
+
+/**
  * @brief A device with NO window half at all: what an offline bake / a display-less CI run looks like.
  *
  * It implements the device contract plus the frame contract and nothing else - no target to hand out, no size to
@@ -66,7 +77,7 @@ class HeadlessBackend : public RenderBackend {
     /**
      * @brief The answer that makes this device windowless, counted: it presents nothing, through anything.
      */
-    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(void* native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
     {
         ++targets_asked;
         return RenderDevice::createSurfaceTarget(native_handle, why);
@@ -181,7 +192,7 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
         return *this;
     }
 
-    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(void* native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
     {
         ++target_creations;
         if (target_taken) {
@@ -222,12 +233,12 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
         return Capabilities{ .render_targets = true, .presentation = true };
     }
 
-    void setWindowHandle(void* handle) override
+    void setWindowHandle(vn::windowing::NativeWindowHandle handle) override
     {
         adopted_handle = handle;
     }
 
-    [[nodiscard]] void* nativeHandle() const override
+    [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
     {
         return adopted_handle;
     }
@@ -245,17 +256,17 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
         return PresentOutcome::Presented;
     }
 
-    int                         frames           = 0;
-    int                         presents         = 0;
-    int                         target_creations = 0;
-    int                         initializes      = 0;
-    int                         resize_calls     = 0;
-    int                         last_width       = 0;
-    int                         last_height      = 0;
-    void*                       adopted_handle   = nullptr;
-    bool                        target_taken     = false;
-    bool                        up               = true; // The device is up (see RenderDevice::initialized).
-    std::vector<PresentTarget*> present_targets;         // What each frame named (see executeFrame).
+    int                                      frames           = 0;
+    int                                      presents         = 0;
+    int                                      target_creations = 0;
+    int                                      initializes      = 0;
+    int                                      resize_calls     = 0;
+    int                                      last_width       = 0;
+    int                                      last_height      = 0;
+    vn::windowing::NativeWindowHandle        adopted_handle{};
+    bool                                     target_taken     = false;
+    bool                                     up               = true; // The device is up (see RenderDevice::initialized).
+    std::vector<PresentTarget*>              present_targets;         // What each frame named (see executeFrame).
 
   private:
     ReportOnce occupied_reports;
@@ -273,16 +284,16 @@ class FleetBackend : public RenderBackend {
   public:
     class FleetTarget : public WindowPresentTarget {
       public:
-        explicit FleetTarget(void* handle)
+        explicit FleetTarget(vn::windowing::NativeWindowHandle handle)
           : handle_(handle)
         {}
 
-        void setWindowHandle(void* handle) override
+        void setWindowHandle(vn::windowing::NativeWindowHandle handle) override
         {
             handle_ = handle;
         }
 
-        [[nodiscard]] void* nativeHandle() const override
+        [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
         {
             return handle_;
         }
@@ -304,7 +315,7 @@ class FleetBackend : public RenderBackend {
         int height_  = 0;
 
       private:
-        void* handle_ = nullptr;
+        vn::windowing::NativeWindowHandle handle_{};
     };
 
     bool initialize() override
@@ -331,7 +342,7 @@ class FleetBackend : public RenderBackend {
         return *this;
     }
 
-    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(void* native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
     {
         targets.push_back(std::make_unique<FleetTarget>(native_handle));
         if (why != nullptr) {
@@ -540,7 +551,7 @@ TEST(HeadlessBackendTest, ADeviceThatPresentsNothingAnswersNoTargetSilently)
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     int   marker = 0;
-    void* handle = &marker;
+    const vn::windowing::NativeWindowHandle handle = testHandle(&marker);
 
     SurfaceTargetResult why = SurfaceTargetResult::Ok;
     EXPECT_EQ(backend->createSurfaceTarget(handle, &why), nullptr) << "no window half to hand one out";
@@ -573,19 +584,19 @@ TEST(HeadlessBackendTest, AWindowAlreadyServedIsRefusedWithItsReasonOnce)
     int                 first  = 0;
     int                 second = 0;
     SurfaceTargetResult why    = SurfaceTargetResult::Ok;
-    EXPECT_NE(backend->createSurfaceTarget(&first, &why), nullptr);
+    EXPECT_NE(backend->createSurfaceTarget(testHandle(&first), &why), nullptr);
     EXPECT_EQ(why, SurfaceTargetResult::Ok);
     EXPECT_EQ(backend->target_creations, 1);
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "the first window is not an episode";
 
-    EXPECT_EQ(backend->createSurfaceTarget(&second, &why), nullptr);
+    EXPECT_EQ(backend->createSurfaceTarget(testHandle(&second), &why), nullptr);
     EXPECT_EQ(why, SurfaceTargetResult::WindowOccupied);
     ASSERT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported.front().severity, DiagnosticSeverity::Warning);
-    EXPECT_EQ(backend->adopted_handle, static_cast<void*>(&first)) << "the window it already serves was left alone";
+    EXPECT_EQ(backend->adopted_handle, testHandle(&first)) << "the window it already serves was left alone";
 
-    EXPECT_EQ(backend->createSurfaceTarget(&second, &why), nullptr);
+    EXPECT_EQ(backend->createSurfaceTarget(testHandle(&second), &why), nullptr);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u) << "one report per episode, however often the same ask comes";
 }
 
@@ -605,7 +616,7 @@ TEST(HeadlessBackendTest, ATargetTheHostMadeReachesTheFrameUnreported)
 
     auto  area   = engine->createArea();
     int   marker = 0;
-    void* handle = &marker;
+    const vn::windowing::NativeWindowHandle handle = testHandle(&marker);
 
     SurfaceTargetResult          why    = SurfaceTargetResult::Ok;
     raw_ptr<WindowPresentTarget> target = backend->createSurfaceTarget(handle, &why);
@@ -698,21 +709,21 @@ TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
 
     int first  = 0;
     int second = 0;
-    area->bindTarget(backend->createSurfaceTarget(&first));
+    area->bindTarget(backend->createSurfaceTarget(testHandle(&first)));
     ASSERT_TRUE(backend->initialize()); // the creator brings the device up (RenderDevice::initialize)
     ASSERT_TRUE(engine->initialize());
     engine->frame();
     EXPECT_EQ(backend->presents, 1);
 
     // The window the platform shows now is another one: the same target is re-announced (rule 5 of the axis).
-    area->target()->setWindowHandle(&second);
+    area->target()->setWindowHandle(testHandle(&second));
     // The host re-attaches, and THE DEVICE IS THE HOST'S TO DRIVE (RenderDevice::initialize): bringing it up again
     // is what follows the re-announced window, and the engine - which only borrows it - attaches afterwards.
     ASSERT_TRUE(backend->initialize());
     ASSERT_TRUE(engine->initialize());
     engine->frame();
 
-    EXPECT_EQ(backend->nativeHandle(), static_cast<void*>(&second)) << "the target moved onto the new window";
+    EXPECT_EQ(backend->nativeHandle(), testHandle(&second)) << "the target moved onto the new window";
     EXPECT_EQ(backend->target_creations, 1) << "a re-announced window is not a second target";
     EXPECT_EQ(backend->presents, 2) << "the same device keeps presenting";
     EXPECT_EQ(backend->initializes, 2) << "the device was re-initialized, not replaced";
@@ -744,8 +755,8 @@ TEST(HeadlessBackendTest, OneDeviceServesSeveralAreasWithoutCrossingThem)
 
     int handle_a = 0;
     int handle_b = 0;
-    area_a->bindTarget(device->createSurfaceTarget(&handle_a));
-    area_b->bindTarget(device->createSurfaceTarget(&handle_b));
+    area_a->bindTarget(device->createSurfaceTarget(testHandle(&handle_a)));
+    area_b->bindTarget(device->createSurfaceTarget(testHandle(&handle_b)));
     ASSERT_NE(area_a->target(), nullptr);
     ASSERT_NE(area_b->target(), nullptr);
     EXPECT_NE(area_a->target(), area_b->target()) << "one target per window, both made by the same device";
@@ -802,13 +813,13 @@ TEST(HeadlessBackendTest, TheDeviceIsAskedForItsOwnTargetOnlyWhenTheAreaHoldsNon
 
     int first  = 0;
     int second = 0;
-    area->bindTarget(backend->createSurfaceTarget(&first));
+    area->bindTarget(backend->createSurfaceTarget(testHandle(&first)));
     ASSERT_NE(area->target(), nullptr);
-    area->target()->setWindowHandle(&second); // the host follows a window the platform recreated before the attach
+    area->target()->setWindowHandle(testHandle(&second)); // the host follows a window the platform recreated before the attach
 
     ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(backend->target_creations, 1) << "the area held a target: the device was not asked for another";
-    EXPECT_EQ(backend->nativeHandle(), static_cast<void*>(&second)) << "the attach hands over what the TARGET says now, never a copy of the engine's";
+    EXPECT_EQ(backend->nativeHandle(), testHandle(&second)) << "the attach hands over what the TARGET says now, never a copy of the engine's";
     // Whatever target the frame ends up naming gets the size the frame was laid out on, at its head (design 2.12).
     engine->frame();
     EXPECT_EQ(backend->last_width, 800);

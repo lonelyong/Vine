@@ -68,13 +68,13 @@ void SurfaceLedger::attach(RenderBackend& device)
     // through a window of its own.
     if (area_ != nullptr && !area_->hasTarget()) {
         SurfaceTargetResult why = SurfaceTargetResult::Ok;
-        if (raw_ptr<WindowPresentTarget> own = device.createSurfaceTarget(nullptr, &why); own != nullptr) {
+        if (raw_ptr<WindowPresentTarget> own = device.createSurfaceTarget({}, &why); own != nullptr) {
             area_->bindTarget(own);
         }
     }
     else if (area_ == nullptr) {
         SurfaceTargetResult why = SurfaceTargetResult::Ok;
-        own_target_             = device.createSurfaceTarget(nullptr, &why);
+        own_target_             = device.createSurfaceTarget({}, &why);
     }
 }
 

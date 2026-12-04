@@ -10,6 +10,7 @@
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
+#include <vine/windowing/NativeWindowHandle.hpp>
 
 #include "Capabilities.hpp"
 #include "Diagnostics.hpp"
@@ -58,7 +59,10 @@ enum class SurfaceTargetResult
  *     form, see RenderFrameExecutor::executeFrame), and createSurfaceTarget answers NoPresentation silently,
  *     because a display-less device is a first-class state (a bake, a CI run, a compute node), not a failure.
  *   - Probe: nothing either, and the device brings up a window of its own when the host never asks for one. It is
- *     the default, and what a host that lets the device own its surface relies on.
+ *     the default, and what a host that lets the device own its surface relies on. The window comes from
+ *     `windowing::createWindow()` (`windowing-design.md` 2.6): the backend creates no window of its own, and the
+ *     device pumps the one it owns at each presenting frame's start. A window belongs to a thread (a Win32 message
+ *     queue, an X11 display), so a Probe device's frames are driven on the thread that brought it up.
  *   - Handle: the host's window handle (DeviceDesc::native_handle). The window is part of the creation input rather
  *     than a later createSurfaceTarget() call, which is the shape a UI host with a surface already has.
  * - `capabilities().presentation` is answered FROM this value, so a host reads back what it asked for instead of
@@ -75,9 +79,10 @@ enum class DevicePresentation
 /** @brief What a device is created with: how it reaches the display, and the window that is part of what it IS. */
 struct VN_GRAPHICS_API DeviceDesc {
     DevicePresentation presentation{ DevicePresentation::Probe }; // How this device reaches the display.
-    /// The host's window handle (HWND / xcb_window_t carried as `void*`) when @ref presentation is Handle; ignored
-    /// otherwise. A Handle without a handle is a wiring error, and the device reports it when it is brought up.
-    void* native_handle{ nullptr };
+    /// The host's window when @ref presentation is Handle, tagged with the API that may interpret it (an `HWND`, an
+    /// X11 `Window` and an xcb window are not interchangeable); ignored otherwise. A Handle without a valid handle is
+    /// a wiring error, and the device reports it when it is brought up.
+    vn::windowing::NativeWindowHandle native_handle{};
 
     /**
      * @brief Where this device may keep state that OUTLIVES the session (a pipeline cache, a shader cache), or empty.
@@ -185,6 +190,9 @@ class VN_GRAPHICS_API RenderDevice {
      * - THE CREATOR CALLS IT, not the engine (see the class note): the host that made the device is the only party
      *   that knows when it is no longer needed, and an engine that drove this would take a shared device down under
      *   whoever else is still drawing through it.
+     * - A `Probe` DEVICE'S WINDOW IS BORN HERE when the host asked for nothing: `windowing::createWindow()` runs on
+     *   this call's thread, which is therefore the thread every presenting frame of that device must run on - a window
+     *   belongs to the thread that owns its message queue / display connection (see DevicePresentation).
      * - Called after the host asked for what it wants presented (createSurfaceTarget - the window is a CREATION
      *   input on Vulkan, see the axis' Q1) and announced the frame-side settings a session bakes as it starts
      *   (RenderFrameExecutor::setDefaultContentProgram).
@@ -276,13 +284,17 @@ class VN_GRAPHICS_API RenderDevice {
      *   up: a Vulkan device is built with the surface it will present to (see the axis' Q1), so a host names the
      *   window here and the target is what a recreated window is later re-announced on
      *   (WindowPresentTarget::setWindowHandle).
+     * - THE HANDLE IS TAGGED (`windowing::NativeWindowHandle`): it states which platform API may interpret it, so a
+     *   backend refuses an API it does not serve instead of handing the wrong library a pointer that looks like a
+     *   window (`windowing-design.md` 2.7 / 6.4).
      * - A device that presents nothing answers nullptr with NoPresentation and NO report: a display-less device is a
      *   first-class state rather than a failure. The other two refusals are reported once per episode on the
      *   diagnostics channel, because a host that asked for a window it cannot have has to hear it.
      *
-     * @param native_handle Native window handle (HWND on Windows) to present through, or nullptr when the host names
-     *                      no window and the device may bring up one of its own (or answer NoPresentation when it has
-     *                      no window half at all).
+     * @param native_handle The window to present through, tagged with its platform API. An INVALID handle names no
+     *                      window: a `Probe` device then brings up one of its own, and any other device refuses it (a
+     *                      `Handle` device has no window to fall back on, and a `None` device answers NoPresentation
+     *                      before looking).
      * @param why           Receives why no target was created (Ok when one was), or null to ignore; see
      *                      SurfaceTargetResult.
      * @return The target, or nullptr when this device hands none out (see @p why). The target is BORROWED, and the
@@ -292,7 +304,7 @@ class VN_GRAPHICS_API RenderDevice {
      *         is gone, and a resize or a present afterwards is a no-op that answers the truth), it does not hand the
      *         area a dangling object.
      */
-    [[nodiscard]] virtual raw_ptr<WindowPresentTarget> createSurfaceTarget(void* native_handle, SurfaceTargetResult* why = nullptr)
+    [[nodiscard]] virtual raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr)
     {
         (void)native_handle;
         if (why != nullptr) {

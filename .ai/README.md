@@ -99,7 +99,7 @@ related documents**.
 - `meshio-brepio-design.md` — meshio / brepio's public face (draft: format enums, `Result`/`IoError`, no singletons).
 - `robotics-io-design.md` — Robotics IO (XML, VFS packaging, material libraries).
 - `robotics-proximity-design.md` — Robotics proximity (interfaces, the VMR comparison, the FCL integration point).
-- `windowing-design.md` — the windowing module's platform-neutral event vocabulary (`KeyCode` / `MouseButton` / the event values) and the window contract (`Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, `createWindow()`): one platform file per OS compiled into the module (X11 and Win32 create, Cocoa refuses with a sentence; no plugin, no registry), the handle carrying its native API, and the runtime source of a resize. The module is named for the concern (2.8); the read-only `WindowContext` was removed for want of a consumer; presenting through a module-created window is backlog `W2`.
+- `windowing-design.md` — the windowing module's platform-neutral event vocabulary (`KeyCode` / `MouseButton` / the event values) and the window contract (`Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, `createWindow()`): one platform file per OS compiled into the module (X11 and Win32 create, Cocoa refuses with a sentence; no plugin, no registry), the handle carrying its native API, and the runtime source of a resize. The module is named for the concern (2.8); the read-only `WindowContext` was removed for want of a consumer; the one window the framework creates is a `Probe` device's, and presenting through it is built (2.6, `T8`).
 
 ## decisions/ — decision records (ADRs)
 
@@ -846,7 +846,7 @@ decision is not to do them (the reason goes into an ADR).
 - `meshstudio.md` — Mesh Studio open items (a GUI parameter form, edge-collapse simplification, save/undo, a
   flow composed of child commands, derived adjacency, welding/compaction, importing another document, and stable
   element ids).
-- `windowing.md` — windowing open items (a device presents through a module-created window, retiring the Vulkan backend's `Probe` window; and the input a created window has not learned to report).
+- `windowing.md` — windowing open items (the input a created window has not learned to report).
 ## memory/ — module notes
 
 - `glossary.md` — **one spelling per concept**: the English code spelling ↔ the words the Chinese pages use, the retired spellings and the false friends; prose always uses the code spelling.

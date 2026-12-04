@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -42,8 +43,17 @@
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/StateResolution.hpp>
 #include <vine/math/Matrix4x4.hpp>
+#include <vine/windowing/NativeWindowHandle.hpp>
+#include <vine/backend_vk/internal/WindowTarget.hpp>
 
 #include "PlanTestSupport.hpp"
+
+// THE WINDOW INSTRUMENT (the fixture the other window cases use): one case delivers the close request a window manager
+// sends, so it needs a connection to the display. Without it that case compiles out and skips.
+#if defined(_WIN32) || defined(VN_TEST_HAVE_XCB)
+#    define VN_TEST_HAVE_WINDOW_INSTRUMENT 1
+#    include "TestHostWindow.hpp"
+#endif
 
 using vn::Colorf;
 using vn::intrusive_ptr;
@@ -197,14 +207,24 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
     // WHAT IT ANSWERS BEFORE ANY SESSION EXISTS is the CREATION INTENT (see RenderDevice::capabilities).
     EXPECT_TRUE(backend->capabilities().presentation) << "a Probe device is created to present";
 
-    // THE SDK'S ORDER: the host asks for what it wants presented BEFORE initialize(). A null handle is answered by
-    // the device's own window, which is brought up by this call.
+    // THE SDK'S ORDER: the host asks for what it wants presented BEFORE initialize(). An invalid handle is answered
+    // by the device's own window, which is brought up by this call.
     SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(nullptr, &why);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
     if (target == nullptr) {
         GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
     }
     ASSERT_EQ(why, SurfaceTargetResult::Ok);
+
+    // THE WINDOW IS THE MODULE'S (`windowing::createWindow()`), and its handle states which API created it: Xlib on
+    // an X11 build (the module's X11 half is Xlib), Win32 on a Win32 build. A bare pointer could not say that.
+    const vn::windowing::NativeWindowHandle probe_handle = target->nativeHandle();
+    EXPECT_TRUE(probe_handle.isValid()) << "a Probe target presents through the window the module created";
+#if defined(_WIN32)
+    EXPECT_EQ(probe_handle.api, vn::windowing::NativeApi::Win32);
+#elif !defined(__APPLE__)
+    EXPECT_EQ(probe_handle.api, vn::windowing::NativeApi::Xlib);
+#endif
 
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
@@ -235,7 +255,7 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
     // device that already brought its window up answers the second ask with WindowOccupied, see
     // AWindowAlreadyServedIsRefusedWithItsReason).
     backend->shutdown();
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = backend->createSurfaceTarget(nullptr, &why);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = backend->createSurfaceTarget({}, &why);
     ASSERT_NE(rebuilt, nullptr) << "the rebuilt session did not bring its window up (result " << static_cast<int>(why) << ")";
     ASSERT_TRUE(backend->initialize()) << "a Probe device has to come up again after shutdown()";
     EXPECT_EQ(presentUntilReady(*backend, windowFrame(), rebuilt, 40), PresentOutcome::Presented);
@@ -252,9 +272,9 @@ TEST(VkProbeTest, AWindowAlreadyServedIsRefusedWithItsReason)
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{});
     ASSERT_NE(backend, nullptr);
 
-    // The device's own window, asked for with no handle: the first ask is not an episode.
+    // The device's own window, asked for with an invalid handle: the first ask is not an episode.
     SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(nullptr, &why);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
     if (target == nullptr) {
         GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
     }
@@ -262,13 +282,13 @@ TEST(VkProbeTest, AWindowAlreadyServedIsRefusedWithItsReason)
     EXPECT_EQ(backend->diagnosticCount(), 0U) << "the first window is not an episode";
 
     // THE SECOND ASK: refused, and said once.
-    EXPECT_EQ(backend->createSurfaceTarget(nullptr, &why), nullptr);
+    EXPECT_EQ(backend->createSurfaceTarget({}, &why), nullptr);
     EXPECT_EQ(why, SurfaceTargetResult::WindowOccupied);
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::UnsupportedRequest), 1U)
         << "a host that asked for a window it cannot have has to hear why no picture appears";
 
     // ONCE PER EPISODE, however often the same ask comes.
-    EXPECT_EQ(backend->createSurfaceTarget(nullptr, &why), nullptr);
+    EXPECT_EQ(backend->createSurfaceTarget({}, &why), nullptr);
     EXPECT_EQ(why, SurfaceTargetResult::WindowOccupied);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::UnsupportedRequest), 1U);
 
@@ -283,13 +303,98 @@ TEST(VkProbeTest, AProbeDeviceRefusesAWindowItDidNotMake)
         GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
     }
 
-    // A HANDLE THE DEVICE DID NOT CREATE is a surface it cannot serve: a Probe device serves the window it brought
-    // up, and a host with a window of its own states that with DevicePresentation::Handle (see DeviceDesc).
+    // A HANDLE THE DEVICE DID NOT CREATE is a window this mode does not serve: a Probe device serves the window it
+    // created, and a host with a window of its own states that with DevicePresentation::Handle (see DeviceDesc).
     SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    EXPECT_EQ(backend->createSurfaceTarget(reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234U)), &why), nullptr);
+    EXPECT_EQ(backend->createSurfaceTarget(
+                  vn::windowing::NativeWindowHandle{ reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234U)), vn::windowing::NativeApi::Xlib },
+                  &why),
+              nullptr);
     EXPECT_EQ(why, SurfaceTargetResult::UnsupportedSurface);
     EXPECT_GT(backend->diagnosticCount(vn::graphics::DiagnosticCategory::UnsupportedRequest), 0U)
         << "a host that asked for a window it cannot have has to hear it";
 
     backend->shutdown();
+}
+
+/**
+ * @brief The window a Probe device owns is pumped at each presenting frame's start: a close request ends it.
+ *
+ * @details
+ * - THE MODULE STARTS NO THREAD AND NO LOOP (`windowing-design.md` N5): the device is the party that pumps the window
+ *   it owns, and it does so at a presenting frame's start (`Device::FrameDriver::executeFrame`).
+ * - THE OWNER DECIDES (N4): a close request does not tear the session down - it drops the window and DETACHES its
+ *   target, so the frame that owed it a picture answers `Skipped` (there was no surface to present through) and the
+ *   device stays up. A later ask brings a new window up.
+ */
+TEST(VkProbeTest, ACloseRequestOnTheProbeWindowEndsThePresentation)
+{
+#if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
+    GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
+#else
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{});
+    ASSERT_NE(backend, nullptr);
+
+    SurfaceTargetResult why = SurfaceTargetResult::Ok;
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
+    if (target == nullptr) {
+        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
+    }
+    ASSERT_EQ(why, SurfaceTargetResult::Ok);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
+    }
+    ASSERT_EQ(presentUntilReady(*backend, windowFrame(), target, 40), PresentOutcome::Presented);
+
+    const vn::windowing::NativeWindowHandle probe = target->nativeHandle();
+    ASSERT_TRUE(probe.isValid());
+
+#if defined(_WIN32)
+    // THE MESSAGE THE TITLE BAR'S CLOSE BUTTON POSTS. The window belongs to this thread, so the pump posted below
+    // retrieves it; a blocked window procedure would hold it, which is the same rule the module states.
+    PostMessageW(static_cast<HWND>(probe.value), WM_CLOSE, 0, 0);
+#else
+    TestDisplay display;
+    if (!display.open()) {
+        GTEST_SKIP() << display.skipReason();
+    }
+    // THE SAME MESSAGE A WINDOW MANAGER SENDS (ICCCM WM_DELETE_WINDOW): the module's X11 half announces the protocol,
+    // so a close button produces exactly this ClientMessage. Sent from the TEST's own connection, which is the point -
+    // the message arrives on the module's connection without the test touching the device's window.
+    const xcb_intern_atom_cookie_t protocols_cookie = xcb_intern_atom(display.connection(), 0, 12, "WM_PROTOCOLS");
+    const xcb_intern_atom_cookie_t delete_cookie    = xcb_intern_atom(display.connection(), 0, 16, "WM_DELETE_WINDOW");
+    xcb_intern_atom_reply_t* const protocols        = xcb_intern_atom_reply(display.connection(), protocols_cookie, nullptr);
+    xcb_intern_atom_reply_t* const delete_atom      = xcb_intern_atom_reply(display.connection(), delete_cookie, nullptr);
+    ASSERT_NE(protocols, nullptr);
+    ASSERT_NE(delete_atom, nullptr);
+    xcb_client_message_event_t event{};
+    event.response_type  = XCB_CLIENT_MESSAGE;
+    event.format         = 32;
+    event.window         = static_cast<xcb_window_t>(reinterpret_cast<std::uintptr_t>(probe.value));
+    event.type           = protocols->atom;
+    event.data.data32[0] = delete_atom->atom;
+    event.data.data32[1] = XCB_CURRENT_TIME;
+    xcb_send_event(display.connection(), 0, event.window, XCB_EVENT_MASK_NO_EVENT, reinterpret_cast<const char*>(&event));
+    xcb_flush(display.connection());
+    std::free(protocols);
+    std::free(delete_atom);
+#endif
+
+    // THE PUMP RUNS AT THE FRAME'S START: this frame delivers the request, the window goes, and the frame that named
+    // it has no surface to present through - `Skipped` (nothing to present), not a torn-down session.
+    EXPECT_EQ(backend->executeFrame(windowFrame(), target), PresentOutcome::Skipped)
+        << "a close request on the device's own window did not end the presentation";
+    auto* const window_target = dynamic_cast<vn::backend_vk::WindowTarget*>(target);
+    ASSERT_NE(window_target, nullptr);
+    EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::Detached);
+    EXPECT_TRUE(backend->initialized()) << "the user closing a window is not a device loss";
+
+    // AND THE NEXT ASK BRINGS UP A NEW WINDOW: dropping it is the device's answer, not the session's end.
+    SurfaceTargetResult rebuilt_why = SurfaceTargetResult::Ok;
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = backend->createSurfaceTarget({}, &rebuilt_why);
+    ASSERT_NE(rebuilt, nullptr) << "the device did not bring its window up again (result " << static_cast<int>(rebuilt_why) << ")";
+    EXPECT_EQ(presentUntilReady(*backend, windowFrame(), rebuilt, 40), PresentOutcome::Presented);
+
+    backend->shutdown();
+#endif
 }

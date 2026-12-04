@@ -134,13 +134,13 @@ std::pair<GeometryPtr, GeometryPtr> guideQuickGeometry()
  * - `frame()` takes NO time: the engine does not own the clock. A host that animates turns its own
  *   elapsed time into a transform (see `PositionAttitudeTransform`) before the frame runs.
  *
- * @param window_handle Native window handle the device builds a surface target for.
+ * @param window_handle Tagged native window handle the device builds a surface target for.
  * @param width         Surface width in logical pixels.
  * @param height        Surface height in logical pixels.
  * @param dpr           Device pixels per logical pixel.
  * @return true when the whole sequence came up; false at the first contract that refused.
  */
-bool guideHelloTriangle(void* window_handle, int width, int height, double dpr)
+bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int width, int height, double dpr)
 {
     auto scene  = guideScene();
     auto camera = guideCamera();

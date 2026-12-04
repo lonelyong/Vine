@@ -64,7 +64,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     enum class PresentationState : std::uint8_t
     {
         Ready,       // A swapchain and the depth image it draws with exist.
-        Detached,    // No live host window: setWindowHandle(nullptr), or the move to a new handle could not be rebuilt.
+        Detached,    // No live host window: setWindowHandle({}), or the move to a new handle could not be rebuilt.
         NotAttached, // attach() was never called, or it was refused.
         NoSwapchain, // Attached, but the last swapchain (re)build produced none: the next acquire builds one.
     };
@@ -74,9 +74,10 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      * @brief Creates a target for @p native_handle, without a surface yet (see @ref attach).
      *
      * @param window_system The device's window-system services (borrowed; outlives this target).
-     * @param native_handle The host window, or the device-owned window's handle for a `Probe` device.
+     * @param native_handle The window to present through, tagged with the API that may interpret it - the host's,
+     *                      or the one a `Probe` device created through `windowing::createWindow()`.
      */
-    WindowTarget(WindowSystem& window_system, void* native_handle);
+    WindowTarget(WindowSystem& window_system, vn::windowing::NativeWindowHandle native_handle);
 
     /** @brief Destroys the swapchain and the surface (the borrowed connection is the device's). */
     ~WindowTarget() override;
@@ -241,12 +242,14 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *
      * @details
      * - A platform recreation is a MOVE: the surface is re-created on the same instance and the swapchain is rebuilt;
-     *   the device, its caches and every pipeline stay. A null handle detaches the target (the window is gone).
+     *   the device, its caches and every pipeline stay. An invalid handle detaches the target (the window is gone).
+     *
+     * @param native_handle The window to move onto, tagged with its API; an invalid handle detaches the target.
      */
-    void setWindowHandle(void* native_handle) override;
+    void setWindowHandle(vn::windowing::NativeWindowHandle native_handle) override;
 
-    /** @brief Gets the handle the target is attached to (null when detached). */
-    [[nodiscard]] void* nativeHandle() const override;
+    /** @brief Gets the handle the target is attached to (invalid when detached). */
+    [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override;
 
   private:
     struct Impl;

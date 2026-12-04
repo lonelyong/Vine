@@ -2,17 +2,11 @@
 
 > Open items only; without a trigger condition it is not done. Closed items are deleted.
 
-The module's design is `../design/windowing-design.md`. The window contract and its platform half are built (X11 and
-Win32 create, Cocoa refuses with a sentence); what remains open is where that window replaces the one a render backend
-still makes for itself, and the input a created window has not learned to report.
+The module's design is `../design/windowing-design.md`. The window contract, its platform half and the device's
+presentation through it are built (X11 and Win32 create, Cocoa refuses with a sentence; a `Probe` device asks the module
+for its window and pumps it). What remains open is the input a created window has not learned to report.
 
-## 1. Actionable Now (No Trigger)
-
-| # | Item | What | Source |
-|---|---|---|---|
-| W2 | A device presents through a module-created window | `DevicePresentation::Probe` asks `windowing::createWindow()` instead of `WindowSystem::openOwnWindow()` (the window lives in the device and is pumped at frame start), and `DeviceDesc::native_handle` / `WindowPresentTarget::setWindowHandle` take a `NativeWindowHandle`, so a backend refuses an API it cannot create a surface for. The backend's `WindowSystem` keeps surface creation only | `../design/windowing-design.md` 2.5 / 2.6 / 2.7 / 6.4 / 6.5; `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md` |
-
-## 2. Trigger-gated
+## 1. Trigger-gated
 
 | # | Item | What | Trigger | Source |
 |---|---|---|---|---|

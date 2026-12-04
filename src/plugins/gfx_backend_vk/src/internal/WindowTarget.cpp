@@ -136,7 +136,8 @@ struct WindowTarget::Impl {
     WindowDevice device{};
     bool         attached{ false };
     bool         detached{ false };
-    void*        handle{ nullptr };
+    /// The window this target presents through, with the API that may interpret it (see NativeWindowHandle).
+    vn::windowing::NativeWindowHandle handle{};
 
     /// The device's window-system services: the connection a surface is created on (borrowed, never closed here).
     WindowSystem* window_system{ nullptr };
@@ -493,11 +494,12 @@ struct WindowTarget::Impl {
     }
 };
 
-WindowTarget::WindowTarget(WindowSystem& window_system, void* native_handle)
+WindowTarget::WindowTarget(WindowSystem& window_system, const vn::windowing::NativeWindowHandle native_handle)
   : impl(std::make_unique<Impl>())
 {
     impl->window_system = &window_system;
     impl->handle        = native_handle;
+    impl->detached      = !native_handle.isValid();
 }
 
 WindowTarget::~WindowTarget()
@@ -526,9 +528,9 @@ bool WindowTarget::createArea(const VkInstance instance, vn::String* why)
     if (impl->surface != VK_NULL_HANDLE) {
         return true;
     }
-    if (impl->handle == nullptr) {
+    if (!impl->handle.isValid()) {
         if (why != nullptr) {
-            *why = vn::String(u8"vk: a window surface needs a host window handle (DevicePresentation::Probe is not built)");
+            *why = vn::String(u8"vk: a window surface needs a valid tagged window handle");
         }
         return false;
     }
@@ -589,7 +591,7 @@ WindowTarget::PresentationState WindowTarget::presentationState() const noexcept
     // THE FACTS IN THE ORDER THAT DECIDES THE SENTENCE (see the header): no window at all, a window this target was
     // never attached to, then the swapchain the (re)build leaves behind. `detached` with a live handle means a move to
     // a new handle could not be rebuilt, which is the same answer to the pass as "there is no window".
-    if (impl == nullptr || impl->handle == nullptr || impl->detached) {
+    if (impl == nullptr || !impl->handle.isValid() || impl->detached) {
         return PresentationState::Detached;
     }
     if (!impl->attached) {
@@ -861,7 +863,7 @@ void WindowTarget::resize(const int width, const int height)
     }
 }
 
-void WindowTarget::setWindowHandle(void* native_handle)
+void WindowTarget::setWindowHandle(const vn::windowing::NativeWindowHandle native_handle)
 {
     if (impl == nullptr || impl->handle == native_handle) {
         return;
@@ -874,7 +876,7 @@ void WindowTarget::setWindowHandle(void* native_handle)
     // The CONNECTION is the device's (one per session), so a moved handle re-creates its surface on it: closing it
     // here would take every other window target's surface with it.
     impl->handle   = native_handle;
-    impl->detached = native_handle == nullptr;
+    impl->detached = !native_handle.isValid();
     if (impl->detached || !impl->attached) {
         return;
     }
@@ -884,9 +886,9 @@ void WindowTarget::setWindowHandle(void* native_handle)
     }
 }
 
-void* WindowTarget::nativeHandle() const
+vn::windowing::NativeWindowHandle WindowTarget::nativeHandle() const
 {
-    return impl != nullptr ? impl->handle : nullptr;
+    return impl != nullptr ? impl->handle : vn::windowing::NativeWindowHandle{};
 }
 
 VN_BACKEND_VK_NS_END

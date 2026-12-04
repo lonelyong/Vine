@@ -1,7 +1,6 @@
 #include <vine/backend_vk/internal/WindowSystem.hpp>
 
 #include <cstdint>
-#include <iterator>
 
 #if defined(_WIN32)
 #    define WIN32_LEAN_AND_MEAN
@@ -15,28 +14,20 @@ VN_BACKEND_VK_NS_BEGIN
 namespace
 {
 
-/// @brief The title a device-owned window carries on every platform: it says which backend brought it up.
-constexpr const char* kOwnWindowTitle = "Vine (vk)";
-
 #if defined(_WIN32)
+/// @brief The one surface extension Win32 needs.
+constexpr const char* kInstanceExtensions[] = { "VK_KHR_win32_surface" };
+#elif !defined(__APPLE__)
 /**
- * @brief The window procedure of the class a device-owned window belongs to.
+ * @brief BOTH X11 SURFACE APIS, because one session may serve both worlds.
  *
  * @details
- * - A window without one cannot be created at all (CreateWindowExW refuses a class with no WndProc). This one does
- *   nothing: the window is a presentation target, not a UI - the platform's default handling is the whole job, and a
- *   host that wants its window's messages is one that owns the window (`DevicePresentation::Handle`).
- *
- * @param window  The window the message is for.
- * @param message The message identifier.
- * @param wparam  The message's first parameter.
- * @param lparam  The message's second parameter.
- * @return The platform's default answer.
+ * - `VK_KHR_xcb_surface` is what a UI host hands over (Qt's `winId()` is an `xcb_window_t`), and `VK_KHR_xlib_surface`
+ *   is what the window `windowing::createWindow()` creates needs - its X11 half is Xlib.
+ * - The handle states which one it is (`NativeApi`), so the surface is created by the matching extension instead of
+ *   hoping one library accepts the other's window.
  */
-LRESULT CALLBACK ownWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
-{
-    return DefWindowProcW(window, message, wparam, lparam);
-}
+constexpr const char* kInstanceExtensions[] = { "VK_KHR_xcb_surface", "VK_KHR_xlib_surface" };
 #endif
 
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -50,10 +41,22 @@ struct XcbSurfaceCreateInfo {
     struct xcb_connection_t* connection;
     std::uint32_t            window;
 };
+
+/**
+ * @brief `VkXlibSurfaceCreateInfoKHR` without including the platform header (same field order and sizes).
+ */
+struct XlibSurfaceCreateInfo {
+    VkStructureType sType;
+    const void*     pNext;
+    VkFlags         flags;
+    void*           dpy;
+    unsigned long   window;
+};
 #endif
 
 /**
- * @brief `vkCreateXcbSurfaceKHR` / `vkCreateWin32SurfaceKHR`, resolved without volk's platform declarations.
+ * @brief `vkCreateXcbSurfaceKHR` / `vkCreateXlibSurfaceKHR` / `vkCreateWin32SurfaceKHR`, resolved without volk's
+ *        platform declarations.
  *
  * @tparam Info The platform create-info type (same field order as the Vulkan header's).
  */
@@ -64,9 +67,9 @@ using CreateSurfaceFn = VkResult (*)(VkInstance, const Info*, const VkAllocation
 
 struct WindowSystem::Impl {
 #if defined(_WIN32)
-    HWND window{ nullptr };
+    // Win32 needs no connection object: the HWND and the module instance are the whole input.
 #elif !defined(__APPLE__)
-    // The xcb half: the connection a surface is created on.
+    /// The xcb half: the connection a `VK_KHR_xcb_surface` is created on.
     void* library{ nullptr };
     void* connection{ nullptr };
 
@@ -78,29 +81,35 @@ struct WindowSystem::Impl {
     DisconnectFn disconnect{ nullptr };
     HasErrorFn   has_error{ nullptr };
 
-    // The Xlib half: the device-owned window. A separate connection from the surface's, made only when a Probe
-    // device asks for its own window (see the header's "one lifetime to obey").
-    void* window_library{ nullptr };
+    /// The Xlib half: the display a `VK_KHR_xlib_surface` is created on. A separate connection from the xcb one,
+    /// because the two libraries cannot share a `Display*` / `xcb_connection_t` - and a session may serve windows of
+    /// both kinds (`windowing`'s X11 half is Xlib).
+    void* display_library{ nullptr };
     void* display{ nullptr };
-    unsigned long window{ 0UL }; // Window (XID)
 
-    using OpenDisplayFn   = void* (*)(const char*);
-    using CloseDisplayFn  = int (*)(void*);
-    using DefaultRootFn   = unsigned long (*)(void*);
-    using CreateWindowFn  = unsigned long (*)(void*, unsigned long, int, int, unsigned int, unsigned int, unsigned int, unsigned long, unsigned long);
-    using StoreNameFn     = int (*)(void*, unsigned long, const char*);
-    using MapWindowFn     = int (*)(void*, unsigned long);
-    using FlushFn         = int (*)(void*);
-    using DestroyWindowFn = int (*)(void*, unsigned long);
+    using OpenDisplayFn  = void* (*)(const char*);
+    using CloseDisplayFn = int (*)(void*);
 
-    OpenDisplayFn   open_display{ nullptr };
-    CloseDisplayFn  close_display{ nullptr };
-    DefaultRootFn   default_root{ nullptr };
-    CreateWindowFn  create_window{ nullptr };
-    StoreNameFn     store_name{ nullptr };
-    MapWindowFn     map_window{ nullptr };
-    FlushFn         flush{ nullptr };
-    DestroyWindowFn destroy_window{ nullptr };
+    OpenDisplayFn  open_display{ nullptr };
+    CloseDisplayFn close_display{ nullptr };
+
+    /** @brief Loads libxcb and opens the connection an `NativeApi::Xcb` surface is created on. */
+    [[nodiscard]] bool openXcb(vn::String* why);
+
+    /** @brief Loads libX11 and opens the display an `NativeApi::Xlib` surface is created on. */
+    [[nodiscard]] bool openXlib(vn::String* why);
+
+    /** @brief Closes the xcb connection and unloads the library (idempotent). */
+    void closeXcb() noexcept;
+
+    /** @brief Closes the Xlib display and unloads the library (idempotent). */
+    void closeXlib() noexcept;
+
+    /** @brief Creates a `VkSurfaceKHR` from an xcb window on the session's xcb connection. */
+    [[nodiscard]] bool createXcbArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const;
+
+    /** @brief Creates a `VkSurfaceKHR` from an Xlib window on the session's Xlib display. */
+    [[nodiscard]] bool createXlibArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const;
 #endif
 };
 
@@ -111,18 +120,16 @@ WindowSystem::WindowSystem()
 
 WindowSystem::~WindowSystem()
 {
-    closeOwnWindow();
     close();
 }
 
-const char* WindowSystem::instanceExtension() noexcept
+std::span<const char* const> WindowSystem::instanceExtensions() noexcept
 {
-#if defined(_WIN32)
-    return "VK_KHR_win32_surface";
-#elif defined(__APPLE__)
-    return "";
+#if defined(__APPLE__)
+    // No surface extension: this build serves no window on macOS (the Vulkan port there uses a different WSI).
+    return {};
 #else
-    return "VK_KHR_xcb_surface";
+    return std::span<const char* const>(kInstanceExtensions);
 #endif
 }
 
@@ -133,43 +140,28 @@ bool WindowSystem::open(vn::String* why)
     return true; // no connection object: the HWND and the module instance are the whole input
 #elif defined(__APPLE__)
     if (why != nullptr) {
-        *why = vn::String(u8"vk: no window-system surface is served on this platform (X11 is served, Win32 is next)");
+        *why = vn::String(u8"vk: no window-system surface is served on this platform (X11 and Win32 are served)");
     }
     return false;
 #else
-    if (impl->connection != nullptr) {
+    // BOTH CONNECTIONS, because one session may serve both worlds: an xcb window (a Qt host) and an Xlib window
+    // (`windowing::createWindow()`). Either one opening makes the session able to present; a handle that needs the
+    // missing half is refused by `createArea` with that half's own sentence.
+    vn::String xcb_reason;
+    vn::String xlib_reason;
+    if (impl->connection == nullptr) {
+        (void)impl->openXcb(&xcb_reason);
+    }
+    if (impl->display == nullptr) {
+        (void)impl->openXlib(&xlib_reason);
+    }
+    if (impl->connection != nullptr || impl->display != nullptr) {
         return true;
     }
-    impl->library = dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (impl->library == nullptr) {
-        impl->library = dlopen("libxcb.so", RTLD_NOW | RTLD_LOCAL);
+    if (why != nullptr) {
+        *why = !xcb_reason.empty() ? std::move(xcb_reason) : std::move(xlib_reason);
     }
-    if (impl->library == nullptr) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: libxcb is not available, so no window surface can be created");
-        }
-        return false;
-    }
-    impl->connect    = reinterpret_cast<Impl::ConnectFn>(dlsym(impl->library, "xcb_connect"));
-    impl->disconnect = reinterpret_cast<Impl::DisconnectFn>(dlsym(impl->library, "xcb_disconnect"));
-    impl->has_error  = reinterpret_cast<Impl::HasErrorFn>(dlsym(impl->library, "xcb_connection_has_error"));
-    if (impl->connect == nullptr || impl->disconnect == nullptr || impl->has_error == nullptr) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: libxcb does not export the connection entry points this backend needs");
-        }
-        close();
-        return false;
-    }
-    int screen       = 0;
-    impl->connection = impl->connect(nullptr, &screen);
-    if (impl->connection == nullptr || impl->has_error(impl->connection) != 0) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: no X display is reachable (is DISPLAY set?)");
-        }
-        close();
-        return false;
-    }
-    return true;
+    return false;
 #endif
 }
 
@@ -179,30 +171,126 @@ void WindowSystem::close() noexcept
     if (impl == nullptr) {
         return;
     }
-    if (impl->connection != nullptr && impl->disconnect != nullptr) {
-        impl->disconnect(impl->connection);
-        impl->connection = nullptr;
-    }
-    if (impl->library != nullptr) {
-        dlclose(impl->library);
-        impl->library    = nullptr;
-        impl->connect    = nullptr;
-        impl->disconnect = nullptr;
-        impl->has_error  = nullptr;
-    }
+    impl->closeXcb();
+    impl->closeXlib();
 #endif
 }
 
-bool WindowSystem::createArea(const VkInstance instance, void* window, VkSurfaceKHR& surface, vn::String* why) const
+#if !defined(_WIN32) && !defined(__APPLE__)
+bool WindowSystem::Impl::openXcb(vn::String* why)
+{
+    library = dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (library == nullptr) {
+        library = dlopen("libxcb.so", RTLD_NOW | RTLD_LOCAL);
+    }
+    if (library == nullptr) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: libxcb is not available, so no xcb window surface can be created");
+        }
+        return false;
+    }
+    connect    = reinterpret_cast<ConnectFn>(dlsym(library, "xcb_connect"));
+    disconnect = reinterpret_cast<DisconnectFn>(dlsym(library, "xcb_disconnect"));
+    has_error  = reinterpret_cast<HasErrorFn>(dlsym(library, "xcb_connection_has_error"));
+    if (connect == nullptr || disconnect == nullptr || has_error == nullptr) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: libxcb does not export the connection entry points this backend needs");
+        }
+        closeXcb();
+        return false;
+    }
+    int screen = 0;
+    connection = connect(nullptr, &screen);
+    if (connection == nullptr || has_error(connection) != 0) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: no X display is reachable for an xcb surface (is DISPLAY set?)");
+        }
+        closeXcb();
+        return false;
+    }
+    return true;
+}
+
+bool WindowSystem::Impl::openXlib(vn::String* why)
+{
+    display_library = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (display_library == nullptr) {
+        display_library = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
+    }
+    if (display_library == nullptr) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: libX11 is not available, so no Xlib window surface can be created");
+        }
+        return false;
+    }
+    open_display  = reinterpret_cast<OpenDisplayFn>(dlsym(display_library, "XOpenDisplay"));
+    close_display = reinterpret_cast<CloseDisplayFn>(dlsym(display_library, "XCloseDisplay"));
+    if (open_display == nullptr || close_display == nullptr) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: libX11 does not export the display entry points this backend needs");
+        }
+        closeXlib();
+        return false;
+    }
+    display = open_display(nullptr);
+    if (display == nullptr) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: no X display is reachable for an Xlib surface (is DISPLAY set?)");
+        }
+        closeXlib();
+        return false;
+    }
+    return true;
+}
+
+void WindowSystem::Impl::closeXcb() noexcept
+{
+    if (connection != nullptr && disconnect != nullptr) {
+        disconnect(connection);
+        connection = nullptr;
+    }
+    if (library != nullptr) {
+        dlclose(library);
+        library    = nullptr;
+        connect    = nullptr;
+        disconnect = nullptr;
+        has_error  = nullptr;
+    }
+}
+
+void WindowSystem::Impl::closeXlib() noexcept
+{
+    if (display != nullptr && close_display != nullptr) {
+        (void)close_display(display);
+        display = nullptr;
+    }
+    if (display_library != nullptr) {
+        dlclose(display_library);
+        display_library = nullptr;
+        open_display    = nullptr;
+        close_display   = nullptr;
+    }
+}
+#endif
+
+bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why) const
 {
     surface = VK_NULL_HANDLE;
-    if (instance == VK_NULL_HANDLE || window == nullptr) {
+    if (instance == VK_NULL_HANDLE || !window.isValid()) {
         if (why != nullptr) {
-            *why = vn::String(u8"vk: a window surface needs an instance and a window handle");
+            *why = vn::String(u8"vk: a window surface needs an instance and a valid tagged window handle");
         }
         return false;
     }
 #if defined(_WIN32)
+    // THE API IS PART OF THE HANDLE (`windowing-design.md` 2.7): a window created by another library is refused by
+    // name, never reinterpreted as an HWND.
+    if (window.api != vn::windowing::NativeApi::Win32) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: this build serves NativeApi::Win32 windows only; that window belongs to another platform API");
+        }
+        return false;
+    }
     // `VkWin32SurfaceCreateInfoKHR` without including <vulkan/vulkan_win32.h>.
     struct Win32SurfaceCreateInfo {
         VkStructureType sType;
@@ -221,7 +309,7 @@ bool WindowSystem::createArea(const VkInstance instance, void* window, VkSurface
     Win32SurfaceCreateInfo info{};
     info.sType     = static_cast<VkStructureType>(1000009000U); // VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR
     info.hinstance = GetModuleHandleW(nullptr);
-    info.hwnd      = window;
+    info.hwnd      = window.value;
     if (create(instance, &info, nullptr, &surface) != VK_SUCCESS) {
         surface = VK_NULL_HANDLE;
         if (why != nullptr) {
@@ -233,13 +321,30 @@ bool WindowSystem::createArea(const VkInstance instance, void* window, VkSurface
 #elif defined(__APPLE__)
     (void)window;
     if (why != nullptr) {
-        *why = vn::String(u8"vk: no window-system surface is served on this platform (X11 is served, Win32 is next)");
+        *why = vn::String(u8"vk: no window-system surface is served on this platform (X11 and Win32 are served)");
     }
     return false;
 #else
-    if (impl->connection == nullptr) {
+    switch (window.api) {
+    case vn::windowing::NativeApi::Xcb:
+        return impl->createXcbArea(instance, window.value, surface, why);
+    case vn::windowing::NativeApi::Xlib:
+        return impl->createXlibArea(instance, window.value, surface, why);
+    default:
         if (why != nullptr) {
-            *why = vn::String(u8"vk: the window system is not open, so no surface can be created");
+            *why = vn::String(u8"vk: this build serves X11 windows only (NativeApi::Xcb or NativeApi::Xlib); that window belongs to another platform API");
+        }
+        return false;
+    }
+#endif
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+bool WindowSystem::Impl::createXcbArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const
+{
+    if (connection == nullptr) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: libxcb is not available, so no xcb window surface can be created");
         }
         return false;
     }
@@ -252,7 +357,7 @@ bool WindowSystem::createArea(const VkInstance instance, void* window, VkSurface
     }
     XcbSurfaceCreateInfo info{};
     info.sType      = static_cast<VkStructureType>(1000005000U); // VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR
-    info.connection = static_cast<struct xcb_connection_t*>(impl->connection);
+    info.connection = static_cast<struct xcb_connection_t*>(connection);
     info.window     = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(window));
     if (create(instance, &info, nullptr, &surface) != VK_SUCCESS) {
         surface = VK_NULL_HANDLE;
@@ -262,167 +367,38 @@ bool WindowSystem::createArea(const VkInstance instance, void* window, VkSurface
         return false;
     }
     return true;
-#endif
 }
 
-bool WindowSystem::openOwnWindow(int width, int height, vn::String* why)
+bool WindowSystem::Impl::createXlibArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const
 {
-    if (ownWindow() != nullptr) {
-        return true; // one window per session: open is idempotent
-    }
-    if (width <= 0 || height <= 0) {
+    if (display == nullptr) {
         if (why != nullptr) {
-            *why = vn::String(u8"vk: a device-owned window needs a positive size");
+            *why = vn::String(u8"vk: libX11 is not available, so no Xlib window surface can be created");
         }
         return false;
     }
-#if defined(_WIN32)
-    // ONE CLASS PER PROCESS, registered on first use: registering it again answers ERROR_CLASS_ALREADY_EXISTS, which
-    // is the same state, not a failure.
-    WNDCLASSEXW window_class{};
-    window_class.cbSize        = sizeof(window_class);
-    window_class.lpfnWndProc   = &ownWindowProc;
-    window_class.hInstance     = GetModuleHandleW(nullptr);
-    window_class.lpszClassName = L"VineVkOwnWindow";
-    window_class.hCursor       = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
-    if (RegisterClassExW(&window_class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+    const auto create = reinterpret_cast<CreateSurfaceFn<XlibSurfaceCreateInfo>>(vkGetInstanceProcAddr(instance, "vkCreateXlibSurfaceKHR"));
+    if (create == nullptr) {
         if (why != nullptr) {
-            *why = vn::String(u8"vk: the device-owned window's class could not be registered");
+            *why = vn::String(u8"vk: the loader does not export vkCreateXlibSurfaceKHR");
         }
         return false;
     }
-    WCHAR title[32]{};
-    MultiByteToWideChar(CP_UTF8, 0, kOwnWindowTitle, -1, title, static_cast<int>(std::size(title)));
-    const HWND window = CreateWindowExW(0,
-                                        window_class.lpszClassName,
-                                        title,
-                                        WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                                        CW_USEDEFAULT,
-                                        CW_USEDEFAULT,
-                                        width,
-                                        height,
-                                        nullptr,
-                                        nullptr,
-                                        window_class.hInstance,
-                                        nullptr);
-    if (window == nullptr) {
+    XlibSurfaceCreateInfo info{};
+    info.sType  = static_cast<VkStructureType>(1000004000U); // VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR
+    info.dpy    = display;
+    info.window = static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(window));
+    if (create(instance, &info, nullptr, &surface) != VK_SUCCESS) {
+        surface = VK_NULL_HANDLE;
         if (why != nullptr) {
-            *why = vn::String(u8"vk: the device-owned window could not be created");
+            *why = vn::String(u8"vk: vkCreateXlibSurfaceKHR refused the host window");
         }
         return false;
     }
-    impl->window = window;
     return true;
-#elif defined(__APPLE__)
-    (void)width;
-    (void)height;
-    if (why != nullptr) {
-        *why = vn::String(u8"vk: a device-owned window is not served on this platform (no surface extension is enabled)");
-    }
-    return false;
-#else
-    impl->window_library = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
-    if (impl->window_library == nullptr) {
-        impl->window_library = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
-    }
-    if (impl->window_library == nullptr) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: libX11 is not available, so a device-owned window cannot be brought up (name a host window with Handle, or ask for None)");
-        }
-        return false;
-    }
-    impl->open_display    = reinterpret_cast<Impl::OpenDisplayFn>(dlsym(impl->window_library, "XOpenDisplay"));
-    impl->close_display   = reinterpret_cast<Impl::CloseDisplayFn>(dlsym(impl->window_library, "XCloseDisplay"));
-    impl->default_root    = reinterpret_cast<Impl::DefaultRootFn>(dlsym(impl->window_library, "XDefaultRootWindow"));
-    impl->create_window   = reinterpret_cast<Impl::CreateWindowFn>(dlsym(impl->window_library, "XCreateSimpleWindow"));
-    impl->store_name      = reinterpret_cast<Impl::StoreNameFn>(dlsym(impl->window_library, "XStoreName"));
-    impl->map_window      = reinterpret_cast<Impl::MapWindowFn>(dlsym(impl->window_library, "XMapWindow"));
-    impl->flush           = reinterpret_cast<Impl::FlushFn>(dlsym(impl->window_library, "XFlush"));
-    impl->destroy_window  = reinterpret_cast<Impl::DestroyWindowFn>(dlsym(impl->window_library, "XDestroyWindow"));
-    if (impl->open_display == nullptr || impl->close_display == nullptr || impl->default_root == nullptr || impl->create_window == nullptr ||
-        impl->store_name == nullptr || impl->map_window == nullptr || impl->flush == nullptr || impl->destroy_window == nullptr) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: libX11 does not export the window entry points this backend needs");
-        }
-        closeOwnWindow();
-        return false;
-    }
-    impl->display = impl->open_display(nullptr);
-    if (impl->display == nullptr) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: no X display is reachable for a device-owned window (is DISPLAY set?)");
-        }
-        closeOwnWindow();
-        return false;
-    }
-    impl->window = impl->create_window(impl->display,
-                                       impl->default_root(impl->display),
-                                       0,
-                                       0,
-                                       static_cast<unsigned int>(width),
-                                       static_cast<unsigned int>(height),
-                                       0,
-                                       0,
-                                       0);
-    if (impl->window == 0UL) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: the device-owned window could not be created");
-        }
-        closeOwnWindow();
-        return false;
-    }
-    // Mapped and flushed HERE: the surface may be created on this window as soon as the call returns, and a window
-    // that is not mapped is what a compositor reports as an out-of-date surface on the first acquire.
-    (void)impl->store_name(impl->display, impl->window, kOwnWindowTitle);
-    (void)impl->map_window(impl->display, impl->window);
-    (void)impl->flush(impl->display);
-    return true;
-#endif
 }
-
-void WindowSystem::closeOwnWindow() noexcept
-{
-#if defined(_WIN32)
-    if (impl != nullptr && impl->window != nullptr) {
-        DestroyWindow(impl->window);
-        impl->window = nullptr;
-    }
-#elif !defined(__APPLE__)
-    if (impl == nullptr) {
-        return;
-    }
-    if (impl->window != 0UL && impl->display != nullptr && impl->destroy_window != nullptr) {
-        (void)impl->destroy_window(impl->display, impl->window);
-        impl->window = 0UL;
-    }
-    if (impl->display != nullptr && impl->close_display != nullptr) {
-        (void)impl->close_display(impl->display);
-        impl->display = nullptr;
-    }
-    if (impl->window_library != nullptr) {
-        dlclose(impl->window_library);
-        impl->window_library = nullptr;
-        impl->open_display   = nullptr;
-        impl->close_display  = nullptr;
-        impl->default_root   = nullptr;
-        impl->create_window  = nullptr;
-        impl->store_name     = nullptr;
-        impl->map_window     = nullptr;
-        impl->flush          = nullptr;
-        impl->destroy_window = nullptr;
-    }
 #endif
-}
-
-void* WindowSystem::ownWindow() const noexcept
-{
-#if defined(_WIN32)
-    return impl != nullptr ? impl->window : nullptr;
-#elif defined(__APPLE__)
-    return nullptr;
-#else
-    return impl != nullptr && impl->window != 0UL ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(impl->window)) : nullptr;
-#endif
-}
 
 VN_BACKEND_VK_NS_END
+
+

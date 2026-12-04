@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <vine/windowing/NativeWindowHandle.hpp>
+
 #include "PresentTarget.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -26,30 +28,33 @@ VN_GRAPHICS_NS_BEGIN
  */
 class VN_GRAPHICS_API WindowPresentTarget : public PresentTarget {
   public:
-    /** @brief Binds a host native window this target presents through.
+    /** @brief Binds a native window this target presents through, tagged with the API that may interpret it.
      *
      * @details
      * - Called when the platform recreates the window a target is already on: the binding is MOVED to the new handle
      *   rather than rebuilt, so the device, its caches and every compiled pipeline survive a window recreation
      *   instead of being taken down and built again (see RenderDevice::createSurfaceTarget for the first window,
      *   which is a creation input rather than a move).
+     * - The handle states its API (`NativeApi`): a target whose device cannot create a surface for that API refuses it
+     *   instead of guessing, which is the failure `windowing-design.md` 6.4 describes.
      *
-     * @param native_handle Native window handle (HWND on Windows), or nullptr when the target's device should not be
-     *                      attached to a host window - it then follows the window it created for itself, which is
-     *                      also what it does when no host window is ever announced.
+     * @param native_handle The window to present through; an invalid handle (`isValid()` false) detaches the target -
+     *                      its window is gone, and every later call answers the truth instead of touching a dead surface.
      */
-    virtual void setWindowHandle(void* native_handle) = 0;
+    virtual void setWindowHandle(vn::windowing::NativeWindowHandle native_handle) = 0;
 
-    /** @brief Gets the native handle the target is currently attached to.
+    /** @brief Gets the native handle the target is currently attached to, tagged with its API.
      *
      * @details
      * - Answers "which surface am I on" for a host that has to notice the windowing system recreating that surface
      *   underneath the target: re-announcing through setWindowHandle() is how the target is moved to the new one, and
      *   this is how a host decides whether that is necessary.
+     * - The API is part of the answer: a host window created by one library is never mistaken for another's, and a
+     *   target that follows a window the device owns answers that window's API too.
      *
-     * @return The attached native handle, or nullptr (the target follows its own surface, or is not initialized).
+     * @return The attached handle; `isValid()` is false when the target has none (detached, or not initialized).
      */
-    [[nodiscard]] virtual void* nativeHandle() const = 0;
+    [[nodiscard]] virtual vn::windowing::NativeWindowHandle nativeHandle() const = 0;
 };
 
 VN_GRAPHICS_NS_END

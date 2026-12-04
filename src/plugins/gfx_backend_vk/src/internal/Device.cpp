@@ -52,6 +52,7 @@
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/Texture.hpp>
 #include <vine/graphics/Readback.hpp>
+#include <vine/windowing/Window.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -974,6 +975,23 @@ struct Device::Impl {
     /// image cache. The frame's own half (the uniform ring and the descriptor pool) is each driver's `FrameScratch`.
     ContentCaches caches{};
 
+    /**
+     * @brief The window a `Probe` device owns (see DevicePresentation): created through `windowing::createWindow()`.
+     *
+     * @details
+     * - THE BACKEND CREATES NO WINDOW OF ITS OWN (`windowing-design.md` 2.6): this is the module's window, held here
+     *   because the device is its owner until `shutdown()` (or a close request, see @ref pumpOwnWindow).
+     * - IT BELONGS TO ONE THREAD: created on the thread that first asks for it and pumped at each presenting frame's
+     *   start, so that thread is the one that drives the device's presenting frames.
+     * - DECLARED BEFORE THE TARGETS so it is destroyed AFTER them (reverse member order): a target's surface still
+     *   names the native window while the window exists (`Window`'s own note).
+     */
+    vn::intrusive_ptr<vn::windowing::Window> own_window;
+    /// The subscription that records a close request (see @ref pumpOwnWindow); disconnected when the window goes.
+    vn::Connection own_window_close;
+    /// Set by the close handler, acted on by @ref pumpOwnWindow: the platform raised `closeRequested`, the OWNER decides.
+    bool own_window_close_requested{ false };
+
     /// The windows this device presents through (one per host handle; owned here, borrowed by the host).
     std::vector<std::unique_ptr<WindowTarget>> surfaces;
     /// The window system this device's surfaces are created through (one per session, owned here; the connection
@@ -981,6 +999,20 @@ struct Device::Impl {
     std::unique_ptr<WindowSystem> window_system;
     /// Whether this session was opened with a presentation intent (a window half exists).
     bool presentation_wanted{ false };
+
+    /**
+     * @brief Creates the window a `Probe` device owns, once per device.
+     *
+     * @param why Receives the reason when no window came up, or null.
+     * @return true when @ref own_window answers a live window (idempotent).
+     */
+    [[nodiscard]] bool ensureOwnWindow(vn::String* why);
+
+    /** @brief Pumps @ref own_window and acts on a close request (called at a presenting frame's start). */
+    void pumpOwnWindow();
+
+    /** @brief Drops @ref own_window: every target on it detaches first, then the window itself goes (idempotent). */
+    void releaseOwnWindow() noexcept;
 
     /**
      * @brief The answers this backend cannot serve, ONE EPISODE EACH (see ReportOnce).
@@ -1004,10 +1036,12 @@ struct Device::Impl {
      *   window pass has acquired its image.
      */
     struct WindowReports {
-        /// A Handle device was asked for a target and has no native window handle.
+        /// A Handle device was asked for a target and has no valid native window handle.
         vn::graphics::ReportOnce handle_missing;
         /// A Probe device's own window could not be brought up.
         vn::graphics::ReportOnce own_window;
+        /// A Probe device was handed a window it did not create (a host states Handle for its own window).
+        vn::graphics::ReportOnce foreign_window;
         /// No display connection, so no window surface can exist.
         vn::graphics::ReportOnce window_system;
         /// The window's surface / swapchain could not be created.
@@ -1028,6 +1062,7 @@ struct Device::Impl {
         {
             handle_missing.rearm();
             own_window.rearm();
+            foreign_window.rearm();
             window_system.rearm();
             attach.rearm();
         }
@@ -1985,6 +2020,13 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
         return PresentOutcome::Refused;
     }
 
+    // THE WINDOW A `Probe` DEVICE OWNS IS PUMPED AT THE PRESENTING FRAME'S START (see the class note): the module
+    // starts no thread and no loop, so the party that owns the window delivers what the platform queued - and only a
+    // frame that presents has a reason to. A close request is acted on there, after the platform's dispatch returned.
+    if (present_to != nullptr) {
+        owner.pumpOwnWindow();
+    }
+
     if (!(owner.device != VK_NULL_HANDLE && !owner.device_lost)) {
         if (owner.device_lost) {
             // The one loss report already said why and what to do (see noteDeviceLost): a frame asked after it is
@@ -2940,9 +2982,11 @@ bool Device::initialize()
         }
     }
     std::uint32_t extension_count = 0;
-    bool          has_surface_extension  = false;
-    bool          has_platform_extension = false;
-    const char*   platform_extension     = WindowSystem::instanceExtension();
+    bool          has_surface_extension = false;
+    // THE WINDOW API THIS BUILD SERVES needs its instance extensions: on X11 both are named (xcb for a Qt host, Xlib
+    // for the window `windowing::createWindow()` creates), and `initialize` enables every one that exists.
+    const std::span<const char* const> platform_extensions      = WindowSystem::instanceExtensions();
+    std::size_t                        platform_extensions_found = 0;
     if (vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, nullptr) == VK_SUCCESS && extension_count > 0U) {
         std::vector<VkExtensionProperties> extensions(extension_count);
         if (vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, extensions.data()) == VK_SUCCESS) {
@@ -2953,12 +2997,18 @@ bool Device::initialize()
                 if (std::strcmp(extension.extensionName, VK_KHR_SURFACE_EXTENSION_NAME) == 0) {
                     has_surface_extension = true;
                 }
-                if (platform_extension[0] != '\0' && std::strcmp(extension.extensionName, platform_extension) == 0) {
-                    has_platform_extension = true;
+                for (const char* platform_extension : platform_extensions) {
+                    if (std::strcmp(extension.extensionName, platform_extension) == 0) {
+                        ++platform_extensions_found;
+                    }
                 }
             }
         }
     }
+    // EVERY EXTENSION THIS BUILD SERVES HAS TO EXIST: half of X11's pair cannot serve the windows the other half
+    // names, and a device that asked for one of them would be created against an instance that cannot make the surface.
+    const bool has_platform_extensions =
+        !platform_extensions.empty() && platform_extensions_found == platform_extensions.size();
 
     // THE WINDOW HALF'S CREATION INTENT. Handle names the host's window (a wiring error otherwise); Probe's own
     // window is brought up HERE, before the instance exists, because the surface is created on it and the physical
@@ -2985,7 +3035,7 @@ bool Device::initialize()
     }
     if (impl->presentation_wanted && impl->desc.presentation == DevicePresentation::Probe && impl->surfaces.empty()) {
         vn::String why;
-        if (!impl->window_system->openOwnWindow(kProbeWindowWidth, kProbeWindowHeight, &why)) {
+        if (!impl->ensureOwnWindow(&why)) {
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                               DiagnosticCategory::InitFailed,
                                               u8"vk.window.own_window_failed",
@@ -2993,17 +3043,17 @@ bool Device::initialize()
             shutdown();
             return false;
         }
-        impl->surfaces.push_back(std::make_unique<WindowTarget>(*impl->window_system, impl->window_system->ownWindow()));
+        impl->surfaces.push_back(std::make_unique<WindowTarget>(*impl->window_system, impl->own_window->nativeHandle()));
     }
-    if (impl->presentation_wanted && impl->desc.presentation == DevicePresentation::Handle && impl->desc.native_handle == nullptr &&
+    if (impl->presentation_wanted && impl->desc.presentation == DevicePresentation::Handle && !impl->desc.native_handle.isValid() &&
         impl->surfaces.empty()) {
         reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.handle_missing",
-                                          u8"vk: DevicePresentation::Handle needs a native window handle; this device presents nothing"));
+                                          u8"vk: DevicePresentation::Handle needs a valid native window handle; this device presents nothing"));
         impl->presentation_wanted = false;
     }
-    if (impl->presentation_wanted && (!has_surface_extension || !has_platform_extension)) {
+    if (impl->presentation_wanted && (!has_surface_extension || !has_platform_extensions)) {
         reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.present_unsupported",
@@ -3029,7 +3079,8 @@ bool Device::initialize()
 
     const char*   layer_names[1]{};
     std::uint32_t layer_name_count = 0;
-    const char*   extension_names[3]{};
+    // 1 debug-utils + 1 surface + at most 2 platform extensions (X11's xcb/xlib pair).
+    const char*   extension_names[4]{};
     std::uint32_t extension_name_count = 0;
     if (want_validation) {
         layer_names[layer_name_count++] = kValidationLayerName;
@@ -3039,7 +3090,9 @@ bool Device::initialize()
     }
     if (impl->presentation_wanted) {
         extension_names[extension_name_count++] = VK_KHR_SURFACE_EXTENSION_NAME;
-        extension_names[extension_name_count++] = platform_extension;
+        for (const char* platform_extension : platform_extensions) {
+            extension_names[extension_name_count++] = platform_extension;
+        }
     }
 
     VkInstanceCreateInfo instance_info{};
@@ -3794,8 +3847,12 @@ void Device::shutdown()
     // THE WINDOW SYSTEM GOES LAST, and whether or not a Vulkan session came up: its connection is older than the
     // session and every surface created through it was destroyed above (see WindowSystem's lifetime warning).
     impl->surfaces.clear();
+    // THE WINDOW GOES AFTER THE SURFACES AND BEFORE THE CONNECTIONS: a VkSurfaceKHR still names the native window
+    // while it exists, and the windowing module's own display is independent of the surface connections (see
+    // WindowSystem's lifetime warning). Whether or not a Vulkan session came up: a window created before a failed
+    // instance must not outlive it.
+    impl->releaseOwnWindow();
     if (impl->window_system != nullptr) {
-        impl->window_system->closeOwnWindow();
         impl->window_system->close();
         impl->window_system.reset();
     }
@@ -3814,6 +3871,72 @@ bool Device::ensureWindowSystem(vn::String* why)
     }
     impl->window_system = std::move(window_system);
     return true;
+}
+
+bool Device::Impl::ensureOwnWindow(vn::String* why)
+{
+    if (own_window != nullptr) {
+        return true; // one window per device: the call is idempotent
+    }
+    if (desc.presentation != DevicePresentation::Probe) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: this device does not own a window (DevicePresentation::Handle names the host's)");
+        }
+        return false;
+    }
+    // THE WINDOW IS THE MODULE'S (`windowing-design.md` 2.6): the backend names a title and a client size, and the
+    // platform half creates the native window. No toolkit, no platform type here.
+    vn::windowing::WindowOptions options;
+    options.title   = vn::String(u8"Vine (vk)");
+    options.width   = kProbeWindowWidth;
+    options.height  = kProbeWindowHeight;
+    options.visible = true;
+    vn::windowing::WindowCreateResult created = vn::windowing::createWindow(options);
+    if (created.window == nullptr) {
+        if (why != nullptr) {
+            *why = created.reason.empty() ? vn::String(u8"vk: the device-owned window could not be created") : std::move(created.reason);
+        }
+        return false;
+    }
+    own_window = std::move(created.window);
+    // THE CLOSE REQUEST IS RECORDED, NOT ACTED ON: the platform raises it inside `processEvents`, and the decision
+    // (drop the window, detach the targets) belongs to the frame's start, after that dispatch returned.
+    own_window_close = own_window->closeRequested.connect([this] { own_window_close_requested = true; });
+    return true;
+}
+
+void Device::Impl::pumpOwnWindow()
+{
+    if (own_window == nullptr) {
+        return;
+    }
+    // THE MODULE NEVER PUMPS BY ITSELF (window contract N5): the owner calls this, once per presenting frame, on the
+    // thread that owns the window.
+    own_window->processEvents();
+    if (!own_window_close_requested) {
+        return;
+    }
+    // THE OWNER DECIDES (N4): a close request on a window whose whole purpose is presenting ends the presentation.
+    releaseOwnWindow();
+}
+
+void Device::Impl::releaseOwnWindow() noexcept
+{
+    own_window_close.disconnect();
+    own_window_close_requested = false;
+    if (own_window == nullptr) {
+        return;
+    }
+    // SURFACES FIRST, THE WINDOW LAST (`Window`'s own note): a `VkSurfaceKHR` still names the native window while the
+    // window exists, so the targets detach before it goes. A target is left Detached - the next frame that names it
+    // answers the window's own state instead of touching a dead surface.
+    const vn::windowing::NativeWindowHandle own_handle = own_window->nativeHandle();
+    for (const auto& surface : surfaces) {
+        if (surface != nullptr && surface->nativeHandle() == own_handle) {
+            surface->setWindowHandle({});
+        }
+    }
+    own_window.reset();
 }
 
 bool Device::initialized() const noexcept
@@ -4084,7 +4207,7 @@ void Device::releaseRenderTarget(RenderTarget* target)
     (void)impl->target_table.release(target);
 }
 
-vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(void* native_handle, SurfaceTargetResult* why)
+vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why)
 {
     // A HOST VERB OWNS THE GATE (see Impl::body_gate): it appends to the device's window list, which every frame body
     // reads - so it waits for the frames in flight. Called from a frame body's thread it answers UnsupportedSurface
@@ -4109,57 +4232,72 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(void*
         return nullptr;
     }
 
-    // A NULL HANDLE IS THE DEVICE'S OWN WINDOW on a Probe device (see DevicePresentation): brought up here when the
-    // host asks before initialize() - the SDK's documented order - or when the device came up. A Handle device has
-    // no window of its own, so a null handle there is wiring this device cannot repair.
-    void* window_handle = native_handle;
-    if (window_handle == nullptr) {
+    // A HANDLE THAT NAMES NOTHING IS THE DEVICE'S OWN WINDOW on a Probe device (see DevicePresentation): created here
+    // when the host asks before initialize() - the SDK's documented order - or when the device came up. A Handle
+    // device has no window of its own, so an invalid handle there is wiring this device cannot repair.
+    vn::windowing::NativeWindowHandle window_handle = native_handle;
+    if (!window_handle.isValid()) {
         if (impl->desc.presentation != DevicePresentation::Probe) {
             answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.handle_missing.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.handle_missing",
-                                                  u8"vk: DevicePresentation::Handle needs a host window handle; this device brings up none"));
+                                                  u8"vk: DevicePresentation::Handle needs a valid native window handle; this device brings up none"));
             }
             return nullptr;
         }
         // THE CONNECTION AND THE WINDOW ARE TWO FACTS: a display that cannot be reached and a window that would not
         // come up have different repairs, so each is its own episode (see WindowReports).
-        vn::String why;
-        if (!ensureWindowSystem(&why)) {
+        vn::String why_window;
+        if (!ensureWindowSystem(&why_window)) {
             answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.window_system.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.system_missing",
-                                                  why.empty() ? vn::String(u8"vk: no window system is available, so no window surface can be created") : std::move(why)));
+                                                  why_window.empty() ? vn::String(u8"vk: no window system is available, so no window surface can be created") : std::move(why_window)));
             }
             return nullptr;
         }
-        if (!impl->window_system->openOwnWindow(kProbeWindowWidth, kProbeWindowHeight, &why)) {
+        if (!impl->ensureOwnWindow(&why_window)) {
             answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.own_window.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.own_window_failed",
-                                                  why.empty() ? vn::String(u8"vk: the device-owned window could not be brought up") : std::move(why)));
+                                                  why_window.empty() ? vn::String(u8"vk: the device-owned window could not be brought up") : std::move(why_window)));
             }
             return nullptr;
         }
-        window_handle = impl->window_system->ownWindow();
+        window_handle = impl->own_window->nativeHandle();
+    }
+    else if (impl->desc.presentation == DevicePresentation::Probe) {
+        // A PROBE DEVICE SERVES THE WINDOW IT MADE (see DevicePresentation): a host window is the Handle mode's
+        // creation input, so a valid handle here is a mode this device did not choose - refused by name, once, instead
+        // of leaving the surface creation to fail with a message about a window nobody asked this device to serve.
+        if (impl->own_window == nullptr || !(impl->own_window->nativeHandle() == window_handle)) {
+            answer(SurfaceTargetResult::UnsupportedSurface);
+            if (impl->window_reports.foreign_window.shouldReport()) {
+                reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
+                                                  DiagnosticCategory::UnsupportedRequest,
+                                                  u8"vk.window.foreign_window",
+                                                  u8"vk: this device owns its window (DevicePresentation::Probe); a host that brings its own states Handle"));
+            }
+            return nullptr;
+        }
     }
     // A HOST WINDOW NEEDS THE CONNECTION TOO, and this is the call that opens it: a target asked for before
     // initialize() still creates its surface later, through the same object.
     {
-        vn::String why;
-        if (!ensureWindowSystem(&why)) {
+        vn::String why_window;
+        if (!ensureWindowSystem(&why_window)) {
             answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.window_system.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.system_missing",
-                                                  why.empty() ? vn::String(u8"vk: no window system is available, so no window surface can be created") : std::move(why)));
+                                                  why_window.empty() ? vn::String(u8"vk: no window system is available, so no window surface can be created") : std::move(why_window)));
             }
             return nullptr;
         }

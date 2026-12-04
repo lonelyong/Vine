@@ -48,6 +48,19 @@ struct NativeWindowHandle {
     {
         return value != nullptr && api != NativeApi::None;
     }
+
+    /**
+     * @brief Compares both halves: two handles are equal when the same API produced the same window.
+     *
+     * @details
+     * - The API is part of the value, so an Xlib window and an xcb window are never "the same window" by accident: a
+     *   consumer that compares handles (a target deciding whether it already serves this window) compares the pair.
+     *
+     * @param lhs First handle.
+     * @param rhs Second handle.
+     * @return true when @ref value and @ref api both match.
+     */
+    friend bool operator==(const NativeWindowHandle& lhs, const NativeWindowHandle& rhs) noexcept = default;
 };
 
 VN_WINDOWING_NS_END

@@ -58,7 +58,7 @@ class HeadlessBackend : public RenderBackend {
         return *this;
     }
 
-    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(void* native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
     {
         return RenderDevice::createSurfaceTarget(native_handle, why);
     }

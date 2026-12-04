@@ -38,6 +38,27 @@
 #include "BackendChoice.hpp"
 #include "GuiText.hpp"
 
+namespace
+{
+
+/**
+ * @brief The platform API Qt's `winId()` hands out on this build.
+ *
+ * @details
+ * - A Qt window is created by the platform plugin in use: xcb on Linux/X11, USER32 on Win32, AppKit on macOS - so the
+ *   tag is a BUILD fact, not a runtime choice. A backend that does not serve the API refuses the handle by name
+ *   instead of reinterpreting it (`windowing-design.md` 2.7 / 6.4).
+ */
+#if defined(_WIN32)
+constexpr vn::windowing::NativeApi kQtNativeApi = vn::windowing::NativeApi::Win32;
+#elif defined(__APPLE__)
+constexpr vn::windowing::NativeApi kQtNativeApi = vn::windowing::NativeApi::Cocoa;
+#else
+constexpr vn::windowing::NativeApi kQtNativeApi = vn::windowing::NativeApi::Xcb;
+#endif
+
+} // namespace
+
 VN_APPFWGUI_NS_BEGIN
 
 namespace
@@ -408,9 +429,10 @@ Viewer* SurfaceWindow::viewer() const
     return d->viewer.get();
 }
 
-void* SurfaceWindow::nativeHandle() const
+vn::windowing::NativeWindowHandle SurfaceWindow::nativeHandle() const
 {
-    return reinterpret_cast<void*>(winId());
+    const auto value = reinterpret_cast<void*>(winId());
+    return value != nullptr ? vn::windowing::NativeWindowHandle{ value, kQtNativeApi } : vn::windowing::NativeWindowHandle{};
 }
 
 SurfaceWindow::SurfaceState SurfaceWindow::state() const
@@ -697,13 +719,13 @@ void SurfaceWindow::handleUpdate()
 {
     d->resize_pending         = false;
     d->repair_frame_requested = false; // this update IS a frame at the settled size - no extra repair frame is due
-    const int w       = width();
-    const int h       = height();
-    void*     handle  = nativeHandle();
+    const int                              w      = width();
+    const int                              h      = height();
+    const vn::windowing::NativeWindowHandle handle = nativeHandle();
 
     // Nothing to update while the surface is not there (Qt destroying/recreating the platform window, or the
     // window not laid out): the surface events that follow bring this back in.
-    if (!d->surface_ok || handle == nullptr || w <= 0 || h <= 0) {
+    if (!d->surface_ok || !handle.isValid() || w <= 0 || h <= 0) {
         return;
     }
 
@@ -766,8 +788,8 @@ bool SurfaceWindow::init()
     // is a no-op, because a frame and its attach are the same thread.
     (void)d->engine->waitForFrame();
 
-    void* const handle = nativeHandle();
-    if (handle == nullptr || width() <= 0 || height() <= 0) {
+    const vn::windowing::NativeWindowHandle handle = nativeHandle();
+    if (!handle.isValid() || width() <= 0 || height() <= 0) {
         // Defer: attaching to a dead or empty handle is worse than waiting. The surface events that follow bring
         // the caller back (a first attach is retried by handleUpdate(), an established session follows the window).
         if (!d->deferral_logged) {
@@ -891,8 +913,8 @@ void SurfaceWindow::renderFrame()
 {
     // A recreated platform window is the case this is for: follow it now rather than present to a window the
     // session is not bound to (acquireNextFrame() against the dead handle spams validation errors).
-    void* const h = nativeHandle();
-    if (h == nullptr) {
+    const vn::windowing::NativeWindowHandle h = nativeHandle();
+    if (!h.isValid()) {
         return;
     }
     if (d->has_session && h != nativeTargetHandle()) {
@@ -1054,10 +1076,10 @@ void SurfaceWindow::setState(SurfaceState next)
     }
 }
 
-void* SurfaceWindow::nativeTargetHandle() const
+vn::windowing::NativeWindowHandle SurfaceWindow::nativeTargetHandle() const
 {
     const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = d->surface->target();
-    return target != nullptr ? target->nativeHandle() : nullptr;
+    return target != nullptr ? target->nativeHandle() : vn::windowing::NativeWindowHandle{};
 }
 
 void SurfaceWindow::failAttach(String reason)

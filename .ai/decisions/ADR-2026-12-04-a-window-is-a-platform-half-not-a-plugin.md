@@ -2,7 +2,7 @@
 
 - Status: Accepted (it revises the `WindowBackend` registry section of the proposal; git holds that draft)
 - Date: 2026-12-04
-- Related: `../design/windowing-design.md` (2.5, `C5`, `C6`, `N1`, `D10`), `../backlog/windowing.md` `W2`, `../research/windowing-2026-12-04-window-creation.md`
+- Related: `../design/windowing-design.md` (2.5, `C5`, `C6`, `N1`, `D10`)
 
 ## Background
 
@@ -66,3 +66,8 @@ Three facts decide the question, all read from the tree:
   still links no platform library.
 - Trigger (when to reopen): (1) two window servers must be selected at run time in one binary; (2) a window provider
   outside this tree must plug in without a rebuild. Both reopen the registry question, not the `Window` contract.
+
+> **Correction 2026-12-05**: the implementation this ADR names as it stood (`WindowSystem::openOwnWindow()`) was
+> retired when `W2`'s remaining half landed - the `Probe` window is now `windowing::createWindow()`'s, owned and
+> pumped by the device. The decision (a platform half, not a registry) is unchanged; the current fact is
+> `../design/windowing-design.md` 2.6.

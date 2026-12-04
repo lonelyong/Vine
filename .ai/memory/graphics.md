@@ -142,7 +142,7 @@
   (`StateMapping::kFrontFace`; measured by `VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace`, and the old
   `CLOCKWISE` value was inverted - see the review-17 follow-up below).
 - X11 / Win32 are measured on hardware; **Wayland is not served at all** - there is no Wayland branch
-  (`instanceExtension()` answers `VK_KHR_xcb_surface` on Linux), so a Wayland-only host answers `UnsupportedSurface`
+  (`instanceExtensions()` answers `VK_KHR_xcb_surface` + `VK_KHR_xlib_surface` on Linux), so a Wayland-only host answers `UnsupportedSurface`
   from every window target and runs off-screen. Measured 2026-11-28 (`DISPLAY` unset, `WAYLAND_DISPLAY=wayland-0` on
   WSLg): `open()` says "no X display is reachable" and all eight `test_vk` window/probe cases SKIP, because
   `TestHostWindow`'s `TestDisplay` connects with `xcb_connect` - the suite cannot see a Wayland session at all (T13).
