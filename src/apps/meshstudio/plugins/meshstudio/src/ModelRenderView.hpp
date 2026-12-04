@@ -956,6 +956,9 @@ inline void ModelRenderView::buildScene()
     }
     view_ = vn::intrusive_ptr<vn::graphics::SceneView>(control_view);
 
+    // 导航方式不是本视图的状态：操纵器自己跟着 `CameraManipulator::preferredMode()` 生、跟着它变
+    // （`graphics-navigation.md` 2.13），所以这里不写也不读。
+
     // 点击工具：导航一字不改（没人认领的按下照旧交给默认轨道操纵器），点击交给本视图。视口尺寸、相机、场景与"用户看到的
     // 那一帧"都由视图回答（`ToolContext`），所以这里没有第二份视口状态。同一个工具重复激活是空操作（内容重建时照调）。
     view_->activateTool(pick_tool_.get());

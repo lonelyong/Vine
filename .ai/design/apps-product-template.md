@@ -561,7 +561,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 | T6 | The product library is one image linked by the plugin, the front ends and the suite | `test_meshstudio`, `meshstudio_product_layout` |
 | T7 | The content plugin loads in the console and registers its commands | `test_cli`, `meshstudio_cli_list_commands` |
 | T8 | The content plugin builds no view/panel/tab/page in a console host | `meshstudio-cli --list-plugins`, GUI suite |
-| T9 | The Edit tab is after the Render tab and the Open/Export pages withdraw by provider | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*` |
+| T9 | The Edit tab is after the View tab and the Open/Export pages withdraw by provider | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*` |
 | T10 | The product id is read from the build, never a front-end literal | `check_product_ids` |
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
 | T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |

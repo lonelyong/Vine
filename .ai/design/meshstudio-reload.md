@@ -130,8 +130,9 @@ original.**
 
 - **What**: `reload_document` declares `document_types = { ModelDocument::kTypeId }` and no parameters. Its
   availability is "a model document", not "a dirty one": a clean document still reloads, because the file may
-  have changed. The product's Edit tab carries a second group, `Document`, holding one entry labelled `Reload` and
-  bound to it, placed FIRST - before the `Mesh` group.
+  have changed. The product's Edit tab carries a `Document` group, holding one entry labelled `Reload` and
+  bound to it, placed FIRST - before the `Mesh` group. (The tab is editing only: the navigation preference is the
+  shell's, `graphics-navigation.md` 2.13.)
 - **Why**: `G4`, `G6`, `G8` - a command is the one surface both front ends share, and an item bound to a command
   name inherits enablement, tooltip and the refusal reason (`meshstudio.md` 2.10). The PLACEMENT names what the
   action changes: reload resets the content of the document being edited and chooses no file of its own, so it
@@ -317,7 +318,7 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 | T3 | A failed reload answers `Failed` and leaves the model and the dirty flag unchanged | `MeshStudioTest.AFailedReloadLeavesTheDocumentAsItWas` |
 | T4 | A document without a source answers `NotApplicable` with a reason | `MeshStudioTest.ReloadWithoutASourceIsNotApplicable` |
 | T5 | Reload after `export` to another path still reads the opened path | `MeshStudioTest.ExportDoesNotMoveTheSource` |
-| T6 | The Edit tab's `Document` group carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document), and the Backstage Open page holds `open_mesh` only | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsRenderTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries` |
+| T6 | The Edit tab's `Document` group carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document), and the Backstage Open page holds `open_mesh` only | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries` |
 | T7 | The file opener records `file` + the path; the memory opener records nothing, and the type lists `file` only | `MeshStudioTest.AFileDocumentRecordsItsSource` |
 
 ## 9. Status and Evolution

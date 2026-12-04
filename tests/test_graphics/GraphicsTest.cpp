@@ -1413,92 +1413,10 @@ TEST(CameraManipulatorTest, PressOnEmptyKeepsCentre)
     EXPECT_NEAR(cam->eye().z, eye.z, 1e-6);
 }
 
-TEST(CameraManipulatorTest, RotateDragPivotsAboutAnchorPinnedUnderCursor)
-{
-    Scene scene;
-    scene.setRoot(makeTriangleNode(Vec3d(2, 0, -3), nullptr, u8"tri"));
-    const vn::math::Point3d box_c = scene.boundingBox().center();
-    // The rotate pivot for a press on empty space is the scene centre.
-    const Vec3d anchor(box_c.x, box_c.y, box_c.z);
-
-    auto cam = intrusive_ptr<Camera>(new Camera());
-    // Look at the origin; the triangle sits off to the right, so the centre
-    // pixel ray misses it (the rotate press happens on empty space).
-    const Vec3d eye(0, 0, 5);
-    cam->lookAt(eye, Vec3d(0, 0, 0), Vec3d(0, 1, 0));
-    cam->setPerspective(60.0, 0.1, 1000.0);
-
-    OrbitCameraManipulator manip(cam.get(), &scene);
-    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
-
-    Vec3d hit;
-    EXPECT_FALSE(manip.pickAt(400.0, 300.0, hit));
-
-    // Project a world point to viewport pixels using the camera.
-    const auto project = [&](const Vec3d& p) {
-        const double w        = 800.0;
-        const double h        = 600.0;
-        const Vec3d  fwd      = (cam->target() - cam->eye()).normalized();
-        const Vec3d  right    = fwd.cross(cam->up()).normalized();
-        const Vec3d  up       = right.cross(fwd).normalized();
-        const Vec3d  d        = p - cam->eye();
-        const double lz       = d.dot(fwd);
-        const double lx       = d.dot(right);
-        const double ly       = d.dot(up);
-        const double tan_half = std::tan(cam->fieldOfView() * vn::math::DEG_TO_RAD * 0.5);
-        // The picture's shape is the viewport's - the manipulator is told this same 800x600 by onResize below,
-        // and it derives its own aspect from it (Camera holds none), so the helper reads the shape from the one
-        // rectangle both of them draw into.
-        const double aspect   = w / h;
-        const double ndc_x    = lx / (lz * tan_half * aspect);
-        const double ndc_y    = ly / (lz * tan_half);
-        return std::make_pair((ndc_x * 0.5 + 0.5) * w, (0.5 - ndc_y * 0.5) * h);
-    };
-
-    vn::windowing::MouseEvent press;
-    press.button  = vn::windowing::MouseButton::Left;
-    press.x       = 400.0;
-    press.y       = 300.0;
-    press.pressed = true;
-    manip.onMousePress(press);
-
-    const auto   before = project(anchor);
-    const double dist0  = (cam->eye() - cam->target()).length();
-
-    // A long, same-direction rotate drag on the empty area.
-    const std::pair<double, double> steps[] = {
-        { 410.0, 300.0 },
-        { 420.0, 301.0 },
-        { 432.0, 303.0 },
-        { 446.0, 305.0 },
-        { 462.0, 308.0 },
-        { 480.0, 310.0 },
-        { 498.0, 312.0 },
-        { 520.0, 315.0 },
-    };
-    for (const auto& [x, y] : steps) {
-        vn::windowing::MouseEvent move;
-        move.x       = x;
-        move.y       = y;
-        move.pressed = true;
-        manip.onMouseMove(move);
-    }
-
-    // The rigid pivot rotation keeps the anchor (scene centre) pinned at its
-    // original screen position and the eye-to-target radius constant, so the
-    // scene turns rigidly about the grabbed point - no drift, no size change.
-    const auto after = project(anchor);
-    EXPECT_NEAR(after.first, before.first, 2.0);
-    EXPECT_NEAR(after.second, before.second, 2.0);
-    EXPECT_NEAR((cam->eye() - cam->target()).length(), dist0, 1e-6);
-}
-
-TEST(CameraManipulatorTest, PivotDragReachesTopAndRollsOverWithoutFlip)
+TEST(CameraManipulatorTest, RotateDragOrbitsAboutTheCentre)
 {
     auto cam = intrusive_ptr<Camera>(new Camera());
-    // Start looking at the origin from above at a ~63 deg elevation; no scene
-    // is bound, so the anchor (and pivot) is the origin on the view axis.
-    cam->lookAt(Vec3d(0.0, 3.0, 1.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0, 1, 0));
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
     OrbitCameraManipulator manip(cam.get());
@@ -1511,48 +1429,261 @@ TEST(CameraManipulatorTest, PivotDragReachesTopAndRollsOverWithoutFlip)
     press.pressed = true;
     manip.onMousePress(press);
 
-    const Vec3d world_up(0.0, 1.0, 0.0);
+    const Vec3d  centre = manip.orbitCenter();
+    const double dist0  = manip.orbitDistance();
+    const Vec3d  eye0   = cam->eye();
+
+    vn::windowing::MouseEvent move;
+    move.pressed = true;
+    move.x       = 480.0;
+    move.y       = 330.0;
+    manip.onMouseMove(move);
+
+    // The default Orbit drag is a turntable: the eye travels on the sphere
+    // around the orbit centre, so the centre and the eye-to-centre radius are
+    // unchanged, the eye has actually moved, and the horizon stays level.
+    EXPECT_NEAR(manip.orbitCenter().x, centre.x, 1e-9);
+    EXPECT_NEAR(manip.orbitCenter().y, centre.y, 1e-9);
+    EXPECT_NEAR(manip.orbitCenter().z, centre.z, 1e-9);
+    EXPECT_NEAR(manip.orbitDistance(), dist0, 1e-9);
+    EXPECT_GT((cam->eye() - eye0).length(), 0.1) << "the drag must turn the view";
+    EXPECT_GT(cam->up().z, 0.0) << "a turntable keeps the horizon level";
+}
+
+TEST(CameraManipulatorTest, OrbitDragStopsAtThePoleAndKeepsTheHorizonLevel)
+{
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get());
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = 400.0;
+    press.y       = 300.0;
+    press.pressed = true;
+    manip.onMousePress(press);
 
     vn::windowing::MouseEvent move;
     move.pressed = true;
     move.x       = 400.0;
 
-    // A long downward drag sweeps over the top. The rigid pivot drag carries
-    // the up with it, so the view reaches the true top (fwd.y = -1) and is
-    // free to keep going past the pole onto the far side; throughout, the up
-    // must stay continuous (never a sudden 180 deg flip).
-    double min_fwd_up = 1.0;
-    Vec3d  prev_up    = cam->up();
+    // A long downward drag tries to go over the top. A turntable stops at the
+    // pole: the eye approaches the top, the up stays on the level side (never
+    // upside down), and the view direction never crosses the pole.
     for (int i = 0; i < 300; ++i) {
         move.y = 300.0 + (i + 1);
         manip.onMouseMove(move);
+        EXPECT_GE(cam->up().z, -1e-12) << "the horizon never turns upside down";
         const Vec3d f = (cam->target() - cam->eye()).normalized();
-        if (f.dot(world_up) < min_fwd_up) {
-            min_fwd_up = f.dot(world_up);
-        }
-        const Vec3d u = cam->up();
-        EXPECT_GT(u.dot(prev_up), -0.5); // up never flips 180 deg
-        prev_up = u;
+        EXPECT_GE(f.z, -1.0 - 1e-12) << "the view never crosses the pole";
     }
 
-    // A true top-down view (looking straight down at the anchor) was reached.
-    EXPECT_LE(min_fwd_up, -0.9999);
-    // ... and the drag kept going past the pole to the far side: the defining
-    // freedom of the roll-capable pivot (a level turntable would hold at the
-    // pole instead).
-    const Vec3d fwd_end = (cam->target() - cam->eye()).normalized();
-    EXPECT_GT(fwd_end.dot(world_up), -0.5);
-
-    // Reversing the drag rolls back over the pole towards the horizon.
-    for (int i = 0; i < 400; ++i) {
-        move.y -= 1.0;
-        manip.onMouseMove(move);
-        const Vec3d u = cam->up();
-        EXPECT_GT(u.dot(prev_up), -0.5);
-        prev_up = u;
-    }
     const Vec3d fwd = (cam->target() - cam->eye()).normalized();
-    EXPECT_GT(fwd.dot(world_up), -0.5); // no longer looking straight down
+    EXPECT_NEAR(fwd.z, -1.0, 1e-9) << "the drag reached the top view and stopped there";
+    EXPECT_NEAR(cam->up().z, 0.0, 1e-9) << "the top view's up is horizontal, not upside down";
+
+    // A horizontal drag at the pole is a spin: the eye stays on the pole and
+    // the picture turns, while the elevation clamp keeps the direction fixed.
+    const Vec3d eye0 = cam->eye();
+    move.x           = 410.0;
+    manip.onMouseMove(move);
+    EXPECT_NEAR((cam->eye() - eye0).length(), 0.0, 1e-9) << "the eye is on the pole, so a yaw does not move it";
+    EXPECT_NEAR(cam->up().z, 0.0, 1e-9) << "the spin keeps the up horizontal";
+}
+
+TEST(CameraManipulatorTest, AHorizontalDragFollowsTheCursorAtEveryElevation)
+{
+    // The turntable's horizontal response is proportional to cos(pitch): full at
+    // the horizon, smaller as the view rises, and zero exactly at the pole - but
+    // never negative, so a right drag always sends the camera to the picture's
+    // left and the model follows the cursor.
+    for (const double pitch_deg : { 0.0, 45.0, 80.0 }) {
+        auto cam = intrusive_ptr<Camera>(new Camera());
+        cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+        cam->setPerspective(60.0, 0.1, 1000.0);
+
+        OrbitCameraManipulator manip(cam.get());
+        manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+        manip.orbit(0.0, pitch_deg * vn::math::DEG_TO_RAD);
+
+        vn::windowing::MouseEvent press;
+        press.button  = vn::windowing::MouseButton::Left;
+        press.x       = 400.0;
+        press.y       = 300.0;
+        press.pressed = true;
+        manip.onMousePress(press);
+
+        const Vec3d fwd0   = (cam->target() - cam->eye()).normalized();
+        const Vec3d right0 = fwd0.cross(cam->up()).normalized();
+        const Vec3d eye0   = cam->eye();
+
+        vn::windowing::MouseEvent move;
+        move.pressed = true;
+        move.x       = 410.0;
+        move.y       = 300.0;
+        manip.onMouseMove(move);
+
+        const double eye_screen_dx = (cam->eye() - eye0).dot(right0);
+        EXPECT_LT(eye_screen_dx, 0.0) << "a right drag must move the camera to the picture's left at " << pitch_deg << " deg";
+        EXPECT_GT(std::abs(eye_screen_dx), 0.01) << "the drag must actually turn the view at " << pitch_deg << " deg";
+        EXPECT_GT(cam->up().z, 0.0) << "the horizon stays level at " << pitch_deg << " deg";
+    }
+}
+
+TEST(CameraManipulatorTest, ATrackballDragTumblesAboutTheCentreAndFollowsTheCursor)
+{
+    // A Trackball is the same orbit sphere as the turntable, turned about the PICTURE's own axes: the centre and the
+    // eye-to-centre distance are unchanged, but a horizontal drag still moves the camera to the picture's left (the
+    // model follows the cursor). The up is carried with the rotation instead of being levelled.
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get());
+    manip.setMode(CameraManipulator::Mode::Trackball);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = 400.0;
+    press.y       = 300.0;
+    press.pressed = true;
+    manip.onMousePress(press);
+
+    const Vec3d  centre = manip.orbitCenter();
+    const double dist0  = manip.orbitDistance();
+    const Vec3d  eye0   = cam->eye();
+    const Vec3d  fwd0   = (cam->target() - cam->eye()).normalized();
+    const Vec3d  right0 = fwd0.cross(cam->up()).normalized();
+    const Vec3d  up0    = cam->up();
+
+    vn::windowing::MouseEvent move;
+    move.pressed = true;
+    move.x       = 440.0;
+    move.y       = 330.0;
+    manip.onMouseMove(move);
+
+    EXPECT_NEAR(manip.orbitCenter().x, centre.x, 1e-9);
+    EXPECT_NEAR(manip.orbitCenter().y, centre.y, 1e-9);
+    EXPECT_NEAR(manip.orbitCenter().z, centre.z, 1e-9);
+    EXPECT_NEAR(manip.orbitDistance(), dist0, 1e-9) << "a trackball turns about the centre, it does not travel";
+    EXPECT_GT((cam->eye() - eye0).length(), 0.1) << "the drag must turn the view";
+    EXPECT_LT((cam->eye() - eye0).dot(right0), 0.0) << "a right drag moves the camera to the picture's left";
+    EXPECT_GT((cam->eye() - eye0).dot(up0), 0.0) << "a downward drag lifts the camera, so the picture follows it down";
+    EXPECT_GT((cam->up() - up0).length(), 0.01) << "the up is carried with the rotation, not levelled";
+}
+
+TEST(CameraManipulatorTest, ATrackballCrossesThePoleWithoutFlippingItsUp)
+{
+    // The free tumble's defining freedom: a long downward drag carries the up over the pole instead of stopping at
+    // it. The up stays continuous through the crossing (no sudden 180 deg flip), and the orbit state is unchanged.
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get());
+    manip.setMode(CameraManipulator::Mode::Trackball);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = 400.0;
+    press.y       = 300.0;
+    press.pressed = true;
+    manip.onMousePress(press);
+
+    const Vec3d  centre = manip.orbitCenter();
+    const double dist0  = manip.orbitDistance();
+    const Vec3d  fwd0   = (cam->target() - cam->eye()).normalized();
+
+    vn::windowing::MouseEvent move;
+    move.pressed = true;
+    move.x       = 400.0;
+    Vec3d prev_up = cam->up();
+    for (int i = 0; i < 300; ++i) {
+        move.y = 300.0 + (i + 1);
+        manip.onMouseMove(move);
+        EXPECT_GT(cam->up().dot(prev_up), 0.0) << "the up never flips 180 degrees in one step";
+        prev_up = cam->up();
+    }
+
+    EXPECT_LT(cam->up().z, -0.9) << "a trackball may pass over the pole and end upside down";
+    const Vec3d fwd = (cam->target() - cam->eye()).normalized();
+    EXPECT_LT(fwd.dot(fwd0), 0.0) << "the view crossed the pole";
+    EXPECT_NEAR(manip.orbitCenter().x, centre.x, 1e-9);
+    EXPECT_NEAR(manip.orbitCenter().y, centre.y, 1e-9);
+    EXPECT_NEAR(manip.orbitCenter().z, centre.z, 1e-9);
+    EXPECT_NEAR(manip.orbitDistance(), dist0, 1e-9);
+
+    // The yaw axis is the PICTURE's up, not the world up: a right drag keeps moving the camera to the picture's left
+    // even now that the picture is upside down. A world-up yaw would reverse here, which is why the gesture is a mode
+    // of its own rather than a flag on the turntable.
+    const Vec3d eye_before   = cam->eye();
+    const Vec3d right_before = fwd.cross(cam->up()).normalized();
+    move.x                   = 410.0; // a right drag from the long downward drag's last x
+    manip.onMouseMove(move);
+    EXPECT_LT((cam->eye() - eye_before).dot(right_before), 0.0)
+        << "the horizontal direction stays screen-consistent after the roll";
+}
+
+TEST(CameraManipulatorTest, ThePreferenceSeedsEveryManipulatorAndIsFollowedWhileItLives)
+{
+    // "Turntable or trackball" is the USER's habit, not one picture's property (Blender and Fusion 360 keep it in
+    // Preferences for exactly this reason): a manipulator starts in the preference and follows it while it lives, so
+    // two open pictures cannot disagree about what a drag means.
+    // The value is process-wide, so this case puts it back where it found it.
+    const auto previous = CameraManipulator::preferredMode();
+    struct Restore {
+        CameraManipulator::Mode mode;
+        ~Restore()
+        {
+            CameraManipulator::setPreferredMode(mode);
+        }
+    } restore{ previous };
+
+    CameraManipulator::setPreferredMode(CameraManipulator::Mode::Trackball);
+
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get());
+    EXPECT_EQ(manip.mode(), CameraManipulator::Mode::Trackball) << "a new manipulator starts in the preference";
+
+    CameraManipulator::setPreferredMode(CameraManipulator::Mode::FirstPerson);
+    EXPECT_EQ(manip.mode(), CameraManipulator::Mode::FirstPerson) << "a live manipulator follows the preference";
+
+    // Writing the value the process already has raises nothing: that is what keeps a host's two-way persistence link
+    // (configuration -> preference -> configuration) from echoing.
+    int raised = 0;
+    auto subscription = CameraManipulator::preferredModeChanged().connect([&raised](CameraManipulator::Mode) { ++raised; });
+    CameraManipulator::setPreferredMode(CameraManipulator::Mode::FirstPerson);
+    EXPECT_EQ(raised, 0) << "a no-op write is not a change";
+    CameraManipulator::setPreferredMode(CameraManipulator::Mode::Orbit);
+    EXPECT_EQ(raised, 1) << "a real change is raised once";
+    EXPECT_EQ(manip.mode(), CameraManipulator::Mode::Orbit);
+}
+
+TEST(CameraManipulatorTest, ATopViewFitPreservesTheCamerasUp)
+{
+    // The default camera looks straight down with up +Y. A fit must not turn
+    // that picture 180 degrees: at the pole the azimuth is read from the up
+    // (syncFromCamera), and the level frame then has the same up.
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    Scene scene;
+    scene.setRoot(makeTriangleNode(Vec3d(0, 0, 0), nullptr, u8"tri"));
+    OrbitCameraManipulator manip(cam.get(), &scene);
+
+    ASSERT_TRUE(manip.fitToScreen());
+    EXPECT_GT(cam->up().y, 0.99) << "the fitted top view keeps the camera's +Y up";
+    const Vec3d fwd = (cam->target() - cam->eye()).normalized();
+    EXPECT_LT(fwd.z, -0.9999) << "the fit is still a top view";
 }
 
 TEST(CameraManipulatorTest, SetCenterFromScreenRecentersOnPick)

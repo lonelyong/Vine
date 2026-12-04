@@ -180,7 +180,12 @@ The resolved profiles today and next:
 
 - What: `app_shell` is the product's base application. It owns the standard command catalogue (document, display,
   console and information commands), the standard UI and the bindings from commands to Ribbon/Backstage entries, and
-  the startup beats (which backend the process names, which document `--open` shows). The framework owns the
+  the startup beats (which backend the process names, which document `--open` shows). The standard Ribbon catalogue is
+  `View` / `Plugins` / `Help`; the View page (`vine.tab.view`, role `View`) holds the display groups (`Pipeline`,
+  `Features`), because "how the picture is drawn" is the shell's base vocabulary for any presentation with a 3D area.
+  The camera's metaphor is NOT one of its groups: it is the APPLICATION's preference
+  (`CameraManipulator::preferredMode()`), stated as `general.behavior.navigation_mode` in the configuration window,
+  so no page and no product states it (`graphics-navigation.md` 2.13, D8). The framework owns the
   mechanism those commands run on (`CommandManager`, `DocumentManager`, `ViewerOptions` / `Viewer`) and never the
   vocabulary: no command is registered on the shell's behalf by `appfw`.
 - Why: a command is product vocabulary - its name, group, text and availability policy are the product's UX.
@@ -193,7 +198,11 @@ The resolved profiles today and next:
   `requestFrame()`, so the commands name no control; the Qt-free placement of that seam (the three types live under
   `appfw/gui` but carry no Qt type) is trigger-gated in `../backlog/appfw-cli.md` (T17), and moving the commands into
   the framework is rejected (D27). The shell owns no content, document or render surface: a command whose subject is a
-  content plugin's document stays with that plugin.
+  content plugin's document stays with that plugin. The camera is the one view ability `View3D` does not answer - it
+  exposes the borrowed `Viewer` and `requestFrame()`, not the `SceneView`'s manipulator - so a navigation metaphor is
+  not a command here: it is a PREFERENCE on the manipulator class itself
+  (`CameraManipulator::preferredMode()`, `graphics-navigation.md` 2.13), which every manipulator reads and follows, and
+  the shell states it as a configuration item rather than as a control.
 
 ## 3. Features
 
@@ -282,14 +291,14 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 
 | Plugin | Loads | GUI contributions | CLI contributions | Command requirements |
 | --- | --- | --- | --- | --- |
-| `app_shell` | every host | ribbon (including the Render tab and its shading buttons), dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none; the nine display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_*` placeholders) declare `NeedsView` only (any document type; the picture is their own `gui::View3D` cast, which answers the `Viewer` + a frame request) |
+| `app_shell` | every host | ribbon (including the View tab and its shading buttons), dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none; the nine display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_*` placeholders) declare `NeedsView` only (any document type; the picture is their own `gui::View3D` cast, which answers the `Viewer` + a frame request) |
 | `demo_plugin` | every host | view, panel when `Widgets` / `Render` | document type, openers, commands | commands acting on a demo document declare `document_types = {"demo"}`; `open_demo` creates one and declares none |
 | `meshstudio` | its product (`meshstudio`) | view, panel when `Widgets` / `Render` | document type, openers, panel | opening commands declare none; the display commands it used to own now live in `app_shell` |
 | `gfx_backend_vk` | every host | backend factory registered | backend registered (unused without `Render`) | none |
 | `test_plugin` | every host | test commands | test commands | none; `NeedsView` where declared |
 
 - **Behaviour**: `app_shell` loads in every host; `load()` builds its GUI only with `Widgets`; `postLoad()` opens a command-line document only with a window; commands stay registered. `demo_plugin` registers its document type, openers and commands in every host and creates its view only with `Widgets` / `Render`. `meshstudio` registers the same facts inside the `meshstudio` product only (its root decides visibility, §2.14). No split into `model_core` / `demo_core` is required for this design.
-- **Boundary**: the shell is the product's base application (§2.17): it owns the standard catalogue (Render / Plugins / Help), the docks, the console routing, the standard command catalogue and the startup beats; it owns no content view or render surface. A document's view belongs to the content plugin that registered it (one document, one view, its own resources), and a display command owns no area either - it asks the dispatch target for the view ability and refuses when the cast fails.
+- **Boundary**: the shell is the product's base application (§2.17): it owns the standard catalogue (View / Plugins / Help), the docks, the console routing, the standard command catalogue and the startup beats; it owns no content view or render surface. A document's view belongs to the content plugin that registered it (one document, one view, its own resources), and a display command owns no area either - it asks the dispatch target for the view ability and refuses when the cast fails.
 - **Constraints** (C2, C12): the guard is `Application::hasCapability()`; a contribution that cannot be optional is a separate plugin (or a packaging case), not a whole-plugin capability field.
 - **Requirements** (R12, R15): the CLI can load the shell and content plugins; the GUI still builds the shell and views.
 - **Acceptance** (T2, T6, T14, T20, T21, T22).
@@ -779,6 +788,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T32 | A `PRODUCT` plugin target deploys under `plugins/vine/<id>` in the build tree and still resolves `lib/`; a shared target keeps its root | CTest `vntest_cli_product_plugin`: builds `tests/test_cli/product_plugin`, then asserts `--list-plugins --json` reports the fixture as `product` / `vntest` / `loaded` |
 | T33 | `meshstudio` deploys under `plugins/vine/meshstudio`, the product executable is named `meshstudio`, and `app_shell` stays in the shared root | CTest `meshstudio_product_layout`: asserts the build-tree paths of `meshstudio`, `MeshStudio` and `app_shell` |
 | T34 | A product's id is stated by the build only | CTest `check_product_ids`, three rules: an id the build declares must not appear as a literal in a front end's own sources and every `.product_id` assignment there must name `apps::kProductId`; and no CMakeLists under `src/` may hand `PRODUCT <id>` to `vn_add_plugin` for an id a product root in this tree declares (the ownership is the directory) |
+| T35 | The navigation preference is stored under `general.behavior.navigation_mode` and the stored and live values follow each other; an unknown stored value falls back to the default, and the link lets go with its owner | `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther` |
 
 ## 9. Status and Evolution
 
@@ -806,7 +816,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 - `PluginPolicy` is applied by the manager: `deny` refuses a name at every load, `allow` selects roots for a load set and pulls their dependencies, and `load = false` tells the boot not to run `loadAllAsync()` at all (an explicit `loadAll()` by a tool or a test is still allowed).
 - The shared roots are `<prefix>/plugins/vine` and the existing `installed.d`; the product roots are `<prefix>/plugins/vine/<product_id>` and `products/<product_id>/installed.d`. In-tree plugins are shared except `meshstudio`, which ships under `plugins/vine/meshstudio` for the meshstudio product; `tests/test_cli/product_plugin` covers the product domain in the CLI suite.
 - `app_shell` `load()` replaces `MainWindow::current()` as the primary guard with `hasCapability(Widgets)` (keeping the window check); `postLoad()` opens a command-line document only with a window. Its GUI commands add `host_capabilities = Widgets`.
-- `app_shell` gains the display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two recipe switches `toggle_shadows` / `toggle_anti_aliasing`, moved from `meshstudio`): they declare `NeedsView` (presence) only and ask for the picture by casting the target view to `gui::View3D` (a failed cast refuses with `NotApplicable`); no `typeId()` guard remains. The shell's Render tab hosts their buttons (Pipeline and Features groups), each with its checked provider, and the icons moved with the commands.
+- `app_shell` gains the display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two recipe switches `toggle_shadows` / `toggle_anti_aliasing`, moved from `meshstudio`): they declare `NeedsView` (presence) only and ask for the picture by casting the target view to `gui::View3D` (a failed cast refuses with `NotApplicable`); no `typeId()` guard remains. The shell's View tab hosts their buttons (Pipeline and Features groups), each with its checked provider, and the icons moved with the commands.
 - `gui::View3D` answers `viewer()` (a borrowed `Viewer`) + `requestFrame()` instead of `renderControl()`; the display commands use the ability and no longer name a `RenderControl`. Plugin ABI 20u; every view that derives `View3D` is rebuilt.
 - `CommandBinding` replaces its `NeedsDocument` / `NeedsView` pair with `CommandRequirements::evaluate` and uses the reason for the tooltip. `appfw-command-binding.md` F1/F2, R2 and §10.1, and `appfw-command-manager.md` §2.0/§4.1/§8, were updated in this batch.
 - `PluginEntry`'s `enabled` / `loaded` / `skipped` are replaced by `state`; `Incompatible` is removed. `PluginManagerDialog` renders the state (label, explanation, badge, toggle visibility) and shows the domain in the row tooltip; every test reads `state` and `blocked_by`.

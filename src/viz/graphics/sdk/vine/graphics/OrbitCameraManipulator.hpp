@@ -10,7 +10,7 @@ VN_GRAPHICS_NS_BEGIN
 class Scene;
 
 /**
- * @brief Orbit-style camera manipulator with pivot picking and projection-agnostic controls.
+ * @brief Orbit-style camera manipulator with anchor picking and projection-agnostic controls.
  *
  * @details
  * - ONE STATE, ONE PICTURE. The manipulator owns the VIEWPOINT - an orbit centre, the eye-to-centre distance and the
@@ -18,11 +18,16 @@ class Scene;
  *   two meet in `apply()`, which writes the camera's view (`lookAt`) and nothing else; in particular the ORTHOGRAPHIC
  *   WINDOW belongs to the camera, so an authored off-centre window survives every gesture and the eye-to-centre
  *   distance is never a picture scale (see `.ai/design/graphics-navigation.md` 2.1 / 2.2).
- * - Left-drag rotates the whole camera rig rigidly about the press anchor (the grabbed model point, or the scene
- *   centre on empty space), so that point stays pinned under the cursor while the model turns about it. The camera up
- *   is carried rigidly by the rotation, which gives the view the roll freedom it needs to sweep over the top to a true
- *   top-down / bottom-up view and beyond, without gimbal shake or a sudden 180 deg flip. In FirstPerson mode the same
- *   drag looks ABOUT THE EYE instead and leaves the eye where it is.
+ * - Left-drag in `Orbit` is a CAD TURNTABLE by default: the eye travels on the orbit sphere about the centre - yaw
+ *   about the world up, pitch about the picture's right - and the elevation is clamped to +/-90 deg. The horizon stays
+ *   level, the view never rolls, and a horizontal drag can never reverse (its screen response is cos(pitch), never
+ *   negative in the clamped range); at the pole a horizontal drag spins the picture, which is what a turntable does,
+ *   and the azimuth is read from the picture's up so a top view keeps its orientation. The press anchor is the pan /
+ *   zoom reference, not the rotate pivot: an off-centre point cannot be pinned while the horizon is levelled.
+ * - In `Trackball` mode the same drag TUMBLES: the eye orbits the centre about the PICTURE's own up and right axes, so
+ *   the camera up is carried with the rotation - the picture may roll, and repeated steps may pass over the pole. The
+ *   yaw axis follows the picture, so a horizontal drag stays screen-consistent after a roll.
+ * - In `FirstPerson` mode the drag looks ABOUT THE EYE instead and leaves the eye where it is.
  * - Middle/right-drag pans, scaled by the picture's OWN extent: the anchor depth for a perspective picture, the
  *   window's height for a parallel one, so a pixel is a pixel in both projections.
  * - The wheel is a ZOOM and it is exactly `dolly()`'s operation: the picture's scale changes by one factor. Perspective
@@ -37,12 +42,12 @@ class Scene;
  *   The left-drag in FirstPerson and the arrow keys both ask for it and neither implements it - a device only converts
  *   its own units into a `look()` step, so two devices in one mode cannot disagree about what looking means.
  * - On every button press / scroll the manipulator ray-picks the scene under the POINTER THE EVENT NAMES. A model hit
- *   becomes the anchor (the rotate pivot, the pan depth reference and the zoom target); nothing hit falls back to the
- *   scene bounding-box centre, or to the world origin when there is no scene.
- * - A rotate press never applies the pivot (no jump). Away from a drag, `orbit()` and pan / zoom are expressed as a
- *   level spherical orbit (yaw / pitch / roll about the orbit centre) so programmatic motion stays stable and level.
- *   The world is right-handed and Z-up (`kWorldUp`), and the manipulator's horizon is that axis; the world unit is the
- *   content's.
+ *   becomes the anchor (the pan depth reference and the zoom target; the rotate is about the orbit centre); nothing hit
+ *   falls back to the scene bounding-box centre, or to the world origin when there is no scene.
+ * - A press never applies the anchor (no jump). Both rotates are spherical motion about the orbit centre: in `Orbit`
+ *   the left-drag is `orbit()`'s level turntable (yaw / pitch about the world up), in `Trackball` it is `tumble()`'s
+ *   picture-frame motion (the up is carried); pan / zoom keep the level frame. The world is right-handed and Z-up
+ *   (`kWorldUp`), and the manipulator's horizon is that axis; the world unit is the content's.
  */
 class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
   public:
@@ -62,17 +67,36 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
     ~OrbitCameraManipulator() override;
 
   public:
-    /** @brief Orbits the camera around the current centre (yaw/pitch).
+    /** @brief Orbits the camera around the current centre (yaw/pitch): the `Orbit` (turntable) verb.
      *
      * @details
-     * - This is the TURNTABLE's verb: the eye travels along the orbit sphere, so the picture swings about the centre.
-     *   A first-person gaze is `look()`, which leaves the eye where it is; a caller that wants to turn the view about
-     *   the eye must not reach for this one.
+     * - The eye travels along the orbit sphere about the WORLD up, so the picture swings about the centre with the
+     *   horizon level. The accumulated roll is dropped (a turntable is level). The `Orbit` left-drag reaches the same
+     *   motion; a first-person gaze is `look()`, which leaves the eye where it is, and a free tumble is `tumble()`.
      *
      * @param deltaYaw   Yaw angle change of the EYE about the centre, in radians.
      * @param deltaPitch Pitch angle change of the eye about the centre, in radians.
      */
     void orbit(double deltaYaw, double deltaPitch);
+
+    /** @brief Tumbles the camera about the current centre in the picture's own frame: the `Trackball` verb.
+     *
+     * @details
+     * - The eye travels on the same orbit sphere, so the centre and the eye-to-centre distance are unchanged; unlike
+     *   `orbit()`, the rotation axes are the PICTURE's own up and right, so the camera up is carried with the
+     *   rotation: the picture may roll, and repeated steps may pass over the pole.
+     * - The angles are the rotation APPLIED TO THE EYE, in the picture's frame: a positive yaw sends the eye towards
+     *   the picture's left (the picture follows a drag to the right) and a positive pitch sends the eye towards the
+     *   picture's up (the picture follows a drag downwards). `orbit()` states the same two directions about the WORLD
+     *   up instead, clamps the elevation and drops the roll; this one uses the picture's axes and carries both.
+     * - The state is folded back by `syncFromCamera()` and committed by `apply()`, so a later `orbit()` or `fitToBox()`
+     *   starts from the picture the user sees. A view whose eye sits on the centre has no radius to turn, so such a
+     *   step is refused whole.
+     *
+     * @param deltaYaw   Yaw change of the eye in the picture's frame, in radians; positive turns the view right.
+     * @param deltaPitch Pitch change of the eye in the picture's frame, in radians; positive looks up.
+     */
+    void tumble(double deltaYaw, double deltaPitch);
 
     /** @brief Turns the view about the EYE: one look, whichever device asks for it, and the eye never moves.
      *
@@ -183,7 +207,9 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      * - THE ONE FRAMING RULE: the orbit centre becomes the box centre, the eye-to-centre distance fits the box's
      *   bounding sphere into the field of view (perspective) or sizes the window (orthographic), and the near/far
      *   planes scale with that distance - exactly what `fitToScreen()` does for the scene.
-     * - The accumulated roll is dropped, so the part is framed level like any other fit.
+     * - The accumulated roll is dropped, so the part is framed level like any other fit. At a pole the azimuth is
+     *   read from the camera's up (see `syncFromCamera`), so a top view keeps its orientation instead of turning
+     *   180 degrees.
      *
      * @param box World-space box to frame.
      * @return true when the box had valid bounds; false leaves the view untouched.
@@ -283,14 +309,14 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
     /** @brief Handles mouse wheel scroll, zooming the camera. */
     void onScroll(const vn::windowing::ScrollEvent& event) override;
 
-    /** @brief Handles a key press: the keyboard's travel and look pairs in `FirstPerson`, and Home = fit in both modes.
+    /** @brief Handles a key press: the keyboard's travel and look pairs in `FirstPerson`, and Home = fit in every mode.
      *
      * @details
      * - TRAVEL: W / S forward and back, A / D left and right, Q / E down and up, by one `move_step_` each.
      * - LOOK: Left / Right yaw and Up / Down pitch, by one `rotate_step_` each, through `look()` - the same verb the
      *   left-drag reaches. The arrows never travel; the two devices of one mode state one rule.
-     * - Home fits the scene (or restores the construction view when there is nothing to fit) in EITHER mode. Outside
-     *   `FirstPerson` the other keys do nothing: a turntable has no keyboard gaze and no travel.
+     * - Home fits the scene (or restores the construction view when there is nothing to fit) in EVERY mode. Outside
+     *   `FirstPerson` the other keys do nothing: `Orbit` and `Trackball` have no keyboard gaze and no travel.
      *
      * @param event Key event; only `code` and the press itself are read (hold repeats arrive as further presses).
      */
@@ -330,17 +356,40 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      */
     void lookRotate(double screenDx, double screenDy);
 
-    /** @brief Rotates the whole camera rig about the press anchor.
+    /** @brief The default Orbit drag: a CAD turntable about the orbit centre.
      *
      * @details
-     * - Yaws about the world-up axis through the pivot, then pitches about the resulting screen-right
-     *   axis, carrying the camera up rigidly so the view may roll and sweep over the top (true 90 deg
-     *   elevation and beyond). The rigid rotation keeps the pivot's screen position exactly fixed.
+     * - The drag's share is only the conversion: pixels times `drag_sensitivity_`, with the sign the drag
+     *   means (a right drag turns the eye to the picture's left, a down drag lifts it). The turning itself
+     *   is `orbit()`, so the API and the drag cannot disagree about what a turntable means.
+     * - `orbit()` clamps the elevation to +/-90 deg and drops the roll, so the horizon stays level, the
+     *   view never rolls, and a horizontal drag can never reverse (its screen response is cos(pitch),
+     *   never negative in the clamped range). At the pole a horizontal drag spins the picture - which is
+     *   what a turntable does - and `syncFromCamera()` reads the azimuth from the picture's up, so a top
+     *   view keeps its orientation.
+     * - The press anchor is NOT the pivot: an off-centre point cannot be pinned while the horizon is
+     *   levelled, because levelling rotates the picture about the view axis and moves that point. The
+     *   anchor stays the pan / zoom reference.
      *
      * @param screenDx Horizontal screen delta in pixels.
      * @param screenDy Vertical screen delta in pixels.
      */
-    void pivotRotate(double screenDx, double screenDy);
+    void orbitDrag(double screenDx, double screenDy);
+
+    /** @brief The Trackball left-drag: pixels become a `tumble()` step and nothing else.
+     *
+     * @details
+     * - A device's share is the pixel-to-angle conversion with the same signs as the turntable drag: a right drag
+     *   turns the picture right, a down drag turns it down. The turning itself is `tumble()`, so the API and the
+     *   drag cannot disagree about what a trackball means.
+     * - The rotation is about the ORBIT CENTRE, not the press anchor: a trackball is the same orbit sphere as the
+     *   turntable, with the picture's own axes instead of the world's. The press anchor stays the pan / zoom
+     *   reference.
+     *
+     * @param screenDx Horizontal screen delta in pixels.
+     * @param screenDy Vertical screen delta in pixels.
+     */
+    void trackballDrag(double screenDx, double screenDy);
 
     /** @brief Derives centre/distance/yaw/pitch/roll from the camera state. */
     void syncFromCamera();
@@ -391,7 +440,8 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
     double min_orbit_distance_ = 0.0; // 0 => derive from the near plane.
 
     // Current interaction anchor (pick point, scene centre or origin): the
-    // rotate pivot and the pan/dolly depth reference / dolly-to-cursor anchor.
+    // pan/dolly depth reference and the dolly-to-cursor anchor. The rotate
+    // (turntable and trackball alike) is about the orbit centre, not this point.
     Vec3d anchor_{ 0.0, 0.0, 0.0 };
     bool  anchor_on_ray_ = false; // anchor was a geometry hit on the cursor ray.
 

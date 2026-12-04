@@ -6,6 +6,7 @@
 #include <vine/appfw/gui/CommandItems.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
+#include <vine/appfw/gui/RibbonGroup.hpp>
 #include <vine/appfw/gui/RibbonTab.hpp>
 
 namespace meshstudio
@@ -46,6 +47,10 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
         },
         policy);
 
+    // THIS TAB IS EDITING ONLY. A camera metaphor is not an edit and not this product's: the shell states it as an
+    // application preference (`CameraManipulator::preferredMode()`, app_shell's `Navigation` group), so a second
+    // product with a 3D area gets the same statement instead of a copy of this one.
+
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();
     tab->setId(u8"meshstudio.tab.mesh");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
@@ -60,8 +65,8 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
         return;
     }
 
-    // Content work belongs beside the shell's Render tab, before plugin management and help. A missing anchor
-    // (a shell that built no Render tab) falls back to the end of the non-terminal block, which is still correct.
+    // Content work belongs beside the shell's View tab, before plugin management and help. A missing anchor
+    // (a shell that built no View tab) falls back to the end of the non-terminal block, which is still correct.
     bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.view"));
 }
 

@@ -20,7 +20,7 @@ class Viewer;
 namespace vn::app_shell
 {
 
-/// Names of the display commands the Render tab binds.
+/// Names of the display commands the shell's View tab binds.
 ///
 /// Constants, not scattered literals: the ribbon installs buttons for the same names (see AppShellUi.cpp), so a
 /// rename happens here once. TWO FAMILIES, one per half of the display request: a style command states what the

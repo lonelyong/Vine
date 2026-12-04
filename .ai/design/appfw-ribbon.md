@@ -2,8 +2,8 @@
 
 > **Status**: current
 > **Last verified**: 2026-12-01
-> **Scope**: the identity (id), semantic role, placement, terminal zone and order resolution of ribbon tabs and groups; the display state of command items is in `appfw-command-binding.md`; user-defined layout and contextual tabs are not covered.
-> **Sources**: `src/fw/appfw/sdk/vine/appfw/gui/RibbonPlacement.hpp`, `RibbonBar.hpp`, `RibbonTab.hpp`, `RibbonGroup.hpp`; the cases in `tests/test_gui/test_gui.cpp`.
+> **Scope**: the identity (id), semantic role, placement, terminal zone and order resolution of ribbon tabs and groups, and the `RibbonComboBox` value-picker control; the display state of command items is in `appfw-command-binding.md`; user-defined layout and contextual tabs are not covered.
+> **Sources**: `src/fw/appfw/sdk/vine/appfw/gui/RibbonPlacement.hpp`, `RibbonBar.hpp`, `RibbonTab.hpp`, `RibbonGroup.hpp`, `RibbonComboBox.hpp`; the cases in `tests/test_gui/` (`test_gui.cpp`, `RibbonComboBoxTest.cpp`).
 > **Backlog**: `../backlog/appfw-ribbon.md`
 
 ## 1. Overview
@@ -11,7 +11,7 @@
 ### 1.1 Problem and background
 
 A tab's identity is a **title string** and its order is **append**: `RibbonBar::addTab()` can only put a tab at the end, and `RibbonTab` / `RibbonGroup` have no id.
-So a plugin cannot say "I go before Help", cannot reliably find "Help" to add something into it, and every reference breaks when the title changes (translation, rename) — at the time, app_shell built "plugins / help" in `load()` and meshstudio appended "model" in `postLoad()`, which was exactly how "model" ended up after "help". (meshstudio no longer adds a tab: the display commands and their group live in app_shell's Render tab.)
+So a plugin cannot say "I go before Help", cannot reliably find "Help" to add something into it, and every reference breaks when the title changes (translation, rename) — at the time, app_shell built "plugins / help" in `load()` and meshstudio appended "model" in `postLoad()`, which was exactly how "model" ended up after "help". (meshstudio no longer adds a tab: the display commands and their group live in app_shell's View tab.)
 
 ### 1.2 Goals
 
@@ -78,6 +78,35 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 - Boundary: a new need reopens the topic on the triggers in §9.2 and nothing is reserved in advance.
   The display state of a command item is a different subject, see `appfw-command-binding.md`.
 
+### 2.8 A value picker is a combo, not a gallery (G1, G4)
+
+- What: `RibbonComboBox` is the framework's `QComboBox` wrapper - a `Control` with a Qt-free header, entries made of
+  a label plus a stable id, and a `selectionChanged` event that states a USER choice only. `RibbonGroup::addComboBox()`
+  places it with `addControl()`.
+- Why: SARibbon has no combo-box class; its panel accepts any widget (`SARibbonPanel::addWidget`) and the upstream
+  demos put a plain `QComboBox` there. The neighbouring classes model other things - `SARibbonGallery` is a popup grid
+  of actions (a menu), `SARibbonParamGrid` is a stack of labelled rows (a parameter form) - so none of them is a
+  compact "pick one of N". Wrapping the one widget keeps product code Qt-free and puts the label/identity split, the
+  signal bridge and the ownership rule in one place.
+- Boundary: no editable text, no command binding: a combo is a VALUE control, and a pick that should run a command is
+  the host's connection from `selectionChanged` to `CommandManager` (`G8`). An entry MAY carry an icon
+  (`addItem(icon, text, id)`), because a value can be recognised faster than it is read; the label is still the text a
+  reader is given, so an icon-only entry is not offered.
+
+### 2.9 A command icon is one palette, and a gate states it (G6, G12)
+
+- What: every `res/icons/*.svg` carries the same six root attributes - `viewBox="0 0 24 24"`, `fill="none"`,
+  `stroke="#555555"`, `stroke-width="1.8"`, round caps and round joins - and the drawing is NOT wrapped in a `<g>`,
+  so the palette cannot live in a child. A child may state its own fill or stroke for a detail (a filled dot); the
+  rule is the root's palette.
+- Why: the icons sit beside the labels and are read as ONE set, so a colour drawn on another day reads as meaning
+  something - "this command is special" - that nothing states (`G6`). "Copy the neighbouring file" is a rule that
+  drifts: measured 2026-12-05, `merge.svg` and `frame.svg` in the product were blue (`#2a7ac9`) beside fifteen grey
+  ones and nothing failed.
+- Boundary: a PLUGIN icon (the inline `VN_DECLARE_PLUGIN` SVG) is an identity colour by design - it says which
+  plugin this is, not what a command does - and is out of scope. `scripts/check_icons.py` (CTest `check_icons`) is the
+  enforcement point, over every `res/icons/` directory in the tree.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -92,6 +121,7 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 | F6 | Item identity | a button's or action's identity is the command name; no new id | landed (contract) |
 | F7 | Persisting a user-defined layout | hide / move / save by id | not done, see backlog |
 | F8 | Contextual tabs | shown or hidden by a condition | not done, see backlog |
+| F9 | Ribbon value picker | `RibbonComboBox`: items carry a label + stable id; `selectionChanged` is a user pick; a group places it with `addComboBox` | landed (contract); no product consumer today - the navigation picker was removed (`graphics-navigation.md` D8) |
 
 ### 3.1.1 F1 Tab identity and policy
 
@@ -139,6 +169,21 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 - **Acceptance** (T8): a design review plus the backlog trigger.
 - **Caveat** (P3): the same command may appear in two groups (the command is the action, the button is a view).
 
+### 3.1.7 F9 Ribbon value picker
+
+- **Behaviour**: `RibbonComboBox::addItem(text, id)` appends a text-only entry and `addItem(icon, text, id)` the same
+  entry with an icon (label + optional icon + stable id); `currentIndex` / `findId` / `currentId` read the selection;
+  `selectionChanged` is raised for a user pick only; `addItem`, `clearItems` and `setCurrentIndex` are programmatic and
+  stay silent. `RibbonGroup::addComboBox(box, size)` places it through `addControl()`.
+- **Constraints** (C7): the entry id is the consumer's value identity; it is not a ribbon item identity and carries no
+  command.
+- **Requirements** (R8): a product places a value picker without including Qt, and a state mirror cannot feed its own
+  write back as a user choice.
+- **Acceptance** (T9): `RibbonComboBoxTest.ItemsCarryAStableIdAndOnlyAUserPickRaisesTheEvent`,
+  `RibbonComboBoxTest.AGroupPlacesItAsAControl`.
+- **Caveat** (P4): `selectionChanged` is not a Qt `currentIndexChanged`; a caller that needs "any change" compares
+  `currentId()` before and after its own write.
+
 ## 4. Public Interface
 
 ### 4.1 RibbonPlacement (`RibbonPlacement.hpp`)
@@ -175,6 +220,23 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 | Interface | Contract | Note |
 |---|---|---|
 | `setId/id` | unique within the tab | an empty id may repeat |
+| `addButton(b)` | places a command button | row proportion follows `RibbonButton::buttonSize()` |
+| `addControl(w, size)` | places any `Control` | row proportion stated by the caller |
+| `addComboBox(b, size = Medium)` | places a `RibbonComboBox` | delegates to `addControl` |
+
+### 4.5 RibbonComboBox
+
+| Interface | Contract | Note |
+|---|---|---|
+| `addItem(text, id)` | appends a text-only entry; the id is the consumer's stable value | silent: not a user choice |
+| `addItem(icon, text, id)` | appends an entry with an icon | a null icon leaves the entry text-only |
+| `clearItems()` | removes every entry | silent |
+| `itemCount()` / `itemText(i)` / `itemId(i)` / `itemIcon(i)` | content access | out of range answers empty / null |
+| `findId(id)` | id -> index | -1 when absent |
+| `currentIndex()` / `currentId()` | the selection | -1 / empty when none |
+| `setCurrentIndex(i)` | the mirror write | silent: never raises `selectionChanged` |
+| `selectionChanged` | a USER pick (click or keyboard) | programmatic writes do not raise it |
+| `setMinimumWidth(px)` | widget width | inherited `Control` properties otherwise |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -197,6 +259,7 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 - R5: a plugin can find a standard tab by role and contribute a group to it.
 - R6: existing call sites behave as before.
 - R7: an item gets no second identity.
+- R8: a combo's entries carry a stable id, and a programmatic write never raises `selectionChanged`.
 
 ### 5.3 Invariants (N#)
 
@@ -256,12 +319,15 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 | T6 | group placement and contributing to a standard tab | `GuiTest.RibbonTab_GroupPlacementAndContribution` |
 | T7 | the legacy append semantics are unchanged | `GuiTest.RibbonBar_LegacyAddStillAppends` plus the existing ribbon cases |
 | T8 | an item's identity is its command name | a design review (F6) |
+| T9 | a combo entry carries a stable id, a user pick raises the event, a mirror write does not, and a group places the control | `RibbonComboBoxTest.ItemsCarryAStableIdAndOnlyAUserPickRaisesTheEvent`, `RibbonComboBoxTest.AGroupPlacesItAsAControl` |
+| T10 | every command icon carries the one palette (six root attributes, no `<g>` wrapper) | CTest `check_icons` (`scripts/check_icons.py`) |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
 F1–F6 are in place; the `test_gui` cases cover placement and the terminal zone; `RibbonBar` owns the SARibbon order mirror.
+F9 adds the `RibbonComboBox` value picker (SARibbon offers no combo class, so the wrapper is appfw's).
 The display state of a command item is in `appfw-command-binding.md`.
 
 ### 9.2 Known gaps / backlog
@@ -279,10 +345,16 @@ See `../backlog/appfw-ribbon.md`; it is the one list of what is not in the code,
 
 ### 10.1 Code
 
+- `scripts/check_icons.py` (the icon palette of 2.9, run as CTest `check_icons`)
+- `src/plugins/app_shell/res/icons/`, `src/apps/meshstudio/plugins/meshstudio/res/icons/` (the command icons)
 - `src/fw/appfw/sdk/vine/appfw/gui/RibbonPlacement.hpp`
+- `src/fw/appfw/sdk/vine/appfw/gui/RibbonComboBox.hpp`
+- `src/fw/appfw/src/gui/RibbonComboBox.cpp`
+- `src/fw/appfw/sdk/vine/appfw/gui/RibbonGroup.hpp` (`addButton` / `addControl` / `addComboBox`)
 - `src/fw/appfw/sdk/vine/appfw/gui/Gui.hpp` (`RibbonTabRole`, `RibbonTabPolicy`)
 - `src/fw/appfw/src/gui/RibbonBar.cpp` (the resolver and the physical mirror)
-- `src/plugins/app_shell/src/AppShellUi.cpp` (the standard catalogue: Render / Plugins / Help; the Render tab's Pipeline group (Forward / Deferred) and Features group (five forward shading modes, then Shadows / Anti-aliasing); the checked-state providers of all nine buttons)
+- `src/plugins/app_shell/src/AppShellUi.cpp` (the standard catalogue: View / Plugins / Help; the View tab's Pipeline group (Forward / Deferred) and Features group (five forward shading modes, then Shadows / Anti-aliasing); the checked-state providers of all nine buttons)
+- `src/plugins/app_shell/src/NavigationPreference.cpp` (the `general.behavior.navigation_mode` item, the `NavigationPreferenceLink` that keeps it in step with `CameraManipulator::preferredMode()` and lets go when it dies)
 - `src/plugins/app_shell/src/commands/ShadingModeCommands.hpp` (`StyleCommand` / `RecipeCommand` - one `choose` each, and availability asked through `PassChain::canExpress` - plus `isCurrentShadingMode` / `isCurrentRenderPath` / `isShadowsEnabled` / `isAntiAliasingEnabled`, the providers the buttons use)
 
 ### 10.2 Documents and ADRs

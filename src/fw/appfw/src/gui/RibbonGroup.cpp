@@ -5,6 +5,7 @@
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 #include <vine/appfw/gui/RibbonButton.hpp>
+#include <vine/appfw/gui/RibbonComboBox.hpp>
 
 #include "ControlData.hpp"
 
@@ -136,6 +137,11 @@ void RibbonGroup::addControl(Control* w, RibbonItemSize size)
     auto* pnl = impl<SARibbonPanel>();
     if (wgt && pnl)
         pnl->addWidget(wgt, rowProportionFor(size));
+}
+
+void RibbonGroup::addComboBox(RibbonComboBox* b, RibbonItemSize size)
+{
+    addControl(b, size);
 }
 
 void RibbonGroup::removeControl(Control* w)

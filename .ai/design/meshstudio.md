@@ -3,7 +3,7 @@
 > **Status**: current (open, simplify, generate_normals, export and convert work; triangle selection/deletion and
 > part merging work; the GUI carries editing and reload on an Edit ribbon tab and file operations on the shell's
 > Backstage)
-> **Last verified**: 2026-12-04
+> **Last verified**: 2026-12-05
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
 > `simplify`, `generate_normals`, `export`), and the headless `convert` with its processing chain. It excludes mesh
@@ -176,23 +176,28 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.10 The product puts its editing commands on an Edit tab and its file commands on Backstage
 
-- **What**: `installMeshStudioRibbon()` adds an Edit tab after the shell's Render tab with two groups of large
-  command buttons bound by command name: `Document` (`reload_document`, first) and `Mesh` (`simplify`,
-  `generate_normals`, `delete_triangles`, `merge`, `frame_selection`). `installMeshStudioBackstage()` adds two
-  pages to the shell's Backstage — `Open` (role `Open`, `open_mesh`) and `Export` (role `Export`, `export`) — one
-  command-bound entry each; both pages carry provider `meshstudio` and are withdrawn in the plugin's `unload()`.
+- **What**: `installMeshStudioRibbon()` adds an Edit tab after the shell's View tab with two groups: `Document`
+  (`reload_document`, first) and `Mesh` (`simplify`, `generate_normals`, `delete_triangles`, `merge`,
+  `frame_selection`).
+  `installMeshStudioBackstage()` adds two pages to the shell's Backstage — `Open` (role `Open`, `open_mesh`) and
+  `Export` (role `Export`, `export`) — one command-bound entry each; both pages carry provider `meshstudio` and are
+  withdrawn in the plugin's `unload()`.
 - **Why**: `G4`, `G12` — a command already carries its own name, description and requirement; a button or a Backstage
   entry that binds the name inherits the enabled state, the tooltip and the refusal reason, so neither surface has a
   second copy of "can this run now". `G5` — the presentation lives in the product plugin, next to the commands it
   names. A tab names what it edits and a group names the kind of edit it holds: `Mesh` is the algorithms, and
   `Document` is the action that resets this document's content to its source, which is an edit of this document
   rather than a file operation (`meshstudio-reload.md` 2.6). A button that CHOOSES a file is a file operation, which
-  is what the Backstage is for (`.ai/design/appfw-backstage.md` roles `Open`/`Export`).
+  is what the Backstage is for (`.ai/design/appfw-backstage.md` roles `Open`/`Export`). Nothing about the camera is
+  here: "turntable or trackball" is an application PREFERENCE (`graphics-navigation.md` 2.13) that the shell states
+  on the View page, so a product with a 3D area contributes no camera control (`appfw-app-hosts.md` 2.17).
 - **Boundary**: the plugin declares `app_shell` as a dependency, so the shell's tabs and Backstage exist before the
   product contributes to them; a host without a main window (the console) builds neither and reaches the same
   commands through `CommandManager`. A host whose shell builds no Backstage gets no pages (the installer returns
-  empty owners) rather than a second navigation surface. The product's pages own no commands: `removePages("meshstudio")`
-  leaves the shell's pages alone. The icons are the product's own resources (`res/res.qrc`, prefix `/meshstudio/icons`).
+  empty owners) rather than a second navigation surface. Product tabs are editing only: a view concern (a camera
+  metaphor) belongs to the shell, and a document concern stays with this plugin. The product's pages own
+  no commands: `removePages("meshstudio")` leaves the shell's pages alone. The icons are the product's own
+  resources (`res/res.qrc`, prefix `/meshstudio/icons`).
 
 ### 2.11 The algorithms are a library; a command is only an entry point
 
@@ -309,7 +314,7 @@ the headless `convert` chain - run the same operations.**
 | F6 | Headless conversion and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` composes load → (simplify → normals) → export | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
-| F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Mesh` (simplify / normals / delete / merge / frame) and `Document` (reload) groups and two Backstage pages for open / export | in place |
+| F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups, and two Backstage pages for open / export | in place |
 | F10 | Structure panel | the current document's node tree with per-part visibility, the model's size and the selected part | in place |
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
@@ -385,7 +390,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.9 F9 Edit ribbon tab and file Backstage
 
-- **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's Render tab with two groups:
+- **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's View tab with two groups:
   `Document` (`Reload`) first, then `Mesh` (`Simplify`, `Normals`, `Delete`, `Merge`, `Frame`).
   `installMeshStudioBackstage()` adds `Open` and `Export` pages to the shell's Backstage. Every button and entry
   binds a command name, so its enabled state and tooltip come from the command registry, and clicking it runs the
@@ -534,7 +539,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.view`; `Mesh` and `Document` groups bind command names | called from the plugin's `load()`, only with a main window |
+| `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.view`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | add Open/Export role pages, one command-bound entry each; withdraw them by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the pages before releasing them |
 | `StructurePanel` | the current document's node tree, per-part visibility, size and selection readouts | a `Control`; resolves the current view through the window, owns no state |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
@@ -562,7 +567,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `C10` A path the command WRITES is declared `CommandParameterKind::File` with `require_existing = false`: the token
   needs no pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
 - `C11` The product's ribbon contribution is placed by id after `vine.tab.view` and the plugin declares
-  `app_shell` as a dependency; a button binds a command name and carries no logic of its own.
+  `app_shell` as a dependency; a command button binds a command name and carries no logic of its own.
 - `C12` A selection is a MODEL node index held by the view, never a scene-node pointer: the view re-resolves it
   after every rebuild and clears it when that part is gone (`SceneBuild::nodes` is the table it resolves through).
 - `C13` Selecting, hiding and framing never dirty the document: they change what is looked at, not the model.
@@ -729,7 +734,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert --simplify --normals` writes fewer triangles than the source had | `MeshOperationsTest.ConvertSimplifiesAndAuthorsNormalsBeforeWriting`, `meshstudio_cli_convert_chain` |
 | T15 | The chain is part of the generated usage | `meshstudio_cli_convert_usage` |
-| T16 | The Edit tab exists after the Render tab with `Mesh` and `Document` groups; Open/Export pages carry the file commands, are role-ordered and withdraw by provider | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsRenderTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPages` |
+| T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the shell View tab carries the `Navigation` group; Open/Export pages carry the file commands, are role-ordered and withdraw by provider | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `MeshStudioRibbonTest.AddsTheNavigationSelectorToTheShellsViewTab`, `MeshStudioRibbonTest.TheNavigationSelectorLandsOnTheRealShellViewTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPages` |
 | T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and the selection | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection` |
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
 | T19 | A selection survives a content rebuild and is cleared when its part disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
@@ -737,6 +742,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T21 | An operation applies the same algorithm its function runs, with its parameters settable | `MeshOperationsOperationTest.AnOperationRunsTheSameAlgorithmItsFunctionRuns`, `MeshOperationsOperationTest.ANormalsOperationKeepsItsSettingBetweenRuns` |
 | T22 | A set-taking operation keeps the references after the caller drops them | `MeshOperationsOperationTest.ADeleteOperationKeepsTheReferencesAfterTheCallerDropsThem` |
 | T23 | A chain applies in order, stops at the first refusal and names it; an empty list is an unchanged success | `MeshOperationsOperationTest.RunOperationsAppliesEveryStepInOrderAndReportsTheSummedChange`, `MeshOperationsOperationTest.RunOperationsStopsAtTheFirstRefusalAndNamesTheStep`, `MeshOperationsOperationTest.AnEmptyOperationListIsAnUnchangedSuccess` |
+| T24 | The navigation preference reaches a document view's manipulator: the picture opens in it, a change reaches a live picture at once, and neither dirties the document | `MeshStudioTest.TheNavigationPreferenceReachesTheViewsManipulator` |
 
 ## 9. Status and Evolution
 
@@ -744,9 +750,10 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 `open_mesh`, `simplify`, `generate_normals`, `export` and `convert` all work. Processing commands act on the
 current document, announce a change once, and stay silent (no dirty flag) when nothing changed. The GUI has a
-product-owned Edit tab beside the shell's Render tab for editing commands - including `reload_document` in its
-`Document` group - and Open/Export pages on the shell's Backstage for file commands, and the console front end is
-installed as `meshstudio-cli`.
+product-owned Edit tab beside the shell's View tab for editing commands - including `reload_document` in its
+`Document` group - and Open/Export pages on the shell's Backstage for file commands, and the
+console front end is installed as `meshstudio-cli`. The camera's metaphor is not here: the shell states it as an
+application preference (`graphics-navigation.md` 2.13).
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals.
 `convert` and a C++ consumer compose through `kit::runOperations()` over `Operation` objects (§2.15); the free
 functions remain the algorithms.

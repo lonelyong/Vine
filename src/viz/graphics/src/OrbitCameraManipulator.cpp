@@ -19,16 +19,17 @@ namespace
 constexpr double kDegToRad = vn::math::DEG_TO_RAD;
 constexpr double kTiny     = 1e-6;
 
-// Elevation policy for the spherical (programmatic / keyboard / pan-zoom)
-// path: pitch is clamped to a full +/-90 deg (a true top-down / bottom-up
-// view) and the no-roll up (viewUp) keeps the horizon level and free of
-// 180-degree flips. The rotate DRAG is not spherical: it pivots rigidly about
-// the press anchor and carries the camera up with it, so it is free to roll
-// and to sweep past the poles.
+// Elevation policy for the TURNTABLE (the left-drag, the programmatic orbit
+// and the keyboard): pitch is clamped to a full +/-90 deg (a true top-down /
+// bottom-up view). The clamp is what keeps the drag direction fixed: a
+// horizontal drag's screen response is proportional to cos(pitch), so it
+// reaches zero at the pole and would reverse past it. At exactly +/-90 deg the
+// eye is on the pole and the azimuth is read from the picture's up
+// (syncFromCamera), which keeps a top view's orientation well defined.
 constexpr double kMaxElevationRad = vn::math::PI_HALF;
 
 // The world-up axis of the spherical model (eyeDirection / viewUp) and of the
-// pivot yaw. Vine scenes are Z-up (robotics convention: X forward, Z up).
+// turntable yaw. Vine scenes are Z-up (robotics convention: X forward, Z up).
 const Vec3d kWorldUp{ 0.0, 0.0, 1.0 };
 
 /** @brief Rotates a vector around a unit axis (Rodrigues' formula).
@@ -111,6 +112,46 @@ void OrbitCameraManipulator::orbit(double deltaYaw, double deltaPitch)
     yaw_ += deltaYaw;
     pitch_ += deltaPitch;
     pitch_ = std::clamp(pitch_, -kMaxElevationRad, kMaxElevationRad);
+    roll_  = 0.0; // a turntable keeps the horizon level
+    apply();
+}
+
+void OrbitCameraManipulator::tumble(double deltaYaw, double deltaPitch)
+{
+    Camera* cam = camera_;
+    if (cam == nullptr) {
+        return;
+    }
+    if (std::abs(deltaYaw) < 1e-12 && std::abs(deltaPitch) < 1e-12) {
+        return;
+    }
+
+    // The eye's place on the orbit sphere, and the picture's own frame. The centre and the radius are the cone the
+    // rotation runs on, so a view whose eye sits on the centre has nothing to turn and is refused whole.
+    Vec3d        dir = cam->eye() - center_;
+    const double d   = dir.length();
+    Vec3d        up  = cam->up().normalized();
+    if (d < kTiny || up.length() < kTiny) {
+        return;
+    }
+    dir /= d;
+
+    // The angles are the rotation applied to the EYE in the PICTURE's frame: a positive yaw sends the eye towards the
+    // picture's left (a right drag moves the picture right) and a positive pitch towards the picture's up (a downward
+    // drag moves the picture down). A right-handed rotation about the picture's up / right runs the other way, hence
+    // the negated angles. The up turns with the eye, which is what lets the picture roll and cross the pole.
+    dir = rotateAround(dir, up, -deltaYaw);
+    const Vec3d right = (-dir).cross(up).normalized();
+    if (right.length() < kTiny) {
+        return; // The picture's up is parallel to the view: no pitch axis to turn about.
+    }
+    dir = rotateAround(dir, right, -deltaPitch).normalized();
+    up  = rotateAround(up, right, -deltaPitch).normalized();
+
+    cam->lookAt(center_ + dir * d, center_, up);
+    // Fold the rigid result back into the spherical state (elevation inside +/-90 deg, the rest carried as roll), then
+    // let `apply()` commit it: the commit also keeps a parallel picture's eye outside the content (a clipping rule).
+    syncFromCamera();
     apply();
 }
 
@@ -444,8 +485,9 @@ void OrbitCameraManipulator::apply()
     const Vec3d dir = eyeDirection(yaw_, pitch_);
     const Vec3d eye = center_ + dir * distance_;
 
-    // Level no-roll up, then any accumulated roll about the view axis (a
-    // pivot drag may leave the camera rolled; pan / zoom / home keep it).
+    // Level no-roll up, then any accumulated roll about the view axis (a host
+    // may hand over a rolled camera; pan / zoom / home keep it, while the
+    // turntable drag and fitToBox clear it).
     Vec3d up = viewUp(yaw_, pitch_);
     if (std::abs(roll_) > 1e-9) {
         const Vec3d view_fwd = (center_ - eye).normalized();
@@ -471,10 +513,11 @@ void OrbitCameraManipulator::onMousePress(const vn::windowing::MouseEvent& event
 
     // Resolve the interaction anchor: the picked model point under the cursor,
     // falling back to the scene bounding-box centre or the world origin. It is
-    // the rotate pivot (the whole rig turns about it during a rotate drag, so
-    // the grabbed point stays under the cursor) and the pan / zoom depth
-    // reference. It is not applied on press, so a press never moves the
-    // camera (no jump).
+    // the pan / zoom depth reference. Both rotates - the turntable and the
+    // trackball - orbit the ORBIT CENTRE, not this point: levelling the picture
+    // about an off-centre point would move that point, and a trackball is the
+    // same orbit sphere with the picture's own axes. The anchor is not applied
+    // on press, so a press never moves the camera.
     anchor_ = resolveAnchor(event.x, event.y, anchor_on_ray_);
 }
 
@@ -487,19 +530,23 @@ void OrbitCameraManipulator::onMouseMove(const vn::windowing::MouseEvent& event)
 
     switch (drag_) {
     case CameraManipulator::DragAction::Rotate:
-        if (mode_ == Mode::FirstPerson) {
+        // ONE ROTATE GESTURE PER MODE, in one exhaustive switch: a new Mode cannot silently fall into the turntable.
+        switch (mode_) {
+        case Mode::FirstPerson:
             // A first-person look turns ABOUT THE EYE: the eye must not travel an arc of the orbit radius while the
             // user looks (that is what orbit() does, and it is not a look).
             lookRotate(dx, dy);
-        }
-        else {
-            // Rotate the whole rig rigidly about the press anchor (the
-            // grabbed model point, or the scene centre on empty space), so
-            // that point stays pinned under the cursor. The up is carried
-            // with the rig, which lets the view roll over the top to a
-            // true 90 deg elevation (and beyond) without gimbal shake or a
-            // sudden 180 deg flip.
-            pivotRotate(dx, dy);
+            break;
+        case Mode::Trackball:
+            // A Trackball turns the same orbit sphere about the picture's own axes, so the up is carried with the
+            // rotation: the view may roll and cross the pole (see trackballDrag()).
+            trackballDrag(dx, dy);
+            break;
+        case Mode::Orbit:
+            // The Orbit drag is a TURNTABLE: the eye travels on the orbit sphere about the centre, so the horizon
+            // stays level, the view never rolls, and a horizontal drag can never reverse (see orbitDrag()).
+            orbitDrag(dx, dy);
+            break;
         }
         break;
     case CameraManipulator::DragAction::Pan: pan(dx, dy); break;
@@ -600,9 +647,9 @@ void OrbitCameraManipulator::makeScreenRay(double screenX, double screenY, Vec3d
     const double picture_x = (screenX + 0.5) / w;
     const double picture_y = (screenY + 0.5) / h;
     // THE PICTURE THE USER IS AIMING AT, when the host says it is not the live camera (design N17): the camera may have
-    // moved since the frame that is on screen was answered, and a pick that used the new pose would resolve a pivot or
-    // a selection off by exactly that much. With nothing set (inline mode, a still picture) this is the live camera, as
-    // it has always been.
+    // moved since the frame that is on screen was answered, and a pick that used the new pose would resolve an anchor
+    // or a selection off by exactly that much. With nothing set (inline mode, a still picture) this is the live camera,
+    // as it has always been.
     if (presented_camera_.has_value() && presented_camera_->screenRay(Vec2d(picture_x, picture_y), origin, direction)) {
         return;
     }
@@ -650,51 +697,36 @@ void OrbitCameraManipulator::aimCenterAt(const Vec3d& point)
     apply();
 }
 
-void OrbitCameraManipulator::pivotRotate(double screenDx, double screenDy)
+void OrbitCameraManipulator::orbitDrag(double screenDx, double screenDy)
 {
-    Camera* cam = camera_;
-    if (cam == nullptr) {
-        return;
-    }
-    const double ayaw   = -screenDx * drag_sensitivity_;
-    const double apitch = -screenDy * drag_sensitivity_;
-    if (std::abs(ayaw) < 1e-12 && std::abs(apitch) < 1e-12) {
+    if (std::abs(screenDx) < 1e-12 && std::abs(screenDy) < 1e-12) {
         return;
     }
 
-    const Vec3d eye        = cam->eye();
-    const Vec3d target     = cam->target();
-    const Vec3d pivot      = anchor_;
-    const Vec3d eye_offset = eye - pivot;
-    if (eye_offset.length() < kTiny) {
-        return; // Eye on the pivot: no meaningful rotation.
-    }
-    const Vec3d fwd0 = (target - eye).normalized();
-    const Vec3d up0  = cam->up().normalized();
-    if (fwd0.length() < kTiny || up0.length() < kTiny) {
+    // The drag's share of a turntable is only this: pixels become angles (a
+    // right drag turns the eye to the picture's left, a down drag lifts it).
+    // The turning itself is `orbit()`, which the API reaches too - one
+    // turntable, two devices.
+    //
+    // The press anchor is NOT the pivot: an off-centre point cannot be pinned
+    // while the horizon is levelled, because levelling rotates the picture
+    // about the view axis and moves that point. The anchor stays the pan /
+    // zoom reference; the rotate is about the orbit centre, like every CAD
+    // turntable (Blender's Turntable, Fusion 360's Constrained Orbit,
+    // three.js OrbitControls, AutoCAD's 3DORBIT).
+    orbit(screenDx * drag_sensitivity_, screenDy * drag_sensitivity_);
+}
+
+void OrbitCameraManipulator::trackballDrag(double screenDx, double screenDy)
+{
+    if (std::abs(screenDx) < 1e-12 && std::abs(screenDy) < 1e-12) {
         return;
     }
 
-    // Rotate the whole camera rig rigidly about the pivot: first yaw about
-    // the world-up axis through the pivot, then pitch about the yawed
-    // screen-right axis. Eye, forward and up are carried together, so the
-    // pivot stays pinned at its screen position and the view may roll as it
-    // sweeps over the top (no gimbal shake, no sudden 180 deg flip).
-    const Vec3d eye1   = pivot + rotateAround(eye_offset, kWorldUp, ayaw);
-    const Vec3d fwd1   = rotateAround(fwd0, kWorldUp, ayaw);
-    const Vec3d up1    = rotateAround(up0, kWorldUp, ayaw);
-    const Vec3d right1 = fwd1.cross(up1).normalized();
-    if (right1.length() < kTiny) {
-        return;
-    }
-    const Vec3d eye2 = pivot + rotateAround(eye1 - pivot, right1, apitch);
-    const Vec3d fwd2 = rotateAround(fwd1, right1, apitch).normalized();
-    const Vec3d up2  = rotateAround(up1, right1, apitch).normalized();
-
-    // Keep the eye-to-target distance so the frame scale is unchanged.
-    const Vec3d target2 = eye2 + fwd2 * (target - eye).length();
-    cam->lookAt(eye2, target2, up2);
-    syncFromCamera();
+    // The drag's share of a trackball is only this: pixels become angles with the signs the drag means (a right drag
+    // turns the picture right, a down drag turns it down). The turning itself is `tumble()` - one trackball, two
+    // devices, exactly like `orbit()` is the turntable's one verb.
+    tumble(screenDx * drag_sensitivity_, screenDy * drag_sensitivity_);
 }
 
 void OrbitCameraManipulator::lookRotate(double screenDx, double screenDy)
@@ -718,10 +750,20 @@ void OrbitCameraManipulator::syncFromCamera()
         distance_       = d;
         const Vec3d dir = offset / d;
         pitch_          = std::asin(std::clamp(dir.z, -1.0, 1.0));
-        // Near a pole the azimuth is ill defined; keep the previous yaw so the
-        // reconstructed up (viewUp) stays continuous through a 90 deg orbit.
+        // Near a pole the azimuth is ill defined, but the picture's up still
+        // carries it: the level up at the pole is (-sin yaw, -cos yaw) for the
+        // top and (sin yaw, cos yaw) for the bottom. Reading the yaw from the
+        // up keeps a top view's orientation (the default camera looks straight
+        // down with up +Y) instead of imposing the yaw=0 frame and turning the
+        // picture 180 degrees.
         if (std::hypot(dir.x, dir.y) > 1e-4) {
             yaw_ = std::atan2(dir.x, dir.y);
+        }
+        else {
+            const Vec3d cam_up = cam->up().normalized();
+            if (std::hypot(cam_up.x, cam_up.y) > 1e-9) {
+                yaw_ = dir.z >= 0.0 ? std::atan2(-cam_up.x, -cam_up.y) : std::atan2(cam_up.x, cam_up.y);
+            }
         }
         // Roll: the signed rotation about the forward (eye -> centre) axis
         // that takes the level no-roll up (viewUp) to the camera's actual up.

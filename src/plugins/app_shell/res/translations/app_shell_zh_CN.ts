@@ -296,6 +296,26 @@
         <translation>没有执行上下文</translation>
     </message>
     <message>
+        <source>Navigation mode</source>
+        <translation>导航方式</translation>
+    </message>
+    <message>
+        <source>How dragging turns the 3D view</source>
+        <translation>拖动时如何转动三维视图</translation>
+    </message>
+    <message>
+        <source>Turntable</source>
+        <translation>转台</translation>
+    </message>
+    <message>
+        <source>Trackball</source>
+        <translation>轨迹球</translation>
+    </message>
+    <message>
+        <source>First person</source>
+        <translation>第一人称</translation>
+    </message>
+    <message>
         <source>Turn logging to the console on or off</source>
         <translation>开启/关闭日志输出到控制台</translation>
     </message>
@@ -312,8 +332,8 @@
         <translation>用户 I/O 未就绪</translation>
     </message>
     <message>
-        <source>Render</source>
-        <translation>渲染</translation>
+        <source>View</source>
+        <translation>视图</translation>
     </message>
     <message>
         <source>Vine help</source>

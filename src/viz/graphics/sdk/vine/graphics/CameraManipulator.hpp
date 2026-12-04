@@ -4,6 +4,7 @@
 #include <optional>
 
 #include <vine/RefCounted.hpp>
+#include <vine/Signal.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/raw_ptr.hpp>
 #include <vine/windowing/InputEvent.hpp>
@@ -38,14 +39,26 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
      *
      * @details
      * - The metaphors are distinct voyages of the viewpoint, so a mode is a fact about the view, not about a gesture:
-     *   a drag pans in both of them, and which button a drag uses belongs to `DragAction`.
-     * - `Orbit` turns about the orbit centre; `FirstPerson` looks about the eye and travels with the keyboard.
+     *   a drag pans in every one of them, and which button a drag uses belongs to `DragAction`.
+     * - `Orbit` is the CAD TURNTABLE: the eye travels on the orbit sphere in the world's frame, so the horizon
+     *   stays level and the elevation is clamped at the poles.
+     * - `FirstPerson` looks about the eye and travels with the keyboard (a walkthrough); the eye does not orbit.
+     * - `Trackball` is the FREE TUMBLE: the eye still travels on the orbit sphere, but about the PICTURE's own axes,
+     *   so the up is carried with the rotation - the picture may roll, and repeated steps may pass over the pole.
+     * - THE VALUES ARE PLUGIN ABI: they are spelled out, never renumbered, and a new metaphor takes the next value
+     *   (`Trackball` was appended after the first two shipped).
      */
     enum class Mode
     {
-        Orbit,       // Turn the view about its orbit centre (a CAD turntable).
-        FirstPerson, // Look about the eye; WASD travels (a walkthrough).
+        Orbit       = 0, // Turn about the orbit centre in the world's frame (a CAD turntable: level horizon, clamped poles).
+        FirstPerson = 1, // Look about the eye; WASD travels (a walkthrough).
+        Trackball   = 2, // Tumble about the orbit centre in the picture's frame (free: rolls, may cross the poles).
     };
+
+    // THE VALUES ARE PLUGIN ABI: a build fails here before a moved value can reach a stored preference or a plugin.
+    static_assert(static_cast<int>(Mode::Orbit) == 0);
+    static_assert(static_cast<int>(Mode::FirstPerson) == 1);
+    static_assert(static_cast<int>(Mode::Trackball) == 2);
 
     /** @brief Mouse button that drives the current drag interaction. */
     enum class DragAction
@@ -62,11 +75,58 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
     /** @brief Gets the camera being manipulated. */
     raw_ptr<Camera> camera() const;
 
-    /** @brief Gets the current interaction mode. */
+    /**
+     * @brief The mode this manipulator is in right now: its own value, which follows the preference.
+     *
+     * @return The mode the next gesture is read with.
+     */
     Mode mode() const;
 
-    /** @brief Sets the current interaction mode. */
+    /**
+     * @brief Sets the mode of THIS manipulator.
+     *
+     * @details
+     * - It is an explicit act for one picture, not a second preference: the preference is the owner, so the next
+     *   `setPreferredMode()` replaces what this call stated.
+     *
+     * @param m Mode the next gesture uses.
+     */
     void setMode(Mode m);
+
+    /**
+     * @brief The application's navigation preference: the mode every manipulator STARTS in and then FOLLOWS.
+     *
+     * @details
+     * - ONE VALUE FOR THE PROCESS, because a preference is the user's habit, not a property of a document: Blender and
+     *   Fusion 360 keep "turntable or trackball" in Preferences for the same reason. A manipulator reads it when it is
+     *   constructed and takes every later change, so a picture opened before the pick follows it too.
+     * - `Orbit` is what an application that states nothing gets. The value is NOT per view: two open documents cannot
+     *   disagree about what a drag means.
+     * - PERSISTENCE IS THE APPLICATION'S BUSINESS: this class states the live value; a host stores it and restores it
+     *   through `setPreferredMode()`. `preferredModeChanged()` is the seam that lets the two stay in step.
+     *
+     * @warning Main thread only: the setter raises the change, and every live manipulator takes the new mode.
+     *
+     * @return The mode a new manipulator starts in.
+     */
+    static Mode preferredMode();
+
+    /**
+     * @brief Sets the navigation preference every manipulator follows.
+     *
+     * @details
+     * - Writing the value the process already has is a no-op: no signal, nothing touched. That is what keeps a two-way
+     *   persistence link from echoing.
+     *
+     * @param mode Mode new and live manipulators use.
+     */
+    static void setPreferredMode(Mode mode);
+    /**
+     * @brief Raised with the new preference after `setPreferredMode()` changed it.
+     *
+     * @return The process-wide signal, borrowed; it lives as long as the process.
+     */
+    static vn::Signal<Mode>& preferredModeChanged();
 
     /** @brief Commits pending changes to the bound camera. */
     virtual void apply() = 0;
@@ -148,7 +208,7 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
      * - WHY THIS EXISTS (design graphics-threading.md N17): the camera moves on the frame's CONTENT side and takes
      *   effect immediately, while the picture on screen is the frame that was answered last - one frame behind when the
      *   engine half runs elsewhere. A query that turns a pointer into a world point must use the picture the user is
-     *   aiming at, or it answers about a pose nobody has seen yet: at low frame rate a press resolves a pivot (or a
+     *   aiming at, or it answers about a pose nobody has seen yet: at low frame rate a press resolves an anchor (or a
      *   selection ray) off by exactly that frame's camera delta.
      * - WHO SETS IT: the host, from the frame's own value - `RenderEngine::presentedCamera()` is the snapshot of the
      *   last ANSWERED frame (see RenderEngine::presentRecord). A host that never sets one keeps today's behaviour:
@@ -176,7 +236,10 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
 
     /// The camera this manipulator drives; BORROWED, and it outlives the manipulator (see the constructor).
     raw_ptr<Camera> camera_ = nullptr;
-    Mode            mode_   = Mode::Orbit;
+    /// The metaphor a gesture is read with; the constructor takes it from the preference (see preferredMode).
+    Mode mode_;
+    /// The process-wide navigation preference this manipulator follows; disconnects when the manipulator dies.
+    vn::Connection preferred_mode_connection_;
     /// The picture the user sees, when it is not the live camera (see setPresentedCamera).
     std::optional<CameraSnapshot> presented_camera_;
 };

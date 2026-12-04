@@ -9,6 +9,7 @@ VN_APPFWGUI_NS_BEGIN
 
 class RibbonButton;
 class RibbonAction;
+class RibbonComboBox;
 class Control;
 
 /**
@@ -71,6 +72,19 @@ class VN_APPFW_API RibbonGroup : public Control {
      * @brief Adds a generic control container (any native control; row proportion same as addButton).
      */
     void addControl(Control* w, RibbonItemSize size);
+    /**
+     * @brief Adds a ribbon combo box.
+     *
+     * @details
+     * - It is `addControl()` with the combo's own default row proportion (`Medium`): a value picker wants a readable
+     *   field, not the single row of a small button and not the whole panel height of a large one. A caller that wants
+     *   another proportion calls `addControl()` itself.
+     * - The group takes the widget over (the same ownership rule as `addControl()`).
+     *
+     * @param b    Combo box to add; must not be null.
+     * @param size Row proportion; `Medium` by default.
+     */
+    void addComboBox(RibbonComboBox* b, RibbonItemSize size = RibbonItemSize::Medium);
     /**
      * @brief Removes a generic control container.
      */

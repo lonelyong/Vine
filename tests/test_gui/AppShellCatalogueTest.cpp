@@ -11,13 +11,16 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/ConfigManager.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
 #include <vine/appfw/gui/RibbonTab.hpp>
+#include <vine/graphics/CameraManipulator.hpp>
 
 #include "AppShellUi.hpp"
+#include "NavigationPreference.hpp"
 #include "commands/ShadingModeCommands.hpp"
 
 namespace guifw = vn::appfw::gui;
@@ -99,6 +102,47 @@ TEST(AppShellCatalogueTest, ATabWithNothingShownIsNotAdded)
     EXPECT_EQ(bar->findTab(u8"vine.tab.view"), nullptr) << "a tab left with no group is not added";
     EXPECT_NE(bar->findTab(u8"vine.tab.plugins"), nullptr);
     EXPECT_NE(bar->findTab(u8"vine.tab.help"), nullptr);
+}
+
+TEST(AppShellCatalogueTest, TheStoredPreferenceAndTheLiveOneFollowEachOther)
+{
+    // The link has two inputs (a configuration manager and the live preference), so it is driven here without an
+    // application - and it lets go of its subscriptions when it dies, which is why a case may own one for a scope.
+    using Mode = vn::graphics::CameraManipulator::Mode;
+    const auto previous = vn::graphics::CameraManipulator::preferredMode();
+    struct Restore {
+        Mode mode;
+        ~Restore()
+        {
+            vn::graphics::CameraManipulator::setPreferredMode(mode);
+        }
+    } restore{ previous };
+
+    const vn::String& key = vn::app_shell::navigationModeConfigKey();
+    vn::graphics::CameraManipulator::setPreferredMode(Mode::Orbit);
+    vn::appfw::ConfigManager config;
+    config.setString(key, vn::String(u8"trackball")); // what the last run stored
+
+    {
+        vn::app_shell::NavigationPreferenceLink link(config);
+        EXPECT_EQ(vn::graphics::CameraManipulator::preferredMode(), Mode::Trackball)
+            << "the stored value is the starting point";
+
+        config.setString(key, vn::String(u8"first_person")); // the configuration window
+        EXPECT_EQ(vn::graphics::CameraManipulator::preferredMode(), Mode::FirstPerson)
+            << "a stored change reaches the live value";
+
+        vn::graphics::CameraManipulator::setPreferredMode(Mode::Orbit); // the ribbon
+        EXPECT_EQ(config.getString(key, vn::String()), vn::String(u8"turntable")) << "a pick is stored";
+
+        config.setString(key, vn::String(u8"spaceship")); // a file written by another build
+        EXPECT_EQ(vn::graphics::CameraManipulator::preferredMode(), Mode::Orbit)
+            << "an unknown value is the default, not a refusal";
+    }
+
+    // The link let go with its owner: nothing writes to that configuration any more.
+    vn::graphics::CameraManipulator::setPreferredMode(Mode::Trackball);
+    EXPECT_EQ(config.getString(key, vn::String()), vn::String(u8"spaceship")) << "the link owns its subscriptions";
 }
 
 TEST(AppShellCatalogueTest, ANavigationPageWithNothingShownIsNotAdded)

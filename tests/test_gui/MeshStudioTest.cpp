@@ -525,6 +525,57 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnLights)
     EXPECT_EQ(scene.get(), control->view()->scene().get());
 }
 
+TEST(MeshStudioTest, TheNavigationPreferenceReachesTheViewsManipulator)
+{
+    // A navigation metaphor is the application's PREFERENCE, not this document's state (`graphics-navigation.md`
+    // 2.13): the manipulator starts in it and follows it while the picture is open, so a view neither remembers a
+    // mode nor has to be told about a pick - and the document is never marked dirty by what a drag means.
+    // The preference is process-wide, so this case puts it back where it found it.
+    const auto previous = vn::graphics::CameraManipulator::preferredMode();
+    struct Restore {
+        vn::graphics::CameraManipulator::Mode mode;
+        ~Restore()
+        {
+            vn::graphics::CameraManipulator::setPreferredMode(mode);
+        }
+    } restore{ previous };
+
+    using Mode = vn::graphics::CameraManipulator::Mode;
+
+    // Picked before the picture exists: the manipulator is built lazily, so this is what "the preference is the
+    // starting point" has to mean for a document opened after the choice.
+    vn::graphics::CameraManipulator::setPreferredMode(Mode::Trackball);
+
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                                document = openModel(documents, u8"立方体", meshstudio::makeBoxMesh());
+    ASSERT_NE(document, nullptr);
+
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+
+    view->activate();
+    ASSERT_NE(view->renderControl(), nullptr);
+    ASSERT_NE(view->renderControl()->view(), nullptr);
+    auto* manipulator = view->renderControl()->view()->manipulator();
+    ASSERT_NE(manipulator, nullptr);
+    EXPECT_EQ(manipulator->mode(), Mode::Trackball) << "the picture opens in the preference";
+
+    vn::graphics::CameraManipulator::setPreferredMode(Mode::FirstPerson);
+    EXPECT_EQ(manipulator->mode(), Mode::FirstPerson) << "a live picture follows the preference at once";
+    EXPECT_FALSE(document->isDirty()) << "how a view is navigated is not a document edit";
+}
+
 TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
 {
     // 帧率读数现在是**控件查看器 recipe** 里的 HUD 档（`recipe.stats_overlay = true` 后 `setRecipe`，见

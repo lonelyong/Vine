@@ -1,9 +1,13 @@
 ﻿#pragma once
 
+#include <memory>
+
 #include <vine/appfw/Plugin.hpp>
 
 namespace vn::app_shell
 {
+
+class NavigationPreferenceLink;
 
 /**
  * @brief The product's base application: the standard command catalogue, the standard UI and the startup beats.
@@ -19,7 +23,7 @@ namespace vn::app_shell
  * - THE COMMANDS ASK FOR ABILITIES, NOT WIDGETS (`G14`): a display command states its choice through the view ability
  *   the dispatch target answers (`gui::View3D`: the borrowed `Viewer` plus a frame request) and owns no area, so the
  *   same commands can serve a headless render host without moving.
- * - It owns the SHELL and no area: the standard catalogue (Render / Plugins / Help), the docks, the console routing
+ * - It owns the SHELL and no area: the standard catalogue (View / Plugins / Help), the docks, the console routing
  *   and the application-level choices - which backend the process names, which document `--open` shows - made in its
  *   own startup beats. A document brings its own view and render surface (one document, one view, its own resources -
  *   appfw-document-model.md §7/§9), so the central area is the document host's and the content plugin owns what it
@@ -58,6 +62,13 @@ class AppShellPlugin : public vn::appfw::Plugin {
     vn::async::Task<void> postLoad(vn::appfw::PluginLoadContext* context) override;
 
     void unload(vn::appfw::PluginLoadContext* context) override;
+
+    /// Stated out of line: the link is an incomplete type here (its definition lives in NavigationPreference.hpp).
+    ~AppShellPlugin() override;
+
+  private:
+    /// Keeps the stored navigation preference and the live one in step; the shell owns it for the process.
+    std::unique_ptr<NavigationPreferenceLink> navigation_link_;
 };
 
 } // namespace vn::app_shell

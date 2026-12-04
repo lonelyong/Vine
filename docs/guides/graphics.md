@@ -988,7 +988,7 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
   这个开关是给**叶子 pass** 的（没有任何别的 pass 读它的产出：HUD 档、背景）；结构 pass（阴影 / G-buffer / 光照 / 画面）
   由请求值选，不靠开关 —— 关掉生产者会让消费者绑在一条不再跑的 pass 上。`shadows`（这张画面显不显示阴影）与
   `samples`（画面画几个样本，仅 forward）也是**recipe 字段**：阴影图是被采样 pass 声明的输入，样本数是画面 target 的形状，
-  改其中任何一个都 = 一次重建（Render tab 的两个按钮就是它们）。
+  改其中任何一个都 = 一次重建（View 页的两个按钮就是它们）。
 - **档（`ShadingMode`）是 pass 属性，不是重建**：`Lit` 用内容自己的 program，`Flat/Unlit/Normals` 是同一段
   fragment 文本的另一个 `#define`（声明的 `program_override`），`Wireframe` 再加
   `PassDesc::polygon_mode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档不决定链**：

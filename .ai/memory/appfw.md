@@ -272,7 +272,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   pipeline and answer NotApplicable (greyed) while the request is Deferred. `toggle_shadows` / `toggle_anti_aliasing`
   are recipe switches (one field, one rebuild) and work on a picture the viewer owns; every recipe command is greyed
   while a host owns the picture. All nine declare `NeedsView` only and cast the target view to `gui::View3D`; the
-  shell's Render tab hosts their buttons. `model_viewer` owns no ribbon contribution.
+  shell's View tab hosts their buttons. `model_viewer` owns no ribbon contribution.
 - The state of a `setCommand()` item (button, menu item, Backstage) is **derived**: enabled follows
   `isCommandEnabled()` plus the `NeedsDocument` / `NeedsView` requirement on the dispatch target, the tooltip
   follows the description and the checked state comes from `setCheckedProvider()`; the implementation exists

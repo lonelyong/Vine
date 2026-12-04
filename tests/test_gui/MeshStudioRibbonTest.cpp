@@ -1,4 +1,4 @@
-// The product's ribbon contribution: the Edit tab exists, sits next to the shell's Render tab, and names the
+// The product's ribbon contribution: the Edit tab exists, sits next to the shell's View tab, and names the
 // model-editing commands the product registers plus the reload of the document's own source. File commands that
 // choose a file live in the Backstage, not here. The tab is built by the same function the plugin calls at load
 // time, so the cases pin the plugin's own code rather than a restatement.
@@ -6,6 +6,9 @@
 // The buttons are command bindings (RibbonButton::setCommand): their enabled state, tooltip and click all come
 // from the command registry, so what this file pins is the structure and the placement - the part a command
 // name cannot state.
+//
+// Nothing about the camera is here: the navigation metaphor is the application's PREFERENCE and the shell states it
+// (`CameraManipulator::preferredMode()`, app_shell's `Navigation` group, pinned by `AppShellCatalogueTest`).
 
 #include <gtest/gtest.h>
 
@@ -44,17 +47,17 @@ int tabIndex(const guifw::RibbonBar& bar, const guifw::RibbonTab* tab)
 
 } // namespace
 
-TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsRenderTab)
+TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsViewTab)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* bar = wnd->ribbonBar();
     ASSERT_NE(bar, nullptr);
 
-    // The shell's Render tab, as app_shell builds it: it is the anchor the product's tab names.
+    // The shell's View tab, as app_shell builds it: it is the anchor the product's tab names.
     auto* view_tab = new guifw::RibbonTab();
     view_tab->setId(u8"vine.tab.view");
     view_tab->setRole(guifw::RibbonTabRole::View);
-    view_tab->setTitle(u8"Render");
+    view_tab->setTitle(u8"View");
     bar->addTab(view_tab);
 
     meshstudio::installMeshStudioRibbon(*wnd, vn::appfw::CommandPolicy{});
@@ -87,9 +90,10 @@ TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsRenderTab)
     ASSERT_GE(view_index, 0);
     ASSERT_GE(mesh_index, 0);
     EXPECT_EQ(mesh_index, view_index + 1) << "content work belongs beside Render, not after plugin management";
+    EXPECT_EQ(view_tab->numGroups(), 0) << "the product contributes nothing to the shell's View page";
 }
 
-TEST(MeshStudioRibbonTest, StillAddsTheTabWhenTheShellHasNoRenderTab)
+TEST(MeshStudioRibbonTest, StillAddsTheTabWhenTheShellHasNoViewTab)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* bar = wnd->ribbonBar();

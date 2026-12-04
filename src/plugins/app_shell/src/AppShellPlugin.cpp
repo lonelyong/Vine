@@ -20,6 +20,7 @@
 
 #include "AppShellUi.hpp"
 #include "ConsoleLogRouter.hpp"
+#include "NavigationPreference.hpp"
 
 namespace
 {
@@ -106,6 +107,8 @@ VN_OBJECT_META_IMPL(AppShellPlugin, vn::appfw::Plugin)
 
 AppShellPlugin::AppShellPlugin() = default;
 
+AppShellPlugin::~AppShellPlugin() = default;
+
 vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context)
 {
     // This plugin loads in EVERY host: its text and document commands are registered statically by the plugin manager
@@ -128,6 +131,10 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
     chooseRenderBackend();
 
     reportPhase(vn::appfw::translate("app_shell", "Preparing the ribbon"));
+    registerNavigationPreference(context);
+    if (auto* config = app->configManager(); config != nullptr) {
+        navigation_link_ = std::make_unique<NavigationPreferenceLink>(*config);
+    }
     buildAppShellRibbon(wnd, app->commandPolicy());
     buildAppShellBackstage(wnd, app->commandPolicy());
 

@@ -62,11 +62,17 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
 {
     auto* bar = wnd->ribbonBar();
 
-    // The Render tab is the shell's display half. A shading mode is a base capability of any presentation with a 3D
-    // area (gui::View3D), not a document type's feature: the commands live in this shared plugin, and a target without
-    // an area refuses at dispatch (with no view shown, NeedsView greys the buttons out).
-    // The id and role stay `vine.tab.view` / RibbonTabRole::View: they are the anchor a product tab places beside, so
-    // only the visible title changed.
+    // THE VIEW PAGE IS BOTH HALVES OF LOOKING AT A PICTURE: how it is drawn (the `Pipeline` and `Features` groups
+    // below) and where the camera is (the navigation metaphor a product contributes beside them - meshstudio's
+    // `Navigation` group). That is why the page is titled View and not Render: a shading mode changes the pixels, a
+    // camera metaphor changes only the viewpoint, and the editors that have a ribbon keep the two on one page
+    // (AutoCAD's View tab holds Navigate beside Visual Styles; Blender puts its navigation gizmo in the 3D Viewport
+    // header, next to the shading modes). The id and role `vine.tab.view` / RibbonTabRole::View always named this
+    // page; the title now says the same word.
+    //
+    // A shading mode is a base capability of any presentation with a 3D area (gui::View3D), not a document type's
+    // feature: the commands live in this shared plugin, and a target without an area refuses at dispatch (with no
+    // view shown, NeedsView greys the buttons out).
     // TWO DIMENSIONS, two groups. The pipeline is structural (Forward / Deferred); everything in Features is a
     // property of a pipeline. The five shading modes are features of the FORWARD pipeline, so the manager greys them
     // while the requested path is Deferred (DisplayCommand::availability); anti-aliasing is a forward feature too and
@@ -108,11 +114,15 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
         },
         policy);
 
+    // THE PAGE IS THE DISPLAY HALF AND NOTHING ELSE. The camera's metaphor is an application PREFERENCE
+    // (`CameraManipulator::preferredMode()`, stated as `general.behavior.navigation_mode` in the configuration window):
+    // it is not a ribbon state, it needs no document, and a page built only from commands is a page the product's
+    // policy may take away - which is exactly what "every group here is a command" should mean.
     if (pipeline_group != nullptr || feature_group != nullptr) {
         auto* view_tab = new vn::appfw::gui::RibbonTab();
         view_tab->setId(u8"vine.tab.view");
         view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
-        view_tab->setTitle(vn::appfw::translate("app_shell", "Render"));
+        view_tab->setTitle(vn::appfw::translate("app_shell", "View"));
         if (pipeline_group != nullptr) {
             view_tab->addGroup(pipeline_group);
         }

@@ -30,7 +30,7 @@ related documents**.
 
 **graphics / vk / vsg**
 - `graphics-architecture.md` — layering, device/window/engine/chain/view, a frame and scheduling.
-- `graphics-navigation.md` — the viewpoint and the picture: the manipulator's state model, one zoom (the wheel is a factor), the orthographic window as the parallel picture's scale, the first-person look, the pointer's pixel, the world conventions.
+- `graphics-navigation.md` — the viewpoint and the picture: the manipulator's state model, one zoom (the wheel is a factor), the orthographic window as the parallel picture's scale, the three navigation metaphors (turntable, trackball, first person), the pointer's pixel, the world conventions.
 - `graphics-interaction.md` — the view's input protocol: press arbitration and capture, the `Tool` activation/gesture/cancel lifecycle, the one `Picker`, and why `appfw::UserIO` is the text channel and not this one.
 - `graphics-scene.md` — nodes, state, collection, layers, view context, picking.
 - `graphics-geometry.md` — channels, `Primitive`, instancing, revision, bounding boxes, storage and sharing; mesh triangle identity (`triangleCount()` / `triangleCorners()`) and the triangle-tree cache (F32).
@@ -58,14 +58,14 @@ related documents**.
 - `appfw-progress.md` — ambient progress (`ProgressHost`).
 - `appfw-userio.md` — UserIO.
 - `appfw-document-model.md` — the document model (identity + lifetime + type registration).
-- `appfw-ribbon.md` — Ribbon identity/roles/placement: id, role, placement, the drop zone and order resolution.
+- `appfw-ribbon.md` — Ribbon identity/roles/placement: id, role, placement, the drop zone and order resolution, plus the `RibbonComboBox` value-picker control.
 - `appfw-command-binding.md` — a command entry's display state: enabled / target requirements / tooltip description / checked provider.
 - `appfw-backstage.md` — the application-button event, menu versus Backstage, the top-level overlay window and page navigation.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
 - `appfw-app-hosts.md` — host profiles (kind + capabilities), plugin state/order, shared vs product plugin domains, command requirements and availability, product plugin policy, the CLI host leaf, and the product/app-target contract.
 - `apps-product-template.md` — the installed product's composition: one `AppConfig` declaration, the standard GUI/console boot in `src/apps/common`, the product library, the content plugin, shell contributions by id/role, capability guards, the three test seams and the F10 conformance checklist; MeshStudio is the reference implementation.
 - `app-vntest-cli.md` — the `vntest-cli` front end: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
-- `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the algorithm library both of them link (`meshstudio::Kit`: `convert` / `simplify` / `generateNormals` / `smoothNormals`, `deleteTriangles` / `mergeNodes`, `modelBounds` and the loader/exporter helpers), the plugin's own `ModelDocument`, the Mesh ribbon tab, the structure panel (node tree, per-part visibility, size and selection readouts), selection as a model index, and the operation commands both front ends run.
+- `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the algorithm library both of them link (`meshstudio::Kit`: `convert` / `simplify` / `generateNormals` / `smoothNormals`, `deleteTriangles` / `mergeNodes`, `modelBounds` and the loader/exporter helpers), the plugin's own `ModelDocument`, the Mesh ribbon tab (editing commands) and the shell View tab's 3D navigation-mode selector, the structure panel (node tree, per-part visibility, size and selection readouts), selection as a model index, and the operation commands both front ends run.
 - `meshstudio-editing.md` — the product's element editing: the address `(entry index, triangle ordinal)`, triangle selection as view state with an overlay highlight that shares the mesh's vertex channels, triangle deletion as an index rewrite that shares those channels, part merging as a flatten to one node with one entry per material, and the two lower-layer additions it landed (a leaf-to-entry row in `SceneBuild`, channel adoption on `Mesh`).
 - `meshstudio-reload.md` — the product's reload from the source (implemented): the source record `Document` owns and the opener fills, one reading rule with `open_mesh` (a `ModelFileRead` that carries its failure reason), a failed read leaving the document untouched, `adoptSourceModel()` as the one clean install (one broadcast), the entry on the Edit tab's `Document` group, and why the document keeps no pristine copy of the loaded model (the file is the original).
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.

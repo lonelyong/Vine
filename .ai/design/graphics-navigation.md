@@ -2,8 +2,8 @@
 
 > **Status**: current (the navigation redesign; the wheel's earlier fly-through model and the review that argued it are
 > in git)
-> **Last verified**: 2026-11-27
-> **Scope**: the camera manipulator's state model, what each projection calls "scale", the gestures (orbit, pan, zoom,
+> **Last verified**: 2026-12-04
+> **Scope**: the camera manipulator's state model, what each projection calls "scale", the gestures (turntable, trackball, pan, zoom,
 > look, travel), the pointer-to-world route and the world conventions a host reads.
 > **Sources**: `src/viz/graphics/sdk/vine/graphics/{CameraManipulator,OrbitCameraManipulator,Camera}.hpp`,
 > `src/viz/graphics/src/OrbitCameraManipulator.cpp`, `tests/test_graphics/GraphicsTest.cpp` (`CameraManipulatorTest`);
@@ -35,7 +35,7 @@ disagree with another formula.
 
 ### 1.3 Non-goals
 
-- No new interaction metaphors: no inertia, no animation, no snapping, no touch gestures.
+- The three metaphors in §2.5 are the whole vocabulary: no inertia, no animation, no snapping, no touch gestures.
 - No up-axis generalisation of the spherical model, and no import-time axis conversion (see §9.2 for the trigger).
 - No change to the projection maths, the picking maths or the input route.
 
@@ -76,8 +76,9 @@ orthographic branch read `fieldOfView`, a parameter the camera documents as pers
 the picture's scale, so a pan on an off-centre window moved at twice the grabbed point's speed. Boundary: the depth used
 is the anchor's when the press hit something and the orbit distance otherwise.
 
-2.5 **The mode names the metaphor; the button names the gesture** (`G1` `G6`). `Mode` has two entries - `Orbit` turns
-the rig about its centre, `FirstPerson` looks about the eye and travels with the keyboard - and `DragAction` says which
+2.5 **The mode names the metaphor; the button names the gesture** (`G1` `G6`). `Mode` has three entries - `Orbit`
+(turntable) turns the rig about its centre with the horizon level, `Trackball` tumbles it about its centre in the
+picture's own frame, and `FirstPerson` looks about the eye and travels with the keyboard - and `DragAction` says which
 button a drag uses. A `Pan` or `Zoom` mode is not a feature: every drag pans on one button and orbits on another, and a
 mode that says otherwise describes nothing. Boundary: a host that wants a different mapping writes its own manipulator;
 the base class' `Mode` is a statement about the viewpoint, not a router.
@@ -123,13 +124,56 @@ the gaze had none, so the nearest verb was borrowed from the other metaphor. Bou
 about the centre and remains the programmatic turntable verb; `look()` writes the camera's view only and never the orbit
 centre or the distance; the MODE decides which verb a drag means (`onMouseMove`), never what a verb does.
 
+2.11 **The orbit drag is a turntable, and the press anchor is not its pivot** (`G1` `G4`). A left-drag yaws about the
+world up and pitches about the picture's right, written into the orbit state and committed by `apply()`; the elevation
+is clamped to +/-90 deg. Why: this is the CAD default the industry converges on - Blender's Turntable, Fusion 360's
+Constrained Orbit, three.js `OrbitControls` (spherical about the object's up, `makeSafe()` at the pole, `lookAt` with
+no roll) and AutoCAD's `3DORBIT`. The clamp is what keeps the drag direction fixed: the horizontal response is
+`cos(pitch)`, which reaches zero at the pole and would reverse past it; with the clamp it is never negative, the horizon
+stays level and the view never rolls. At the pole a horizontal drag spins the picture, which is what a turntable does;
+`syncFromCamera()` reads the azimuth from the picture's up, so a top view keeps its orientation. The free-tumble
+alternative (Blender's Trackball, Maya's Tumble, MeshLab) is a different MODE (`Trackball`, §2.12), not this gesture:
+it carries the up and rolls over the pole, and a world-up yaw would reverse its horizontal drag after the roll.
+Boundary: an off-centre press point cannot be pinned while the horizon is levelled - levelling rotates the picture about
+the view axis and moves that point - so the anchor is the pan / zoom reference only, and the rotate orbits about the
+centre. `look()` keeps its world-up yaw (§2.10): it is a different verb and also keeps the horizon level.
+
+2.12 **The trackball is the same orbit sphere in the picture's own frame** (`G1` `G4` `G6`). A `Trackball` left-drag
+(`tumble()`) rotates the eye about the PICTURE's up and right axes instead of the world up: the up is carried with the
+rotation, so the picture may roll and repeated steps may cross the pole. The yaw axis follows the picture, so a
+horizontal drag stays screen-consistent after a roll - a world-up yaw would reverse once the picture is upside down.
+Why: this is the other default the industry offers beside the turntable (Blender's Trackball orbit style, Maya's
+Tumble, MeshLab): both keep the orbit centre and the eye-to-centre distance, and they differ only in the axes the eye
+turns about. Making it a `Mode` rather than a second switch on the turntable keeps one statement of "what a drag
+means" (`§2.5`, `N3`): a mode is a voyage of the viewpoint, and `FirstPerson` is a third one, so a style axis beside
+`Mode` would split the same question over two fields. Boundary: `tumble()` and `orbit()` share the same two positive
+directions (the eye moves towards the picture's left / up, so the picture follows a right / downward drag); they differ
+only in which axes those directions are measured about. Neither is a "look": `look()` turns the gaze with the eye
+fixed, and the `Trackball` anchor stays the pan / zoom reference, not a pivot pinned under the cursor.
+
+2.13 **The metaphor is an APPLICATION PREFERENCE, not one picture's state** (`G1` `G14`). `Mode` states what a gesture
+means; WHICH metaphor the user wants is a habit that outlives a document, so `CameraManipulator` holds it once per
+process: `preferredMode()` is the value, `setPreferredMode()` states it, and every manipulator STARTS in it and
+FOLLOWS `preferredModeChanged()` while it lives. Why: the industry puts this choice in preferences for the same reason
+(Blender: Preferences -> Navigation -> Orbit Method; Fusion 360: Preferences -> Navigation) - a user who navigates by
+trackball navigates that way in every picture, and a per-view or per-document copy answers one question twice
+(`G1`). `G14` decides the home on the other axis too: the value describes a HABIT, not a document and not a frame, so
+it lives where the habit lives and costs nothing per frame. Boundary: the SDK holds the LIVE value and nothing else;
+PERSISTENCE is the application's (`app_shell` stores it as the `general.behavior.navigation_mode` configuration item
+and keeps the two in step through an owning link object). A picture that wants a different metaphor for its own
+lifetime calls `setMode()` on that manipulator - an explicit act, not a second stored preference - and the next
+preference change still reaches it, because the preference is the owner. The value is atomic (a loader may build a
+view while the window's thread picks a mode); the signal and the reaction to it stay on the main thread.
+WHERE IT IS STATED: the configuration window (`General / Behavior`), not the ribbon - a picker control was built and
+removed again because a preference is not a ribbon state and the View page keeps only commands (D8).
+
 ## 3. Features
 
 ### 3.1 Gestures
 
 | # | Feature | Notes |
 |---|---|---|
-| F1 | Orbit drag | Left button: the rig turns rigidly about the press anchor, up carried with it, so the grabbed point stays under the cursor and the view may roll over the pole (`C1`, `R1`, `T1`). |
+| F1 | Orbit drag | Left button: the eye travels on the orbit sphere about the centre - yaw about the world up, pitch about the picture's right, elevation clamped to +/-90 deg - so the horizon stays level, the view never rolls, and the horizontal direction never reverses (`C1`, `R1`, `T1`, `T13`). |
 | F2 | First-person look | Left button in `FirstPerson`, or an arrow key: yaw about the world up through the eye, then pitch about the picture's right axis; the eye does not move (`C2`, `R5`, `T2`, `T11`). |
 | F3 | Pan | Middle/right button: scaled by the picture's own extent at the grabbed point (`C3`, `R2`, `T3`). |
 | F4 | Wheel zoom | One notch = one factor through `dolly`; a positive `deltaY` zooms in; the anchor is the pixel the event names (`C4`, `R3`, `T4`). |
@@ -141,22 +185,26 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 |---|---|---|
 | F6 | Parallel scale | `Camera::orthographicHeight()` is the scale; a zoom scales all four bounds, a resize reshapes only the width (`C5`, `T6`). |
 | F7 | Zoom to the anchor | With `dollyToCursor` on, the picked point keeps its picture position: the orbit centre slides for a perspective picture, the window slides for a parallel one (`C6`, `T7`). |
-| F8 | Framing | `fitToBox` centres the orbit and sizes the picture for one explicit world box; `fitToScreen` is the same call with the scene's visible box, so a host that frames a part (a selected node) and a host that frames everything cannot drift apart. Both scale the clip planes with the content (`N2`, `T8`). |
+| F8 | Framing | `fitToBox` centres the orbit and sizes the picture for one explicit world box; `fitToScreen` is the same call with the scene's visible box, so a host that frames a part (a selected node) and a host that frames everything cannot drift apart. Both scale the clip planes with the content (`N2`, `T8`, `T14`). |
 
 ### 3.3 Vocabulary
 
 | # | Feature | Notes |
 |---|---|---|
-| F9 | Mode | `Orbit` / `FirstPerson` only; a mode states the metaphor, a `DragAction` states the gesture (`N3`, `T9`). |
+| F9 | Mode | `Orbit` (turntable) / `Trackball` / `FirstPerson`; a mode states the metaphor, a `DragAction` states the gesture (`N3`, `T9`). |
 | F10 | Anchor | A press or a wheel resolves the anchor by picking at its own pixel; a miss falls back to the scene centre, then the origin (`N4`, `T10`). |
+| F11 | Trackball drag | Left button in `Trackball`: the eye travels on the orbit sphere about the picture's own up and right, carrying the camera up - the picture may roll and cross the pole (`C8`, `R6`, `T15`, `T16`, `P8`). |
+| F12 | Navigation preference | `preferredMode()` / `setPreferredMode()` / `preferredModeChanged()`: one value per process; a manipulator starts in it and follows it (`R7`, `N5`, `T18`). |
 
 ## 4. Public Interface
 
 | Interface | Purpose |
 |---|---|
-| `CameraManipulator::Mode` | `Orbit` / `FirstPerson`: the navigation metaphor. |
-| `setMode` / `mode` | State and read it. |
-| `orbit` | Turn the rig about the centre by angle deltas - the turntable's verb; the eye travels. |
+| `CameraManipulator::Mode` | `Orbit` (turntable) / `Trackball` / `FirstPerson`: the navigation metaphor. |
+| `setMode` / `mode` | State and read the metaphor of ONE manipulator; a mode set here is replaced by the next change of the preference. |
+| `preferredMode` / `setPreferredMode` / `preferredModeChanged` | The application's navigation preference: the mode every manipulator starts in and follows. Writing the value the process already has raises nothing. |
+| `orbit` | Turn the rig about the centre by angle deltas in the world frame - the turntable's verb; the eye travels, the horizon stays level. |
+| `tumble` | Turn the rig about the centre by angle deltas in the picture's frame - the trackball's verb; the eye travels, the up is carried. |
 | `look` | Turn the view about the eye by angle deltas - the gaze's one verb; the eye does not move. |
 | `pan` | Move the picture by screen deltas, at the picture's own scale. |
 | `dolly` | The one zoom: a multiplicative factor, `<1` in, `>1` out. |
@@ -177,22 +225,26 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 
 | # | Statement |
 |---|---|
-| C1 | An orbit drag carries the camera up rigidly and keeps the press anchor's picture position; a press itself changes nothing. |
+| C1 | An orbit drag keeps the orbit centre and the eye-to-centre distance, keeps the horizon level, and clamps the elevation to +/-90 deg so the view never crosses the pole; a press itself changes nothing. |
 | C2 | A first-person look leaves the eye where it is and keeps the target at the same eye distance, so the orbit state stays meaningful. |
 | C3 | A pan is scaled by the picture's own extent and never changes the picture's scale. |
 | C4 | A wheel notch changes the picture's scale by one factor and nothing else; a perspective zoom stops before the picked anchor crosses the near plane. |
 | C5 | A parallel picture's window is written only by a zoom, a resize's reshape and `fitToScreen`, each of which preserves the other three bounds' meaning. |
 | C6 | The anchor's picture offset (lateral over depth for perspective, window offset for parallel) is unchanged by a pinned zoom. |
 | C7 | **A projection's parameters are its DOMAIN, and a state outside it is refused, not stored** (`G4`): `Camera::setPerspective` requires a field of view strictly inside (0, 180) degrees and `0 < zNear < zFar`, all finite; `Camera::setOrthographic` requires a window with width and height and a depth range whose planes differ (a MIRRORED window and a zero near plane stay legal - a parallel picture has no eye); `Camera::lookAt` requires finite vectors, an eye that differs from its target, and an up with a length. Each test is the EXACT boundary of the operation that fails - `1 / tan(fovy / 2)` at 0 or 180 degrees, `(a - b)` over a zero difference, `normalize()` of a zero vector - and NEVER a magnitude threshold, because a direction is scale-invariant (a host that states `(0, 1e-12, 0)` states `(0, 1, 0)`). A refused call throws `std::invalid_argument` (the `Texture` rule) and changes NOTHING, so a host correcting one field keeps the camera it had. A PARALLEL up is not a mistake: the view basis picks the axis least parallel to the direction, and the maths is handed the NORMALISED up so that test is the angle between the two rather than the vector's scale (with the raw vector a short up was misread as parallel and the picture came out rolled). |
+| C8 | A trackball drag keeps the orbit centre and the eye-to-centre distance, carries the camera up with the rotation, and never clamps the elevation: the picture may roll and cross the pole. A step whose eye sits on the centre is refused whole. |
 | R1 | `apply()` writes the camera's view and never its projection. |
 | R2 | The viewport used by the interaction is the pixel extent a resize stated; the picture's shape is the camera's. |
 | R3 | One zoom implementation: the wheel calls `dolly`, and `dollyToCursor` is read there and nowhere else. |
 | R4 | The manipulator never invents a scale: pseudocode such as `distance * tan(fov / 2)` has no place in this module. |
 | R5 | One look implementation: `look()` is it, and the drag and the keyboard both call it; a device converts its own units (pixels, one key step) and nothing else. |
+| R6 | One trackball implementation: `tumble()` is it, and the `Trackball` drag only converts pixels into its angles. `orbit()` and `tumble()` differ in their axes, not in their state: both keep the centre and the distance. |
+| R7 | One navigation preference per process, held by `CameraManipulator`: a manipulator reads it at construction and follows it while it lives, so no view, document or window keeps a second copy. |
 | N1 | Travel is not undoable by a wheel notch; a host that offers "fly through" offers `moveForward`, not a factor. |
 | N2 | `fitToScreen` drops any accumulated roll and scales the clip planes with the fitted distance. |
 | N3 | `Mode` is a statement about the viewpoint and the button mapping is `DragAction`; a press an active tool claims never reaches the manipulator (`graphics-interaction.md` §2.3). |
 | N4 | An anchor is a WORLD point from the frame the user saw when the view announced one (`graphics-threading.md` N17); a miss falls back to the scene centre, then the world origin. |
+| N5 | The navigation preference is not per view: `setMode()` on one manipulator is an explicit act for that picture, and the next `setPreferredMode()` still reaches it. Nothing stores a second copy of the preference. |
 
 ## 6. Caveats and Traps
 
@@ -205,6 +257,8 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 | P5 | `ScrollEvent` may carry an unfilled position | A host that leaves `x`/`y` at zero anchors the zoom at the picture's top-left corner | The Qt host fills it; a different host states the centre itself |
 | P6 | A degenerate direction | A camera looking along the world up has no pitch axis, and a camera whose up is parallel to its view has no right axis | `lookRotate` refuses the pitch step, `pan` falls back to the manipulator's own basis |
 | P7 | A gaze borrowed from the orbit | The keyboard called `orbit()` in `FirstPerson`, so one mode looked two ways - the drag turned about the eye while the arrows carried the eye round an arc of the orbit radius - and the page said a third thing | A gaze step goes through `look()`; `orbit()` moves the eye and belongs to the turntable (`R5`, `T11`) |
+| P8 | A trackball's roll outlives the mode | `syncFromCamera()` folds the tumble into `yaw`/`pitch`/`roll`, so the picture stays exactly as tumbled; the next `orbit()` drag drops the roll and levels the horizon (a turntable is level), which reads as a sudden un-roll if the user expected the tumble to persist | `ATrackballCrossesThePoleWithoutFlippingItsUp` pins the carried up; a user who wants to keep the roll stays in `Trackball` - switching to `Orbit` is the statement that the horizon should be level again |
+| P9 | A preference that changes mid-drag | The drag's meaning is read per move, so switching from `Orbit` to `Trackball` while the button is held makes the rest of THAT drag tumble - the gesture changes meaning under the hand | `setPreferredMode()` ignores a write of the value it already has, so the ordinary pick does not fire at all; a host that switches automatically during a drag accepts this, and a user's pick needs a second press on the ribbon |
 
 ## 7. Rejected Options
 
@@ -217,12 +271,13 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 | D5 | An automatic axis conversion at the import boundary | The engine would rotate a host's content behind its back: the numbers the host wrote (a camera, a light direction, a pick result's coordinates) would live in a different frame from the tree, and a second convention would have to reach every default - the sun, the billboard axis, the shadow camera (`G1` `G7` `G13`). The host's one `MatrixTransform` is visible, testable and reversible (§2.9). |
 | D6 | `OrbitCameraManipulator::setWorldUp` (the up axis as a per-host parameter) | One world, one up (§2.9). Once the horizon is a parameter, every default beside it - the sun's direction, the billboard's default axis, the shadow camera's reference axis - is a second place that can disagree, and a Y-up host ends up half-converted: a Z horizon with a Y-up sun (`G1` `G6`). |
 | D7 | The arrows travel and the look stays on the mouse | It gives `moveForward` two sets of keys and the gaze none, and the buttons that natively read "turn / look up" would do neither; a walkthrough driven from the keyboard alone loses its look. The arrows look; a host that wants them to travel maps its own events (`C2`, `N3`). |
+| D8 | A `Navigation` group with a mode picker on the shell's View page | A preference is not a ribbon state: it needs no document, it outlives every page, and it made the View page something the product's command policy could not take away. It is stated in the configuration window (`General / Behavior`), which is where the industry puts it (`2.13`). |
 
 ## 8. Tests and Acceptance
 
 | # | Criterion | Witness |
 |---|---|---|
-| T1 | A rotate press never moves the camera; a drag keeps the pivot's picture position | `CameraManipulatorTest.PressOnGeometryKeepsCentre`, `RotateDragPivotsAboutAnchorPinnedUnderCursor`, `PivotDragReachesTopAndRollsOverWithoutFlip` |
+| T1 | A press never moves the camera; a drag orbits about the centre and keeps the eye-to-centre distance | `CameraManipulatorTest.PressOnGeometryKeepsCentre`, `RotateDragOrbitsAboutTheCentre`, `OrbitDragStopsAtThePoleAndKeepsTheHorizonLevel` |
 | T2 | A first-person look turns about the eye | `CameraManipulatorTest.AFirstPersonLookTurnsAboutTheEye` |
 | T3 | A pan of one picture height moves the centre by the window's height | `CameraManipulatorTest.AnOrthographicPanMovesThePictureAtTheWindowsOwnScale` |
 | T4 | One notch is one ratio, and the same ratio in both projections | `WheelZoomsByARatioAndNotByALength`, `TheWheelIsOneFactorInBothProjections` |
@@ -230,16 +285,36 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 | T6 | An authored off-centre window survives gestures; a resize keeps its height | `CameraManipulatorTest.AnAuthoredOffCentreOrthographicWindowSurvivesGestures`, `TheInteractionShapeIsTheCameraPictureNotThePane` |
 | T7 | A pinned zoom keeps the picked point's picture position; the switch turns it off | `CameraManipulatorTest.WheelKeepsThePickedPointWhereItWasUnlessDollyToCursorIsOff` |
 | T8 | A fit frames the content in both projections and keeps the eye outside it | `CameraManipulatorTest.AnOrthographicFitToScreenSizesTheWindowToTheScene`, `FitToScreenFramesScene` |
-| T9 | `Mode` is settable and changes the drag's meaning | `CameraManipulatorTest.AFirstPersonLookTurnsAboutTheEye` |
+| T9 | `Mode` is settable and changes the drag's meaning (`FirstPerson` looks about the eye, `Trackball` tumbles about the centre) | `CameraManipulatorTest.AFirstPersonLookTurnsAboutTheEye`, `CameraManipulatorTest.ATrackballCrossesThePoleWithoutFlippingItsUp` |
 | T10 | A pick names a pixel's centre and a miss falls back | `CameraManipulatorTest.SetCenterFromScreenRecentersOnPick`, `PressOnEmptyKeepsCentre` |
 | T11 | An arrow key looks about the eye and does not travel it; the opposite key undoes the step | `CameraManipulatorTest.AFirstPersonArrowKeyLooksAboutTheEyeWithoutTravelling` |
 | T12 | A projection or a view that cannot exist is refused and nothing is stored; the edges of the range stay legal (a mirrored orthographic window, a zero near plane, an up parallel to the view, an up stated a factor 1e12 short) | `CameraTest.AProjectionThatCannotExistIsRefusedInsteadOfDrawn` / `CameraTest.AViewThatCannotExistIsRefusedInsteadOfDrawingNothing` / `CameraTest.AnOrthographicWindowThatCannotExistIsRefusedInsteadOfDrawingNothing` |
+| T13 | A horizontal drag follows the cursor at every elevation and never reverses at the pole; the horizon stays level | `CameraManipulatorTest.AHorizontalDragFollowsTheCursorAtEveryElevation`, `OrbitDragStopsAtThePoleAndKeepsTheHorizonLevel` |
+| T14 | A top view handed to a fit keeps its up (the pole's azimuth is read from the picture, not forced to yaw 0) | `CameraManipulatorTest.ATopViewFitPreservesTheCamerasUp` |
+| T15 | A trackball drag keeps the centre and the eye-to-centre distance, moves the eye to the picture's left on a right drag, and carries the up | `CameraManipulatorTest.ATrackballDragTumblesAboutTheCentreAndFollowsTheCursor` |
+| T16 | A trackball passes over the pole without a 180 deg flip in its up; `setMode(Trackball)` changes what the same drag means | `CameraManipulatorTest.ATrackballCrossesThePoleWithoutFlippingItsUp` |
+| T17 | `Mode` values keep their published numbers (`Orbit` 0, `FirstPerson` 1, `Trackball` 2) | compile-time `static_assert`s in `CameraManipulator.hpp` |
+| T18 | A manipulator starts in the preference and follows it while it lives; a write of the value the process already has raises nothing | `CameraManipulatorTest.ThePreferenceSeedsEveryManipulatorAndIsFollowedWhileItLives` |
 
 ## 9. Status and Evolution
 
 9.1 **Status**: landed 2026-11-27 - the viewpoint/picture split, the one zoom (wheel = factor), the window as the
 parallel picture's scale, the pan's extent, the first-person look, and the two-entry `Mode`. `test_graphics` and the
 shader sites are unchanged by it: no shader and no ABI was touched.
+
+2026-12-05: the metaphor became the APPLICATION's preference (§2.13) - `preferredMode()` / `setPreferredMode()` /
+`preferredModeChanged()` on `CameraManipulator`, seeded at construction and followed while a manipulator lives. The
+per-view memory a host kept is gone: `Mode` still states what a gesture means, and `setMode()` still changes one
+manipulator. `CameraManipulator` gained a member (a connection to that signal), so an out-of-tree subclass built
+against the previous header must be rebuilt - the enumerator values are unchanged (`T17`).
+
+2026-12-04: the left-drag is the clamped turntable (§2.11) - the free-roll pivot was removed because a world-up yaw
+reverses its horizontal drag after a roll or a pole crossing. No ABI changed; `pivotRotate` became `orbitDrag`, and the
+press anchor is now the pan / zoom reference only.
+
+2026-12-04: `Mode` gained `Trackball` (§2.12) - the free tumble as a mode of the same orbit sphere, with `tumble()`
+as its one verb. `Orbit` remains the default; the enumerator was appended, so existing values and binaries keep their
+meaning, and the press anchor is still the pan / zoom reference in every mode.
 
 9.2 **Known gaps**:
 
@@ -256,6 +331,16 @@ shader sites are unchanged by it: no shader and no ABI was touched.
 enum whose two entries no code compared and no gesture used. `dolly` changed meaning for an orthographic camera from "move
 the eye, which used to rescale the picture" to "scale the window", which is the same user-visible zoom with the eye left
 where clipping wants it. The wheel no longer flies through the content (`D1`).
+
+2026-12-04: the left-drag no longer pins an off-centre press point; it orbits about the orbit centre (the CAD turntable),
+and the press anchor is the pan / zoom reference. A host that relied on the pinned pivot has no equivalent in that
+gesture - a pinned off-centre point and a level horizon cannot both hold - and reaches for `Mode::Trackball` for a
+free tumble, whose picture-frame motion is the same orbit sphere without the level constraint.
+
+2026-12-04: `Mode` gained `Trackball` as an appended enumerator - `Orbit` stays 0 and `FirstPerson` stays 1, so an
+existing stored value or binary keeps its meaning - and `OrbitCameraManipulator` gained `tumble()` (an addition - no
+existing signature changed). A host that stored or compared only `Orbit` / `FirstPerson` keeps its meaning; `Orbit` is
+still the default, so an unmodified host navigates exactly as before.
 
 `OrbitCameraManipulator` gained `look()` (an addition - no existing signature changed and no layout moved), and the arrow
 keys in `FirstPerson` now LOOK where they orbited: the same turn direction, a different path, because the eye no longer

@@ -127,6 +127,10 @@ add_test(NAME check_diagnostic_formats
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_diagnostic_formats.py)
 add_test(NAME check_doc_symbols
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_doc_symbols.py)
+# A command icon is one palette across the whole tree (appfw-ribbon.md 2.9): the same six root attributes on every
+# `res/icons/*.svg`, no `<g>` wrapper. Two product icons came out blue with nothing failing (measured 2026-12-05).
+add_test(NAME check_icons
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_icons.py)
 add_test(NAME check_ai_docs
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_ai_docs.py --strict)
 add_test(NAME check_design_docs

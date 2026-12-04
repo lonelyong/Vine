@@ -151,7 +151,8 @@ void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
 void MeshStudioPlugin::installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     // The ribbon belongs to app_shell, which this plugin depends on; a host that built no ribbon leaves the tab
-    // uninstalled, exactly like a host with no dock manager leaves the panels.
+    // uninstalled, exactly like a host with no dock manager leaves the panels. The tab is editing only: the camera
+    // preference is the shell's `Navigation` group, not this product's.
     installMeshStudioRibbon(window, app.commandPolicy());
 }
 

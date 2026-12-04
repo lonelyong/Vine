@@ -95,7 +95,7 @@ void assembleDemoContentLater(std::shared_ptr<DemoScene> demo);
  * while this class owns what that view draws (the view answers the window through `gui::View3D::viewer()`).
  *
  * THE PICTURE IS THE DEMO'S, SO THE SHELL'S BUILT-IN SWITCHES DO NOT APPLY: `install()` builds and adopts the chain
- * itself, so the control's viewer does not own the picture (`Viewer::ownsPicture()` is false) - the Render tab's
+ * itself, so the control's viewer does not own the picture (`Viewer::ownsPicture()` is false) - the shell View tab's
  * pipeline and recipe buttons (`set_pipeline_*`, `toggle_shadows`, `toggle_anti_aliasing`) grey out and neither path
  * is checked, while the shading-mode buttons keep working through this chain (a mode is a chain property).
  *
