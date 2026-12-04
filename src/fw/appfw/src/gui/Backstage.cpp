@@ -1187,6 +1187,10 @@ BackstagePlaceResult Backstage::addPage(BackstagePage* page, const BackstagePlac
 
     // Captured before the reorder: the user keeps looking at the same page whatever moved around it.
     BackstagePage* keep = currentPage();
+    // The FIRST ROW is not a choice: it is what "nothing picked yet" looks like. A page placed in front of it
+    // becomes the page the surface shows, so the selection follows the front of the order role placement produced
+    // instead of the registration order row 0 first came from (appfw-backstage.md 2.11).
+    const bool follow_first_row = keep != nullptr && data->indexOf(keep) == 0;
 
     // The stack owns the widget from now on; the wrapper must not delete it again.
     page->setOwnsImpl(false);
@@ -1209,9 +1213,10 @@ BackstagePlaceResult Backstage::addPage(BackstagePage* page, const BackstagePlac
     data->stack->addWidget(page_widget);
     data->pages.push_back(PageEntry{ page, item, placement, data->next_seq++, BackstagePlaceStatus::Placed, true });
 
-    layoutPages(keep);
+    layoutPages(keep, follow_first_row);
 
-    // The first page added becomes the current one; every later add keeps what was selected.
+    // The first page added becomes the current one; a later add keeps what was selected - except that the TOP row,
+    // which is not yet a choice, moves to whatever page the order put first.
     if (data->nav->currentRow() < 0) {
         data->selectNextVisible(-1); // rows are 0-based: the first step lands on row 0
     }
@@ -1220,7 +1225,7 @@ BackstagePlaceResult Backstage::addPage(BackstagePage* page, const BackstagePlac
     return { index >= 0 ? data->pages[(size_t)index].status : BackstagePlaceStatus::Unavailable, index };
 }
 
-void Backstage::layoutPages(BackstagePage* keep_current)
+void Backstage::layoutPages(BackstagePage* keep_current, bool follow_first_row)
 {
     auto* data = dptr();
 
@@ -1277,7 +1282,12 @@ void Backstage::layoutPages(BackstagePage* keep_current)
 
     data->reordering = was_reordering;
 
-    if (keep_current != nullptr && data->indexOf(keep_current) >= 0 && isPageVisible(keep_current)) {
+    if (follow_first_row) {
+        // The selection was the top row and nothing placed a chosen page: the new top row is the selection, so the
+        // first page a user sees is the one an untouched Backstage opens on.
+        data->selectNextVisible(-1); // rows are 0-based: the first step lands on row 0
+    }
+    else if (keep_current != nullptr && data->indexOf(keep_current) >= 0 && isPageVisible(keep_current)) {
         setCurrentPage(keep_current);
     }
 }

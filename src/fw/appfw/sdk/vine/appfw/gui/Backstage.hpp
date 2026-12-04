@@ -410,9 +410,12 @@ class VN_APPFW_API Backstage : public Window {
     /**
      * @brief Recomputes the logical page order and mirrors it into the navigation and the content stack.
      *
-     * @param keep_current Page to keep selected after the reorder, or nullptr to leave the selection alone.
+     * @param keep_current     Page to keep selected after the reorder, or nullptr to leave the selection alone.
+     * @param follow_first_row true when the selection was the first row rather than a choice: that row moves with
+     *                         the new first page, so an untouched Backstage opens on the page the order puts on
+     *                         top (appfw-backstage.md 2.11).
      */
-    void layoutPages(BackstagePage* keep_current);
+    void layoutPages(BackstagePage* keep_current, bool follow_first_row);
 
     Impl*       dptr();
     const Impl* dptr() const;

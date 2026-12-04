@@ -2104,6 +2104,37 @@ TEST_F(GuiTest, Backstage_PageRolesAndPlacement)
     EXPECT_EQ(nav->item(4)->text(), QStringLiteral("Close"));
 }
 
+// 第一行不是“选择”，而是“还没选”：角色排序把某页排到最前时，选中的行跟着换；用户选过某页之后，重排不再动它。
+TEST_F(GuiTest, Backstage_TheFrontRowFollowsTheOrderUntilAPageIsChosen)
+{
+    guifw::Backstage backstage(wnd.get());
+
+    auto* plugins = new guifw::BackstagePage();
+    plugins->setId(u8"test.backstage.plugins");
+    plugins->setTitle(u8"Plugins");
+    plugins->setRole(guifw::BackstagePageRole::Plugins);
+    ASSERT_EQ(backstage.addPage(plugins, guifw::BackstagePlacement::append()).status, guifw::BackstagePlaceStatus::Placed);
+    EXPECT_EQ(backstage.currentPage(), plugins);
+
+    // Open 的 role 值比 Plugins 小：它排到最前，而“最前一行”跟着换（meshstudio 的 Open 页正是这一情形）。
+    auto* open_page = new guifw::BackstagePage();
+    open_page->setId(u8"test.backstage.open");
+    open_page->setTitle(u8"Open");
+    open_page->setRole(guifw::BackstagePageRole::Open);
+    ASSERT_EQ(backstage.addPage(open_page, guifw::BackstagePlacement::append()).status, guifw::BackstagePlaceStatus::Placed);
+    EXPECT_EQ(backstage.pageAt(0), open_page);
+    EXPECT_EQ(backstage.currentPage(), open_page) << "没有被选过时，选中的就是第一行";
+
+    // 选过某页之后，重排不再改变它：用户的意图优先于“第一行”。
+    backstage.setCurrentPage(plugins);
+    auto* help = new guifw::BackstagePage();
+    help->setId(u8"test.backstage.help");
+    help->setTitle(u8"Help");
+    help->setRole(guifw::BackstagePageRole::Help);
+    ASSERT_EQ(backstage.addPage(help, guifw::BackstagePlacement::append()).status, guifw::BackstagePlaceStatus::Placed);
+    EXPECT_EQ(backstage.currentPage(), plugins) << "选过的页不因重排而改";
+}
+
 // 放置的判定与 tab 同一张表：未知锚点降级、越界夹回、无效锚点与重复 id 不加。
 TEST_F(GuiTest, Backstage_PagePlacementEdgeCases)
 {

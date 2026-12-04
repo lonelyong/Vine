@@ -93,6 +93,12 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 - Why: a page item is a command entry, not navigation - the same rule a menu follows when an entry is picked. Without it the surface stays up after "Open" / "Export" was chosen, and the form that command opens is left under an overlay the user has to dismiss by hand (the meshstudio file pages were the case that surfaced it). Closing after the command started instead of before would be worse than not closing: `close()` hands activation to the main window, which can then be raised over the form the command just showed.
 - Boundary: the rule lives at the one GUI command entry, not on the item button or the page: a Backstage item, a ribbon button and a menu entry all go through `executeCommandFromUi()`, so no control carries a "leave" flag and the item's page needs no back-reference to its Backstage. It runs after the running-command guard (nothing ran, nothing left) and before the declaration is read, which covers the parameter-form path and the direct dispatch path alike. A command that wants the Backstage asks for it explicitly (the shell's About switches to its page and calls `open()`); it runs after the close, so its `open()` wins.
 
+### 2.11 The top row is the initial selection, and the order decides which row that is (G1, G10)
+
+- What: when a page is added, the selection keeps the page the surface is on - except when that page is the FIRST row, which is what "no page picked yet" looks like: the selection then moves to the new first page, and `open()` shows it.
+- Why: the order is decided by role (`appendIndexForRole`) while the selection used to be decided by registration order, so a page that role placement puts in front of the host's pages was never the one the surface opened on: the host's first page stayed selected although the navigation listed the product's page above it. One question - which page is first - had two answers (`G1`), and the answer the user saw (the navigation) was not the one that decided the content (`G10`). The meshstudio file page was the case that surfaced it: its `Open` page is role-placed in front of the shell's Plugins/Help pages, yet the Backstage opened on Plugins.
+- Boundary: a selection the user or the host made is never moved - only the top row, which nobody picked, follows the order. A page hidden at the front is skipped (the first VISIBLE row is selected), so the rule composes with `setPageVisible`; and the rule lives in `addPage()`'s reorder, not in `open()`, so a page added while the surface is closed and one added while it is open behave the same.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -112,6 +118,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 | F12 | Page placement | `BackstagePlacement` / `addPage(page, placement)` / `findPage(role)`; terminal zone and role order | landed |
 | F13 | Contributor identity and group removal | `setProvider` / `removePages(provider)`; a plugin withdraws its own pages on unload / reload | landed |
 | F14 | Item-column scrolling | the page column scrolls when the items exceed one page (thin scrollbar); a body page is not wrapped in a scroll area | landed |
+| F15 | Initial page selection | the top row follows the page order until a page is chosen; `open()` then shows that page | landed |
 
 ### 3.1.1 F1–F6 base capabilities (behaviour details are in the headers, constraints in C1–C6 of §5.1)
 
@@ -192,6 +199,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 - C14: a page has exactly one body — the command column or the widget installed by `setBody()`; the two never coexist, and replacing the body hands the old one back to its owner.
 - C15: the layout is a grid — a navigation row and an item row are both 40 px high, 2 px apart, with a 20 px icon slot; the page title and the item column share a 32 px left indent. Changing one dimension means looking at the other column, or the two columns stop keeping time.
 - C16: a command started through `executeCommandFromUi()` leaves the Backstage before it is dispatched (after the running-command guard, before the declaration is read); Backstage items, ribbon buttons and menu entries share that one rule, a navigation row and a page body never close the surface, and a command that opens the Backstage itself (About) runs after the close and wins.
+- C17: an add keeps the selected page, except when that page is the top row: then the selection moves to the first VISIBLE page of the new order, so the row a user sees at the top is the one the surface opens on.
 
 ### 5.2 Requirements (R#)
 
@@ -211,6 +219,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 - N4: after the menu items are cleared, the `RibbonAction`s still belong to the caller.
 - N5: the navigation-row index and the page index agree (a hidden row still occupies its place); a hidden page cannot be selected by `setCurrentPage()`.
 - N7: `pages` (the logical order) is the single truth; the navigation rows and the stack index are only mirrors, and the current page is kept by object, not by row number.
+- N8: a selected page is never replaced by an add; only the top row (the automatic selection) moves with the order, and a hidden page is never made current.
 
 ## 6. Caveats and Traps
 
@@ -270,6 +279,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 | T15 | items scroll when they exceed one screen; a body page is not wrapped in a scroll area | `GuiTest.Backstage_ManyItemsScroll` |
 | T16 | dragging the overlay's background drags the main window (and stops on release) | `GuiTest.Backstage_DraggingItsBackgroundMovesTheMainWindow` |
 | T17 | running an item's command closes the Backstage before the command runs | `GuiTest.Backstage_ChoosingAnItemClosesThePage` |
+| T18 | the top row follows the role order until a page is chosen; a chosen page is not moved by a later add | `GuiTest.Backstage_TheFrontRowFollowsTheOrderUntilAPageIsChosen` |
 
 ## 9. Status and Evolution
 
