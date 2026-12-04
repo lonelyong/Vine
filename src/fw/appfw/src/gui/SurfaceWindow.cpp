@@ -491,7 +491,13 @@ String SurfaceWindow::useDefaultBackend()
         return choice.refusal;
     }
 
-    if (vn::intrusive_ptr<vn::graphics::RenderBackend> backend = registry.create(choice.name); backend != nullptr) {
+    // THE HOST OWNS THIS WINDOW, SO IT SAYS SO WHEN THE DEVICE IS MADE (DevicePresentation::Handle): the SDK's
+    // default is Probe, and a Probe device owns a window of its own and refuses a host's handle by name - which is
+    // exactly the pair this control is, since the attach below hands it `nativeHandle()` and every frame presents
+    // into Qt's window (`windowing-design.md` 2.6). The handle is the creation input, so it is read here rather
+    // than left for createSurfaceTarget() to contradict.
+    const vn::graphics::DeviceDesc desc{ vn::graphics::DevicePresentation::Handle, nativeHandle() };
+    if (vn::intrusive_ptr<vn::graphics::RenderBackend> backend = registry.create(choice.name, desc); backend != nullptr) {
         d->engine->setDevice(std::move(backend));
         return {};
     }

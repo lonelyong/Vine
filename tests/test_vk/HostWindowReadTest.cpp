@@ -215,6 +215,11 @@ TEST(HostWindowReadTest, TheWaitReturnsWhenThePictureArrivesAndGivesUpAtItsDeadl
     TestHostWindow host(display, kWidth, kHeight);
     fill(static_cast<HWND>(host.handle()), RGB(0, 0, 0));
 
+    // THE INSTRUMENT'S FIRST READ IS A WARM-UP, NOT A MEASUREMENT (TestHostWindow::pixel spends one compositor
+    // capture after a window's first content change and answers the second). It is spent before the clock starts:
+    // the question below is whether waitForPixel skips the deadline, not what a PrintWindow capture costs.
+    (void)host.pixel(5, 5);
+
     // A predicate the window already satisfies answers at once: the wait must not cost a deadline where there
     // is nothing to wait for (every window case's first read goes through it).
     const auto began = std::chrono::steady_clock::now();
