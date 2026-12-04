@@ -2,10 +2,10 @@
 
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
+#include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 
 namespace vn::meshstudio
@@ -38,7 +38,7 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No 3D view to take the triangle selection from"));
     }
 
-    const std::span<const ops::TriangleRef> selected = view->selectedTriangles();
+    const std::span<const kit::TriangleRef> selected = view->selectedTriangles();
     if (selected.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No triangle is selected"));
     }
@@ -48,7 +48,7 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
-    const ops::OperationResult result = ops::deleteTriangles(*document->model(), selected);
+    const kit::OperationResult result = kit::deleteTriangles(*document->model(), selected);
     if (!result.implemented) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
     }

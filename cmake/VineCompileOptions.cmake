@@ -4,8 +4,8 @@
 #
 #     vn_compile_options(<target>)
 #
-# ONE statement, shared by vn_add_library, vn_add_plugin, the product front ends and the plain add_library() targets
-# that are deliberately not built through a helper (MeshStudioCore). Restating the set at each call site was two answers
+# ONE statement, shared by vn_add_library (both publish scopes), vn_add_plugin and the product front ends. Restating
+# the set at each call site was two answers
 # to one question (G1): a new flag had to be remembered in every place, and a target that missed it compiled with no
 # warning policy at all.
 #

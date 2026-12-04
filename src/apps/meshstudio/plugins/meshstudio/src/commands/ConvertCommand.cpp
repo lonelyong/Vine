@@ -3,7 +3,7 @@
 #include <filesystem>
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 
 namespace vn::meshstudio
 {
@@ -49,7 +49,7 @@ std::vector<vn::appfw::CommandParameterSet> ConvertCommand::parameterSets() cons
     CommandParameter format;
     format.name        = u8"format";
     format.kind        = CommandParameterKind::Choice;
-    format.choices     = ops::formatNames();
+    format.choices     = kit::formatNames();
     format.description = vn::appfw::translate("meshstudio", "Output format (defaults to the output file's extension)");
 
     CommandParameter encoding;
@@ -97,12 +97,12 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
                                            vn::appfw::translate("meshstudio", "convert needs an input and an output path"));
     }
 
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input  = std::filesystem::path(input->as_std_u8str());
     options.output = std::filesystem::path(output->as_std_u8str());
 
     if (const auto format = args.value<vn::String>(u8"format"); format.has_value()) {
-        options.format = ops::formatFromName(*format);
+        options.format = kit::formatFromName(*format);
         if (options.format == vn::meshio::MeshFormat::Unknown) {
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments, vn::appfw::translate("meshstudio", "Unknown output format"));
         }
@@ -122,19 +122,19 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
     if (const auto normals = args.value<vn::String>(u8"normals"); normals.has_value()) {
         const auto mode = normals->as_std_u8str();
         if (mode != u8"none") {
-            ops::NormalsOptions normals_options;
+            kit::NormalsOptions normals_options;
             normals_options.smooth = mode != u8"flat";
             options.normals        = normals_options;
         }
     }
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     if (!result.ok) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
     }
 
     vn::appfw::CommandResult done(vn::appfw::CommandStatus::Success);
-    done.setOutput(u8"output", vn::appfw::CommandValue(ops::pathText(options.output)));
+    done.setOutput(u8"output", vn::appfw::CommandValue(kit::pathText(options.output)));
     co_return done;
 }
 

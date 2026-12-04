@@ -1,0 +1,26 @@
+#pragma once
+
+#include <vine/vn_global.hpp>
+
+// The kit's export macro: a Windows build must mark every symbol the content plugin, a front end or a suite
+// imports from MeshStudioKit, and on the other platforms both branches expand to nothing.
+// VN_MESHSTUDIOKIT_LIB is stated by that library's own CMake target and by nothing else.
+#ifdef VN_MESHSTUDIOKIT_LIB
+#    define VN_MESHSTUDIOKIT_API VN_EXPORT
+#else
+#    define VN_MESHSTUDIOKIT_API VN_IMPORT
+#endif
+
+/**
+ * @brief The kit's ABI revision: a plugin compiled against a different one must be rebuilt.
+ *
+ * @details
+ * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct's layout
+ *   (`OperationResult`, `SimplifyOptions`, `NormalsOptions`, `ConvertOptions`, `ModelBounds`, `TriangleRef`,
+ *   `MergeOptions`, `MergeResult`) or an enum's width (`MergeScope`, whose `std::uint8_t` is part of the layout).
+ *   Adding a function does not bump it: an old plugin never calls one it does not know.
+ * - The package's `MeshStudioKitConfigVersion.cmake` refuses a mismatched major at configure time; this number is
+ *   what states the binary contract a plugin and its host share, the role `VN_APPFW_PLUGIN_ABI_VERSION` plays for a
+ *   content plugin.
+ */
+#define VN_MESHSTUDIOKIT_ABI_VERSION 1u

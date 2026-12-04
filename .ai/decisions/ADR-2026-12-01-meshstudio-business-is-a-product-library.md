@@ -5,6 +5,10 @@
 - Related: `../design/meshstudio.md` (2.7, 4.1, 9.2), `../design/app-vntest-cli.md` (1.3, F5),
   `../design/appfw-app-hosts.md` (product plugin domain), `../backlog/meshstudio.md` (M1, M2, M3)
 
+> **Superseded in part** by `ADR-2026-12-04-meshstudio-algorithms-are-a-library.md`: the library now holds the
+> algorithms only, and `ModelDocument` is the plugin's own header. The command, no-parser and `M3` decisions below
+> still stand.
+
 ## Background
 
 Two questions arrived together, and only one of them is still open.

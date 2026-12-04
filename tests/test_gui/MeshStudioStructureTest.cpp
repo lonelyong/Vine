@@ -27,10 +27,10 @@
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
+#include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 #include "StructurePanel.hpp"
 #include "commands/DeleteTrianglesCommand.hpp"

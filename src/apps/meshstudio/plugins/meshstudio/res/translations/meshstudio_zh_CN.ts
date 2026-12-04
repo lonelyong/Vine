@@ -251,5 +251,21 @@
         <source>No part is selected</source>
         <translation>没有选中部件</translation>
     </message>
+    <message>
+        <source>Reload from source</source>
+        <translation>从来源重新加载</translation>
+    </message>
+    <message>
+        <source>Reload the current model from the file it was opened from</source>
+        <translation>从打开时的文件重新加载当前模型</translation>
+    </message>
+    <message>
+        <source>This document was not opened from a file, so there is nothing to reload</source>
+        <translation>这份文档不是从文件打开的，没有可重新加载的来源</translation>
+    </message>
+    <message>
+        <source>This document's source cannot be read</source>
+        <translation>这份文档的来源无法读取</translation>
+    </message>
 </context>
 </TS>

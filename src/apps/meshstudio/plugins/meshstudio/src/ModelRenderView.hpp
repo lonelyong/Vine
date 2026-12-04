@@ -50,9 +50,10 @@
 #include <vine/graphics/SceneView.hpp>
 #include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/Tool.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 #include <vine/window/InputEvent.hpp>
+
+#include "ModelDocument.hpp"
 
 namespace vn::meshstudio
 {
@@ -288,7 +289,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return The selected triangles; empty when the part selection is active.
      */
-    std::span<const vn::meshstudio::ops::TriangleRef> selectedTriangles() const
+    std::span<const vn::meshstudio::kit::TriangleRef> selectedTriangles() const
     {
         return selected_triangles_;
     }
@@ -553,7 +554,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// 当前选中的模型节点，`kNoNode` = 没选中。
     std::uint32_t selected_node_ = kNoNode;
     /// 当前选中的三角形（entry + 序号）：视图状态，内容一变就清空（序号会重排）。
-    std::vector<vn::meshstudio::ops::TriangleRef> selected_triangles_;
+    std::vector<vn::meshstudio::kit::TriangleRef> selected_triangles_;
     /// 同一个选择的钥匙集合（`entry << 32 | triangle`），用于 O(1) 切换判断。
     std::unordered_set<std::uint64_t> selected_triangle_keys_;
     /// 高亮 overlay 的 StateNode（图层 + 深度偏移），随选择变化重建。
@@ -787,7 +788,7 @@ inline void ModelRenderView::selectTriangle(std::uint32_t entry, std::uint32_t t
         removeTriangleOverlays();
         selected_triangles_.clear();
         selected_triangle_keys_.clear();
-        selected_triangles_.push_back(vn::meshstudio::ops::TriangleRef{ entry, triangle });
+        selected_triangles_.push_back(vn::meshstudio::kit::TriangleRef{ entry, triangle });
         selected_triangle_keys_.insert((static_cast<std::uint64_t>(entry) << 32u) | triangle);
     }
     else {
@@ -796,13 +797,13 @@ inline void ModelRenderView::selectTriangle(std::uint32_t entry, std::uint32_t t
             selected_triangle_keys_.erase(key);
             selected_triangles_.erase(std::remove_if(selected_triangles_.begin(),
                                                      selected_triangles_.end(),
-                                                     [entry, triangle](const vn::meshstudio::ops::TriangleRef& ref) {
+                                                     [entry, triangle](const vn::meshstudio::kit::TriangleRef& ref) {
                                                          return ref.entry == entry && ref.triangle == triangle;
                                                      }),
                                       selected_triangles_.end());
         }
         else {
-            selected_triangles_.push_back(vn::meshstudio::ops::TriangleRef{ entry, triangle });
+            selected_triangles_.push_back(vn::meshstudio::kit::TriangleRef{ entry, triangle });
             selected_triangle_keys_.insert(key);
         }
     }
@@ -842,7 +843,7 @@ inline void ModelRenderView::rebuildTriangleOverlays()
     }
 
     std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> by_entry;
-    for (const vn::meshstudio::ops::TriangleRef& ref : selected_triangles_) {
+    for (const vn::meshstudio::kit::TriangleRef& ref : selected_triangles_) {
         by_entry[ref.entry].push_back(ref.triangle);
     }
 

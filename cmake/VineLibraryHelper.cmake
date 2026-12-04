@@ -25,6 +25,25 @@
 # installed package, and a name there that `find_package` cannot resolve is a promise the build cannot keep.
 #
 # Rationale and the rejected alternatives: ADR-2026-11-27-a-module-test-links-the-modules-objects.
+#
+# ONE FUNCTION, TWO PUBLISH MODES - THE SCOPE DECIDES, NOT A KEYWORD. `vn_begin_product` states the product id in
+# the product root's directory and every subdirectory inherits it, so "is this a product's library?" is a fact the
+# tree already holds; a second spelling at the call site could only disagree with the directory (the same rule
+# vn_add_plugin() follows for the plugin domain).
+#
+#   framework module (outside a product root)
+#       joins VineTargets and is what every consumer of the SDK receives.
+#
+#   product library (inside src/apps/<id>/, product root open)
+#       the product's own SDK: marked VN_HOST_SHIPPED (so vn_add_plugin() knows the host already carries the image),
+#       and installed into the PRODUCT's export set (`<product>Targets`), which vn_begin_product() publishes as ONE
+#       package for the whole product - a consumer asks for the product, not for whichever library exists. NOT in
+#       VineTargets, because a product in the framework's export set would ship a product to every consumer of the
+#       framework.
+#
+# The two modes differ in what they PUBLISH, not in what they are: the same glob, alias, export macro, compile options
+# and header install serve both. The one silent direction - a library under src/apps/ with no product root open, which
+# would ship as a framework module - is refused here, where the path is known.
 function(vn_add_library target_name_var short_name)
     cmake_parse_arguments(ARG "" "OBJECT_TARGET" "" ${ARGN})
     set(has_object_set FALSE)
@@ -61,6 +80,22 @@ function(vn_add_library target_name_var short_name)
     set(target_alias ${VN_SHARED_LIBRARY_PREFIX}::${short_name})
     # 库文件名称
     set(lib_file_name $<$<PLATFORM_ID:Linux>:lib>${VN_SHARED_LIBRARY_PREFIX}${short_name})
+
+    # ONE FUNCTION, TWO PUBLISH MODES: the scope decides (see the note above). VN_PRODUCT_ID is stated once, by
+    # vn_begin_product, in the product root's directory, and every subdirectory inherits it - so the tree answers
+    # "is this a product's library?" rather than the call site spelling it a second time.
+    file(RELATIVE_PATH src_rel_dir ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    string(REPLACE "\\" "/" src_rel_dir "${src_rel_dir}")
+    set(is_product_library FALSE)
+    if(NOT "${VN_PRODUCT_ID}" STREQUAL "")
+        set(is_product_library TRUE)
+    elseif(src_rel_dir MATCHES "^apps/")
+        # The one direction that would otherwise be silent: without the product id this library joins VineTargets and
+        # ships as a framework module to every consumer of the SDK. The path says it, so the configure stops here.
+        message(FATAL_ERROR
+            "vn_add_library(${short_name}): ${src_rel_dir} is under src/apps but no product root is open "
+            "(vn_begin_product); without VN_PRODUCT_ID this library would join VineTargets and ship as a framework module")
+    endif()
 
     # 创建目标
     if(src_file_list)
@@ -103,8 +138,6 @@ function(vn_add_library target_name_var short_name)
     set_target_properties(${shared_target} PROPERTIES OUTPUT_NAME ${lib_file_name})
     # 设置输出分组：按 src 下一级目录自动归组（src/base/logging -> vine/base）
     set(target_folder "vine")
-    file(RELATIVE_PATH src_rel_dir ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
-    string(REPLACE "\\" "/" src_rel_dir "${src_rel_dir}")
     if(NOT src_rel_dir STREQUAL "" AND NOT src_rel_dir MATCHES "^[.][.]/")
         string(REPLACE "/" ";" src_rel_parts "${src_rel_dir}")
         list(GET src_rel_parts 0 group_level)
@@ -113,6 +146,18 @@ function(vn_add_library target_name_var short_name)
     set_target_properties(${shared_target} PROPERTIES FOLDER ${target_folder})
     if(object_set)
         set_target_properties(${object_set} PROPERTIES FOLDER ${target_folder})
+    endif()
+
+    # The scope is stated where the BUILD reads it, not only printed: VN_HOST_SHIPPED is what vn_add_plugin() reads to
+    # decide the host already carries this image, and the other two let a layout test (or a future gate) assert what
+    # was published without parsing the configure log.
+    if(is_product_library)
+        set_target_properties(${shared_target} PROPERTIES
+            VN_HOST_SHIPPED ON
+            VN_LIBRARY_SCOPE product
+            VN_PACKAGE_NAME "${VN_PRODUCT_PACKAGE_NAME}")
+    else()
+        set_target_properties(${shared_target} PROPERTIES VN_LIBRARY_SCOPE framework)
     endif()
 
     set_target_properties(${shared_target} PROPERTIES PREFIX "")
@@ -182,21 +227,51 @@ function(vn_add_library target_name_var short_name)
     # endforeach()
 
     # 安装目标文件
-    install(
-        TARGETS ${shared_target}
-        EXPORT ${CMAKE_PROJECT_NAME}Targets
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} # for executables(including .dll on Windows)
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # for shared libraries(.so for Linux)
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}) # for static libraries(.a .lib)(including dll import library)
+    if(is_product_library)
+        # The PRODUCT's export set, not this library's: _vn_finish_product_package() publishes `<product>Targets` as
+        # one package at the end of the product root. NOT appended to VN_SDK_EXPORTED_TARGETS - that set is the
+        # framework's export set, and a product inside it would ship to every consumer of the framework.
+        install(
+            TARGETS ${shared_target}
+            EXPORT ${VN_PRODUCT_ID}Targets
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
-    # The export set is the one answer to "will every host built against this SDK already have this file?".
-    # vn_add_plugin reads it to decide what it must NOT copy beside a plugin: a second copy of a framework
-    # library would satisfy the plugin's imports from that copy and fork the process's registries.
-    set_property(GLOBAL APPEND PROPERTY VN_SDK_EXPORTED_TARGETS ${shared_target})
+        # The root names the package (vn_begin_product(<id> PACKAGE <Name>)). A product that exports a library without
+        # one would publish a target no find_package call can reach, so it is refused here, not at install time.
+        if("${VN_PRODUCT_PACKAGE_NAME}" STREQUAL "")
+            message(FATAL_ERROR
+                "vn_add_library(${short_name}): this library is published in product '${VN_PRODUCT_ID}', which names no "
+                "package - vn_begin_product(${VN_PRODUCT_ID} PACKAGE <Name>)")
+        endif()
+        # Record that the product has something to publish: the package is finished at the end of the product root.
+        get_property(_vn_library_ids GLOBAL PROPERTY VN_PRODUCT_LIBRARY_IDS)
+        if(NOT DEFINED _vn_library_ids OR NOT "${VN_PRODUCT_ID}" IN_LIST _vn_library_ids)
+            set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_LIBRARY_IDS "${VN_PRODUCT_ID}")
+        endif()
+    else()
+        install(
+            TARGETS ${shared_target}
+            EXPORT ${CMAKE_PROJECT_NAME}Targets
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} # for executables(including .dll on Windows)
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # for shared libraries(.so for Linux)
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}) # for static libraries(.a .lib)(including dll import library)
 
+        # The export set is the one answer to "will every host built against this SDK already have this file?".
+        # vn_add_plugin reads it to decide what it must NOT copy beside a plugin: a second copy of a framework
+        # library would satisfy the plugin's imports from that copy and fork the process's registries.
+        set_property(GLOBAL APPEND PROPERTY VN_SDK_EXPORTED_TARGETS ${shared_target})
+    endif()
 
-
-    message(--------AddLib:${target_alias})
+    # The scope is shown once, here: the product case names what was published (the only line that differs), and the
+    # framework case stays short. Nothing is printed per-dependency - the properties above are the machine-readable
+    # statement, this is the human one.
+    if(is_product_library)
+        message("--------AddLib:${target_alias} scope=product(${VN_PRODUCT_ID}) package=${VN_PRODUCT_PACKAGE_NAME}")
+    else()
+        message("--------AddLib:${target_alias} scope=framework")
+    endif()
 
 endfunction()
 

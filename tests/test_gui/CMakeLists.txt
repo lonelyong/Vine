@@ -23,8 +23,8 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # metadata, no signals) and the file opener is a header-only function
                                              # precisely so this test can drive them without loading the plugin -
                                              # the plugin's load() registers exactly those functions. The document
-                                             # they speak (ModelDocument) is not here: it comes from
-                                             # vn::MeshStudioCore, the library below.
+                                             # they speak (ModelDocument.hpp) sits beside them in that same
+                                             # directory, so it is found through the include path above.
                                              ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src
                                              # ShadingModeCommands.hpp of the shared shell: the display
                                              # commands live there, and the cases include the plugin's
@@ -59,6 +59,9 @@ target_sources(${TEST_NAME}
             # has to exist in this target.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/DeleteTrianglesCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/MergeCommand.cpp
+            # `reload_document`: the cases run it through a REAL command manager (the source record and the
+            # read-first/install-second rule are pinned there), so its metadata lives here as well.
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp
             # The shell's display commands: the cases register and run them through a REAL command manager
             # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is
@@ -90,9 +93,9 @@ target_link_libraries(${TEST_NAME}
     # registration just forwards to that header-only function, so this is the only extra library the
     # viewer's "open a model file" path needs here.
     vn::MeshIO
-    # The document those openers build and the panel reads: the product's business library, compiled once and
-    # linked exactly as the plugin links it (its include root is what makes vine/meshstudio/*.hpp resolvable).
-    vn::MeshStudioCore)
+    # The algorithms those cases run through the plugin's real commands: the kit, compiled once and linked exactly
+    # as the plugin links it (its include root is what makes vine/meshstudio/kit/*.hpp resolvable).
+    vn::MeshStudioKit)
 
 # Plugins that a current host must refuse, to test the ABI guard end to end: one
 # built before the handshake existed, one built against a newer framework. They live

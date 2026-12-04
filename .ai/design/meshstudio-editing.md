@@ -10,7 +10,7 @@
 > (edge collapse, grow selection), vertex/edge editing and importing another document.
 > **Sources**: `Model.hpp`, `Mesh.hpp`, `TriangleMesh.hpp`, `SceneBuild.hpp`, `RayIntersection.hpp`,
 > `Primitive.hpp`, `StateNode.hpp`, `Geometry.hpp`, `MeshExporter.cpp`, `MeshLoader.cpp`,
-> `ModelDocument.hpp`, `ModelRenderView.hpp`, `MeshOperations.cpp`, and
+> `ModelDocument.hpp`, `ModelRenderView.hpp`, `kit/src/`, and
 > `ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
 > **Backlog**: `../backlog/meshstudio.md` (`M8`, `M9`), `../backlog/graphics.md` (`T91`).
 
@@ -208,7 +208,7 @@ adopt published vertex channels.**
 ### 3.3 F2 Delete selected triangles
 
 - **Behaviour**: `delete_triangles` (group `Mesh`, `document_types = { "model" }`, `needs_view`) reads the
-  resolved view's triangle selection and calls `ops::deleteTriangles(model, refs)`. On `changed` it calls
+  resolved view's triangle selection and calls `kit::deleteTriangles(model, refs)`. On `changed` it calls
   `commitChange()` once; the view clears its triangle selection in the rebuild that follows. A command with
   no view or no triangle selection answers `NotApplicable`.
 - **Constraints**: `C2`, `C5`.
@@ -246,7 +246,7 @@ the names below are the surface this design fixed and the implementation landed.
 New surface (landed), spelling fixed by the implementation:
 
 ```
-// vn::meshstudio::ops  (the product library, header MeshOperations.hpp)
+// vn::meshstudio::kit  (the algorithm library, header kit/Operations.hpp)
 struct TriangleRef { std::uint32_t entry; std::uint32_t triangle; };
 OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles);
 
@@ -442,7 +442,7 @@ vn::Signal<ModelRenderView&> triangleSelectionChanged;
 
 Implemented. `ModelRenderView` keeps a `(entry, triangle)` selection and draws it as an overlay that shares the
 leaf geometry's channels; `delete_triangles` and `merge` are product commands on the Edit tab; the operations
-are `ops::deleteTriangles()` and `ops::mergeNodes()` in `vn::MeshStudioCore`. The lower-layer additions are
+are `kit::deleteTriangles()` and `kit::mergeNodes()` in `vn::MeshStudioKit`. The lower-layer additions are
 `SceneBuild::leaf_entries` and the four channel-adopt setters on `Mesh`.
 
 ### 9.2 Known gaps and backlog
@@ -455,7 +455,7 @@ are `ops::deleteTriangles()` and `ops::mergeNodes()` in `vn::MeshStudioCore`. Th
 
 ### 9.3 Compatibility and migration
 
-Everything here is in-tree product code, and `vn::MeshStudioCore` states no compatibility promise. The two
+Everything here is in-tree product code, and `vn::MeshStudioKit` states no compatibility promise. The two
 lower-layer additions - `SceneBuild::leaf_entries` and the channel-adopt setters - are framework API; they landed
 with the batch that had a consumer, and every consumer rebuilds with the tree.
 
@@ -467,8 +467,8 @@ with the batch that had a consumer, and every consumer rebuilds with the tree.
 - Shared channels and the GPU path: `src/base/core/sdk/vine/Buffer.hpp`,
   `src/viz/graphics/src/Geometry.cpp`.
 - Loader and exporter: `src/loaders/meshio/src/MeshLoader.cpp`, `MeshExporter.cpp`.
-- Product: `src/apps/meshstudio/core/include/vine/meshstudio/ModelDocument.hpp`,
-  `src/apps/meshstudio/core/src/MeshOperations.cpp`,
+- Product: `src/apps/meshstudio/plugins/meshstudio/src/ModelDocument.hpp`,
+  `src/apps/meshstudio/kit/src/`,
   `src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp`.
 - Product design: `meshstudio.md` (2.12, 2.14, 9.2); workbench and undo direction:
   `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` (4).

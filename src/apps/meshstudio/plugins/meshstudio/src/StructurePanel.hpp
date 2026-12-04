@@ -26,9 +26,9 @@
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 
+#include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 
 namespace vn::meshstudio
@@ -297,7 +297,7 @@ class StructurePanel : public vn::appfw::gui::Control {
             addNodeRow(nullptr, source, source.root(), on_path, view);
         }
 
-        const ops::ModelBounds bounds = ops::modelBounds(source);
+        const kit::ModelBounds bounds = kit::modelBounds(source);
         size_label_->setText(textOf(formatSize(bounds)));
         selected_label_->setText(textOf(selectedName(source)));
 
@@ -365,7 +365,7 @@ class StructurePanel : public vn::appfw::gui::Control {
      * @param bounds 模型的包围盒。
      * @return 给标签用的文本。
      */
-    static vn::String formatSize(const ops::ModelBounds& bounds)
+    static vn::String formatSize(const kit::ModelBounds& bounds)
     {
         if (bounds.empty) {
             return vn::appfw::translate("meshstudio", "— (empty)");

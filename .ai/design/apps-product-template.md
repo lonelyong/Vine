@@ -75,8 +75,8 @@ flowchart LR
 
 ```text
 src/apps/<id>/
-    CMakeLists.txt          vn_begin_product(<id>)      the id, stated once
-    core/                   product library              the business, no GUI
+    CMakeLists.txt          vn_begin_product(<id>)      the id, stated once ([PACKAGE <Name>] for its SDK)
+    kit/                    product library              the algorithms, no GUI
     gui/main.cpp            runGuiFrontEnd               one declaration + one call
     cli/main.cpp            runCliFrontEnd               one declaration + one call
     plugins/<short-name>/   content plugin               registration + commands
@@ -124,14 +124,23 @@ src/apps/<id>/
 
 ### 2.4 The business is a product library (G2, G10, G12)
 
-- **What**: `vn::MeshStudioCore` (`src/apps/meshstudio/core`) holds the mesh operations and `ModelDocument`, is marked
-  `VN_HOST_SHIPPED`, installs into `lib/`, and is linked by the content plugin, both front ends and `test_meshstudio`.
-  It links `vn::Models`, `vn::MeshIO` and `vn::Appfw` (the last because `ModelDocument` derives from `appfw::Document`).
+- **What**: `vn::MeshStudioKit` (`src/apps/meshstudio/kit`) holds the mesh algorithms, is marked `VN_HOST_SHIPPED`,
+  installs into `lib/`, and is linked by the content plugin, both front ends and `test_meshstudio`. It links
+  `vn::Models` and `vn::MeshIO` (plus `vn::Geom` privately) and no `vn::Appfw`: the document type is the plugin's
+  own header, because a document type is a registration only its plugin can make.
 - **Why**: a plugin is a `MODULE`; no other image can link it, so an algorithm inside one exists only through plugin
   registration. A product library is one compiled image with one ABI, testable without a window. The decision and the
   rejected alternatives are `../decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
-- **Boundary**: the library is not a framework SDK module: its headers are in-tree, not installed, with no
-  compatibility promise. It states no GUI type; a suite drives it headless.
+- **Boundary**: the library is not a framework SDK module - it never joins `VineTargets`, because that set is what
+  every consumer of the framework receives. A product with out-of-tree consumers publishes the product's ONE package
+  instead: the root names it (`vn_begin_product(<id> PACKAGE <Name>)`), every library `vn_add_library` declares in the
+  subtree joins `<product>Targets`, and the package is generated at the end of the root - headers under `sdk/` (also
+  what the documentation and comment gates read), installed into `include/`, exported as `vn::<Name>` under
+  `lib/cmake/<Package>/`, with an ABI constant in each library's global header, and a config that finds `Vine` first
+  (§2.9, `C4`). One package, not one per library: a consumer asks for the product, and a second library arrives without
+  a second `find_package`. `vn_add_library` states both modes in ONE place: a library inside a product root joins the
+  product's export set, a framework module joins `VineTargets`, and a library under `src/apps/` with no product root
+  is a configure error. It states no GUI type; a suite drives it headless.
 
 ### 2.5 The content plugin registers; commands declare (G4, G9)
 
@@ -185,9 +194,10 @@ src/apps/<id>/
 
 ### 2.9 Tests read the library headless and the shell with widgets (G11)
 
-- **What**: `test_meshstudio` links `vn::MeshStudioCore` and drives the operations and `ModelDocument` without a
-  window. `test_gui` compiles the product plugin's sources (the plugin is not `dlopen`ed in-process), links the same
-  library and drives the ribbon, Backstage, panels, selection and framing. `test_cli` runs an in-process console host
+- **What**: `test_meshstudio` links `vn::MeshStudioKit` and drives the algorithms without a window - and without
+  `vn::Appfw` on its link line, which is what proves the split is a boundary rather than a directory. `test_gui`
+  compiles the product plugin's sources (the plugin is not `dlopen`ed in-process; that also brings the plugin's own
+  `ModelDocument` header) and drives the ribbon, Backstage, panels, selection and framing. `test_cli` runs an in-process console host
   against the real plugin tree, and the CTest smokes run the installed binaries and assert the product's command set,
   version line and plugin layout.
 - **Why**: a business bug must fail without a display, and a surface bug must fail without a real device; one suite for
@@ -248,7 +258,7 @@ src/apps/<id>/
 | F1 | Product declaration | `AppConfig` from `apps::productConfig()`; front ends add display name, description, id, splash and `Render` | landed |
 | F2 | GUI front end | `apps::runGuiFrontEnd()` installs crash/log/probe and runs the GUI host | landed |
 | F3 | Console front end | `apps::runCliFrontEnd()` answers pre-boot queries, installs crash/log and runs the console host | landed |
-| F4 | Product library | `vn::MeshStudioCore` is the one image the plugin, both front ends and the suites link | landed |
+| F4 | Product library | `vn::MeshStudioKit` is the one image the plugin, both front ends and the suites link | landed |
 | F5 | Content plugin | registers the document type, openers, view, panels, ribbon, Backstage and commands | landed |
 | F6 | Shell contributions | ribbon tab by id, Backstage pages by role and provider | landed |
 | F7 | Document session | the document type owns source, save, undo and a refusing close; the reference implements open, change, dirty and export today | partial |
@@ -279,8 +289,8 @@ src/apps/<id>/
 
 ### 3.4 F4 Product library
 
-- **Behaviour**: `vn::MeshStudioCore` holds the operations and `ModelDocument`; the content plugin and the front ends
-  link it, and `test_meshstudio` links it without a window.
+- **Behaviour**: `vn::MeshStudioKit` holds the algorithms; the content plugin and the front ends link it, and
+  `test_meshstudio` links it without a window (and without the document layer, which the plugin owns).
 - **Constraints**: `C4`.
 - **Requirements**: `R4`.
 - **Acceptance**: `T6`.
@@ -378,13 +388,13 @@ src/apps/<id>/
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `vn_begin_product` | states the product id once for a product root | inherited by its subtree |
+| `vn_begin_product` | states the product id once for a product root, and `PACKAGE <Name>` names the package it publishes | inherited by its subtree; the package is finished at the end of the root |
 | `vn_add_product` | builds GUI or console front end from the inherited id | subsystem, executable name, install rule |
 | `vn_add_plugin` | builds and installs a content plugin; returns the target `vn_plugin_<short_name>` | product root inherited from `vn_begin_product`; the module file keeps `<short_name>` |
 
 ### 4.3 The reference product's own interfaces
 
-The product-specific interfaces (`MeshStudioCore`, `MeshStudioPlugin`, `installMeshStudioRibbon`,
+The product-specific interfaces (`MeshStudioKit`, `MeshStudioPlugin`, `installMeshStudioRibbon`,
 `installMeshStudioBackstage`, `ModelDocument`, `StructurePanel`) are stated in `meshstudio.md` §4. This page states only
 what every product has, so one product's vocabulary never becomes part of the template.
 
@@ -397,8 +407,14 @@ what every product has, so one product's vocabulary never becomes part of the te
   app-support unit.
 - `C2` A product id is read from the build (`apps::kProductId`), never written as a literal in a front end.
 - `C3` A GUI product declares `Render`; a console product declares no capability. The leaf adds `Widgets`.
-- `C4` A product library is not a framework SDK module: in-tree headers, no install of headers, `VN_HOST_SHIPPED`, and
-  a dependency set of base modules only (no GUI type in its headers).
+- `C4` A product library is not a framework SDK module: it never joins `VineTargets`, `VN_HOST_SHIPPED`, and a
+  dependency set of base modules only (no GUI type in its headers). When it has out-of-tree consumers, the PRODUCT
+  publishes one package: `vn_begin_product(<id> PACKAGE <Name>)` names it, every library of the product joins
+  `<id>Targets`, and the package is finished at the end of the product root (`find_package(<Name>)`; headers under
+  `sdk/`, installed into `include/`, exported as `vn::<Name>` under `lib/cmake/<Name>/`, with an ABI constant in each
+  library's global header - `MeshStudio` is the worked example).
+  `vn_add_library` reads that scope from the directory (the product root `vn_begin_product` opened), so the call site
+  never states it a second time.
 - `C5` The document type, the openers and the commands are registered in every host; GUI contributions are created only
   when the process declares the capability they need.
 - `C6` A view that creates a render control needs `Widgets` and `Render`; a panel, a ribbon tab and a Backstage page
@@ -575,7 +591,7 @@ is the second consumer that keeps the shared unit honest.
   build facts and about defaults.
 - `src/apps/common/vine/apps/ProductRun.hpp`, `src/apps/common/src/ProductRun.cpp`: the standard GUI and console boot.
 - `src/apps/meshstudio/gui/main.cpp`, `src/apps/meshstudio/cli/main.cpp`: the reference declarations.
-- `src/apps/meshstudio/core/`, `src/apps/meshstudio/plugins/meshstudio/`: the reference library and content plugin.
+- `src/apps/meshstudio/kit/`, `src/apps/meshstudio/plugins/meshstudio/`: the reference library and content plugin.
 - `src/apps/vntest/`: the second consumer of the shared unit.
 - `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake`: the product and plugin build contract.
 - `tests/test_meshstudio/`, `tests/test_gui/`, `tests/test_cli/`: the three test seams.

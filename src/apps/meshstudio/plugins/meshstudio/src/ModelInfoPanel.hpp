@@ -14,7 +14,8 @@
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Control.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+
+#include "ModelDocument.hpp"
 
 namespace vn::meshstudio
 {

@@ -2,8 +2,8 @@
 
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
 
+#include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 
 namespace vn::meshstudio

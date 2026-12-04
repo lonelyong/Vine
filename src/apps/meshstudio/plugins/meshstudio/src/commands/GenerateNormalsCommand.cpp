@@ -1,10 +1,10 @@
 #include "GenerateNormalsCommand.hpp"
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
+#include "ModelDocument.hpp"
 
 namespace vn::meshstudio
 {
@@ -57,12 +57,12 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
-    ops::NormalsOptions options;
+    kit::NormalsOptions options;
     if (const auto mode = context->arguments().value<vn::String>(u8"mode"); mode.has_value()) {
         options.smooth = mode->as_std_u8str() != u8"flat";
     }
 
-    const ops::OperationResult result = ops::generateNormals(*document->model(), options);
+    const kit::OperationResult result = kit::generateNormals(*document->model(), options);
     if (!result.implemented) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
     }

@@ -1,10 +1,10 @@
 #include "SimplifyCommand.hpp"
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
+#include "ModelDocument.hpp"
 
 namespace vn::meshstudio
 {
@@ -56,7 +56,7 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
-    ops::SimplifyOptions options;
+    kit::SimplifyOptions options;
     if (const auto ratio = context->arguments().value<double>(u8"ratio"); ratio.has_value()) {
         options.ratio = *ratio;
     }
@@ -65,7 +65,7 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
                                            vn::appfw::translate("meshstudio", "The triangle ratio must be in (0, 1]"));
     }
 
-    const ops::OperationResult result = ops::simplify(*document->model(), options);
+    const kit::OperationResult result = kit::simplify(*document->model(), options);
     if (!result.implemented) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
     }

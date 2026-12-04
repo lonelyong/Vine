@@ -54,6 +54,9 @@ inline std::size_t meshTriangleCount(const vn::models::Mesh& mesh)
  *
  * 类型 id 是 `"model"`（kTypeId）：查看器**一种文档类型吃多种载荷**（内存网格 / 磁盘上的网格文件）。编辑器要
  * 把 mesh 与 b-rep 分成两个类型（操作逻辑不同），那只是登记方式不同 —— 框架不需要为这两种应用分叉。
+ *
+ * 来源（`Document::source()`）由打开器在构造时写进来：文档只**保存**它，不解释它；重读（`reload_document`）与将来的
+ * save 都按同一个来源走，所以文档里没有第二份“原始模型”（见 meshstudio-reload.md 2.2）。
  */
 class ModelDocument : public vn::appfw::Document {
   public:
@@ -75,6 +78,23 @@ class ModelDocument : public vn::appfw::Document {
       , model_(std::move(model))
     {
         count(model_.get(), vertices_, triangles_, parts_);
+    }
+
+    /**
+     * @brief 造一份**从某个来源读出来**的模型文档（文件那条路）。
+     *
+     * @details
+     * - 来源是框架的值（scheme + 地址）：打开器知道东西在哪，所以它把位置写成来源；文档只保存，不解释。
+     * - 记下来源是“重读这份内容”和将来 save 的唯一答案，`export` 与编辑都不改它（meshstudio-reload.md 2.2 / C4）。
+     *
+     * @param name   显示名（文件打开时是文件名）。
+     * @param source 来源；无效的来源（空 scheme）表示“没有东西可以写回”，也就是一份无来源文档。
+     * @param model  解析好的模型；可以为空（“空模型”）。
+     */
+    ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::intrusive_ptr<vn::models::Model> model)
+      : ModelDocument(std::move(name), std::move(model))
+    {
+        setSource(std::move(source));
     }
 
     /**
@@ -215,6 +235,24 @@ class ModelDocument : public vn::appfw::Document {
     {
         model_ = std::move(model);
         commitChange();
+    }
+
+    /**
+     * @brief 装上“来源刚读出来的内容”：接管所有权、重算规模、清脏、发一次 changed()。
+     *
+     * @details
+     * - 与 replaceModel() 相对：那个是一次**编辑**（标脏），这个是内容等于来源（清脏）；来源本身不变。
+     * - 一次广播：视图与面板看到的新内容与 `isDirty() == false` 是同一时刻的事实，不存在“新内容 + 仍然脏”的中间态。
+     * - 不是编辑，所以不产生历史条目；undo 落地后由调用方清栈（meshstudio-reload.md 2.5 / C6）。
+     *
+     * @param model 来源读出来的模型；可以为空（“来源现在读出来是空模型”）。
+     */
+    void adoptSourceModel(vn::intrusive_ptr<vn::models::Model> model)
+    {
+        model_ = std::move(model);
+        count(model_.get(), vertices_, triangles_, parts_);
+        dirty_ = false;
+        changed.trigger(*this);
     }
 
   private:

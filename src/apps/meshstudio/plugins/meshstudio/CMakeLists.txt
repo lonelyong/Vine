@@ -9,8 +9,9 @@ vn_add_plugin(MESHSTUDIO_TARGET meshstudio)
 
 # The plugin registers what makes this product a product - the document type, the openers, the view, the panels and
 # the ribbon - and declares the commands (src/commands/) that give the GUI and meshstudio-cli the same entry points.
-# The business they call (the mesh operations and ModelDocument) is the product library vn::MeshStudioCore, so an
-# algorithm exists once and the plugin states registration rather than geometry.
+# The algorithms they call are vn::MeshStudioKit; the document those algorithms transform (ModelDocument) is this
+# plugin's own header, because nothing outside the plugin needs a document type - so an algorithm exists once and the
+# plugin states registration rather than geometry.
 
 set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
     AUTOMOC ON
@@ -22,7 +23,7 @@ set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
 # icons and commands stay in app_shell: a shading mode is a base capability of any view with a 3D area, not a
 # meshstudio feature).
 
-# vn::MeshStudioCore: the product's business - the operations the commands run and the document they transform.
+# vn::MeshStudioKit: the algorithms the commands run; the document they transform is this plugin's own header.
 # vn::Appfw: the plugin base, the document surface (Document / DocumentManager) and the dock panel API (Control).
 # vn::Geom: the mesh a model document holds. TriangleMesh is where the two numbers the info panel shows
 #               come from (vertexCount / triangleCount) - not a re-count of something we built ourselves.
@@ -31,7 +32,7 @@ set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
 # vn::MeshIO: MeshLoader, for the opener that reads a mesh file (the "parsed from disk" half of the payload story).
 # vn::Logging: VN_LOGW for the "opener refused" paths.
 # No ImageIO/System here, so the RPATH note in VinePluginHelper.cmake has nothing to catch.
-target_link_libraries(${MESHSTUDIO_TARGET} PRIVATE vn::MeshStudioCore vn::Appfw vn::Geom vn::Models vn::Graphics
+target_link_libraries(${MESHSTUDIO_TARGET} PRIVATE vn::MeshStudioKit vn::Appfw vn::Geom vn::Models vn::Graphics
     vn::Logging vn::MeshIO Qt6::Core Qt6::Gui Qt6::Widgets)
 
 # The plugin's own UI text: res/translations/meshstudio_<locale>.ts, compiled into :/i18n/meshstudio_<locale>.qm.

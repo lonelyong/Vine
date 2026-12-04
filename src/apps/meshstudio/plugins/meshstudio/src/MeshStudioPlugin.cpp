@@ -12,11 +12,11 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/logging/Log.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
 
 #include "MeshFileOpener.hpp"
 #include "MeshStudioBackstage.hpp"
 #include "MeshStudioRibbon.hpp"
+#include "ModelDocument.hpp"
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
@@ -78,6 +78,7 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
         backstage_pages_.open.reset();
         backstage_pages_.export_page.reset();
         backstage_pages_.open_item.reset();
+        backstage_pages_.reload_item.reset();
         backstage_pages_.export_item.reset();
     }
 }
@@ -122,7 +123,9 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
           // 怎么读、补不补法线，都在这里（header-only，所以用例可以直接拿同一段代码验）。
           return openMeshPayload(payload);
       },
-      .source_scheme = u8"memory",
+      // No `source_scheme`: a memory payload is not a location, so the document it builds records no source and
+      // cannot be reloaded (`meshstudio-reload.md` 3.3). The field states what THIS opener puts in
+      // DocumentSource::scheme, and this one puts nothing.
     });
 
     documents->registerOpener<MeshFilePayload>({

@@ -1,0 +1,370 @@
+# Mesh Studio — reloading the current document from its source
+
+> **Status**: implemented
+> **Last verified**: 2026-12-04
+> **Scope**: how the product discards a document's edits by reading its source again: the source record the
+> document needs, the one reading rule reload shares with `open_mesh`, what a successful and a failed reload do to
+> the document, and where the action lives in the GUI. It excludes save and undo (`M5`), a prompt before a
+> destructive action, file watching, and importing another document (`M12`).
+> **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `MeshFileOpener.hpp`,
+> `OpenMeshPathCommand.cpp`, `MeshStudioBackstage.cpp`, `ModelRenderView.hpp`, `Command.hpp`,
+> `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
+> **Backlog**: `../backlog/meshstudio.md` (`M5` shares the source record).
+
+## 1. Overview
+
+### 1.1 Problem and background
+
+A model opened from a file is edited in memory: `simplify`, `generate_normals`, `delete_triangles` and `merge`
+rewrite the document's model and mark the document dirty (`meshstudio.md` 2.3). The product has no `save` (`M5`)
+and no undo, so the only ways back to the file today are to close the document and open it again, or to export a
+copy and open that. Both change what the user is working on: a new tab, a new view, a camera that resets to the
+whole model, and - for a dirty document - a close the framework will soon refuse (`M5`).
+
+Every editor has the missing action under a name of its own: Revert in Photoshop, Blender, GIMP and FreeCAD;
+Revert File in Visual Studio Code; Reload in mesh tools. Their shape is the same:
+
+| Tool | Action | What it reads | Unsaved edits |
+| --- | --- | --- | --- |
+| Photoshop | File - Revert | the saved file | warned, then discarded; history cleared |
+| Blender | File - Revert | the file on disk | warned, then discarded; undo cleared |
+| GIMP | Image - Revert | the file on disk | warned, then discarded |
+| Visual Studio Code | File - Revert File | the file on disk | warned, then discarded |
+| FreeCAD | File - Revert | the document file | warned, then discarded |
+
+The common part is the important one: **none of them keeps a second pristine copy of the document in memory.**
+The file is the original; "revert" means "read it again". That is also the only shape that picks up a file that
+changed outside the application (a re-export from CAD, a colleague's edit).
+
+The framework already has half the vocabulary. `appfw::Document::source()` is "where this document came from and
+where `save()` writes it back" (`appfw-document-model.md` 3.1.4), but `ModelDocument` records nothing, so a model
+document cannot say what to read again.
+
+### 1.2 Goals
+
+- Discard the current document's edits and make its content equal to the file it was opened from, in the SAME
+  document: same tab, same view, same camera.
+- Read the file through the rule `open_mesh` already uses, so a reloaded document and a freshly opened one hold
+  the same model (normals filled, non-triangle sources refused).
+- Leave the document untouched when the file cannot be read.
+- Offer the action to the GUI and the console as ONE command (the product's rule, `meshstudio.md` 2.10).
+
+### 1.3 Non-goals
+
+- No `save` (`M5`) and no undo. Reload writes nothing and keeps no history.
+- No in-memory pristine copy of the model (`D1`).
+- No prompt before the action in this round (`D3`), and no file watcher that reloads by itself.
+- No "reload another document" and no "append another file" (`M12`).
+- No change to `canClose()`: recording a source must not make a dirty document unclosable while `save` does not
+  exist (`N3`).
+
+### 1.4 Conclusion in one sentence
+
+**Reload installs a model the opener just read from the document's own source into the same document, in one
+broadcast, and leaves the document clean; the document keeps no copy of the model, because the file is the
+original.**
+
+## 2. Design Points
+
+### 2.1 Reload replaces the content of the SAME document
+
+- **What**: the command resolves the current model document and replaces its `models::Model` with a model read
+  from the document's source. The document object, its tab, its view and its camera survive; only the content
+  changes, through the one broadcast every other content change uses (`ModelDocument::changed`).
+- **Why**: `G1`, `G3`, `G4` - the user asked to reset *this* document. Close-then-open (`D2`) is a different
+  action: it destroys the document and its view and creates another, which the tab strip shows as a new tab and
+  the view shows as the default camera. One request, one answer.
+- **Boundary**: the model and nothing else. The title, the source and the document identity are unchanged.
+
+### 2.2 The original is the source; the document keeps no copy
+
+- **What**: the opener that built the document records where it read it
+  (`DocumentSource{ u8"file", <UTF-8 path> }`) and nothing else does. The document then holds ONE model, the one
+  being edited; a reload holds the new model only between reading it and adopting it.
+- **Why**: `G1`, `G10`, `G14` - the file is the original, so a copy in memory is a second answer to "what the
+  document was" with no reader the file cannot serve. It is also the expensive answer: a model is O(vertices) and
+  the copy would last the whole session. And it is unsound today: `generate_normals --mode smooth` mutates a mesh
+  in place (`kit/src/Normals.cpp`), so a shared "pristine" mesh would rot under the first smooth re-author. `G14`
+  settles it: a copy kept so that "reload is faster" is a boundary drawn by cost, and a reload is a click.
+- **Boundary**: the source is the framework's value - the opener builds the address, the document stores it, and
+  neither interprets the other half. The transient model belongs to the command until `adoptSourceModel()` takes
+  it.
+
+### 2.3 One reading rule, and its failure travels with it
+
+- **What**: the file opener is split into `readModelFile(path)` and the document that names it. `readModelFile()`
+  runs `kit::loadModel`, refuses a model with no triangle entry, fills missing normals, and answers
+  `ModelFileRead{ model, reason }`: the model, or the sentence that says why there is none.
+  `openMeshFilePayload()` logs that reason and returns null; `reload_document` puts it in its `Failed` result.
+- **Why**: `G1`, `G4`, `G6`, `G7` - "what a model file becomes" is one rule, so a reload cannot drift from an
+  open the day the opener learns a new refusal (the same defect the two openers already had once,
+  `meshstudio.md` 3.8). The reason travels because the caller has to show it: a failure that exists only in the
+  log is not a stated failure mode, and `vn::io::Result` carries an `IoError` with no sentence while "holds no
+  triangle mesh" is a product refusal with no `IoError` class - so the read answers with the sentence instead of
+  stretching the enum.
+- **Boundary**: `readModelFile()` knows files and models; it knows no document, view or command. The normal fill
+  stays `kit::smoothNormals()` - the reader decides WHEN, not HOW.
+
+### 2.4 A failed reload changes nothing
+
+- **What**: reload reads first and installs second. If the read fails (file gone, unreadable, no triangle mesh)
+  the command answers `Failed` with the reader's reason, and the document keeps its model, its dirty flag and its
+  source.
+- **Why**: `G10`, `G11` - a failed action must not destroy what it was asked to replace; "reload" on a file a
+  colleague deleted must not empty the editor.
+- **Boundary**: the command reports the refusal; there is no fallback copy to fall back to (2.2).
+
+### 2.5 A successful reload makes the document equal to its source, in one broadcast
+
+- **What**: `ModelDocument::adoptSourceModel(model)` takes the model the source produced, recounts, clears the
+  dirty flag and triggers `changed` once. It sits beside `replaceModel()` (an edit, which marks dirty) as the
+  other way content arrives. A reload is not an edit: no history entry, and once `M5` has a history, reload clears
+  it.
+- **Why**: `G1`, `G4` - "content now equals the source" is one fact and is announced as one; `replaceModel()` +
+  `markClean()` would publish a `changed` whose content is new while `isDirty()` still says true. The verb names
+  the ORIGIN of the content rather than the action, because origin is what the flag records.
+- **Boundary**: `save` (`M5`) clears dirty WITHOUT changing content - the reverse operation - so it gets its own
+  verb; the two are not one function with a parameter.
+
+### 2.6 The action is a command, and the entry binds it
+
+- **What**: `reload_document` declares `document_types = { ModelDocument::kTypeId }` and no parameters. Its
+  availability is "a model document", not "a dirty one": a clean document still reloads, because the file may
+  have changed. The Backstage's Open page gains one entry bound to it.
+- **Why**: `G4`, `G6`, `G8` - a command is the one surface both front ends share, and an item bound to a command
+  name inherits enablement, tooltip and the refusal reason (`meshstudio.md` 2.10). `reload_document` follows the
+  shell's own document verbs (`close_document`, `switch_document`); the read side of the file pair is the Open
+  page, as the write side is the Export page, and a page created for one entry would be navigation without a
+  reason.
+- **Boundary**: the GUI entry carries no logic. The refusal reasons (no document, no readable source) are the
+  command's and reach the user through the binding and the result.
+
+## 3. Features
+
+### 3.1 Feature index
+
+| # | Feature | Behaviour | Status |
+| --- | --- | --- | --- |
+| F1 | Reload from the source | `reload_document` re-reads the current document's source and installs the model in the same document; a failure leaves it untouched | implemented |
+| F2 | The document records its source | the file opener stores `DocumentSource{u8"file", <path>}`; the memory opener stores none and no longer claims a source scheme | implemented |
+
+### 3.2 F1 Reload from the source
+
+- **Behaviour**: `reload_document` (group `Model`, `document_types = { "model" }`) resolves the target document
+  and reads `source()`. A source this reader cannot open - none, or a scheme other than `file` - answers
+  `NotApplicable` naming it. `readModelFile()` then supplies either the model, which `adoptSourceModel()` installs
+  (`Success`), or the reason (`Failed`, document unchanged).
+- **Constraints**: `C1`, `C2`, `C3`, `C6`.
+- **Requirements**: `R1`, `R2`, `R3`, `R4`.
+- **Acceptance**: `T1`, `T2`, `T3`, `T4`, `T5`, `T6`.
+- **Caveats**: `P1`, `P2`, `P3`, `P4`, `P5`.
+
+### 3.3 F2 The document records its source
+
+- **Behaviour**: `ModelDocument` takes a `DocumentSource` when it is built from a file and passes it to
+  `Document::setSource()`. The address is the UTF-8 spelling of the path (`path.u8string()`), unnormalized, so
+  the same bytes turn back into the path. A document built from a memory payload has no source, and its opener's
+  registration therefore declares no `source_scheme`: that field states the scheme the opener puts in
+  `DocumentSource::scheme` (`DocumentManager.hpp`). The title stays the file name the opener chose; `export`
+  never changes the source.
+- **Constraints**: `C4`, `C5`.
+- **Requirements**: `R5`.
+- **Acceptance**: `T7`.
+- **Caveats**: `P3`, `P6`.
+
+## 4. Public Interface
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `Document` | `source()`, `save()`, protected `setSource()` | a source is a value; an invalid one means "nothing to write back" |
+| `DocumentSource` | `{scheme, address}`, comparable, `valid()` | the opener builds it; the framework never interprets it |
+| `ModelDocument` | the content owner: `model()`, `commitChange()`, `replaceModel()`, `adoptSourceModel()`, `changed` | records the source at construction; `adoptSourceModel()` is the one "content from the source" verb |
+| `MeshFilePayload` | a file path; the opener reads it | the payload of the only file door |
+| `openMeshFilePayload` | payload to document, or null | the opener's rule; reload calls the same reader |
+| `MeshStudioBackstage` | the product's Backstage pages (`Open`, `Export`) | the Open page gains the reload entry |
+| `addBackstageCommand` | one command-bound entry unless the policy hides the command | the entry owns no logic |
+
+The surface this design adds:
+
+```
+// vn::meshstudio::ModelDocument  (the plugin's own header, ModelDocument.hpp)
+ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::intrusive_ptr<vn::models::Model> model);
+void adoptSourceModel(vn::intrusive_ptr<vn::models::Model> model);  // content = the source's; clean; one changed()
+
+// vn::meshstudio  (the product plugin, MeshFileOpener.hpp)
+struct ModelFileRead {
+    vn::intrusive_ptr<vn::models::Model> model;   // null when the read was refused
+    vn::String                           reason;  // why it was refused; empty when model is set
+};
+ModelFileRead readModelFile(const std::filesystem::path& path);
+
+// vn::meshstudio::ReloadDocumentCommand  (the product plugin, commands/)
+// name u8"reload_document"; group "Model"; document_types = { ModelDocument::kTypeId }; no parameters
+```
+
+## 5. Constraints, Requirements and Invariants
+
+### 5.1 Constraints
+
+- `C1` `reload_document` acts on `CommandExecutionContext::target()`, declares the model document type, and
+  never takes a path parameter.
+- `C2` Reload reads through `readModelFile()`; it does not call `MeshLoader` itself.
+- `C3` A failed read leaves the model, the dirty flag and the source unchanged, and answers `Failed` with the
+  reader's reason.
+- `C4` The source is set once, by the opener that built the document; `export` never changes it; a
+  registration's `source_scheme` states only what its opener actually puts in `DocumentSource::scheme`.
+- `C5` Recording a source does not change `canClose()` while `save` does not exist.
+- `C6` `adoptSourceModel()` is the only "content from the source" entry: one recount, clean, one `changed`
+  trigger; a reload creates no history entry and clears an existing one (`M5`).
+
+### 5.2 Requirements
+
+- `R1` A source this reader cannot open - none, or a scheme other than `file` - answers `NotApplicable` and names
+  it.
+- `R2` A successful reload leaves vertex, triangle and part counts equal to those of the same file freshly
+  opened.
+- `R3` A successful reload leaves the document clean.
+- `R4` A failed reload answers `Failed`, and the document still holds the model it held before the call.
+- `R5` A file-opened document's `source()` reports scheme `file` and an address that round-trips to the path the
+  opener read; a memory-opened document's source is invalid, and the type's listed `source_schemes` holds `file`
+  only.
+
+### 5.3 Invariants
+
+- `N1` The document keeps one model: no second copy of the loaded content.
+- `N2` The model a document holds is one the opener could have produced: the same normal fill and the same
+  triangle-entry refusal as an open.
+- `N3` A dirty document with a source still closes freely until `M5` lands.
+- `N4` A reload is not an edit: it sets no dirty flag and creates no history entry.
+- `N5` The content a reload installs is the file's CURRENT content, not the content at open time.
+
+## 6. Caveats and Traps
+
+### 6.1 P1 The file is gone or unreadable
+
+- **How it fails**: reload answers `Failed`; an implementation that replaced the model before reading would leave
+  an empty document.
+- **How to detect it**: delete the file, call reload, check the counts and the dirty flag.
+- **How to prevent it**: read first, install second (`C3`); a test asserts the document is unchanged after a
+  failed call.
+
+### 6.2 P2 The source is the OPEN, not the last export
+
+- **How it fails**: two expectations of one value. A file that changed on disk is what reload reads (that is the
+  feature); a user who exports to `out.stl` and then reloads gets the opened file, not `out.stl`.
+- **How to detect it**: overwrite the file between an open and a reload, and the counts follow the file; export
+  to a second path and reload, and the counts do not.
+- **How to prevent it**: one rule for both halves - `export` is serialization and never touches the source
+  (`meshstudio.md` 2.4); save-as (`M5`) is what moves a source, and reload then follows it. The entry's label
+  says "from source".
+
+### 6.3 P3 A memory-opened document cannot reload
+
+- **How it fails**: `open_test_model` builds a payload, not a location, so there is nothing to read; the command
+  answers `NotApplicable` and a user may read that as "broken".
+- **How to detect it**: reload on the test-model document answers `NotApplicable` naming the missing source.
+- **How to prevent it**: the message says the document was not opened from a file (`R1`); a producer that wants
+  reloadable content writes a file and opens it.
+
+### 6.4 P4 View state is addressed by index
+
+- **How it fails**: a reloaded file may have a different node tree; the view keeps the part index and the hidden
+  set, so a different part can appear selected or hidden, while the triangle selection is always cleared on a
+  content change.
+- **How to detect it**: reload a file whose parts a re-export reordered; the highlighted part changes.
+- **How to prevent it**: this is the existing rule for content changes (`meshstudio.md` `C12`;
+  `meshstudio-editing.md` `C3`), and the view already clears a selection whose part disappeared. Reload adds no
+  second rule; a user who cares re-picks.
+
+### 6.5 P5 A big file blocks the dispatching thread
+
+- **How it fails**: it does not fail; it freezes the window for as long as the read takes, exactly like
+  `open_mesh`.
+- **How to detect it**: the open and the reload of the same file take the same time.
+- **How to prevent it**: no reload-specific fix. The read moves off the thread in ONE change for both doors (the
+  "fix the cause" rule), when a measurement says it must.
+
+### 6.6 P6 Recording a source can trap a dirty document
+
+- **How it fails**: if `canClose()` started refusing a dirty document as soon as a source exists, the document
+  could not be saved (no `save`) and could not be closed - the user is trapped.
+- **How to detect it**: edit a file-opened document and close it.
+- **How to prevent it**: `C5` - the source record stays inert until `M5` adds `save` and the close refusal
+  together.
+
+## 7. Rejected Options
+
+| # | Option | Why not | ADR |
+| --- | --- | --- | --- |
+| D1 | Keep the loaded model in memory and restore it on reload | a second answer to "what was the original" (stale after a save, and unsound while smooth normals still mutate a mesh in place), priced O(vertices) for the session (`G1`, `G10`, `G14`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
+| D2 | Close the document and open the source again | a new document, tab and view, a camera that resets, and a close a dirty document will soon refuse - and the user asked to reset this document (`G3`, `G4`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
+| D3 | Ask "discard the edits?" before running | the close path of `M5` asks a THREE-way question (save / discard / cancel), so a two-way prompt invented here would be replaced by it; the product discards without a prompt today (`meshstudio.md` `N5`), and the entry's label states the consequence (`G6`, `G8`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
+| D4 | A `--force` / `--confirm` parameter | a grammar for a presentation question, asked even when the document is clean, and it makes a script spell its intent twice (`G4`, `G8`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
+| D5 | Restore the oldest undo snapshot (the `M5` stack) | bounded, shared-mesh (so it depends on the replace-only rule), blind to a changed file, and it is undo - "take back N edits" - not reload (`G1`, `G10`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
+
+## 8. Tests and Acceptance
+
+| # | Criterion | Test case / command |
+| --- | --- | --- |
+| T1 | Open, edit, reload: the counts and the dirty flag match a fresh open, and `changed` fired exactly once | `MeshStudioTest.AReloadedDocumentMatchesTheFileItWasOpenedFrom` |
+| T2 | Reload after the file was overwritten picks up the new content | `MeshStudioTest.AReloadSeesAFileThatChangedOnDisk` |
+| T3 | A failed reload answers `Failed` and leaves the model and the dirty flag unchanged | `MeshStudioTest.AFailedReloadLeavesTheDocumentAsItWas` |
+| T4 | A document without a source answers `NotApplicable` with a reason | `MeshStudioTest.ReloadWithoutASourceIsNotApplicable` |
+| T5 | Reload after `export` to another path still reads the opened path | `MeshStudioTest.ExportDoesNotMoveTheSource` |
+| T6 | The Backstage Open page carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document) | `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries`, `MeshStudioBackstageTest.AHiddenEntryLeavesThePageHoldingTheOther` |
+| T7 | The file opener records `file` + the path; the memory opener records nothing, and the type lists `file` only | `MeshStudioTest.AFileDocumentRecordsItsSource` |
+
+## 9. Status and Evolution
+
+### 9.1 Current status
+
+Implemented (2026-12-04). The file opener records `DocumentSource{u8"file", <UTF-8 path>}`, the memory opener
+records none, `readModelFile()` is the one reading rule `open_mesh` and `reload_document` share,
+`ModelDocument::adoptSourceModel()` is the one clean install, and the Backstage Open page carries the
+command-bound reload entry. `ModelDocument::canClose()` still accepts every document, so the source record stays
+inert until `M5`.
+
+### 9.2 Known gaps and backlog
+
+- `save` and undo (`M5`) read the same source and clear the same dirty flag; `M5` writes back through the source
+  the document already has, and clears dirty with the reverse verb of `adoptSourceModel()`.
+- No prompt before discarding edits (`D3`): when `M5` adds the close prompt, the one prompt seam is designed there
+  and reload reuses it.
+- No file watcher: reload is explicit.
+- The read still runs on the dispatching thread (`P5`), exactly like `open_mesh`; both move together when a
+  measurement says they must.
+
+### 9.3 Compatibility and migration
+
+Everything here is in-tree product code, and `vn::MeshStudioKit` states no compatibility promise
+(`meshstudio.md` 2.11). `ModelDocument` gained a source-bearing constructor (the two existing constructors are
+unchanged); its callers are the opener and the suites. `readModelFile()` is a new free function in the plugin's
+header, and `reload_document` a new command. No framework type changes; no plugin ABI change. One observable
+metadata change: the model type's listed `source_schemes` became `file` only, because the memory opener builds a
+document with no source and `source_scheme` states what the opener puts in `DocumentSource::scheme`.
+
+## 10. References
+
+### 10.1 Code
+
+- `src/fw/appfw/sdk/vine/appfw/Document.hpp`
+- `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/ModelDocument.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshFileOpener.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/OpenMeshPathCommand.cpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`
+
+### 10.2 Documents and ADRs
+
+- `meshstudio.md` 2.3 / 2.4 / 2.10 / 9.2
+- `meshstudio-editing.md` 2.2
+- `appfw-document-model.md` 3.1.4 / 6.1
+- `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md`
+- `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4
+
+### 10.3 External Sources
+
+- Adobe Photoshop (File - Revert), Blender (File - Revert), GIMP (Image - Revert), FreeCAD (File - Revert),
+  Visual Studio Code (File - Revert File): each re-reads the source, warns when there are unsaved changes, and
+  discards the edit history.

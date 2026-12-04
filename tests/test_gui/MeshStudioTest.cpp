@@ -40,7 +40,8 @@
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/meshio/MeshFormat.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
@@ -49,10 +50,12 @@
 #include <vine/window/MouseButton.hpp>
 
 #include "MeshFileOpener.hpp"
+#include "ModelDocument.hpp"
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
+#include "commands/ReloadDocumentCommand.hpp"
 
 namespace
 {
@@ -148,6 +151,49 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String
         documents.setCurrent(document);
     }
     return document;
+}
+
+/**
+ * @brief 用插件自己的文件打开器开一份文档，并把它设为当前（命令按目标解析文档）。
+ */
+vn::meshstudio::ModelDocument* openModelFile(vn::appfw::DocumentManager& documents, const std::filesystem::path& path)
+{
+    vn::meshstudio::MeshFilePayload payload;
+    payload.file_path = path;
+
+    auto* document = dynamic_cast<vn::meshstudio::ModelDocument*>(documents.open(&payload));
+    if (document != nullptr) {
+        documents.setCurrent(document);
+    }
+    return document;
+}
+
+/**
+ * @brief 把一份 12 个三角形的盒子写成 STL：用来制造“文件在磁盘上变了”。
+ */
+void writeBoxStlFile(const std::filesystem::path& path)
+{
+    vn::models::Model        model;
+    vn::models::Model::Node  node;
+    node.name   = u8"box";
+    node.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = vn::meshstudio::makeBoxMesh();
+    model.setNodes({ std::move(node) });
+    model.setMeshes({ std::move(entry) });
+    model.setRoot(0U);
+
+    ASSERT_EQ(vn::meshstudio::kit::exportModel(model, path, vn::meshio::MeshFormat::Stl, false), vn::io::IoError::Ok);
+}
+
+/**
+ * @brief 跑 reload_document：目标只给文档，命令的声明也只需要文档。
+ */
+vn::appfw::CommandResult reloadDocument(vn::appfw::CommandManager& commands, vn::appfw::Document* document)
+{
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    return commands.executeCommandAndWait(vn::String(u8"reload_document"), target);
 }
 
 /**
@@ -1415,4 +1461,194 @@ TEST(MeshStudioTest, FramingAPartAimsTheCameraAtItsBox)
 
     // 对准一个空选择对应的索引也拒绝（同样是"没有那个部件"）。
     EXPECT_FALSE(view->frameNode(vn::meshstudio::ModelRenderView::kNoNode));
+}
+
+TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
+{
+    // 重读装回**同一份文档**：内容回到文件，文档变干净，并且只广播一次 —— 视图与面板不会看到“新内容 + 仍然脏”。
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_same.stl";
+    vn::meshstudio::writeTriangleStlFile(path);
+
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerMeshFileOpener(documents));
+
+    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    ASSERT_NE(document, nullptr);
+    ASSERT_EQ(document->triangleCount(), 1U);
+    ASSERT_EQ(document->partCount(), 1U);
+    const vn::models::Model* const before_model = document->model();
+    ASSERT_NE(before_model, nullptr);
+
+    int        changed    = 0;
+    const auto connection = document->changed.connect([&changed](vn::meshstudio::ModelDocument&) { ++changed; });
+
+    // 一次编辑（按命令的规矩标脏；几何变不变不影响脏标记这个事实）。
+    document->commitChange();
+    ASSERT_TRUE(document->isDirty());
+    ASSERT_EQ(changed, 1);
+    changed = 0;
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+
+    const auto result = reloadDocument(commands, document);
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(changed, 1) << "一个内容事实只广播一次";
+    EXPECT_FALSE(document->isDirty()) << "内容等于来源，文档是干净的";
+    EXPECT_EQ(document->triangleCount(), 1U);
+    EXPECT_EQ(document->partCount(), 1U);
+    EXPECT_NE(document->model(), before_model) << "装上的是刚读出来的那份模型";
+
+    std::filesystem::remove(path);
+}
+
+TEST(MeshStudioTest, AReloadSeesAFileThatChangedOnDisk)
+{
+    // 重读读的是文件**现在**的内容，不是打开时的快照（没有内存里的“原始副本”，meshstudio-reload.md D1）。
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_changed.stl";
+    vn::meshstudio::writeTriangleStlFile(path);
+
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerMeshFileOpener(documents));
+    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    ASSERT_NE(document, nullptr);
+    ASSERT_EQ(document->triangleCount(), 1U);
+
+    // 别人（或另一个程序）把文件改了：12 个三角形。
+    writeBoxStlFile(path);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+
+    const auto result = reloadDocument(commands, document);
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(document->triangleCount(), 12U) << "读的是磁盘上的当前内容";
+
+    std::filesystem::remove(path);
+}
+
+TEST(MeshStudioTest, AFailedReloadLeavesTheDocumentAsItWas)
+{
+    // 先读后装：文件没了，重读失败，文档里的模型、脏标记和来源一个都不动 —— 失败不毁掉要求它替换的东西。
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_missing.stl";
+    vn::meshstudio::writeTriangleStlFile(path);
+
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerMeshFileOpener(documents));
+    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    ASSERT_NE(document, nullptr);
+    document->commitChange();
+    ASSERT_TRUE(document->isDirty());
+
+    const vn::models::Model* const before_model     = document->model();
+    const std::size_t              before_vertices  = document->vertexCount();
+    const std::size_t              before_triangles = document->triangleCount();
+    const vn::appfw::DocumentSource before_source   = document->source();
+
+    std::filesystem::remove(path);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+
+    const auto result = reloadDocument(commands, document);
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_FALSE(result.message().empty()) << "失败原因随结果走，而不是只落在日志里";
+    EXPECT_EQ(document->model(), before_model) << "读失败不碰文档";
+    EXPECT_EQ(document->vertexCount(), before_vertices);
+    EXPECT_EQ(document->triangleCount(), before_triangles);
+    EXPECT_TRUE(document->isDirty()) << "失败不改变脏标记";
+    EXPECT_EQ(document->source(), before_source) << "失败不改变来源";
+}
+
+TEST(MeshStudioTest, ReloadWithoutASourceIsNotApplicable)
+{
+    // 内存载荷没有位置：看懂请求，但没有可读的来源 —— NotApplicable（不是失败），文档原样。
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+
+    vn::appfw::Document* raw = openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh());
+    ASSERT_NE(raw, nullptr);
+    auto* document = dynamic_cast<vn::meshstudio::ModelDocument*>(raw);
+    ASSERT_NE(document, nullptr);
+    ASSERT_FALSE(document->source().valid());
+
+    const vn::models::Model* const before_model = document->model();
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+
+    const auto result = reloadDocument(commands, document);
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_FALSE(result.message().empty());
+    EXPECT_EQ(document->model(), before_model);
+}
+
+TEST(MeshStudioTest, ExportDoesNotMoveTheSource)
+{
+    // export 是序列化，不是 save：它写另一条路径，来源不跟着走；重读读的仍然是打开的那个文件。
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_export.stl";
+    vn::meshstudio::writeTriangleStlFile(path);
+
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerMeshFileOpener(documents));
+    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    ASSERT_NE(document, nullptr);
+
+    const std::filesystem::path exported = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_export_copy.stl";
+    ASSERT_EQ(vn::meshstudio::kit::exportModel(*document->model(), exported, vn::meshio::MeshFormat::Stl, false), vn::io::IoError::Ok);
+    EXPECT_EQ(document->source().address, vn::String(path.u8string())) << "导出不移动来源";
+
+    // 打开的那个文件变了：重读读它，不是刚才导出的副本。
+    writeBoxStlFile(path);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+
+    const auto result = reloadDocument(commands, document);
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(document->triangleCount(), 12U) << "重读的是打开的那个文件";
+
+    std::filesystem::remove(exported);
+    std::filesystem::remove(path);
+}
+
+TEST(MeshStudioTest, AFileDocumentRecordsItsSource)
+{
+    // 文件那条路记下 scheme "file" + 路径的 UTF-8 拼写（原样往返）；内存那条路没有来源，于是登记的
+    // source_schemes 只报 file（meshstudio-reload.md 3.3 / C4）。
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_source.stl";
+    vn::meshstudio::writeTriangleStlFile(path);
+
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+    ASSERT_TRUE(registerMeshFileOpener(documents));
+
+    vn::meshstudio::ModelDocument* file_document = openModelFile(documents, path);
+    ASSERT_NE(file_document, nullptr);
+    EXPECT_TRUE(file_document->source().valid());
+    EXPECT_EQ(file_document->source().scheme, vn::String(u8"file"));
+    EXPECT_EQ(file_document->source().address, vn::String(path.u8string())) << "UTF-8 拼写，读回来还是同一条路径";
+
+    vn::appfw::Document* memory = openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh());
+    ASSERT_NE(memory, nullptr);
+    EXPECT_FALSE(memory->source().valid()) << "内存载荷不是位置，没有来源";
+
+    bool saw_model_type = false;
+    for (const vn::appfw::DocumentTypeInfo& info : documents.types()) {
+        if (info.type_id != vn::String(kModelType)) {
+            continue;
+        }
+        saw_model_type = true;
+        ASSERT_EQ(info.source_schemes.size(), 1U);
+        EXPECT_EQ(info.source_schemes.front(), vn::String(u8"file"));
+    }
+    EXPECT_TRUE(saw_model_type);
+
+    std::filesystem::remove(path);
 }

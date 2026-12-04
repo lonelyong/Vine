@@ -2,9 +2,9 @@
 
 > **Status**: current (open, simplify, generate_normals, export and convert work; triangle selection/deletion and
 > part merging work; the GUI carries editing on an Edit ribbon tab and file operations on the shell's Backstage)
-> **Last verified**: 2026-12-02
-> **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the product library the
-> business lives in (`vn::MeshStudioCore`), the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
+> **Last verified**: 2026-12-04
+> **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
+> (`vn::MeshStudioKit`) they link, the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
 > `simplify`, `generate_normals`, `export`), and the headless `convert` with its processing chain. It excludes mesh
 > I/O itself (see `meshio-brepio-design.md`) and the host contract (see `appfw-app-hosts.md`).
 > **Sources**: `src/apps/meshstudio/`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, and
@@ -65,7 +65,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.1 A product is two front ends, one library and one plugin
 
-- **What**: `src/apps/meshstudio/` holds `core/` (the product library `vn::MeshStudioCore`), `gui/` (the
+- **What**: `src/apps/meshstudio/` holds `kit/` (the algorithm library `vn::MeshStudioKit`), `gui/` (the
   `meshstudio` executable), `cli/` (the `meshstudio-cli` executable) and `plugins/meshstudio/` (the product plugin).
   `vn_begin_product(meshstudio)` states the id once; both front ends inherit it and scan
   `plugins/vine/meshstudio`. Each front end is a declaration over the shared app-support unit
@@ -74,8 +74,8 @@ the headless `convert` chain - run the same operations.**
   plugin uses every extension point that contract lists (one document type, two openers, one view, two dock panels with
   `meshstudio.dock.*` ids, one tab, two Backstage pages and the model commands) and edits no shell code to do it.
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
-  executable; and the business both of them run has to be linkable by both, so it cannot live in the plugin either
-  (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
+  executable; and the algorithms both of them run have to be linkable by both, so they cannot live in the plugin
+  either (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
 - **Boundary**: the CLI is not a plugin and does not own a second command system; it is a host leaf
   (`createCliApplication`) in front of the same `CommandManager`.
 
@@ -83,11 +83,11 @@ the headless `convert` chain - run the same operations.**
 
 - **What**: `simplify` and `generate_normals` declare `document_types = { ModelDocument::kTypeId }`, read the
   document the dispatch resolved (`CommandExecutionContext::target()`), transform its `Model` through
-  `<vine/meshstudio/MeshOperations.hpp>`, and call `ModelDocument::commitChange()`.
+  `<vine/meshstudio/kit/Operations.hpp>`, and call `ModelDocument::commitChange()`.
 - **Why**: `G1`, `G4`, `G12` — the document is the one owner of the open model; a command that took paths would
   duplicate the open/export boundary and could act on a file nobody has open. Typed requirements make "this command
   needs a model document" a fact the UI and CLI can see before the click.
-- **Boundary**: the operation layer takes a `vn::models::Model&`; it does not know about documents, views or files.
+- **Boundary**: the kit takes a `vn::models::Model&`; it does not know about documents, views or files.
   A command that needs more than the resolved target refuses with `NotApplicable`.
 
 ### 2.3 A content change is announced by the document, once
@@ -104,28 +104,28 @@ the headless `convert` chain - run the same operations.**
 ### 2.4 Export is serialization; the format belongs to the request
 
 - **What**: `export <output> [--format] [--encoding]` reads the current document's `Model` and writes it with
-  `ops::exportModel()`. The format defaults to the output extension and `--format` overrides it.
+  `kit::exportModel()`. The format defaults to the output extension and `--format` overrides it.
 - **Why**: `G4`, `G6` — a document holds a format-agnostic model, so the target format is a property of the export
   request, not of the document or of the operation that produced it. `export` is not `save`: it writes a NEW file and
   leaves the document's source and dirty state alone.
-- **Boundary**: the format vocabulary is `vn::meshio`'s; `ops::formatNames()` and `ops::formatFromName()` iterate the
+- **Boundary**: the format vocabulary is `vn::meshio`'s; `kit::formatNames()` and `kit::formatFromName()` iterate the
   exporter's own table, so the choices cannot drift from what can be written.
 
 ### 2.5 An operation answers success, change and availability separately
 
-- **What**: `ops::OperationResult` carries three facts: `ok` (it ran), `changed` (the model is different) and
+- **What**: `kit::OperationResult` carries three facts: `ok` (it ran), `changed` (the model is different) and
   `implemented` (this build has the algorithm). The commands map them to `Success` + `commitChange()`, `Success`
   without a change announcement, `NotApplicable` (not implemented here) and `Failed` (a real refusal).
 - **Why**: `G4` — "nothing to do" is not a failure and not an edit. A model already at the requested ratio, or
   one whose grid cannot remove a triangle without destroying it, answers `ok` with `changed == false`, so the
   document is not marked dirty for an edit that did not happen; `implemented` keeps the "declared but not built"
   answer available for the next operation without inventing a command status.
-- **Boundary**: `changed` is a fact of the operation layer, not a new command status; `NotApplicable` still means
+- **Boundary**: `changed` is a fact of the kit, not a new command status; `NotApplicable` still means
   "understood, nothing went wrong, not available here" and the CLI still maps it to exit code 3.
 
-### 2.6 The operation layer does not rescale geometry
+### 2.6 The kit does not rescale geometry
 
-- **What**: `ops::loadOptions()` sets `ScaleMode::Disabled`; the one loader (`ops::loadModel()`) and the opener both
+- **What**: `kit::loadOptions()` sets `ScaleMode::Disabled`; the one loader (`kit::loadModel()`) and the opener both
   use it.
 - **Why**: `G4`, `G10` — the loader's default `Auto` mode infers millimetres from the AABB and rescales, which is
   right for a robot package and wrong for an editor: a command must not change a vertex as a side effect.
@@ -139,9 +139,9 @@ the headless `convert` chain - run the same operations.**
   `loadModel()`, the in-memory operations and `exportModel()` for when no document can be open; `--simplify` and
   `--normals` name its processing steps, in the fixed order simplify then normals.
 - **Why**: `G1`, `G7` — the REPL's per-line target resolution is the framework's designed sequence driver, and a
-  one-shot invocation resolves its target once. A batch pipeline is therefore a COMMAND using the same operation
-  layer, not a second orchestration loop in the host. `executeChild` passes the parent's fixed target, so a parent
-  cannot hand a just-opened document to a child; the batch command uses the operation layer directly instead.
+  one-shot invocation resolves its target once. A batch pipeline is therefore a COMMAND using the same kit, not a
+  second orchestration loop in the host. `executeChild` passes the parent's fixed target, so a parent cannot hand a
+  just-opened document to a child; the batch command uses the kit directly instead.
 - **Boundary**: no filter graph today, and the chain's order is fixed rather than declared per call: normal
   generation has to see the triangles that survive, so a caller that wants the other order runs `generate_normals`
   through a document instead.
@@ -158,13 +158,13 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.9 Simplification is vertex clustering, not edge collapse
 
-- **What**: `ops::simplify` clusters a mesh's vertices into the cells of a grid spanning its bounding box; each
+- **What**: `kit::simplify` clusters a mesh's vertices into the cells of a grid spanning its bounding box; each
   occupied cell becomes one vertex (the average of the vertices in it), collapsed and repeated triangles are
   dropped, and the grid resolution is the one whose triangle count lands closest to `ratio * triangleCount()`.
 - **Why**: `G10`, `G11` — a clustering pass is linear, deterministic (same input and ratio, same mesh), cannot
   flip a triangle or create a non-manifold edge, and needs no priority queue or half-edge structure. A greedy edge
   collapse reaches a closer ratio but needs a topology with adjacency, a validity check per candidate and a
-  tie-break that is easy to get wrong; that is a later replacement behind the same `ops::simplify()` contract, not
+  tie-break that is easy to get wrong; that is a later replacement behind the same `kit::simplify()` contract, not
   a prerequisite.
 - **Boundary**: the ratio is a TARGET the grid can only approximate; a mesh too small for the grid is left
   untouched and the result says `changed == false`. The source's normal channel is re-authored on the reduced
@@ -188,22 +188,31 @@ the headless `convert` chain - run the same operations.**
   empty owners) rather than a second navigation surface. The product's pages own no commands: `removePages("meshstudio")`
   leaves the shell's pages alone. The icons are the product's own resources (`res/res.qrc`, prefix `/meshstudio/icons`).
 
-### 2.11 The business is a product library; a command is only an entry point
+### 2.11 The algorithms are a library; a command is only an entry point
 
-- **What**: the operations and `ModelDocument` are compiled into `vn::MeshStudioCore`
-  (`src/apps/meshstudio/core`), which the product plugin, both front ends and the suites link. A command keeps the
-  declaration (name, parameters, requirements), the history/cancellation identity and the ribbon/CLI binding; its
-  body calls the library.
+- **What**: the mesh algorithms are compiled into `vn::MeshStudioKit` (`src/apps/meshstudio/kit`), which the content
+  plugin, both front ends and the suites link. `ModelDocument` is NOT part of it: the document type belongs to the
+  plugin that registers it, because it exists only as a document of this host. A command keeps the declaration
+  (name, parameters, requirements), the history/cancellation identity and the ribbon/CLI binding; its body calls the
+  kit.
 - **Why**: `G2`, `G10`, `G12` — a plugin is a `MODULE` (`vn_add_plugin`), so no other image can link it and an
   algorithm inside one exists only through plugin registration; a header-only layer would instead be one image per
   consumer with no ABI between them. Domain policy (what a ratio means, which simplification) is product
-  vocabulary, not an extension point. Decision and rejected alternatives:
-  `ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
-- **Boundary**: the library is not a framework module. Its headers are its in-tree `include/` (not installed, no
-  compatibility promise); it links only `vn::Models`, `vn::MeshIO` and `vn::Appfw` (the last because
-  `ModelDocument` derives from `appfw::Document`); and it is marked `VN_HOST_SHIPPED`, so the host carries the one
-  copy in `lib/` instead of a plugin-private one. No action layer sits above `Command`: the two levels are
-  distinguished by what an execution targets, not by a second table (`M3` is what a real flow needs).
+  vocabulary, not an extension point. Decisions and rejected alternatives:
+  `ADR-2026-12-01-meshstudio-business-is-a-product-library.md` (the library exists) and
+  `ADR-2026-12-04-meshstudio-algorithms-are-a-library.md` (what it holds and what shape an algorithm takes).
+- **Boundary**: the kit is the product's SDK, not a framework module. Its headers live in `kit/sdk/`, install to
+  `<prefix>/include/vine/meshstudio/kit/`, and the target is exported as `vn::MeshStudioKit` in the product's own
+  package (`find_package(MeshStudio)` - one package per product, created by `vn_begin_product(... PACKAGE MeshStudio)`),
+  with `VN_MESHSTUDIOKIT_ABI_VERSION` stating the binary contract; it is NOT
+  in `VineTargets`, because that set is what every consumer of the framework receives. `vn_add_library` reads that
+  scope from the directory - this one is inside the product root `vn_begin_product(meshstudio)` opened - so the
+  CMakeLists states only the link line. It links `vn::Models` and
+  `vn::MeshIO`, plus `vn::Geom` privately for the bounds walk, and NOT `vn::Appfw` or `vn::Graphics` - that absence is
+  what lets a test, a tool or a third-party plugin run an algorithm with no document and no scene. It is marked
+  `VN_HOST_SHIPPED`, so the host carries the one copy in `lib/` instead of a plugin-private one. No action layer sits
+  above `Command`: the two levels are distinguished by what an execution targets, not by a second table (`M3` is what
+  a real flow needs).
 
 ### 2.12 Selection and visibility are view state addressed by a model index
 
@@ -227,7 +236,7 @@ the headless `convert` chain - run the same operations.**
 - **What**: `StructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`, registered with the
   window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the
   node's name, the triangles that node itself draws, and a visibility checkbox — plus two readouts: the model's
-  box size in the source's units (`ops::modelBounds`) and the selected part. Clicking a row selects the node,
+  box size in the source's units (`kit::modelBounds`) and the selected part. Clicking a row selects the node,
   toggling a checkbox hides or shows it, and the panel re-reads on `changed` and on `selectionChanged`.
 - **Why**: `G1` — the open set already has its UI (the tab strip) and the parts already have their owner (the
   model's node tree), so a second list of documents or a scene-derived parts list would be a copy. `G11`, `G12` —
@@ -242,7 +251,7 @@ the headless `convert` chain - run the same operations.**
 - **What**: a ribbon button runs its command through `vn::appfw::gui::executeCommandFromUi()`, which asks for the
   declared parameters through the framework's generated form: `simplify` asks for its `ratio`, `generate_normals`
   for its `mode`, `export` for its output path (a save dialog behind Browse), format and encoding. `export`'s output
-  parameter declares one picker filter per format (`formatFileFilters()` over `ops::formatNames()` and
+  parameter declares one picker filter per format (`formatFileFilters()` over `kit::formatNames()` and
   `meshio::formatInfo()`) and names `format` as the choice that retargets it, so choosing a format filters the save
   dialog and rewrites the typed extension - the same fact that decides what the command writes. The product
   contributes only the declaration (`parameterSets()`: name, kind, default, choices, description, path filters) and
@@ -271,7 +280,7 @@ the headless `convert` chain - run the same operations.**
 | F5 | Export the current model | `export <output> [--format] [--encoding]` serializes the current document | in place |
 | F6 | Headless conversion and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` composes load → (simplify → normals) → export | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
-| F8 | Operation layer and registration | `ops::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
+| F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
 | F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with simplify / normals / frame and two Backstage pages for open / export | in place |
 | F10 | Structure panel | the current document's node tree with per-part visibility, the model's size and the selected part | in place |
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
@@ -331,12 +340,12 @@ the headless `convert` chain - run the same operations.**
 - **Requirements**: `R7`.
 - **Acceptance**: `T5`, `T9`
 
-### 3.8 F8 Operation layer and registration
+### 3.8 F8 Algorithm kit and registration
 
-- **Behaviour**: `vine/meshstudio/MeshOperations.hpp` and `vine/meshstudio/ModelDocument.hpp` are the API of
-  `vn::MeshStudioCore` (§2.11), compiled once and linked by the commands, the opener and the suites; each command
-  registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes the module's queue when the product
-  plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
+- **Behaviour**: `vine/meshstudio/kit/Operations.hpp` is the API of `vn::MeshStudioKit` (§2.11), compiled once and
+  linked by the commands, the opener and the suites; `ModelDocument.hpp` is the plugin's own header, beside the
+  files that construct it. Each command registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes
+  the module's queue when the product plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
   reduced result of `simplify` and both payload openers' "a source without normals still needs some to be drawn" all
   call it. The file payload (`openMeshFilePayload`) and the memory payload (`openMeshPayload`) are two doors of that
   one rule, because the built-in SMOOTH content stage reads vertex location 1 unconditionally: a mesh without normals
@@ -387,7 +396,7 @@ the headless `convert` chain - run the same operations.**
 - **Behaviour**: Ctrl+click toggles the triangle under the cursor; a plain click still selects its part. The view
   keeps a `(entry index, triangle ordinal)` set and draws it as an overlay that shares the leaf geometry's
   channels, on its own layer with a polygon offset. `delete_triangles` (group `Mesh`, the model document type,
-  `needs_view`) calls `ops::deleteTriangles()`, prunes an entry whose last triangle went and remaps the node
+  `needs_view`) calls `kit::deleteTriangles()`, prunes an entry whose last triangle went and remaps the node
   references; the view clears the selection in the rebuild the change causes.
 - **Constraints**: `meshstudio-editing.md` `C1`-`C3`, `C5`.
 - **Requirements**: `meshstudio-editing.md` `R1`-`R5`.
@@ -397,7 +406,7 @@ the headless `convert` chain - run the same operations.**
 ### 3.13 F13 Merge parts
 
 - **Behaviour**: `merge` declares a `Choice` parameter `scope` (`selection` default, `model`). `selection`
-  flattens the part the view has selected and needs a view; `model` flattens the root. `ops::mergeNodes()` bakes
+  flattens the part the view has selected and needs a view; `model` flattens the root. `kit::mergeNodes()` bakes
   each placement's transform, groups triangles by material identity, compacts each group's vertices, prunes
   entries no surviving node references, and answers the merged node's index; the command selects it when a view
   is present.
@@ -408,13 +417,16 @@ the headless `convert` chain - run the same operations.**
 
 ## 4. Public Interface
 
-### 4.1 Operation layer (`vine/meshstudio/MeshOperations.hpp`, in `vn::MeshStudioCore`)
+### 4.1 Algorithm kit (`vine/meshstudio/kit/Operations.hpp`, in `vn::MeshStudioKit`)
 
-Shipped as the product library `vn::MeshStudioCore` (`src/apps/meshstudio/core`): one compiled image, marked
+Shipped as the library `vn::MeshStudioKit` (`src/apps/meshstudio/kit`): one compiled image, marked
 `VN_HOST_SHIPPED` and installed into `lib/`, so the plugin, both front ends and the suites link the same
-functions (§2.11).
+functions (§2.11). Its headers are the product's SDK: they install to `<prefix>/include/vine/meshstudio/kit/` and the
+target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/MeshStudio/` (`find_package(MeshStudio)`).
 
 | Interface | Contract | Notes |
+| --- | --- | --- |
+| `VN_MESHSTUDIOKIT_ABI_VERSION` | 1 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not |
 | --- | --- | --- |
 | `OperationResult` | `ok`, `implemented`, `changed`, `message` | `ok` ran; `changed` the model differs; `implemented` this build has the algorithm |
 | `SimplifyOptions` | `ratio` in (0, 1] | a target the grid approximates |
@@ -454,7 +466,7 @@ functions (§2.11).
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `vine/meshstudio/ModelDocument.hpp` in `vn::MeshStudioCore` |
+| `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
 | `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
 | `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
@@ -496,9 +508,9 @@ functions (§2.11).
 - `C6` `open_mesh` uses the registered opener, so "what a file becomes" has one answer.
 - `C7` A successful in-place change calls `ModelDocument::commitChange()` exactly once; that call is the only
   broadcaster of "the document changed".
-- `C8` `vine/meshstudio/MeshOperations.hpp` includes base-module headers only (meshio, models, io) and states no
-  GUI type; the library it ships in links `vn::Appfw` because `ModelDocument` derives from `appfw::Document`, so a
-  suite drives the operations without building a window.
+- `C8` `vine/meshstudio/kit/Operations.hpp` includes base-module headers only (meshio, models, io) and states no GUI
+  or document type; the library it ships in therefore links no `vn::Appfw` and no `vn::Graphics`, so a suite or a
+  tool drives the algorithms without building a window, a document or a scene.
 - `C9` `simplify` is deterministic (same mesh and ratio, same result), never increases a mesh's triangle count,
   and leaves a mesh untouched when its grid cannot remove a triangle without destroying it.
 - `C10` A path the command WRITES is declared `CommandParameterKind::File` with `require_existing = false`: the token
@@ -584,7 +596,7 @@ functions (§2.11).
 
 - **How it fails**: the loader's default `ScaleMode::Auto` multiplies a model a couple of metres across by 1000.
 - **How to detect it**: compare a vertex before and after.
-- **How to prevent it**: `ops::loadModel()` and the opener use `loadOptions()` (scaling disabled).
+- **How to prevent it**: `kit::loadModel()` and the opener use `loadOptions()` (scaling disabled).
 
 ### 6.5 P5 The plugin is not loaded, so the commands are missing
 
@@ -601,7 +613,7 @@ functions (§2.11).
 - **How to detect it**: the result is the resolution whose count is closest to the target; a small mesh may not
   move at all (`changed == false`).
 - **How to prevent it**: state the contract as a target (`F3`, `N6`); to hit an exact budget, simplify and then
-  check the count, or wait for the edge-collapse replacement behind the same `ops::simplify()` contract (`D7`).
+  check the count, or wait for the edge-collapse replacement behind the same `kit::simplify()` contract (`D7`).
 
 ### 6.7 P7 Flat normals change the counts
 
@@ -666,8 +678,9 @@ current document, announce a change once, and stay silent (no dirty flag) when n
 product-owned Edit tab beside the shell's Render tab for editing commands and Open/Export pages on the shell's
 Backstage for file commands, and the console front end is installed as `meshstudio-cli`.
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals.
-The business those commands call is the product library `vn::MeshStudioCore` (operations plus `ModelDocument`,
-§2.11), so the plugin registers and the suites link the same compiled image. The GUI reads the model's
+The algorithms those commands call are the library `vn::MeshStudioKit` (§2.11); `ModelDocument` is the plugin's own
+header, because a document type exists only inside this host. The plugin registers and the suites link the same
+compiled image. The GUI reads the model's
 structure: a Structure panel lists the current document's nodes with per-part visibility and the selected part,
 shows the model's size, and selection is view state addressed by model index (§2.12, §2.13); `frame_selection`
 aims the camera at the selected part. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
@@ -676,11 +689,11 @@ generated form (§2.14), so a GUI run and a CLI run send the same values.
 
 ### 9.2 Known gaps
 
-- `convert` composes the operation layer rather than the commands, because a child execution inherits its
+- `convert` composes the kit rather than the commands, because a child execution inherits its
   parent's target and a file flow has none; per-step history, progress and cancellation therefore do not
   exist yet (`../backlog/meshstudio.md` M3).
 - Simplification is vertex clustering, so the ratio is a target rather than an exact count (`D7`); an
-  edge-collapse replacement would land behind the same `ops::simplify()` contract (`../backlog/meshstudio.md`
+  edge-collapse replacement would land behind the same `kit::simplify()` contract (`../backlog/meshstudio.md`
   M4).
 - Texture coordinates are not re-parameterised by simplification (`N6`); a textured model needs a high ratio.
 - `export` writes a new file and does not update the document's source; there is no `save` and no undo yet, so a
@@ -691,22 +704,31 @@ generated form (§2.14), so a GUI run and a CLI run send the same values.
 - Element editing is in place: triangle selection/deletion and part merging are specified in
   `meshstudio-editing.md`; undo/save is still `M5`, so an edit is not undoable yet and a dirty document still
   closes freely (`N5`).
+- Reload from the document's source is implemented (`meshstudio-reload.md`): a file-opened document records
+  `DocumentSource{u8"file", <path>}`, `reload_document` re-reads it through the same rule `open_mesh` uses, and
+  the model type's openers list only the `file` scheme (the memory opener records no source).
 
 ### 9.3 Compatibility / migration
 
 The product was renamed from `model-viewer` to `meshstudio` (see
-`ADR-2026-12-01-model-viewer-product-is-meshstudio.md`); the CLI is new, so no caller migrates. `export`'s
+`ADR-2026-12-01-model-viewer-product-is-meshstudio.md`); the CLI is new, so no caller migrates. The product library
+`vn::MeshStudioCore` became `vn::MeshStudioKit`, which holds the algorithms only - nothing outside this repository
+linked either, so no caller migrates. The kit is that library's SDK: its headers install under
+`include/vine/meshstudio/kit/`, it exports `vn::MeshStudioKit` from `find_package(MeshStudio)` (the product's one
+package, which every library of the product joins), and
+`VN_MESHSTUDIOKIT_ABI_VERSION` states its binary contract (an out-of-tree plugin rebuilds when it changes).
+`MergeScope` states `std::uint8_t` because the value crosses that boundary in `MergeOptions`. `export`'s
 `output` parameter and `convert`'s are declared `File` with `require_existing = false` (a path the command writes),
 which changes the prompt a GUI shows and the usage label, not the token's syntax. A caller outside the repository
 reaches the same I/O through `vn::meshio` directly.
 
 ## 10. References
 
-- Product source: `src/apps/meshstudio/` (`core/`, `gui/`, `cli/`, `plugins/meshstudio/`).
+- Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/`, `plugins/meshstudio/`).
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
 - Backstage contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`.
-- Product library and commands: `src/apps/meshstudio/core/include/vine/meshstudio/MeshOperations.hpp`,
-  `src/apps/meshstudio/core/src/MeshOperations.cpp`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
+- Algorithm kit and commands: `src/apps/meshstudio/kit/include/vine/meshstudio/kit/Operations.hpp`,
+  `src/apps/meshstudio/kit/src/`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
 - Workbench: `src/apps/meshstudio/plugins/meshstudio/src/StructurePanel.hpp`, `ModelRenderView.hpp`,
   `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
   and the framing rule is `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).

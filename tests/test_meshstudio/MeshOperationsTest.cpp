@@ -1,5 +1,5 @@
-// The meshstudio operation layer: format conversion, simplification and normal generation. The cases link the
-// product library the plugin's commands link (vn::MeshStudioCore), so the code the CLI and the GUI run is what
+// The meshstudio kit: format conversion, simplification and normal generation. The cases link the
+// product library the plugin's commands link (vn::MeshStudioKit), so the code the CLI and the GUI run is what
 // these tests exercise - not a re-statement of it, and not a second compilation of the same header.
 
 #include <gtest/gtest.h>
@@ -16,7 +16,7 @@
 #include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
@@ -25,7 +25,7 @@
 namespace
 {
 
-namespace ops = vn::meshstudio::ops;
+namespace kit = vn::meshstudio::kit;
 
 /**
  * @brief A per-case scratch directory, removed when the case ends.
@@ -71,16 +71,16 @@ TEST_F(MeshOperationsTest, ConvertsObjToAsciiStl)
     const std::filesystem::path input  = writeTriangleObj();
     const std::filesystem::path output = root_ / "triangle.stl";
 
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input  = input;
     options.output = output;
     options.text   = true;
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     ASSERT_TRUE(std::filesystem::exists(output));
 
-    vn::meshio::MeshLoader loader(ops::loadOptions());
+    vn::meshio::MeshLoader loader(kit::loadOptions());
     auto                   loaded = loader.loadMerged(output);
     ASSERT_TRUE(loaded.ok());
     ASSERT_NE(loaded.value().get(), nullptr);
@@ -92,15 +92,15 @@ TEST_F(MeshOperationsTest, DefaultsTheFormatFromTheOutputExtension)
     const std::filesystem::path input  = writeTriangleObj();
     const std::filesystem::path output = root_ / "copy.obj";
 
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input  = input;
     options.output = output;
     // format stays Unknown on purpose: the extension decides.
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
 
-    vn::meshio::MeshLoader loader(ops::loadOptions());
+    vn::meshio::MeshLoader loader(kit::loadOptions());
     auto                   loaded = loader.loadMerged(output);
     ASSERT_TRUE(loaded.ok());
     EXPECT_EQ(loaded.value()->triangleCount(), 1u);
@@ -108,33 +108,33 @@ TEST_F(MeshOperationsTest, DefaultsTheFormatFromTheOutputExtension)
 
 TEST_F(MeshOperationsTest, RefusesAnUnknownOutputFormat)
 {
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input  = writeTriangleObj();
     options.output = root_ / "triangle.nope";
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
 }
 
 TEST_F(MeshOperationsTest, RefusesAMissingPath)
 {
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input = writeTriangleObj();
     // No output path.
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
 }
 
 TEST_F(MeshOperationsTest, ReportsAnUnreadableInput)
 {
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input  = root_ / "does-not-exist.obj";
     options.output = root_ / "out.stl";
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
 }
@@ -207,9 +207,9 @@ TEST_F(MeshOperationsTest, SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts
     const std::size_t triangles = firstMesh(*model)->triangleCount();
     ASSERT_EQ(triangles, 32u);
 
-    ops::NormalsOptions options;
+    kit::NormalsOptions options;
     options.smooth                    = true;
-    const ops::OperationResult result = ops::generateNormals(*model, options);
+    const kit::OperationResult result = kit::generateNormals(*model, options);
 
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     EXPECT_TRUE(result.changed);
@@ -230,9 +230,9 @@ TEST_F(MeshOperationsTest, FlatNormalsGiveEveryCornerItsOwnFaceNormal)
     auto model = makePlaneModel(2);
     ASSERT_EQ(firstMesh(*model)->triangleCount(), 8u);
 
-    ops::NormalsOptions options;
+    kit::NormalsOptions options;
     options.smooth                    = false;
-    const ops::OperationResult result = ops::generateNormals(*model, options);
+    const kit::OperationResult result = kit::generateNormals(*model, options);
 
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     const vn::models::Mesh* mesh = firstMesh(*model);
@@ -256,8 +256,8 @@ TEST_F(MeshOperationsTest, NormalGenerationRefusesAModelWithoutFaces)
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
 
-    ops::NormalsOptions        options;
-    const ops::OperationResult result = ops::generateNormals(*model, options);
+    kit::NormalsOptions        options;
+    const kit::OperationResult result = kit::generateNormals(*model, options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
 }
@@ -267,9 +267,9 @@ TEST_F(MeshOperationsTest, SimplificationReducesTheTriangleCount)
     auto model = makePlaneModel(8);
     ASSERT_EQ(firstMesh(*model)->triangleCount(), 128u);
 
-    ops::SimplifyOptions options;
+    kit::SimplifyOptions options;
     options.ratio                     = 0.5;
-    const ops::OperationResult result = ops::simplify(*model, options);
+    const kit::OperationResult result = kit::simplify(*model, options);
 
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     ASSERT_TRUE(result.changed) << result.message.as_std_str();
@@ -291,11 +291,11 @@ TEST_F(MeshOperationsTest, SimplificationIsDeterministic)
     auto first  = makePlaneModel(6);
     auto second = makePlaneModel(6);
 
-    ops::SimplifyOptions options;
+    kit::SimplifyOptions options;
     options.ratio = 0.4;
 
-    ASSERT_TRUE(ops::simplify(*first, options).ok);
-    ASSERT_TRUE(ops::simplify(*second, options).ok);
+    ASSERT_TRUE(kit::simplify(*first, options).ok);
+    ASSERT_TRUE(kit::simplify(*second, options).ok);
     EXPECT_EQ(firstMesh(*first)->triangleCount(), firstMesh(*second)->triangleCount());
     EXPECT_EQ(firstMesh(*first)->vertexCount(), firstMesh(*second)->vertexCount());
 }
@@ -304,13 +304,13 @@ TEST_F(MeshOperationsTest, SimplificationKeepsTheNormalChannelTheSourceHad)
 {
     auto model = makePlaneModel(8);
 
-    ops::NormalsOptions normals;
+    kit::NormalsOptions normals;
     normals.smooth = true;
-    ASSERT_TRUE(ops::generateNormals(*model, normals).ok);
+    ASSERT_TRUE(kit::generateNormals(*model, normals).ok);
 
-    ops::SimplifyOptions simplify_options;
+    kit::SimplifyOptions simplify_options;
     simplify_options.ratio            = 0.5;
-    const ops::OperationResult result = ops::simplify(*model, simplify_options);
+    const kit::OperationResult result = kit::simplify(*model, simplify_options);
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
 
     const vn::models::Mesh* mesh = firstMesh(*model);
@@ -327,13 +327,13 @@ TEST_F(MeshOperationsTest, SimplificationRefusesARatioOutsideTheRange)
     const auto mesh  = firstMesh(*model);
     ASSERT_NE(mesh, nullptr);
 
-    ops::SimplifyOptions too_small;
+    kit::SimplifyOptions too_small;
     too_small.ratio = 0.0;
-    EXPECT_FALSE(ops::simplify(*model, too_small).ok);
+    EXPECT_FALSE(kit::simplify(*model, too_small).ok);
 
-    ops::SimplifyOptions too_large;
+    kit::SimplifyOptions too_large;
     too_large.ratio = 1.5;
-    EXPECT_FALSE(ops::simplify(*model, too_large).ok);
+    EXPECT_FALSE(kit::simplify(*model, too_large).ok);
 
     EXPECT_EQ(firstMesh(*model)->triangleCount(), 8u) << "a refused call must leave the model alone";
 }
@@ -343,9 +343,9 @@ TEST_F(MeshOperationsTest, SimplificationOfATwoTriangleQuadChangesNothing)
     auto model = makePlaneModel(1);
     ASSERT_EQ(firstMesh(*model)->triangleCount(), 2u);
 
-    ops::SimplifyOptions options;
+    kit::SimplifyOptions options;
     options.ratio                     = 0.5;
-    const ops::OperationResult result = ops::simplify(*model, options);
+    const kit::OperationResult result = kit::simplify(*model, options);
 
     EXPECT_TRUE(result.ok) << result.message.as_std_str();
     EXPECT_FALSE(result.changed) << "a count this small cannot be halved; saying so is the honest answer";
@@ -374,19 +374,19 @@ TEST_F(MeshOperationsTest, ConvertSimplifiesAndAuthorsNormalsBeforeWriting)
 
     const std::filesystem::path output = root_ / "grid.stl";
 
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input    = input;
     options.output   = output;
     options.text     = true;
     options.simplify = 0.5;
-    ops::NormalsOptions normals;
+    kit::NormalsOptions normals;
     normals.smooth  = true;
     options.normals = normals;
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
 
-    vn::meshio::MeshLoader loader(ops::loadOptions());
+    vn::meshio::MeshLoader loader(kit::loadOptions());
     auto                   loaded = loader.loadMerged(output);
     ASSERT_TRUE(loaded.ok());
     ASSERT_NE(loaded.value().get(), nullptr);
@@ -399,12 +399,12 @@ TEST_F(MeshOperationsTest, ConvertRefusesARatioOutsideTheRange)
     const std::filesystem::path input  = writeTriangleObj();
     const std::filesystem::path output = root_ / "out.stl";
 
-    ops::ConvertOptions options;
+    kit::ConvertOptions options;
     options.input    = input;
     options.output   = output;
     options.simplify = 2.0;
 
-    const ops::OperationResult result = ops::convert(options);
+    const kit::OperationResult result = kit::convert(options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
 }
@@ -434,7 +434,7 @@ TEST(MeshOperationsBoundsTest, BoundsApplyTheNodeTransformsOnTheWayDown)
     model->setMeshes({ entry });
     model->setRoot(0U);
 
-    const ops::ModelBounds bounds = ops::modelBounds(*model);
+    const kit::ModelBounds bounds = kit::modelBounds(*model);
     ASSERT_FALSE(bounds.empty);
     EXPECT_DOUBLE_EQ(bounds.minimum.x, 10.0) << "the child's transform moved the mesh";
     EXPECT_DOUBLE_EQ(bounds.minimum.y, 0.0);
@@ -450,7 +450,7 @@ TEST(MeshOperationsBoundsTest, BoundsApplyTheNodeTransformsOnTheWayDown)
 // 没有可画的顶点、节点不可达、或者节点引用成了环：空 / 不含它 / 不递归死循环。
 TEST(MeshOperationsBoundsTest, BoundsAreEmptyWhenNothingIsDrawnAndSurviveACycle)
 {
-    ops::ModelBounds empty = ops::modelBounds(vn::models::Model{});
+    kit::ModelBounds empty = kit::modelBounds(vn::models::Model{});
     EXPECT_TRUE(empty.empty);
     EXPECT_DOUBLE_EQ(empty.size().x, 0.0);
 
@@ -475,22 +475,22 @@ TEST(MeshOperationsBoundsTest, BoundsAreEmptyWhenNothingIsDrawnAndSurviveACycle)
     model->setMeshes({ entry });
     model->setRoot(0U);
 
-    const ops::ModelBounds bounds = ops::modelBounds(*model);
+    const kit::ModelBounds bounds = kit::modelBounds(*model);
     EXPECT_TRUE(bounds.empty) << "根没有画东西，引用不到的子树不计入，环也不展开";
 }
 
 TEST(MeshOperationsVocabularyTest, TheFormatChoicesAreTheExporterVocabulary)
 {
-    const auto names = ops::formatNames();
+    const auto names = kit::formatNames();
     EXPECT_NE(std::find(names.begin(), names.end(), vn::String(u8"stl")), names.end());
     EXPECT_NE(std::find(names.begin(), names.end(), vn::String(u8"obj")), names.end());
 
     for (const vn::String& name : names) {
-        const auto format = ops::formatFromName(name);
+        const auto format = kit::formatFromName(name);
         EXPECT_NE(format, vn::meshio::MeshFormat::Unknown) << name.as_std_str();
         EXPECT_STREQ(vn::meshio::formatName(format), name.as_std_str().c_str());
     }
-    EXPECT_EQ(ops::formatFromName(vn::String(u8"nope")), vn::meshio::MeshFormat::Unknown);
+    EXPECT_EQ(kit::formatFromName(vn::String(u8"nope")), vn::meshio::MeshFormat::Unknown);
 }
 
 namespace
@@ -538,9 +538,9 @@ vn::intrusive_ptr<vn::models::Model> makeSoupModel(std::size_t triangles)
 TEST(MeshOperationsEditTest, DeletingTrianglesKeepsTheSurvivorsAndSharesTheVertices)
 {
     auto model = makeSoupModel(5);
-    const std::array<ops::TriangleRef, 3> triangles{{{ 0U, 0U }, { 0U, 2U }, { 0U, 4U }}};
+    const std::array<kit::TriangleRef, 3> triangles{{{ 0U, 0U }, { 0U, 2U }, { 0U, 4U }}};
 
-    const ops::OperationResult result = ops::deleteTriangles(*model, triangles);
+    const kit::OperationResult result = kit::deleteTriangles(*model, triangles);
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     ASSERT_TRUE(result.changed);
 
@@ -573,8 +573,8 @@ TEST(MeshOperationsEditTest, DeletingEveryTriangleOfAnEntryPrunesItAndRemapsTheR
     model->setMeshes({ std::move(first), std::move(second) });
     model->setRoot(0U);
 
-    const std::array<ops::TriangleRef, 1> triangles{{{ 0U, 0U }}}; // the only triangle of entry 0
-    const ops::OperationResult            result = ops::deleteTriangles(*model, triangles);
+    const std::array<kit::TriangleRef, 1> triangles{{{ 0U, 0U }}}; // the only triangle of entry 0
+    const kit::OperationResult            result = kit::deleteTriangles(*model, triangles);
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     ASSERT_TRUE(result.changed);
 
@@ -603,8 +603,8 @@ TEST(MeshOperationsEditTest, DeletingFromAQuadMeshNormalizesItToTriangles)
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
 
-    const std::array<ops::TriangleRef, 1> triangles{{{ 0U, 0U }}};
-    const ops::OperationResult            result = ops::deleteTriangles(*model, triangles);
+    const std::array<kit::TriangleRef, 1> triangles{{{ 0U, 0U }}};
+    const kit::OperationResult            result = kit::deleteTriangles(*model, triangles);
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
 
     const vn::models::Mesh* mesh = firstMesh(*model);
@@ -641,8 +641,8 @@ TEST(MeshOperationsEditTest, MergingTheWholeModelBakesTheTransformsAndGroupsByMa
     model->setMeshes({ std::move(first), std::move(second) });
     model->setRoot(0U);
 
-    const ops::ModelBounds before = ops::modelBounds(*model);
-    const ops::MergeResult merged = ops::mergeNodes(*model, std::span<const std::uint32_t>{}, ops::MergeOptions{ ops::MergeScope::Model });
+    const kit::ModelBounds before = kit::modelBounds(*model);
+    const kit::MergeResult merged = kit::mergeNodes(*model, std::span<const std::uint32_t>{}, kit::MergeOptions{ kit::MergeScope::Model });
     ASSERT_TRUE(merged.result.ok) << merged.result.message.as_std_str();
     ASSERT_TRUE(merged.result.changed);
 
@@ -659,7 +659,7 @@ TEST(MeshOperationsEditTest, MergingTheWholeModelBakesTheTransformsAndGroupsByMa
     }
     EXPECT_EQ(triangles, 2u);
 
-    const ops::ModelBounds after = ops::modelBounds(*model);
+    const kit::ModelBounds after = kit::modelBounds(*model);
     ASSERT_FALSE(after.empty);
     EXPECT_NEAR(after.minimum.x, before.minimum.x, 1.0e-5);
     EXPECT_NEAR(after.minimum.y, before.minimum.y, 1.0e-5);
@@ -686,7 +686,7 @@ TEST(MeshOperationsEditTest, MergingOnePartKeepsTheOtherAndAnEntryTheyShare)
     model->setRoot(0U);
 
     const std::uint32_t   roots[] = { 1U };
-    const ops::MergeResult merged  = ops::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, ops::MergeOptions{ ops::MergeScope::Selection });
+    const kit::MergeResult merged  = kit::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, kit::MergeOptions{ kit::MergeScope::Selection });
     ASSERT_TRUE(merged.result.ok) << merged.result.message.as_std_str();
     ASSERT_TRUE(merged.result.changed);
 
@@ -723,7 +723,7 @@ TEST(MeshOperationsEditTest, MergingRefusesASelectionThatSharesANodeWithAnOutsid
     model->setRoot(0U);
 
     const std::uint32_t   roots[] = { 1U };
-    const ops::MergeResult merged  = ops::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, ops::MergeOptions{ ops::MergeScope::Selection });
+    const kit::MergeResult merged  = kit::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, kit::MergeOptions{ kit::MergeScope::Selection });
     EXPECT_FALSE(merged.result.ok) << "removing the shared node would remove the outside placement too";
     EXPECT_FALSE(merged.result.message.empty());
     EXPECT_EQ(model->nodes().size(), 4u) << "a refusal leaves the model alone";
@@ -751,7 +751,7 @@ TEST(MeshOperationsEditTest, MergingRefusesASelectedRootDrawnFromMoreThanOnePare
     model->setRoot(0U);
 
     const std::uint32_t   roots[] = { 3U };
-    const ops::MergeResult merged  = ops::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, ops::MergeOptions{ ops::MergeScope::Selection });
+    const kit::MergeResult merged  = kit::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, kit::MergeOptions{ kit::MergeScope::Selection });
     EXPECT_FALSE(merged.result.ok);
     EXPECT_FALSE(merged.result.message.empty());
     EXPECT_EQ(model->nodes().size(), 4u) << "a refusal leaves the model alone";
@@ -760,7 +760,7 @@ TEST(MeshOperationsEditTest, MergingRefusesASelectedRootDrawnFromMoreThanOnePare
 TEST(MeshOperationsEditTest, MergingOneIsolatedPartIsANoOp)
 {
     auto model = makeSoupModel(1u);
-    const ops::MergeResult merged = ops::mergeNodes(*model, std::span<const std::uint32_t>{}, ops::MergeOptions{ ops::MergeScope::Model });
+    const kit::MergeResult merged = kit::mergeNodes(*model, std::span<const std::uint32_t>{}, kit::MergeOptions{ kit::MergeScope::Model });
     ASSERT_TRUE(merged.result.ok) << merged.result.message.as_std_str();
     EXPECT_FALSE(merged.result.changed);
     EXPECT_EQ(merged.node, 0u);

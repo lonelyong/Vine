@@ -1,6 +1,6 @@
 #pragma once
 
-#include "meshstudio_global.hpp"
+#include "meshstudiokit_global.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -17,7 +17,24 @@
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
 
-namespace vn::meshstudio::ops
+/**
+ * @brief The mesh algorithms, as functions on an in-memory `models::Model`.
+ *
+ * @details
+ * - This is the kit, not the product: it knows a model and a file path and nothing else, so a program with no
+ *   document, no command layer and no view can still simplify a mesh (`G2` / `G5`). The content plugin's
+ *   commands, the openers and the front ends are consumers, never the other way round - nothing here includes
+ *   `vine/appfw` or `vine/graphics`, and that absence is the contract.
+ * - These headers are the product's SDK: they are installed, and a third-party plugin compiles against them and
+ *   links `vn::MeshStudioKit` (`find_package(MeshStudioKit)`). A change to a signature, a struct's layout or an
+ *   enum's width bumps `VN_MESHSTUDIOKIT_ABI_VERSION` and the plugin is rebuilt.
+ * - Every operation takes the model by reference and reports what it did in an `OperationResult`; an operation
+ *   that finds nothing to do answers `ok` with `changed == false` instead of pretending to have worked.
+ * - The functions do not broadcast: a caller that owns a document decides when to announce the change
+ *   (`ModelDocument::commitChange()` in the plugin). That split is what lets the kit be linked by a test or a
+ *   tool that has no document at all.
+ */
+namespace vn::meshstudio::kit
 {
 
 /**
@@ -134,7 +151,7 @@ inline vn::meshio::MeshLoader::Options loadOptions()
  * @param path Path to render.
  * @return The path in the platform's local encoding, as a Vine string.
  */
-VN_MESHSTUDIO_API vn::String pathText(const std::filesystem::path& path);
+VN_MESHSTUDIOKIT_API vn::String pathText(const std::filesystem::path& path);
 
 /**
  * @brief The output formats a user may name, in the enum's order.
@@ -146,7 +163,7 @@ VN_MESHSTUDIO_API vn::String pathText(const std::filesystem::path& path);
  *
  * @return One name per writable format.
  */
-VN_MESHSTUDIO_API std::vector<vn::String> formatNames();
+VN_MESHSTUDIOKIT_API std::vector<vn::String> formatNames();
 
 /**
  * @brief Resolves a format name (the spelling `formatNames()` produces) to its enum value.
@@ -154,7 +171,7 @@ VN_MESHSTUDIO_API std::vector<vn::String> formatNames();
  * @param name Name to resolve; matched case-sensitively against `vn::meshio::formatName()`.
  * @return The format, or `MeshFormat::Unknown` when the name is not one.
  */
-VN_MESHSTUDIO_API vn::meshio::MeshFormat formatFromName(const vn::String& name);
+VN_MESHSTUDIOKIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name);
 
 /**
  * @brief Reads a mesh file into an in-memory model, keeping its structure.
@@ -166,7 +183,7 @@ VN_MESHSTUDIO_API vn::meshio::MeshFormat formatFromName(const vn::String& name);
  * @param input File to read; its extension selects the format.
  * @return The model, owned by the caller, or the failure class (see `MeshLoader::load`).
  */
-VN_MESHSTUDIO_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input);
+VN_MESHSTUDIOKIT_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input);
 
 /**
  * @brief Writes an in-memory model to a file in the chosen format.
@@ -181,7 +198,7 @@ VN_MESHSTUDIO_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel
  * @param text   Text variant for a format that offers both (STL, PLY, FBX).
  * @return IoError::Ok on success, otherwise the exporter's failure class.
  */
-VN_MESHSTUDIO_API vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text);
+VN_MESHSTUDIOKIT_API vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text);
 
 /**
  * @brief Measures a model's world-space extent (see `ModelBounds`).
@@ -194,7 +211,7 @@ VN_MESHSTUDIO_API vn::io::IoError exportModel(const vn::models::Model& model, co
  * @param model Model to measure; borrowed for the call.
  * @return The box, `empty` when the model draws nothing.
  */
-VN_MESHSTUDIO_API ModelBounds modelBounds(const vn::models::Model& model);
+VN_MESHSTUDIOKIT_API ModelBounds modelBounds(const vn::models::Model& model);
 
 /**
  * @brief Replaces a mesh's normal channel with area-weighted per-vertex normals.
@@ -211,7 +228,7 @@ VN_MESHSTUDIO_API ModelBounds modelBounds(const vn::models::Model& model);
  * @param mesh Mesh to author; its faces are read through the mesh's own triangle topology, so a quad or mixed
  *             mesh is accepted and keeps its vertices.
  */
-VN_MESHSTUDIO_API void smoothNormals(vn::models::Mesh& mesh);
+VN_MESHSTUDIOKIT_API void smoothNormals(vn::models::Mesh& mesh);
 
 /**
  * @brief Simplifies a model in memory by clustering its vertices into a grid of cells.
@@ -231,7 +248,7 @@ VN_MESHSTUDIO_API void smoothNormals(vn::models::Mesh& mesh);
  * @param options Target triangle ratio, in (0, 1].
  * @return `ok` with `changed` telling whether any mesh was reduced; `ok == false` with a diagnostic otherwise.
  */
-VN_MESHSTUDIO_API OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options);
+VN_MESHSTUDIOKIT_API OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options);
 
 /**
  * @brief Authors a normal channel on a model in memory.
@@ -248,7 +265,7 @@ VN_MESHSTUDIO_API OperationResult simplify(vn::models::Model& model, const Simpl
  * @param options Smoothing choice.
  * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
  */
-VN_MESHSTUDIO_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options);
+VN_MESHSTUDIOKIT_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options);
 
 /**
  * @brief One triangle of a model, as an element edit addresses it.
@@ -284,12 +301,16 @@ struct TriangleRef {
  * @param triangles Triangles to remove; empty or entirely out of range is a no-op.
  * @return `ok` with `changed` telling whether any triangle went; `ok == false` with a diagnostic otherwise.
  */
-VN_MESHSTUDIO_API OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles);
+VN_MESHSTUDIOKIT_API OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles);
 
 /**
  * @brief How much of a model a merge flattens.
+ *
+ * @note
+ * - The width is stated because the value travels in `MergeOptions`, which a plugin passes across the DLL boundary:
+ *   letting the implementation pick it would make a rebuild the only way to notice it changed.
  */
-enum class MergeScope
+enum class MergeScope : std::uint8_t
 {
     /// The roots the caller names (the view's selected subtree).
     Selection,
@@ -338,7 +359,7 @@ struct MergeResult {
  * @param options Scope choice; `Selection` flattens `roots`, `Model` flattens the root.
  * @return The operation result and the merged node's index; `ok == false` with a diagnostic on refusal.
  */
-VN_MESHSTUDIO_API MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options = {});
+VN_MESHSTUDIOKIT_API MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options = {});
 
 /**
  * @brief The headless one-shot conversion: load a file, optionally process it, and write it back in another
@@ -354,6 +375,6 @@ VN_MESHSTUDIO_API MergeResult mergeNodes(vn::models::Model& model, std::span<con
  * @param options Input, output, format, encoding and the optional processing steps.
  * @return `ok` on success; otherwise the diagnostic naming what failed.
  */
-VN_MESHSTUDIO_API OperationResult convert(const ConvertOptions& options);
+VN_MESHSTUDIOKIT_API OperationResult convert(const ConvertOptions& options);
 
-} // namespace vn::meshstudio::ops
+} // namespace vn::meshstudio::kit

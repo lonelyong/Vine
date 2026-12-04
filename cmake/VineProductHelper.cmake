@@ -2,10 +2,22 @@
 #
 # Usage:
 #
-#     vn_begin_product(<product_id>)
+#     vn_begin_product(<product_id> [PACKAGE <PackageName>])
 #
 # @param product_id  Stable, lower-case, path-safe product id; it must equal the name of the directory this is called
 #                    from (the directory states the domain - G12).
+# @param PACKAGE     Optional. The name of the SDK package this product publishes - `find_package(<PackageName>)`, a
+#                    library file under `lib/cmake/<PackageName>/`. It is a SECOND FACT, not a second spelling of the id:
+#                    the id is a directory and a plugin domain (lower case, path-safe), the package is a file and target
+#                    name a consumer writes - the same split vn_add_product() makes between ID and NAME. Omitted means
+#                    "this product publishes no SDK", which is the normal case for a test harness.
+#
+# ONE PACKAGE PER PRODUCT, NOT ONE PER LIBRARY. A product's libraries ship together, carry one version and one
+# dependency chain, and a consumer asks for the PRODUCT ("the meshstudio SDK"), never for whichever library exists this
+# month. It mirrors the framework, where find_package(Vine) is one package holding twenty modules: every library the
+# product declares with vn_add_library() in this subtree joins `<product_id>Targets`, and the package is generated once,
+# here, at the END of this directory - only then is it known whether the product exports a library at all, since
+# add_subdirectory(kit) runs after this call.
 #
 # A product is a composition, not a layer: it ships one or more front ends (a GUI, a console) and the content plugins
 # that give it meaning. Those plugins belong to the product and to nothing else, and the ownership has to be a fact the
@@ -30,6 +42,7 @@
 set(VN_PLUGIN_TARGET_PREFIX "vn_plugin_")
 
 function(vn_begin_product product_id)
+    cmake_parse_arguments(ARG "" "PACKAGE" "" ${ARGN})
     if(DEFINED VN_PRODUCT_ID AND NOT "${VN_PRODUCT_ID}" STREQUAL "")
         message(FATAL_ERROR
             "vn_begin_product(${product_id}): already inside product root '${VN_PRODUCT_ID}'; a product's plugins have "
@@ -43,6 +56,72 @@ function(vn_begin_product product_id)
             "(src/apps/<product_id>/), so the tree and the plugin domain cannot disagree")
     endif()
     set(VN_PRODUCT_ID "${product_id}" PARENT_SCOPE)
+
+    if(DEFINED ARG_PACKAGE AND NOT "${ARG_PACKAGE}" STREQUAL "")
+        if(NOT "${ARG_PACKAGE}" MATCHES "^[A-Za-z][A-Za-z0-9_]*$")
+            message(FATAL_ERROR
+                "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' is not a package name (letters, digits and "
+                "'_', starting with a letter) - it becomes lib/cmake/<PACKAGE>/<PACKAGE>Config.cmake")
+        endif()
+        get_property(_vn_packages GLOBAL PROPERTY VN_PRODUCT_PACKAGES)
+        if(DEFINED _vn_packages AND "${ARG_PACKAGE}" IN_LIST _vn_packages)
+            message(FATAL_ERROR
+                "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' is already another product's package; one "
+                "package directory would serve two products")
+        endif()
+        set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_PACKAGES "${ARG_PACKAGE}")
+        set(VN_PRODUCT_PACKAGE_NAME "${ARG_PACKAGE}" PARENT_SCOPE)
+    else()
+        set(VN_PRODUCT_PACKAGE_NAME "" PARENT_SCOPE)
+    endif()
+
+    # The package is finished at the END of this directory, because only then is it known whether the product exports a
+    # library at all (add_subdirectory(kit) runs after this call). vn_add_plugin() defers its private-file deployment
+    # for the same reason. The arguments are expanded NOW: this function's locals are gone when the call runs.
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER CALL _vn_finish_product_package \"${product_id}\" \"${ARG_PACKAGE}\")")
+endfunction()
+
+# _vn_finish_product_package(<product_id> <package_name>) — the product's SDK package, made once, at the end of the
+# product root (scheduled by vn_begin_product).
+#
+# It publishes what the product's libraries installed into `<product_id>Targets` (vn_add_library in a product scope),
+# with the framework package as its one dependency. A product that exports no library publishes nothing - an empty
+# export set cannot be installed, and PACKAGE without a library is not an error: the library may arrive later.
+function(_vn_finish_product_package product_id package_name)
+    get_property(_vn_library_ids GLOBAL PROPERTY VN_PRODUCT_LIBRARY_IDS)
+    if(NOT DEFINED _vn_library_ids OR NOT "${product_id}" IN_LIST _vn_library_ids)
+        return()
+    endif()
+    if("${package_name}" STREQUAL "")
+        message(FATAL_ERROR
+            "vn_begin_product(${product_id}): the product exports a library, so its root must name the package it "
+            "publishes - vn_begin_product(${product_id} PACKAGE <Name>)")
+    endif()
+
+    include(CMakePackageConfigHelpers)
+    set(_vn_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/${package_name}")
+    set(VN_PACKAGE_NAME "${package_name}")
+    set(VN_PACKAGE_TARGETS_FILE "${package_name}Targets.cmake")
+    configure_package_config_file(
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/VineProductLibraryConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/${package_name}Config.cmake"
+        INSTALL_DESTINATION "${_vn_cmake_dir}")
+    # The version follows the framework's release; the ABI a plugin actually binds to is the product's own
+    # VN_<NAME>_ABI_VERSION in its global header, and that is what a breaking change bumps.
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/${package_name}ConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion)
+    install(EXPORT ${product_id}Targets
+        NAMESPACE ${VN_SHARED_LIBRARY_PREFIX}::
+        FILE ${package_name}Targets.cmake
+        DESTINATION "${_vn_cmake_dir}")
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/${package_name}Config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/${package_name}ConfigVersion.cmake"
+        DESTINATION "${_vn_cmake_dir}")
+    message("--------AddProductPackage:${package_name} (${product_id})")
 endfunction()
 
 # _vn_require_product_id — the one validation every product id passes, whoever declares it.

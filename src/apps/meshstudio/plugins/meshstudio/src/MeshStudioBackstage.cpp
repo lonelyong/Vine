@@ -28,19 +28,23 @@ MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& windo
         return pages;
     }
 
-    // A PAGE EXISTS TO HOLD ITS ENTRY: the entry is created first, and a page whose command the product does not show is
-    // never added, for the same reason the ribbon builds no button for it (appfw-command-binding.md §2.8). The entry is
-    // a RibbonAction for the same reason a ribbon button is: the command name is the identity, and the registry answers
-    // enablement, tooltip and click.
+    // A PAGE EXISTS TO HOLD ITS ENTRIES: they are created first, and a page whose commands the product does not show
+    // is never added, for the same reason the ribbon builds no button for them (appfw-command-binding.md §2.8). The
+    // entries are RibbonActions for the same reason a ribbon button is: the command name is the identity, and the
+    // registry answers enablement, tooltip and click.
     auto open_page = std::make_unique<vn::appfw::gui::BackstagePage>();
     open_page->setId(u8"meshstudio.backstage.open");
     open_page->setTitle(vn::appfw::translate("meshstudio", "Open"));
     open_page->setRole(vn::appfw::gui::BackstagePageRole::Open);
     open_page->setProvider(vn::String(kProvider));
     open_page->setIcon(vn::appfw::gui::Icon(u8":/meshstudio/icons/open.svg"));
-    if (auto* item = vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("meshstudio", "Open"),
-                                                         u8":/meshstudio/icons/open.svg", u8"open_mesh", policy)) {
-        pages.open_item.reset(item);
+    // The READ side of the file pair: opening a file, and reading the file this document came from again. Both answer
+    // "where does the content come from"; the Export page is the write side (meshstudio-reload.md 2.6).
+    pages.open_item.reset(vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("meshstudio", "Open"),
+                                                              u8":/meshstudio/icons/open.svg", u8"open_mesh", policy));
+    pages.reload_item.reset(vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("meshstudio", "Reload from source"),
+                                                                u8":/meshstudio/icons/reload.svg", u8"reload_document", policy));
+    if (pages.open_item != nullptr || pages.reload_item != nullptr) {
         pages.open = std::move(open_page);
         backstage->addPage(pages.open.get());
     }
@@ -70,6 +74,7 @@ void removeMeshStudioBackstage(vn::appfw::gui::MainWindow& window, MeshStudioBac
     pages.open.reset();
     pages.export_page.reset();
     pages.open_item.reset();
+    pages.reload_item.reset();
     pages.export_item.reset();
 }
 

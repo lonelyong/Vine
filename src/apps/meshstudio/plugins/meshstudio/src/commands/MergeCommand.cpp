@@ -4,10 +4,10 @@
 
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
-#include <vine/meshstudio/MeshOperations.hpp>
-#include <vine/meshstudio/ModelDocument.hpp>
+#include <vine/meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
+#include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 
 namespace vn::meshstudio
@@ -68,8 +68,8 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
         }
     }
 
-    ops::MergeOptions options;
-    options.scope = selection_scope ? ops::MergeScope::Selection : ops::MergeScope::Model;
+    kit::MergeOptions options;
+    options.scope = selection_scope ? kit::MergeScope::Selection : kit::MergeScope::Model;
 
     auto* view = context != nullptr ? dynamic_cast<ModelRenderView*>(vn::appfw::gui::targetView(context->target())) : nullptr;
 
@@ -85,7 +85,7 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
         roots.push_back(*node);
     }
 
-    const ops::MergeResult merged = ops::mergeNodes(*document->model(), roots, options);
+    const kit::MergeResult merged = kit::mergeNodes(*document->model(), roots, options);
     if (!merged.result.implemented) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, merged.result.message);
     }
