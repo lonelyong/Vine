@@ -37,7 +37,7 @@ flowchart LR
 
 ### 1.3 Non-goals
 
-- No window object at all: no creating / destroying / polling here. Today the external host owns the window; when the framework needs one, it belongs to a backend that implements a factory contract (2.5, `W2`).
+- No window object today: no creating / destroying / polling here. The external host owns the window; the owning `Window` the module is named after is designed in `../research/window-2026-12-04-windowing-backend.md` and gated by `W2` (2.5).
 - No platform translation (the Qt / X11 / Win32 mappings live in their own hosts).
 - No stored window state, and no read-only window interface: the one that existed was removed for want of a consumer (`D9`).
 - No platform code in this module or in the base layer at all: an implementation of the contract is a backend (2.5), and it does not exist yet (backlog `W2`).
@@ -204,7 +204,7 @@ The vocabulary is live: `KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / 
 
 ### 9.2 Known Gaps and Backlog
 
-1. **Window creation as a backend** (`W2`): an owning `Window` plus a factory contract here, one `window_backend_<platform>` plugin per platform (2.5), and the handle carrying its `NativeApi` (2.7). `DevicePresentation::Probe` - today a window owned by the Vulkan backend - then asks that contract instead (2.6).
+1. **Window creation as a backend** (`W2`): an owning `Window` plus a factory contract here, one `window_backend_<platform>` plugin per platform (2.5), and the handle carrying its `NativeApi` (2.7). `DevicePresentation::Probe` - today a window owned by the Vulkan backend - then asks that contract instead (2.6). The proposed surface (`Window`, `WindowBackend`, the registry, the handle type, the render path and the open pump question) is `../research/window-2026-12-04-windowing-backend.md`.
 2. **The name is a debt until `W2` lands**: `window` states the concept the module owns, and the owning type is part of that concept; renaming now would have to be undone with it (D5, D6, D7).
 3. The module is header-only: `vn::Window` is an INTERFACE target, so there is no library file to link and no symbol to import (9.3).
 
@@ -228,6 +228,7 @@ The vocabulary is live: `KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / 
 
 - `.ai/design/graphics-architecture.md`
 - `.ai/design/appfw-render-surface.md`
+- `../research/window-2026-12-04-windowing-backend.md` (the proposed backend surface, `W2`)
 - `../backlog/window.md` (`W2`)
 
 ### 10.3 External Sources

@@ -436,6 +436,7 @@ proposals are a working record for the batch that follows them, and because the 
 the seventeenth and the eighteenth reviews compare against the peer engines at a level a design page cannot carry.
 
 - `appfw-command-capabilities-2026-12-01.md` — proposal for open document/view capability IDs as a listable mirror of target-owned ability interfaces, including the headless CLI boundary and ABI/test implications (T12).
+- `window-2026-12-04-windowing-backend.md` — proposal for the `window` module's window backend: an owning `Window` (queries + the event values' Signals), a `WindowBackend` factory with a registrar, a `NativeWindowHandle` carrying its platform API, how the render side consumes it, and the open event-pump question (`W2`).
 
 - `graphics-2026-11-18-audit-4.md` — the third-round audit's open items (`B3`-`B14`, `T-04`-`T-16`)
   re-established against the tree, plus the drift the re-check found (`A4-01`-`A4-04`).
