@@ -135,6 +135,21 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     EXPECT_EQ(reload_hidden_tab->numGroups(), 1);
     EXPECT_EQ(reload_hidden_tab->findGroup(u8"meshstudio.document"), nullptr) << "no empty group is added";
 
+    // The mirror case: only the reload entry is shown, so the tab exists on that one group.
+    auto  wnd_mesh_hidden = std::make_unique<guifw::MainWindow>();
+    auto* bar_mesh_hidden = wnd_mesh_hidden->ribbonBar();
+    ASSERT_NE(bar_mesh_hidden, nullptr);
+
+    vn::appfw::CommandPolicy mesh_hidden;
+    mesh_hidden.hidden = { vn::String(u8"simplify"), vn::String(u8"generate_normals"), vn::String(u8"delete_triangles"),
+                           vn::String(u8"merge"), vn::String(u8"frame_selection") };
+    meshstudio::installMeshStudioRibbon(*wnd_mesh_hidden, mesh_hidden);
+
+    auto* mesh_hidden_tab = bar_mesh_hidden->findTab(u8"meshstudio.tab.mesh");
+    ASSERT_NE(mesh_hidden_tab, nullptr) << "the reload entry keeps the tab alive on its own";
+    EXPECT_EQ(mesh_hidden_tab->numGroups(), 1);
+    EXPECT_NE(mesh_hidden_tab->findGroup(u8"meshstudio.document"), nullptr);
+
     // Every command hidden: the groups have nothing to hold, so the tab is not added either.
     auto  wnd_all_hidden = std::make_unique<guifw::MainWindow>();
     auto* bar_all_hidden = wnd_all_hidden->ribbonBar();

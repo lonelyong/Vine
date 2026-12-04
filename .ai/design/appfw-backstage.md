@@ -248,6 +248,11 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 - How to detect it: the cases assert that the count does not change after hiding and that `itemAt/pageAt` still return the original object.
 - How to prevent it: count `isPageVisible()` / `isItemVisible()` yourself when a visible count is what is needed.
 
+### 6.6 The top row cannot be told apart from "nothing chosen"
+- How it fails: a host that deliberately selects the first page (a landing page it made first) is indistinguishable from an untouched Backstage, so a page that the order later places above it takes the selection (`C17`).
+- How to detect it: `setCurrentPage()` the row-0 page, add a page whose role sorts before it, and read `currentPage()`.
+- How to prevent it: treat the top row as "no choice" at the caller; when a chosen page must survive, choose one that is not first, or place the page that must win first. A separate "the user clicked a row" flag would need a guard around every programmatic `setCurrentRow()` for this one ambiguous case (`G8`).
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |

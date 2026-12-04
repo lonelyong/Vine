@@ -22,9 +22,10 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
     // left with no entry is not added, and a tab left with no group is not added either. The command name IS the
     // button's identity: its enabled state, tooltip and click all follow the command registration, so a button
     // cannot disagree with the command it names.
-    // `Mesh` names mesh algorithms, so the one entry that is not one gets its own group - and that group comes FIRST:
-    // reload is the way back out of an edit whose result is not wanted, so it is not buried behind the algorithms the
-    // user is trying to undo (`meshstudio-reload.md` 2.6).
+    //
+    // The tab is ordered by what its groups name: `Document` first, because reload is the way back out of an edit
+    // whose result is not wanted, and `Mesh` after it, because `Mesh` names mesh algorithms and reload is not one
+    // (`meshstudio-reload.md` 2.6).
     auto* document_group = vn::appfw::gui::buildCommandGroup(
         u8"meshstudio.document",
         vn::appfw::translate("meshstudio", "Document"),

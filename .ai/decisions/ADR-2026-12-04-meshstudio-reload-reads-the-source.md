@@ -76,7 +76,9 @@ prompt, and doing it earlier would trap a dirty document that cannot be saved an
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshFileOpener.hpp` — `openMeshFilePayload()` holds the two rules
   a reload must not duplicate (`ensureSmoothNormals`, "needs at least one triangle entry").
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp` — command-bound Backstage entries; the
-  Open page is where the reload entry lands.
+  Open page is where the reload entry lands. (Correction 2026-12-04: the entry now lives on the product's Edit tab,
+  in its `Document` group, as the tab's first entry; the Backstage keeps the pages that choose a file.
+  `../design/meshstudio-reload.md` 2.6 / `D6` state the current placement.)
 - `src/apps/meshstudio/kit/src/Normals.cpp` - `generateNormals(..., smooth)` calls
   `smoothNormals(*mesh)` in place, the fact that makes a shared "pristine" mesh rot today.
 - `Command.hpp`'s `NotApplicable` note uses "reload the current document with no document open" as its own
