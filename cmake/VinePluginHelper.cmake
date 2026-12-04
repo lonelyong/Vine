@@ -16,7 +16,7 @@
 # @param short_name       The plugin's name: the module file's base name, the plugin root's private directory and the
 #                         name `PluginManager` reports. The CMake target carries the reserved prefix.
 # @param PRIVATE_TARGETS  Same-tree libraries the plugin loads but does not link (a dlopen'd helper). Copied into the
-#                         plugin's private directory like the derived ones; an SDK-exported target is refused.
+#                         plugin's private directory like the derived ones; a framework-exported target is refused.
 # @param PRIVATE_FILES    Data the plugin owns (shaders, tables): copied into the plugin's private directory.
 # @param PRODUCT          Optional. Names the product plugin domain `plugins/vine/<product_id>` instead of the
 #                         shared root `plugins/vine`. One keyword decides three facts that must agree: the build-tree
@@ -109,12 +109,12 @@ function(_vn_deploy_private_files target_name short_name private_dir install_dir
         get_target_property(dep_imported "${dep_real}" IMPORTED)
         get_target_property(dep_type "${dep_real}" TYPE)
         get_target_property(dep_host_shipped "${dep_real}" VN_HOST_SHIPPED)
-        # The SAME question the automatic pass asks: does the host already ship this image? An SDK-exported target and a
-        # product library marked VN_HOST_SHIPPED are both installed in the host's own lib/, so a copy beside the plugin
-        # would satisfy its imports from the copy and fork the process's registries (appfw-plugin-system.md D8).
+        # The SAME question the automatic pass asks: does the host already ship this image? A framework-exported target
+        # and a product library marked VN_HOST_SHIPPED are both installed in the host's own lib/, so a copy beside the
+        # plugin would satisfy its imports from the copy and fork the process's registries (appfw-plugin-system.md D8).
         if(dep_real IN_LIST vn_framework_targets OR dep_host_shipped)
             message(FATAL_ERROR
-                "vn_add_plugin(${short_name}): '${dep}' is already shipped by the host (the SDK export set or a "
+                "vn_add_plugin(${short_name}): '${dep}' is already shipped by the host (the framework export set or a "
                 "VN_HOST_SHIPPED product library); a plugin uses the host's copy and never deploys its own (a second "
                 "vn::Appfw would fork the process's command registry and plugin manager)")
         endif()

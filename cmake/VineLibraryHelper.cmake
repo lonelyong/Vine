@@ -12,10 +12,11 @@
 #                         infix of the export macro (`VN_GRAPHICS_LIB`). The REAL target and the library FILE are
 #                         `<owner><short_name>` (`vnGraphics` / `libvnGraphics.so`), because the owner's name leads.
 # @param OBJECT_TARGET    Optional keyword. It takes the NAME OF A VARIABLE, not a target name: the helper derives
-#                         the object set's target name itself and sets that variable in the caller's scope, so the
-#                         module, its test and any loop over both images cannot disagree about it. Asking for it
-#                         makes the object set the target that COMPILES the module; the shared library becomes a
-#                         shell around it, and both are configured from the same glob and the same includes.
+#                         the object set's target name itself (`<owner><ShortName>Objects`, e.g. `vnGraphicsObjects`)
+#                         and sets that variable in the caller's scope, so the module, its test and any loop over both
+#                         images cannot disagree about it. Asking for it makes the object set the target that COMPILES
+#                         the module; the shared library becomes a shell around it, and both are configured from the
+#                         same glob and the same includes.
 #
 # The object set has ONE consumer: the module's own test, when it drives the private half. Such a test may not link the
 # library AND compile its translation units - two definitions of one class in one process is an out-of-line ODR
@@ -249,11 +250,12 @@ function(vn_add_library target_name_var short_name)
 
     # The scope is shown once, here: the product case names what was published (the only line that differs), and the
     # framework case stays short. Nothing is printed per-dependency - the properties above are the machine-readable
-    # statement, this is the human one.
+    # statement, this is the human one. Both spellings appear, because the real target is what `ninja` takes and the
+    # alias is what a consumer writes.
     if(is_product_library)
-        message("--------AddLib:${target_alias} scope=product(${VN_PRODUCT_ID}) package=${VN_PRODUCT_PACKAGE_NAME}")
+        message("--------AddLib:${target_alias} (${shared_target}) scope=product(${VN_PRODUCT_ID}) package=${VN_PRODUCT_PACKAGE_NAME}")
     else()
-        message("--------AddLib:${target_alias} scope=framework")
+        message("--------AddLib:${target_alias} (${shared_target}) scope=framework")
     endif()
 
 endfunction()

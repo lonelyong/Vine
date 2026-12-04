@@ -89,19 +89,22 @@ about who owns the name. The cost it left:
   owns" - the property every other ownership question in this tree is already answered by.
 - Good: `vn_add_library()`'s two modes now differ in what they publish *and* who they publish it as, and the second
   answer is derived from the first (`VN_PRODUCT_NAMESPACE`), so it cannot drift.
-- Cost: a one-time rename of one product's target, file, header directory, C++ namespace, export and ABI macros, and
-  of every test and document naming them. Not on any per-frame path, and cheaper now than after a release that would
-  need a shim.
 - Good: the real target carries the owner too (`vnModels`, `meshstudioKit`, and the object set
   `<owner><ShortName>Objects`), so two products may each own a `Kit` in one build graph; `<owner>::<ShortName>` stays
   the alias and - through `EXPORT_NAME` - the installed name, so a consumer writes `meshstudio::Kit` before and after
   installation and never sees the owner twice. `vn_add_library()` refuses a real target name that is already taken with
   a message that states the rule, instead of leaving CMake's duplicate-target error to explain it.
+- Cost: a one-time rename of one product's target, file, header directory, C++ namespace, export and ABI macros, and
+  of every test and document naming them. Not on any per-frame path, and cheaper now than after a release that would
+  need a shim.
+- Cost: the framework's targets gained their owner as well (`Models` -> `vnModels`), so a build-tree script that
+  linked the real name instead of the alias moves to the alias. The real name was never exported nor promised - the
+  alias is the supported spelling - and the rename is what makes one rule serve both owners.
 
 ## References
 
 - `cmake/VineModuleHelper.cmake` (`VN_FRAMEWORK_NAMESPACE`, the owner-namespace rule)
-- `cmake/VineLibraryHelper.cmake` (alias, `OUTPUT_NAME`, export macro, install root)
+- `cmake/VineLibraryHelper.cmake` (real target, alias, `EXPORT_NAME`, export macro, install root)
 - `cmake/VineProductHelper.cmake` (`VN_PRODUCT_NAMESPACE`, the product package's export `NAMESPACE`)
 - `src/apps/meshstudio/kit/CMakeLists.txt` (the worked example)
 - `.ai/design/apps-product-template.md` 2.4 and `C4`; `.ai/design/meshstudio.md` 2.11 and 4.1
