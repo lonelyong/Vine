@@ -66,20 +66,21 @@ TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsRenderTab)
     ASSERT_EQ(tab->numGroups(), 2) << "the algorithms and the document's own source are two groups";
 
     EXPECT_EQ(tab->findGroup(u8"meshstudio.model"), nullptr) << "Open / Export sit on the Backstage, not the ribbon";
-    auto* mesh_group = tab->findGroup(u8"meshstudio.mesh");
-    ASSERT_NE(mesh_group, nullptr);
-    EXPECT_EQ(tab->groupAt(0), mesh_group) << "the editing buttons keep the left edge";
 
-    // `reload_document` is not a mesh algorithm: own group, last on the tab, bound by command name like every other
-    // entry (meshstudio-reload.md 2.6).
+    // `reload_document` is not a mesh algorithm: own group, FIRST on the tab, bound by command name like every
+    // other entry - it is the way back out of an edit, so it is not behind the algorithms being undone
+    // (meshstudio-reload.md 2.6).
     auto* document_group = tab->findGroup(u8"meshstudio.document");
     ASSERT_NE(document_group, nullptr);
-    EXPECT_EQ(tab->groupAt(1), document_group) << "the destructive entry stays away from the editing buttons";
+    EXPECT_EQ(tab->groupAt(0), document_group) << "reload is the first thing on the tab";
     const auto buttons = document_group->impl<QWidget>()->findChildren<QToolButton*>();
     ASSERT_EQ(buttons.size(), 1);
-    EXPECT_EQ(buttons.front()->text().toStdString(),
-              vn::appfw::translate("meshstudio", "Reload from source").as_std_str())
+    EXPECT_EQ(buttons.front()->text().toStdString(), vn::appfw::translate("meshstudio", "Reload").as_std_str())
         << "the entry is labelled after the action it names";
+
+    auto* mesh_group = tab->findGroup(u8"meshstudio.mesh");
+    ASSERT_NE(mesh_group, nullptr);
+    EXPECT_EQ(tab->groupAt(1), mesh_group) << "the algorithms follow the reload entry";
 
     const int view_index = tabIndex(*bar, view_tab);
     const int mesh_index = tabIndex(*bar, tab);

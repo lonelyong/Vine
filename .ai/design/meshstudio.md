@@ -177,10 +177,10 @@ the headless `convert` chain - run the same operations.**
 ### 2.10 The product puts its editing commands on an Edit tab and its file commands on Backstage
 
 - **What**: `installMeshStudioRibbon()` adds an Edit tab after the shell's Render tab with two groups of large
-  command buttons bound by command name: `Mesh` (`simplify`, `generate_normals`, `delete_triangles`, `merge`,
-  `frame_selection`) and `Document` (`reload_document`). `installMeshStudioBackstage()` adds two pages to the
-  shell's Backstage — `Open` (role `Open`, `open_mesh`) and `Export` (role `Export`, `export`) — one command-bound
-  entry each; both pages carry provider `meshstudio` and are withdrawn in the plugin's `unload()`.
+  command buttons bound by command name: `Document` (`reload_document`, first) and `Mesh` (`simplify`,
+  `generate_normals`, `delete_triangles`, `merge`, `frame_selection`). `installMeshStudioBackstage()` adds two
+  pages to the shell's Backstage — `Open` (role `Open`, `open_mesh`) and `Export` (role `Export`, `export`) — one
+  command-bound entry each; both pages carry provider `meshstudio` and are withdrawn in the plugin's `unload()`.
 - **Why**: `G4`, `G12` — a command already carries its own name, description and requirement; a button or a Backstage
   entry that binds the name inherits the enabled state, the tooltip and the refusal reason, so neither surface has a
   second copy of "can this run now". `G5` — the presentation lives in the product plugin, next to the commands it
@@ -386,7 +386,7 @@ the headless `convert` chain - run the same operations.**
 ### 3.9 F9 Edit ribbon tab and file Backstage
 
 - **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's Render tab with two groups:
-  `Mesh` (`Simplify`, `Normals`, `Delete`, `Merge`, `Frame`) and, last, `Document` (`Reload from source`).
+  `Document` (`Reload`) first, then `Mesh` (`Simplify`, `Normals`, `Delete`, `Merge`, `Frame`).
   `installMeshStudioBackstage()` adds `Open` and `Export` pages to the shell's Backstage. Every button and entry
   binds a command name, so its enabled state and tooltip come from the command registry, and clicking it runs the
   command through the framework's GUI entry: a command that declares parameters is asked for them first (the

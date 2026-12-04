@@ -16,6 +16,10 @@
         <translation>文档</translation>
     </message>
     <message>
+        <source>Reload</source>
+        <translation>重载</translation>
+    </message>
+    <message>
         <source>Model</source>
         <translation>模型</translation>
     </message>
@@ -254,10 +258,6 @@
     <message>
         <source>No part is selected</source>
         <translation>没有选中部件</translation>
-    </message>
-    <message>
-        <source>Reload from source</source>
-        <translation>从来源重新加载</translation>
     </message>
     <message>
         <source>Reload the current model from the file it was opened from</source>

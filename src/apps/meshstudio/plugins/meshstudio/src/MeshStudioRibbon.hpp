@@ -26,7 +26,8 @@ namespace meshstudio
  *   about it and what a click does. A processing button is therefore greyed out with its reason while no model
  *   document is open, without this function knowing what a document is.
  * - The `Mesh` group names mesh algorithms and holds nothing else; `reload_document` is the content's origin rather
- *   than an algorithm, so it stands in its own `Document` group at the end of the tab (`meshstudio-reload.md` 2.6).
+ *   than an algorithm, so it stands in its own `Document` group at the head of the tab - a user reaching for it is
+ *   undoing an edit, not looking through the algorithms (`meshstudio-reload.md` 2.6).
  * - File commands that choose a FILE are not here: `open_mesh` and `export` belong to the shell's file Backstage
  *   (see MeshStudioBackstage.hpp), so the ribbon tab names what it edits rather than how a document got there.
  * - The tab is placed next to the shell's View tab (`vine.tab.view`), so content work lands before the Plugins

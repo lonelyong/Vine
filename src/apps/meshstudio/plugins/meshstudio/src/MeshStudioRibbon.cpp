@@ -22,6 +22,17 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
     // left with no entry is not added, and a tab left with no group is not added either. The command name IS the
     // button's identity: its enabled state, tooltip and click all follow the command registration, so a button
     // cannot disagree with the command it names.
+    // `Mesh` names mesh algorithms, so the one entry that is not one gets its own group - and that group comes FIRST:
+    // reload is the way back out of an edit whose result is not wanted, so it is not buried behind the algorithms the
+    // user is trying to undo (`meshstudio-reload.md` 2.6).
+    auto* document_group = vn::appfw::gui::buildCommandGroup(
+        u8"meshstudio.document",
+        vn::appfw::translate("meshstudio", "Document"),
+        {
+            { vn::appfw::translate("meshstudio", "Reload"), u8":/meshstudio/icons/reload.svg", u8"reload_document" },
+        },
+        policy);
+
     auto* mesh_group = vn::appfw::gui::buildCommandGroup(
         u8"meshstudio.mesh",
         vn::appfw::translate("meshstudio", "Mesh"),
@@ -34,27 +45,15 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
         },
         policy);
 
-    // A SECOND GROUP, because `Mesh` names mesh algorithms and this entry is not one: reload re-reads the file this
-    // document came from, so it belongs to the document being edited rather than to a processing step
-    // (`meshstudio-reload.md` 2.6). It sits LAST so the destructive entry is not adjacent to the editing buttons.
-    auto* document_group = vn::appfw::gui::buildCommandGroup(
-        u8"meshstudio.document",
-        vn::appfw::translate("meshstudio", "Document"),
-        {
-            { vn::appfw::translate("meshstudio", "Reload from source"), u8":/meshstudio/icons/reload.svg",
-              u8"reload_document" },
-        },
-        policy);
-
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();
     tab->setId(u8"meshstudio.tab.mesh");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
     tab->setTitle(vn::appfw::translate("meshstudio", "Edit"));
-    if (mesh_group != nullptr) {
-        tab->addGroup(mesh_group);
-    }
     if (document_group != nullptr) {
         tab->addGroup(document_group);
+    }
+    if (mesh_group != nullptr) {
+        tab->addGroup(mesh_group);
     }
     if (tab->numGroups() == 0) {
         return;

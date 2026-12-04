@@ -130,15 +130,16 @@ original.**
 
 - **What**: `reload_document` declares `document_types = { ModelDocument::kTypeId }` and no parameters. Its
   availability is "a model document", not "a dirty one": a clean document still reloads, because the file may
-  have changed. The product's Edit tab carries a second group, `Document`, holding one entry bound to it, placed
-  after the `Mesh` group.
+  have changed. The product's Edit tab carries a second group, `Document`, holding one entry labelled `Reload` and
+  bound to it, placed FIRST - before the `Mesh` group.
 - **Why**: `G4`, `G6`, `G8` - a command is the one surface both front ends share, and an item bound to a command
   name inherits enablement, tooltip and the refusal reason (`meshstudio.md` 2.10). The PLACEMENT names what the
   action changes: reload resets the content of the document being edited and chooses no file of its own, so it
   stands on the tab that edits this document rather than behind a menu that picks a file. It gets its own group
-  because `Mesh` names mesh algorithms, and it is placed last because it is the one destructive entry - a button
-  that keeps a step away from `Simplify` and `Delete`. The Backstage keeps the two pages whose entries choose a
-  file (`Open`, `Export`).
+  because `Mesh` names mesh algorithms, and it is the tab's FIRST group because it is the way back out of an edit
+  whose result is not wanted - a user reaching for it is not reading through the algorithms to find it. The label
+  is the verb alone: the source is stated by the command's description ("the file it was opened from"), which is
+  what the tooltip shows. The Backstage keeps the two pages whose entries choose a file (`Open`, `Export`).
 - **Boundary**: the GUI entry carries no logic. The refusal reasons (no document, no readable source) are the
   command's and reach the user through the binding and the result.
 
@@ -259,8 +260,8 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 - **How to detect it**: overwrite the file between an open and a reload, and the counts follow the file; export
   to a second path and reload, and the counts do not.
 - **How to prevent it**: one rule for both halves - `export` is serialization and never touches the source
-  (`meshstudio.md` 2.4); save-as (`M5`) is what moves a source, and reload then follows it. The entry's label
-  says "from source".
+  (`meshstudio.md` 2.4); save-as (`M5`) is what moves a source, and reload then follows it. The entry's label is
+  the verb alone, and the command's description - shown as the tooltip - says the file it was opened from.
 
 ### 6.3 P3 A memory-opened document cannot reload
 
