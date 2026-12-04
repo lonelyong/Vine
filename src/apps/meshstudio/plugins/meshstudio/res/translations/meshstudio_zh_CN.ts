@@ -215,5 +215,41 @@
         <source>— (nothing selected)</source>
         <translation>—（未选中）</translation>
     </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Merge</source>
+        <translation>合并</translation>
+    </message>
+    <message>
+        <source>Delete the selected triangles</source>
+        <translation>删除选中的三角形</translation>
+    </message>
+    <message>
+        <source>No 3D view to take the triangle selection from</source>
+        <translation>没有可读取三角形选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>No triangle is selected</source>
+        <translation>没有选中三角形</translation>
+    </message>
+    <message>
+        <source>Merge the selected part into one part</source>
+        <translation>把选中的部件合并成一个部件</translation>
+    </message>
+    <message>
+        <source>Merge the selected part or the whole model</source>
+        <translation>合并选中的部件或整个模型</translation>
+    </message>
+    <message>
+        <source>No 3D view to merge the selected part in</source>
+        <translation>没有可合并选中部件的 3D 视图</translation>
+    </message>
+    <message>
+        <source>No part is selected</source>
+        <translation>没有选中部件</translation>
+    </message>
 </context>
 </TS>

@@ -433,3 +433,48 @@ TEST(SceneBuildTest, AnEntryIndexOutsideTheTableIsCountedNotDereferenced)
     EXPECT_EQ(scene.geometries, 0U);
     EXPECT_EQ(scene.skipped_meshes, 1U);
 }
+
+TEST(SceneBuildTest, EachLeafCarriesTheModelNodeAndEntryItDraws)
+{
+    Model       model;
+    Model::Node root;
+    root.children = { 1U, 2U };
+    Model::Node left;
+    left.meshes = { 0U };
+    Model::Node right;
+    right.meshes = { 1U };
+    model.setNodes({ root, left, right });
+    Model::Entry first;
+    first.mesh = makeTriangle(u8"left");
+    Model::Entry second;
+    second.mesh = makeTriangle(u8"right");
+    model.setMeshes({ first, second });
+    model.setRoot(0U);
+
+    const vn::graphics::SceneBuild scene = sceneFromModel(model);
+    ASSERT_NE(scene.root, nullptr);
+    ASSERT_EQ(scene.leaf_entries.size(), 2U);
+    EXPECT_EQ(scene.leaf_entries[0].node, 1U);
+    EXPECT_EQ(scene.leaf_entries[0].entry, 0U);
+    EXPECT_EQ(scene.leaf_entries[1].node, 2U);
+    EXPECT_EQ(scene.leaf_entries[1].entry, 1U);
+
+    // A node referenced twice contributes two leaves with the same ENTRY: the placement is not the data.
+    Model       reused;
+    Model::Node reused_root;
+    reused_root.children = { 1U, 1U };
+    Model::Node part;
+    part.meshes = { 0U };
+    reused.setNodes({ reused_root, part });
+    reused.setRoot(0U);
+    Model::Entry entry;
+    entry.mesh = makeTriangle(u8"once");
+    reused.setMeshes({ entry });
+
+    const vn::graphics::SceneBuild twice = sceneFromModel(reused);
+    ASSERT_EQ(twice.leaf_entries.size(), 2U);
+    EXPECT_EQ(twice.leaf_entries[0].node, 1U);
+    EXPECT_EQ(twice.leaf_entries[1].node, 1U);
+    EXPECT_EQ(twice.leaf_entries[0].entry, 0U);
+    EXPECT_EQ(twice.leaf_entries[1].entry, 0U);
+}

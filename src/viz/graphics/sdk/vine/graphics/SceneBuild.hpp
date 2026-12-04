@@ -2,6 +2,7 @@
 #include "graphics_global.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include <vine/intrusive_ptr.hpp>
@@ -44,6 +45,25 @@ struct VN_GRAPHICS_API SceneBuild {
      *   this value must drop it with the scene it names - the view does, on every rebuild.
      */
     std::vector<NodePtr> nodes;
+    /**
+     * The model address of every geometry leaf, in creation order: which model node and which mesh entry
+     * the leaf was built from.
+     *
+     * @details
+     * - `nodes` answers "which scene node is part i"; this table answers "which entry does this leaf draw",
+     *   which is the identity an element edit needs (a ray hit reports the geometry and a triangle ordinal,
+     *   not the entry). Both facts are known where the leaf is created and are lost afterwards.
+     * - A node referenced twice yields two leaves and two rows with the same entry index: the entry is data,
+     *   the placement is not.
+     * - A leaf the conversion could not build contributes no row, so the table is shorter than the model's
+     *   (node, entry) pairs whenever a mesh is skipped (see skipped_meshes).
+     */
+    struct LeafEntry {
+        std::uint32_t node;  ///< Model node index the leaf belongs to.
+        std::uint32_t entry; ///< Model entry (mesh + material) index the leaf draws.
+    };
+    /// One row per geometry leaf, parallel to the leaves in creation order (see LeafEntry).
+    std::vector<LeafEntry> leaf_entries;
     /// How many `Geometry` leaves the tree holds (one per (node, mesh entry) pair).
     std::size_t geometries{ 0 };
     /// How many mesh entries were skipped because they do not describe vertex data the engine can draw.

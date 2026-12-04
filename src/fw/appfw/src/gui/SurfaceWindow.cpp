@@ -1151,4 +1151,15 @@ void SurfaceWindow::keyReleaseEvent(QKeyEvent* event)
     QWindow::keyReleaseEvent(event);
 }
 
+void SurfaceWindow::focusOutEvent(QFocusEvent* event)
+{
+    // A surface that loses the focus may never receive the release of the drag it is holding (Alt-Tab mid-drag), so the
+    // gesture is ended here instead of leaving a tool - or the manipulator - waiting for an event that will not arrive
+    // (design graphics-interaction.md C12 / P12). Nothing is committed.
+    if (d->view != nullptr) {
+        d->view->cancelGesture(vn::graphics::Tool::CancelReason::FocusLost);
+    }
+    QWindow::focusOutEvent(event);
+}
+
 VN_APPFWGUI_NS_END

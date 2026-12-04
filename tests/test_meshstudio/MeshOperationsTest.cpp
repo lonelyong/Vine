@@ -17,7 +17,9 @@
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/meshstudio/MeshOperations.hpp>
+#include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 namespace
@@ -489,6 +491,280 @@ TEST(MeshOperationsVocabularyTest, TheFormatChoicesAreTheExporterVocabulary)
         EXPECT_STREQ(vn::meshio::formatName(format), name.as_std_str().c_str());
     }
     EXPECT_EQ(ops::formatFromName(vn::String(u8"nope")), vn::meshio::MeshFormat::Unknown);
+}
+
+namespace
+{
+
+/// A triangle mesh with `triangles` separate triangles, each with its own three vertices.
+vn::intrusive_ptr<vn::models::TriangleMesh> makeTriangleSoup(std::size_t triangles, const char8_t* name = u8"")
+{
+    auto                   mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    vn::models::Vec3fArray positions;
+    vn::models::UInt32Array indices;
+    for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        const auto base = static_cast<float>(triangle * 2u);
+        positions.emplace_back(base, 0.0f, 0.0f);
+        positions.emplace_back(base + 1.0f, 0.0f, 0.0f);
+        positions.emplace_back(base, 1.0f, 0.0f);
+        indices.push_back(static_cast<std::uint32_t>(triangle * 3u));
+        indices.push_back(static_cast<std::uint32_t>(triangle * 3u + 1u));
+        indices.push_back(static_cast<std::uint32_t>(triangle * 3u + 2u));
+    }
+    mesh->setPositions(std::move(positions));
+    mesh->setIndices(std::move(indices));
+    if (name != nullptr) {
+        mesh->setName(vn::String(name));
+    }
+    return mesh;
+}
+
+/// A model whose root draws one entry with `triangles` triangles.
+vn::intrusive_ptr<vn::models::Model> makeSoupModel(std::size_t triangles)
+{
+    vn::models::Model::Node root;
+    root.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = makeTriangleSoup(triangles);
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ std::move(root) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+    return model;
+}
+
+} // namespace
+
+TEST(MeshOperationsEditTest, DeletingTrianglesKeepsTheSurvivorsAndSharesTheVertices)
+{
+    auto model = makeSoupModel(5);
+    const std::array<ops::TriangleRef, 3> triangles{{{ 0U, 0U }, { 0U, 2U }, { 0U, 4U }}};
+
+    const ops::OperationResult result = ops::deleteTriangles(*model, triangles);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed);
+
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_EQ(mesh->triangleCount(), 2u);
+    EXPECT_EQ(mesh->vertexCount(), 15u) << "a delete keeps the vertices and replaces only the index stream";
+
+    std::array<std::uint32_t, 3> corners{};
+    ASSERT_TRUE(mesh->triangleCorners(0u, corners));
+    EXPECT_EQ(corners[0], 3u);
+    EXPECT_EQ(corners[1], 4u);
+    EXPECT_EQ(corners[2], 5u);
+    ASSERT_TRUE(mesh->triangleCorners(1u, corners));
+    EXPECT_EQ(corners[0], 9u);
+    EXPECT_EQ(corners[1], 10u);
+    EXPECT_EQ(corners[2], 11u);
+}
+
+TEST(MeshOperationsEditTest, DeletingEveryTriangleOfAnEntryPrunesItAndRemapsTheReferences)
+{
+    vn::models::Model::Node root;
+    root.meshes = { 0U, 1U };
+    vn::models::Model::Entry first;
+    first.mesh = makeTriangleSoup(1u, u8"first");
+    vn::models::Model::Entry second;
+    second.mesh = makeTriangleSoup(3u, u8"second");
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ std::move(root) });
+    model->setMeshes({ std::move(first), std::move(second) });
+    model->setRoot(0U);
+
+    const std::array<ops::TriangleRef, 1> triangles{{{ 0U, 0U }}}; // the only triangle of entry 0
+    const ops::OperationResult            result = ops::deleteTriangles(*model, triangles);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed);
+
+    ASSERT_EQ(model->meshes().size(), 1u) << "an entry whose last triangle went is pruned";
+    EXPECT_EQ(model->nodes()[0].meshes, std::vector<std::uint32_t>{ 0U }) << "the node reference was remapped";
+    EXPECT_EQ(model->meshes()[0].mesh->name(), vn::String(u8"second"));
+}
+
+TEST(MeshOperationsEditTest, DeletingFromAQuadMeshNormalizesItToTriangles)
+{
+    auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+    quad->setPositions({
+      vn::math::Vec3f{ 0.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 1.0f, 1.0f, 0.0f },
+      vn::math::Vec3f{ 0.0f, 1.0f, 0.0f }
+    });
+    quad->setIndices({ 0u, 1u, 2u, 3u });
+
+    vn::models::Model::Node root;
+    root.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = quad;
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ std::move(root) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    const std::array<ops::TriangleRef, 1> triangles{{{ 0U, 0U }}};
+    const ops::OperationResult            result = ops::deleteTriangles(*model, triangles);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_NE(dynamic_cast<const vn::models::TriangleMesh*>(mesh), nullptr) << "a face edit normalizes the layout";
+    ASSERT_EQ(mesh->triangleCount(), 1u);
+    std::array<std::uint32_t, 3> corners{};
+    ASSERT_TRUE(mesh->triangleCorners(0u, corners));
+    EXPECT_EQ(corners[0], 0u) << "the quad's second triangle survives (0, 2, 3)";
+    EXPECT_EQ(corners[1], 2u);
+    EXPECT_EQ(corners[2], 3u);
+}
+
+TEST(MeshOperationsEditTest, MergingTheWholeModelBakesTheTransformsAndGroupsByMaterial)
+{
+    vn::models::Model::Node root;
+    root.children = { 1U, 2U };
+    vn::models::Model::Node left;
+    left.transform = vn::math::translate<double>(2.0, 0.0, 0.0);
+    left.meshes    = { 0U };
+    vn::models::Model::Node top;
+    top.transform = vn::math::translate<double>(0.0, 3.0, 0.0);
+    top.meshes    = { 1U };
+
+    vn::models::Model::Entry first;
+    first.mesh     = makeTriangleSoup(1u, u8"left");
+    first.material = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
+    vn::models::Model::Entry second;
+    second.mesh     = makeTriangleSoup(1u, u8"top");
+    second.material = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.0f, 1.0f, 0.0f, 1.0f));
+
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ root, left, top });
+    model->setMeshes({ std::move(first), std::move(second) });
+    model->setRoot(0U);
+
+    const ops::ModelBounds before = ops::modelBounds(*model);
+    const ops::MergeResult merged = ops::mergeNodes(*model, std::span<const std::uint32_t>{}, ops::MergeOptions{ ops::MergeScope::Model });
+    ASSERT_TRUE(merged.result.ok) << merged.result.message.as_std_str();
+    ASSERT_TRUE(merged.result.changed);
+
+    EXPECT_EQ(model->root(), merged.node) << "merging the root makes the merged node the root";
+    ASSERT_EQ(model->nodes().size(), 1u);
+    ASSERT_EQ(model->meshes().size(), 2u) << "one entry per material identity";
+
+    std::size_t triangles = 0;
+    for (const vn::models::Model::Entry& entry : model->meshes()) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        ASSERT_NE(mesh, nullptr);
+        triangles += mesh->triangleCount();
+        EXPECT_TRUE(entry.material != nullptr);
+    }
+    EXPECT_EQ(triangles, 2u);
+
+    const ops::ModelBounds after = ops::modelBounds(*model);
+    ASSERT_FALSE(after.empty);
+    EXPECT_NEAR(after.minimum.x, before.minimum.x, 1.0e-5);
+    EXPECT_NEAR(after.minimum.y, before.minimum.y, 1.0e-5);
+    EXPECT_NEAR(after.maximum.x, before.maximum.x, 1.0e-5);
+    EXPECT_NEAR(after.maximum.y, before.maximum.y, 1.0e-5);
+}
+
+TEST(MeshOperationsEditTest, MergingOnePartKeepsTheOtherAndAnEntryTheyShare)
+{
+    vn::models::Model::Node root;
+    root.children = { 1U, 2U };
+    vn::models::Model::Node selected;
+    selected.transform = vn::math::translate<double>(2.0, 0.0, 0.0);
+    selected.meshes    = { 0U };
+    vn::models::Model::Node untouched;
+    untouched.meshes = { 0U }; // the SAME entry: editing one placement must not remove the other
+
+    vn::models::Model::Entry entry;
+    entry.mesh = makeTriangleSoup(1u, u8"shared");
+
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ root, selected, untouched });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    const std::uint32_t   roots[] = { 1U };
+    const ops::MergeResult merged  = ops::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, ops::MergeOptions{ ops::MergeScope::Selection });
+    ASSERT_TRUE(merged.result.ok) << merged.result.message.as_std_str();
+    ASSERT_TRUE(merged.result.changed);
+
+    ASSERT_EQ(model->meshes().size(), 2u) << "the shared entry stays for the unselected placement; the merged copy is new";
+    ASSERT_EQ(model->nodes().size(), 3u) << "root + untouched node + merged node";
+
+    // The untouched node still draws the original entry (now index 0); the merged node draws the new one (index 1).
+    const vn::models::Model::Node& untouched_after = model->nodes()[1];
+    ASSERT_EQ(untouched_after.meshes.size(), 1u);
+    EXPECT_EQ(untouched_after.meshes[0], 0u);
+    const vn::models::Model::Node& merged_after = model->nodes()[merged.node];
+    ASSERT_EQ(merged_after.meshes.size(), 1u);
+    EXPECT_EQ(merged_after.meshes[0], 1u);
+}
+
+TEST(MeshOperationsEditTest, MergingRefusesASelectionThatSharesANodeWithAnOutsidePart)
+{
+    // root -> A(1), B(2); both A and B draw node 3. Merging A would delete node 3 from B as well.
+    vn::models::Model::Node root;
+    root.children = { 1U, 2U };
+    vn::models::Model::Node a;
+    a.children = { 3U };
+    vn::models::Model::Node b;
+    b.children = { 3U };
+    vn::models::Model::Node shared;
+    shared.meshes = { 0U };
+
+    vn::models::Model::Entry entry;
+    entry.mesh = makeTriangleSoup(1u);
+
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ root, a, b, shared });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    const std::uint32_t   roots[] = { 1U };
+    const ops::MergeResult merged  = ops::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, ops::MergeOptions{ ops::MergeScope::Selection });
+    EXPECT_FALSE(merged.result.ok) << "removing the shared node would remove the outside placement too";
+    EXPECT_FALSE(merged.result.message.empty());
+    EXPECT_EQ(model->nodes().size(), 4u) << "a refusal leaves the model alone";
+}
+
+TEST(MeshOperationsEditTest, MergingRefusesASelectedRootDrawnFromMoreThanOneParent)
+{
+    // The selected node 3 itself is drawn under both A(1) and B(2): baking one placement and removing the node
+    // would silently lose the other.
+    vn::models::Model::Node root;
+    root.children = { 1U, 2U };
+    vn::models::Model::Node a;
+    a.children = { 3U };
+    vn::models::Model::Node b;
+    b.children = { 3U };
+    vn::models::Model::Node shared;
+    shared.meshes = { 0U };
+
+    vn::models::Model::Entry entry;
+    entry.mesh = makeTriangleSoup(1u);
+
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ root, a, b, shared });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    const std::uint32_t   roots[] = { 3U };
+    const ops::MergeResult merged  = ops::mergeNodes(*model, std::span<const std::uint32_t>{ roots, 1u }, ops::MergeOptions{ ops::MergeScope::Selection });
+    EXPECT_FALSE(merged.result.ok);
+    EXPECT_FALSE(merged.result.message.empty());
+    EXPECT_EQ(model->nodes().size(), 4u) << "a refusal leaves the model alone";
+}
+
+TEST(MeshOperationsEditTest, MergingOneIsolatedPartIsANoOp)
+{
+    auto model = makeSoupModel(1u);
+    const ops::MergeResult merged = ops::mergeNodes(*model, std::span<const std::uint32_t>{}, ops::MergeOptions{ ops::MergeScope::Model });
+    ASSERT_TRUE(merged.result.ok) << merged.result.message.as_std_str();
+    EXPECT_FALSE(merged.result.changed);
+    EXPECT_EQ(merged.node, 0u);
+    EXPECT_EQ(model->nodes().size(), 1u);
 }
 
 } // namespace

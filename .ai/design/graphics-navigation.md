@@ -191,7 +191,7 @@ centre or the distance; the MODE decides which verb a drag means (`onMouseMove`)
 | R5 | One look implementation: `look()` is it, and the drag and the keyboard both call it; a device converts its own units (pixels, one key step) and nothing else. |
 | N1 | Travel is not undoable by a wheel notch; a host that offers "fly through" offers `moveForward`, not a factor. |
 | N2 | `fitToScreen` drops any accumulated roll and scales the clip planes with the fitted distance. |
-| N3 | `Mode` is a statement about the viewpoint; the button mapping is `DragAction`, and a picking manipulator forwards the events unchanged. |
+| N3 | `Mode` is a statement about the viewpoint and the button mapping is `DragAction`; a press an active tool claims never reaches the manipulator (`graphics-interaction.md` §2.3). |
 | N4 | An anchor is a WORLD point from the frame the user saw when the view announced one (`graphics-threading.md` N17); a miss falls back to the scene centre, then the world origin. |
 
 ## 6. Caveats and Traps

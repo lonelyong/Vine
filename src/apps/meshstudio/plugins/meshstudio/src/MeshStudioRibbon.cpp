@@ -25,6 +25,8 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
         {
             { vn::appfw::translate("meshstudio", "Simplify"), u8":/meshstudio/icons/simplify.svg", u8"simplify" },
             { vn::appfw::translate("meshstudio", "Normals"), u8":/meshstudio/icons/normals.svg", u8"generate_normals" },
+            { vn::appfw::translate("meshstudio", "Delete"), u8":/meshstudio/icons/delete.svg", u8"delete_triangles" },
+            { vn::appfw::translate("meshstudio", "Merge"), u8":/meshstudio/icons/merge.svg", u8"merge" },
             { vn::appfw::translate("meshstudio", "Frame"), u8":/meshstudio/icons/frame.svg", u8"frame_selection" },
         },
         policy);

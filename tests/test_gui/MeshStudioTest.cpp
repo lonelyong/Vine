@@ -805,8 +805,6 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     EXPECT_NE(std::find(names.begin(), names.end(), vn::String(u8"left")), names.end());
     EXPECT_NE(std::find(names.begin(), names.end(), vn::String(u8"right")), names.end());
 
-    auto* manipulator = scene_view->manipulator();
-    ASSERT_NE(manipulator, nullptr);
     // 两个部件的原材质：命中后只有一个节点（它的叶子）换高亮，另一个原样。
     const vn::graphics::MaterialValues* const original_left  = parts[0]->material();
     const vn::graphics::MaterialValues* const original_right = parts[1]->material();
@@ -816,10 +814,10 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
         press.x       = x;
         press.y       = y;
         press.pressed = true;
-        manipulator->onMousePress(press);
+        scene_view->pushEvent(press);
         vn::window::MouseEvent release = press;
         release.pressed                = false;
-        manipulator->onMouseRelease(release);
+        scene_view->pushEvent(release);
     };
 
     click(93.0, 200.0);
@@ -840,10 +838,10 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     EXPECT_EQ(parts[1]->material(), original_right);
 }
 
-// 点击选中：视图自己带一个拾取型操纵器（`ModelPickManipulator`），导航原样转发、点击交回视图 —— 选择是**业务**
-// （住在这份视图里），框架里没有"选择"这个概念。这条钉四件事：① 装的确实是拾取型操纵器；② 点在模型上 ⇒ 命中并
+// 点击选中：视图自己带一个点击工具（`ModelPickTool`，`Claim::OnRelease`），导航仍是默认轨道操纵器 —— 选择是
+// **业务**（住在这份视图里），框架里没有"选择"这个概念。这条钉四件事：① 激活的确实是点击工具；② 点在模型上 ⇒ 命中并
 // 换上高亮材质；③ 点空白 ⇒ 取消选择、**原来那份材质原样还回去**（不是重造一份）；④ 拖拽（按下与松开不在一处）
-// 不选中 —— 没有这条松弛量，转完相机就会顺手选中一个东西。
+// 不选中 —— 松弛量归输入路由器（`InputRouter::kClickSlopPixels`），转完相机不会顺手选中一个东西。
 TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
 {
     vn::appfw::DocumentManager           documents;
@@ -877,10 +875,9 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     camera->setAspect(1.0);
     scene_view->resize(400, 400, 1.0);
 
-    // ① 视图装的操纵器是自己的拾取型（不是默认那个裸轨道操纵器）。
-    auto* manipulator = scene_view->manipulator();
-    ASSERT_NE(manipulator, nullptr);
-    EXPECT_NE(dynamic_cast<vn::meshstudio::ModelPickManipulator*>(manipulator), nullptr) << "视图必须把点击交回自己（ModelPickManipulator）";
+    // ① 视图装的是自己的点击工具（不是"只有导航"）：激活的是 `ModelPickTool`。
+    ASSERT_NE(scene_view->tool(), nullptr) << "视图必须把点击交回自己（ModelPickTool）";
+    EXPECT_NE(dynamic_cast<vn::meshstudio::ModelPickTool*>(scene_view->tool()), nullptr);
 
     const auto scene = scene_view->scene();
     ASSERT_NE(scene, nullptr);
@@ -898,10 +895,10 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
         press.x       = x;
         press.y       = y;
         press.pressed = true;
-        manipulator->onMousePress(press);
+        scene_view->pushEvent(press);
         vn::window::MouseEvent release = press;
         release.pressed                = false;
-        manipulator->onMouseRelease(release);
+        scene_view->pushEvent(release);
     };
 
     // ② 点画面正中（相机就是照原点的 ⇒ 射线命中那个立方体）：选中 + 高亮材质。
@@ -930,19 +927,21 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
         press.x       = 200.0;
         press.y       = 200.0;
         press.pressed = true;
-        manipulator->onMousePress(press);
+        scene_view->pushEvent(press);
 
         vn::window::MouseEvent move = press;
+        move.button                 = vn::window::MouseButton::None;
+        move.pressed                = false;
         move.x                      = 230.0;
         move.y                      = 240.0;
-        manipulator->onMouseMove(move);
+        scene_view->pushEvent(move);
         move.x = 260.0;
         move.y = 240.0;
-        manipulator->onMouseMove(move);
+        scene_view->pushEvent(move);
 
         vn::window::MouseEvent release = move;
-        release.pressed                = false;
-        manipulator->onMouseRelease(release);
+        release.button                 = vn::window::MouseButton::Left;
+        scene_view->pushEvent(release);
     }
     EXPECT_NE(camera->eye().x, eye_before.x) << "拖拽仍然是转相机（事件转发给了轨道操纵器）";
     EXPECT_FALSE(view->selectedNode().has_value()) << "转相机不是选东西：拖拽结束不拾取";
@@ -957,12 +956,140 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     EXPECT_EQ(geometry->material()->baseColor().r, highlight_colour.r);
 }
 
-// 适应屏幕：视图装的是"拾取型"操纵器，它包着一个轨道操纵器 —— 场景必须一并交给内层。少了它，
+// 三角形选择：Control+点击选中光标下的那一只三角形，普通点击仍然选整个部件；两者互斥。第二次 Control+点击
+// 把同一只三角形取消 —— 它同时钉住"高亮 overlay 不参与拾取"：如果 overlay 会抢命中，第二次点击会落空并把
+// 选择清掉（或选到部件），而不是把这一只取消。
+TEST(MeshStudioTest, CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh()), nullptr);
+
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+    auto* control = view->renderControl();
+    ASSERT_NE(control, nullptr);
+    auto* scene_view = control->view();
+    ASSERT_NE(scene_view, nullptr);
+    auto* camera = scene_view->camera();
+    ASSERT_NE(camera, nullptr);
+    camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+    camera->setPerspective(30.0, 0.1, 100.0);
+    camera->setAspect(1.0);
+    scene_view->resize(400, 400, 1.0);
+
+    const auto click = [&](double x, double y, vn::window::ModifierKey modifiers) {
+        vn::window::MouseEvent press;
+        press.button    = vn::window::MouseButton::Left;
+        press.modifiers = modifiers;
+        press.x         = x;
+        press.y         = y;
+        press.pressed   = true;
+        scene_view->pushEvent(press);
+        vn::window::MouseEvent release = press;
+        release.pressed                = false;
+        scene_view->pushEvent(release);
+    };
+
+    // A plain click first selects the whole part; Control+click then replaces that with one triangle.
+    click(200.0, 200.0, vn::window::ModifierKey::None);
+    ASSERT_TRUE(view->selectedNode().has_value());
+
+    click(200.0, 200.0, vn::window::ModifierKey::Control);
+    ASSERT_EQ(view->selectedTriangles().size(), 1u);
+    EXPECT_EQ(view->selectedTriangles()[0].entry, 0u);
+    EXPECT_FALSE(view->selectedNode().has_value()) << "a triangle selection clears the part selection";
+
+    // The second Control+click must toggle the SAME triangle off: the highlight overlay is excluded from the pick.
+    click(200.0, 200.0, vn::window::ModifierKey::Control);
+    EXPECT_TRUE(view->selectedTriangles().empty()) << "the overlay must not steal the hit";
+
+    // And a plain click still selects the part, leaving no triangle selected.
+    click(200.0, 200.0, vn::window::ModifierKey::None);
+    ASSERT_TRUE(view->selectedNode().has_value());
+    EXPECT_TRUE(view->selectedTriangles().empty());
+}
+
+// 切换文档 = 这块 3D 面不再是被瞄准的那一块。宿主对旧视图恰好调一次 deactivate()，视图就在那里按 FocusLost 结束
+// 正在跑的手势：否则松手落到另一页上，旧视图的手势永远悬着 —— 切回来以后第一个按下会被"已有手势"吞掉，那个文档
+// 从此点不动。顺带钉住"一份文档一个工具实例"：两个文档各有自己的路由器与工具。
+TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    vn::appfw::Document* first = openModel(documents, u8"第一份", vn::meshstudio::makeBoxMesh());
+    ASSERT_NE(first, nullptr);
+
+    auto* first_view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(first_view, nullptr);
+    first_view->activate();
+    auto* first_scene = first_view->renderControl()->view();
+    ASSERT_NE(first_scene, nullptr);
+    first_scene->resize(400, 400, 1.0);
+
+    const auto press = [](double x, double y) {
+        vn::window::MouseEvent event;
+        event.button  = vn::window::MouseButton::Left;
+        event.x       = x;
+        event.y       = y;
+        event.pressed = true;
+        return event;
+    };
+
+    first_scene->pushEvent(press(200.0, 200.0));
+    ASSERT_TRUE(first_scene->inputRouter().isGestureRunning()) << "按下把这次点击挂在了第一份文档上";
+
+    // 打开并切到第二份：宿主对第一份的视图调一次 deactivate()。
+    vn::appfw::Document* second = openModel(documents, u8"第二份", vn::meshstudio::makeGridMesh(2));
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(documents.current(), second);
+
+    EXPECT_FALSE(first_scene->inputRouter().isGestureRunning()) << "下屏的视图不再持有手势：松手可能落在另一页上";
+    EXPECT_FALSE(first_view->selectedNode().has_value()) << "取消不提交任何东西";
+
+    auto* second_view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(second_view, nullptr);
+    ASSERT_NE(second_view, first_view);
+    ASSERT_NE(second_view->renderControl()->view(), nullptr);
+    EXPECT_NE(second_view->renderControl()->view()->tool(), first_scene->tool()) << "一份文档一个工具实例：工具不跨视图共享";
+
+    // 切回来：那条路由没有被那次取消弄坏 —— 按一下再松开，选择照旧。
+    ASSERT_TRUE(documents.setCurrent(first));
+    first_scene->pushEvent(press(200.0, 200.0));
+    vn::window::MouseEvent release = press(200.0, 200.0);
+    release.pressed                = false;
+    first_scene->pushEvent(release);
+    EXPECT_TRUE(first_view->selectedNode().has_value()) << "切换文档之后，旧视图的点击仍然有效";
+}
+
+// 适应屏幕：视图不再自带拾取型操纵器，导航就是那个默认轨道操纵器 —— 它绑着视图的相机与场景。少了场景，
 // `fitToScreen()` 永远没有包围盒可用，打开文件时的自动对焦与右键菜单都会退化成默认相机：默认站在 z=5，
 // 毫米级模型因此显得巨大，而滚轮步长按当前距离比例放大，几乎缩不回来。
 // 模型按毫米建模（边长 2000），顺带钉住第二件事：取景要把相机的近/远平面一起放大 —— 默认 far=1000 会把
 // 取景后的模型整个挡在远平面外面。
-TEST(MeshStudioTest, ThePickManipulatorFramesTheSceneItDraws)
+TEST(MeshStudioTest, TheViewFramesTheSceneItDraws)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -1010,7 +1137,7 @@ TEST(MeshStudioTest, ThePickManipulatorFramesTheSceneItDraws)
     camera->setPerspective(90.0, 0.1, 1000.0);
     camera->setAspect(1.0);
 
-    ASSERT_TRUE(scene_view->fitToScreen()) << "拾取型操纵器必须把场景交给内层轨道操纵器，否则 fitToScreen 没有包围盒可用";
+    ASSERT_TRUE(scene_view->fitToScreen()) << "默认轨道操纵器必须绑着视图的场景，否则 fitToScreen 没有包围盒可用";
 
     const double distance = (camera->eye() - camera->target()).length();
     EXPECT_GT(distance, radius) << "整个模型都在眼前";

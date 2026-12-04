@@ -264,6 +264,75 @@ class Mesh : public Shape {
     }
 
     /**
+     * @brief Adopts a published position buffer instead of copying its scalars.
+     *
+     * @details
+     * - The edit path needs this: a triangle deletion keeps every vertex and replaces only the index stream,
+     *   so repacking the positions would turn an index-sized edit into a vertex-sized copy.
+     * - The buffer is validated (three scalars per vertex) before it is adopted; a refused buffer leaves the
+     *   mesh as it was.
+     * - The cached box and triangle tree describe the old positions, so a successful adoption clears both.
+     *
+     * @param positions Packed positions, three scalars per vertex; must not be null.
+     * @return true when the buffer was adopted; false when its scalar count is not a multiple of three.
+     */
+    bool setPositionsBuffer(intrusive_ptr<const Buffer<float>> positions)
+    {
+        if (positions == nullptr || positions->size() % kVec3Components != 0u) {
+            return false;
+        }
+        positions_ = std::move(positions);
+        aabb_      = Aabb::empty();
+        bvh_.reset();
+        return true;
+    }
+
+    /**
+     * @brief Adopts a published normal buffer instead of copying its scalars.
+     *
+     * @param normals Packed normals, three scalars per vertex; an empty buffer clears the channel.
+     * @return true when the buffer was adopted; false when its scalar count is not a multiple of three.
+     */
+    bool setNormalsBuffer(intrusive_ptr<const Buffer<float>> normals)
+    {
+        if (normals == nullptr || normals->size() % kVec3Components != 0u) {
+            return false;
+        }
+        normals_ = std::move(normals);
+        return true;
+    }
+
+    /**
+     * @brief Adopts a published texture-coordinate buffer instead of copying its scalars.
+     *
+     * @param texcoords Packed texture coordinates, two scalars per vertex; an empty buffer clears the channel.
+     * @return true when the buffer was adopted; false when its scalar count is not a multiple of two.
+     */
+    bool setTexcoordsBuffer(intrusive_ptr<const Buffer<float>> texcoords)
+    {
+        if (texcoords == nullptr || texcoords->size() % kVec2Components != 0u) {
+            return false;
+        }
+        texcoords_ = std::move(texcoords);
+        return true;
+    }
+
+    /**
+     * @brief Adopts a published colour buffer instead of copying its scalars.
+     *
+     * @param colors Packed linear RGBA colours, four scalars per vertex; an empty buffer clears the channel.
+     * @return true when the buffer was adopted; false when its scalar count is not a multiple of four.
+     */
+    bool setColorsBuffer(intrusive_ptr<const Buffer<float>> colors)
+    {
+        if (colors == nullptr || colors->size() % kVec4Components != 0u) {
+            return false;
+        }
+        colors_ = std::move(colors);
+        return true;
+    }
+
+    /**
      * @brief Returns the number of vertices.
      *
      * @return Vertex count.

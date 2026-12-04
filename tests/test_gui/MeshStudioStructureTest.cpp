@@ -33,7 +33,9 @@
 
 #include "ModelRenderView.hpp"
 #include "StructurePanel.hpp"
+#include "commands/DeleteTrianglesCommand.hpp"
 #include "commands/FrameSelectionCommand.hpp"
+#include "commands/MergeCommand.hpp"
 
 namespace
 {
@@ -230,5 +232,112 @@ TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAn
 
     // 目标里没有视图（一个控制台宿主的样子）：同样是 NotApplicable，不是崩溃。
     const auto headless = commands.executeCommandAndWait(vn::String(u8"frame_selection"));
+    EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
+}
+
+TEST(MeshStudioStructureTest, DeleteTrianglesConsumesTheViewSelectionAndPrunesTheEntry)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+
+    auto* document = dynamic_cast<vn::meshstudio::ModelDocument*>(documents.current());
+    ASSERT_NE(document, nullptr);
+    ASSERT_EQ(document->triangleCount(), 2u);
+    ASSERT_EQ(document->partCount(), 2u);
+
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::DeleteTrianglesCommand>(vn::String(u8"delete_triangles")));
+
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), view);
+
+    // Nothing selected: understood, not a failure.
+    const auto refused = commands.executeCommandAndWait(vn::String(u8"delete_triangles"), target);
+    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(document->triangleCount(), 2u);
+
+    // The left part's only triangle goes: its entry has no triangle left and is pruned, the right entry is remapped.
+    view->selectTriangle(0u, 0u, false);
+    ASSERT_EQ(view->selectedTriangles().size(), 1u);
+    const auto ran = commands.executeCommandAndWait(vn::String(u8"delete_triangles"), target);
+    EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_EQ(document->triangleCount(), 1u);
+    EXPECT_EQ(document->partCount(), 1u);
+    EXPECT_TRUE(view->selectedTriangles().empty()) << "the ordinals renumbered; the view cleared the selection";
+
+    ASSERT_EQ(document->model()->meshes().size(), 1u);
+    EXPECT_TRUE(document->model()->nodes()[1].meshes.empty());
+    ASSERT_EQ(document->model()->nodes()[2].meshes.size(), 1u);
+    EXPECT_EQ(document->model()->nodes()[2].meshes[0], 0u);
+
+    // No target view (a console host): NotApplicable, not a crash.
+    const auto headless = commands.executeCommandAndWait(vn::String(u8"delete_triangles"));
+    EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
+}
+
+TEST(MeshStudioStructureTest, MergeTheSelectedPartAndSelectTheMergedNode)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+
+    auto* document = dynamic_cast<vn::meshstudio::ModelDocument*>(documents.current());
+    ASSERT_NE(document, nullptr);
+
+    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::MergeCommand>(vn::String(u8"merge")));
+
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), view);
+
+    // No selected part: the default `selection` scope has nothing to flatten.
+    const auto refused = commands.executeCommandAndWait(vn::String(u8"merge"), target);
+    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
+
+    // Select the ROOT: flattening it really replaces the hierarchy (an isolated child with no transform and one
+    // entry is the documented no-op).
+    view->selectNode(0u);
+    const auto ran = commands.executeCommandAndWait(vn::String(u8"merge"), target);
+    EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success) << ran.message().as_std_str();
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_EQ(document->triangleCount(), 2u) << "the merge keeps every triangle";
+    ASSERT_TRUE(view->selectedNode().has_value()) << "the merged node becomes the selection";
+    EXPECT_EQ(*view->selectedNode(), 0u);
+
+    // One node is left, and both source entries carried no material, so they are one group.
+    ASSERT_EQ(document->model()->nodes().size(), 1u);
+    ASSERT_EQ(document->model()->meshes().size(), 1u);
+    ASSERT_EQ(document->model()->nodes()[0].meshes.size(), 1u);
+    EXPECT_EQ(document->model()->nodes()[0].meshes[0], 0u);
+    const auto* merged_mesh = vn::obj_cast<vn::models::Mesh>(document->model()->meshes()[0].mesh.get());
+    ASSERT_NE(merged_mesh, nullptr);
+    EXPECT_EQ(merged_mesh->triangleCount(), 2u);
+
+    // A headless run cannot answer the `selection` scope.
+    const auto headless = commands.executeCommandAndWait(vn::String(u8"merge"));
     EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
 }

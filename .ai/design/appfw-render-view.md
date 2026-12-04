@@ -68,10 +68,14 @@ Once the lower level appears, the higher one stops deciding for it.
 Several pictures are the app's business: it computes the rectangles, gives the pass its sub-viewports and decides the clearing itself.
 When the host takes over, `surface()->present(pass)` declares its main pass and the default chain stands down.
 
-### 2.4 Input has one channel: the manipulator
+### 2.4 Input has one route and two handlers: the active tool, then the manipulator
 
-`SceneView` pushes window events to its manipulator (`CameraManipulator`); a host or plugin that wants interaction swaps the manipulator, and there is no second route through `setInputRouter` / `focusedView`.
-Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectScene`); selection, highlighting and rubber-banding are business logic.
+`SceneView` pushes window events into `InputRouter`, which offers a press to the view's active interaction tool first
+and falls back to the manipulator (`CameraManipulator`) - the protocol is `graphics-interaction.md`. A host or plugin
+that only navigates swaps the manipulator; a host that adds a mode activates a `Tool` on the view. There is still no
+second route through `setInputRouter` / `focusedView`, and no host-side event filter.
+Picking is a mechanism (`Picker`, built from the camera and the scene); selection, highlighting and rubber-banding
+are business logic.
 
 ### 2.5 One display request, two owners
 
@@ -128,7 +132,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | F2 | `Viewer` turns a request into a chain | `setRecipe()` / `setStyle()` build, restate and declare on the area | landed |
 | F3 | Rebuild only when the recipe changes | a recipe change = one restatement; a shading mode or an overlay visibility rebuilds nothing | landed |
 | F4 | One area, one picture, and host takeover | a second presentation is refused; a host main pass makes the default chain stand down | landed |
-| F5 | Input and picking | events go to the manipulator only; picking is in the SDK, selection in business code | landed |
+| F5 | Input and picking | events go to the active tool first, then the manipulator; picking is one `Picker`, selection in business code | landed |
 | F6 | Several 3D documents, each with its own device | one `RenderControl` per document; the cap is 4 and the fifth fails with a reason | landed |
 | F7 | A style change never builds | `ViewStyle` states only the fields that differ, as ONE plan on the live chain (2.8); a rebuild replays it | landed |
 | F8 | A recipe change is one restatement, in the view's scope | `PipelineRecipe` compares by value: equal states nothing, a difference restates the view's rows (removing what the recipe dropped) | landed |
@@ -170,9 +174,9 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 
 ### 3.1.5 F5 Input and picking
 
-- **Behaviour**: the `RenderControl` container translates Qt events into view input, and `SceneView` pushes them to the manipulator. Picking uses `Camera::screenToWorldRay` + `RayIntersection::intersectScene`; selection, highlighting and rubber-banding are business logic.
-- **Constraints** (C5): input cannot bypass the manipulator; the route is chosen on press and captured until release; a drag end is not a click (the slop lives in the manipulator).
-- **Requirements** (R5): navigation behaviour does not change when the manipulator is swapped (a picking manipulator forwards to the inner one unchanged).
+- **Behaviour**: the `RenderControl` container translates Qt events into view input, and `SceneView` pushes them to the router, which gives an active tool the first claim and falls back to the manipulator (`graphics-interaction.md`). Picking is one `Picker` (`Camera::screenToWorldRay` / `CameraSnapshot::screenRay` + `RayIntersection`); selection, highlighting and rubber-banding are business logic.
+- **Constraints** (C5): input cannot bypass the router; the handler is chosen on press and captured until release; a drag end is not a click (the slop lives in the router, `graphics-interaction.md` 2.3).
+- **Requirements** (R5): navigation behaviour does not change when a tool is active or the manipulator is swapped: a tool claims only the buttons it handles, and an unclaimed press reaches the manipulator unchanged.
 - **Acceptance** (T5): `TheViewReceivesInputAndADragKeepsSteeringIt`, `MeshStudioTest.AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt`.
 - **Caveat** (N5): clicking empty space is a legitimate deselection, and the original material pointers captured before the selection must be handed back.
 
@@ -252,7 +256,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | C2 | A chain must be built for this view's camera and content; `setChain` does not check and the engine reports a shape mismatch. |
 | C3 | `path` is what the chain is made of and `mode` is what ONE pass draws: a Deferred picture has no geometry pass, so a non-Lit mode on it is refused by the CHAIN (`PassChain::setShadingMode`) rather than repaired into a different picture. |
 | C4 | One area has exactly one presentation; a host pass and the default chain never coexist. |
-| C5 | Input goes through the manipulator only; there is no second route. |
+| C5 | Input goes through the view's one router: the active tool first, then the manipulator; there is no second route. |
 | C6 | An attach that cannot be served is refused with a reason, never an exception; no device-count ceiling (the old four-device one retired with the reference backend). |
 | C7 | A `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`, `polygon_mode`, `enabled`) and restates nothing else - no pass, no target, no program identity; a per-click choice is never a `PipelineRecipe` field. |
 | C8 | A `PipelineRecipe` field decides which passes or targets exist, or states a fact on EVERY row (`layer_mask`); it is never restated on a live chain, and it is never edited per frame. |
@@ -267,7 +271,7 @@ Picking is in the SDK (`Camera::screenToWorldRay` + `RayIntersection::intersectS
 | R2 | Setting the same `ViewerOptions` again is idempotent; no default chain while the host has declared a main pass. |
 | R3 | Run-time switches (mode, overlay visibility) rebuild nothing; a rebuild carries the run-time choices. |
 | R4 | While the host has taken over, `Viewer` builds and declares nothing; `release(view)` hands the view back. |
-| R5 | Swapping the manipulator must not change navigation; a picking manipulator forwards unchanged. |
+| R5 | A tool claims only the buttons it handles, so navigation does not change when a tool is active; swapping the manipulator does not change it either. |
 | R6 | A device-cap failure must carry a reason and must not escape to the event loop. |
 | R7 | A style change never builds, never allocates and never draws; the differing fields are ONE plan (2.8), MAY be refused (the chain's own sentence, or a frame in flight) and then nothing was stated, and the caller requests the frame (`requestFrame()`). |
 | R8 | The same recipe states nothing - including before the first attach, where the FIRST statement still builds because no chain exists; a rebuild keeps the pass rows and the pipelines keyed by them, and REMOVES the rows the new recipe does not name. |

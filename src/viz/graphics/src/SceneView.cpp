@@ -1,6 +1,7 @@
 #include <vine/graphics/SceneView.hpp>
 
 #include <chrono>
+#include <memory>
 #include <utility>
 
 #include <vine/graphics/AxisGizmo.hpp>
@@ -367,6 +368,80 @@ void SceneView::pushEvent(const vn::window::KeyEvent& event)
 {
     manipulator();
     input_router_.pushEvent(event);
+}
+
+/** @brief The live queries this view answers for an activated tool (see SceneView::activateTool). */
+class SceneView::ToolAdapter final : public ToolContext {
+  public:
+    /** @brief Binds the adapter to the view whose facts it answers.
+     *
+     * @param view View that owns this adapter and outlives it (the adapter is its member).
+     */
+    explicit ToolAdapter(SceneView& view) noexcept
+      : view_(&view)
+    {}
+
+  public:
+    [[nodiscard]] raw_ptr<Camera> camera() const override
+    {
+        return view_->camera();
+    }
+
+    [[nodiscard]] raw_ptr<Scene> scene() const override
+    {
+        return view_->scene_.get();
+    }
+
+    [[nodiscard]] vn::math::Vec2i pixelExtent() const override
+    {
+        // THE EVENTS' OWN UNIT: the size this view hands its manipulator (applySurfaceGeometry) - so a pick and the
+        // camera answer about one picture, and no ratio is guessed here (design `P1`).
+        return vn::math::Vec2i(view_->areaWidth(), view_->areaHeight());
+    }
+
+    [[nodiscard]] Picker picker() const override
+    {
+        // Built per call from the live facts (`N4`): no stored copy can disagree with a camera that moved, a scene
+        // that was rebuilt or a size that changed. The presented picture wins when this view has one (`C6`).
+        return Picker(view_->camera(), view_->scene_.get(), pixelExtent(), presentedCamera());
+    }
+
+    [[nodiscard]] const CameraSnapshot& presentedCamera() const override
+    {
+        return view_->presented_camera_;
+    }
+
+  private:
+    /// The view whose facts are answered; borrowed, and it outlives this adapter.
+    SceneView* view_ = nullptr;
+};
+
+void SceneView::activateTool(raw_ptr<Tool> tool)
+{
+    if (tool == nullptr) {
+        deactivateTool();
+        return;
+    }
+    if (tool_adapter_ == nullptr) {
+        tool_adapter_ = std::make_unique<ToolAdapter>(*this);
+    }
+    // The router holds the slot and calls the lifecycle; this view only supplies the live context (`2.4`).
+    input_router_.activateTool(tool, tool_adapter_.get());
+}
+
+void SceneView::deactivateTool()
+{
+    input_router_.deactivateTool();
+}
+
+raw_ptr<Tool> SceneView::tool() const noexcept
+{
+    return input_router_.tool();
+}
+
+void SceneView::cancelGesture(Tool::CancelReason reason)
+{
+    input_router_.cancelGesture(reason);
 }
 
 InputRouter& SceneView::inputRouter() noexcept

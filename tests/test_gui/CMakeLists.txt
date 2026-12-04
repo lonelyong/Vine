@@ -55,6 +55,10 @@ target_sources(${TEST_NAME}
             # The product's `frame_selection` command: it reads the selection from the view and moves the camera,
             # and the structure-panel cases run it through a REAL command manager, so its metadata lives here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/FrameSelectionCommand.cpp
+            # The editing commands: the cases run them through a REAL command manager too, so their metadata
+            # has to exist in this target.
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/DeleteTrianglesCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/MergeCommand.cpp
             # The shell's display commands: the cases register and run them through a REAL command manager
             # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is

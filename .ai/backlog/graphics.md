@@ -4,8 +4,9 @@
 > items explicitly decided against have been deleted - look at git for history. Each item states only "what it is / its
 > trigger / its source".
 >
-> Design sources: `../design/graphics-architecture.md` · `../design/graphics-scene.md` · `../design/graphics-geometry.md` ·
-> `../design/graphics-rendering.md` · `../design/graphics-content-lifecycle.md` · `../design/vk-backend.md`.
+> Design sources: `../design/graphics-architecture.md` · `../design/graphics-scene.md` · `../design/graphics-interaction.md` ·
+> `../design/graphics-geometry.md` · `../design/graphics-rendering.md` · `../design/graphics-content-lifecycle.md` ·
+> `../design/vk-backend.md`.
 >
 > The working plan for the backend leftovers carried over from the third-round audit (batches `B3`-`B14`,
 > tasks `T-04`-`T-16`) is `../research/graphics-2026-11-18-audit-4.md` §6.
@@ -134,6 +135,13 @@ every refusal); `ReadbackOutcome`, every `bool` + out-parameter overload and the
 | T87 | State the light unit and its glTF conversion | `Light::intensity` is unitless and the punctual term attenuates by `1/(d²+1)`, where KHR_lights_punctual states candela/lux and `1/d²`; the range window and the spot edge already match the extension. Fix shape: state the engine's unit in `Light`'s contract and give the glTF import the one conversion, or move the shading to the extension's unit in the batch that has a photometric consumer | a requirement names illuminance / a lighting study, or an asset has to match a glTF reference render | `../research/graphics-2026-12-02-review-41.md` §5 |
 | T88 | Stencil and user clip planes | the pipeline has neither a stencil attachment nor a clip-plane mechanism, so an outline highlight, a section cap or a CAD section view has no spelling. The stencil is a target shape + pass state; a clip plane is shader-side (one uniform per draw) and needs a stated contract | a product ships a section view / outline highlight, or an importer's content is shown in a cut-away mode | `../research/graphics-2026-12-02-review-41.md` §5 |
 | T89 | A multisampled target's samples do not cross a frame, but the load rule asks a target fact | `R41-1` moved the resolve to the frame's last writer (`resolvesSampleBuffers`), and it drops that pass' sample buffers - so the samples never hold a picture past the frame's end. The LOAD still answers `PassTarget::holdsPicture()` from the set's own `fresh` flag, which stays false once ANY pass has drawn, so a host that keeps a multisampled target across frames and whose first pass states no colour clear LOADs samples the previous frame's last writer discarded (undefined on a tiler; the bytes usually survive on an immediate-mode driver, which is why nothing in the suite sees it). Fix shape: the load for a multisampled set asks what THIS frame has written - the record `FrameRecording::window_written` already keeps for the window - instead of the set's frame-spanning flag | a host draws a multisampled target across frames without clearing its first pass, or `PassTarget::holdsPicture` / the load rule is touched again | `../research/graphics-2026-12-02-review-41.md` §3.1, `src/plugins/gfx_backend_vk/src/internal/PassTarget.cpp`, `DynamicRendering.hpp` (`resolvesSampleBuffers`) |
+
+### 2.10 Interaction and input
+
+| # | Item | What | Trigger | Source |
+|---|---|---|---|---|
+| T93 | P2: the first press-claiming tool, and the navigation statement it forces | a tool whose press captures the rest of the gesture (box select, move, a gizmo handle); its claimed button no longer navigates, so the viewport must say which button does, and release-claiming tools keep today's left-drag orbit. A box selection also needs a REGION query the ray `Picker` does not provide | the first tool that must capture a drag (a box selection, a move gizmo, a sculpt stroke) | `../design/graphics-interaction.md` §2.3 / 3.1.4 / 9.3 / 9.4 |
+| T94 | P3: the transient view-pick request as an ability | one outstanding request, explicit cancel, `nullopt` on cancel, answered where a surface exists and refused headless - the shape `UserIO` has, on the view channel; it produces the value the command parameter already carries, not a new parameter kind. Today no command needs it (the editing commands read the view's selection) | a command whose argument can only come from the viewport (a measure, a cut plane, a pivot), or a shell (non-plugin) command needs a pick | `../design/graphics-interaction.md` §2.6 / 3.1.5, `ADR-2026-12-01-parameter-collection-is-one-modeless-seam.md` |
 
 ## 3. The first command of the next session
 

@@ -1,7 +1,7 @@
 # Mesh Studio — the mesh inspection and processing product
 
-> **Status**: current (open, simplify, generate_normals, export and convert work; the GUI carries editing on an Edit
-> ribbon tab and file operations on the shell's Backstage)
+> **Status**: current (open, simplify, generate_normals, export and convert work; triangle selection/deletion and
+> part merging work; the GUI carries editing on an Edit ribbon tab and file operations on the shell's Backstage)
 > **Last verified**: 2026-12-02
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the product library the
 > business lives in (`vn::MeshStudioCore`), the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
@@ -218,8 +218,9 @@ the headless `convert` chain - run the same operations.**
   document stays clean and no undo entry is spent on them.
 - **Boundary**: the framework keeps no selection type. A command obtains the view as an ability
   (`gui::targetView(target)` then `dynamic_cast<ModelRenderView*>`) and refuses with `NotApplicable` when the
-  target is not one. Element-level selection (vertices, faces) would be a `Model`-side vocabulary and a separate
-  decision; this state names whole parts.
+  target is not one. Element-level selection is designed in `meshstudio-editing.md` 2.2: it stays view
+  state and names an `(entry index, triangle ordinal)`, not a `Model`-side vocabulary; this state names
+  whole parts.
 
 ### 2.13 The structure panel reads the model's own node tree
 
@@ -274,6 +275,8 @@ the headless `convert` chain - run the same operations.**
 | F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with simplify / normals / frame and two Backstage pages for open / export | in place |
 | F10 | Structure panel | the current document's node tree with per-part visibility, the model's size and the selected part | in place |
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
+| F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
+| F13 | Merge parts | `merge --scope selection\|model` flattens the selected part or the whole model into one node with one entry per material | in place |
 
 ### 3.2 F1 Console front end
 
@@ -379,6 +382,30 @@ the headless `convert` chain - run the same operations.**
 - **Requirements**: `R16`.
 - **Acceptance**: `T19`, `T20`.
 
+### 3.12 F12 Select and delete triangles
+
+- **Behaviour**: Ctrl+click toggles the triangle under the cursor; a plain click still selects its part. The view
+  keeps a `(entry index, triangle ordinal)` set and draws it as an overlay that shares the leaf geometry's
+  channels, on its own layer with a polygon offset. `delete_triangles` (group `Mesh`, the model document type,
+  `needs_view`) calls `ops::deleteTriangles()`, prunes an entry whose last triangle went and remaps the node
+  references; the view clears the selection in the rebuild the change causes.
+- **Constraints**: `meshstudio-editing.md` `C1`-`C3`, `C5`.
+- **Requirements**: `meshstudio-editing.md` `R1`-`R5`.
+- **Acceptance**: `meshstudio-editing.md` `T1`-`T5`, `T8`.
+- **Caveats**: `meshstudio-editing.md` `P1`-`P3`, `P5`, `P7`.
+
+### 3.13 F13 Merge parts
+
+- **Behaviour**: `merge` declares a `Choice` parameter `scope` (`selection` default, `model`). `selection`
+  flattens the part the view has selected and needs a view; `model` flattens the root. `ops::mergeNodes()` bakes
+  each placement's transform, groups triangles by material identity, compacts each group's vertices, prunes
+  entries no surviving node references, and answers the merged node's index; the command selects it when a view
+  is present.
+- **Constraints**: `meshstudio-editing.md` `C4`, `C6`.
+- **Requirements**: `meshstudio-editing.md` `R6`-`R9`.
+- **Acceptance**: `meshstudio-editing.md` `T6`, `T7`, `T9`.
+- **Caveats**: `meshstudio-editing.md` `P4`, `P8`, `P9`.
+
 ## 4. Public Interface
 
 ### 4.1 Operation layer (`vine/meshstudio/MeshOperations.hpp`, in `vn::MeshStudioCore`)
@@ -400,6 +427,10 @@ functions (§2.11).
 | `simplify` | `Model&` + options -> `OperationResult` | vertex clustering, deterministic |
 | `generateNormals` | `Model&` + options -> `OperationResult` | smooth or flat channel |
 | `smoothNormals` | `Mesh&` -> replaces the normal channel | the one smooth-normal implementation |
+| `TriangleRef` | entry index + triangle ordinal | the element address |
+| `deleteTriangles` | `Model&` + refs -> `OperationResult` | rebuilds each affected entry's index stream; prunes empty entries |
+| `MergeOptions` / `MergeResult` | scope / merged node index | `MergeScope::Selection` or `Model` |
+| `mergeNodes` | `Model&` + roots + options -> `MergeResult` | flatten, bake, group by material |
 | `convert` | `loadModel` + optional steps + `exportModel`, diagnostic on failure | the batch composition |
 | `formatNames` | one name per writable format, from meshio | the `--format` choices |
 | `formatFromName` | name -> `MeshFormat`, `Unknown` when absent | the inverse of `formatName` |
@@ -416,6 +447,8 @@ functions (§2.11).
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"model"}` | serialization, not save |
 | `ConvertCommand` | `convert`, group `Mesh`, no target requirement | batch composition with `--simplify` / `--normals` |
 | `FrameSelectionCommand` | `frame_selection`, group `Mesh`, `needs_view = true` | frames the part the view has selected |
+| `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"model"}`, `needs_view = true` | removes the view's triangle selection |
+| `MergeCommand` | `merge`, group `Mesh`, `document_types = {"model"}`, `Choice` `scope` | `selection` needs a view; `model` flattens the root |
 
 ### 4.3 Document and view
 
@@ -424,6 +457,8 @@ functions (§2.11).
 | `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `vine/meshstudio/ModelDocument.hpp` in `vn::MeshStudioCore` |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
 | `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
+| `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
+| `ModelRenderView::triangleSelectionChanged` | `Signal<ModelRenderView&>` | the triangle selection changed |
 | `ModelRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
 | `ModelRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
 | `ModelRenderView::selectionChanged` | `Signal<ModelRenderView&>` | the panel follows the selection through it |
@@ -635,7 +670,8 @@ The business those commands call is the product library `vn::MeshStudioCore` (op
 §2.11), so the plugin registers and the suites link the same compiled image. The GUI reads the model's
 structure: a Structure panel lists the current document's nodes with per-part visibility and the selected part,
 shows the model's size, and selection is view state addressed by model index (§2.12, §2.13); `frame_selection`
-aims the camera at the selected part. The ribbon reaches every declared parameter through the framework's
+aims the camera at the selected part. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
+parts; both operations rewrite the model's own arrays and are specified in `meshstudio-editing.md`. The ribbon reaches every declared parameter through the framework's
 generated form (§2.14), so a GUI run and a CLI run send the same values.
 
 ### 9.2 Known gaps
@@ -652,6 +688,9 @@ generated form (§2.14), so a GUI run and a CLI run send the same values.
   (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of shallow
   models in `ModelDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
   command replaces entries instead of mutating a mesh a snapshot shares.
+- Element editing is in place: triangle selection/deletion and part merging are specified in
+  `meshstudio-editing.md`; undo/save is still `M5`, so an edit is not undoable yet and a dirty document still
+  closes freely (`N5`).
 
 ### 9.3 Compatibility / migration
 
@@ -680,6 +719,8 @@ reaches the same I/O through `vn::meshio` directly.
   `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`.
+- Editing design: `meshstudio-editing.md`; decision
+  `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
 - Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification,
   save/undo).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, `tests/test_graphics` (the conversion's node

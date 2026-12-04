@@ -4241,3 +4241,47 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - `check_design_docs.py` rule R8: a stable ID is defined in ONE feature area (a child subsection may elaborate its
   parent's index). `graphics-architecture.md` defined `F14` twice - Composition in 3.3, Compilation in 3.4 - and no
   gate failed, so every later reference to F14 was ambiguous. Composition is now `F22`, the next free number.
+
+## 2026-12-04 — the view's input is a tool protocol (P1)
+
+- `Tool` / `ToolContext` (`Tool.hpp`) and `Picker` (`Picker.hpp`) land. `InputRouter` gains press arbitration
+  (`Claim::None` / `OnPress` / `OnRelease`), exactly one terminal per gesture, `kClickSlopPixels`, `activateTool` /
+  `deactivateTool` / `cancelGesture`; `SceneView` gains `activateTool` / `deactivateTool` / `tool()` /
+  `cancelGesture` and a private `ToolAdapter` that answers `ToolContext` from `areaWidth()` / `areaHeight()`.
+- TRAP (a pick's unit): the Qt host pushes `QMouseEvent::position()` — LOGICAL pixels — although `InputEvent.hpp`
+  says "device (pixel) units". `ToolContext::pixelExtent()` therefore returns the same `areaWidth()` / `areaHeight()`
+  the manipulator is given (`applySurfaceGeometry`), never a ratio-scaled number: mixing the two puts a pick one DPR
+  off the element under the cursor, which is exactly design `P1`. `PickerTest.ThePixelExtentIsTheEventsOwnUnit`
+  pins the rule (double both the extent and the pixel, same hit).
+- TRAP (teardown): `~InputRouter` / `~SceneView` report NOTHING to a tool (the router borrows it). An owner with an
+  activation to end calls `deactivateTool()` itself while everything is whole — `ModelRenderView::~ModelRenderView`
+  does, and `SceneViewToolTest.TeardownNeverCallsTheTool` pins that the view's own destruction calls nothing.
+- A release whose press a tool claimed never reaches the manipulator: `navigating_buttons_` records the buttons the
+  manipulator was actually told about, so an unmatched release is dropped (no phantom `onMouseRelease`).
+- A pending (`Claim::OnRelease`) press sees NO moves: the router alone decides from travel whether it was a click,
+  and hands the drag to navigation replayed from the press pixel (the orbit manipulator reads absolute positions).
+  `onCancel(Abandoned)` arrives before that replay, so a tool that painted nothing cannot paint a drag.
+- `SurfaceWindow::focusOutEvent` calls `view->cancelGesture(FocusLost)`; with no tool gesture the router hands the
+  manipulator a synthetic release at the last pointer position, or it keeps steering the camera on hover (`Z17`).
+- MeshStudio: `ModelPickManipulator` is deleted. ONE `ModelPickTool` (header-only, `Claim::OnRelease`, left button
+  only, `kOverlayLayer` mask) reads the Ctrl chord itself — a router holds ONE active tool and the product has no
+  mode switch, so "two tools" became one tool with two selection targets and today's UX is unchanged. It is named
+  for the act (it reports a pick); "selection" stays the view's word. `ModelRenderView::selectAt` now takes the
+  `RayIntersectionResult`, and `frameNode` casts the default `OrbitCameraManipulator` for `fitToBox`.
+- REVIEW (same day): "hover" is a move while NO BUTTON IS DOWN (`buttons_down_`), not "navigation is idle". A press
+  nobody owns — no manipulator, or one the tool declined with no fallback — is still a drag, and the first version
+  (gated on `navigating_buttons_`) offered its motion to the tool as hover (`AButtonDownIsNeverHover`).
+- REVIEW (same day): `ToolContext` also answers `presentedCamera()`, so a tool that builds its own `Picker` (a second
+  mask, a handle query first) can state all four facts; without it the second picker silently aimed with the LIVE
+  camera — the one-frame-off defect `Picker` exists to prevent. `picker()` stays the convenience for the usual case.
+- REVIEW (same day): `cancelGesture` clears BOTH `navigating_buttons_` and `buttons_down_`, because a lost surface
+  is the host saying it no longer knows what the pointer is doing; keeping the bits leaves hover switched off until
+  a press that may never come.
+- REVIEW (same day): SWITCHING DOCUMENTS is a focus loss for the hidden page. `CentralDocumentHost` calls exactly one
+  `activate()` / `deactivate()` pair per switch, so MeshStudio's `ModelRenderView::deactivate()` now calls
+  `view_->cancelGesture(FocusLost)`; without it a gesture armed on the hidden view stays armed (the release lands on
+  the page that replaced it), and the next press on that document is swallowed by "a gesture is already running".
+  The activation is NOT dropped: the tool stays the view's, only the gesture ends
+  (`MeshStudioTest.SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding`).
+- Tests: `test_graphics` gained `InputRouterTest` (17 cases), `PickerTest` (5), `SceneViewToolTest` (6); the two
+  MeshStudio selection tests now push through `SceneView::pushEvent`. Full ctest 64/64.

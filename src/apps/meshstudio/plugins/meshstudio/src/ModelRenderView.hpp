@@ -5,7 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -16,6 +19,7 @@
 #include <QVBoxLayout>
 
 #include <vine/Colorf.hpp>
+#include <vine/Buffer.hpp>
 #include <vine/Signal.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/intrusive_ptr.hpp>
@@ -44,6 +48,9 @@
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneBuild.hpp>
 #include <vine/graphics/SceneView.hpp>
+#include <vine/graphics/StateNode.hpp>
+#include <vine/graphics/Tool.hpp>
+#include <vine/meshstudio/MeshOperations.hpp>
 #include <vine/meshstudio/ModelDocument.hpp>
 #include <vine/window/InputEvent.hpp>
 
@@ -51,122 +58,74 @@ namespace vn::meshstudio
 {
 
 /**
- * @brief 这份视图的操纵器：**导航照旧，另外把"点击"交出来**。
+ * @brief 这份视图的"点击"工具：把光标下的**模型元素**（部件或三角形）交回本视图。
  *
- * 为什么是操纵器而不是别的地方：拾取要的是"光标下的那条射线 + 谁被射中"，而**输入进到视图的唯一通道就是操纵器**
- * （`SceneView` 把窗口事件推给它的操纵器，见 CameraManipulator 的注释）。选择是**业务**（哪一份文档选中了谁、
- * 选中长什么样都是本插件的事），所以这里只做一件事：把每个事件原样转给内层那个轨道操纵器（导航行为一字不变），
- * 同时在"按下与松开落在同一点附近"时把**归一化**坐标回调出去 —— 归一化是因为 `Camera::screenToWorldRay()`
- * 收的就是 [0, 1] 的屏幕坐标，而视口尺寸只有操纵器知道（它在 `onResize` 里拿到）。
- *
- * 判"点击"的松弛量（`kClickSlopPixels`）是刻意的：拖拽结束也算一次松手，没有这个松弛量，转完相机就会顺手选中
- * 一个东西 —— 那是"导航坏了"的观感，不是选择。
+ * @details
+ * - 点击 = `Claim::OnRelease`：按下只是把这次手势挂上，松开仍在松弛量内才算一次点击；一旦拖过松弛量，路由器把这次手势
+ *   交给导航（相机照旧转），本工具收到 `onCancel(Abandoned)` —— "转相机"与"选东西"因此是路由的两条规则，而不是本类里的
+ *   一串距离判断（松弛量住在 `InputRouter::kClickSlopPixels`，所有点击型工具共用）。
+ * - 拾取只有一种做法：`ToolContext::picker()` —— 视口尺寸、相机、场景与"用户看到的那一帧"都由视图回答，本类不保存任何
+ *   一份副本（`graphics-interaction.md` `N4`）。命中结果原样交回视图，由视图翻成模型元素（`SceneBuild::leaf_entries`）。
+ * - 只认左键：其余按钮回答 `Claim::None`，留给窗口与导航。
+ * - 按下不改任何东西（`P2`）：这次按下可能变成一次导航拖拽，那时它根本不是本工具的手势。
  */
-class ModelPickManipulator final : public vn::graphics::CameraManipulator {
+class ModelPickTool final : public vn::graphics::Tool {
   public:
-    /// 点击允许的位移（设备像素）：按下与松开的距离超过它就算拖拽，不拾取。
-    static constexpr double kClickSlopPixels = 4.0;
+    /// 选择高亮 overlay 的专用图层位：拾取 mask 排除它，选择不会被自己的高亮偷走。
+    static constexpr std::uint32_t kOverlayLayer = 1u << 31;
+
+    /// 一次点击的回调：命中的场景元素（含三角形序号）与这次点击的修饰键。
+    using Click = std::function<void(const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers)>;
 
     /**
-     * @brief 造一个转发型操纵器。
+     * @brief 造一个点击工具。
      *
-     * @param camera 这份视图的相机（内层轨道操纵器也绑它）。
-     * @param scene 这份视图的场景。内层轨道操纵器要用它算包围盒：`fitToScreen()` 取得的是场景内容的范围，
-     *        不是相机自己的默认站位 —— 少了它，适应屏幕就退化成回到默认相机。
-     * @param on_click 点击回调，收**归一化**屏幕坐标（[0, 1]，左上角原点）。
+     * @param on_click 点击回调：视图在这里把命中结果翻成"选谁"。
      */
-    ModelPickManipulator(vn::raw_ptr<vn::graphics::Camera> camera, vn::raw_ptr<vn::graphics::Scene> scene, std::function<void(double, double)> on_click)
-      : vn::graphics::CameraManipulator(camera)
-      , on_click_(std::move(on_click))
-      , inner_(vn::make_intrusive<vn::graphics::OrbitCameraManipulator>(camera, scene))
+    explicit ModelPickTool(Click on_click)
+      : on_click_(std::move(on_click))
     {}
 
   public:
-    void apply() override
+    void onActivate(vn::graphics::ToolContext& context) override
     {
-        (void)inner_->apply();
+        context_ = &context; // 激活期间一直是活的（`N7`），本类只借它，不保存里面的值
     }
 
-    bool fitToScreen() override
+    void onDeactivate() override
     {
-        return inner_->fitToScreen();
+        context_ = nullptr;
     }
 
-    /**
-     * @brief 把一个世界空间的包围盒装进画面（\"对准选中部件\"走这里）。
-     *
-     * @details
-     * - 取景规则只有一份（`OrbitCameraManipulator::fitToBox`，`fitToScreen()` 就是它加场景包围盒）：这里只是
-     *   把那条规则转给内层，本类不另写一套距离/裁剪面算法。
-     *
-     * @param box 世界空间包围盒。
-     * @return 盒子有效且相机被重新取景时为 true。
-     */
-    bool fitToBox(const vn::geom::spatial::Aabbd& box)
+    Claim onPress(const vn::window::MouseEvent& event) override
     {
-        return inner_->fitToBox(box);
+        // 左键挂一次点击；其余按钮留给导航/窗口 —— "按下才能拖"的手势不在这里。
+        return event.button == vn::window::MouseButton::Left ? Claim::OnRelease : Claim::None;
     }
 
-    void home() override
+    void onMove(const vn::window::MouseEvent& event) override
     {
-        inner_->home();
+        (void)event; // 没有悬停反馈；挂起期间的移动由路由器判给导航，本类连看都不看
     }
 
-    void onMousePress(const vn::window::MouseEvent& event) override
+    void onRelease(const vn::window::MouseEvent& event) override
     {
-        pressed_ = true;
-        press_x_ = event.x;
-        press_y_ = event.y;
-        inner_->onMousePress(event);
-    }
-
-    void onMouseMove(const vn::window::MouseEvent& event) override
-    {
-        inner_->onMouseMove(event);
-    }
-
-    void onMouseRelease(const vn::window::MouseEvent& event) override
-    {
-        inner_->onMouseRelease(event);
-        const double moved = std::abs(event.x - press_x_) + std::abs(event.y - press_y_);
-        const bool   click = pressed_ && moved <= kClickSlopPixels;
-        pressed_           = false;
-        if (click && on_click_ && viewport_w_ > 0.0 && viewport_h_ > 0.0) {
-            on_click_(event.x / viewport_w_, event.y / viewport_h_);
+        if (context_ == nullptr || !on_click_) {
+            return;
         }
+        // 拾取 mask 排除高亮 overlay 自己的图层：命中不会是"刚才画出来的那层高亮"。
+        on_click_(context_->picker().pick(event.x, event.y, vn::graphics::kAllLayers & ~kOverlayLayer), event.modifiers);
     }
 
-    void onScroll(const vn::window::ScrollEvent& event) override
+    void onCancel(CancelReason reason) override
     {
-        inner_->onScroll(event);
-    }
-
-    void onKeyDown(const vn::window::KeyEvent& event) override
-    {
-        inner_->onKeyDown(event);
-    }
-
-    void onKeyUp(const vn::window::KeyEvent& event) override
-    {
-        inner_->onKeyUp(event);
-    }
-
-    void onResize(const vn::window::ResizeEvent& event) override
-    {
-        // 视口尺寸是拾取那一半需要的（归一化），导航那一半自己也会从同一个事件里读。
-        viewport_w_ = event.width > 0 ? static_cast<double>(event.width) : 0.0;
-        viewport_h_ = event.height > 0 ? static_cast<double>(event.height) : 0.0;
-        inner_->onResize(event);
+        (void)reason; // 按下不改变任何东西，所以取消时也没有东西要收
     }
 
   private:
-    std::function<void(double, double)>                     on_click_;
-    vn::intrusive_ptr<vn::graphics::OrbitCameraManipulator> inner_;
-    bool                                                    pressed_    = false;
-    double                                                  press_x_    = 0.0;
-    double                                                  press_y_    = 0.0;
-    double                                                  viewport_w_ = 0.0;
-    double                                                  viewport_h_ = 0.0;
+    Click                     on_click_;
+    /// 视图回答的实时查询；只在激活期间有效（`N7`）。
+    vn::graphics::ToolContext* context_ = nullptr;
 };
 
 /**
@@ -191,12 +150,12 @@ class ModelPickManipulator final : public vn::graphics::CameraManipulator {
  *    `requestFrame()` 请控件画一帧（本视图只有一个窗格）；命令在派发时解析出的目标就是本视图，于是别的插件
  *    （外壳的"显示模式"命令、`test_plugin` 的实时渲染演示）不必认识任何具体视图类，也不用去问窗口“谁是当前的”，
  *    更不依赖一个控件类型。
- *  - **点击选中**：本视图自己带一个拾取型操纵器（`ModelPickManipulator`：导航原样转发给轨道操纵器，另外把"点击"
- *    交回本视图），命中后由"几何叶子 → 模型节点"表反查到**模型节点索引**，把它画的全部叶子换成**高亮材质**（原来
- *    那份留着，落空或换选时原样还回去）。选择存的是**模型索引**而不是场景节点指针：场景每次内容变更都重建，指针
- *    会失效，索引不会（`selectedNode()` / `selectNode()`，命令与结构面板都读这一个答案）。显隐同理，按索引存在
- *    视图里，重建后重新应用 —— 两者都是"怎么看"，不进文档。图形层只提供射线拾取（`Camera::screenToWorldRay` +
- *    `RayIntersection`）、材质与节点可见性 —— 框架里没有"选择"这个概念，也不需要加一个。
+ *  - **点击选中**：本视图自己带一个点击工具（`ModelPickTool`：`Claim::OnRelease` —— 松开仍在松弛量内才算一次点击，
+ *    拖过松弛量则由路由器把这手势交给导航），命中后由"几何叶子 → 模型节点"表反查到**模型节点索引**，把它画的全部叶子
+ *    换成**高亮材质**（原来那份留着，落空或换选时原样还回去）。选择存的是**模型索引**而不是场景节点指针：场景每次内容
+ *    变更都重建，指针会失效，索引不会（`selectedNode()` / `selectNode()`，命令与结构面板都读这一个答案）。显隐同理，
+ *    按索引存在视图里，重建后重新应用 —— 两者都是"怎么看"，不进文档。拾取本身是框架的 `Picker`（视口尺寸、相机与
+ *    "用户看到的那一帧"都来自视图），框架里没有"选择"这个概念，也不需要加一个。
  *
  * 几何信息（顶点数/三角形数）归 `ModelInfoPanel` 那个停靠面板，不在中央区里重复。
  *
@@ -214,6 +173,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     explicit ModelRenderView(ModelDocument& document)
       : DocumentView(document, new QWidget())
       , model_(&document)
+      , pick_tool_(std::make_unique<ModelPickTool>([this](const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers) { selectAt(hit, modifiers); }))
     { // 本视图自己的渲染控件，铺满本视图的控件 —— 它和视图一起生、一起死（控件树是它的拥有者：
         // RenderControl 自己会在它的控件随父销毁时自毁）。
         control_     = new vn::appfw::gui::RenderControl();
@@ -226,7 +186,14 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         model_connection_ = model_->changed.connect([this](ModelDocument&) { onModelChanged(); });
     }
 
-    ~ModelRenderView() override = default;
+    ~ModelRenderView() override
+    {
+        // 工具只是**借**给视图的输入路由器：销毁视图之前先摘下来（回调生命周期规则：析构里不跑客户代码）。
+        // 先取消正在跑的手势，再 onDeactivate —— 两者都发生在工具、回调和视图都还完整的时候。
+        if (view_ != nullptr) {
+            view_->deactivateTool();
+        }
+    }
 
   public:
     /**
@@ -250,7 +217,13 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void activate() override;
 
     /**
-     * @brief 这份文档下屏：场景与控件留着（视图是实例的，切回来要保住视角），没有窗口级状态要收。
+     * @brief 这份文档下屏：场景与控件留着（视图是实例的，切回来要保住视角），但**正在跑的手势要结束**。
+     *
+     * @details
+     * - 下屏 = 这块 3D 面不再是被瞄准的那一块。宿主在切换时恰好调一次 `deactivate()`（`CentralDocumentHost`），
+     *   所以这里按 `FocusLost` 取消手势（不提交任何东西）：不取消的话，松手可能落在**另一页**上，这个视图的
+     *   手势就永远悬着，切回来以后第一个按下会被"已有手势"吞掉（`graphics-interaction.md` C12 / P12）。
+     * - 场景、相机、选择与显隐都是"怎么看"，跨切换保留 —— 它们不属于手势。
      */
     void deactivate() override;
 
@@ -303,6 +276,43 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     {
         return selected_node_ == kNoNode ? std::nullopt : std::optional<std::uint32_t>(selected_node_);
     }
+
+    /**
+     * @brief The triangles the view has selected, addressed by (entry index, triangle ordinal).
+     *
+     * @details
+     * - The ordinal is the one `Mesh::triangleCorners()` reports; it is a fact of the CURRENT model revision,
+     *   so the set is cleared whenever the content changes.
+     * - A triangle selection and a part selection are exclusive: selecting one clears the other, so an
+     *   element command has exactly one answer to "what does this act on".
+     *
+     * @return The selected triangles; empty when the part selection is active.
+     */
+    std::span<const vn::meshstudio::ops::TriangleRef> selectedTriangles() const
+    {
+        return selected_triangles_;
+    }
+
+    /**
+     * @brief Selects (or with @p additive, toggles) one triangle and clears the part selection.
+     *
+     * @details
+     * - @p additive false REPLACES the set; true toggles the named triangle in it.
+     * - Selecting triangles clears the node selection: the two are one "what is selected" answer.
+     *
+     * @param entry     Entry index into the model's `meshes()`.
+     * @param triangle  Triangle ordinal inside that entry's mesh.
+     * @param additive  true to toggle in the current set, false to replace it.
+     */
+    void selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive);
+
+    /**
+     * @brief Clears the triangle selection and removes its highlight overlay.
+     */
+    void clearTriangleSelection();
+
+    /// 三角形选择变化信号（选中/取消/内容重建清空）：命令与面板读它。
+    vn::Signal<ModelRenderView&> triangleSelectionChanged;
 
     /**
      * @brief 选中一个模型节点并高亮它画的全部几何。
@@ -411,16 +421,47 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void onModelChanged();
 
     /**
-     * @brief 在一次点击处拾取并选中（见 ModelPickManipulator）。
+     * @brief 把一次点击的拾取结果翻成"选谁"（部件或三角形）。
      *
-     * 射线用 `Camera::screenToWorldRay` 造（视图自己的相机、相机自己的画面形状），命中取最近的那一件
-     * （`RayIntersection::intersectScene`），再由叶子表反查到它属于哪个模型节点；落空就取消选择。没有命中任何
-     * 东西也算一次合法的"点空白"。
+     * @details
+     * - 拾取（射线、视口尺寸、"用户看到的那一帧"）是 `ModelPickTool` 用视图的 `Picker` 做的；这里只把命中结果按
+     *   "几何叶子 → 模型节点/entry"表反查成模型元素，再决定选中谁。没有命中任何东西也算一次合法的"点空白"。
      *
-     * @param nx 归一化屏幕横坐标（[0, 1]，左上角原点）。
-     * @param ny 归一化屏幕纵坐标（[0, 1]，左上角原点）。
+     * @param hit 点击处的场景拾取结果（`hit.geometry` 为 null 表示落空）。
+     * @param modifiers 这次点击的修饰键；Control 选择三角形，否则选择整个部件。
      */
-    void selectAt(double nx, double ny);
+    void selectAt(const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers);
+
+    /**
+     * @brief Toggles one triangle in the selection and rebuilds the highlight overlay.
+     *
+     * @param entry    Entry index into the model's `meshes()`.
+     * @param triangle Triangle ordinal inside that entry's mesh.
+     */
+    void toggleTriangle(std::uint32_t entry, std::uint32_t triangle);
+
+    /**
+     * @brief Rebuilds the highlight overlay: one index buffer per selected entry, sharing the leaf geometry's channels.
+     *
+     * @details
+     * - The overlay is a `Geometry` whose position/normal channels are the LEAF'S (the mesh's own for a triangle
+     *   mesh, the triangulated copy for a quad/mixed source), carrying only the selected corners and the highlight
+     *   material. It sits under a `StateNode` with a dedicated layer and a polygon offset, so it draws on top and
+     *   the pick query can exclude it.
+     */
+    void rebuildTriangleOverlays();
+
+    /**
+     * @brief Removes every overlay node this view added and forgets its leaves.
+     */
+    void removeTriangleOverlays();
+
+    /**
+     * @brief Answers the highlight material, creating it once.
+     *
+     * @return The shared highlight material; never null.
+     */
+    vn::intrusive_ptr<vn::graphics::Material> ensureHighlightMaterial();
 
     /**
      * @brief 把"这一批叶子换成了高亮材质"记下来并换上去（换选前先 `removeHighlight()`）。
@@ -491,6 +532,8 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
   private:
     ModelDocument*                 model_   = nullptr;
     vn::appfw::gui::RenderControl* control_ = nullptr;
+    /// 点击工具：本视图拥有，激活期间借给视图的输入路由器（见 `buildScene()` 与析构）。
+    std::unique_ptr<ModelPickTool> pick_tool_;
     /// 文档内容变更订阅：文档活得更久，但连接随本视图销毁自动断开。
     vn::Connection model_connection_;
     /// 控件那个 view（借来放场景的，不是本视图造的）：`SceneView` 归渲染面所有，见 `buildScene()`。
@@ -501,12 +544,22 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     std::vector<vn::intrusive_ptr<vn::graphics::Node>> nodes_;
     /// 几何叶子 → 它属于哪个模型节点（拾取的命中结果靠它反查到部件）。
     std::unordered_map<const vn::graphics::Geometry*, std::uint32_t> leaf_owner_;
+    /// 几何叶子 → 它画的是哪个模型 entry（三角形选择的地址靠它反查）。
+    std::unordered_map<const vn::graphics::Geometry*, std::uint32_t> leaf_entry_;
     /// 已建出来的模型节点的场景节点（原始指针，只在 `nodes_` 活着时有效）："自己的叶子"在那个集合处停下。
     std::unordered_set<const vn::graphics::Node*> model_nodes_;
     /// 被隐藏的模型节点：视图状态，跨重建保留（不进文档，不标脏）。
     std::unordered_set<std::uint32_t> hidden_;
     /// 当前选中的模型节点，`kNoNode` = 没选中。
     std::uint32_t selected_node_ = kNoNode;
+    /// 当前选中的三角形（entry + 序号）：视图状态，内容一变就清空（序号会重排）。
+    std::vector<vn::meshstudio::ops::TriangleRef> selected_triangles_;
+    /// 同一个选择的钥匙集合（`entry << 32 | triangle`），用于 O(1) 切换判断。
+    std::unordered_set<std::uint64_t> selected_triangle_keys_;
+    /// 高亮 overlay 的 StateNode（图层 + 深度偏移），随选择变化重建。
+    std::vector<vn::intrusive_ptr<vn::graphics::Node>> overlay_nodes_;
+    /// overlay 自己的几何：节点高亮/拾取表不能把它们当成部件。
+    std::unordered_set<const vn::graphics::Geometry*> overlay_leaves_;
     /// 选中后换上高亮的叶子，以及每个叶子原来的材质（取消选择时原样还回去）。
     std::vector<std::pair<vn::intrusive_ptr<vn::graphics::Geometry>, vn::intrusive_ptr<vn::graphics::MaterialValues>>> highlighted_;
     /// 高亮材质（第一次选中时才造）：橙色、低高光，与中灰的模型放在一起一眼能认出"选中的是它"。
@@ -571,7 +624,9 @@ inline void ModelRenderView::collectOwnLeaves(vn::graphics::Node& node, std::vec
             continue;
         }
         if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(child.get())) {
-            out.push_back(geometry);
+            if (!overlay_leaves_.contains(geometry)) {
+                out.push_back(geometry);
+            }
         }
         else if (!model_nodes_.contains(child.get())) {
             // A StateNode (or any non-model wrapper) is part of THIS node; another model node's scene node is a
@@ -586,12 +641,7 @@ inline void ModelRenderView::applyHighlight(std::uint32_t index)
     if (index >= nodes_.size() || nodes_[index] == nullptr) {
         return;
     }
-    if (highlight_ == nullptr) {
-        highlight_ = vn::make_intrusive<vn::graphics::Material>();
-        // Roughness from the shininess this highlight used to state (16), by sqrt(2 / (n + 2)).
-        highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
-        highlight_->setRoughness(0.333f);
-    }
+    highlight_ = ensureHighlightMaterial();
 
     std::vector<vn::graphics::Geometry*> leaves;
     collectOwnLeaves(*nodes_[index], leaves);
@@ -602,8 +652,20 @@ inline void ModelRenderView::applyHighlight(std::uint32_t index)
     }
 }
 
+inline vn::intrusive_ptr<vn::graphics::Material> ModelRenderView::ensureHighlightMaterial()
+{
+    if (highlight_ == nullptr) {
+        highlight_ = vn::make_intrusive<vn::graphics::Material>();
+        // Roughness from the shininess this highlight used to state (16), by sqrt(2 / (n + 2)).
+        highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
+        highlight_->setRoughness(0.333f);
+    }
+    return highlight_;
+}
+
 inline void ModelRenderView::selectNode(std::uint32_t index)
 {
+    clearTriangleSelection(); // one "what is selected" answer: choosing a part drops a triangle selection
     if (selected_node_ == index) {
         return;
     }
@@ -653,7 +715,7 @@ inline bool ModelRenderView::frameNode(std::uint32_t index)
     if (view_ == nullptr || index >= nodes_.size() || nodes_[index] == nullptr) {
         return false;
     }
-    auto* manipulator = dynamic_cast<ModelPickManipulator*>(view_->manipulator());
+    auto* manipulator = dynamic_cast<vn::graphics::OrbitCameraManipulator*>(view_->manipulator());
     if (manipulator == nullptr || !manipulator->fitToBox(nodes_[index]->boundingBox())) {
         return false;
     }
@@ -663,17 +725,34 @@ inline bool ModelRenderView::frameNode(std::uint32_t index)
     return true;
 }
 
-inline void ModelRenderView::selectAt(double nx, double ny)
+inline void ModelRenderView::selectAt(const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers)
 {
-    if (view_ == nullptr || view_->camera() == nullptr || view_->scene() == nullptr) {
+    if (view_ == nullptr) {
         return;
     }
 
-    const vn::geom::spatial::Rayd             ray = view_->camera()->screenToWorldRay(vn::math::Vec2d(nx, ny));
-    const vn::graphics::RayIntersectionResult hit = vn::graphics::RayIntersection::intersectScene(ray, view_->scene().get());
+    const bool triangle_chord = vn::testFlag(modifiers, vn::window::ModifierKey::Control);
 
-    // 命中 → 反查它属于哪个模型节点（叶子表）；落空 = 取消选择（合法的选择动作，不是"什么都没发生"）。
-    const auto owner = hit.hit && hit.geometry != nullptr ? leaf_owner_.find(hit.geometry.get()) : leaf_owner_.end();
+    if (!hit.hit || hit.geometry == nullptr) {
+        clearTriangleSelection();
+        clearSelection();
+        control_->renderFrame();
+        return;
+    }
+
+    if (triangle_chord && hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
+        const auto entry = leaf_entry_.find(hit.geometry.get());
+        if (entry != leaf_entry_.end()) {
+            // A triangle selection and a part selection are exclusive.
+            clearSelection();
+            toggleTriangle(entry->second, static_cast<std::uint32_t>(hit.triangleIndex));
+            control_->renderFrame();
+            return;
+        }
+    }
+
+    clearTriangleSelection();
+    const auto owner = leaf_owner_.find(hit.geometry.get());
     if (owner == leaf_owner_.end()) {
         clearSelection();
     }
@@ -685,6 +764,159 @@ inline void ModelRenderView::selectAt(double nx, double ny)
     // 材质自己数改动（`Material::revision()`），后端只比这一个数字（见 `ContentStore::updateMaterial`），
     // 所以这里不需要任何"通知后端"的调用。
     control_->renderFrame();
+}
+
+inline void ModelRenderView::clearTriangleSelection()
+{
+    if (selected_triangles_.empty() && overlay_nodes_.empty()) {
+        return;
+    }
+    removeTriangleOverlays();
+    selected_triangles_.clear();
+    selected_triangle_keys_.clear();
+    triangleSelectionChanged.trigger(*this);
+    if (control_ != nullptr) {
+        control_->renderFrame();
+    }
+}
+
+inline void ModelRenderView::selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive)
+{
+    clearSelection(); // one selection kind at a time
+    if (!additive) {
+        removeTriangleOverlays();
+        selected_triangles_.clear();
+        selected_triangle_keys_.clear();
+        selected_triangles_.push_back(vn::meshstudio::ops::TriangleRef{ entry, triangle });
+        selected_triangle_keys_.insert((static_cast<std::uint64_t>(entry) << 32u) | triangle);
+    }
+    else {
+        const std::uint64_t key = (static_cast<std::uint64_t>(entry) << 32u) | triangle;
+        if (selected_triangle_keys_.contains(key)) {
+            selected_triangle_keys_.erase(key);
+            selected_triangles_.erase(std::remove_if(selected_triangles_.begin(),
+                                                     selected_triangles_.end(),
+                                                     [entry, triangle](const vn::meshstudio::ops::TriangleRef& ref) {
+                                                         return ref.entry == entry && ref.triangle == triangle;
+                                                     }),
+                                      selected_triangles_.end());
+        }
+        else {
+            selected_triangles_.push_back(vn::meshstudio::ops::TriangleRef{ entry, triangle });
+            selected_triangle_keys_.insert(key);
+        }
+    }
+    rebuildTriangleOverlays();
+    triangleSelectionChanged.trigger(*this);
+    if (control_ != nullptr) {
+        control_->renderFrame();
+    }
+}
+
+inline void ModelRenderView::toggleTriangle(std::uint32_t entry, std::uint32_t triangle)
+{
+    selectTriangle(entry, triangle, true);
+}
+
+inline void ModelRenderView::removeTriangleOverlays()
+{
+    for (const auto& node : overlay_nodes_) {
+        auto* group = node != nullptr ? dynamic_cast<vn::graphics::Group*>(node->parent()) : nullptr;
+        if (group != nullptr) {
+            group->removeChild(node.get());
+        }
+    }
+    overlay_nodes_.clear();
+    overlay_leaves_.clear();
+}
+
+inline void ModelRenderView::rebuildTriangleOverlays()
+{
+    removeTriangleOverlays();
+    if (selected_triangles_.empty()) {
+        return;
+    }
+    const vn::models::Model* model = model_ != nullptr ? model_->model() : nullptr;
+    if (model == nullptr) {
+        return;
+    }
+
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> by_entry;
+    for (const vn::meshstudio::ops::TriangleRef& ref : selected_triangles_) {
+        by_entry[ref.entry].push_back(ref.triangle);
+    }
+
+    for (const auto& [leaf, entry_index] : leaf_entry_) {
+        const auto selected = by_entry.find(entry_index);
+        if (selected == by_entry.end() || entry_index >= model->meshes().size()) {
+            continue;
+        }
+        const vn::models::Model::Entry& entry = model->meshes()[entry_index];
+        const auto* const               mesh  = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh == nullptr || leaf == nullptr) {
+            continue;
+        }
+
+        // The overlay reads the LEAF's channels, not the mesh's: a quad or mixed source was triangulated at the
+        // graphics boundary, and the picture the user selected is the triangulated one.
+        const auto* const positions = leaf->buffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Position));
+        const auto* const normals   = leaf->buffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Normal));
+        if (positions == nullptr || normals == nullptr || positions->values == nullptr || normals->values == nullptr) {
+            continue; // the base draw itself needs both; an overlay without them would not create a pipeline
+        }
+
+        std::vector<std::uint32_t> indices;
+        indices.reserve(selected->second.size() * 3u);
+        for (const std::uint32_t triangle : selected->second) {
+            std::array<std::uint32_t, 3> corners{};
+            if (mesh->triangleCorners(triangle, corners)) {
+                indices.push_back(corners[0]);
+                indices.push_back(corners[1]);
+                indices.push_back(corners[2]);
+            }
+        }
+        if (indices.empty()) {
+            continue;
+        }
+
+        auto overlay = vn::make_intrusive<vn::graphics::Geometry>();
+        overlay->addBuffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Position),
+                           vn::graphics::AttributeChannel::fromSlice(positions->scalarSlice(), positions->components));
+        overlay->addBuffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Normal),
+                           vn::graphics::AttributeChannel::fromSlice(normals->scalarSlice(), normals->components));
+
+        auto index_buffer = vn::intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices)));
+        vn::graphics::Primitive primitive;
+        primitive.topology = vn::graphics::Topology::Triangles;
+        primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(index_buffer);
+        overlay->setPrimitive(0u, std::move(primitive));
+        overlay->setMaterial(ensureHighlightMaterial());
+
+        auto state = vn::make_intrusive<vn::graphics::StateNode>();
+        state->setLayers(ModelPickTool::kOverlayLayer);
+        vn::graphics::PolygonOffset offset;
+        offset.factor = 1.0f;
+        offset.units  = 1.0f;
+        state->setPolygonOffset(offset);
+        state->addChild(overlay);
+
+        // Attach beside the leaf so the overlay inherits the leaf's transform AND a wrapping StateNode's state
+        // (a double-sided source's cull mode); the model node is the fallback when the leaf has no group parent.
+        auto* parent = dynamic_cast<vn::graphics::Group*>(leaf->parent());
+        if (parent == nullptr) {
+            const auto owner = leaf_owner_.find(leaf);
+            if (owner == leaf_owner_.end() || owner->second >= nodes_.size() || nodes_[owner->second] == nullptr) {
+                continue;
+            }
+            parent = dynamic_cast<vn::graphics::Group*>(nodes_[owner->second].get());
+        }
+        if (parent == nullptr) {
+            continue;
+        }
+        parent->addChild(state);
+        overlay_nodes_.push_back(state);
+        overlay_leaves_.insert(overlay.get());
+    }
 }
 
 inline void ModelRenderView::addLighting(vn::graphics::Scene& scene)
@@ -723,10 +955,9 @@ inline void ModelRenderView::buildScene()
     }
     view_ = vn::intrusive_ptr<vn::graphics::SceneView>(control_view);
 
-    // 拾取型操纵器：导航一字不改（每个事件转发给内层轨道操纵器），点击交回本视图（见 ModelPickManipulator 的注释）。
-    // 相机由 view 提供（`SceneView::camera()`），视口尺寸由 onResize 那条路进来 —— 两者都在操纵器手里；
-    // 场景一并交给它，否则适应屏幕（激活时的自动对焦与右键菜单）拿不到内容范围。
-    view_->setManipulator(vn::make_intrusive<ModelPickManipulator>(view_->camera(), view_->scene().get(), [this](double nx, double ny) { selectAt(nx, ny); }));
+    // 点击工具：导航一字不改（没人认领的按下照旧交给默认轨道操纵器），点击交给本视图。视口尺寸、相机、场景与"用户看到的
+    // 那一帧"都由视图回答（`ToolContext`），所以这里没有第二份视口状态。同一个工具重复激活是空操作（内容重建时照调）。
+    view_->activateTool(pick_tool_.get());
 
     // 文件里没声明材质的网格（STL 就是这种）补一份中灰：整棵子树共用**同一份**材质对象，后端能把它们
     // 归成一个批次；没有这一步，它们会落到引擎默认材质上（查看器不该让同一个模型有两种外观）。
@@ -745,19 +976,35 @@ inline void ModelRenderView::buildScene()
     nodes_.assign(converted.nodes.begin(), converted.nodes.end());
     model_nodes_.clear();
     leaf_owner_.clear();
+    leaf_entry_.clear();
     for (const auto& node : nodes_) {
         if (node != nullptr) {
             model_nodes_.insert(node.get());
         }
     }
-    for (std::uint32_t index = 0; index < nodes_.size(); ++index) {
-        if (nodes_[index] == nullptr) {
-            continue;
-        }
-        std::vector<vn::graphics::Geometry*> leaves;
-        collectOwnLeaves(*nodes_[index], leaves);
-        for (const vn::graphics::Geometry* leaf : leaves) {
-            leaf_owner_.emplace(leaf, index);
+    {
+        // `SceneBuild::leaf_entries` writes one row per leaf in creation order, and a DFS over the built tree
+        // visits the leaves in that same order (a node's entries before its children). The row carries the
+        // model address the pick needs: which node, and which mesh entry behind it.
+        std::vector<const vn::graphics::Geometry*> leaves;
+        const auto collect = [&](auto&& self, const vn::graphics::Node& node, std::vector<const vn::graphics::Geometry*>& out) -> void {
+            if (const auto* geometry = dynamic_cast<const vn::graphics::Geometry*>(&node)) {
+                out.push_back(geometry);
+                return;
+            }
+            if (const auto* group = dynamic_cast<const vn::graphics::Group*>(&node)) {
+                for (const auto& child : group->children()) {
+                    if (child != nullptr) {
+                        self(self, *child, out);
+                    }
+                }
+            }
+        };
+        collect(collect, *converted.root, leaves);
+        const std::size_t rows = std::min(leaves.size(), converted.leaf_entries.size());
+        for (std::size_t row = 0; row < rows; ++row) {
+            leaf_owner_.emplace(leaves[row], converted.leaf_entries[row].node);
+            leaf_entry_.emplace(leaves[row], converted.leaf_entries[row].entry);
         }
     }
 
@@ -796,9 +1043,16 @@ inline void ModelRenderView::buildScene()
 
 inline void ModelRenderView::onModelChanged()
 {
+    // 内容要换了：正在跑的那次手势所指向的几何马上就不在了，先按 ContentChanged 取消（不提交任何东西，`C11`/`N1`）。
+    if (view_ != nullptr) {
+        view_->cancelGesture(vn::graphics::Tool::CancelReason::ContentChanged);
+    }
     // 旧场景的节点马上要被释放：先把换上去的高亮材质还回去。选择本身**保留**（它存的是模型索引，不是指针），
     // 由 buildScene() 重新装上 —— 部件真的没了时，那一步会把它清掉并触发 selectionChanged。
     removeHighlight();
+    // A triangle ordinal is a fact of the old revision: the edit renumbered the triangles, so the selection and
+    // its overlay belong to the scene that is about to be released.
+    clearTriangleSelection();
     if (view_ == nullptr) {
         return; // 还没上屏；activate() 会用新模型建场景。
     }
@@ -807,6 +1061,7 @@ inline void ModelRenderView::onModelChanged()
     }
     nodes_.clear();
     leaf_owner_.clear();
+    leaf_entry_.clear();
     model_nodes_.clear();
     buildScene();
     control_->renderFrame();
@@ -841,7 +1096,11 @@ inline void ModelRenderView::activate()
 
 inline void ModelRenderView::deactivate()
 {
-    // 下屏的收尾：视图不持有任何窗口级状态，所以这里没有要收的东西（见上）。
+    // 切换文档就是这块面的一次焦点丢失：手势按 FocusLost 结束，否则松手落到另一页上，旧视图的手势永远悬着。
+    // 场景、相机、选择、显隐都留着（见上面的注释）。
+    if (view_ != nullptr) {
+        view_->cancelGesture(vn::graphics::Tool::CancelReason::FocusLost);
+    }
 }
 
 /**

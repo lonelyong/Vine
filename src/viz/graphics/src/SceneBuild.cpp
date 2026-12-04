@@ -104,6 +104,9 @@ struct Conversion {
                 continue;
             }
             leaf->setName(entry.mesh->name());
+            // The leaf's model address, recorded where it is created: a pick returns the geometry and a triangle
+            // ordinal, and an element edit needs the entry behind it (SceneBuild::LeafEntry).
+            scene.leaf_entries.push_back({ index, entry_index });
             if (entry.material != nullptr) {
                 leaf->setMaterial(sharedMaterial(*entry.material));
                 // PBR carries a per-material opacity; the engine's transparency is the NODE's (a shared material's

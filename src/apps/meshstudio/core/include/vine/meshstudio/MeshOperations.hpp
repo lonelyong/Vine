@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <vine/String.hpp>
@@ -248,6 +249,96 @@ VN_MESHSTUDIO_API OperationResult simplify(vn::models::Model& model, const Simpl
  * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
  */
 VN_MESHSTUDIO_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options);
+
+/**
+ * @brief One triangle of a model, as an element edit addresses it.
+ *
+ * @details
+ * - `entry` is an index into `Model::meshes()` (a mesh plus the material it uses); `triangle` is the ordinal
+ *   `Mesh::triangleCorners()` reports for that mesh, which is also the primitive id a ray query reports.
+ * - The ordinal is a fact of the CURRENT mesh revision: a face edit renumbers the triangles after the removed
+ *   ones, so a set of references is only valid until the next content change.
+ */
+struct TriangleRef {
+    std::uint32_t entry{ 0 };    ///< Index into `Model::meshes()`.
+    std::uint32_t triangle{ 0 }; ///< Triangle ordinal inside that entry's mesh.
+};
+
+/**
+ * @brief Removes the named triangles from a model's mesh entries.
+ *
+ * @details
+ * - References are grouped by entry. Each affected entry keeps its surviving triangles in source order and
+ *   gets a new index stream; its vertex channels are ADOPTED rather than copied, so the edit costs what it
+ *   changes (indices), not what it keeps (vertices). A non-indexed mesh becomes indexed over the same
+ *   vertices; a quad or mixed mesh is normalized to the triangle mesh its own `toTriangleMesh()` produces.
+ * - The vertex count therefore does not fall on a delete (unreferenced vertices stay stored); the triangle
+ *   count does. An entry whose last triangle goes is removed and every node's `meshes` list is remapped, so
+ *   no empty entry reaches the exporter.
+ * - The authored normal channel is carried as it was: deleting triangles moves no vertex, so re-deriving
+ *   normals stays `generate_normals`'s job.
+ * - An out-of-range reference is ignored rather than trusted, so a stale view selection cannot remove an
+ *   unrelated triangle.
+ *
+ * @param model     Model to transform in place; borrowed for the call.
+ * @param triangles Triangles to remove; empty or entirely out of range is a no-op.
+ * @return `ok` with `changed` telling whether any triangle went; `ok == false` with a diagnostic otherwise.
+ */
+VN_MESHSTUDIO_API OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles);
+
+/**
+ * @brief How much of a model a merge flattens.
+ */
+enum class MergeScope
+{
+    /// The roots the caller names (the view's selected subtree).
+    Selection,
+    /// The whole model (the root).
+    Model,
+};
+
+/**
+ * @brief Options for flattening a model's parts.
+ */
+struct MergeOptions {
+    /// Which scope the merge uses; `Selection` reads the roots the caller passes.
+    MergeScope scope{ MergeScope::Model };
+};
+
+/**
+ * @brief What a merge produced.
+ *
+ * @details
+ * - `node` is the merged node's index in the transformed model; a caller with a view selects it to show the
+ *   result. It is 0 when the merge did not change anything.
+ */
+struct MergeResult {
+    OperationResult result;    ///< Success, change and diagnostic facts.
+    std::uint32_t   node{ 0 }; ///< The merged node's index, or the unchanged node's index.
+};
+
+/**
+ * @brief Flattens the named parts (or the whole model) into one node, preserving materials and world geometry.
+ *
+ * @details
+ * - Every selected subtree is walked with its accumulated transform; a node referenced twice contributes two
+ *   placements. A root whose ancestor is also selected is dropped, so a subtree is never baked twice.
+ * - Positions are baked by the placement's transform, normals by its inverse-transpose, and the winding swaps
+ *   when the linear part's determinant is negative.
+ * - Triangles are grouped by `models::Material` identity (null is its own group). The result is ONE node with
+ *   an identity transform under the selected roots' nearest common ancestor, holding one entry per material,
+ *   each with its own compacted vertex arrays and index buffer. Entries no surviving node references are
+ *   pruned, so no orphan reaches the exporter.
+ * - A subtree that contains a node a surviving parent outside the selection also draws is REFUSED: removing
+ *   the node would silently remove that outside placement.
+ * - A single part with nothing to bake (no children, one entry, identity placement) reports `changed == false`.
+ *
+ * @param model   Model to transform in place; borrowed for the call.
+ * @param roots   Node indices to flatten; empty means the model root.
+ * @param options Scope choice; `Selection` flattens `roots`, `Model` flattens the root.
+ * @return The operation result and the merged node's index; `ok == false` with a diagnostic on refusal.
+ */
+VN_MESHSTUDIO_API MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options = {});
 
 /**
  * @brief The headless one-shot conversion: load a file, optionally process it, and write it back in another

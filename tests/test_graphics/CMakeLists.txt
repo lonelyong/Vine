@@ -27,6 +27,9 @@ set(SRC_FILE_LIST
 	SelectTest.cpp
 	SnapshotShadowTest.cpp
 	PublicationStoreTest.cpp
+        InputRouterTest.cpp         # the press protocol: one owner per press, one terminal per gesture
+        PickerTest.cpp              # the one pointer-to-element query, in the events' own unit
+        SceneViewToolTest.cpp       # the view's tool slot: activation, replacement and teardown
 	FrameExpandTest.cpp
 	FrameRunnerTest.cpp
         FrameRunnerReentryTest.cpp

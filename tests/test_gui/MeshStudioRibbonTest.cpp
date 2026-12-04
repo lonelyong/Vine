@@ -92,7 +92,7 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     auto* bar = wnd->ribbonBar();
     ASSERT_NE(bar, nullptr);
 
-    // One of three commands hidden: the tab still edits the model, with the other two entries.
+    // One of five commands hidden: the tab still edits the model, with the other four entries.
     vn::appfw::CommandPolicy one_hidden;
     one_hidden.hidden = { vn::String(u8"simplify") };
     vn::meshstudio::installMeshStudioRibbon(*wnd, one_hidden);
@@ -101,7 +101,7 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     ASSERT_NE(tab, nullptr);
     auto* group = tab->findGroup(u8"meshstudio.mesh");
     ASSERT_NE(group, nullptr);
-    EXPECT_EQ(group->impl<QWidget>()->findChildren<QToolButton*>().size(), 2) << "the hidden command gets no button";
+    EXPECT_EQ(group->impl<QWidget>()->findChildren<QToolButton*>().size(), 4) << "the hidden command gets no button";
 
     // Every command hidden: the group has nothing to hold, so the tab is not added either.
     auto  wnd_all_hidden = std::make_unique<guifw::MainWindow>();
@@ -109,7 +109,8 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     ASSERT_NE(bar_all_hidden, nullptr);
 
     vn::appfw::CommandPolicy all_hidden;
-    all_hidden.hidden = { vn::String(u8"simplify"), vn::String(u8"generate_normals"), vn::String(u8"frame_selection") };
+    all_hidden.hidden = { vn::String(u8"simplify"), vn::String(u8"generate_normals"), vn::String(u8"delete_triangles"), vn::String(u8"merge"),
+                           vn::String(u8"frame_selection") };
     vn::meshstudio::installMeshStudioRibbon(*wnd_all_hidden, all_hidden);
 
     EXPECT_EQ(bar_all_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr) << "a tab left with no group is not added";

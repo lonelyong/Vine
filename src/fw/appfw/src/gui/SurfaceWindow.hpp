@@ -10,6 +10,7 @@
 #include <vine/window/InputEvent.hpp>
 
 class QEvent;
+class QFocusEvent;
 class QKeyEvent;
 class QMouseEvent;
 class QObject;
@@ -187,6 +188,8 @@ class SurfaceWindow : public QWindow {
     void keyPressEvent(QKeyEvent* event) override;
     /** @brief Reports a key release. */
     void keyReleaseEvent(QKeyEvent* event) override;
+    /** @brief Reports that the surface lost the focus, so a gesture whose release will never arrive is cancelled. */
+    void focusOutEvent(QFocusEvent* event) override;
 
   private:
     /** @brief Pushes a mouse event to the view that owns the point, refreshes the frame, and opens the context

@@ -1,0 +1,203 @@
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+#include <vine/Buffer.hpp>
+#include <vine/math/Vector2.hpp>
+#include <vine/math/Vector3.hpp>
+
+#include <vine/graphics/Camera.hpp>
+#include <vine/graphics/CameraSnapshot.hpp>
+#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
+#include <vine/graphics/Picker.hpp>
+#include <vine/graphics/Primitive.hpp>
+#include <vine/graphics/Scene.hpp>
+#include <vine/graphics/StateNode.hpp>
+#include <vine/graphics/Topology.hpp>
+
+namespace
+{
+
+using vn::intrusive_ptr;
+using vn::math::Vec2i;
+using vn::math::Vec3d;
+
+/**
+ * @brief Builds a two-triangle quad spanning [x0, x1] x [y0, y1] in the z = @p z plane, counter-clockwise from +z.
+ *
+ * The first triangle is the region y < x seen from +z, so a ray through a point like (0.6, 0.4) reports ordinal 0 -
+ * which is what makes "which triangle did the pick report" a checkable answer.
+ *
+ * @param x0   Left edge.
+ * @param x1   Right edge.
+ * @param y0   Bottom edge.
+ * @param y1   Top edge.
+ * @param name Name assigned to the geometry (the tests identify the hit by it).
+ * @param z    Depth the quad stands at.
+ * @return Geometry reading indexed positions, one triangle draw.
+ */
+intrusive_ptr<vn::graphics::Geometry> makeQuad(double x0, double x1, double y0, double y1, const vn::String& name, float z = 0.0F)
+{
+    const auto f = [](double value) { return static_cast<float>(value); };
+    std::vector<float> positions{
+        f(x0), f(y0), z, // 0
+        f(x1), f(y0), z, // 1
+        f(x0), f(y1), z, // 2
+        f(x1), f(y1), z, // 3
+    };
+    std::vector<std::uint32_t> indices{ 0U, 1U, 3U, 0U, 3U, 2U };
+
+    auto geometry = vn::make_intrusive<vn::graphics::Geometry>();
+    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+
+    auto arena = intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices)));
+    vn::graphics::Primitive primitive;
+    primitive.topology = vn::graphics::Topology::Triangles;
+    primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(std::move(arena));
+    geometry->addPrimitive(std::move(primitive));
+
+    geometry->setName(name);
+    geometry->bumpRevision();
+    return geometry;
+}
+
+/**
+ * @brief Builds a perspective camera looking down at a point of the z = 0 plane from @p distance above it.
+ *
+ * @param target World point the picture is centred on.
+ * @param distance Eye height above the plane (the picture keeps the same shape for every distance).
+ * @return Camera looking straight down at @p target.
+ */
+intrusive_ptr<vn::graphics::Camera> makeCamera(const Vec3d& target, double distance = 5.0)
+{
+    auto camera = vn::make_intrusive<vn::graphics::Camera>();
+    camera->lookAt(Vec3d(target.x, target.y, distance), target, Vec3d(0.0, 1.0, 0.0));
+    camera->setPerspective(45.0, 0.1, 100.0);
+    camera->setAspect(1.0);
+    return camera;
+}
+
+/// The pixel whose sample is the picture's centre, for an @p width x @p height picture.
+constexpr double centreX(int width)
+{
+    return static_cast<double>(width) / 2.0 - 0.5;
+}
+
+constexpr double centreY(int height)
+{
+    return static_cast<double>(height) / 2.0 - 0.5;
+}
+
+} // namespace
+
+// A pick is one ray through the pixel's centre, and the element it reports is the one the picture shows there - the
+// geometry AND the triangle ordinal the ray query already names.
+TEST(PickerTest, APickHitsTheTriangleUnderThePixel)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"quad"));
+
+    // The camera is centred on an interior point of the first triangle (y < x), not on the shared diagonal.
+    auto camera = makeCamera(Vec3d(0.6, 0.4, 0.0));
+
+    const vn::graphics::Picker picker(camera.get(), &scene, Vec2i(800, 600));
+    const vn::graphics::RayIntersectionResult hit = picker.pick(centreX(800), centreY(600));
+
+    ASSERT_TRUE(hit.hit);
+    ASSERT_NE(hit.geometry, nullptr);
+    EXPECT_EQ(hit.geometry->name(), u8"quad");
+    EXPECT_EQ(hit.triangleIndex, 0U) << "the ray samples the pixel centre, which lies in the first triangle";
+}
+
+// The layer mask is the CALLER's: the framework adds no bits, so a tool can exclude its own highlight overlay and the
+// same pixel then hits what the overlay covers.
+TEST(PickerTest, TheMaskExcludesTheOverlay)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"base"));
+
+    auto state = vn::make_intrusive<vn::graphics::StateNode>();
+    state->setLayers(1U << 3); // the overlay's own layer, exactly like the product view's highlight
+    state->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"overlay", 0.5F));
+    root->addChild(state);
+
+    auto camera = makeCamera(Vec3d(0.6, 0.4, 0.0));
+
+    const vn::graphics::Picker everything(camera.get(), &scene, Vec2i(800, 600));
+    const vn::graphics::RayIntersectionResult front = everything.pick(centreX(800), centreY(600));
+    ASSERT_TRUE(front.hit);
+    EXPECT_EQ(front.geometry->name(), u8"overlay") << "the overlay is in front of the base";
+
+    const vn::graphics::Picker without_overlay(camera.get(), &scene, Vec2i(800, 600));
+    const vn::graphics::RayIntersectionResult behind =
+        without_overlay.pick(centreX(800), centreY(600), vn::graphics::kAllLayers & ~(1U << 3));
+    ASSERT_TRUE(behind.hit);
+    EXPECT_EQ(behind.geometry->name(), u8"base") << "the caller's mask is used verbatim";
+}
+
+// The extent is the unit the pointer's coordinates are in: doubling both (a 2x picture, a 2x pixel) is the same pick.
+// This is the rule that keeps a pick and the camera answering about one picture on any device pixel ratio.
+TEST(PickerTest, ThePixelExtentIsTheEventsOwnUnit)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"quad"));
+
+    auto camera = makeCamera(Vec3d(0.6, 0.4, 0.0));
+
+    const vn::graphics::RayIntersectionResult at_1x = vn::graphics::Picker(camera.get(), &scene, Vec2i(800, 600)).pick(centreX(800), centreY(600));
+    const vn::graphics::RayIntersectionResult at_2x = vn::graphics::Picker(camera.get(), &scene, Vec2i(1600, 1200)).pick(centreX(1600), centreY(1200));
+
+    ASSERT_TRUE(at_1x.hit);
+    ASSERT_TRUE(at_2x.hit);
+    EXPECT_EQ(at_2x.geometry->name(), at_1x.geometry->name());
+    EXPECT_EQ(at_2x.triangleIndex, at_1x.triangleIndex);
+    EXPECT_NEAR(at_2x.point.x, at_1x.point.x, 1e-9);
+    EXPECT_NEAR(at_2x.point.y, at_1x.point.y, 1e-9);
+}
+
+// A pick aims at the picture the user is LOOKING AT: the presented snapshot decides, even when the live camera has
+// moved on (design graphics-threading.md N17). Here the two cameras look at different halves of the scene.
+TEST(PickerTest, APickUsesThePresentedPicture)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"left"));
+    root->addChild(makeQuad(2.0, 3.0, 0.0, 1.0, u8"right"));
+
+    auto live    = makeCamera(Vec3d(0.6, 0.4, 0.0)); // the camera has moved on: it now frames the left quad
+    auto picture = makeCamera(Vec3d(2.6, 0.4, 0.0)); // the picture on screen framed the right quad
+
+    const vn::graphics::Picker aimed(live.get(), &scene, Vec2i(800, 600), vn::graphics::CameraSnapshot::of(*picture));
+    const vn::graphics::RayIntersectionResult hit = aimed.pick(centreX(800), centreY(600));
+    ASSERT_TRUE(hit.hit);
+    EXPECT_EQ(hit.geometry->name(), u8"right") << "the presented picture wins over the live camera";
+
+    // ... and the same pixel against the live camera answers the other quad, which is the defect this prevents.
+    const vn::graphics::RayIntersectionResult live_hit = vn::graphics::Picker(live.get(), &scene, Vec2i(800, 600)).pick(centreX(800), centreY(600));
+    ASSERT_TRUE(live_hit.hit);
+    EXPECT_EQ(live_hit.geometry->name(), u8"left");
+}
+
+// A dead input answers a miss: an extent nobody announced (a view that was never sized) has no pixel to ask about.
+TEST(PickerTest, AnUnsizedPicturePicksNothing)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"quad"));
+
+    auto camera = makeCamera(Vec3d(0.6, 0.4, 0.0));
+
+    const vn::graphics::Picker unsized(camera.get(), &scene, Vec2i(0, 0));
+    EXPECT_FALSE(unsized.pick(0.0, 0.0).hit);
+}

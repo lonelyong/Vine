@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include <vine/Lease.hpp>
@@ -17,6 +18,7 @@
 #include "ResizeParticipant.hpp"
 #include "PassChain.hpp"
 #include "ReportOnce.hpp"
+#include "Tool.hpp"
 
 VN_WINDOW_NS_BEGIN
 struct KeyEvent;
@@ -83,8 +85,9 @@ struct VN_GRAPHICS_API SceneBindOutcome {
  * - It borrows an engine (setEngine) rather than being one: the engine stays content- and camera-agnostic, while
  *   the view owns the primary view state - camera, content, manipulator, and the projection aspect kept in step
  *   with the surface.
- * - Navigation: a CameraManipulator (default: an orbit one bound to this view's camera and scene, created
- *   lazily) receives the window input the host pushes (pushEvent).
+ * - Navigation: a CameraManipulator (default: an orbit one bound to this view's camera and scene, created lazily)
+ *   receives the window input the host pushes (pushEvent) - after the view's active interaction tool (`Tool`, see
+ *   activateTool) has been offered it first; with no tool every event is the manipulator's, as it always was.
  * - The public surface is grouped by role, in this order: CAMERA AND CONTENT, NAVIGATION, GEOMETRY, INPUT, then
  *   PRESENTATION.
  * - Several views may share one engine, but each area draws ONE of them (one area, one picture). A host wanting
@@ -287,36 +290,67 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     [[nodiscard]] double surfacePixelRatio() const noexcept;
 
   public:
-    /** @brief Pushes a mouse event to the manipulator.
+    /** @brief Pushes a mouse event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Mouse event to forward.
      */
     void pushEvent(const vn::window::MouseEvent& event);
 
-    /** @brief Pushes a scroll (wheel) event to the manipulator.
+    /** @brief Pushes a scroll (wheel) event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Scroll event to forward.
      */
     void pushEvent(const vn::window::ScrollEvent& event);
 
-    /** @brief Pushes a keyboard event to the manipulator.
+    /** @brief Pushes a keyboard event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Key event to forward.
      */
     void pushEvent(const vn::window::KeyEvent& event);
 
-    /** @brief Gets the router that turns window input into manipulator calls.
+    /** @brief Gets the router that turns window input into the active tool's and the manipulator's calls.
      *
      * @details
-     * - The view keeps the router fed with its manipulator (including the default orbit one it creates lazily); a
-     *   host that routes input itself may set a different manipulator on it, or drive it directly.
+     * - The view keeps the router fed with its manipulator (including the default orbit one it creates lazily) and
+     *   with the tool it activated; a host that routes input itself may drive it directly.
      *
-     * @return The router.
+     * @return The router (borrowed: the view owns it).
      */
     [[nodiscard]] InputRouter& inputRouter() noexcept;
 
-    /** @brief Gets the router that turns window input into manipulator calls (see the non-const overload). */
+    /** @brief Gets the router that turns window input into the active tool's and the manipulator's calls (const). */
     [[nodiscard]] const InputRouter& inputRouter() const noexcept;
+
+    /** @brief Activates @p tool on this view's router, so a press it claims is its gesture (see Tool).
+     *
+     * @details
+     * - ONE ACTIVATION PATH (`2.4`): the router holds the slot and calls the lifecycle; this view supplies the LIVE
+     *   `ToolContext` the tool reads (its camera, scene, pixel extent and picker), so the tool, the router and the
+     *   view cannot disagree about which picture is being addressed.
+     * - Activating another tool ends the previous one first (`Replaced`, then `onDeactivate`), and activating the tool
+     *   that is already active is a no-op - so an owner may call this on every content rebuild.
+     * - A null @p tool deactivates whatever is active. The tool is BORROWED: it must outlive the activation, and the
+     *   owner deactivates it before either dies (`N2`).
+     *
+     * @param tool Tool to activate (borrowed), or null to deactivate.
+     */
+    void activateTool(raw_ptr<Tool> tool);
+
+    /** @brief Deactivates the active tool, cancelling its running gesture first (`Deactivated`). */
+    void deactivateTool();
+
+    /** @brief Gets the tool this view activated, or null (see 2.9: a view that only navigates has none). */
+    [[nodiscard]] raw_ptr<Tool> tool() const noexcept;
+
+    /** @brief Ends a running gesture for a cause the event vocabulary cannot state (`C12`).
+     *
+     * @details
+     * - The host states focus loss here, because there is no focus event in `vn::window`: a surface that lost the
+     *   pointer would otherwise leave the tool waiting for a release that never arrives.
+     *
+     * @param reason Why the gesture ended; `FocusLost` is the host's default.
+     */
+    void cancelGesture(Tool::CancelReason reason = Tool::CancelReason::FocusLost);
 
   public:
     /** @brief Binds the engine this view renders through (borrowed through a lease; null detaches).
@@ -449,8 +483,20 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     /// The camera of the last answered frame the user can see (see setPresentedCamera): what pointer queries aim with
     /// when it is not the live camera. Empty when it is.
     CameraSnapshot presented_camera_{};
-    // Window input routed to the manipulator (see InputRouter). Kept fed with manipulator_ wherever that changes.
+    // Window input routed to the manipulator and the active tool (see InputRouter). Kept fed with manipulator_
+    // wherever that changes.
     InputRouter input_router_;
+
+    /**
+     * @brief The live ToolContext this view hands an activated tool (its four queries, answered from this view).
+     *
+     * @details
+     * - Defined in the .cpp so no public header learns how a view answers a tool; created on the first activation and
+     *   owned by this view, which is what makes it live for the whole activation (`N7`).
+     */
+    class ToolAdapter;
+    /// The adapter an activated tool reads (see activateTool); null until a tool is activated.
+    std::unique_ptr<ToolAdapter> tool_adapter_;
 
     intrusive_ptr<Camera>            camera_;
     intrusive_ptr<Scene>             scene_;
