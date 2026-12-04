@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -569,31 +570,40 @@ TEST(RenderControlTest, TheViewReceivesInputAndADragKeepsSteeringIt)
         QMouseEvent event(type, QPointF(x, y), surface->mapToGlobal(QPoint(x, y)), button, buttons, Qt::NoModifier);
         QApplication::sendEvent(surface, &event);
     };
-    const auto moved = [](const vn::math::Vec3d& a, const vn::math::Vec3d& b) { return (a - b).length() > 1.0e-9; };
+    // THE PICTURE, not the eye, is what this case witnesses: the default view looks straight down (the turntable's
+    // pole), and a rotate there turns the picture about the pole - the eye stays and the up turns (the elevation is
+    // clamped, `CameraManipulator::Mode::Orbit`). A pan moves the eye, a look moves neither, so comparing the three
+    // look-at vectors asks the question this case is about: did the drag reach the view's camera?
+    const auto picture = [](const vn::graphics::Camera& camera) {
+        return std::array<vn::math::Vec3d, 3>{ camera.eye(), camera.target(), camera.up() };
+    };
+    const auto changed = [](const std::array<vn::math::Vec3d, 3>& a, const std::array<vn::math::Vec3d, 3>& b) {
+        return (a[0] - b[0]).length() > 1.0e-9 || (a[1] - b[1]).length() > 1.0e-9 || (a[2] - b[2]).length() > 1.0e-9;
+    };
 
     // 左键按下并拖动 ⇒ 这个视图的相机跟着动（事件确实到了它手上）。
-    const vn::math::Vec3d before = own->camera()->eye();
+    const auto before = picture(*own->camera());
     send(QEvent::MouseButtonPress, 100, 120, Qt::LeftButton, Qt::LeftButton);
     send(QEvent::MouseMove, 140, 150, Qt::NoButton, Qt::LeftButton);
-    ASSERT_TRUE(moved(own->camera()->eye(), before)) << "按下并拖动 ⇒ 视图接管这次拖拽";
+    ASSERT_TRUE(changed(picture(*own->camera()), before)) << "按下并拖动 ⇒ 视图接管这次拖拽";
 
     // 拖拽中的移动**飞出了控件**（负坐标）也继续由它接管：捕获的是按下时那个视图，不是位置。
-    const vn::math::Vec3d dragged = own->camera()->eye();
+    const auto dragged = picture(*own->camera());
     send(QEvent::MouseMove, -40, -30, Qt::NoButton, Qt::LeftButton);
-    EXPECT_TRUE(moved(own->camera()->eye(), dragged)) << "捕获期间指针漂到控件外仍然steering这个视图";
+    EXPECT_TRUE(changed(picture(*own->camera()), dragged)) << "捕获期间指针漂到控件外仍然steering这个视图";
 
     // 右键的拖拽同时进行，松开右键不打断左键那次。
-    const vn::math::Vec3d both_held = own->camera()->eye();
+    const auto both_held = picture(*own->camera());
     send(QEvent::MouseButtonPress, 200, 140, Qt::RightButton, Qt::LeftButton | Qt::RightButton);
     send(QEvent::MouseMove, 230, 170, Qt::NoButton, Qt::LeftButton | Qt::RightButton);
     send(QEvent::MouseButtonRelease, 230, 170, Qt::RightButton, Qt::LeftButton);
-    EXPECT_TRUE(moved(own->camera()->eye(), both_held)) << "右键的拖拽会动相机（另一档操作）";
+    EXPECT_TRUE(changed(picture(*own->camera()), both_held)) << "右键的拖拽会动相机（另一档操作）";
 
     // 左键也松开 ⇒ 之后没有任何键按下的悬停不许再动相机。
     send(QEvent::MouseButtonRelease, 230, 170, Qt::LeftButton, Qt::NoButton);
-    const vn::math::Vec3d settled = own->camera()->eye();
+    const auto settled = picture(*own->camera());
     send(QEvent::MouseMove, 260, 190, Qt::NoButton, Qt::NoButton);
-    EXPECT_FALSE(moved(own->camera()->eye(), settled)) << "松手之后纯悬停不该再转相机";
+    EXPECT_FALSE(changed(picture(*own->camera()), settled)) << "松手之后纯悬停不该再转相机";
 }
 
 // 按需渲染是默认（每帧都由"有变化"触发），连续渲染是另一档：开着一滴答一帧，关掉就回到按需。

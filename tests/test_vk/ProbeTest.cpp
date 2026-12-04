@@ -375,7 +375,13 @@ TEST(VkProbeTest, ACloseRequestOnTheProbeWindowEndsThePresentation)
     event.data.data32[0] = delete_atom->atom;
     event.data.data32[1] = XCB_CURRENT_TIME;
     xcb_send_event(display.connection(), 0, event.window, XCB_EVENT_MASK_NO_EVENT, reinterpret_cast<const char*>(&event));
-    xcb_flush(display.connection());
+    // THE SEND IS ONE REQUEST AMONG MANY, AND THE PUMP RUNS ON ANOTHER CONNECTION: nothing orders the test's send
+    // before the device's next `XPending`, and a suite that has just created and destroyed several windows is fast
+    // enough to lose that race (measured: the case passed alone and failed after three Probe cases). One round trip on
+    // the SENDING connection proves the server processed the send - the event is queued to the window's owner by the
+    // time the reply arrives - so the frame below tests the pump, not the scheduler.
+    xcb_get_input_focus_cookie_t focus = xcb_get_input_focus(display.connection());
+    std::free(xcb_get_input_focus_reply(display.connection(), focus, nullptr));
     std::free(protocols);
     std::free(delete_atom);
 #endif
