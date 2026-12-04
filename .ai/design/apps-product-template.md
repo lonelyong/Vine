@@ -142,7 +142,9 @@ src/apps/<id>/
   product packages can never collide in it (`ADR-2026-12-04-a-package-names-its-own-targets`). One package, not one
   per library: a consumer asks for the product, and a second library arrives without a second `find_package`.
   `vn_add_library` states both modes in ONE place: a library inside a product root joins the product's export set, a
-  framework module joins `VineTargets`, and a library under `src/apps/` with no product root is a configure error. It
+  framework module joins `VineTargets`, and a library under `src/apps/` with no product root is a configure error. The
+  owner also leads the REAL target name (`vnModels`, `meshstudioKit` - the library file's base name), while
+  `<owner>::<Name>` is the alias and the exported name, so two products may each own a `Kit` in one build graph. It
   states no GUI type; a suite drives it headless.
 
 ### 2.5 The content plugin registers; commands declare (G4, G9)

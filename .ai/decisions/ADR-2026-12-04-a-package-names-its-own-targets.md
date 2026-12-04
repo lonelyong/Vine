@@ -46,13 +46,16 @@ about who owns the name. The cost it left:
   product's package name lower-cased for a product library. `vn_begin_product(<id> PACKAGE <Name>)` derives
   `VN_PRODUCT_NAMESPACE` from `PACKAGE` and hands it down the way it hands down the id, so `vn_add_library()` and
   `_vn_finish_product_package()` read one variable and cannot disagree about the export namespace.
-- **One name, derived renderings - not one variable per use.** The namespace is the alias head, the library file's
-  base prefix, the export macro's head and the export set's NAMESPACE. Those are renderings of one fact, so they are
-  derived, never independently settable: a product library's short name does not repeat the product
-  (`vn_add_library(... Kit)` gives `meshstudio::Kit`, `libmeshstudioKit.so`, `MESHSTUDIO_KIT_LIB`), and the framework
-  keeps `vn::Models`, `libvnModels.so`, `VN_MODELS_LIB`. The *include root* is the one spelling that is a second
-  fact: it is the `sdk/` directory's name - `vine` for the framework against `vn` for its namespace, `meshstudio`
-  for the product - which is why `check_include_hygiene.py` derives it from the tree instead of from a variable.
+- **One name, derived renderings - not one variable per use.** The namespace is the real target's head, the library
+  file's base prefix, the export macro's head and the export set's NAMESPACE. Those are renderings of one fact, so they
+  are derived, never independently settable: a product library's short name does not repeat the product
+  (`vn_add_library(... Kit)` gives `meshstudioKit`, `meshstudio::Kit`, `libmeshstudioKit.so`, `MESHSTUDIO_KIT_LIB`),
+  and the framework keeps `vnModels`, `vn::Models`, `libvnModels.so`, `VN_MODELS_LIB`. The real target is
+  `<owner><ShortName>` - the same string as the file's base name - and `EXPORT_NAME <ShortName>` makes the installed
+  IMPORTED target the short public spelling, so a consumer never sees the owner twice. The *include root* is the one
+  spelling that is a second fact: it is the `sdk/` directory's name - `vine` for the framework against `vn` for its
+  namespace, `meshstudio` for the product - which is why `check_include_hygiene.py` derives it from the tree instead
+  of from a variable.
 - **The package names its export set and its directory.** `<Package>Targets` is both the CMake export set and the
   installed file (`VineTargets`/`VineTargets.cmake`, `MeshStudioTargets`/`MeshStudioTargets.cmake`), and
   `lib/cmake/<Package>/` is where the config sits with `<Package>Config.cmake` naming the package. The framework and
@@ -89,9 +92,11 @@ about who owns the name. The cost it left:
 - Cost: a one-time rename of one product's target, file, header directory, C++ namespace, export and ABI macros, and
   of every test and document naming them. Not on any per-frame path, and cheaper now than after a release that would
   need a shim.
-- Cost: a product's short name is unique only within its own namespace, so the *real* target names of two products
-  in one source tree can still collide (`Kit` versus `Kit`). CMake reports that; a tailored message is backlog, not a
-  condition of this decision.
+- Good: the real target carries the owner too (`vnModels`, `meshstudioKit`, and the object set
+  `<owner><ShortName>Objects`), so two products may each own a `Kit` in one build graph; `<owner>::<ShortName>` stays
+  the alias and - through `EXPORT_NAME` - the installed name, so a consumer writes `meshstudio::Kit` before and after
+  installation and never sees the owner twice. `vn_add_library()` refuses a real target name that is already taken with
+  a message that states the rule, instead of leaving CMake's duplicate-target error to explain it.
 
 ## References
 

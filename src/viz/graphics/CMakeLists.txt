@@ -8,8 +8,8 @@
 # definition per process, on every platform. See vn_add_library's note and
 # ADR-2026-11-27-a-module-test-links-the-modules-objects.
 #
-# ${GRAPHICS_OBJECTS} is the helper's name for that set (`GraphicsObjects`): a build-tree target, not installed, not
-# exported, and deliberately not spelled `vn::...` - that namespace is the installed package.
+# ${GRAPHICS_OBJECTS} is the helper's name for that set (`vnGraphicsObjects`): a build-tree target, not installed,
+# not exported, and carrying no `::` - the alias namespace is the installed package.
 vn_add_library(GRAPHICS_TARGET_NAME Graphics OBJECT_TARGET GRAPHICS_OBJECTS)
 
 # WHAT THE MODULE'S SOURCES ARE COMPILED AGAINST BELONGS TO BOTH IMAGES: the object set compiles, and the shared

@@ -4,13 +4,13 @@
 #
 #     vn_add_library(<target_name_var> <ShortName> [OBJECT_TARGET <objects_var>])
 #
-# @param target_name_var  Name of the variable that receives the shared library's target name. `<owner>::<ShortName>`
-#                         is an alias of the same target, and that target is the module's installed name - the owner is
-#                         `vn` for a framework module, the product's namespace for a product library
-#                         (`_vn_owner_namespace`).
-# @param short_name       The module's name (`Graphics`): the target's name and the prefix of the object set
-#                         (`<ShortName>Objects`). The library FILE is `<owner><short_name>` (`libvnGraphics.so`,
-#                         `libmeshstudioKit.so`), because the owner's name leads it.
+# @param target_name_var  Name of the variable that receives the library's REAL target name (`vnModels`,
+#                         `meshstudioKit`). `<owner>::<ShortName>` is its alias and its exported name, and the real name
+#                         is the library file's base name as well - the owner is `vn` for a framework module, the
+#                         product's namespace for a product library (`_vn_owner_namespace`).
+# @param short_name       The module's name (`Graphics`): the alias suffix, the exported name (`vn::Graphics`) and the
+#                         infix of the export macro (`VN_GRAPHICS_LIB`). The REAL target and the library FILE are
+#                         `<owner><short_name>` (`vnGraphics` / `libvnGraphics.so`), because the owner's name leads.
 # @param OBJECT_TARGET    Optional keyword. It takes the NAME OF A VARIABLE, not a target name: the helper derives
 #                         the object set's target name itself and sets that variable in the caller's scope, so the
 #                         module, its test and any loop over both images cannot disagree about it. Asking for it
@@ -22,7 +22,8 @@
 # violation, and AddressSanitizer aborts on the duplicate typeinfo before a single case runs. Because the object set
 # is what compiles, whatever the shared image states for itself (compile definitions, compile options, link
 # libraries) must be stated on the object set too; the helper compares the two at the end of the caller's directory
-# and stops the configure when one is missing.
+# and stops the configure when one is missing. Its name is the owner's as well (`<owner><ShortName>Objects`), for the
+# same reason the library's is.
 #
 # The object set is a BUILD-TREE target: not installed, not exported, no alias - an alias is the installed package's
 # name (`<owner>::<ShortName>`), and a name there that `find_package` cannot resolve is a promise the build cannot keep.
@@ -70,12 +71,19 @@ function(vn_add_library target_name_var short_name)
     set(module_file_list ${module_SDK_HEADERS} ${module_INTERNAL_HEADERS}
         ${module_PRIVATE_HEADERS} ${module_SOURCES} ${module_RESOURCES})
 
-    set(shared_target ${short_name})
     # The owner names the namespace (ADR-2026-12-04-a-package-names-its-own-targets): the framework's `vn` for a
-    # framework module, the product's own namespace for a product library. The same name is the alias head, the file's
-    # base prefix and the export macro's head, so the three cannot drift.
+    # framework module, the product's own namespace for a product library. The owner's name leads the REAL target and
+    # the file (`vnModels` / `libvnModels.so`), so two products may each own a `Kit` without their targets colliding in
+    # one build graph; the alias and the EXPORT_NAME below are the short public spelling.
     _vn_owner_namespace(owner_namespace)
+    set(shared_target ${owner_namespace}${short_name})
     set(target_alias ${owner_namespace}::${short_name})
+    if(TARGET ${shared_target})
+        message(FATAL_ERROR
+            "vn_add_library(${short_name}): a target named '${shared_target}' already exists. A real target is "
+            "'<owner><ShortName>' so that two owners cannot collide; this one is taken by another module, a product "
+            "library, or a hand-written target")
+    endif()
 
     # ONE FUNCTION, TWO PUBLISH MODES: the scope decides (see the note above). VN_PRODUCT_ID is stated once, by
     # vn_begin_product, in the product root's directory, and every subdirectory inherits it - so the tree answers
@@ -99,7 +107,7 @@ function(vn_add_library target_name_var short_name)
         set(compiling_target ${shared_target})
         if(has_object_set)
             # THE SOURCES ARE THE MODULE'S OBJECTS; THE SHARED LIBRARY IS ONE IMAGE OF THEM (see the note above).
-            set(object_set ${short_name}Objects)
+            set(object_set ${shared_target}Objects)
             add_library(${object_set} OBJECT ${module_file_list})
             # PIC is not implied for an object set (a shared library would imply it for its own compilation), and
             # these objects go into one: a non-PIC object with a local-exec TLS reference cannot be linked into a
@@ -128,13 +136,15 @@ function(vn_add_library target_name_var short_name)
     if(src_file_list)
         vn_compile_options(${compiling_target})
     endif()
-    # The alias is the BUILD-TREE name (`vn::Core`, `meshstudio::Kit`); the installed package defines the same spelling
-    # from the export set, so a consumer writes one name before and after installation.
+    # The alias is the PUBLIC name (`vn::Core`, `meshstudio::Kit`); the installed package defines the same spelling from
+    # the export set, so a consumer writes one name before and after installation.
     add_library(${target_alias} ALIAS ${shared_target})
-    # The NAME is the owner's name plus the short name; the PREFIX is the platform's (`lib` on Unix, none on Windows)
-    # and is CMake's own. Spelling the prefix here as well is how a macOS build ends up with `vnCore.dylib` beside
-    # every other module's `libvn*.dylib`.
-    set_target_properties(${shared_target} PROPERTIES OUTPUT_NAME ${owner_namespace}${short_name})
+    # The real target's name is the library file's base name (`vnCore` -> `libvnCore.so` / `vnCore.dll`), so no
+    # OUTPUT_NAME is stated; the PREFIX stays the platform's (`lib` on Unix, none on Windows) and is CMake's own -
+    # spelling it here is how a macOS build ends up with `vnCore.dylib` beside every other module's `libvn*.dylib`.
+    # EXPORT_NAME makes the IMPORTED target the short public spelling, so `find_package` yields `vn::Core` /
+    # `meshstudio::Kit` even though the build-tree target carries the owner.
+    set_target_properties(${shared_target} PROPERTIES EXPORT_NAME ${short_name})
     # The solution folder follows the module's own place in the tree: src/base/logging -> vine/base.
     set(target_folder "vine")
     if(NOT src_rel_dir STREQUAL "" AND NOT src_rel_dir MATCHES "^[.][.]/")
