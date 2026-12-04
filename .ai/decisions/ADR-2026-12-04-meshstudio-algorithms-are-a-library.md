@@ -74,6 +74,9 @@ filter). A third meaning of either word in one repository is a false friend, not
 - **The shape of an algorithm.** Unchanged by this decision: a free function over `models::Model` plus an options
   value and an `OperationResult`. `convert` composes them in the documented order. A composable chain object is a
   separate question and gets its own decision; this one does not prejudge it.
+  **Superseded in part (2026-12-04)**: the free functions remain the algorithms, and
+  `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` adds the configured form (`Operation`,
+  one class per file, `runOperations`) over them. The kit's link line, SDK packaging and ABI owner are unchanged.
 - **The name.** `Kit` because the library holds a set of tools for a model rather than one stage of a pipeline.
   `Pass`, `Filter`, `Ops`, `Alg`, `Processing` and `Core` are rejected below.
 

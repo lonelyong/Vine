@@ -1,5 +1,11 @@
 #include <vine/meshstudio/kit/Operations.hpp>
 
+#include <memory>
+#include <vector>
+
+#include <vine/meshstudio/kit/GenerateNormalsOperation.hpp>
+#include <vine/meshstudio/kit/SimplifyOperation.hpp>
+
 namespace vn::meshstudio::kit
 {
 
@@ -31,25 +37,29 @@ OperationResult convert(const ConvertOptions& options)
     }
 
     vn::models::Model& model = *loaded.value();
+
+    std::vector<std::unique_ptr<Operation>> steps;
     if (options.simplify.has_value()) {
         SimplifyOptions simplify_options;
-        simplify_options.ratio     = *options.simplify;
-        const OperationResult step = simplify(model, simplify_options);
-        if (!step.ok) {
-            result.ok      = false;
-            result.changed = false;
-            result.message = vn::String(u8"could not simplify the model: ") + step.message;
-            return result;
-        }
+        simplify_options.ratio = *options.simplify;
+        steps.push_back(std::make_unique<SimplifyOperation>(simplify_options));
     }
     if (options.normals.has_value()) {
-        const OperationResult step = generateNormals(model, *options.normals);
-        if (!step.ok) {
-            result.ok      = false;
-            result.changed = false;
-            result.message = vn::String(u8"could not generate normals: ") + step.message;
-            return result;
-        }
+        steps.push_back(std::make_unique<GenerateNormalsOperation>(*options.normals));
+    }
+
+    std::vector<const Operation*> borrowed;
+    borrowed.reserve(steps.size());
+    for (const std::unique_ptr<Operation>& step : steps) {
+        borrowed.push_back(step.get());
+    }
+
+    const OperationResult processed = runOperations(model, borrowed);
+    if (!processed.ok) {
+        result.ok      = false;
+        result.changed = false;
+        result.message = vn::String(u8"could not process the model: ") + processed.message;
+        return result;
     }
 
     const vn::io::IoError error = exportModel(model, options.output, format, options.text);

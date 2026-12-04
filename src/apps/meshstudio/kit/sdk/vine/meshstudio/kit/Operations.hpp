@@ -17,6 +17,8 @@
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
 
+#include "Operation.hpp"
+
 /**
  * @brief The mesh algorithms, as functions on an in-memory `models::Model`.
  *
@@ -30,31 +32,15 @@
  *   enum's width bumps `VN_MESHSTUDIOKIT_ABI_VERSION` and the plugin is rebuilt.
  * - Every operation takes the model by reference and reports what it did in an `OperationResult`; an operation
  *   that finds nothing to do answers `ok` with `changed == false` instead of pretending to have worked.
+ * - The free functions are the algorithms. An `Operation` is the same algorithm with its options bound to an
+ *   object, so a caller can configure a step once and apply it to several models; `runOperations()` applies a list
+ *   of them in order. An operation calls its function and does not reimplement it (`G1`).
  * - The functions do not broadcast: a caller that owns a document decides when to announce the change
  *   (`ModelDocument::commitChange()` in the plugin). That split is what lets the kit be linked by a test or a
  *   tool that has no document at all.
  */
 namespace vn::meshstudio::kit
 {
-
-/**
- * @brief What one in-memory operation produced.
- *
- * @details
- * - `implemented` is false for an operation this build DECLARES but has not built yet: the command layer
- *   answers `NotApplicable` with `message` instead of pretending the request failed, so the skeleton is
- *   visible in `--list-commands` and the GUI without lying about a working feature.
- * - `changed` says whether the model is different: a successful operation that found nothing to do (a model
- *   already at the requested ratio) reports `ok` with `changed == false`, and the caller then leaves the
- *   document alone instead of marking it dirty for a no-op.
- * - `message` is a diagnostic (English, never translated): the CLI prints it and the GUI shows it.
- */
-struct OperationResult {
-    bool       ok{ false };
-    bool       implemented{ true };
-    bool       changed{ true };
-    vn::String message;
-};
 
 /**
  * @brief Options for simplifying a model in memory.
@@ -361,6 +347,25 @@ struct MergeResult {
  * @return The operation result and the merged node's index; `ok == false` with a diagnostic on refusal.
  */
 VN_MESHSTUDIOKIT_API MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options = {});
+
+/**
+ * @brief Applies operations to a model in order.
+ *
+ * @details
+ * - Each operation is applied to the same model, in the order given: a step sees what the steps before it left.
+ * - The run STOPS at the first operation that answers `ok == false` or `implemented == false`; the later steps do
+ *   not run, and the message names the step that stopped it (`"<name>: <reason>"`).
+ * - `changed` is the logical or of the steps that ran, so a chain whose later step fails still reports that an
+ *   earlier one modified the model.
+ * - An empty list is an unchanged success. A null pointer in @p operations is refused before it is called.
+ * - Like every function here it does not broadcast: the caller that owns a document decides when to announce the
+ *   summed change, once.
+ *
+ * @param model      Model to transform; borrowed for the call.
+ * @param operations Operations to apply, in order; borrowed, and each pointer stays valid for the call.
+ * @return The summed result; `ok == false` with the failing step's name in `message` when a step refused.
+ */
+VN_MESHSTUDIOKIT_API OperationResult runOperations(vn::models::Model& model, std::span<const Operation* const> operations);
 
 /**
  * @brief The headless one-shot conversion: load a file, optionally process it, and write it back in another

@@ -145,7 +145,8 @@ the headless `convert` chain - run the same operations.**
   just-opened document to a child; the batch command uses the kit directly instead.
 - **Boundary**: no filter graph today, and the chain's order is fixed rather than declared per call: normal
   generation has to see the triangles that survive, so a caller that wants the other order runs `generate_normals`
-  through a document instead.
+  through a document instead. The in-memory form of that chain is `kit::runOperations()` over `Operation` objects
+  (§2.15), which `convert` uses; it is a list, not a graph.
 
 ### 2.8 What the shape borrows from MeshLab and other tools
 
@@ -155,7 +156,8 @@ the headless `convert` chain - run the same operations.**
   mapping an operation to a `Command` gives the GUI a menu entry and the CLI a subcommand, and `convert` is the
   batch composition.
 - **Boundary**: no filter graph; each command is one operation on the current model, and the chain is the REPL or the
-  batch command.
+  batch command. A sequence has ONE implementation: `kit::runOperations()` over `Operation` objects (§2.15), which
+  `convert` uses and a C++ consumer calls directly.
 
 ### 2.9 Simplification is vertex clustering, not edge collapse
 
@@ -213,7 +215,8 @@ the headless `convert` chain - run the same operations.**
   what lets a test, a tool or a third-party plugin run an algorithm with no document and no scene. It is marked
   `VN_HOST_SHIPPED`, so the host carries the one copy in `lib/` instead of a plugin-private one. No action layer sits
   above `Command`: the two levels are distinguished by what an execution targets, not by a second table (`M3` is what
-  a real flow needs).
+  a real flow needs). The in-memory composition a C++ caller gets is `Operation` + `runOperations` (§2.15); it is not
+  an action layer - it has no name resolution, no requirements and no history, which stay `Command`'s.
 
 ### 2.12 Selection and visibility are view state addressed by a model index
 
@@ -269,6 +272,26 @@ the headless `convert` chain - run the same operations.**
   button would have opened (§2.10). There is ONE open command: a second command that asked for the path itself would be
   a second declaration of the same parameter collection, so the page binds `open_mesh` like any other command.
 
+### 2.15 An operation binds an algorithm to its parameters
+
+- **What**: `kit::Operation` (`Operation.hpp`, which also holds `OperationResult`) is one configured algorithm: a
+  `name()` and a `const apply(Model&)`. The built-ins are one class per header — `SimplifyOperation`,
+  `GenerateNormalsOperation`, `DeleteTrianglesOperation`, `MergeOperation` — each holding its options value (and a
+  COPY of the references the two set-taking operations use) and applying the free function.
+  `kit::runOperations()` applies a list in order and stops at the first refusal. The free functions remain the
+  algorithms and the non-polymorphic entry point.
+- **Why**: `G3`, `G4`, `G9` — the kit is the product's SDK, and a consumer that is C++ rather than a command line
+  configures a step once and applies it to several models; an ordered, heterogeneous list is what lets a batch tool
+  be a loop over its own configuration instead of a hand-written call sequence. The object is not a second
+  algorithm: it holds options and calls the function, and one file per operation keeps "what this step is"
+  readable (`G1`, `G12`).
+- **Boundary**: an operation transforms a model in place; a read-only query (`modelBounds`), a per-`Mesh` helper
+  (`smoothNormals`) and I/O (`loadModel` / `exportModel` / `convert`) are not operations. `apply()` is `const` and
+  the class owns no model or per-run state, so one instance is reusable. Collection arguments are copied when the
+  operation is configured; `MergeOperation::apply()` reports only the `OperationResult`, because the merged node's
+  index is a view concern a chain has no target for. The full argument:
+  `../decisions/ADR-2026-12-04-meshstudio-operations-are-configured-objects.md`.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -288,6 +311,7 @@ the headless `convert` chain - run the same operations.**
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
 | F13 | Merge parts | `merge --scope selection\|model` flattens the selected part or the whole model into one node with one entry per material | in place |
+| F14 | Composable operations | `kit::Operation` and its four concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
 
 ### 3.2 F1 Console front end
 
@@ -417,9 +441,22 @@ the headless `convert` chain - run the same operations.**
 - **Acceptance**: `meshstudio-editing.md` `T6`, `T7`, `T9`.
 - **Caveats**: `meshstudio-editing.md` `P4`, `P8`, `P9`.
 
+### 3.14 F14 Composable operations
+
+- **Behaviour**: `kit::SimplifyOperation`, `kit::GenerateNormalsOperation`, `kit::DeleteTrianglesOperation` and
+  `kit::MergeOperation` each hold their parameters (a constructor, `options()`, and typed setters such as
+  `setRatio()` and `setSmooth()`), and `apply(Model&)` runs the corresponding free function. A caller composes a
+  sequence with `kit::runOperations(Model&, std::span<const Operation* const>)`, which applies the steps in order,
+  stops at the first `ok == false` or `implemented == false`, prefixes the message with the step's name and ORs
+  `changed`. `convert` builds its optional steps as operations and runs them through the same function.
+- **Constraints**: `C15`.
+- **Requirements**: `R17`.
+- **Acceptance**: `T21`, `T22`, `T23`.
+- **Caveats**: `P9`.
+
 ## 4. Public Interface
 
-### 4.1 Algorithm kit (`vine/meshstudio/kit/Operations.hpp`, in `vn::MeshStudioKit`)
+### 4.1 Algorithm kit (`vine/meshstudio/kit/`, in `vn::MeshStudioKit`)
 
 Shipped as the library `vn::MeshStudioKit` (`src/apps/meshstudio/kit`): one compiled image, marked
 `VN_HOST_SHIPPED` and installed into `lib/`, so the plugin, both front ends and the suites link the same
@@ -445,7 +482,10 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
 | `deleteTriangles` | `Model&` + refs -> `OperationResult` | rebuilds each affected entry's index stream; prunes empty entries |
 | `MergeOptions` / `MergeResult` | scope / merged node index | `MergeScope::Selection` or `Model` |
 | `mergeNodes` | `Model&` + roots + options -> `MergeResult` | flatten, bake, group by material |
-| `convert` | `loadModel` + optional steps + `exportModel`, diagnostic on failure | the batch composition |
+| `Operation` | one configured algorithm: `name()`, `const apply(Model&)`; no model, no run state | `Operation.hpp`; copy disabled; vtable append-only |
+| `SimplifyOperation` / `GenerateNormalsOperation` / `DeleteTrianglesOperation` / `MergeOperation` | one operation per header; options + accessors; `apply()` calls the function | `SimplifyOperation.hpp`, `GenerateNormalsOperation.hpp`, `DeleteTrianglesOperation.hpp`, `MergeOperation.hpp` |
+| `runOperations` | `Model&` + `std::span<const Operation* const>` -> `OperationResult` | in order; stops at the first refusal; `changed` ORed; no broadcast |
+| `convert` | `loadModel` + optional steps + `exportModel`, diagnostic on failure | the batch composition, now through `runOperations` |
 | `formatNames` | one name per writable format, from meshio | the `--format` choices |
 | `formatFromName` | name -> `MeshFormat`, `Unknown` when absent | the inverse of `formatName` |
 | `pathText` | path -> `vn::String` in the platform's local encoding | the diagnostic text an operation result carries |
@@ -524,6 +564,9 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
 - `C13` Selecting, hiding and framing never dirty the document: they change what is looked at, not the model.
 - `C14` `frame_selection` declares `needs_view` and answers `NotApplicable` when the target view is not a model
   view, when nothing is selected, or when the selected index has no scene node.
+- `C15` An `Operation` owns configuration only: `apply(Model&)` is `const`, the class holds no model and no per-run
+  state, and its implementation calls the free function rather than restating it. A query (`modelBounds`), a
+  per-`Mesh` helper (`smoothNormals`) and I/O (`loadModel` / `exportModel` / `convert`) are not operations.
 
 ### 5.2 Requirements
 
@@ -550,6 +593,8 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
 - `R15` Clicking a row selects that node in the view (highlighting every leaf it draws); toggling a row's checkbox
   hides or shows the node's subtree.
 - `R16` `frame_selection` puts the camera in front of the selected part's world box, and keeps it still on refusal.
+- `R17` A caller with no command layer composes steps: `kit::runOperations` applies an ordered list to one model,
+  stops at the first refusal, and its message names the step that refused.
 
 ### 5.3 Invariants
 
@@ -567,6 +612,8 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
   whose source carried normals is re-authored rather than left with normals of removed triangles.
 - `N8` Visibility is a hard gate on a node's whole subtree, while a row's checkbox states that node's OWN flag:
   a visible child under a hidden parent stays checked (and stays invisible until the parent is shown).
+- `N9` A chain stops at the first refusal and `changed` is the logical or of the steps that ran; `runOperations`
+  never broadcasts, so a caller that owns a document announces the summed change once.
 
 ## 6. Caveats and Traps
 
@@ -633,6 +680,16 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
 - **How to prevent it**: simplify after transferring the mapping at the resolution needed, or keep the ratio high;
   re-parameterisation is out of scope (`N6`, §1.3).
 
+### 6.9 P9 An operation carries its configuration, not the live selection
+
+- **How it fails**: a caller configures `DeleteTrianglesOperation` from the view's selection, edits the model, and
+  then applies the operation; it removes the triangles it was configured with, not what is selected now. Likewise
+  `MergeOperation::apply()` cannot report the merged node's index, because the base returns only `OperationResult`.
+- **How to detect it**: `triangles()` / `roots()` differ from the view's current selection; the caller looks for a
+  node index that never comes back.
+- **How to prevent it**: configure the operation immediately before `apply()` (or `setTriangles()` again); call
+  `mergeNodes()` directly when the merged node's index is needed.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -645,6 +702,9 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
 | D6 | A filter graph / pipeline language | `G8`: a REPL sequence plus `convert`'s fixed chain composes the same steps | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
 | D7 | Quadric-error edge collapse as the simplification | `G10`: it needs adjacency, a validity check per candidate and a tie-break that is easy to get wrong, for a closer ratio; vertex clustering is linear, deterministic and cannot add defects, and it sits behind the same contract the collapse can replace it from | `ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md` |
 | D8 | A per-command format/encoding on the in-memory operations | `G4`: the document is format-agnostic; only the export (and the batch composition) names a target format | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
+| D9 | One class per algorithm as the ONLY API (remove the free functions) | `G1`/`G8`: the function is what the class calls, and a one-shot call would need an object it never reuses; the function stays the algorithm | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
+| D10 | `std::function` as the step type | `G10`: the callable type would cross the installed ABI, pinning an STL type in a product package, and a third-party algorithm could not carry its own options as a type | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
+| D11 | `Step` / `Pass` / `Filter` / `Pipeline` as the operation's name | `G1`/`G6`: `Step` names a position in a process, and the other three already mean a render pass, a sampler/file filter and a compiled pipeline in this repository | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
 
 ## 8. Tests and Acceptance
 
@@ -670,6 +730,9 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
 | T19 | A selection survives a content rebuild and is cleared when its part disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
 | T20 | `frame_selection` refuses without a selection and aims the camera at the part's box with one | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingAPartAimsTheCameraAtItsBox`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |
+| T21 | An operation applies the same algorithm its function runs, with its parameters settable | `MeshOperationsOperationTest.AnOperationRunsTheSameAlgorithmItsFunctionRuns`, `MeshOperationsOperationTest.ANormalsOperationKeepsItsSettingBetweenRuns` |
+| T22 | A set-taking operation keeps the references after the caller drops them | `MeshOperationsOperationTest.ADeleteOperationKeepsTheReferencesAfterTheCallerDropsThem` |
+| T23 | A chain applies in order, stops at the first refusal and names it; an empty list is an unchanged success | `MeshOperationsOperationTest.RunOperationsAppliesEveryStepInOrderAndReportsTheSummedChange`, `MeshOperationsOperationTest.RunOperationsStopsAtTheFirstRefusalAndNamesTheStep`, `MeshOperationsOperationTest.AnEmptyOperationListIsAnUnchangedSuccess` |
 
 ## 9. Status and Evolution
 
@@ -680,6 +743,8 @@ current document, announce a change once, and stay silent (no dirty flag) when n
 product-owned Edit tab beside the shell's Render tab for editing commands and Open/Export pages on the shell's
 Backstage for file commands, and the console front end is installed as `meshstudio-cli`.
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals.
+`convert` and a C++ consumer compose through `kit::runOperations()` over `Operation` objects (§2.15); the free
+functions remain the algorithms.
 The algorithms those commands call are the library `vn::MeshStudioKit` (§2.11); `ModelDocument` is the plugin's own
 header, because a document type exists only inside this host. The plugin registers and the suites link the same
 compiled image. The GUI reads the model's
@@ -722,15 +787,19 @@ package, which every library of the product joins), and
 `MergeScope` states `std::uint8_t` because the value crosses that boundary in `MergeOptions`. `export`'s
 `output` parameter and `convert`'s are declared `File` with `require_existing = false` (a path the command writes),
 which changes the prompt a GUI shows and the usage label, not the token's syntax. A caller outside the repository
-reaches the same I/O through `vn::meshio` directly.
+reaches the same I/O through `vn::meshio` directly. The operation classes and `runOperations` are additive symbols,
+so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a change to its existing order bumps
+`VN_MESHSTUDIOKIT_ABI_VERSION`.
 
 ## 10. References
 
 - Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/`, `plugins/meshstudio/`).
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
 - Backstage contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`.
-- Algorithm kit and commands: `src/apps/meshstudio/kit/sdk/vine/meshstudio/kit/Operations.hpp`,
-  `src/apps/meshstudio/kit/src/`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
+- Algorithm kit and commands: `src/apps/meshstudio/kit/sdk/vine/meshstudio/kit/Operation.hpp`,
+  `.../Operations.hpp`, `.../SimplifyOperation.hpp`, `.../GenerateNormalsOperation.hpp`,
+  `.../DeleteTrianglesOperation.hpp`, `.../MergeOperation.hpp`, `src/apps/meshstudio/kit/src/`,
+  `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
 - Workbench: `src/apps/meshstudio/plugins/meshstudio/src/StructurePanel.hpp`, `ModelRenderView.hpp`,
   `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
   and the framing rule is `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).
@@ -745,6 +814,7 @@ reaches the same I/O through `vn::meshio` directly.
   `.ai/decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`.
 - Editing design: `meshstudio-editing.md`; decision
   `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
+- Operation objects: `../decisions/ADR-2026-12-04-meshstudio-operations-are-configured-objects.md`.
 - Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification,
   save/undo).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, `tests/test_graphics` (the conversion's node

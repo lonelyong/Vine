@@ -5,18 +5,24 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
+#include <vector>
 
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
+#include <vine/meshstudio/kit/DeleteTrianglesOperation.hpp>
+#include <vine/meshstudio/kit/GenerateNormalsOperation.hpp>
+#include <vine/meshstudio/kit/MergeOperation.hpp>
 #include <vine/meshstudio/kit/Operations.hpp>
+#include <vine/meshstudio/kit/SimplifyOperation.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
@@ -756,6 +762,134 @@ TEST(MeshOperationsEditTest, MergingRefusesASelectedRootDrawnFromMoreThanOnePare
     EXPECT_FALSE(merged.result.ok);
     EXPECT_FALSE(merged.result.message.empty());
     EXPECT_EQ(model->nodes().size(), 4u) << "a refusal leaves the model alone";
+}
+
+TEST(MeshOperationsOperationTest, AnOperationRunsTheSameAlgorithmItsFunctionRuns)
+{
+    auto by_function  = makePlaneModel(8);
+    auto by_operation = makePlaneModel(8);
+
+    kit::SimplifyOptions options;
+    options.ratio = 0.5;
+    ASSERT_TRUE(kit::simplify(*by_function, options).ok);
+
+    kit::SimplifyOperation operation(options);
+    EXPECT_EQ(operation.name(), vn::String(u8"simplify"));
+    EXPECT_DOUBLE_EQ(operation.ratio(), 0.5);
+    EXPECT_DOUBLE_EQ(operation.options().ratio, 0.5);
+    operation.setRatio(0.4);
+    EXPECT_DOUBLE_EQ(operation.options().ratio, 0.4);
+    operation.setRatio(0.5);
+
+    const kit::OperationResult result = operation.apply(*by_operation);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed);
+    EXPECT_EQ(firstMesh(*by_operation)->triangleCount(), firstMesh(*by_function)->triangleCount());
+}
+
+TEST(MeshOperationsOperationTest, ANormalsOperationKeepsItsSettingBetweenRuns)
+{
+    kit::GenerateNormalsOperation operation;
+    EXPECT_TRUE(operation.isSmooth());
+    operation.setSmooth(false);
+    EXPECT_FALSE(operation.options().smooth);
+
+    auto model = makePlaneModel(2);
+    ASSERT_TRUE(operation.apply(*model).ok);
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_EQ(mesh->vertexCount(), 8u * 3u) << "flat mode is the setting the operation carried";
+}
+
+TEST(MeshOperationsOperationTest, ADeleteOperationKeepsTheReferencesAfterTheCallerDropsThem)
+{
+    auto model = makeSoupModel(5);
+
+    kit::DeleteTrianglesOperation operation;
+    {
+        std::vector<kit::TriangleRef> transient{ { 0U, 0U }, { 0U, 2U }, { 0U, 4U } };
+        operation.setTriangles(transient);
+    } // The vector is gone; the operation must hold the references it copied.
+
+    ASSERT_EQ(operation.triangles().size(), 3u);
+    const kit::OperationResult result = operation.apply(*model);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed);
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), 2u);
+}
+
+TEST(MeshOperationsOperationTest, AMergeOperationAppliesTheScopeItCarries)
+{
+    vn::models::Model::Node root;
+    root.children = { 1U, 2U };
+    vn::models::Model::Node left;
+    left.transform = vn::math::translate<double>(2.0, 0.0, 0.0);
+    left.meshes    = { 0U };
+    vn::models::Model::Node right;
+    right.meshes = { 1U };
+
+    vn::models::Model::Entry first;
+    first.mesh = makeTriangleSoup(1u, u8"left");
+    vn::models::Model::Entry second;
+    second.mesh = makeTriangleSoup(1u, u8"right");
+
+    auto model = vn::make_intrusive<vn::models::Model>();
+    model->setNodes({ root, left, right });
+    model->setMeshes({ std::move(first), std::move(second) });
+    model->setRoot(0U);
+
+    kit::MergeOperation operation;
+    EXPECT_EQ(operation.scope(), kit::MergeScope::Model);
+    const kit::OperationResult result = operation.apply(*model);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed);
+    EXPECT_EQ(model->nodes().size(), 1u) << "the whole model is one node after a Model-scope merge";
+}
+
+TEST(MeshOperationsOperationTest, RunOperationsAppliesEveryStepInOrderAndReportsTheSummedChange)
+{
+    auto model = makePlaneModel(8);
+    ASSERT_EQ(firstMesh(*model)->triangleCount(), 128u);
+
+    kit::SimplifyOperation                     simplify(kit::SimplifyOptions{ 0.5 });
+    kit::GenerateNormalsOperation              normals(kit::NormalsOptions{ true });
+    const std::array<const kit::Operation*, 2> chain{ &simplify, &normals };
+
+    const kit::OperationResult result = kit::runOperations(*model, chain);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    EXPECT_TRUE(result.changed);
+
+    const vn::models::Mesh* mesh = firstMesh(*model);
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_LT(mesh->triangleCount(), 128u) << "simplify ran first";
+    ASSERT_EQ(mesh->normals().size(), mesh->vertexCount()) << "the normals step ran against the reduced mesh";
+}
+
+TEST(MeshOperationsOperationTest, RunOperationsStopsAtTheFirstRefusalAndNamesTheStep)
+{
+    auto model = makePlaneModel(4);
+    const std::size_t before = firstMesh(*model)->triangleCount();
+
+    kit::SimplifyOperation                     bad(kit::SimplifyOptions{ 2.0 });
+    kit::GenerateNormalsOperation              normals;
+    const std::array<const kit::Operation*, 2> chain{ &bad, &normals };
+
+    const kit::OperationResult result = kit::runOperations(*model, chain);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.changed);
+    EXPECT_NE(result.message.as_std_str().find("simplify"), std::string::npos) << result.message.as_std_str();
+    EXPECT_TRUE(firstMesh(*model)->normals().empty()) << "the step after the refusal must not run";
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), before);
+}
+
+TEST(MeshOperationsOperationTest, AnEmptyOperationListIsAnUnchangedSuccess)
+{
+    auto                       model  = makePlaneModel(2);
+    const kit::OperationResult result = kit::runOperations(*model, std::span<const kit::Operation*>{});
+    EXPECT_TRUE(result.ok);
+    EXPECT_TRUE(result.implemented);
+    EXPECT_FALSE(result.changed);
+    EXPECT_TRUE(result.message.empty());
 }
 
 TEST(MeshOperationsEditTest, MergingOneIsolatedPartIsANoOp)
