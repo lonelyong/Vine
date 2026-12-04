@@ -514,4 +514,16 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - Another leftover of the split found by reading tests: `RenderControlTest`'s `barePane` doc still described
   `Viewer::addView`. Tests teach the API too - grep `src/` AND `tests/` for a withdrawn name.
 
+## Display switches carry their checked state (2026-12-04)
+
+- **The two recipe switches were uncheckable.** `toggle_shadows` / `toggle_anti_aliasing` passed an empty checked
+  predicate to `buildCommandGroup`, so `CommandBinding::checkedNow()` answered `nullopt` and `RibbonButton` never
+  called `setCheckable(true)`: the click rebuilt the picture, but the button never showed the mode. They now pass
+  `isShadowsEnabled()` / `isAntiAliasingEnabled()` (`ShadingModeCommands.hpp`) - the request fact
+  (`recipe.shadows`, `recipe.samples > 1`) under the same `ownsPicture()` gate as `isCurrentRenderPath()`, so a
+  host's picture checks neither switch. Shadows report true by default (`shadows = true`), AA false (`samples = 1`).
+- **A checked provider is part of a toggle command's definition, not an optional extra.** All nine Render-tab
+  buttons now carry one; the empty `{}` on a new display switch is the defect this fixes
+  (`AppShellDisplayTest.ThePipelineAndItsFeaturesAreSeparateSwitches` S8/S9 assert the provider follows the request).
+
 

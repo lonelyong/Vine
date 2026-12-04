@@ -112,6 +112,20 @@ bool isCurrentRenderPath(vn::graphics::ShadingPath path)
     return viewer != nullptr && viewer->ownsPicture() && viewer->viewerOptions().recipe.path == path;
 }
 
+bool isShadowsEnabled()
+{
+    auto* viewer = currentViewer();
+    // A RECIPE SWITCH IS A REQUEST FACT TOO, answered under the same ownership rule as the path: the host's picture
+    // names its own shadow state, and the viewer's request is not what is drawn there.
+    return viewer != nullptr && viewer->ownsPicture() && viewer->viewerOptions().recipe.shadows;
+}
+
+bool isAntiAliasingEnabled()
+{
+    auto* viewer = currentViewer();
+    return viewer != nullptr && viewer->ownsPicture() && viewer->viewerOptions().recipe.samples > 1;
+}
+
 vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::CommandContext& context) const
 {
     vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);

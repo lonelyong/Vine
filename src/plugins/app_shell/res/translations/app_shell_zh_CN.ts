@@ -280,6 +280,10 @@
         <translation>这个显示模式需要一条画几何的 picture pass：延迟画面没有（先把管线切到前向）</translation>
     </message>
     <message>
+        <source>This view draws its own picture (a pass or a chain of its own): the built-in pipeline does not apply to it</source>
+        <translation>这个视图自己画画面（自己的 pass 或链）：内置管线不适用于它</translation>
+    </message>
+    <message>
         <source>Anti-aliasing is a forward-picture feature: switch the pipeline to Forward first</source>
         <translation>抗锯齿是前向画面的特性：先把管线切到前向</translation>
     </message>

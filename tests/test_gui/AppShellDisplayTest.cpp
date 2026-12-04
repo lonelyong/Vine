@@ -447,14 +447,18 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
     EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Flat);
 
     // S8: the shadows button is a RECIPE field - one restatement, and the request says what the picture now is.
+    EXPECT_TRUE(vn::app_shell::isShadowsEnabled()) << "the construction recipe draws shadows";
     const auto shadows = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadowsCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(shadows.status(), vn::appfw::CommandStatus::Success) << shadows.message().as_std_str();
     EXPECT_FALSE(control->viewerOptions().recipe.shadows);
+    EXPECT_FALSE(vn::app_shell::isShadowsEnabled()) << "the checked state follows the request";
 
     // S9: and so is anti-aliasing - the picture target exists once the count is above 1.
+    EXPECT_FALSE(vn::app_shell::isAntiAliasingEnabled()) << "one sample per pixel is the off state";
     const auto anti_aliasing = commands.executeCommandAndWait(vn::String(vn::app_shell::kAntiAliasingCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(anti_aliasing.status(), vn::appfw::CommandStatus::Success) << anti_aliasing.message().as_std_str();
     EXPECT_EQ(control->viewerOptions().recipe.samples, 4);
+    EXPECT_TRUE(vn::app_shell::isAntiAliasingEnabled()) << "the checked state follows the request";
     EXPECT_NE(scene_view->chain()->target(vn::String(vn::graphics::BuiltinPipeline::kPictureTarget)), nullptr)
         << "the multisampled picture is a target the chain owns";
 }

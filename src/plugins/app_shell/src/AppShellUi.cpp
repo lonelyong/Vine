@@ -69,10 +69,11 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
     // only the visible title changed.
     // TWO DIMENSIONS, two groups. The pipeline is structural (Forward / Deferred); everything in Features is a
     // property of a pipeline. The five shading modes are features of the FORWARD pipeline, so the manager greys them
-    // while the requested path is Deferred (RenderPipelineCommand::availability). The last two are PLANNED features:
-    // their commands answer NotApplicable everywhere, so the buttons are visible as goals and never pretend to work.
-    // The checked state is read from the dispatch target (isCurrentShadingMode / isCurrentRenderPath), so switching
-    // documents or running a command moves the highlight instead of the button remembering a stale state.
+    // while the requested path is Deferred (DisplayCommand::availability); anti-aliasing is a forward feature too and
+    // greys itself the same way, while shadows are a photo of the content and stay available on both paths.
+    // EVERY SWITCH carries a checked provider read from the dispatch target (isCurrentShadingMode /
+    // isCurrentRenderPath / isShadowsEnabled / isAntiAliasingEnabled), so switching documents or running a command
+    // moves the highlight instead of the button remembering a stale state.
     auto* pipeline_group = vn::appfw::gui::buildCommandGroup(
         u8"view.pipeline",
         vn::appfw::translate("app_shell", "Pipeline"),
@@ -98,10 +99,12 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
               [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Normals); } },
             { vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", kShadingModeWireframeCommand,
               [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Wireframe); } },
-            // The planned features sit apart from the shipped ones, so the separator is also the honest split.
+            // The recipe switches sit apart from the style switches, so the separator is also the honest split.
             vn::appfw::gui::divider(),
-            { vn::appfw::translate("app_shell", "Shadows"), u8":/icons/shadows.svg", kShadowsCommand, {} },
-            { vn::appfw::translate("app_shell", "Anti-aliasing"), u8":/icons/anti_aliasing.svg", kAntiAliasingCommand, {} },
+            { vn::appfw::translate("app_shell", "Shadows"), u8":/icons/shadows.svg", kShadowsCommand,
+              [] { return isShadowsEnabled(); } },
+            { vn::appfw::translate("app_shell", "Anti-aliasing"), u8":/icons/anti_aliasing.svg", kAntiAliasingCommand,
+              [] { return isAntiAliasingEnabled(); } },
         },
         policy);
 

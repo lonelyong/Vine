@@ -282,8 +282,8 @@ See `../backlog/appfw-ribbon.md`; it is the one list of what is not in the code,
 - `src/fw/appfw/sdk/vine/appfw/gui/RibbonPlacement.hpp`
 - `src/fw/appfw/sdk/vine/appfw/gui/Gui.hpp` (`RibbonTabRole`, `RibbonTabPolicy`)
 - `src/fw/appfw/src/gui/RibbonBar.cpp` (the resolver and the physical mirror)
-- `src/plugins/app_shell/src/AppShellUi.cpp` (the standard catalogue: Render / Plugins / Help; the Render tab's Pipeline group (Forward / Deferred) and Features group (five forward shading modes, then Shadows / Anti-aliasing); the checked-state providers of the mode, path and feature buttons)
-- `src/plugins/app_shell/src/commands/ShadingModeCommands.hpp` (`StyleCommand` / `RecipeCommand` - one `choose` each, and availability asked through `PassChain::canExpress` - plus `isCurrentShadingMode` / `isCurrentRenderPath`, the providers the buttons use)
+- `src/plugins/app_shell/src/AppShellUi.cpp` (the standard catalogue: Render / Plugins / Help; the Render tab's Pipeline group (Forward / Deferred) and Features group (five forward shading modes, then Shadows / Anti-aliasing); the checked-state providers of all nine buttons)
+- `src/plugins/app_shell/src/commands/ShadingModeCommands.hpp` (`StyleCommand` / `RecipeCommand` - one `choose` each, and availability asked through `PassChain::canExpress` - plus `isCurrentShadingMode` / `isCurrentRenderPath` / `isShadowsEnabled` / `isAntiAliasingEnabled`, the providers the buttons use)
 
 ### 10.2 Documents and ADRs
 

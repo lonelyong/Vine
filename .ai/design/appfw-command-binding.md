@@ -275,7 +275,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 9.1 Current status
 
-F1–F6 are in place; `test_gui` is green; app_shell's nine display buttons use a checked provider or a planned-feature refusal. F7 adds the surface rule: a command the product does not show gets no generated item.
+F1–F6 are in place; `test_gui` is green; all nine of app_shell's display buttons carry a checked provider. F7 adds the surface rule: a command the product does not show gets no generated item.
 
 ### 9.2 Known gaps / backlog
 

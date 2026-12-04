@@ -65,6 +65,31 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode);
 bool isCurrentRenderPath(vn::graphics::ShadingPath path);
 
 /**
+ * @brief Answers whether the current command target's own picture DRAWS the shadows its lights ask for.
+ *
+ * @details
+ * - It is a REQUEST fact (`PipelineRecipe::shadows`), so it answers only while the request is the picture: a host's
+ *   own pass or chain is not the viewer's to rebuild, and its shadow state is the host's question.
+ * - Shadows are on by default: the construction recipe declares `shadows = true`, so a viewer that owns its picture
+ *   reports true until the button states otherwise.
+ *
+ * @return true when the target's own picture is declared to draw shadows.
+ */
+bool isShadowsEnabled();
+
+/**
+ * @brief Answers whether the current command target's own picture is multisampled (more than one sample per pixel).
+ *
+ * @details
+ * - It is the same kind of REQUEST fact as `isShadowsEnabled()` (`PipelineRecipe::samples`), answered under the same
+ *   ownership rule: a host's picture names its own sample count, not this viewer's request.
+ * - `samples > 1` is the switch, because any count above one is the feature the button toggles on and off.
+ *
+ * @return true when the target's own picture is declared with more than one sample.
+ */
+bool isAntiAliasingEnabled();
+
+/**
  * @brief Common part of every Render-tab item: what the button asks, and the ONE verb that states it.
  *
  * @details
