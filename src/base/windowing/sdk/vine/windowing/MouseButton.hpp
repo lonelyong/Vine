@@ -1,10 +1,10 @@
 ﻿#pragma once
 
-#include "window_global.hpp"
+#include "windowing_global.hpp"
 
 #include <cstdint>
 
-VN_WINDOW_NS_BEGIN
+VN_WINDOWING_NS_BEGIN
 
 /**
  * @brief Mouse buttons reported by a pointing device.
@@ -36,4 +36,4 @@ enum class ModifierKey : std::uint32_t
 
 VN_ENABLE_ENUM_FLAGS(ModifierKey)
 
-VN_WINDOW_NS_END
+VN_WINDOWING_NS_END

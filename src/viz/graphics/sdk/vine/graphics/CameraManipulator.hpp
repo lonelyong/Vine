@@ -6,9 +6,9 @@
 #include <vine/RefCounted.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/raw_ptr.hpp>
-#include <vine/window/InputEvent.hpp>
-#include <vine/window/KeyCode.hpp>
-#include <vine/window/MouseButton.hpp>
+#include <vine/windowing/InputEvent.hpp>
+#include <vine/windowing/KeyCode.hpp>
+#include <vine/windowing/MouseButton.hpp>
 
 #include "CameraSnapshot.hpp"
 
@@ -26,7 +26,7 @@ class Camera;
  *   window input callbacks, and apply(). Concrete subclasses (e.g. OrbitCameraManipulator) implement
  *   a specific camera control scheme and are driven either directly through their motion methods or
  *   through the window input callbacks (onMousePress/onMouseMove/onScroll/onKeyDown...). A SceneView
- *   typically forwards vn::window events to these callbacks.
+ *   typically forwards vn::windowing events to these callbacks.
  * - CameraManipulator is reference counted (RefCounted<CameraManipulator>): the SceneView that drives
  *   it keeps an intrusive_ptr so the manipulator stays alive as long as it is attached. The camera
  *   must outlive the manipulator.
@@ -96,37 +96,37 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
      *
      * @param event Mouse event describing the pressed button and position.
      */
-    virtual void onMousePress(const vn::window::MouseEvent& event) = 0;
+    virtual void onMousePress(const vn::windowing::MouseEvent& event) = 0;
 
     /** @brief Handles mouse motion, applying the active drag interaction.
      *
      * @param event Mouse event describing the new position.
      */
-    virtual void onMouseMove(const vn::window::MouseEvent& event) = 0;
+    virtual void onMouseMove(const vn::windowing::MouseEvent& event) = 0;
 
     /** @brief Handles a mouse button release, ending any drag interaction.
      *
      * @param event Mouse event describing the released button.
      */
-    virtual void onMouseRelease(const vn::window::MouseEvent& event) = 0;
+    virtual void onMouseRelease(const vn::windowing::MouseEvent& event) = 0;
 
     /** @brief Handles mouse wheel scroll.
      *
      * @param event Scroll event; positive deltaY zooms in.
      */
-    virtual void onScroll(const vn::window::ScrollEvent& event) = 0;
+    virtual void onScroll(const vn::windowing::ScrollEvent& event) = 0;
 
     /** @brief Handles a key press.
      *
      * @param event Key event describing the pressed key.
      */
-    virtual void onKeyDown(const vn::window::KeyEvent& event) = 0;
+    virtual void onKeyDown(const vn::windowing::KeyEvent& event) = 0;
 
     /** @brief Handles a key release.
      *
      * @param event Key event describing the released key.
      */
-    virtual void onKeyUp(const vn::window::KeyEvent& event) = 0;
+    virtual void onKeyUp(const vn::windowing::KeyEvent& event) = 0;
 
     /** @brief Handles a viewport resize: the pixel extent the interaction math converts with.
      *
@@ -139,7 +139,7 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
      *
      * @param event Resize event carrying the new surface size in pixels.
      */
-    virtual void onResize(const vn::window::ResizeEvent& event) = 0;
+    virtual void onResize(const vn::windowing::ResizeEvent& event) = 0;
 
   public:
     /** @brief Sets the camera the PICTURE the user is looking at was taken with, if that is not the live one.

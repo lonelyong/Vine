@@ -12,7 +12,7 @@
 > `src/viz/graphics/sdk/vine/graphics/SceneView.hpp`, `src/viz/graphics/sdk/vine/graphics/ResizeParticipant.hpp`,
 > `src/viz/graphics/sdk/vine/graphics/RayIntersection.hpp`, `src/viz/graphics/src/InputRouter.cpp`,
 > `src/viz/graphics/src/Picker.cpp`, `src/viz/graphics/src/OrbitCameraManipulator.cpp`,
-> `src/base/window/sdk/vine/window/InputEvent.hpp`, `src/fw/appfw/sdk/vine/appfw/UserIO.hpp`,
+> `src/base/windowing/sdk/vine/windowing/InputEvent.hpp`, `src/fw/appfw/sdk/vine/appfw/UserIO.hpp`,
 > `src/fw/appfw/sdk/vine/appfw/gui/View3D.hpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp`,
 > `src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp`
 > **Backlog**: `../backlog/graphics.md` (`T93`-`T94`)
@@ -534,7 +534,7 @@ its commit runs. Each differs per product, so each stays outside the SDK (`G8`).
 - `src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp` - `ModelPickTool` and `selectAt`, the two
   call sites this design replaced.
 - `src/fw/appfw/src/gui/SurfaceWindow.cpp` - the host that states focus loss (`focusOutEvent`).
-- `src/base/window/sdk/vine/window/InputEvent.hpp` - the event vocabulary.
+- `src/base/windowing/sdk/vine/windowing/InputEvent.hpp` - the event vocabulary.
 - `src/fw/appfw/sdk/vine/appfw/UserIO.hpp` - the text channel.
 - `src/fw/appfw/sdk/vine/appfw/gui/View3D.hpp` - the ability pattern a request would follow.
 

@@ -20,7 +20,7 @@ foreach(vn_image ${GRAPHICS_TARGET_NAME} ${GRAPHICS_OBJECTS})
     # PUBLIC: a backend's own translation unit expands VN_DECLARE_RENDER_BACKEND_ABI(), and what it must report is the SDK
     # it was compiled against - not the host it happens to be loaded into.
     target_compile_definitions(${vn_image} PUBLIC VN_GRAPHICS_VERSION="${PROJECT_VERSION}")
-    target_link_libraries(${vn_image} PUBLIC vn::Core vn::Global vn::Geom vn::Models vn::Window vn::Imaging)
+    target_link_libraries(${vn_image} PUBLIC vn::Core vn::Global vn::Geom vn::Models vn::Windowing vn::Imaging)
 endforeach()
 
 # Source files (src/*.cpp, incl. the HUD overlays AxisGizmo.cpp / FpsOverlay.cpp and the shared

@@ -54,7 +54,7 @@
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/window/InputEvent.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 #include <gtest/gtest.h>
 
@@ -1355,14 +1355,14 @@ TEST(CameraManipulatorTest, PressOnGeometryKeepsCentre)
     cam->setPerspective(60.0, 0.1, 1000.0);
 
     OrbitCameraManipulator manip(cam.get(), &scene);
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
     Vec3d hit;
     ASSERT_TRUE(manip.pickAt(400.0, 300.0, hit));
     EXPECT_NEAR(hit.z, 0.0, 1e-6); // on the triangle plane (in front of target)
 
-    vn::window::MouseEvent press;
-    press.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
     press.x       = 400.0;
     press.y       = 300.0;
     press.pressed = true;
@@ -1392,13 +1392,13 @@ TEST(CameraManipulatorTest, PressOnEmptyKeepsCentre)
     cam->setPerspective(60.0, 0.1, 1000.0);
 
     OrbitCameraManipulator manip(cam.get(), &scene);
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
     Vec3d hit;
     EXPECT_FALSE(manip.pickAt(400.0, 300.0, hit));
 
-    vn::window::MouseEvent press;
-    press.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
     press.x       = 400.0;
     press.y       = 300.0;
     press.pressed = true;
@@ -1429,7 +1429,7 @@ TEST(CameraManipulatorTest, RotateDragPivotsAboutAnchorPinnedUnderCursor)
     cam->setPerspective(60.0, 0.1, 1000.0);
 
     OrbitCameraManipulator manip(cam.get(), &scene);
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
     Vec3d hit;
     EXPECT_FALSE(manip.pickAt(400.0, 300.0, hit));
@@ -1455,8 +1455,8 @@ TEST(CameraManipulatorTest, RotateDragPivotsAboutAnchorPinnedUnderCursor)
         return std::make_pair((ndc_x * 0.5 + 0.5) * w, (0.5 - ndc_y * 0.5) * h);
     };
 
-    vn::window::MouseEvent press;
-    press.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
     press.x       = 400.0;
     press.y       = 300.0;
     press.pressed = true;
@@ -1477,7 +1477,7 @@ TEST(CameraManipulatorTest, RotateDragPivotsAboutAnchorPinnedUnderCursor)
         { 520.0, 315.0 },
     };
     for (const auto& [x, y] : steps) {
-        vn::window::MouseEvent move;
+        vn::windowing::MouseEvent move;
         move.x       = x;
         move.y       = y;
         move.pressed = true;
@@ -1502,10 +1502,10 @@ TEST(CameraManipulatorTest, PivotDragReachesTopAndRollsOverWithoutFlip)
     cam->setPerspective(60.0, 0.1, 1000.0);
 
     OrbitCameraManipulator manip(cam.get());
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
-    vn::window::MouseEvent press;
-    press.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
     press.x       = 400.0;
     press.y       = 300.0;
     press.pressed = true;
@@ -1513,7 +1513,7 @@ TEST(CameraManipulatorTest, PivotDragReachesTopAndRollsOverWithoutFlip)
 
     const Vec3d world_up(0.0, 1.0, 0.0);
 
-    vn::window::MouseEvent move;
+    vn::windowing::MouseEvent move;
     move.pressed = true;
     move.x       = 400.0;
 
@@ -1568,7 +1568,7 @@ TEST(CameraManipulatorTest, SetCenterFromScreenRecentersOnPick)
     cam->setPerspective(60.0, 0.1, 1000.0);
 
     OrbitCameraManipulator manip(cam.get(), &scene);
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
     EXPECT_TRUE(manip.setCenterFromScreen(400.0, 300.0));
     // The centre snapped to the surface hit (on the z=0 plane), not the target.
@@ -1611,7 +1611,7 @@ TEST(CameraManipulatorTest, WheelZoomsByARatioAndNotByALength)
         OrbitCameraManipulator manip(cam.get()); // no scene: nothing is picked, so no anchor sits on the ray
         const Vec3d            eye0 = cam->eye();
 
-        vn::window::ScrollEvent scroll; // one notch toward the user: zoom in
+        vn::windowing::ScrollEvent scroll; // one notch toward the user: zoom in
         scroll.deltaY = 1.0;
         manip.onScroll(scroll);
 
@@ -1656,11 +1656,11 @@ TEST(CameraManipulatorTest, WheelKeepsThePickedPointWhereItWasUnlessDollyToCurso
         cam->setPerspective(60.0, 0.1, 1000.0);
 
         OrbitCameraManipulator manip(cam.get(), &scene);
-        manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+        manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
         manip.setDollyToCursor(dolly_to_cursor);
 
         // The wheel event names the pixel it turned at, and that pixel is the point the zoom aims at.
-        vn::window::ScrollEvent scroll;
+        vn::windowing::ScrollEvent scroll;
         scroll.deltaY = 1.0;
         scroll.x      = 600.0;
         scroll.y      = 250.0;
@@ -1710,7 +1710,7 @@ TEST(CameraManipulatorTest, TheWheelIsOneFactorInBothProjections)
         const Vec3d            eye0   = cam->eye();
         const double           scale0 = orthographic ? cam->orthographicHeight() : manip.orbitDistance();
 
-        vn::window::ScrollEvent scroll; // one notch toward the user: zoom in
+        vn::windowing::ScrollEvent scroll; // one notch toward the user: zoom in
         scroll.deltaY = 1.0;
         manip.onScroll(scroll);
 
@@ -1762,7 +1762,7 @@ TEST(CameraManipulatorTest, AnOrthographicPanMovesThePictureAtTheWindowsOwnScale
     cam->setAspect(800.0 / 600.0);
 
     OrbitCameraManipulator manip(cam.get());
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
     const Vec3d before = manip.orbitCenter();
     const Vec3d up     = cam->up().normalized();
@@ -1786,10 +1786,10 @@ TEST(CameraManipulatorTest, AFirstPersonLookTurnsAboutTheEye)
 
     OrbitCameraManipulator manip(cam.get());
     manip.setMode(CameraManipulator::Mode::FirstPerson);
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
-    vn::window::MouseEvent press;
-    press.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
     press.x       = 400.0;
     press.y       = 300.0;
     press.pressed = true;
@@ -1797,7 +1797,7 @@ TEST(CameraManipulatorTest, AFirstPersonLookTurnsAboutTheEye)
 
     const Vec3d forward0 = (cam->target() - eye).normalized();
 
-    vn::window::MouseEvent move;
+    vn::windowing::MouseEvent move;
     move.pressed = true;
     move.x       = 450.0;
     move.y       = 300.0;
@@ -1824,8 +1824,8 @@ TEST(CameraManipulatorTest, AFirstPersonArrowKeyLooksAboutTheEyeWithoutTravellin
     OrbitCameraManipulator manip(cam.get());
     manip.setMode(CameraManipulator::Mode::FirstPerson);
 
-    const auto press = [&manip](vn::window::KeyCode code) {
-        vn::window::KeyEvent key;
+    const auto press = [&manip](vn::windowing::KeyCode code) {
+        vn::windowing::KeyEvent key;
         key.code    = code;
         key.pressed = true;
         manip.onKeyDown(key);
@@ -1833,21 +1833,21 @@ TEST(CameraManipulatorTest, AFirstPersonArrowKeyLooksAboutTheEyeWithoutTravellin
     const auto forward = [&cam] { return (cam->target() - cam->eye()).normalized(); };
 
     const Vec3d forward0 = forward();
-    press(vn::window::KeyCode::Left);
+    press(vn::windowing::KeyCode::Left);
     EXPECT_NEAR((cam->eye() - eye).length(), 0.0, 1e-9) << "an arrow key does not travel the eye";
     EXPECT_LT(forward().dot(forward0), 0.9999) << "the view turned";
     EXPECT_NEAR((cam->target() - cam->eye()).length(), manip.orbitDistance(), 1e-9)
         << "the target stays at the orbit distance, so the orbit state stays meaningful";
 
-    press(vn::window::KeyCode::Right);
+    press(vn::windowing::KeyCode::Right);
     EXPECT_NEAR(forward().dot(forward0), 1.0, 1e-9) << "left and right are opposite steps of one turn";
     EXPECT_NEAR((cam->eye() - eye).length(), 0.0, 1e-9);
 
-    press(vn::window::KeyCode::Up);
+    press(vn::windowing::KeyCode::Up);
     EXPECT_GT(forward().z, forward0.z) << "the up arrow looks up";
     EXPECT_NEAR((cam->eye() - eye).length(), 0.0, 1e-9) << "looking up does not lift the eye either";
 
-    press(vn::window::KeyCode::Down);
+    press(vn::windowing::KeyCode::Down);
     EXPECT_NEAR(forward().dot(forward0), 1.0, 1e-9) << "up and down are opposite steps of one turn";
     EXPECT_NEAR((cam->eye() - eye).length(), 0.0, 1e-9);
 }
@@ -1935,12 +1935,12 @@ TEST(CameraManipulatorTest, TheInteractionShapeIsTheCameraPictureNotThePane)
     // A 4:3 pane, and a 2:1 camera: the window is the CAMERA's shape (the interaction would otherwise frame for a
     // picture nobody is looking at).
     cam->setAspect(2.0);
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
     EXPECT_DOUBLE_EQ(cam->orthographicRight() - cam->orthographicLeft(), 2.0 * (cam->orthographicTop() - cam->orthographicBottom()));
 
     // The camera is given another shape: the window follows it, and the pane is not consulted.
     cam->setAspect(3.0);
-    manip.onResize(vn::window::ResizeEvent{ 800, 600 });
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
     EXPECT_DOUBLE_EQ(cam->orthographicRight() - cam->orthographicLeft(), 3.0 * (cam->orthographicTop() - cam->orthographicBottom()));
 }
 
@@ -5370,42 +5370,42 @@ class RecordingManipulator : public CameraManipulator {
     void apply() override
     {}
 
-    void onMousePress(const vn::window::MouseEvent& event) override
+    void onMousePress(const vn::windowing::MouseEvent& event) override
     {
         presses.push_back(event.button);
     }
 
-    void onMouseMove(const vn::window::MouseEvent&) override
+    void onMouseMove(const vn::windowing::MouseEvent&) override
     {
         ++moves;
     }
 
-    void onMouseRelease(const vn::window::MouseEvent&) override
+    void onMouseRelease(const vn::windowing::MouseEvent&) override
     {
         ++releases;
     }
 
-    void onScroll(const vn::window::ScrollEvent& event) override
+    void onScroll(const vn::windowing::ScrollEvent& event) override
     {
         scrolls += event.deltaY;
     }
 
-    void onKeyDown(const vn::window::KeyEvent&) override
+    void onKeyDown(const vn::windowing::KeyEvent&) override
     {
         ++key_downs;
     }
 
-    void onKeyUp(const vn::window::KeyEvent&) override
+    void onKeyUp(const vn::windowing::KeyEvent&) override
     {
         ++key_ups;
     }
 
-    void onResize(const vn::window::ResizeEvent& event) override
+    void onResize(const vn::windowing::ResizeEvent& event) override
     {
         resizes.push_back({ event.width, event.height });
     }
 
-    std::vector<vn::window::MouseButton> presses;
+    std::vector<vn::windowing::MouseButton> presses;
     int                                  moves     = 0;
     int                                  releases  = 0;
     double                               scrolls   = 0.0;
@@ -5430,33 +5430,33 @@ TEST(InputRouterTest, TheRouterTurnsEachWindowEventIntoTheCallTheManipulatorExpe
     auto        manipulator = intrusive_ptr<RecordingManipulator>(new RecordingManipulator(camera.get()));
     InputRouter router(manipulator.get());
 
-    vn::window::MouseEvent move;
-    move.button = vn::window::MouseButton::None;
+    vn::windowing::MouseEvent move;
+    move.button = vn::windowing::MouseButton::None;
     router.pushEvent(move);
     EXPECT_EQ(manipulator->moves, 1) << "no button is a move";
 
-    vn::window::MouseEvent press;
-    press.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
     press.pressed = true;
     router.pushEvent(press);
     ASSERT_EQ(manipulator->presses.size(), 1U);
-    EXPECT_EQ(manipulator->presses[0], vn::window::MouseButton::Left);
+    EXPECT_EQ(manipulator->presses[0], vn::windowing::MouseButton::Left);
 
-    vn::window::MouseEvent release;
-    release.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent release;
+    release.button  = vn::windowing::MouseButton::Left;
     release.pressed = false;
     router.pushEvent(release);
     EXPECT_EQ(manipulator->releases, 1);
 
-    vn::window::ScrollEvent scroll;
+    vn::windowing::ScrollEvent scroll;
     scroll.deltaY = 1.5;
     router.pushEvent(scroll);
     EXPECT_DOUBLE_EQ(manipulator->scrolls, 1.5);
 
-    vn::window::KeyEvent down;
+    vn::windowing::KeyEvent down;
     down.pressed = true;
     router.pushEvent(down);
-    vn::window::KeyEvent up;
+    vn::windowing::KeyEvent up;
     up.pressed = false;
     router.pushEvent(up);
     EXPECT_EQ(manipulator->key_downs, 1);
@@ -5524,8 +5524,8 @@ TEST(SceneViewTest, InputIsRoutedThroughTheRouterToTheManipulatorTheViewOwns)
     auto manipulator = intrusive_ptr<RecordingManipulator>(new RecordingManipulator(camera.get()));
     view->setManipulator(manipulator);
 
-    vn::window::MouseEvent press;
-    press.button  = vn::window::MouseButton::Left;
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
     press.pressed = true;
     view->pushEvent(press);
     ASSERT_EQ(manipulator->presses.size(), 1U) << "the facade forwards through the router";
@@ -5533,8 +5533,8 @@ TEST(SceneViewTest, InputIsRoutedThroughTheRouterToTheManipulatorTheViewOwns)
 
     // The lazy default manipulator is still created on the first event, as it was before the split.
     auto                   plain = intrusive_ptr<SceneView>(new SceneView());
-    vn::window::MouseEvent move;
-    move.button = vn::window::MouseButton::None;
+    vn::windowing::MouseEvent move;
+    move.button = vn::windowing::MouseButton::None;
     plain->pushEvent(move);
     EXPECT_NE(plain->manipulator(), nullptr);
     EXPECT_EQ(plain->inputRouter().manipulator(), plain->manipulator());
@@ -13873,7 +13873,7 @@ TEST(CameraSnapshotTest, APointerQueryAimsWithThePictureNotTheLiveCamera)
     const CameraSnapshot picture = CameraSnapshot::of(*camera); // the frame the user can see
 
     auto manipulator = intrusive_ptr<OrbitCameraManipulator>(new OrbitCameraManipulator(camera.get(), scene.get()));
-    manipulator->onResize(vn::window::ResizeEvent{ /*width*/ 800, /*height*/ 800 });
+    manipulator->onResize(vn::windowing::ResizeEvent{ /*width*/ 800, /*height*/ 800 });
 
     // The user keeps dragging: the LIVE camera now looks from somewhere else entirely, while the picture is still the
     // one above. (In the threaded engine that is one frame; here it is made large enough to be unmistakable.)

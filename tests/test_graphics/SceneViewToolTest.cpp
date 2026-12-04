@@ -5,7 +5,7 @@
 #include <vector>
 
 #include <vine/math/Vector2.hpp>
-#include <vine/window/InputEvent.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Picker.hpp>
@@ -15,8 +15,8 @@
 namespace
 {
 
-using vn::window::MouseButton;
-using vn::window::MouseEvent;
+using vn::windowing::MouseButton;
+using vn::windowing::MouseEvent;
 
 /// A press of the left button at a pixel, the gesture every case here starts with.
 MouseEvent pressAt(double x, double y)

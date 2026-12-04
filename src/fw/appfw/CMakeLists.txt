@@ -31,7 +31,7 @@ set_target_properties(${APPFW_TARGET_NAME} PROPERTIES
 vn_add_translations(${APPFW_TARGET_NAME} CONTEXT appfw TS_FILES res/translations/appfw_zh_CN.ts)
 
 target_link_libraries(${APPFW_TARGET_NAME}
-    PUBLIC vn::Async vn::Core vn::Di vn::Math vn::Global vn::Graphics vn::Window vn::Progress
+    PUBLIC vn::Async vn::Core vn::Di vn::Math vn::Global vn::Graphics vn::Windowing vn::Progress
     PRIVATE
     vn::Logging
     vn::Runtime

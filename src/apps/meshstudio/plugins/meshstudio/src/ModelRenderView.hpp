@@ -51,7 +51,7 @@
 #include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/Tool.hpp>
 #include <meshstudio/kit/Operations.hpp>
-#include <vine/window/InputEvent.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 #include "ModelDocument.hpp"
 
@@ -76,7 +76,7 @@ class ModelPickTool final : public vn::graphics::Tool {
     static constexpr std::uint32_t kOverlayLayer = 1u << 31;
 
     /// 一次点击的回调：命中的场景元素（含三角形序号）与这次点击的修饰键。
-    using Click = std::function<void(const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers)>;
+    using Click = std::function<void(const vn::graphics::RayIntersectionResult& hit, vn::windowing::ModifierKey modifiers)>;
 
     /**
      * @brief 造一个点击工具。
@@ -98,18 +98,18 @@ class ModelPickTool final : public vn::graphics::Tool {
         context_ = nullptr;
     }
 
-    Claim onPress(const vn::window::MouseEvent& event) override
+    Claim onPress(const vn::windowing::MouseEvent& event) override
     {
         // 左键挂一次点击；其余按钮留给导航/窗口 —— "按下才能拖"的手势不在这里。
-        return event.button == vn::window::MouseButton::Left ? Claim::OnRelease : Claim::None;
+        return event.button == vn::windowing::MouseButton::Left ? Claim::OnRelease : Claim::None;
     }
 
-    void onMove(const vn::window::MouseEvent& event) override
+    void onMove(const vn::windowing::MouseEvent& event) override
     {
         (void)event; // 没有悬停反馈；挂起期间的移动由路由器判给导航，本类连看都不看
     }
 
-    void onRelease(const vn::window::MouseEvent& event) override
+    void onRelease(const vn::windowing::MouseEvent& event) override
     {
         if (context_ == nullptr || !on_click_) {
             return;
@@ -174,7 +174,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     explicit ModelRenderView(ModelDocument& document)
       : DocumentView(document, new QWidget())
       , model_(&document)
-      , pick_tool_(std::make_unique<ModelPickTool>([this](const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers) { selectAt(hit, modifiers); }))
+      , pick_tool_(std::make_unique<ModelPickTool>([this](const vn::graphics::RayIntersectionResult& hit, vn::windowing::ModifierKey modifiers) { selectAt(hit, modifiers); }))
     { // 本视图自己的渲染控件，铺满本视图的控件 —— 它和视图一起生、一起死（控件树是它的拥有者：
         // RenderControl 自己会在它的控件随父销毁时自毁）。
         control_     = new vn::appfw::gui::RenderControl();
@@ -431,7 +431,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param hit 点击处的场景拾取结果（`hit.geometry` 为 null 表示落空）。
      * @param modifiers 这次点击的修饰键；Control 选择三角形，否则选择整个部件。
      */
-    void selectAt(const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers);
+    void selectAt(const vn::graphics::RayIntersectionResult& hit, vn::windowing::ModifierKey modifiers);
 
     /**
      * @brief Toggles one triangle in the selection and rebuilds the highlight overlay.
@@ -726,13 +726,13 @@ inline bool ModelRenderView::frameNode(std::uint32_t index)
     return true;
 }
 
-inline void ModelRenderView::selectAt(const vn::graphics::RayIntersectionResult& hit, vn::window::ModifierKey modifiers)
+inline void ModelRenderView::selectAt(const vn::graphics::RayIntersectionResult& hit, vn::windowing::ModifierKey modifiers)
 {
     if (view_ == nullptr) {
         return;
     }
 
-    const bool triangle_chord = vn::testFlag(modifiers, vn::window::ModifierKey::Control);
+    const bool triangle_chord = vn::testFlag(modifiers, vn::windowing::ModifierKey::Control);
 
     if (!hit.hit || hit.geometry == nullptr) {
         clearTriangleSelection();

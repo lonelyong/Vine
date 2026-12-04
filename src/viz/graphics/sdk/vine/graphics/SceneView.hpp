@@ -10,7 +10,7 @@
 #include <vine/RefCounted.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
-#include <vine/window/window_global.hpp>
+#include <vine/windowing/windowing_global.hpp>
 
 #include "CameraSnapshot.hpp"
 #include "FrameContext.hpp"
@@ -20,11 +20,11 @@
 #include "ReportOnce.hpp"
 #include "Tool.hpp"
 
-VN_WINDOW_NS_BEGIN
+VN_WINDOWING_NS_BEGIN
 struct KeyEvent;
 struct MouseEvent;
 struct ScrollEvent;
-VN_WINDOW_NS_END
+VN_WINDOWING_NS_END
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -294,19 +294,19 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      *
      * @param event Mouse event to forward.
      */
-    void pushEvent(const vn::window::MouseEvent& event);
+    void pushEvent(const vn::windowing::MouseEvent& event);
 
     /** @brief Pushes a scroll (wheel) event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Scroll event to forward.
      */
-    void pushEvent(const vn::window::ScrollEvent& event);
+    void pushEvent(const vn::windowing::ScrollEvent& event);
 
     /** @brief Pushes a keyboard event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Key event to forward.
      */
-    void pushEvent(const vn::window::KeyEvent& event);
+    void pushEvent(const vn::windowing::KeyEvent& event);
 
     /** @brief Gets the router that turns window input into the active tool's and the manipulator's calls.
      *
@@ -345,7 +345,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     /** @brief Ends a running gesture for a cause the event vocabulary cannot state (`C12`).
      *
      * @details
-     * - The host states focus loss here, because there is no focus event in `vn::window`: a surface that lost the
+     * - The host states focus loss here, because there is no focus event in `vn::windowing`: a surface that lost the
      *   pointer would otherwise leave the tool waiting for a release that never arrives.
      *
      * @param reason Why the gesture ended; `FocusLost` is the host's default.

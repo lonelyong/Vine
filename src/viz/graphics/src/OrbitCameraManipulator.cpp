@@ -457,15 +457,15 @@ void OrbitCameraManipulator::apply()
     // off-centre window survive a gesture.
 }
 
-void OrbitCameraManipulator::onMousePress(const vn::window::MouseEvent& event)
+void OrbitCameraManipulator::onMousePress(const vn::windowing::MouseEvent& event)
 {
     last_x_ = event.x;
     last_y_ = event.y;
 
     switch (event.button) {
-    case vn::window::MouseButton::Left: drag_ = CameraManipulator::DragAction::Rotate; break;
-    case vn::window::MouseButton::Middle:
-    case vn::window::MouseButton::Right: drag_ = CameraManipulator::DragAction::Pan; break;
+    case vn::windowing::MouseButton::Left: drag_ = CameraManipulator::DragAction::Rotate; break;
+    case vn::windowing::MouseButton::Middle:
+    case vn::windowing::MouseButton::Right: drag_ = CameraManipulator::DragAction::Pan; break;
     default: drag_ = CameraManipulator::DragAction::None; break;
     }
 
@@ -478,7 +478,7 @@ void OrbitCameraManipulator::onMousePress(const vn::window::MouseEvent& event)
     anchor_ = resolveAnchor(event.x, event.y, anchor_on_ray_);
 }
 
-void OrbitCameraManipulator::onMouseMove(const vn::window::MouseEvent& event)
+void OrbitCameraManipulator::onMouseMove(const vn::windowing::MouseEvent& event)
 {
     const double dx = event.x - last_x_;
     const double dy = event.y - last_y_;
@@ -507,13 +507,13 @@ void OrbitCameraManipulator::onMouseMove(const vn::window::MouseEvent& event)
     }
 }
 
-void OrbitCameraManipulator::onMouseRelease(const vn::window::MouseEvent& event)
+void OrbitCameraManipulator::onMouseRelease(const vn::windowing::MouseEvent& event)
 {
     (void)event;
     drag_ = CameraManipulator::DragAction::None;
 }
 
-void OrbitCameraManipulator::onScroll(const vn::window::ScrollEvent& event)
+void OrbitCameraManipulator::onScroll(const vn::windowing::ScrollEvent& event)
 {
     Camera* cam = camera_;
     if (cam == nullptr || std::abs(event.deltaY) < 1e-6) {
@@ -527,9 +527,9 @@ void OrbitCameraManipulator::onScroll(const vn::window::ScrollEvent& event)
     dolly(event.deltaY > 0.0 ? 1.0 / wheel_factor_ : wheel_factor_);
 }
 
-void OrbitCameraManipulator::onKeyDown(const vn::window::KeyEvent& event)
+void OrbitCameraManipulator::onKeyDown(const vn::windowing::KeyEvent& event)
 {
-    if (event.code == vn::window::KeyCode::Home) {
+    if (event.code == vn::windowing::KeyCode::Home) {
         if (!fitToScreen()) {
             home();
         }
@@ -539,30 +539,30 @@ void OrbitCameraManipulator::onKeyDown(const vn::window::KeyEvent& event)
         return;
     }
     switch (event.code) {
-    case vn::window::KeyCode::W: moveForward(move_step_); break;
-    case vn::window::KeyCode::S: moveForward(-move_step_); break;
-    case vn::window::KeyCode::A: moveRight(-move_step_); break;
-    case vn::window::KeyCode::D: moveRight(move_step_); break;
-    case vn::window::KeyCode::E: moveUp(move_step_); break;
-    case vn::window::KeyCode::Q: moveUp(-move_step_); break;
+    case vn::windowing::KeyCode::W: moveForward(move_step_); break;
+    case vn::windowing::KeyCode::S: moveForward(-move_step_); break;
+    case vn::windowing::KeyCode::A: moveRight(-move_step_); break;
+    case vn::windowing::KeyCode::D: moveRight(move_step_); break;
+    case vn::windowing::KeyCode::E: moveUp(move_step_); break;
+    case vn::windowing::KeyCode::Q: moveUp(-move_step_); break;
     // The arrows LOOK, through the one look verb the left-drag reaches. They used to call `orbit()` - the turntable's
     // verb - so the keyboard carried the eye round an arc of the orbit radius while the drag in the same mode turned
     // about it: one mode, two pictures of "look" (review 19 Z8).
-    case vn::window::KeyCode::Left: look(rotate_step_, 0.0); break;
-    case vn::window::KeyCode::Right: look(-rotate_step_, 0.0); break;
-    case vn::window::KeyCode::Up: look(0.0, rotate_step_); break;
-    case vn::window::KeyCode::Down: look(0.0, -rotate_step_); break;
+    case vn::windowing::KeyCode::Left: look(rotate_step_, 0.0); break;
+    case vn::windowing::KeyCode::Right: look(-rotate_step_, 0.0); break;
+    case vn::windowing::KeyCode::Up: look(0.0, rotate_step_); break;
+    case vn::windowing::KeyCode::Down: look(0.0, -rotate_step_); break;
     default: break;
     }
 }
 
-void OrbitCameraManipulator::onKeyUp(const vn::window::KeyEvent& event)
+void OrbitCameraManipulator::onKeyUp(const vn::windowing::KeyEvent& event)
 {
     (void)event;
     // Movement is event-driven per key press; nothing to track on release.
 }
 
-void OrbitCameraManipulator::onResize(const vn::window::ResizeEvent& event)
+void OrbitCameraManipulator::onResize(const vn::windowing::ResizeEvent& event)
 {
     if (event.width <= 0 || event.height <= 0) {
         return;

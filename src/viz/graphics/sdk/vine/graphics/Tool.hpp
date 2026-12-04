@@ -5,15 +5,15 @@
 
 #include <vine/math/Vector2.hpp>
 #include <vine/raw_ptr.hpp>
-#include <vine/window/window_global.hpp>
+#include <vine/windowing/windowing_global.hpp>
 
 #include "Picker.hpp"
 
-VN_WINDOW_NS_BEGIN
+VN_WINDOWING_NS_BEGIN
 struct KeyEvent;
 struct MouseEvent;
 struct ScrollEvent;
-VN_WINDOW_NS_END
+VN_WINDOWING_NS_END
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -182,7 +182,7 @@ class VN_GRAPHICS_API Tool {
      * @param event The press, with its button, position and modifiers.
      * @return Who owns this press (see #Claim).
      */
-    virtual Claim onPress(const vn::window::MouseEvent& event) = 0;
+    virtual Claim onPress(const vn::windowing::MouseEvent& event) = 0;
 
     /**
      * @brief Sees a move: the drag's motion while the gesture is captured, or hover while none is.
@@ -196,7 +196,7 @@ class VN_GRAPHICS_API Tool {
      *
      * @param event The move, with its position, deltas and modifiers (its button is MouseButton::None).
      */
-    virtual void onMove(const vn::window::MouseEvent& event) = 0;
+    virtual void onMove(const vn::windowing::MouseEvent& event) = 0;
 
     /**
      * @brief Commits the gesture: the one terminal call that reports a result.
@@ -207,7 +207,7 @@ class VN_GRAPHICS_API Tool {
      *
      * @param event The release, with its position and modifiers.
      */
-    virtual void onRelease(const vn::window::MouseEvent& event) = 0;
+    virtual void onRelease(const vn::windowing::MouseEvent& event) = 0;
 
     /**
      * @brief Sees a wheel step (optional).
@@ -218,7 +218,7 @@ class VN_GRAPHICS_API Tool {
      *
      * @param event The scroll step.
      */
-    virtual void onScroll(const vn::window::ScrollEvent& event)
+    virtual void onScroll(const vn::windowing::ScrollEvent& event)
     {
         (void)event;
     }
@@ -233,7 +233,7 @@ class VN_GRAPHICS_API Tool {
      * @param event The key event.
      * @return true when the tool consumed the key (the router then does nothing with it).
      */
-    virtual bool onKey(const vn::window::KeyEvent& event)
+    virtual bool onKey(const vn::windowing::KeyEvent& event)
     {
         (void)event;
         return false;

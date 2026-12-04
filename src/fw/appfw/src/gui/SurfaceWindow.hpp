@@ -7,7 +7,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/async/Task.hpp>
-#include <vine/window/InputEvent.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 class QEvent;
 class QFocusEvent;
@@ -194,18 +194,18 @@ class SurfaceWindow : public QWindow {
   private:
     /** @brief Pushes a mouse event to the view that owns the point, refreshes the frame, and opens the context
      * menu on a right-click. */
-    void handleMouse(const vn::window::MouseEvent& event);
+    void handleMouse(const vn::windowing::MouseEvent& event);
     /** @brief Pushes a scroll event to the view that owns the point and refreshes the frame. */
-    void handleScroll(const vn::window::ScrollEvent& event);
+    void handleScroll(const vn::windowing::ScrollEvent& event);
     /** @brief Pushes a key event to the routed (or this surface's own) view and refreshes the frame. */
-    void handleKey(const vn::window::KeyEvent& event);
+    void handleKey(const vn::windowing::KeyEvent& event);
     /** @brief Renders the frame a continuous tick owes, unless there is nothing to draw into or for. */
     void tickContinuous();
     /** @brief Resolves the view that owns a surface point (the router's answer, vetted; own view otherwise). */
     vn::graphics::SceneView* routedView(int x, int y); /** @brief Pushes an event to @p target when it is not null (the one place a view is handed an event). */
-    void                     pushToView(vn::graphics::SceneView* target, const vn::window::MouseEvent& event);
-    void                     pushToView(vn::graphics::SceneView* target, const vn::window::ScrollEvent& event);
-    void                     pushToView(vn::graphics::SceneView* target, const vn::window::KeyEvent& event);
+    void                     pushToView(vn::graphics::SceneView* target, const vn::windowing::MouseEvent& event);
+    void                     pushToView(vn::graphics::SceneView* target, const vn::windowing::ScrollEvent& event);
+    void                     pushToView(vn::graphics::SceneView* target, const vn::windowing::KeyEvent& event);
     /** @brief Reports the client size once per change, whichever object saw it first. */
     void handleResized(int width, int height);
     /** @brief Records the client size on the surface, and on this surface's own view when it stands outside it. */

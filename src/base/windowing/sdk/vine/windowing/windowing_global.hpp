@@ -5,12 +5,12 @@
 // No export macro: this module is a header-only vocabulary (input values), so no symbol of it crosses a
 // DLL boundary - every consumer compiles the same inline definitions from these headers.
 
-#define VN_WINDOW_NS_BEGIN                                                                                                                                     \
+#define VN_WINDOWING_NS_BEGIN                                                                                                                                     \
     namespace VN_ROOT_NS                                                                                                                                       \
     {                                                                                                                                                          \
-    namespace window                                                                                                                                           \
+    namespace windowing                                                                                                                                        \
     {
 
-#define VN_WINDOW_NS_END                                                                                                                                       \
+#define VN_WINDOWING_NS_END                                                                                                                                       \
     }                                                                                                                                                          \
     }

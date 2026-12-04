@@ -1,10 +1,10 @@
 ﻿#pragma once
 
-#include "window_global.hpp"
+#include "windowing_global.hpp"
 
 #include <cstdint>
 
-VN_WINDOW_NS_BEGIN
+VN_WINDOWING_NS_BEGIN
 
 /**
  * @brief Platform-independent key codes.
@@ -140,4 +140,4 @@ enum class KeyCode : std::uint32_t
     ContextMenu,
 };
 
-VN_WINDOW_NS_END
+VN_WINDOWING_NS_END

@@ -4,15 +4,15 @@
 #include <cstdint>
 
 #include <vine/graphics/CameraManipulator.hpp>
-#include <vine/window/InputEvent.hpp>
-#include <vine/window/KeyCode.hpp>
+#include <vine/windowing/InputEvent.hpp>
+#include <vine/windowing/KeyCode.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
 namespace
 {
 /// The bit a button owns: None (0) owns none, Left owns the first bit - the same rule the Qt host applies.
-std::uint32_t bitFor(vn::window::MouseButton button) noexcept
+std::uint32_t bitFor(vn::windowing::MouseButton button) noexcept
 {
     const auto index = static_cast<std::uint32_t>(button);
     return index == 0u ? 0u : 1u << (index - 1u);
@@ -67,7 +67,7 @@ void InputRouter::endToolGesture(Tool::CancelReason reason)
         return;
     }
     gesture_        = Gesture::None;
-    gesture_button_ = vn::window::MouseButton::None;
+    gesture_button_ = vn::windowing::MouseButton::None;
     if (tool_ != nullptr) {
         tool_->onCancel(reason); // the one terminal call: nothing was committed
     }
@@ -90,11 +90,11 @@ void InputRouter::cancelGesture(Tool::CancelReason reason)
         return;
     }
     for (std::uint32_t index = 1u; index < kMouseButtonCount; ++index) {
-        const auto button = static_cast<vn::window::MouseButton>(index);
+        const auto button = static_cast<vn::windowing::MouseButton>(index);
         if ((navigating_buttons_ & bitFor(button)) == 0u) {
             continue;
         }
-        vn::window::MouseEvent release;
+        vn::windowing::MouseEvent release;
         release.button  = button;
         release.x       = last_x_;
         release.y       = last_y_;
@@ -109,12 +109,12 @@ bool InputRouter::beyondSlop(double x, double y) const noexcept
     return std::abs(x - press_.x) + std::abs(y - press_.y) > kClickSlopPixels;
 }
 
-void InputRouter::pushEvent(const vn::window::MouseEvent& event)
+void InputRouter::pushEvent(const vn::windowing::MouseEvent& event)
 {
     last_x_ = event.x;
     last_y_ = event.y;
 
-    if (event.button == vn::window::MouseButton::None) {
+    if (event.button == vn::windowing::MouseButton::None) {
         // A move: the captured gesture's motion, an armed press's travel, or hover.
         switch (gesture_) {
         case Gesture::Captured:
@@ -151,7 +151,7 @@ void InputRouter::pushEvent(const vn::window::MouseEvent& event)
     }
 }
 
-void InputRouter::onPress(const vn::window::MouseEvent& event)
+void InputRouter::onPress(const vn::windowing::MouseEvent& event)
 {
     // The pointer now holds a button, whoever ends up owning the press: that is what turns a later move from hover
     // into motion (`C10`).
@@ -184,7 +184,7 @@ void InputRouter::onPress(const vn::window::MouseEvent& event)
     }
 }
 
-void InputRouter::onRelease(const vn::window::MouseEvent& event)
+void InputRouter::onRelease(const vn::windowing::MouseEvent& event)
 {
     // The pointer let the button go, whichever handler was told about the press - so hover becomes possible again.
     buttons_down_ &= ~bitFor(event.button);
@@ -194,7 +194,7 @@ void InputRouter::onRelease(const vn::window::MouseEvent& event)
             return; // another button's release cannot end the captured gesture
         }
         gesture_        = Gesture::None;
-        gesture_button_ = vn::window::MouseButton::None;
+        gesture_button_ = vn::windowing::MouseButton::None;
         if (tool_ != nullptr) {
             tool_->onRelease(event); // the commit, and the only terminal of this gesture
         }
@@ -207,7 +207,7 @@ void InputRouter::onRelease(const vn::window::MouseEvent& event)
         }
         const bool travelled = beyondSlop(event.x, event.y);
         gesture_             = Gesture::None;
-        gesture_button_      = vn::window::MouseButton::None;
+        gesture_button_      = vn::windowing::MouseButton::None;
         if (travelled) {
             // A drag nobody sent a move for: it is navigation's, stated the way the user made it.
             if (manipulator_ != nullptr) {
@@ -232,10 +232,10 @@ void InputRouter::onRelease(const vn::window::MouseEvent& event)
     }
 }
 
-void InputRouter::abandonPending(const vn::window::MouseEvent& event)
+void InputRouter::abandonPending(const vn::windowing::MouseEvent& event)
 {
     gesture_        = Gesture::None;
-    gesture_button_ = vn::window::MouseButton::None;
+    gesture_button_ = vn::windowing::MouseButton::None;
     if (tool_ != nullptr) {
         tool_->onCancel(Tool::CancelReason::Abandoned); // the click produced nothing
     }
@@ -250,7 +250,7 @@ void InputRouter::abandonPending(const vn::window::MouseEvent& event)
     manipulator_->onMouseMove(event);
 }
 
-void InputRouter::pushEvent(const vn::window::ScrollEvent& event)
+void InputRouter::pushEvent(const vn::windowing::ScrollEvent& event)
 {
     if (gesture_ == Gesture::Captured) {
         if (tool_ != nullptr) {
@@ -266,14 +266,14 @@ void InputRouter::pushEvent(const vn::window::ScrollEvent& event)
     }
 }
 
-void InputRouter::pushEvent(const vn::window::KeyEvent& event)
+void InputRouter::pushEvent(const vn::windowing::KeyEvent& event)
 {
     if (tool_ != nullptr && tool_->onKey(event)) {
         return; // the tool consumed it
     }
 
     // ESCAPE IS THE ROUTER'S: it terminates the gesture this type is holding. A tool that wanted it said so above.
-    if (event.pressed && event.code == vn::window::KeyCode::Escape && gesture_ != Gesture::None) {
+    if (event.pressed && event.code == vn::windowing::KeyCode::Escape && gesture_ != Gesture::None) {
         cancelGesture(Tool::CancelReason::Escape);
         return;
     }

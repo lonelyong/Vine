@@ -32,8 +32,8 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/logging/Log.hpp>
 
-#include <vine/window/KeyCode.hpp>
-#include <vine/window/MouseButton.hpp>
+#include <vine/windowing/KeyCode.hpp>
+#include <vine/windowing/MouseButton.hpp>
 
 #include "BackendChoice.hpp"
 #include "GuiText.hpp"
@@ -48,7 +48,7 @@ using State = SurfaceWindow::SurfaceState;
 
 /// One entry (and one bit) per mouse button the window reports: a drag belongs to the button that started it, so
 /// the bookkeeping is per button rather than one "a button is held" flag (see SurfaceWindow::handleMouse).
-constexpr std::size_t kMouseButtonCount = static_cast<std::size_t>(vn::window::MouseButton::XButton2) + 1u;
+constexpr std::size_t kMouseButtonCount = static_cast<std::size_t>(vn::windowing::MouseButton::XButton2) + 1u;
 
 /** @brief Names a surface state for the log. */
 const char* stateName(State state)
@@ -69,9 +69,9 @@ long long elapsedMs(std::chrono::steady_clock::time_point from)
 }
 
 /** @brief Translates Qt keyboard modifiers. */
-vn::window::ModifierKey toModifiers(Qt::KeyboardModifiers m)
+vn::windowing::ModifierKey toModifiers(Qt::KeyboardModifiers m)
 {
-    using namespace vn::window;
+    using namespace vn::windowing;
     ModifierKey r = ModifierKey::None;
     if (m & Qt::ShiftModifier) {
         r |= ModifierKey::Shift;
@@ -89,9 +89,9 @@ vn::window::ModifierKey toModifiers(Qt::KeyboardModifiers m)
 }
 
 /** @brief Translates a Qt mouse button (None for one this framework does not model). */
-vn::window::MouseButton toMouseButton(Qt::MouseButton b)
+vn::windowing::MouseButton toMouseButton(Qt::MouseButton b)
 {
-    using namespace vn::window;
+    using namespace vn::windowing;
     switch (b) {
     case Qt::LeftButton: return MouseButton::Left;
     case Qt::RightButton: return MouseButton::Right;
@@ -103,9 +103,9 @@ vn::window::MouseButton toMouseButton(Qt::MouseButton b)
 }
 
 /** @brief Translates a Qt key code (Unknown for one this framework does not model). */
-vn::window::KeyCode toKeyCode(int key, bool numpad)
+vn::windowing::KeyCode toKeyCode(int key, bool numpad)
 {
-    using namespace vn::window;
+    using namespace vn::windowing;
     using KC = KeyCode;
 
     if (key >= Qt::Key_A && key <= Qt::Key_Z) {
@@ -165,9 +165,9 @@ vn::window::KeyCode toKeyCode(int key, bool numpad)
 }
 
 /** @brief Translates a Qt mouse event into the input event the view consumes. */
-vn::window::MouseEvent toMouseEvent(const QMouseEvent& event, vn::window::MouseButton button, bool pressed)
+vn::windowing::MouseEvent toMouseEvent(const QMouseEvent& event, vn::windowing::MouseButton button, bool pressed)
 {
-    vn::window::MouseEvent e;
+    vn::windowing::MouseEvent e;
     e.button    = button;
     e.modifiers = toModifiers(event.modifiers());
     e.x         = event.position().x();
@@ -177,10 +177,10 @@ vn::window::MouseEvent toMouseEvent(const QMouseEvent& event, vn::window::MouseB
 }
 
 /** @brief Translates a Qt key event into the input event the view consumes. */
-vn::window::KeyEvent toKeyEvent(const QKeyEvent& event, bool pressed)
+vn::windowing::KeyEvent toKeyEvent(const QKeyEvent& event, bool pressed)
 {
     const bool           numpad = bool(event.modifiers() & Qt::KeypadModifier);
-    vn::window::KeyEvent e;
+    vn::windowing::KeyEvent e;
     e.code      = toKeyCode(event.key(), numpad);
     e.modifiers = toModifiers(event.modifiers());
     e.pressed   = pressed;
@@ -189,10 +189,10 @@ vn::window::KeyEvent toKeyEvent(const QKeyEvent& event, bool pressed)
 }
 
 /** @brief Translates a Qt wheel event into the input event the view consumes. */
-vn::window::ScrollEvent toScrollEvent(const QWheelEvent& event)
+vn::windowing::ScrollEvent toScrollEvent(const QWheelEvent& event)
 {
     const auto              delta = event.angleDelta();
-    vn::window::ScrollEvent e;
+    vn::windowing::ScrollEvent e;
     // Qt angleDelta is in 1/8-degree units; convert to notches/lines.
     e.deltaX    = delta.x() / 120.0;
     e.deltaY    = delta.y() / 120.0;
@@ -278,7 +278,7 @@ struct SurfaceWindow::Impl {
     unsigned held_buttons              = 0;
     /// The button whose press started the most recent drag: where a MOVE goes while it is still held (an event
     /// that carries no button of its own).
-    vn::window::MouseButton last_press = vn::window::MouseButton::None;
+    vn::windowing::MouseButton last_press = vn::windowing::MouseButton::None;
     /// The timer that drives frames when continuous rendering is on (created on first use, owned by this window).
     QTimer* continuous                 = nullptr;
     /// For the lifecycle log lines (construction -> attach -> first frame).
@@ -287,7 +287,7 @@ struct SurfaceWindow::Impl {
     /**
      * @brief The bit a button owns in held_buttons: None carries no button, so it owns none.
      */
-    static unsigned bitFor(vn::window::MouseButton button)
+    static unsigned bitFor(vn::windowing::MouseButton button)
     {
         const auto index = static_cast<unsigned>(button);
         return index == 0u ? 0u : 1u << (index - 1u);
@@ -296,7 +296,7 @@ struct SurfaceWindow::Impl {
     /**
      * @brief The view one button's drag was captured from: null when that button is not dragging a view (or nothing claimed the point under its press).
      */
-    vn::graphics::SceneView* captureFor(vn::window::MouseButton button) const
+    vn::graphics::SceneView* captureFor(vn::windowing::MouseButton button) const
     {
         const auto index = static_cast<std::size_t>(button);
         if (index == 0u || index >= kMouseButtonCount || (held_buttons & bitFor(button)) == 0u) {
@@ -315,7 +315,7 @@ struct SurfaceWindow::Impl {
             return recent;
         }
         for (std::size_t index = 1u; index < kMouseButtonCount; ++index) {
-            const auto button = static_cast<vn::window::MouseButton>(index);
+            const auto button = static_cast<vn::windowing::MouseButton>(index);
             if (vn::graphics::SceneView* const captured = captureFor(button); captured != nullptr) {
                 return captured;
             }
@@ -525,31 +525,31 @@ vn::graphics::SceneView* SurfaceWindow::routedView(int, int)
     return d->view.get();
 }
 
-void SurfaceWindow::pushToView(vn::graphics::SceneView* target, const vn::window::MouseEvent& event)
+void SurfaceWindow::pushToView(vn::graphics::SceneView* target, const vn::windowing::MouseEvent& event)
 {
     if (target != nullptr) {
         target->pushEvent(event);
     }
 }
 
-void SurfaceWindow::pushToView(vn::graphics::SceneView* target, const vn::window::ScrollEvent& event)
+void SurfaceWindow::pushToView(vn::graphics::SceneView* target, const vn::windowing::ScrollEvent& event)
 {
     if (target != nullptr) {
         target->pushEvent(event);
     }
 }
 
-void SurfaceWindow::pushToView(vn::graphics::SceneView* target, const vn::window::KeyEvent& event)
+void SurfaceWindow::pushToView(vn::graphics::SceneView* target, const vn::windowing::KeyEvent& event)
 {
     if (target != nullptr) {
         target->pushEvent(event);
     }
 }
 
-void SurfaceWindow::handleMouse(const vn::window::MouseEvent& event)
+void SurfaceWindow::handleMouse(const vn::windowing::MouseEvent& event)
 {
     // A right press starts a pan drag; a release within 6 px of it is a click and opens the context menu.
-    const bool is_right = event.button == vn::window::MouseButton::Right;
+    const bool is_right = event.button == vn::windowing::MouseButton::Right;
     if (is_right) {
         if (event.pressed) {
             d->right_press_active = true;
@@ -566,8 +566,8 @@ void SurfaceWindow::handleMouse(const vn::window::MouseEvent& event)
         }
     }
 
-    const bool is_press   = event.pressed && event.button != vn::window::MouseButton::None;
-    const bool is_release = !event.pressed && event.button != vn::window::MouseButton::None;
+    const bool is_press   = event.pressed && event.button != vn::windowing::MouseButton::None;
+    const bool is_release = !event.pressed && event.button != vn::windowing::MouseButton::None;
 
     // A PRESS captures the view, and holds it until every button is up: a drag that leaves the surface keeps
     // steering it, and the held reference keeps that view alive while it is being steered even if the host lets go
@@ -583,7 +583,7 @@ void SurfaceWindow::handleMouse(const vn::window::MouseEvent& event)
 
     // Where this event goes: the view a held button captured (so a release lands on the view that STARTED that
     // drag, wherever the pointer has wandered), else the surface's own view.
-    vn::graphics::SceneView* target = event.button != vn::window::MouseButton::None ? d->captureFor(event.button) : nullptr;
+    vn::graphics::SceneView* target = event.button != vn::windowing::MouseButton::None ? d->captureFor(event.button) : nullptr;
     if (target == nullptr) {
         target = d->dragTarget();
     }
@@ -598,22 +598,22 @@ void SurfaceWindow::handleMouse(const vn::window::MouseEvent& event)
         d->captured_views[static_cast<std::size_t>(event.button)] = nullptr; // this drag is over
         d->held_buttons &= ~Impl::bitFor(event.button);
         if (d->held_buttons == 0u) {
-            d->last_press = vn::window::MouseButton::None;
+            d->last_press = vn::windowing::MouseButton::None;
         }
     }
-    if (event.button != vn::window::MouseButton::None || d->held_buttons != 0u) {
+    if (event.button != vn::windowing::MouseButton::None || d->held_buttons != 0u) {
         renderFrame();
     }
 }
 
-void SurfaceWindow::handleScroll(const vn::window::ScrollEvent& event)
+void SurfaceWindow::handleScroll(const vn::windowing::ScrollEvent& event)
 {
     // A wheel notch is instantaneous - there is no drag to hold - so it goes to the area's view.
     pushToView(routedView(static_cast<int>(event.x), static_cast<int>(event.y)), event);
     renderFrame();
 }
 
-void SurfaceWindow::handleKey(const vn::window::KeyEvent& event)
+void SurfaceWindow::handleKey(const vn::windowing::KeyEvent& event)
 {
     // A key has no position: it goes to the view the pointer captured (a keyboard modifier during a drag belongs
     // to that drag), else to the area's view.
@@ -1129,7 +1129,7 @@ void SurfaceWindow::mouseReleaseEvent(QMouseEvent* event)
 
 void SurfaceWindow::mouseMoveEvent(QMouseEvent* event)
 {
-    handleMouse(toMouseEvent(*event, vn::window::MouseButton::None, false));
+    handleMouse(toMouseEvent(*event, vn::windowing::MouseButton::None, false));
     QWindow::mouseMoveEvent(event);
 }
 

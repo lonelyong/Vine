@@ -1,11 +1,11 @@
 ﻿#pragma once
 
-#include "window_global.hpp"
+#include "windowing_global.hpp"
 
 #include "KeyCode.hpp"
 #include "MouseButton.hpp"
 
-VN_WINDOW_NS_BEGIN
+VN_WINDOWING_NS_BEGIN
 
 /**
  * @brief Keyboard key event.
@@ -64,4 +64,4 @@ struct ResizeEvent {
     int height = 0; // New client height in pixels.
 };
 
-VN_WINDOW_NS_END
+VN_WINDOWING_NS_END

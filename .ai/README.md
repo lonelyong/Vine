@@ -99,7 +99,7 @@ related documents**.
 - `meshio-brepio-design.md` — meshio / brepio's public face (draft: format enums, `Result`/`IoError`, no singletons).
 - `robotics-io-design.md` — Robotics IO (XML, VFS packaging, material libraries).
 - `robotics-proximity-design.md` — Robotics proximity (interfaces, the VMR comparison, the FCL integration point).
-- `window-design.md` — the window module's platform-neutral event vocabulary (`KeyCode` / `MouseButton` / the event values), and the rule for who may create a window: contract here, platform backend as a plugin, handle carrying its native API. The read-only `WindowContext` was removed for want of a consumer.
+- `windowing-design.md` — the windowing module's platform-neutral event vocabulary (`KeyCode` / `MouseButton` / the event values), and the rule for who may create a window: contract here, platform backend as a plugin, handle carrying its native API. The module is named for the concern (2.8); the read-only `WindowContext` was removed for want of a consumer.
 
 ## decisions/ — decision records (ADRs)
 
@@ -436,7 +436,7 @@ proposals are a working record for the batch that follows them, and because the 
 the seventeenth and the eighteenth reviews compare against the peer engines at a level a design page cannot carry.
 
 - `appfw-command-capabilities-2026-12-01.md` — proposal for open document/view capability IDs as a listable mirror of target-owned ability interfaces, including the headless CLI boundary and ABI/test implications (T12).
-- `window-2026-12-04-windowing-backend.md` — proposal for the `window` module's window backend: an owning `Window` (queries + the event values' Signals), a `WindowBackend` factory with a registrar, a `NativeWindowHandle` carrying its platform API, how the render side consumes it, and the open event-pump question (`W2`).
+- `windowing-2026-12-04-window-backend.md` — proposal for the `windowing` module's window backend: an owning `Window` (queries + the event values' Signals), a `WindowBackend` factory with a registrar, a `NativeWindowHandle` carrying its platform API, how the render side consumes it, and the open event-pump question (`W2`).
 
 - `graphics-2026-11-18-audit-4.md` — the third-round audit's open items (`B3`-`B14`, `T-04`-`T-16`)
   re-established against the tree, plus the drift the re-check found (`A4-01`-`A4-04`).
@@ -846,7 +846,7 @@ decision is not to do them (the reason goes into an ADR).
 - `meshstudio.md` — Mesh Studio open items (a GUI parameter form, edge-collapse simplification, save/undo, a
   flow composed of child commands, derived adjacency, welding/compaction, importing another document, and stable
   element ids).
-- `window.md` — window open items (window creation as a platform backend that retires the Vulkan backend's `Probe` window).
+- `windowing.md` — windowing open items (window creation as a platform backend that retires the Vulkan backend's `Probe` window).
 ## memory/ — module notes
 
 - `glossary.md` — **one spelling per concept**: the English code spelling ↔ the words the Chinese pages use, the retired spellings and the false friends; prose always uses the code spelling.

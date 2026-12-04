@@ -272,16 +272,16 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
 
   public:
     /** @brief Handles a mouse button press (see CameraManipulator). */
-    void onMousePress(const vn::window::MouseEvent& event) override;
+    void onMousePress(const vn::windowing::MouseEvent& event) override;
 
     /** @brief Handles mouse motion, applying the active drag interaction. */
-    void onMouseMove(const vn::window::MouseEvent& event) override;
+    void onMouseMove(const vn::windowing::MouseEvent& event) override;
 
     /** @brief Handles a mouse button release, ending any drag interaction. */
-    void onMouseRelease(const vn::window::MouseEvent& event) override;
+    void onMouseRelease(const vn::windowing::MouseEvent& event) override;
 
     /** @brief Handles mouse wheel scroll, zooming the camera. */
-    void onScroll(const vn::window::ScrollEvent& event) override;
+    void onScroll(const vn::windowing::ScrollEvent& event) override;
 
     /** @brief Handles a key press: the keyboard's travel and look pairs in `FirstPerson`, and Home = fit in both modes.
      *
@@ -294,10 +294,10 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      *
      * @param event Key event; only `code` and the press itself are read (hold repeats arrive as further presses).
      */
-    void onKeyDown(const vn::window::KeyEvent& event) override;
+    void onKeyDown(const vn::windowing::KeyEvent& event) override;
 
     /** @brief Handles a key release. */
-    void onKeyUp(const vn::window::KeyEvent& event) override;
+    void onKeyUp(const vn::windowing::KeyEvent& event) override;
 
     /** @brief Updates viewport size and, for a parallel picture, the window's shape.
      *
@@ -306,7 +306,7 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      *   what the user zoomed to - and gives it the camera's own shape (see Camera). A perspective picture needs
      *   nothing here: its shape lives in the camera.
      */
-    void onResize(const vn::window::ResizeEvent& event) override;
+    void onResize(const vn::windowing::ResizeEvent& event) override;
 
   private:
     /** @brief Ray from the camera through a screen pixel. */

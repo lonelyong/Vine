@@ -14,7 +14,7 @@
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/Scene.hpp>
-#include <vine/window/InputEvent.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 #include "EngineDiagnostics.hpp"
 
@@ -178,7 +178,7 @@ void SceneView::applySurfaceGeometry()
             camera_->setAspect(static_cast<double>(width) / static_cast<double>(height));
         }
         if (CameraManipulator* manip = manipulator(); manip != nullptr) {
-            manip->onResize(vn::window::ResizeEvent{ width, height });
+            manip->onResize(vn::windowing::ResizeEvent{ width, height });
         }
 
         // 2) The adopted pipeline: its off-screen targets and HUD boxes are sized for the surface, and its window
@@ -351,20 +351,20 @@ void SceneView::home()
     }
 }
 
-void SceneView::pushEvent(const vn::window::MouseEvent& event)
+void SceneView::pushEvent(const vn::windowing::MouseEvent& event)
 {
     // The lazy default manipulator exists before the first event, exactly as it did when this branch lived here.
     manipulator();
     input_router_.pushEvent(event);
 }
 
-void SceneView::pushEvent(const vn::window::ScrollEvent& event)
+void SceneView::pushEvent(const vn::windowing::ScrollEvent& event)
 {
     manipulator();
     input_router_.pushEvent(event);
 }
 
-void SceneView::pushEvent(const vn::window::KeyEvent& event)
+void SceneView::pushEvent(const vn::windowing::KeyEvent& event)
 {
     manipulator();
     input_router_.pushEvent(event);

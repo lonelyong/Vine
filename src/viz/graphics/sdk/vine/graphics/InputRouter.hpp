@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include <vine/raw_ptr.hpp>
-#include <vine/window/InputEvent.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 #include "Tool.hpp"
 
@@ -153,19 +153,19 @@ class VN_GRAPHICS_API InputRouter {
      *
      * @param event Event to route.
      */
-    void pushEvent(const vn::window::MouseEvent& event);
+    void pushEvent(const vn::windowing::MouseEvent& event);
 
     /** @brief Routes a scroll (wheel) event: the captured gesture's, or navigation's when no gesture is captured.
      *
      * @param event Event to route.
      */
-    void pushEvent(const vn::window::ScrollEvent& event);
+    void pushEvent(const vn::windowing::ScrollEvent& event);
 
     /** @brief Routes a key event: the tool sees it first, then an unconsumed Escape cancels, then navigation.
      *
      * @param event Event to route.
      */
-    void pushEvent(const vn::window::KeyEvent& event);
+    void pushEvent(const vn::windowing::KeyEvent& event);
 
   private:
     /// Which handler owns the press in flight. Navigation's press is not a state here: it is "no gesture, buttons down".
@@ -177,16 +177,16 @@ class VN_GRAPHICS_API InputRouter {
     };
 
     /** @brief Arbitrates a press: the tool first (its claim decides), then the fallback manipulator. */
-    void onPress(const vn::window::MouseEvent& event);
+    void onPress(const vn::windowing::MouseEvent& event);
 
     /** @brief Delivers a release to whoever owns the press it belongs to, or drops it (nobody was told about it). */
-    void onRelease(const vn::window::MouseEvent& event);
+    void onRelease(const vn::windowing::MouseEvent& event);
 
     /** @brief Ends the TOOL's gesture (if one is running) with @p reason; navigation is untouched. */
     void endToolGesture(Tool::CancelReason reason);
 
     /** @brief Turns an armed click into navigation's drag: cancel the tool, then replay press and move. */
-    void abandonPending(const vn::window::MouseEvent& event);
+    void abandonPending(const vn::windowing::MouseEvent& event);
 
     /** @brief Gets whether (@p x, @p y) lies beyond #kClickSlopPixels from the press that armed the gesture. */
     [[nodiscard]] bool beyondSlop(double x, double y) const noexcept;
@@ -200,9 +200,9 @@ class VN_GRAPHICS_API InputRouter {
     /// Which handler owns the press in flight (see Gesture).
     Gesture gesture_ = Gesture::None;
     /// The button whose press armed the gesture in flight: the only one that may end it.
-    vn::window::MouseButton gesture_button_ = vn::window::MouseButton::None;
+    vn::windowing::MouseButton gesture_button_ = vn::windowing::MouseButton::None;
     /// The press that armed the gesture: its pixel is what an abandoned click is replayed from.
-    vn::window::MouseEvent press_{};
+    vn::windowing::MouseEvent press_{};
     /// Buttons the manipulator was told were pressed, one bit per button: only those get a release back.
     std::uint32_t navigating_buttons_ = 0u;
     /// Buttons the pointer holds down, one bit per button, whatever handler owns them: what "uncaptured" means for

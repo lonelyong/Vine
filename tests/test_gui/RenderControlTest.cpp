@@ -31,7 +31,7 @@
 #include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/SceneView.hpp>
-#include <vine/window/InputEvent.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 namespace
 {
@@ -262,37 +262,37 @@ class RecordingManipulator : public vn::graphics::CameraManipulator {
     void apply() override
     {}
 
-    void onMousePress(const vn::window::MouseEvent&) override
+    void onMousePress(const vn::windowing::MouseEvent&) override
     {
         ++mouse_presses;
     }
 
-    void onMouseMove(const vn::window::MouseEvent&) override
+    void onMouseMove(const vn::windowing::MouseEvent&) override
     {
         ++mouse_moves;
     }
 
-    void onMouseRelease(const vn::window::MouseEvent&) override
+    void onMouseRelease(const vn::windowing::MouseEvent&) override
     {
         ++mouse_releases;
     }
 
-    void onScroll(const vn::window::ScrollEvent&) override
+    void onScroll(const vn::windowing::ScrollEvent&) override
     {
         ++scrolls;
     }
 
-    void onKeyDown(const vn::window::KeyEvent&) override
+    void onKeyDown(const vn::windowing::KeyEvent&) override
     {
         ++key_downs;
     }
 
-    void onKeyUp(const vn::window::KeyEvent&) override
+    void onKeyUp(const vn::windowing::KeyEvent&) override
     {
         ++key_ups;
     }
 
-    void onResize(const vn::window::ResizeEvent&) override
+    void onResize(const vn::windowing::ResizeEvent&) override
     {
         ++resizes;
     }

@@ -46,8 +46,8 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/window/InputEvent.hpp>
-#include <vine/window/MouseButton.hpp>
+#include <vine/windowing/InputEvent.hpp>
+#include <vine/windowing/MouseButton.hpp>
 
 #include "MeshFileOpener.hpp"
 #include "ModelDocument.hpp"
@@ -855,13 +855,13 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     const vn::graphics::MaterialValues* const original_left  = parts[0]->material();
     const vn::graphics::MaterialValues* const original_right = parts[1]->material();
     const auto click = [&](double x, double y) {
-        vn::window::MouseEvent press;
-        press.button  = vn::window::MouseButton::Left;
+        vn::windowing::MouseEvent press;
+        press.button  = vn::windowing::MouseButton::Left;
         press.x       = x;
         press.y       = y;
         press.pressed = true;
         scene_view->pushEvent(press);
-        vn::window::MouseEvent release = press;
+        vn::windowing::MouseEvent release = press;
         release.pressed                = false;
         scene_view->pushEvent(release);
     };
@@ -936,13 +936,13 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     EXPECT_FALSE(view->selectedNode().has_value()) << "一开始没有选中任何东西";
 
     const auto click = [&](double x, double y) {
-        vn::window::MouseEvent press;
-        press.button  = vn::window::MouseButton::Left;
+        vn::windowing::MouseEvent press;
+        press.button  = vn::windowing::MouseButton::Left;
         press.x       = x;
         press.y       = y;
         press.pressed = true;
         scene_view->pushEvent(press);
-        vn::window::MouseEvent release = press;
+        vn::windowing::MouseEvent release = press;
         release.pressed                = false;
         scene_view->pushEvent(release);
     };
@@ -968,15 +968,15 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     //    中间那几个移动事件原样转发给内层轨道操纵器 ⇒ 相机确实动了（拾取那一半没有把导航吃掉）。
     const vn::math::Vec3d eye_before = camera->eye();
     {
-        vn::window::MouseEvent press;
-        press.button  = vn::window::MouseButton::Left;
+        vn::windowing::MouseEvent press;
+        press.button  = vn::windowing::MouseButton::Left;
         press.x       = 200.0;
         press.y       = 200.0;
         press.pressed = true;
         scene_view->pushEvent(press);
 
-        vn::window::MouseEvent move = press;
-        move.button                 = vn::window::MouseButton::None;
+        vn::windowing::MouseEvent move = press;
+        move.button                 = vn::windowing::MouseButton::None;
         move.pressed                = false;
         move.x                      = 230.0;
         move.y                      = 240.0;
@@ -985,8 +985,8 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
         move.y = 240.0;
         scene_view->pushEvent(move);
 
-        vn::window::MouseEvent release = move;
-        release.button                 = vn::window::MouseButton::Left;
+        vn::windowing::MouseEvent release = move;
+        release.button                 = vn::windowing::MouseButton::Left;
         scene_view->pushEvent(release);
     }
     EXPECT_NE(camera->eye().x, eye_before.x) << "拖拽仍然是转相机（事件转发给了轨道操纵器）";
@@ -1035,34 +1035,34 @@ TEST(MeshStudioTest, CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick)
     camera->setAspect(1.0);
     scene_view->resize(400, 400, 1.0);
 
-    const auto click = [&](double x, double y, vn::window::ModifierKey modifiers) {
-        vn::window::MouseEvent press;
-        press.button    = vn::window::MouseButton::Left;
+    const auto click = [&](double x, double y, vn::windowing::ModifierKey modifiers) {
+        vn::windowing::MouseEvent press;
+        press.button    = vn::windowing::MouseButton::Left;
         press.modifiers = modifiers;
         press.x         = x;
         press.y         = y;
         press.pressed   = true;
         scene_view->pushEvent(press);
-        vn::window::MouseEvent release = press;
+        vn::windowing::MouseEvent release = press;
         release.pressed                = false;
         scene_view->pushEvent(release);
     };
 
     // A plain click first selects the whole part; Control+click then replaces that with one triangle.
-    click(200.0, 200.0, vn::window::ModifierKey::None);
+    click(200.0, 200.0, vn::windowing::ModifierKey::None);
     ASSERT_TRUE(view->selectedNode().has_value());
 
-    click(200.0, 200.0, vn::window::ModifierKey::Control);
+    click(200.0, 200.0, vn::windowing::ModifierKey::Control);
     ASSERT_EQ(view->selectedTriangles().size(), 1u);
     EXPECT_EQ(view->selectedTriangles()[0].entry, 0u);
     EXPECT_FALSE(view->selectedNode().has_value()) << "a triangle selection clears the part selection";
 
     // The second Control+click must toggle the SAME triangle off: the highlight overlay is excluded from the pick.
-    click(200.0, 200.0, vn::window::ModifierKey::Control);
+    click(200.0, 200.0, vn::windowing::ModifierKey::Control);
     EXPECT_TRUE(view->selectedTriangles().empty()) << "the overlay must not steal the hit";
 
     // And a plain click still selects the part, leaving no triangle selected.
-    click(200.0, 200.0, vn::window::ModifierKey::None);
+    click(200.0, 200.0, vn::windowing::ModifierKey::None);
     ASSERT_TRUE(view->selectedNode().has_value());
     EXPECT_TRUE(view->selectedTriangles().empty());
 }
@@ -1096,8 +1096,8 @@ TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
     first_scene->resize(400, 400, 1.0);
 
     const auto press = [](double x, double y) {
-        vn::window::MouseEvent event;
-        event.button  = vn::window::MouseButton::Left;
+        vn::windowing::MouseEvent event;
+        event.button  = vn::windowing::MouseButton::Left;
         event.x       = x;
         event.y       = y;
         event.pressed = true;
@@ -1124,7 +1124,7 @@ TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
     // 切回来：那条路由没有被那次取消弄坏 —— 按一下再松开，选择照旧。
     ASSERT_TRUE(documents.setCurrent(first));
     first_scene->pushEvent(press(200.0, 200.0));
-    vn::window::MouseEvent release = press(200.0, 200.0);
+    vn::windowing::MouseEvent release = press(200.0, 200.0);
     release.pressed                = false;
     first_scene->pushEvent(release);
     EXPECT_TRUE(first_view->selectedNode().has_value()) << "切换文档之后，旧视图的点击仍然有效";

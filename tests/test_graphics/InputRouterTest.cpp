@@ -5,8 +5,8 @@
 #include <vector>
 
 #include <vine/math/Vector2.hpp>
-#include <vine/window/InputEvent.hpp>
-#include <vine/window/KeyCode.hpp>
+#include <vine/windowing/InputEvent.hpp>
+#include <vine/windowing/KeyCode.hpp>
 
 #include <vine/graphics/CameraManipulator.hpp>
 #include <vine/graphics/InputRouter.hpp>
@@ -16,10 +16,10 @@
 namespace
 {
 
-using vn::window::KeyCode;
-using vn::window::ModifierKey;
-using vn::window::MouseButton;
-using vn::window::MouseEvent;
+using vn::windowing::KeyCode;
+using vn::windowing::ModifierKey;
+using vn::windowing::MouseButton;
+using vn::windowing::MouseEvent;
 
 /// A press of a button at a pixel.
 MouseEvent pressAt(double x, double y, MouseButton button = MouseButton::Left, ModifierKey modifiers = ModifierKey::None)
@@ -54,9 +54,9 @@ MouseEvent releaseAt(double x, double y, MouseButton button = MouseButton::Left)
 }
 
 /// A key press of @p code.
-vn::window::KeyEvent keyDown(KeyCode code)
+vn::windowing::KeyEvent keyDown(KeyCode code)
 {
-    vn::window::KeyEvent event;
+    vn::windowing::KeyEvent event;
     event.code    = code;
     event.pressed = true;
     return event;
@@ -92,22 +92,22 @@ class RecordingManipulator final : public vn::graphics::CameraManipulator {
         releases.emplace_back(event.x, event.y);
     }
 
-    void onScroll(const vn::window::ScrollEvent& event) override
+    void onScroll(const vn::windowing::ScrollEvent& event) override
     {
         scroll_delta += event.deltaY;
     }
 
-    void onKeyDown(const vn::window::KeyEvent& event) override
+    void onKeyDown(const vn::windowing::KeyEvent& event) override
     {
         keys_down.push_back(event.code);
     }
 
-    void onKeyUp(const vn::window::KeyEvent& event) override
+    void onKeyUp(const vn::windowing::KeyEvent& event) override
     {
         keys_up.push_back(event.code);
     }
 
-    void onResize(const vn::window::ResizeEvent& event) override
+    void onResize(const vn::windowing::ResizeEvent& event) override
     {
         resizes.emplace_back(event.width, event.height);
     }
@@ -158,12 +158,12 @@ class RecordingTool final : public vn::graphics::Tool {
         releases.emplace_back(event.x, event.y);
     }
 
-    void onScroll(const vn::window::ScrollEvent& event) override
+    void onScroll(const vn::windowing::ScrollEvent& event) override
     {
         scrolls += event.deltaY;
     }
 
-    bool onKey(const vn::window::KeyEvent& event) override
+    bool onKey(const vn::windowing::KeyEvent& event) override
     {
         keys.push_back(event.code);
         return consumes_keys;
@@ -438,7 +438,7 @@ TEST(InputRouterTest, ACapturedGestureOwnsTheWheel)
     RecordingTool                tool(vn::graphics::Tool::Claim::OnPress);
     NullContext                  context;
     vn::graphics::InputRouter    router(&manipulator);
-    vn::window::ScrollEvent      wheel;
+    vn::windowing::ScrollEvent      wheel;
     wheel.deltaY = 2.0;
 
     router.activateTool(&tool, &context);
