@@ -44,6 +44,11 @@
 # The two modes differ in what they PUBLISH, not in what they are: the same glob, alias, export macro, compile options
 # and header install serve both. The one silent direction - a library under src/apps/ with no product root open, which
 # would ship as a framework module - is refused here, where the path is known.
+#
+# What a module's directory MEANS (sdk/ = interface, include/ = internal, src/ = implementation, *.rc = resources) is
+# stated once in VineModuleHelper.cmake, because vn_add_plugin() builds an image from the same shape.
+include("${CMAKE_CURRENT_LIST_DIR}/VineModuleHelper.cmake")
+
 function(vn_add_library target_name_var short_name)
     cmake_parse_arguments(ARG "" "OBJECT_TARGET" "" ${ARGN})
     set(has_object_set FALSE)
@@ -55,31 +60,15 @@ function(vn_add_library target_name_var short_name)
             set(has_object_set TRUE)
         endif()
     endif()
-    # CMAKE_SOURCE_DIR顶级当前CMakeLists.txt文件所在目录
-    # CMAKE_CURRENT_SOURCE_DIR 当前CMakeLists.txt所在目录
-    # file(RELATIVE_PATH src_rel_dir ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
-    # # SDK头文件所在目录
-    # set(sdk_inc_root_dir ${CMAKE_SOURCE_DIR}/include)
-    # set(sdk_dir ${sdk_inc_root_dir}/${src_rel_dir})
+    # The module's roles, their globs and their include roots are stated once in VineModuleHelper.cmake (and read by
+    # vn_add_plugin too), so the interface cannot be globbed differently by the two helpers.
+    _vn_module_sources(module)
+    set(src_file_list "${module_SOURCES}")
+    set(module_file_list ${module_SDK_HEADERS} ${module_INTERNAL_HEADERS}
+        ${module_PRIVATE_HEADERS} ${module_SOURCES} ${module_RESOURCES})
 
-    set(sdk_dir "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
-    set(inc_dir "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    set(src_dir "${CMAKE_CURRENT_SOURCE_DIR}/src")
-
-    # SDK头文件
-    file(GLOB_RECURSE sdk_file_list ${sdk_dir}/*.hpp ${sdk_dir}/*.h)
-    # 头文件
-    file(GLOB_RECURSE header_file_list LIST_DIRECTORIES false ${inc_dir}/*.h ${inc_dir}/*.hh ${inc_dir}/*.hxx ${inc_dir}/*.hpp)
-    # CPP文件
-    file(GLOB_RECURSE src_file_list LIST_DIRECTORIES false ${src_dir}/*.c ${src_dir}/*.cc ${src_dir}/*.cpp ${src_dir}/*.cxx)
-    # 资源文件
-    file(GLOB_RECURSE rc_file_list LIST_DIRECTORIES false *.rc *.qrc)
-    # 目标名称
     set(shared_target ${short_name})
-    # 目标别名
     set(target_alias ${VN_SHARED_LIBRARY_PREFIX}::${short_name})
-    # 库文件名称
-    set(lib_file_name $<$<PLATFORM_ID:Linux>:lib>${VN_SHARED_LIBRARY_PREFIX}${short_name})
 
     # ONE FUNCTION, TWO PUBLISH MODES: the scope decides (see the note above). VN_PRODUCT_ID is stated once, by
     # vn_begin_product, in the product root's directory, and every subdirectory inherits it - so the tree answers
@@ -97,14 +86,14 @@ function(vn_add_library target_name_var short_name)
             "(vn_begin_product); without VN_PRODUCT_ID this library would join VineTargets and ship as a framework module")
     endif()
 
-    # 创建目标
+    # The image(s), from the lists the module's directory stated above.
     if(src_file_list)
         set(object_set "")
         set(compiling_target ${shared_target})
         if(has_object_set)
             # THE SOURCES ARE THE MODULE'S OBJECTS; THE SHARED LIBRARY IS ONE IMAGE OF THEM (see the note above).
             set(object_set ${short_name}Objects)
-            add_library(${object_set} OBJECT ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})
+            add_library(${object_set} OBJECT ${module_file_list})
             # PIC is not implied for an object set (a shared library would imply it for its own compilation), and
             # these objects go into one: a non-PIC object with a local-exec TLS reference cannot be linked into a
             # shared object at all.
@@ -115,7 +104,7 @@ function(vn_add_library target_name_var short_name)
             target_link_libraries(${shared_target} PRIVATE ${object_set})
             set(compiling_target ${object_set})
         else()
-            add_library(${shared_target} SHARED ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})
+            add_library(${shared_target} SHARED ${module_file_list})
         endif()
     else()
         if(has_object_set)
@@ -124,7 +113,7 @@ function(vn_add_library target_name_var short_name)
         endif()
         set(object_set "")
         set(compiling_target "")
-        add_library(${shared_target} INTERFACE ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})
+        add_library(${shared_target} INTERFACE ${module_file_list})
     endif()
 
     # The compile options (the MSVC set and the enum-switch warning) are stated once in vn_compile_options, not once
@@ -132,11 +121,14 @@ function(vn_add_library target_name_var short_name)
     if(src_file_list)
         vn_compile_options(${compiling_target})
     endif()
-    # 设置目标别名，仅影响build阶段，不影响install
+    # The alias is the BUILD-TREE name (`vn::Core`); the installed package defines the same spelling from the export
+    # set, so a consumer writes one name before and after installation.
     add_library(${target_alias} ALIAS ${shared_target})
-    # 设置输出文件名
-    set_target_properties(${shared_target} PROPERTIES OUTPUT_NAME ${lib_file_name})
-    # 设置输出分组：按 src 下一级目录自动归组（src/base/logging -> vine/base）
+    # The NAME is the framework prefix plus the short name; the PREFIX is the platform's (`lib` on Unix, none on
+    # Windows) and is CMake's own. Spelling the prefix here as well is how a macOS build ends up with
+    # `vnCore.dylib` beside every other module's `libvn*.dylib`.
+    set_target_properties(${shared_target} PROPERTIES OUTPUT_NAME ${VN_SHARED_LIBRARY_PREFIX}${short_name})
+    # The solution folder follows the module's own place in the tree: src/base/logging -> vine/base.
     set(target_folder "vine")
     if(NOT src_rel_dir STREQUAL "" AND NOT src_rel_dir MATCHES "^[.][.]/")
         string(REPLACE "/" ";" src_rel_parts "${src_rel_dir}")
@@ -160,44 +152,27 @@ function(vn_add_library target_name_var short_name)
         set_target_properties(${shared_target} PROPERTIES VN_LIBRARY_SCOPE framework)
     endif()
 
-    set_target_properties(${shared_target} PROPERTIES PREFIX "")
-    # 设置源文件分组
-    source_group(TREE ${sdk_dir} PREFIX sdk FILES ${sdk_file_list})
-    source_group(TREE ${inc_dir} PREFIX headers FILES ${header_file_list})
-    source_group(TREE ${src_dir} PREFIX src FILES ${src_file_list})
-    # source_group(res FILES ${rc_file_list})
-
+    # The module's export macro selects VN_EXPORT while this image is compiled and VN_IMPORT for every consumer.
     string(TOUPPER VN_${short_name}_LIB lib_compile_def)
 
     if(src_file_list)
-        # PRIVATE   仅作用与目标自身
-        # PUBLIC    同时作用于目标自身与依赖该目标的目标
-        # INTERFACE 仅作用于依赖该目标的目标
         target_compile_definitions(${compiling_target} PRIVATE ${lib_compile_def})
-        target_include_directories(${compiling_target}
-            PUBLIC
-            "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-            "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk>")
+        _vn_module_interface(${compiling_target} PUBLIC)
+        _vn_module_private_includes(${compiling_target})
         if(object_set)
-            # The shell states the same build-tree roots for its consumers, because it does not compile and so
-            # cannot forward the object set's requirements (its link to them is PRIVATE).
-            target_include_directories(${shared_target}
-                PUBLIC
-                "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-                "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk>")
+            # The shell states the interface for its consumers: it does not compile, so it cannot forward the object
+            # set's own requirements (its link to them is PRIVATE).
+            _vn_module_interface(${shared_target} PUBLIC)
         endif()
-        target_include_directories(${shared_target} PUBLIC "$<INSTALL_INTERFACE:include>")
-
+        target_include_directories(${shared_target} PUBLIC "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     else()
-        target_include_directories(${shared_target}
-            INTERFACE
-            "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk>"
-            "$<INSTALL_INTERFACE:include>")
+        _vn_module_interface(${shared_target} INTERFACE)
+        target_include_directories(${shared_target} INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     endif()
 
 
     if("${target_name_var}" STREQUAL "")
-        message(SEND_ERROR "输出的目标名称变量名不能为空")
+        message(SEND_ERROR "vn_add_library(${short_name}): the variable that receives the target name is empty")
     else()
         set(${target_name_var} ${shared_target} PARENT_SCOPE)
     endif()
@@ -213,20 +188,12 @@ function(vn_add_library target_name_var short_name)
     endif()
 
 
-    # string(TOLOWER ${short_name} ShortName_lowercase)
-    # string(TOLOWER ${CMAKE_PROJECT_NAME} proj_name_lowercase)
+    # The SDK headers are the module's installed promise: <prefix>/<includedir>/vine/<module>/..., stated relative to
+    # the prefix so --prefix and DESTDIR both work.
+    if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
+        install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/sdk/" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    endif()
 
-    # 安装头文件（相对路径，尊重 CMAKE_INSTALL_PREFIX / --prefix）
-    install(DIRECTORY ${sdk_dir}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-    # message(----------${sdk_dir})
-    # message(----------${CMAKE_INSTALL_PREFIX}/include/${src_rel_dir})
-    # foreach(sdk_file ${sdk_file_list})
-    #     get_filename_component(sdk_file_dir ${sdk_file} DIRECTORY)
-    #     file(RELATIVE_PATH sdk_file_rel_dir ${sdk_inc_root_dir} ${sdk_file_dir})
-    #     install(FILES ${sdk_file} DESTINATION ${CMAKE_INSTALL_PREFIX}/include/${sdk_file_rel_dir})
-    # endforeach()
-
-    # 安装目标文件
     if(is_product_library)
         # The PRODUCT's export set, not this library's: _vn_finish_product_package() publishes `<product>Targets` as
         # one package at the end of the product root. NOT appended to VN_SDK_EXPORTED_TARGETS - that set is the
@@ -277,14 +244,14 @@ endfunction()
 
 # _vn_check_module_images(shared_target object_target) — the one thing a caller can forget.
 #
-# The object set is what COMPILES the module, so every compile definition, compile option and link library the
-# shared image states for itself must also be stated on the object set. A missing INCLUDE directory or link library
-# fails loudly in the build; a definition that only changes an `#ifdef` path does not fail at all - the shell carries
-# it, compiles nothing, and the image that compiles was built without it. This runs at the end of the caller's
-# directory, where both images are configured.
+# The object set is what COMPILES the module, so every compile definition, compile option, include directory and link
+# library the shared image states for itself must also be stated on the object set. A missing LINK library or
+# INCLUDE directory is the silent half: the shell still builds (it compiles nothing) and its consumers then miss what
+# the objects never applied - and a definition that only changes an `#ifdef` path does not fail at all. This runs at the
+# end of the caller's directory, where both images are configured.
 function(_vn_check_module_images shared_target object_target)
     set(missing "")
-    foreach(property COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES)
+    foreach(property COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES LINK_LIBRARIES)
         get_target_property(stated ${shared_target} ${property})
         get_target_property(carried ${object_target} ${property})
         if("${stated}" STREQUAL "${property}-NOTFOUND")
@@ -296,6 +263,10 @@ function(_vn_check_module_images shared_target object_target)
         if(property STREQUAL "LINK_LIBRARIES")
             # How the image is MADE (the shell links the objects), not a dependency to mirror.
             list(REMOVE_ITEM stated ${object_target})
+        elseif(property STREQUAL "INCLUDE_DIRECTORIES")
+            # An INSTALL_INTERFACE directory belongs to the EXPORTED image; the object set is build-tree only and must
+            # not carry one. What compilation reads - the BUILD_INTERFACE spellings and plain paths - is compared.
+            list(FILTER stated EXCLUDE REGEX "^\\$<INSTALL_INTERFACE:")
         endif()
         foreach(item IN LISTS stated)
             if(NOT item IN_LIST carried)

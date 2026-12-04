@@ -40,7 +40,7 @@ vn_use_embedded_shaders(${GRAPHICS_OBJECTS} OUTPUT vine/graphics/EmbeddedShaders
 #                          timeline, retirement, readback, the format/compatibility keys, the target plan
 #                          and the refusal draft). What only one backend needs lives in that backend.
 #   src/…                  what only this DLL uses: implementations, plus private headers sitting NEXT
-#                          TO their .cpp (the appfw convention, included with "..."). Those are on no
+#                          TO their .cpp (the appfw convention, included with "..."). src/ is a PRIVATE
 #                          include root, so nothing outside this module can include them at all.
 #
 # The division is a RULE about the export table, not about who reads a header: the module's own test reads src/ and

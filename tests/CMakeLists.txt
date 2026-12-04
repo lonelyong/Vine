@@ -32,18 +32,16 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})  # TestGeometryBuilders.hpp, sh
 link_directories(${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/$<$<CONFIG:Debug>:Debug>$<$<CONFIG:Release>:Release>)
 link_libraries(gtest gtest_main)
 
-# MSVC options for the project's own test targets. Placed after the gtest
-# FetchContent so the fetched gtest does not inherit them (see vn_add_library).
-# /bigobj is required because an optimized build emits far more sections per
-# object than a debug one: tests/test_graphics/GraphicsTest.cpp is a ~650 KB
-# translation unit and fails RelWithDebInfo/MinSizeRel with C1128 otherwise.
+# The test tree's own extra: a big translation unit (GraphicsTest.cpp is ~650 KB) overflows MSVC's object section table
+# in an optimized build and needs /bigobj. Everything else MSVC needs is the shared policy below - it used to be
+# restated here, which is the copy vn_directory_compile_options() exists to remove.
 if(MSVC)
-    add_compile_options(/utf-8 /EHsc /Zc:preprocessor /Zc:__cplusplus /bigobj)
+    add_compile_options(/bigobj)
 endif()
 
-# The enum-switch warning the library, plugin and product targets get through vn_compile_options, applied to this
-# directory's own targets (they are added with plain add_library / add_executable): the same list, one scope further out
-# (review 42 F1). It is the compiler enforcement point the SDK's closed-set mappings name.
+# The options every target built from this repository's own sources gets, including the enum-switch warning the SDK's
+# closed-set mappings are enforced by (see vn_compile_options). One scope out, because this directory's targets are
+# added with plain add_library / add_executable (review 42 F1).
 vn_directory_compile_options()
 
 add_subdirectory(test_math)

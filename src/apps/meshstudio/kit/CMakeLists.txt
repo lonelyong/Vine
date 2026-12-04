@@ -1,11 +1,14 @@
 # The kit: the product's mesh algorithms, compiled once and linked by the content plugin, both front ends and the
 # suites - and the product's SDK: a third-party plugin compiles against `sdk/` and links `vn::MeshStudioKit` through
-# `find_package(MeshStudioKit)`.
+# `find_package(MeshStudio)`.
 #
 # vn_add_library() reads the publish scope from the directory: this one is inside the product root that
-# vn_begin_product(meshstudio) opened, so the image is marked VN_HOST_SHIPPED (the host carries it, so vn_add_plugin
-# gives the plugin no private copy) and the target is published as its own package instead of joining VineTargets.
-# Framework modules keep the other half of that rule; both halves are stated once in cmake/VineLibraryHelper.cmake.
+# vn_begin_product(meshstudio PACKAGE MeshStudio) opened, so the image is marked VN_HOST_SHIPPED (the host carries it,
+# so vn_add_plugin gives the plugin no private copy) and the target joins the product's export set
+# (`MeshStudioTargets`) instead of VineTargets. The product root finishes that package at its own end, so a second
+# library in this subtree arrives in the same package rather than a package of its own.
+# Framework modules keep the other half of that rule; the two halves are stated once in
+# cmake/VineLibraryHelper.cmake and cmake/VineProductHelper.cmake.
 #
 # sdk/ is the installed API (what an out-of-tree consumer compiles against, and what check_public_docs and
 # check_header_symbols read, so the headers' documentation is checked rather than remembered); src/ is the

@@ -39,6 +39,11 @@
 # Linux installs them at the prefix root (plugins/vine, sibling of bin/). The `vine` level is the framework's own
 # subdirectory of the plugin container: on Windows `windeployqt` deploys Qt's plugins into <exe>/plugins/<category>,
 # so the container is shared. A product root is the subdirectory named after its id below that framework root.
+#
+# What a module's directory MEANS (sdk/ = interface, include/ = internal, src/ = implementation, *.rc = resources) is
+# stated once in VineModuleHelper.cmake; this helper reads it the same way vn_add_library() does.
+include("${CMAKE_CURRENT_LIST_DIR}/VineModuleHelper.cmake")
+
 # _vn_deploy_private_files(<target> <short_name> <build dir> <install dir> <no_install> <targets> <files>)
 #
 # Deploys the files a plugin owns into its private directory, in the build tree and (unless NO_INSTALL) on install.
@@ -92,16 +97,32 @@ function(_vn_deploy_private_files target_name short_name private_dir install_dir
     endif()
 
     foreach(dep IN LISTS private_targets)
-        if(dep IN_LIST vn_sdk_targets)
-            message(FATAL_ERROR
-                "vn_add_plugin(${short_name}): '${dep}' is part of the SDK export set; a plugin uses the host's copy "
-                "and never deploys its own (a second vn::Appfw would fork the process's command registry and plugin "
-                "manager)")
-        endif()
         if(NOT TARGET "${dep}")
             message(FATAL_ERROR "vn_add_plugin(${short_name}): PRIVATE_TARGETS names '${dep}', which is not a target")
         endif()
-        list(APPEND deploy_targets "${dep}")
+        get_target_property(dep_aliased "${dep}" ALIASED_TARGET)
+        set(dep_real "${dep}")
+        if(dep_aliased)
+            set(dep_real "${dep_aliased}")
+        endif()
+        get_target_property(dep_imported "${dep_real}" IMPORTED)
+        get_target_property(dep_type "${dep_real}" TYPE)
+        get_target_property(dep_host_shipped "${dep_real}" VN_HOST_SHIPPED)
+        # The SAME question the automatic pass asks: does the host already ship this image? An SDK-exported target and a
+        # product library marked VN_HOST_SHIPPED are both installed in the host's own lib/, so a copy beside the plugin
+        # would satisfy its imports from the copy and fork the process's registries (appfw-plugin-system.md D8).
+        if(dep_real IN_LIST vn_sdk_targets OR dep_host_shipped)
+            message(FATAL_ERROR
+                "vn_add_plugin(${short_name}): '${dep}' is already shipped by the host (the SDK export set or a "
+                "VN_HOST_SHIPPED product library); a plugin uses the host's copy and never deploys its own (a second "
+                "vn::Appfw would fork the process's command registry and plugin manager)")
+        endif()
+        if(dep_imported OR NOT dep_type MATCHES "^(SHARED|MODULE)_LIBRARY$")
+            message(FATAL_ERROR
+                "vn_add_plugin(${short_name}): PRIVATE_TARGETS names '${dep}', which is not a SHARED/MODULE library "
+                "built in this tree; only an image the loader can open beside the plugin can be deployed")
+        endif()
+        list(APPEND deploy_targets "${dep_real}")
     endforeach()
     list(REMOVE_DUPLICATES deploy_targets)
 
@@ -188,21 +209,11 @@ function(vn_add_plugin target_name_var short_name)
     endif()
     set_property(GLOBAL APPEND PROPERTY VN_PLUGIN_SHORT_NAMES ${short_name})
 
-    set(sdk_dir "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
-    set(inc_dir "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    set(src_dir "${CMAKE_CURRENT_SOURCE_DIR}/src")
-
-    # SDK headers
-    file(GLOB_RECURSE sdk_file_list ${sdk_dir}/*.hpp ${sdk_dir}/*.h)
-    # Headers (include dir only)
-    file(GLOB_RECURSE header_file_list LIST_DIRECTORIES false
-        ${inc_dir}/*.h ${inc_dir}/*.hh ${inc_dir}/*.hxx ${inc_dir}/*.hpp)
-    # CPP + headers under src
-    file(GLOB_RECURSE src_file_list LIST_DIRECTORIES false
-        ${src_dir}/*.c ${src_dir}/*.cc ${src_dir}/*.cpp ${src_dir}/*.cxx
-        ${src_dir}/*.h ${src_dir}/*.hh ${src_dir}/*.hxx ${src_dir}/*.hpp)
-    # Resource files
-    file(GLOB_RECURSE rc_file_list LIST_DIRECTORIES false *.rc *.qrc)
+    # The module's roles, their globs and their include roots are stated once in VineModuleHelper.cmake (vn_add_library
+    # reads the same), so a plugin and a library cannot disagree about where their interface ends.
+    _vn_module_sources(module)
+    set(module_file_list ${module_SDK_HEADERS} ${module_INTERNAL_HEADERS}
+        ${module_PRIVATE_HEADERS} ${module_SOURCES} ${module_RESOURCES})
 
     # The target is `<VN_PLUGIN_TARGET_PREFIX><short_name>`, never the short name itself. A front end's executable is
     # named after the product id or NAME (`bin/meshstudio`), and the ninja generator publishes a file alias for every
@@ -214,7 +225,7 @@ function(vn_add_plugin target_name_var short_name)
     set(target_name "${VN_PLUGIN_TARGET_PREFIX}${short_name}")
 
     # MODULE: a loadable DLL that is not linked against (no import library).
-    add_library(${target_name} MODULE ${sdk_file_list} ${header_file_list} ${src_file_list} ${rc_file_list})
+    add_library(${target_name} MODULE ${module_file_list})
 
     vn_compile_options(${target_name})
 
@@ -261,11 +272,10 @@ function(vn_add_plugin target_name_var short_name)
         LIBRARY_OUTPUT_DIRECTORY "${plugin_output_dir}"
         ARCHIVE_OUTPUT_DIRECTORY "${plugin_output_dir}")
 
-    target_include_directories(${target_name}
-        PUBLIC
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk>"
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    # sdk/ is what another target would compile against (no plugin states one today); include/ and src/ are the plugin's
+    # own implementation roots. A MODULE is never linked, so the scope states intent, not propagation.
+    _vn_module_interface(${target_name} PUBLIC)
+    _vn_module_private_includes(${target_name})
 
     # A plugin lives one level DEEPER than the app's plugin container root: (<exe>/plugins/vine on Windows,
     # <prefix>/plugins/vine on Linux), so the project-wide RPATH ($ORIGIN;$ORIGIN/../lib) names a directory that does not
@@ -296,10 +306,6 @@ function(vn_add_plugin target_name_var short_name)
     endif()
     cmake_language(EVAL CODE "cmake_language(DEFER CALL _vn_deploy_private_files\n        \"${target_name}\"\n        \"${short_name}\"\n        \"${plugin_output_dir}/${short_name}\"\n        \"${plugin_install_dir}/${short_name}\"\n        \"${ARG_NO_INSTALL}\"\n        \"${_vn_priv_targets}\"\n        \"${_vn_priv_files}\")")
 
-    source_group(TREE ${sdk_dir} PREFIX sdk FILES ${sdk_file_list})
-    source_group(TREE ${inc_dir} PREFIX headers FILES ${header_file_list})
-    source_group(TREE ${src_dir} PREFIX src FILES ${src_file_list})
-
     if(NOT "${target_name_var}" STREQUAL "")
         set(${target_name_var} ${target_name} PARENT_SCOPE)
     endif()
@@ -323,5 +329,5 @@ function(vn_add_plugin target_name_var short_name)
         # the plugin's private files are installed by _vn_deploy_private_files(), same relative path as in the build tree
     endif()
 
-    message(--------AddPlugin:${target_name})
+    message("--------AddPlugin:${target_name}")
 endfunction()

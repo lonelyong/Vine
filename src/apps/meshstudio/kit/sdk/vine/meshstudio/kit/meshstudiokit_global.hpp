@@ -19,7 +19,7 @@
  *   (`OperationResult`, `SimplifyOptions`, `NormalsOptions`, `ConvertOptions`, `ModelBounds`, `TriangleRef`,
  *   `MergeOptions`, `MergeResult`) or an enum's width (`MergeScope`, whose `std::uint8_t` is part of the layout).
  *   Adding a function does not bump it: an old plugin never calls one it does not know.
- * - The package's `MeshStudioKitConfigVersion.cmake` refuses a mismatched major at configure time; this number is
+ * - The package's `MeshStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number is
  *   what states the binary contract a plugin and its host share, the role `VN_APPFW_PLUGIN_ABI_VERSION` plays for a
  *   content plugin.
  */

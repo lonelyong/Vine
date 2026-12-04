@@ -93,7 +93,7 @@ backlog `M3`.
   the same batch (the `check_ai_docs` gate names each one); three `test_gui` includes change from
   `<vine/meshstudio/ModelDocument.hpp>` to `"ModelDocument.hpp"`; `MeshStudioCore` is installed no longer and the
   stale `libMeshStudioCored.so` in an existing install tree is deleted by hand.
-- Bad / cost: a consumer now needs two packages found (`Vine` for `vn::Models` / `vn::MeshIO`, `MeshStudioKit` for the
+- Bad / cost: a consumer now needs two packages found (`Vine` for `vn::Models` / `vn::MeshIO`, `MeshStudio` for the
   kit), and the ABI number is a promise the product has to keep - it is bumped by a signature change, not by a
   release. The product's headers share `<prefix>/include/` with the framework's; a product remove/rename therefore
   has to clean them.
@@ -116,8 +116,9 @@ backlog `M3`.
   `@brief` states the layering rule (`no document, no command, no view`) and that the headers are the SDK.
 - `src/apps/meshstudio/kit/sdk/vine/meshstudio/kit/meshstudiokit_global.hpp` - the export macro and
   `VN_MESHSTUDIOKIT_ABI_VERSION`.
-- `src/apps/meshstudio/kit/cmake/MeshStudioKitConfig.cmake.in` - the product package: it finds `Vine` first, then
-  includes `MeshStudioKitTargets.cmake`.
+- `cmake/VineProductConfig.cmake.in` - the template of a product's package config (named for what it is: the package's
+  own name is the product's choice): `find_dependency(Vine)` first, because the export file names `vn::Models` /
+  `vn::MeshIO`, then `<Package>Targets.cmake` and `check_required_components`.
 - `src/apps/meshstudio/kit/CMakeLists.txt` - two statements: `vn_add_library(MESHSTUDIOKIT_TARGET_NAME MeshStudioKit)`
   and the link line; the scope, the header install, the export set and the package come from the helper.
 - `cmake/VineProductHelper.cmake` - `vn_begin_product(<id> PACKAGE <Name>)` owns the product package: it records the
@@ -126,8 +127,6 @@ backlog `M3`.
 - `cmake/VineLibraryHelper.cmake` - one function, two publish modes: the scope comes from the directory, the silent
   direction (under `src/apps/` without `VN_PRODUCT_ID`) is a configure error, and the scope is stated as a target
   property (`VN_HOST_SHIPPED`, `VN_LIBRARY_SCOPE`, `VN_PACKAGE_NAME`). A product library only joins `<product>Targets`.
-- `cmake/VineProductLibraryConfig.cmake.in` - the generated product config: `find_dependency(Vine)`, then
-  `<Package>Targets.cmake`.
 - `src/apps/meshstudio/plugins/meshstudio/src/ModelDocument.hpp` - the document type in its new home, still
   header-only and still including no kit header.
 - Consumers that moved: `MeshFileOpener.hpp`, `ModelRenderView.hpp`, `StructurePanel.hpp`, `ModelInfoPanel.hpp`,

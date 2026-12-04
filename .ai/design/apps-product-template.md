@@ -392,6 +392,13 @@ src/apps/<id>/
 | `vn_add_product` | builds GUI or console front end from the inherited id | subsystem, executable name, install rule |
 | `vn_add_plugin` | builds and installs a content plugin; returns the target `vn_plugin_<short_name>` | product root inherited from `vn_begin_product`; the module file keeps `<short_name>` |
 
+A module directory means the same thing for a library and for a plugin, and `cmake/VineModuleHelper.cmake` is where
+that is stated once: `sdk/` is the interface (PUBLIC include root, installed, and the file set the documentation gates
+read), `include/` and `src/` are the implementation's own PRIVATE include roots (never installed - a plugin's
+`<vine/backend_vk/internal/...>` lives in `include/`), and `*.rc` / `*.qrc` are its resources. `vn_add_library` and
+`vn_add_plugin` read the same globs and state the same roots, so the two cannot disagree about where a module's
+interface ends; they differ only in what they PUBLISH (an export set and an install rule).
+
 ### 4.3 The reference product's own interfaces
 
 The product-specific interfaces (`MeshStudioKit`, `MeshStudioPlugin`, `installMeshStudioRibbon`,

@@ -210,7 +210,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 ### 3.1.10 F10 Private dependency directory
 
-- **Behaviour**: `vn_add_plugin` owns the rule. It derives the plugin's private libraries from the link closure (SHARED/MODULE targets built in this tree, not in the SDK export set, not marked `VN_HOST_SHIPPED`), adds the ones named by `PRIVATE_TARGETS` and the data files named by `PRIVATE_FILES`, copies them into `<plugin root>/<short_name>/` in the build tree (`POST_BUILD`) and installs them into the same relative path. The module's RPATH gains `$ORIGIN/<short_name>`.
+- **Behaviour**: `vn_add_plugin` owns the rule. It derives the plugin's private libraries from the link closure (SHARED/MODULE targets built in this tree, not in the SDK export set, not marked `VN_HOST_SHIPPED`), adds the ones named by `PRIVATE_TARGETS` and the data files named by `PRIVATE_FILES`, copies them into `<plugin root>/<short_name>/` in the build tree (`POST_BUILD`) and installs them into the same relative path. The explicit list answers the same question the closure does, so it is checked the same way: a target in the SDK export set or marked `VN_HOST_SHIPPED`, an imported target, and one that is not SHARED/MODULE are refused instead of copied. The module's RPATH gains `$ORIGIN/<short_name>`.
 - **Constraints** (C12): a plugin root is scanned one level deep and only regular files with the plugin extension are plugins; `<root>/<short_name>/` is that plugin's private area and is never a discovery input. The module never moves into it.
 - **Requirements** (R10): a private file resolves without the process's library search path - ELF through the module's own RPATH, Windows through `AddDllDirectory` on `<module dir>/<stem>` - so an installed plugin works from a directory no other library knows about.
 - **Acceptance** (T11): `vntest_cli_product_plugin` (the fixture loads only when `libcli_private_dep` resolves from `plugins/vine/vntest/cli_product_fixture/`, and that library exists nowhere else in the tree).
@@ -334,7 +334,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 - How it fails: the plugin works from the build tree, where the library still sits in `lib/`, and stops loading once it is packaged or installed elsewhere; its metadata cannot even be read, so the listing shows it unavailable.
 - How to detect it: `vntest-cli --list-plugins` shows the fixture not `loaded`; `ldd <module>` on ELF reports "not found"; the plugin's own `PluginInfo` never reaches the host.
-- How to prevent it: link a private library from the plugin's own build and let `vn_add_plugin` deploy it (`PRIVATE_TARGETS` / `PRIVATE_FILES` for what the link closure cannot name), and mark a product-shipped library `VN_HOST_SHIPPED` so it is not copied. Never deploy a framework library: the helper refuses SDK-exported targets.
+- How to prevent it: link a private library from the plugin's own build and let `vn_add_plugin` deploy it (`PRIVATE_TARGETS` / `PRIVATE_FILES` for what the link closure cannot name), and mark a product-shipped library `VN_HOST_SHIPPED` so it is not copied. Never deploy a framework library or a host-shipped product library: the helper refuses an SDK-exported target and a `VN_HOST_SHIPPED` one in the automatic closure and in `PRIVATE_TARGETS` alike.
 
 ### 6.5 Reinstalling a plugin whose module is still mapped
 

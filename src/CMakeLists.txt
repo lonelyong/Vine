@@ -2,19 +2,9 @@
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# include_directories(
-#     "$<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>")
-
-if(WIN32)
-    #link_directories(${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/$<$<CONFIG:Debug>:Debug>$<$<CONFIG:Release>:Release>)
-endif()
-
-# set(CMAKE_SHARED_LIBRARY_PREFIX vn)
-# # Prefix all static libraries with 'vn'.
-# set(CMAKE_STATIC_LIBRARY_PREFIX vn)
-
-set(VN_SHARED_LIBRARY_PREFIX vn)
-
+# VN_SHARED_LIBRARY_PREFIX - the installed `vn::` namespace and the library file's base name - is stated in
+# cmake/VineModuleHelper.cmake, beside the two helpers that read it; the includes below pull it in. Stating it here
+# meant a helper included without this directory produced an alias with an empty namespace.
 include(VineLibraryHelper)
 include(VinePluginHelper)
 

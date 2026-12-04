@@ -39,6 +39,12 @@
 # `<prefix><short_name>`; a product id or a front-end NAME may not start with it, because the executable file would then
 # carry the same spelling and ninja's output alias would shadow the plugin target. One definition, two rules that must
 # agree - the creator and the refusal read the same string (apps-product-template.md 2.10).
+#
+# VineModuleHelper.cmake states VN_SHARED_LIBRARY_PREFIX, which _vn_finish_product_package() uses as the export set's
+# NAMESPACE: a product's package exports its libraries under the same `vn::` namespace the framework uses, so it is read
+# from the one file that owns it rather than from whatever directory happened to be configured first.
+include("${CMAKE_CURRENT_LIST_DIR}/VineModuleHelper.cmake")
+
 set(VN_PLUGIN_TARGET_PREFIX "vn_plugin_")
 
 function(vn_begin_product product_id)
@@ -103,8 +109,11 @@ function(_vn_finish_product_package product_id package_name)
     set(_vn_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/${package_name}")
     set(VN_PACKAGE_NAME "${package_name}")
     set(VN_PACKAGE_TARGETS_FILE "${package_name}Targets.cmake")
+    # VineProductConfig.cmake.in is the template of a PRODUCT's package config, mirroring VineConfig.cmake.in for the
+    # framework. It cannot be named after the package: the package's name is the product's choice (@VN_PACKAGE_NAME@),
+    # so the file is named after the one thing that is fixed - this config belongs to a product.
     configure_package_config_file(
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/VineProductLibraryConfig.cmake.in"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/VineProductConfig.cmake.in"
         "${CMAKE_CURRENT_BINARY_DIR}/${package_name}Config.cmake"
         INSTALL_DESTINATION "${_vn_cmake_dir}")
     # The version follows the framework's release; the ABI a plugin actually binds to is the product's own
@@ -168,7 +177,7 @@ endmacro()
 #     vn_add_product(<target> GUI|CONSOLE [ID <product_id>] [NAME <executable>])
 #
 # @param target  The executable target, already created by add_executable() / qt_add_executable().
-# @param kind    GUI: a windowed product (WIN32_EXECUTABLE TRUE, a macOS bundle). CONSOLE: stdout/stderr stay attached on
+# @param kind    GUI: a windowed product (WIN32_EXECUTABLE TRUE). CONSOLE: stdout/stderr stay attached on
 #                Windows (WIN32_EXECUTABLE FALSE), which is the whole reason a console product exists.
 # @param ID      Optional product id, for a product whose root does not declare one (`vn_begin_product`): a single-file
 #                host, or an application built outside this tree. Inside a product root the id is inherited and this
@@ -250,11 +259,11 @@ function(vn_add_product target kind)
     # when the product declared no id - so "shared domain only" is the build's answer too, and a host that reads it
     # cannot disagree with the layout it was installed into (N12).
     target_compile_definitions(${target} PRIVATE "VN_PRODUCT_ID=\"${product_id}\"")
+    # The layout this helper installs is Windows' and Linux': one executable in bin/. A macOS .app is a second layout
+    # (a bundle around the binary and its own BUNDLE DESTINATION), and claiming MACOSX_BUNDLE without that rule states a
+    # layout the install step cannot place - the property is left unset instead, so the platform gets a plain executable.
     if(kind STREQUAL "GUI")
         set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
-        if(APPLE)
-            set_target_properties(${target} PROPERTIES MACOSX_BUNDLE TRUE)
-        endif()
     else()
         set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE FALSE)
     endif()
@@ -263,5 +272,5 @@ function(vn_add_product target kind)
     install(TARGETS ${target}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-    message(--------AddProduct:${target})
+    message("--------AddProduct:${target}")
 endfunction()

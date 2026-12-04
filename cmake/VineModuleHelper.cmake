@@ -1,0 +1,92 @@
+# VineModuleHelper — what a module's directory means, stated once for every helper that builds one.
+#
+# vn_add_library() and vn_add_plugin() build images from the same directory shape, and the shape is a rule, not a
+# convention each helper re-globs: a module's four roles are
+#
+#   sdk/      the INTERFACE. What a consumer compiles against: a PUBLIC include root, installed under
+#             <prefix>/<includedir>, and the file set check_public_docs / check_header_symbols judge. A header here is
+#             a promise; nothing else in the module is.
+#   include/  INTERNAL headers: a PRIVATE include root, never installed - reachable by this module's own translation
+#             units and by nothing outside it (a plugin's <vine/backend_vk/internal/...> lives here).
+#   src/      the IMPLEMENTATION: the translation units, plus private headers that may sit beside them. Also a PRIVATE
+#             include root, so a file in a subdirectory reaches one at the module's root with "...".
+#   *.rc / *.qrc   resources beside the CMakeLists, compiled into the same image.
+#
+# The two helpers differ in what they PUBLISH (an install rule, an export set), never in what they read from the
+# directory - which is why the globs and the include roots are here and not in either of them (G1).
+#
+# VN_SHARED_LIBRARY_PREFIX lives here because it is the framework's installed NAME: the alias `vn::<ShortName>`, the
+# export set's NAMESPACE and the library file's base name are one fact, so a helper, a package config and a consumer
+# cannot spell it three ways. It used to be set in src/CMakeLists.txt, one directory away from every reader, which
+# meant including a helper without that directory produced an alias with an empty namespace.
+include_guard(GLOBAL)
+
+if(NOT DEFINED VN_SHARED_LIBRARY_PREFIX)
+    set(VN_SHARED_LIBRARY_PREFIX "vn")
+endif()
+
+# _vn_module_sources(<prefix>)
+#
+# Globs this directory's roles and sets, in the caller's scope:
+#
+#   <prefix>_SDK_HEADERS      sdk/**/*.h, sdk/**/*.hpp
+#   <prefix>_INTERNAL_HEADERS include/**/*.h(hh|hxx|hpp)
+#   <prefix>_SOURCES          src/**/*.c(cc|cpp|cxx) - the list that decides whether the module compiles at all
+#   <prefix>_PRIVATE_HEADERS  src/**/*.h(hh|hxx|hpp)
+#   <prefix>_RESOURCES        *.rc, *.qrc beside this CMakeLists.txt
+#
+# Headers are part of the target's source list so an IDE shows them; a header is never compiled. The lists are also
+# grouped per role, so every module reads the same way in a generated project.
+#
+# A missing directory is not an error: a header-only module has no src/, a plugin has no sdk/. What is NOT allowed is
+# a module that states the same file through two roles, which cannot happen here because one function globs them all.
+function(_vn_module_sources prefix)
+    set(sdk_dir "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
+    set(include_dir "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    set(src_dir "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+    file(GLOB_RECURSE sdk_headers LIST_DIRECTORIES false ${sdk_dir}/*.h ${sdk_dir}/*.hpp)
+    file(GLOB_RECURSE internal_headers LIST_DIRECTORIES false
+        ${include_dir}/*.h ${include_dir}/*.hh ${include_dir}/*.hxx ${include_dir}/*.hpp)
+    file(GLOB_RECURSE sources LIST_DIRECTORIES false
+        ${src_dir}/*.c ${src_dir}/*.cc ${src_dir}/*.cpp ${src_dir}/*.cxx)
+    file(GLOB_RECURSE private_headers LIST_DIRECTORIES false
+        ${src_dir}/*.h ${src_dir}/*.hh ${src_dir}/*.hxx ${src_dir}/*.hpp)
+    file(GLOB_RECURSE resources LIST_DIRECTORIES false *.rc *.qrc)
+
+    set(${prefix}_SDK_HEADERS "${sdk_headers}" PARENT_SCOPE)
+    set(${prefix}_INTERNAL_HEADERS "${internal_headers}" PARENT_SCOPE)
+    set(${prefix}_SOURCES "${sources}" PARENT_SCOPE)
+    set(${prefix}_PRIVATE_HEADERS "${private_headers}" PARENT_SCOPE)
+    set(${prefix}_RESOURCES "${resources}" PARENT_SCOPE)
+
+    source_group(TREE ${sdk_dir} PREFIX sdk FILES ${sdk_headers})
+    source_group(TREE ${include_dir} PREFIX include FILES ${internal_headers})
+    source_group(TREE ${src_dir} PREFIX src FILES ${sources} ${private_headers})
+    source_group(res FILES ${resources})
+endfunction()
+
+# _vn_module_interface(<target> <scope>)
+#
+# States sdk/ as the module's interface. <scope> is PUBLIC for a target that compiles its own sources and INTERFACE
+# for a header-only module: CMake has one keyword per case and the caller knows which one it is.
+#
+# A module without sdk/ states no interface root; it is an implementation with no SDK, which is what a content plugin
+# is today.
+function(_vn_module_interface target scope)
+    if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
+        target_include_directories(${target} ${scope} "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk>")
+    endif()
+endfunction()
+
+# _vn_module_private_includes(<target>)
+#
+# States include/ and src/ as PRIVATE roots - the module's own translation units see them, nobody else does. Called
+# only for a target that compiles; a header-only module has no implementation to include.
+function(_vn_module_private_includes target)
+    foreach(private_dir include src)
+        if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${private_dir}")
+            target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/${private_dir}")
+        endif()
+    endforeach()
+endfunction()
