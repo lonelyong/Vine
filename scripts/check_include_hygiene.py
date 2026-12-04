@@ -7,7 +7,7 @@ order, not an alphabet:
     1. the project's xxxGlobal.hpp (first)
     2. C++ standard library
     3. third-party libraries
-    4. local libraries (vine/...)
+    4. local libraries (vine/..., and a product's own root - see local_owners)
     5. same-directory headers (quoted)
 
 Two kinds of defect are invisible to the compiler and therefore rot silently:
@@ -142,11 +142,34 @@ def graphics_module_findings(path, lines):
     return findings
 
 
+_LOCAL_OWNERS = None
+
+
+def local_owners():
+    """Return the first path segments this tree owns, derived from the module SDK roots.
+
+    Every `src/**/sdk/<owner>/` directory is an installed include root, so `<owner>/...` is a local library and not
+    a third-party one. The set is derived rather than listed (`vine`, `meshstudio`, ...) because the owner names the
+    namespace and a new product's root joins the rule by existing - a list would be the second place to update
+    (ADR-2026-12-04-a-package-names-its-own-targets).
+    """
+    global _LOCAL_OWNERS
+    if _LOCAL_OWNERS is None:
+        owners = {"vine"}
+        src_dir = ROOT / "src"
+        if src_dir.is_dir():
+            for sdk in src_dir.rglob("sdk"):
+                if sdk.is_dir():
+                    owners.update(child.name for child in sdk.iterdir() if child.is_dir())
+        _LOCAL_OWNERS = frozenset(owners)
+    return _LOCAL_OWNERS
+
+
 def group_of(quote, header):
     """Return the include group of one header, or None when it is not grouped."""
     if header.endswith("_global.hpp") or header.endswith("Global.hpp"):
         return GLOBAL_HEADER
-    if header.split("/")[0] == "vine":
+    if header.split("/")[0] in local_owners():
         return LOCAL
     if header in STD_HEADERS:
         return STD

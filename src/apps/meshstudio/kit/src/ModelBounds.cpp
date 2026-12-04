@@ -1,4 +1,4 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -9,7 +9,7 @@
 #include <vine/math/Point3.hpp>
 #include <vine/math/Vector3.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 ModelBounds modelBounds(const vn::models::Model& model)
@@ -70,4 +70,4 @@ ModelBounds modelBounds(const vn::models::Model& model)
     return bounds;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

@@ -4,7 +4,7 @@
 > part merging work; the GUI carries editing on an Edit ribbon tab and file operations on the shell's Backstage)
 > **Last verified**: 2026-12-04
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
-> (`vn::MeshStudioKit`) they link, the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
+> (`meshstudio::Kit`) they link, the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
 > `simplify`, `generate_normals`, `export`), and the headless `convert` with its processing chain. It excludes mesh
 > I/O itself (see `meshio-brepio-design.md`) and the host contract (see `appfw-app-hosts.md`).
 > **Sources**: `src/apps/meshstudio/`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, and
@@ -65,7 +65,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.1 A product is two front ends, one library and one plugin
 
-- **What**: `src/apps/meshstudio/` holds `kit/` (the algorithm library `vn::MeshStudioKit`), `gui/` (the
+- **What**: `src/apps/meshstudio/` holds `kit/` (the algorithm library `meshstudio::Kit`), `gui/` (the
   `meshstudio` executable), `cli/` (the `meshstudio-cli` executable) and `plugins/meshstudio/` (the product plugin).
   `vn_begin_product(meshstudio)` states the id once; both front ends inherit it and scan
   `plugins/vine/meshstudio`. Each front end is a declaration over the shared app-support unit
@@ -83,7 +83,7 @@ the headless `convert` chain - run the same operations.**
 
 - **What**: `simplify` and `generate_normals` declare `document_types = { ModelDocument::kTypeId }`, read the
   document the dispatch resolved (`CommandExecutionContext::target()`), transform its `Model` through
-  `<vine/meshstudio/kit/Operations.hpp>`, and call `ModelDocument::commitChange()`.
+  `<meshstudio/kit/Operations.hpp>`, and call `ModelDocument::commitChange()`.
 - **Why**: `G1`, `G4`, `G12` — the document is the one owner of the open model; a command that took paths would
   duplicate the open/export boundary and could act on a file nobody has open. Typed requirements make "this command
   needs a model document" a fact the UI and CLI can see before the click.
@@ -193,7 +193,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.11 The algorithms are a library; a command is only an entry point
 
-- **What**: the mesh algorithms are compiled into `vn::MeshStudioKit` (`src/apps/meshstudio/kit`), which the content
+- **What**: the mesh algorithms are compiled into `meshstudio::Kit` (`src/apps/meshstudio/kit`), which the content
   plugin, both front ends and the suites link. `ModelDocument` is NOT part of it: the document type belongs to the
   plugin that registers it, because it exists only as a document of this host. A command keeps the declaration
   (name, parameters, requirements), the history/cancellation identity and the ribbon/CLI binding; its body calls the
@@ -204,10 +204,10 @@ the headless `convert` chain - run the same operations.**
   vocabulary, not an extension point. Decisions and rejected alternatives:
   `ADR-2026-12-01-meshstudio-business-is-a-product-library.md` (the library exists) and
   `ADR-2026-12-04-meshstudio-algorithms-are-a-library.md` (what it holds and what shape an algorithm takes).
-- **Boundary**: the kit is the product's SDK, not a framework module. Its headers live in `kit/sdk/`, install to
-  `<prefix>/include/vine/meshstudio/kit/`, and the target is exported as `vn::MeshStudioKit` in the product's own
+- **Boundary**: the kit is the product's SDK, not a framework module. Its headers live in `kit/sdk/meshstudio/kit/`,
+  install to `<prefix>/include/meshstudio/kit/`, and the target is exported as `meshstudio::Kit` in the product's own
   package (`find_package(MeshStudio)` - one package per product, created by `vn_begin_product(... PACKAGE MeshStudio)`),
-  with `VN_MESHSTUDIOKIT_ABI_VERSION` stating the binary contract; it is NOT
+  with `MESHSTUDIO_KIT_ABI_VERSION` stating the binary contract; it is NOT
   in `VineTargets`, because that set is what every consumer of the framework receives. `vn_add_library` reads that
   scope from the directory - this one is inside the product root `vn_begin_product(meshstudio)` opened - so the
   CMakeLists states only the link line. It links `vn::Models` and
@@ -368,7 +368,7 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.8 F8 Algorithm kit and registration
 
-- **Behaviour**: `vine/meshstudio/kit/Operations.hpp` is the API of `vn::MeshStudioKit` (§2.11), compiled once and
+- **Behaviour**: `meshstudio/kit/Operations.hpp` is the API of `meshstudio::Kit` (§2.11), compiled once and
   linked by the commands, the opener and the suites; `ModelDocument.hpp` is the plugin's own header, beside the
   files that construct it. Each command registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes
   the module's queue when the product plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
@@ -456,16 +456,16 @@ the headless `convert` chain - run the same operations.**
 
 ## 4. Public Interface
 
-### 4.1 Algorithm kit (`vine/meshstudio/kit/`, in `vn::MeshStudioKit`)
+### 4.1 Algorithm kit (`meshstudio/kit/`, in `meshstudio::Kit`)
 
-Shipped as the library `vn::MeshStudioKit` (`src/apps/meshstudio/kit`): one compiled image, marked
+Shipped as the library `meshstudio::Kit` (`src/apps/meshstudio/kit`): one compiled image, marked
 `VN_HOST_SHIPPED` and installed into `lib/`, so the plugin, both front ends and the suites link the same
-functions (§2.11). Its headers are the product's SDK: they install to `<prefix>/include/vine/meshstudio/kit/` and the
-target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/MeshStudio/` (`find_package(MeshStudio)`).
+functions (§2.11). Its headers are the product's SDK: they install to `<prefix>/include/meshstudio/kit/` and the
+target is exported as `meshstudio::Kit` in the product's package `lib/cmake/MeshStudio/` (`find_package(MeshStudio)`).
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `VN_MESHSTUDIOKIT_ABI_VERSION` | 1 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not |
+| `MESHSTUDIO_KIT_ABI_VERSION` | 1 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not |
 | --- | --- | --- |
 | `OperationResult` | `ok`, `implemented`, `changed`, `message` | `ok` ran; `changed` the model differs; `implemented` this build has the algorithm |
 | `SimplifyOptions` | `ratio` in (0, 1] | a target the grid approximates |
@@ -550,7 +550,7 @@ target is exported as `vn::MeshStudioKit` in the product's package `lib/cmake/Me
 - `C6` `open_mesh` uses the registered opener, so "what a file becomes" has one answer.
 - `C7` A successful in-place change calls `ModelDocument::commitChange()` exactly once; that call is the only
   broadcaster of "the document changed".
-- `C8` `vine/meshstudio/kit/Operations.hpp` includes base-module headers only (meshio, models, io) and states no GUI
+- `C8` `meshstudio/kit/Operations.hpp` includes base-module headers only (meshio, models, io) and states no GUI
   or document type; the library it ships in therefore links no `vn::Appfw` and no `vn::Graphics`, so a suite or a
   tool drives the algorithms without building a window, a document or a scene.
 - `C9` `simplify` is deterministic (same mesh and ratio, same result), never increases a mesh's triangle count,
@@ -745,7 +745,7 @@ Backstage for file commands, and the console front end is installed as `meshstud
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals.
 `convert` and a C++ consumer compose through `kit::runOperations()` over `Operation` objects (§2.15); the free
 functions remain the algorithms.
-The algorithms those commands call are the library `vn::MeshStudioKit` (§2.11); `ModelDocument` is the plugin's own
+The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `ModelDocument` is the plugin's own
 header, because a document type exists only inside this host. The plugin registers and the suites link the same
 compiled image. The GUI reads the model's
 structure: a Structure panel lists the current document's nodes with per-part visibility and the selected part,
@@ -779,24 +779,25 @@ generated form (§2.14), so a GUI run and a CLI run send the same values.
 
 The product was renamed from `model-viewer` to `meshstudio` (see
 `ADR-2026-12-01-model-viewer-product-is-meshstudio.md`); the CLI is new, so no caller migrates. The product library
-`vn::MeshStudioCore` became `vn::MeshStudioKit`, which holds the algorithms only - nothing outside this repository
-linked either, so no caller migrates. The kit is that library's SDK: its headers install under
-`include/vine/meshstudio/kit/`, it exports `vn::MeshStudioKit` from `find_package(MeshStudio)` (the product's one
-package, which every library of the product joins), and
-`VN_MESHSTUDIOKIT_ABI_VERSION` states its binary contract (an out-of-tree plugin rebuilds when it changes).
+`MeshStudioCore` (then `vn::MeshStudioCore`) became the kit `meshstudio::Kit`, which holds the algorithms only -
+nothing outside this repository linked it, so no caller migrates; the target was renamed once more when the package
+took its own namespace (`ADR-2026-12-04-a-package-names-its-own-targets`). The kit is that library's SDK: its headers
+install under `include/meshstudio/kit/`, it exports `meshstudio::Kit` from `find_package(MeshStudio)` (the product's
+one package, which every library of the product joins), and `MESHSTUDIO_KIT_ABI_VERSION` states its binary contract
+(an out-of-tree plugin rebuilds when it changes).
 `MergeScope` states `std::uint8_t` because the value crosses that boundary in `MergeOptions`. `export`'s
 `output` parameter and `convert`'s are declared `File` with `require_existing = false` (a path the command writes),
 which changes the prompt a GUI shows and the usage label, not the token's syntax. A caller outside the repository
 reaches the same I/O through `vn::meshio` directly. The operation classes and `runOperations` are additive symbols,
 so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a change to its existing order bumps
-`VN_MESHSTUDIOKIT_ABI_VERSION`.
+`MESHSTUDIO_KIT_ABI_VERSION`.
 
 ## 10. References
 
 - Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/`, `plugins/meshstudio/`).
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
 - Backstage contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`.
-- Algorithm kit and commands: `src/apps/meshstudio/kit/sdk/vine/meshstudio/kit/Operation.hpp`,
+- Algorithm kit and commands: `src/apps/meshstudio/kit/sdk/meshstudio/kit/Operation.hpp`,
   `.../Operations.hpp`, `.../SimplifyOperation.hpp`, `.../GenerateNormalsOperation.hpp`,
   `.../DeleteTrianglesOperation.hpp`, `.../MergeOperation.hpp`, `src/apps/meshstudio/kit/src/`,
   `src/apps/meshstudio/plugins/meshstudio/src/commands/`.

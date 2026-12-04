@@ -4,13 +4,13 @@
 
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(MergeCommand, vn::appfw::Command)
@@ -103,4 +103,4 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

@@ -7,10 +7,13 @@
 # @param product_id  Stable, lower-case, path-safe product id; it must equal the name of the directory this is called
 #                    from (the directory states the domain - G12).
 # @param PACKAGE     Optional. The name of the SDK package this product publishes - `find_package(<PackageName>)`, a
-#                    library file under `lib/cmake/<PackageName>/`. It is a SECOND FACT, not a second spelling of the id:
-#                    the id is a directory and a plugin domain (lower case, path-safe), the package is a file and target
-#                    name a consumer writes - the same split vn_add_product() makes between ID and NAME. Omitted means
-#                    "this product publishes no SDK", which is the normal case for a test harness.
+#                    library file under `lib/cmake/<PackageName>/`. It is not a second spelling of the id: the id is a
+#                    directory and a plugin domain (lower case, path-safe), the package is a file name a consumer
+#                    writes - the same split vn_add_product() makes between ID and NAME. Its LOWER-CASE spelling is the
+#                    namespace every target of the package lives in (`MeshStudio` -> `meshstudio::Kit`), because the
+#                    owner names its own targets (ADR-2026-12-04-a-package-names-its-own-targets). Omitted means "this
+#                    product publishes no SDK", which is the normal case for a test harness - and a library declared in
+#                    such a subtree is refused, since it has no namespace to publish in.
 #
 # ONE PACKAGE PER PRODUCT, NOT ONE PER LIBRARY. A product's libraries ship together, carry one version and one
 # dependency chain, and a consumer asks for the PRODUCT ("the meshstudio SDK"), never for whichever library exists this
@@ -40,9 +43,11 @@
 # carry the same spelling and ninja's output alias would shadow the plugin target. One definition, two rules that must
 # agree - the creator and the refusal read the same string (apps-product-template.md 2.10).
 #
-# VineModuleHelper.cmake states VN_SHARED_LIBRARY_PREFIX, which _vn_finish_product_package() uses as the export set's
-# NAMESPACE: a product's package exports its libraries under the same `vn::` namespace the framework uses, so it is read
-# from the one file that owns it rather than from whatever directory happened to be configured first.
+# VineModuleHelper.cmake states the framework's own prefix (`VN_SHARED_LIBRARY_PREFIX`) and the rule that a module's
+# target lives in its owner's namespace. A product's owner name is its package's lower-case spelling, derived once in
+# vn_begin_product() and handed down as VN_PRODUCT_NAMESPACE; _vn_finish_product_package() exports the package under
+# that same name. Reusing the framework's `vn::` here would put two independently versioned packages in one target
+# namespace, where a third-party product could never be added without coordinating short names.
 include("${CMAKE_CURRENT_LIST_DIR}/VineModuleHelper.cmake")
 
 set(VN_PLUGIN_TARGET_PREFIX "vn_plugin_")
@@ -67,7 +72,8 @@ function(vn_begin_product product_id)
         if(NOT "${ARG_PACKAGE}" MATCHES "^[A-Za-z][A-Za-z0-9_]*$")
             message(FATAL_ERROR
                 "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' is not a package name (letters, digits and "
-                "'_', starting with a letter) - it becomes lib/cmake/<PACKAGE>/<PACKAGE>Config.cmake")
+                "'_', starting with a letter) - it becomes lib/cmake/<PACKAGE>/<PACKAGE>Config.cmake and, in lower "
+                "case, the namespace of every target it exports")
         endif()
         get_property(_vn_packages GLOBAL PROPERTY VN_PRODUCT_PACKAGES)
         if(DEFINED _vn_packages AND "${ARG_PACKAGE}" IN_LIST _vn_packages)
@@ -75,26 +81,53 @@ function(vn_begin_product product_id)
                 "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' is already another product's package; one "
                 "package directory would serve two products")
         endif()
+        # The namespace is the package's lower-case spelling - one derivation, two readers (the alias in
+        # vn_add_library() and the export set here) - so a consumer that wrote find_package(MeshStudio) writes
+        # meshstudio::Target. Two products sharing it, or a product taking the framework's, is refused: a target
+        # namespace with two owners is exactly what this rule exists to prevent.
+        string(TOLOWER "${ARG_PACKAGE}" _vn_product_namespace)
+        if(NOT "${_vn_product_namespace}" MATCHES "^[a-z][a-z0-9_]*$")
+            message(FATAL_ERROR
+                "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' does not lower-case to a namespace "
+                "(one that spells '${_vn_product_namespace}')")
+        endif()
+        if("${_vn_product_namespace}" STREQUAL "${VN_SHARED_LIBRARY_PREFIX}")
+            message(FATAL_ERROR
+                "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' would publish its targets in the "
+                "framework's '${VN_SHARED_LIBRARY_PREFIX}::' namespace; a product owns its own")
+        endif()
+        get_property(_vn_namespaces GLOBAL PROPERTY VN_PRODUCT_NAMESPACES)
+        if(DEFINED _vn_namespaces AND "${_vn_product_namespace}" IN_LIST _vn_namespaces)
+            message(FATAL_ERROR
+                "vn_begin_product(${product_id}): namespace '${_vn_product_namespace}::' is already another "
+                "product's; two packages in one target namespace cannot be told apart")
+        endif()
         set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_PACKAGES "${ARG_PACKAGE}")
+        set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_NAMESPACES "${_vn_product_namespace}")
         set(VN_PRODUCT_PACKAGE_NAME "${ARG_PACKAGE}" PARENT_SCOPE)
+        set(VN_PRODUCT_NAMESPACE "${_vn_product_namespace}" PARENT_SCOPE)
     else()
+        set(_vn_product_namespace "")
         set(VN_PRODUCT_PACKAGE_NAME "" PARENT_SCOPE)
+        set(VN_PRODUCT_NAMESPACE "" PARENT_SCOPE)
     endif()
 
     # The package is finished at the END of this directory, because only then is it known whether the product exports a
     # library at all (add_subdirectory(kit) runs after this call). vn_add_plugin() defers its private-file deployment
     # for the same reason. The arguments are expanded NOW: this function's locals are gone when the call runs.
     cmake_language(EVAL CODE
-        "cmake_language(DEFER CALL _vn_finish_product_package \"${product_id}\" \"${ARG_PACKAGE}\")")
+        "cmake_language(DEFER CALL _vn_finish_product_package \"${product_id}\" \"${ARG_PACKAGE}\" "
+        "\"${_vn_product_namespace}\")")
 endfunction()
 
-# _vn_finish_product_package(<product_id> <package_name>) — the product's SDK package, made once, at the end of the
-# product root (scheduled by vn_begin_product).
+# _vn_finish_product_package(<product_id> <package_name> <product_namespace>) — the product's SDK package, made once, at
+# the end of the product root (scheduled by vn_begin_product).
 #
 # It publishes what the product's libraries installed into `<product_id>Targets` (vn_add_library in a product scope),
-# with the framework package as its one dependency. A product that exports no library publishes nothing - an empty
-# export set cannot be installed, and PACKAGE without a library is not an error: the library may arrive later.
-function(_vn_finish_product_package product_id package_name)
+# under the namespace vn_begin_product() derived from the package name, with the framework package as its one
+# dependency. A product that exports no library publishes nothing - an empty export set cannot be installed, and PACKAGE
+# without a library is not an error: the library may arrive later.
+function(_vn_finish_product_package product_id package_name product_namespace)
     get_property(_vn_library_ids GLOBAL PROPERTY VN_PRODUCT_LIBRARY_IDS)
     if(NOT DEFINED _vn_library_ids OR NOT "${product_id}" IN_LIST _vn_library_ids)
         return()
@@ -123,7 +156,7 @@ function(_vn_finish_product_package product_id package_name)
         VERSION ${PROJECT_VERSION}
         COMPATIBILITY SameMajorVersion)
     install(EXPORT ${product_id}Targets
-        NAMESPACE ${VN_SHARED_LIBRARY_PREFIX}::
+        NAMESPACE ${product_namespace}::
         FILE ${package_name}Targets.cmake
         DESTINATION "${_vn_cmake_dir}")
     install(FILES

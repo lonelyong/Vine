@@ -1,6 +1,6 @@
-#include <vine/meshstudio/kit/MergeOperation.hpp>
+#include <meshstudio/kit/MergeOperation.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 MergeOperation::MergeOperation(const MergeOptions& options) noexcept
@@ -23,4 +23,4 @@ OperationResult MergeOperation::apply(vn::models::Model& model) const
     return mergeNodes(model, roots_, options_).result;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

@@ -1,12 +1,12 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <memory>
 #include <vector>
 
-#include <vine/meshstudio/kit/GenerateNormalsOperation.hpp>
-#include <vine/meshstudio/kit/SimplifyOperation.hpp>
+#include <meshstudio/kit/GenerateNormalsOperation.hpp>
+#include <meshstudio/kit/SimplifyOperation.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 OperationResult convert(const ConvertOptions& options)
@@ -75,4 +75,4 @@ OperationResult convert(const ConvertOptions& options)
     return result;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

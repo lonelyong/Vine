@@ -39,7 +39,7 @@ TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
     auto* backstage = new guifw::Backstage(wnd.get());
     wnd->setBackstage(backstage);
 
-    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
+    auto pages = meshstudio::installMeshStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
     ASSERT_NE(pages.open, nullptr);
     ASSERT_NE(pages.export_page, nullptr);
     ASSERT_NE(pages.open_item, nullptr);
@@ -66,7 +66,7 @@ TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
     EXPECT_EQ(pages.export_page->itemAt(0), pages.export_item.get());
     EXPECT_EQ(pages.export_item->command(), vn::String(u8"export"));
 
-    vn::meshstudio::removeMeshStudioBackstage(*wnd, pages);
+    meshstudio::removeMeshStudioBackstage(*wnd, pages);
     EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Open), nullptr);
     EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Export), nullptr);
     EXPECT_EQ(pages.open, nullptr);
@@ -88,9 +88,9 @@ TEST(MeshStudioBackstageTest, WithdrawsOnlyItsOwnPages)
     shell_page->setProvider(u8"app_shell");
     backstage->addPage(shell_page);
 
-    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
+    auto pages = meshstudio::installMeshStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
     ASSERT_NE(pages.open, nullptr);
-    vn::meshstudio::removeMeshStudioBackstage(*wnd, pages);
+    meshstudio::removeMeshStudioBackstage(*wnd, pages);
 
     EXPECT_EQ(backstage->numPages(), 1);
     EXPECT_EQ(backstage->pageAt(0), shell_page) << "the shell's page must survive a plugin unload";
@@ -105,7 +105,7 @@ TEST(MeshStudioBackstageTest, ACommandTheProductHidesGetsNoPage)
     vn::appfw::CommandPolicy policy;
     policy.hidden = { vn::String(u8"export") };
 
-    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd, policy);
+    auto pages = meshstudio::installMeshStudioBackstage(*wnd, policy);
     EXPECT_NE(pages.open, nullptr);
     EXPECT_EQ(pages.export_page, nullptr) << "a page exists to hold its entry";
     EXPECT_EQ(pages.export_item, nullptr);
@@ -122,16 +122,16 @@ TEST(MeshStudioBackstageTest, AHiddenEntryLeavesThePageHoldingTheOther)
     vn::appfw::CommandPolicy policy;
     policy.hidden = { vn::String(u8"reload_document") };
 
-    auto pages = vn::meshstudio::installMeshStudioBackstage(*wnd, policy);
+    auto pages = meshstudio::installMeshStudioBackstage(*wnd, policy);
     ASSERT_NE(pages.open, nullptr) << "the page still holds the open entry";
     ASSERT_NE(pages.open_item, nullptr);
     EXPECT_EQ(pages.reload_item, nullptr);
     EXPECT_EQ(pages.open->numItems(), 1);
-    vn::meshstudio::removeMeshStudioBackstage(*wnd, pages);
+    meshstudio::removeMeshStudioBackstage(*wnd, pages);
 
     // Neither entry shown: no page is created for an Open page with nothing on it.
     policy.hidden = { vn::String(u8"open_mesh"), vn::String(u8"reload_document") };
-    auto none     = vn::meshstudio::installMeshStudioBackstage(*wnd, policy);
+    auto none     = meshstudio::installMeshStudioBackstage(*wnd, policy);
     EXPECT_EQ(none.open, nullptr);
     EXPECT_EQ(none.open_item, nullptr);
     EXPECT_EQ(none.reload_item, nullptr);

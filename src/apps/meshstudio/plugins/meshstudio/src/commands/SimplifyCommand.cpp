@@ -1,12 +1,12 @@
 #include "SimplifyCommand.hpp"
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(SimplifyCommand, vn::appfw::Command)
@@ -83,4 +83,4 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

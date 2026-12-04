@@ -1,8 +1,8 @@
-#include <vine/meshstudio/kit/DeleteTrianglesOperation.hpp>
+#include <meshstudio/kit/DeleteTrianglesOperation.hpp>
 
 #include <utility>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 DeleteTrianglesOperation::DeleteTrianglesOperation(std::vector<TriangleRef> triangles)
@@ -25,4 +25,4 @@ OperationResult DeleteTrianglesOperation::apply(vn::models::Model& model) const
     return deleteTriangles(model, triangles_);
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

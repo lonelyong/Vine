@@ -94,8 +94,8 @@ target_link_libraries(${TEST_NAME}
     # viewer's "open a model file" path needs here.
     vn::MeshIO
     # The algorithms those cases run through the plugin's real commands: the kit, compiled once and linked exactly
-    # as the plugin links it (its include root is what makes vine/meshstudio/kit/*.hpp resolvable).
-    vn::MeshStudioKit)
+    # as the plugin links it (its include root is what makes meshstudio/kit/*.hpp resolvable).
+    meshstudio::Kit)
 
 # Plugins that a current host must refuse, to test the ABI guard end to end: one
 # built before the handshake existed, one built against a newer framework. They live

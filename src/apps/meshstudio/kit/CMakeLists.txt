@@ -1,5 +1,5 @@
 # The kit: the product's mesh algorithms, compiled once and linked by the content plugin, both front ends and the
-# suites - and the product's SDK: a third-party plugin compiles against `sdk/` and links `vn::MeshStudioKit` through
+# suites - and the product's SDK: a third-party plugin compiles against `sdk/` and links `meshstudio::Kit` through
 # `find_package(MeshStudio)`.
 #
 # vn_add_library() reads the publish scope from the directory: this one is inside the product root that
@@ -14,14 +14,18 @@
 # check_header_symbols read, so the headers' documentation is checked rather than remembered); src/ is the
 # implementation; the private header sits beside the translation units that share it.
 # The decision and its rejected alternatives: .ai/decisions/ADR-2026-12-04-meshstudio-algorithms-are-a-library.md.
-vn_add_library(MESHSTUDIOKIT_TARGET_NAME MeshStudioKit)
+#
+# The short name is `Kit`, not `MeshStudioKit`: the owner is the namespace (meshstudio), and a library inside it does
+# not repeat its product - `meshstudio::Kit`, `libmeshstudioKit.so`, `include/meshstudio/kit/`
+# (ADR-2026-12-04-a-package-names-its-own-targets).
+vn_add_library(KIT_TARGET_NAME Kit)
 
 # vn::Models: the mesh and model vocabulary the algorithms transform. vn::MeshIO: the loader and exporter the
 # composition reads and writes with - both are named by the public header, so both are PUBLIC.
 # vn::Geom: the Aabb the bounds walk uses, which appears in no public signature and stays PRIVATE.
 # Nothing else: the kit states no dependency on vn::Appfw or vn::Graphics, and a link line that grows one is the
 # finding, not a build detail (G2) - the plugin, not the kit, owns the document.
-target_link_libraries(${MESHSTUDIOKIT_TARGET_NAME}
+target_link_libraries(${KIT_TARGET_NAME}
     PUBLIC vn::Models vn::MeshIO
     PRIVATE vn::Geom
 )

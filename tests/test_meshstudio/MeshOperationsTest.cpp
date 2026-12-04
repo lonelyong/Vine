@@ -1,5 +1,5 @@
 // The meshstudio kit: format conversion, simplification and normal generation. The cases link the
-// product library the plugin's commands link (vn::MeshStudioKit), so the code the CLI and the GUI run is what
+// product library the plugin's commands link (meshstudio::Kit), so the code the CLI and the GUI run is what
 // these tests exercise - not a re-statement of it, and not a second compilation of the same header.
 
 #include <gtest/gtest.h>
@@ -18,11 +18,11 @@
 #include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
-#include <vine/meshstudio/kit/DeleteTrianglesOperation.hpp>
-#include <vine/meshstudio/kit/GenerateNormalsOperation.hpp>
-#include <vine/meshstudio/kit/MergeOperation.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
-#include <vine/meshstudio/kit/SimplifyOperation.hpp>
+#include <meshstudio/kit/DeleteTrianglesOperation.hpp>
+#include <meshstudio/kit/GenerateNormalsOperation.hpp>
+#include <meshstudio/kit/MergeOperation.hpp>
+#include <meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/SimplifyOperation.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
@@ -31,7 +31,7 @@
 namespace
 {
 
-namespace kit = vn::meshstudio::kit;
+namespace kit = meshstudio::kit;
 
 /**
  * @brief A per-case scratch directory, removed when the case ends.

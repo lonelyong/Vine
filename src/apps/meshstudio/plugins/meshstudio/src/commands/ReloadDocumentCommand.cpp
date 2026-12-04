@@ -10,7 +10,7 @@
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(ReloadDocumentCommand, vn::appfw::Command)
@@ -73,4 +73,4 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

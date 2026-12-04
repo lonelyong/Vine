@@ -9,7 +9,7 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 namespace
@@ -78,4 +78,4 @@ void removeMeshStudioBackstage(vn::appfw::gui::MainWindow& window, MeshStudioBac
     pages.export_item.reset();
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

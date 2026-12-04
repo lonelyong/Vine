@@ -405,7 +405,14 @@ Discovery, loading, disabling, skipping and unloading, the configuration and dat
 
 Compatibility is answered in two steps: the ABI handshake decides whether this host may read the plugin's metadata, and the plugin's declared framework release (`PluginInfo::min_framework_version`) decides whether this host may run it. Both refusals are `Unavailable` with the reason, and both are decided from the metadata blob without mapping the module (§2.8, §2.9).
 
-A plugin's own vocabulary is namespaced by the plugin, never by the framework: `app_shell` declares `vn::app_shell`, `test_plugin` `vn::test_plugin`, and the content plugins follow the same rule (`vn::demo`, `vn::meshstudio`). `vn::appfw` holds only the SDK vocabulary a plugin derives from (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`), so a reader can tell the plugin's classes from the framework's by the namespace alone (`G1`). The entry points `VN_DECLARE_PLUGIN` defines stay at **global scope** with the class named in full, because the macro also defines the module's command queue inside `vn::appfw::detail` and a namespace can only be reopened from an enclosing one.
+A plugin's own vocabulary lives in its owner's namespace, never in the framework SDK's: the plugins the framework
+ships declare `vn::app_shell` and `vn::test_plugin`, a product's plugin lives under the product's root
+(`meshstudio::ModelDocument`), and the test harness's sample plugins keep `vn::demo`. `vn::appfw` holds only the SDK
+vocabulary a plugin derives from (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`), so a reader can tell the
+plugin's classes from the framework's by the namespace alone (`G1`; a package names its own targets,
+`ADR-2026-12-04-a-package-names-its-own-targets`). The entry points `VN_DECLARE_PLUGIN` defines stay at **global
+scope** with the class named in full, because the macro also defines the module's command queue inside
+`vn::appfw::detail` and a namespace can only be reopened from an enclosing one.
 
 ### 9.2 Known gaps / backlog
 

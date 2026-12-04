@@ -1,8 +1,8 @@
 #pragma once
 
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 /**
@@ -12,7 +12,7 @@ namespace vn::meshstudio::kit
  * - The references are COPIED into the operation, so a caller may let the view's selection go after configuring
  *   it; `apply()` uses the snapshot, not the selection.
  */
-class VN_MESHSTUDIOKIT_API DeleteTrianglesOperation final : public Operation
+class MESHSTUDIO_KIT_API DeleteTrianglesOperation final : public Operation
 {
   public:
     /**
@@ -56,4 +56,4 @@ class VN_MESHSTUDIOKIT_API DeleteTrianglesOperation final : public Operation
     std::vector<TriangleRef> triangles_;
 };
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

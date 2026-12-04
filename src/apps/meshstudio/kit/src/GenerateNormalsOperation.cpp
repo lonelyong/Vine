@@ -1,6 +1,6 @@
-#include <vine/meshstudio/kit/GenerateNormalsOperation.hpp>
+#include <meshstudio/kit/GenerateNormalsOperation.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 GenerateNormalsOperation::GenerateNormalsOperation(const NormalsOptions& options) noexcept
@@ -18,4 +18,4 @@ OperationResult GenerateNormalsOperation::apply(vn::models::Model& model) const
     return generateNormals(model, options_);
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

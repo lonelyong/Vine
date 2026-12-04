@@ -1,12 +1,12 @@
 #include "GenerateNormalsCommand.hpp"
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(GenerateNormalsCommand, vn::appfw::Command)
@@ -78,4 +78,4 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

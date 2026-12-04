@@ -1,8 +1,8 @@
 #pragma once
 
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 /**
@@ -13,7 +13,7 @@ namespace vn::meshstudio::kit
  * - `apply()` reports only the `OperationResult`: the merged node's index is a view concern a chain has no target
  *   for, so a caller that needs it calls `mergeNodes()` directly.
  */
-class VN_MESHSTUDIOKIT_API MergeOperation final : public Operation
+class MESHSTUDIO_KIT_API MergeOperation final : public Operation
 {
   public:
     /**
@@ -82,4 +82,4 @@ class VN_MESHSTUDIOKIT_API MergeOperation final : public Operation
     std::vector<std::uint32_t> roots_;
 };
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

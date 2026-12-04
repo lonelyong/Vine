@@ -22,7 +22,7 @@
 #include "ModelRenderView.hpp"
 #include "StructurePanel.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(MeshStudioPlugin, vn::appfw::Plugin)
@@ -207,7 +207,7 @@ void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app, vn::ap
     panel->follow(*documents, window);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio
 
 /// 插件图标（内联 SVG）。含逗号的 SVG 要放在命名常量里：VN_DECLARE_PLUGIN 是宏，圆括号外层的逗号会把参数切开。
 constexpr const char8_t* kPluginIcon =
@@ -215,7 +215,7 @@ constexpr const char8_t* kPluginIcon =
 
 // 宏在**全局命名空间**展开（VN_DEFINE_MODULE_COMMAND_QUEUE() 在 vn::appfw::detail 里定义函数，要求展开位置必须
 // 包着那个命名空间），所以类名写成全限定名 —— 同 gfx_backend_vk 与 demo_plugin。
-VN_DECLARE_PLUGIN(vn::meshstudio::MeshStudioPlugin,
+VN_DECLARE_PLUGIN(meshstudio::MeshStudioPlugin,
                   u8"6d1f3b90-7c4e-4a2f-9d38-5e2b8a4c1f77",
                   u8"meshstudio",
                   u8"Mesh Studio",

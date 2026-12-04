@@ -7,7 +7,7 @@
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/intrusive_ptr.hpp>
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -45,4 +45,4 @@ struct MeshFilePayload : public vn::Object {
     std::filesystem::path file_path;
 };
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

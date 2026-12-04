@@ -139,3 +139,9 @@ backlog `M3`.
   `<vine/meshstudio/kit/Operations.hpp>` only.
 - `cmake/VineCompileOptions.cmake` - the one statement of the compile options, shared by every helper.
 - `.ai/memory/glossary.md` - `pass` is "one `PassDesc`", which is why the module is not named for a stage.
+- **Amended in part (2026-12-04)** - the naming and packaging clauses above record this decision's moment. A product
+  package now names its own targets (`ADR-2026-12-04-a-package-names-its-own-targets`): the target is
+  `meshstudio::Kit`, the library `libmeshstudioKit.so`, the header root `include/meshstudio/kit/`, the C++ namespace
+  `meshstudio::kit`, and the macros are `MESHSTUDIO_KIT_API` (from `MESHSTUDIO_KIT_LIB`) and
+  `MESHSTUDIO_KIT_ABI_VERSION`. What the kit holds, what it links, and what it is NOT (`vn::Appfw`, `vn::Graphics`,
+  `VineTargets`) are unchanged.

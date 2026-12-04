@@ -5,12 +5,12 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshFormat.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(ExportCommand, vn::appfw::Command)
@@ -146,4 +146,4 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
     co_return done;
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

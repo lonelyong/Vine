@@ -10,7 +10,7 @@
 
 #include "ModelPayload.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(OpenMeshPathCommand, vn::appfw::Command)
@@ -79,4 +79,4 @@ vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

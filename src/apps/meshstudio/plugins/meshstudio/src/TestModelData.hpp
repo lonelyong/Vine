@@ -9,7 +9,7 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -129,4 +129,4 @@ inline void writeTriangleStlFile(const std::filesystem::path& file_path)
     out.write(reinterpret_cast<const char*>(&attribute_byte_count), sizeof attribute_byte_count);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

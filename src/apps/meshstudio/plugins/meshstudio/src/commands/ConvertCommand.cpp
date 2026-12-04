@@ -3,9 +3,9 @@
 #include <filesystem>
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(ConvertCommand, vn::appfw::Command)
@@ -138,4 +138,4 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
     co_return done;
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

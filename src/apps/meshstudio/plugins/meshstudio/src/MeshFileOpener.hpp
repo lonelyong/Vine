@@ -11,7 +11,7 @@
 #include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -19,7 +19,7 @@
 #include "ModelDocument.hpp"
 #include "ModelPayload.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -165,4 +165,4 @@ inline vn::appfw::Document* openMeshFilePayload(const MeshFilePayload& payload)
     return new ModelDocument(name, std::move(source), std::move(read.model));
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

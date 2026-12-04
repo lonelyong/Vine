@@ -1,8 +1,8 @@
-#include <vine/meshstudio/kit/Operation.hpp>
+#include <meshstudio/kit/Operation.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 Operation::~Operation() = default;
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

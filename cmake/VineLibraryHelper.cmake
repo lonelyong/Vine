@@ -4,8 +4,10 @@
 #
 #     vn_add_library(<target_name_var> <ShortName> [OBJECT_TARGET <objects_var>])
 #
-# @param target_name_var  Name of the variable that receives the shared library's target name. `vn::<ShortName>` is
-#                         an alias of the same target, and that target is the module's installed name.
+# @param target_name_var  Name of the variable that receives the shared library's target name. `<owner>::<ShortName>`
+#                         is an alias of the same target, and that target is the module's installed name - the owner is
+#                         `vn` for a framework module, the product's namespace for a product library
+#                         (`_vn_owner_namespace`).
 # @param short_name       The module's name (`Graphics`): the target's name, the library file's, and the prefix of the
 #                         object set (`<ShortName>Objects`).
 # @param OBJECT_TARGET    Optional keyword. It takes the NAME OF A VARIABLE, not a target name: the helper derives
@@ -21,8 +23,8 @@
 # libraries) must be stated on the object set too; the helper compares the two at the end of the caller's directory
 # and stops the configure when one is missing.
 #
-# The object set is a BUILD-TREE target: not installed, not exported, no `vn::` alias - that namespace is the
-# installed package, and a name there that `find_package` cannot resolve is a promise the build cannot keep.
+# The object set is a BUILD-TREE target: not installed, not exported, no alias - an alias is the installed package's
+# name (`<owner>::<ShortName>`), and a name there that `find_package` cannot resolve is a promise the build cannot keep.
 #
 # Rationale and the rejected alternatives: ADR-2026-11-27-a-module-test-links-the-modules-objects.
 #
@@ -68,7 +70,11 @@ function(vn_add_library target_name_var short_name)
         ${module_PRIVATE_HEADERS} ${module_SOURCES} ${module_RESOURCES})
 
     set(shared_target ${short_name})
-    set(target_alias ${VN_SHARED_LIBRARY_PREFIX}::${short_name})
+    # The owner names the namespace (ADR-2026-12-04-a-package-names-its-own-targets): the framework's `vn` for a
+    # framework module, the product's own namespace for a product library. The same name is the alias head, the file's
+    # base prefix and the export macro's head, so the three cannot drift.
+    _vn_owner_namespace(owner_namespace)
+    set(target_alias ${owner_namespace}::${short_name})
 
     # ONE FUNCTION, TWO PUBLISH MODES: the scope decides (see the note above). VN_PRODUCT_ID is stated once, by
     # vn_begin_product, in the product root's directory, and every subdirectory inherits it - so the tree answers
@@ -121,13 +127,13 @@ function(vn_add_library target_name_var short_name)
     if(src_file_list)
         vn_compile_options(${compiling_target})
     endif()
-    # The alias is the BUILD-TREE name (`vn::Core`); the installed package defines the same spelling from the export
-    # set, so a consumer writes one name before and after installation.
+    # The alias is the BUILD-TREE name (`vn::Core`, `meshstudio::Kit`); the installed package defines the same spelling
+    # from the export set, so a consumer writes one name before and after installation.
     add_library(${target_alias} ALIAS ${shared_target})
-    # The NAME is the framework prefix plus the short name; the PREFIX is the platform's (`lib` on Unix, none on
-    # Windows) and is CMake's own. Spelling the prefix here as well is how a macOS build ends up with
-    # `vnCore.dylib` beside every other module's `libvn*.dylib`.
-    set_target_properties(${shared_target} PROPERTIES OUTPUT_NAME ${VN_SHARED_LIBRARY_PREFIX}${short_name})
+    # The NAME is the owner's name plus the short name; the PREFIX is the platform's (`lib` on Unix, none on Windows)
+    # and is CMake's own. Spelling the prefix here as well is how a macOS build ends up with `vnCore.dylib` beside
+    # every other module's `libvn*.dylib`.
+    set_target_properties(${shared_target} PROPERTIES OUTPUT_NAME ${owner_namespace}${short_name})
     # The solution folder follows the module's own place in the tree: src/base/logging -> vine/base.
     set(target_folder "vine")
     if(NOT src_rel_dir STREQUAL "" AND NOT src_rel_dir MATCHES "^[.][.]/")
@@ -152,8 +158,11 @@ function(vn_add_library target_name_var short_name)
         set_target_properties(${shared_target} PROPERTIES VN_LIBRARY_SCOPE framework)
     endif()
 
-    # The module's export macro selects VN_EXPORT while this image is compiled and VN_IMPORT for every consumer.
-    string(TOUPPER VN_${short_name}_LIB lib_compile_def)
+    # The module's export macro selects VN_EXPORT while this image is compiled and VN_IMPORT for every consumer. The
+    # head is the owner's (`VN_MODELS_LIB`, `MESHSTUDIO_KIT_LIB`), so two products may each own a `Kit` without their
+    # macros colliding.
+    string(TOUPPER "${owner_namespace}_${short_name}" owner_short_upper)
+    set(lib_compile_def ${owner_short_upper}_LIB)
 
     if(src_file_list)
         target_compile_definitions(${compiling_target} PRIVATE ${lib_compile_def})
@@ -205,13 +214,8 @@ function(vn_add_library target_name_var short_name)
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
-        # The root names the package (vn_begin_product(<id> PACKAGE <Name>)). A product that exports a library without
-        # one would publish a target no find_package call can reach, so it is refused here, not at install time.
-        if("${VN_PRODUCT_PACKAGE_NAME}" STREQUAL "")
-            message(FATAL_ERROR
-                "vn_add_library(${short_name}): this library is published in product '${VN_PRODUCT_ID}', which names no "
-                "package - vn_begin_product(${VN_PRODUCT_ID} PACKAGE <Name>)")
-        endif()
+        # The root names the package (vn_begin_product(<id> PACKAGE <Name>)); _vn_owner_namespace already refused a
+        # product library whose package is missing, because it has no namespace to publish in.
         # Record that the product has something to publish: the package is finished at the end of the product root.
         get_property(_vn_library_ids GLOBAL PROPERTY VN_PRODUCT_LIBRARY_IDS)
         if(NOT DEFINED _vn_library_ids OR NOT "${VN_PRODUCT_ID}" IN_LIST _vn_library_ids)

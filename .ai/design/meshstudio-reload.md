@@ -187,18 +187,18 @@ original.**
 The surface this design adds:
 
 ```
-// vn::meshstudio::ModelDocument  (the plugin's own header, ModelDocument.hpp)
+// meshstudio::ModelDocument  (the plugin's own header, ModelDocument.hpp)
 ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::intrusive_ptr<vn::models::Model> model);
 void adoptSourceModel(vn::intrusive_ptr<vn::models::Model> model);  // content = the source's; clean; one changed()
 
-// vn::meshstudio  (the product plugin, MeshFileOpener.hpp)
+// meshstudio  (the product plugin, MeshFileOpener.hpp)
 struct ModelFileRead {
     vn::intrusive_ptr<vn::models::Model> model;   // null when the read was refused
     vn::String                           reason;  // why it was refused; empty when model is set
 };
 ModelFileRead readModelFile(const std::filesystem::path& path);
 
-// vn::meshstudio::ReloadDocumentCommand  (the product plugin, commands/)
+// meshstudio::ReloadDocumentCommand  (the product plugin, commands/)
 // name u8"reload_document"; group "Model"; document_types = { ModelDocument::kTypeId }; no parameters
 ```
 
@@ -336,7 +336,7 @@ inert until `M5`.
 
 ### 9.3 Compatibility and migration
 
-Everything here is in-tree product code, and `vn::MeshStudioKit` states no compatibility promise
+Everything here is in-tree product code, and `meshstudio::Kit` states no compatibility promise
 (`meshstudio.md` 2.11). `ModelDocument` gained a source-bearing constructor (the two existing constructors are
 unchanged); its callers are the opener and the suites. `readModelFile()` is a new free function in the plugin's
 header, and `reload_document` a new command. No framework type changes; no plugin ABI change. One observable

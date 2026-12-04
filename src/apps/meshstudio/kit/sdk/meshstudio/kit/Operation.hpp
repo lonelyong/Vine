@@ -1,6 +1,6 @@
 #pragma once
 
-#include "meshstudiokit_global.hpp"
+#include "kit_global.hpp"
 
 #include <vine/String.hpp>
 
@@ -9,7 +9,7 @@ namespace vn::models
 class Model;
 } // namespace vn::models
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 /**
@@ -47,7 +47,7 @@ struct OperationResult {
  * - Copying is disabled on purpose: an operation is configured where it is built and used through a reference or
  *   an owning pointer, so a copy through the base type cannot slice it.
  */
-class VN_MESHSTUDIOKIT_API Operation
+class MESHSTUDIO_KIT_API Operation
 {
   public:
     /**
@@ -84,4 +84,4 @@ class VN_MESHSTUDIOKIT_API Operation
     virtual OperationResult apply(vn::models::Model& model) const = 0;
 };
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

@@ -1,9 +1,9 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <cstddef>
 #include <string>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 OperationResult runOperations(vn::models::Model& model, std::span<const Operation* const> operations)
@@ -38,4 +38,4 @@ OperationResult runOperations(vn::models::Model& model, std::span<const Operatio
     return result;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

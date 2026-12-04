@@ -4,7 +4,7 @@
 
 #include "ModelDocument.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -25,4 +25,4 @@ inline ModelDocument* targetModel(vn::appfw::CommandExecutionContext* context)
     return dynamic_cast<ModelDocument*>(document);
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

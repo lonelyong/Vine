@@ -1,8 +1,8 @@
 #pragma once
 
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 /**
@@ -12,7 +12,7 @@ namespace vn::meshstudio::kit
  * - The ratio is a target, not a promise; see `SimplifyOptions` and `kit::simplify()`.
  * - One instance may be applied to several models: an operation owns its configuration, not a run.
  */
-class VN_MESHSTUDIOKIT_API SimplifyOperation final : public Operation
+class MESHSTUDIO_KIT_API SimplifyOperation final : public Operation
 {
   public:
     /**
@@ -68,4 +68,4 @@ class VN_MESHSTUDIOKIT_API SimplifyOperation final : public Operation
     SimplifyOptions options_{};
 };
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

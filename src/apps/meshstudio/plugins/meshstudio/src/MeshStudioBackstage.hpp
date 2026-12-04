@@ -19,7 +19,7 @@ class MainWindow;
 
 } // namespace vn::appfw::gui
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -71,4 +71,4 @@ MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& windo
  */
 void removeMeshStudioBackstage(vn::appfw::gui::MainWindow& window, MeshStudioBackstage& pages);
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

@@ -93,3 +93,7 @@ repository already spends on render passes.
   and names it, and an empty list is an unchanged success.
 - `.ai/memory/glossary.md` - `pass` is one `PassDesc`, which is why neither `Pass` nor `Pipeline` is reused
   here.
+- **Amended in part (2026-12-04)** - the namespace, target and macro spellings above are now `meshstudio::kit`,
+  `meshstudio::Kit` and `MESHSTUDIO_KIT_ABI_VERSION`: a product package names its own targets
+  (`ADR-2026-12-04-a-package-names-its-own-targets`). The operation classes, `runOperations` and the ABI rule are
+  unchanged.

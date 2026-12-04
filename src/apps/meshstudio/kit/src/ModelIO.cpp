@@ -1,10 +1,10 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <vector>
 
 #include <vine/meshio/MeshExporter.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 vn::String pathText(const std::filesystem::path& path)
@@ -45,4 +45,4 @@ vn::io::IoError exportModel(const vn::models::Model& model, const std::filesyste
     return exporter.exportAs(model, format, output);
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

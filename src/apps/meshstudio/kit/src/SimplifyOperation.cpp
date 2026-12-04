@@ -1,6 +1,6 @@
-#include <vine/meshstudio/kit/SimplifyOperation.hpp>
+#include <meshstudio/kit/SimplifyOperation.hpp>
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 SimplifyOperation::SimplifyOperation(const SimplifyOptions& options) noexcept
@@ -18,4 +18,4 @@ OperationResult SimplifyOperation::apply(vn::models::Model& model) const
     return simplify(model, options_);
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

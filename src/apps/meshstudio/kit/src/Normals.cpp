@@ -1,4 +1,4 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <cstddef>
 #include <vector>
@@ -7,7 +7,7 @@
 
 #include "OperationDetail.hpp"
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 namespace detail
@@ -146,4 +146,4 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
     return result;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

@@ -4,7 +4,7 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/command_export.hpp>
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -41,4 +41,4 @@ class ReloadDocumentCommand : public vn::appfw::Command
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

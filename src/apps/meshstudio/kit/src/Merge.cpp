@@ -1,4 +1,4 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +17,7 @@
 
 #include "OperationDetail.hpp"
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 namespace detail
@@ -540,4 +540,4 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
     return out;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

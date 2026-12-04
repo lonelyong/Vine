@@ -1,4 +1,4 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@
 
 #include "OperationDetail.hpp"
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 namespace detail
@@ -378,4 +378,4 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
     return result;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

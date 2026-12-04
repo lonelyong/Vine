@@ -18,7 +18,7 @@ class MainWindow;
 
 } // namespace vn::appfw::gui
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -124,4 +124,4 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
     MeshStudioBackstage backstage_pages_;
 };
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

@@ -19,7 +19,7 @@
  *   precision arithmetic that authors normals - plus the "no index" sentinel of the entry/node remap tables.
  *   A helper used by a single translation unit stays there (`G8`).
  */
-namespace vn::meshstudio::kit::detail
+namespace meshstudio::kit::detail
 {
 
 /// One triangle's three corner indices into a mesh's vertex arrays.
@@ -85,4 +85,4 @@ inline vn::math::Vec3f unitNormal(const vn::math::Vec3d& accumulated)
     return narrow(accumulated / std::sqrt(length2));
 }
 
-} // namespace vn::meshstudio::kit::detail
+} // namespace meshstudio::kit::detail

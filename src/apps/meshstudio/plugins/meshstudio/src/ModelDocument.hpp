@@ -13,7 +13,7 @@
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/raw_ptr.hpp>
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -296,4 +296,4 @@ class ModelDocument : public vn::appfw::Document {
     bool                                 dirty_{ false };
 };
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

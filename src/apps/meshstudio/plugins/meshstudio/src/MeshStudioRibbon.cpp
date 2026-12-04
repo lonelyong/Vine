@@ -6,7 +6,7 @@
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/RibbonTab.hpp>
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy)
@@ -45,4 +45,4 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
     bar->addTab(tab, vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.view"));
 }
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

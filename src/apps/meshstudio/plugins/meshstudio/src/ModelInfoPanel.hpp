@@ -17,7 +17,7 @@
 
 #include "ModelDocument.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -212,4 +212,4 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
     vn::Connection model_connection_;
 };
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

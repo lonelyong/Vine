@@ -246,7 +246,7 @@ the names below are the surface this design fixed and the implementation landed.
 New surface (landed), spelling fixed by the implementation:
 
 ```
-// vn::meshstudio::kit  (the algorithm library, header kit/Operations.hpp)
+// meshstudio::kit  (the algorithm library, header meshstudio/kit/Operations.hpp)
 struct TriangleRef { std::uint32_t entry; std::uint32_t triangle; };
 OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles);
 
@@ -265,7 +265,7 @@ bool setNormalsBuffer(intrusive_ptr<const Buffer<float>> values);
 bool setTexcoordsBuffer(intrusive_ptr<const Buffer<float>> values);
 bool setColorsBuffer(intrusive_ptr<const Buffer<float>> values);
 
-// vn::meshstudio::ModelRenderView
+// meshstudio::ModelRenderView
 using TriangleSelection = std::vector<TriangleRef>;
 std::span<const TriangleRef> selectedTriangles() const;
 void selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive);
@@ -442,7 +442,7 @@ vn::Signal<ModelRenderView&> triangleSelectionChanged;
 
 Implemented. `ModelRenderView` keeps a `(entry, triangle)` selection and draws it as an overlay that shares the
 leaf geometry's channels; `delete_triangles` and `merge` are product commands on the Edit tab; the operations
-are `kit::deleteTriangles()` and `kit::mergeNodes()` in `vn::MeshStudioKit`. The lower-layer additions are
+are `kit::deleteTriangles()` and `kit::mergeNodes()` in `meshstudio::Kit`. The lower-layer additions are
 `SceneBuild::leaf_entries` and the four channel-adopt setters on `Mesh`.
 
 ### 9.2 Known gaps and backlog
@@ -455,7 +455,7 @@ are `kit::deleteTriangles()` and `kit::mergeNodes()` in `vn::MeshStudioKit`. The
 
 ### 9.3 Compatibility and migration
 
-Everything here is in-tree product code, and `vn::MeshStudioKit` states no compatibility promise. The two
+Everything here is in-tree product code, and `meshstudio::Kit` states no compatibility promise. The two
 lower-layer additions - `SceneBuild::leaf_entries` and the channel-adopt setters - are framework API; they landed
 with the batch that had a consumer, and every consumer rebuilds with the tree.
 

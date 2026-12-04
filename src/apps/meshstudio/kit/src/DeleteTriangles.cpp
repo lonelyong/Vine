@@ -1,4 +1,4 @@
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -10,7 +10,7 @@
 
 #include "OperationDetail.hpp"
 
-namespace vn::meshstudio::kit
+namespace meshstudio::kit
 {
 
 namespace detail
@@ -167,4 +167,4 @@ OperationResult deleteTriangles(vn::models::Model& model, std::span<const Triang
     return result;
 }
 
-} // namespace vn::meshstudio::kit
+} // namespace meshstudio::kit

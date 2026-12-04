@@ -14,7 +14,7 @@ class MainWindow;
 
 } // namespace vn::appfw::gui
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -39,4 +39,4 @@ namespace vn::meshstudio
  */
 void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy);
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

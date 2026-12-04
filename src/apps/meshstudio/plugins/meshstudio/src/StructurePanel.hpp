@@ -26,12 +26,12 @@
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 
 #include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 
-namespace vn::meshstudio
+namespace meshstudio
 {
 
 /**
@@ -475,4 +475,4 @@ class StructurePanel : public vn::appfw::gui::Control {
     bool rebuilding_ = false;
 };
 
-} // namespace vn::meshstudio
+} // namespace meshstudio

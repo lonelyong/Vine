@@ -7,6 +7,6 @@ set_target_properties(${TEST_NAME} PROPERTIES FOLDER test)
 # link, so an algorithm exists once and the suite cannot drift from what ships (G10). The kit is linked WITHOUT
 # vn::Appfw on purpose - a suite that needed the document layer to call an algorithm would mean the split is only a
 # directory (G2), so this link line is the test of it.
-target_link_libraries(${TEST_NAME} vn::MeshStudioKit)
+target_link_libraries(${TEST_NAME} meshstudio::Kit)
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})

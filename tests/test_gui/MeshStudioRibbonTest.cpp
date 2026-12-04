@@ -55,7 +55,7 @@ TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsRenderTab)
     view_tab->setTitle(u8"Render");
     bar->addTab(view_tab);
 
-    vn::meshstudio::installMeshStudioRibbon(*wnd, vn::appfw::CommandPolicy{});
+    meshstudio::installMeshStudioRibbon(*wnd, vn::appfw::CommandPolicy{});
 
     auto* tab = bar->findTab(u8"meshstudio.tab.mesh");
     ASSERT_NE(tab, nullptr);
@@ -81,7 +81,7 @@ TEST(MeshStudioRibbonTest, StillAddsTheTabWhenTheShellHasNoRenderTab)
 
     // No anchor: the placement falls back to the end of the block, which is what keeps a product visible in a
     // host whose shell is built differently.
-    vn::meshstudio::installMeshStudioRibbon(*wnd, vn::appfw::CommandPolicy{});
+    meshstudio::installMeshStudioRibbon(*wnd, vn::appfw::CommandPolicy{});
 
     EXPECT_NE(bar->findTab(u8"meshstudio.tab.mesh"), nullptr);
 }
@@ -95,7 +95,7 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     // One of five commands hidden: the tab still edits the model, with the other four entries.
     vn::appfw::CommandPolicy one_hidden;
     one_hidden.hidden = { vn::String(u8"simplify") };
-    vn::meshstudio::installMeshStudioRibbon(*wnd, one_hidden);
+    meshstudio::installMeshStudioRibbon(*wnd, one_hidden);
 
     auto* tab = bar->findTab(u8"meshstudio.tab.mesh");
     ASSERT_NE(tab, nullptr);
@@ -111,7 +111,7 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     vn::appfw::CommandPolicy all_hidden;
     all_hidden.hidden = { vn::String(u8"simplify"), vn::String(u8"generate_normals"), vn::String(u8"delete_triangles"), vn::String(u8"merge"),
                            vn::String(u8"frame_selection") };
-    vn::meshstudio::installMeshStudioRibbon(*wnd_all_hidden, all_hidden);
+    meshstudio::installMeshStudioRibbon(*wnd_all_hidden, all_hidden);
 
     EXPECT_EQ(bar_all_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr) << "a tab left with no group is not added";
 }

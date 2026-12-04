@@ -15,15 +15,41 @@
 # The two helpers differ in what they PUBLISH (an install rule, an export set), never in what they read from the
 # directory - which is why the globs and the include roots are here and not in either of them (G1).
 #
-# VN_SHARED_LIBRARY_PREFIX lives here because it is the framework's installed NAME: the alias `vn::<ShortName>`, the
-# export set's NAMESPACE and the library file's base name are one fact, so a helper, a package config and a consumer
-# cannot spell it three ways. It used to be set in src/CMakeLists.txt, one directory away from every reader, which
-# meant including a helper without that directory produced an alias with an empty namespace.
+# THE OWNER NAMES THE NAMESPACE (ADR-2026-12-04-a-package-names-its-own-targets). A module's target lives in the
+# namespace of whoever publishes it: the framework's `vn` (`VN_SHARED_LIBRARY_PREFIX`) for a framework module, and the
+# product's own namespace for a product library - the lower-case spelling of the product's package name, derived once
+# by vn_begin_product() and handed down as `VN_PRODUCT_NAMESPACE`. One name is then the alias head, the library file's
+# base prefix, the install root under include/ and the root of the C++ namespace the headers declare, so a helper, a
+# package config and a consumer cannot spell the owner three ways.
+#
+# VN_SHARED_LIBRARY_PREFIX lives here because it is the FRAMEWORK's installed name and both library modes read this
+# file. It used to be set in src/CMakeLists.txt, one directory away from every reader, which meant including a helper
+# without that directory produced an alias with an empty namespace.
 include_guard(GLOBAL)
 
 if(NOT DEFINED VN_SHARED_LIBRARY_PREFIX)
     set(VN_SHARED_LIBRARY_PREFIX "vn")
 endif()
+
+# _vn_owner_namespace(<out_var>) - the namespace the targets built in this directory live in.
+#
+# Reads the scope vn_begin_product() handed down (`VN_PRODUCT_ID`, `VN_PRODUCT_NAMESPACE`): a product library is
+# published under the product's namespace, a framework module under the framework's prefix. A library inside a product
+# root that names no PACKAGE has no namespace to publish in, so it is refused here - before a target exists - rather
+# than producing an alias with an empty head.
+function(_vn_owner_namespace out_var)
+    if(NOT "${VN_PRODUCT_ID}" STREQUAL "")
+        if("${VN_PRODUCT_NAMESPACE}" STREQUAL "")
+            message(FATAL_ERROR
+                "this library is inside product '${VN_PRODUCT_ID}', which names no package: a product library's "
+                "targets, file name and headers are published under the package's namespace, so "
+                "vn_begin_product(${VN_PRODUCT_ID} PACKAGE <Name>) must state it")
+        endif()
+        set(${out_var} "${VN_PRODUCT_NAMESPACE}" PARENT_SCOPE)
+    else()
+        set(${out_var} "${VN_SHARED_LIBRARY_PREFIX}" PARENT_SCOPE)
+    endif()
+endfunction()
 
 # _vn_module_sources(<prefix>)
 #

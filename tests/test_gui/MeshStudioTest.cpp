@@ -41,7 +41,7 @@
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
 #include <vine/meshio/MeshFormat.hpp>
-#include <vine/meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/Operations.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
@@ -81,7 +81,7 @@ class OtherDocument : public vn::appfw::Document {
     }
 };
 
-constexpr const char8_t* kModelType = vn::meshstudio::ModelDocument::kTypeId;
+constexpr const char8_t* kModelType = meshstudio::ModelDocument::kTypeId;
 
 bool registerModelType(vn::appfw::DocumentManager& documents)
 {
@@ -97,9 +97,9 @@ bool registerModelType(vn::appfw::DocumentManager& documents)
  */
 bool registerModelOpener(vn::appfw::DocumentManager& documents)
 {
-    return documents.registerOpener<vn::meshstudio::MeshPayload>({
+    return documents.registerOpener<meshstudio::MeshPayload>({
       .type_id = kModelType,
-      .open    = [](const vn::meshstudio::MeshPayload& payload) -> vn::appfw::Document* { return vn::meshstudio::openMeshPayload(payload); },
+      .open    = [](const meshstudio::MeshPayload& payload) -> vn::appfw::Document* { return meshstudio::openMeshPayload(payload); },
     });
 }
 
@@ -108,9 +108,9 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
  */
 bool registerMeshFileOpener(vn::appfw::DocumentManager& documents)
 {
-    return documents.registerOpener<vn::meshstudio::MeshFilePayload>({
+    return documents.registerOpener<meshstudio::MeshFilePayload>({
       .type_id       = kModelType,
-      .open          = [](const vn::meshstudio::MeshFilePayload& payload) -> vn::appfw::Document* { return vn::meshstudio::openMeshFilePayload(payload); },
+      .open          = [](const meshstudio::MeshFilePayload& payload) -> vn::appfw::Document* { return meshstudio::openMeshFilePayload(payload); },
       .source_scheme = u8"file",
     });
 }
@@ -132,7 +132,7 @@ bool registerModelTreeOpener(vn::appfw::DocumentManager& documents)
     return documents.registerOpener<TestModelTreePayload>({
       .type_id = kModelType,
       .open    = [](const TestModelTreePayload& payload) -> vn::appfw::Document* {
-          return new vn::meshstudio::ModelDocument(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
+          return new meshstudio::ModelDocument(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
       },
     });
 }
@@ -142,7 +142,7 @@ bool registerModelTreeOpener(vn::appfw::DocumentManager& documents)
  */
 vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::intrusive_ptr<vn::models::TriangleMesh> mesh)
 {
-    vn::meshstudio::MeshPayload payload;
+    meshstudio::MeshPayload payload;
     payload.name = std::move(name);
     payload.mesh = std::move(mesh);
 
@@ -156,12 +156,12 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String
 /**
  * @brief 用插件自己的文件打开器开一份文档，并把它设为当前（命令按目标解析文档）。
  */
-vn::meshstudio::ModelDocument* openModelFile(vn::appfw::DocumentManager& documents, const std::filesystem::path& path)
+meshstudio::ModelDocument* openModelFile(vn::appfw::DocumentManager& documents, const std::filesystem::path& path)
 {
-    vn::meshstudio::MeshFilePayload payload;
+    meshstudio::MeshFilePayload payload;
     payload.file_path = path;
 
-    auto* document = dynamic_cast<vn::meshstudio::ModelDocument*>(documents.open(&payload));
+    auto* document = dynamic_cast<meshstudio::ModelDocument*>(documents.open(&payload));
     if (document != nullptr) {
         documents.setCurrent(document);
     }
@@ -178,12 +178,12 @@ void writeBoxStlFile(const std::filesystem::path& path)
     node.name   = u8"box";
     node.meshes = { 0U };
     vn::models::Model::Entry entry;
-    entry.mesh = vn::meshstudio::makeBoxMesh();
+    entry.mesh = meshstudio::makeBoxMesh();
     model.setNodes({ std::move(node) });
     model.setMeshes({ std::move(entry) });
     model.setRoot(0U);
 
-    ASSERT_EQ(vn::meshstudio::kit::exportModel(model, path, vn::meshio::MeshFormat::Stl, false), vn::io::IoError::Ok);
+    ASSERT_EQ(meshstudio::kit::exportModel(model, path, vn::meshio::MeshFormat::Stl, false), vn::io::IoError::Ok);
 }
 
 /**
@@ -324,7 +324,7 @@ TEST(MeshStudioTest, TheInfoPanelIsEmptyWhileThereIsNoCurrentDocument)
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
 
-    vn::meshstudio::ModelInfoPanel panel;
+    meshstudio::ModelInfoPanel panel;
     panel.followDocumentManager(documents);
 
     EXPECT_EQ(panel.typeText(), QStringLiteral("— (no current document)"));
@@ -333,7 +333,7 @@ TEST(MeshStudioTest, TheInfoPanelIsEmptyWhileThereIsNoCurrentDocument)
     EXPECT_EQ(panel.trianglesText(), QStringLiteral("— (no current document)"));
 
     // 打开一份但**不设为当前**：面板不动（它跟的是"当前"，不是"有哪些"）。
-    ASSERT_NE(openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh()), nullptr);
+    ASSERT_NE(openModel(documents, u8"立方体", meshstudio::makeBoxMesh()), nullptr);
     documents.setCurrent(nullptr);
     EXPECT_EQ(panel.verticesText(), QStringLiteral("— (no current document)")) << "打开不等于当前";
 }
@@ -344,11 +344,11 @@ TEST(MeshStudioTest, TheInfoPanelShowsTheVertexAndTriangleCountsOfTheCurrentDocu
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
 
-    vn::meshstudio::ModelInfoPanel panel;
+    meshstudio::ModelInfoPanel panel;
     panel.followDocumentManager(documents);
 
     // 立方体：8 个顶点 / 12 个三角形（makeBoxMesh 里数得出来）。
-    vn::appfw::Document* box = openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh());
+    vn::appfw::Document* box = openModel(documents, u8"立方体", meshstudio::makeBoxMesh());
     ASSERT_NE(box, nullptr);
     EXPECT_EQ(panel.typeText(), QStringLiteral("model"));
     EXPECT_EQ(panel.titleText(), QStringLiteral("立方体"));
@@ -357,7 +357,7 @@ TEST(MeshStudioTest, TheInfoPanelShowsTheVertexAndTriangleCountsOfTheCurrentDocu
     EXPECT_EQ(panel.partsText(), QStringLiteral("1")) << "单网格载荷被包成一个部件";
 
     // 网格 2×2：顶点 (2+1)² = 9，三角形 2·2² = 8 —— 换一份当前文档，三个数跟着换。
-    vn::appfw::Document* grid = openModel(documents, u8"网格", vn::meshstudio::makeGridMesh(2));
+    vn::appfw::Document* grid = openModel(documents, u8"网格", meshstudio::makeGridMesh(2));
     ASSERT_NE(grid, nullptr);
     ASSERT_NE(grid, box);
     EXPECT_EQ(panel.titleText(), QStringLiteral("网格"));
@@ -393,19 +393,19 @@ TEST(MeshStudioTest, DocumentCountsQuadAndMixedMeshesAsTriangles)
     entries[1].mesh = mixed;
     model->setMeshes(std::move(entries));
 
-    vn::meshstudio::ModelDocument document(u8"polygons", std::move(model));
+    meshstudio::ModelDocument document(u8"polygons", std::move(model));
     EXPECT_EQ(document.vertexCount(), 9u);
     EXPECT_EQ(document.triangleCount(), 5u);
 }
 
 TEST(MeshStudioTest, AContentChangeAnnouncesItselfAndUpdatesTheCounts)
 {
-    vn::meshstudio::ModelDocument document(u8"mesh", makeTwoPartModel());
+    meshstudio::ModelDocument document(u8"mesh", makeTwoPartModel());
     EXPECT_FALSE(document.isDirty()) << "刚打开/刚构造时不脏";
     EXPECT_EQ(document.partCount(), 2u);
 
     int  fired      = 0;
-    auto connection = document.changed.connect([&fired](vn::meshstudio::ModelDocument&) { ++fired; });
+    auto connection = document.changed.connect([&fired](meshstudio::ModelDocument&) { ++fired; });
 
     document.replaceModel(vn::intrusive_ptr<vn::models::Model>{});
 
@@ -422,7 +422,7 @@ TEST(MeshStudioTest, TheInfoPanelFollowsAContentChange)
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelTreeOpener(documents));
 
-    vn::meshstudio::ModelInfoPanel panel;
+    meshstudio::ModelInfoPanel panel;
     panel.followDocumentManager(documents);
 
     TestModelTreePayload payload;
@@ -435,7 +435,7 @@ TEST(MeshStudioTest, TheInfoPanelFollowsAContentChange)
     EXPECT_EQ(panel.trianglesText(), QStringLiteral("2"));
 
     // 同一份文档的内容被命令改过（这里是整体替换成空模型）：面板订阅文档的 changed，重读三个数。
-    auto* model_document = dynamic_cast<vn::meshstudio::ModelDocument*>(opened);
+    auto* model_document = dynamic_cast<meshstudio::ModelDocument*>(opened);
     ASSERT_NE(model_document, nullptr);
     model_document->replaceModel(vn::intrusive_ptr<vn::models::Model>{});
 
@@ -454,7 +454,7 @@ TEST(MeshStudioTest, TheInfoPanelSaysSoWhenTheCurrentDocumentIsNotAModel)
     other.create  = [] { return new OtherDocument(); };
     ASSERT_TRUE(documents.registerType(other));
 
-    vn::meshstudio::ModelInfoPanel panel;
+    meshstudio::ModelInfoPanel panel;
     panel.followDocumentManager(documents);
 
     vn::appfw::Document* stranger = documents.create(u8"other");
@@ -483,12 +483,12 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnLights)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    ASSERT_NE(openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh()), nullptr);
+    ASSERT_NE(openModel(documents, u8"立方体", meshstudio::makeBoxMesh()), nullptr);
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
@@ -540,12 +540,12 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    ASSERT_NE(openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh()), nullptr); // 宿主显示 ⇒ activate()
+    ASSERT_NE(openModel(documents, u8"立方体", meshstudio::makeBoxMesh()), nullptr); // 宿主显示 ⇒ activate()
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto* control = view->renderControl();
     ASSERT_NE(control, nullptr);
@@ -624,7 +624,7 @@ TEST(MeshStudioTest, EachDocumentViewOwnsItsOwnRenderArea)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     // 外壳自己放的东西（真应用里是那块 3D 演示视图）：宿主一显示文档就该把它换下去。
     vn::appfw::gui::Control shell_content(new QWidget());
@@ -633,10 +633,10 @@ TEST(MeshStudioTest, EachDocumentViewOwnsItsOwnRenderArea)
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     EXPECT_FALSE(host.ownsCentralArea()) << "没有当前文档之前不接管中央区";
 
-    vn::appfw::Document* box_document = openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh());
+    vn::appfw::Document* box_document = openModel(documents, u8"立方体", meshstudio::makeBoxMesh());
     ASSERT_NE(box_document, nullptr);
 
-    auto* first = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* first = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(first, nullptr) << "中央区里应该是插件登记的那个渲染视图";
     EXPECT_EQ(first->content(), first) << "视图交出去的就是它自己：一实例一页";
     EXPECT_EQ(host.shownContent(), first);
@@ -648,8 +648,8 @@ TEST(MeshStudioTest, EachDocumentViewOwnsItsOwnRenderArea)
     EXPECT_EQ(vn::appfw::gui::targetView(vn::appfw::gui::resolveCommandTarget(&window)), first) << "当前文档视图就是派发该给出的那块 3D 区";
 
     // 第二份：另一个视图、另一块渲染面、另一个引擎 —— 资源不共享（共享的只有 DockPanel/Ribbon 那套外壳）。
-    ASSERT_NE(openModel(documents, u8"网格", vn::meshstudio::makeGridMesh(2)), nullptr);
-    auto* second = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(openModel(documents, u8"网格", meshstudio::makeGridMesh(2)), nullptr);
+    auto* second = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(second, nullptr);
     ASSERT_NE(second, first);
     EXPECT_NE(second->renderControl(), first->renderControl()) << "每份文档一块自己的渲染面";
@@ -672,7 +672,7 @@ TEST(MeshStudioTest, AFilePayloadReachesTheRenderSceneInTheSourceUnits)
     // 里有个网格）；②查看器**不做单位换算** —— 屏幕上就是文件里写的坐标。加载器默认的 Auto 会把这份 1 单位的三角形
     // 放大 1000 倍，而内存载荷那个盒子是 ±1，两份文档会差出三个数量级。
     const std::filesystem::path stl_path = std::filesystem::temp_directory_path() / "vn_meshstudio_units.stl";
-    vn::meshstudio::writeTriangleStlFile(stl_path);
+    meshstudio::writeTriangleStlFile(stl_path);
 
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -683,11 +683,11 @@ TEST(MeshStudioTest, AFilePayloadReachesTheRenderSceneInTheSourceUnits)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    vn::meshstudio::MeshFilePayload payload;
+    meshstudio::MeshFilePayload payload;
     payload.file_path = stl_path;
 
     vn::appfw::Document* document = documents.open(&payload);
@@ -698,7 +698,7 @@ TEST(MeshStudioTest, AFilePayloadReachesTheRenderSceneInTheSourceUnits)
     // 它读的是用户给的文件，而别人的文件不该被命令删掉）。
     std::filesystem::remove(stl_path);
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate(); // 场景是懒建的：上屏（这里显式叫一次）才造
 
@@ -728,13 +728,13 @@ TEST(MeshStudioTest, AMemoryPayloadGetsTheVertexNormalsTheForwardStageReads)
     // 内存载荷最容易忘法线：来源是程序造的，不是文件。而前向内容程序无条件读 location 1（ShaderAbi 的 Normal），
     // 缺了它 vk 后端连管线都建不出来（VUID-VkGraphicsPipelineCreateInfo-Input-07904），不是"画得不好看"。
     // 两个打开器因此共用同一条补齐规则；这条钉的是插件登记的那个函数本身。
-    vn::meshstudio::MeshPayload payload;
+    meshstudio::MeshPayload payload;
     payload.name = u8"cube";
-    payload.mesh = vn::meshstudio::makeBoxMesh();
+    payload.mesh = meshstudio::makeBoxMesh();
 
-    std::unique_ptr<vn::appfw::Document> document(vn::meshstudio::openMeshPayload(payload));
+    std::unique_ptr<vn::appfw::Document> document(meshstudio::openMeshPayload(payload));
     ASSERT_NE(document, nullptr);
-    auto* model_document = dynamic_cast<vn::meshstudio::ModelDocument*>(document.get());
+    auto* model_document = dynamic_cast<meshstudio::ModelDocument*>(document.get());
     ASSERT_NE(model_document, nullptr);
     auto* model = model_document->model();
     ASSERT_NE(model, nullptr);
@@ -758,13 +758,13 @@ TEST(MeshStudioTest, ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt)
     ASSERT_NE(docks, nullptr);
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
     // 32 x 32 格 = 2048 个三角形：远高于查看器的 512 阈值。
-    ASSERT_NE(openModel(documents, u8"网格", vn::meshstudio::makeGridMesh(32)), nullptr);
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(openModel(documents, u8"网格", meshstudio::makeGridMesh(32)), nullptr);
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate(); // 场景是懒建的（同文件载荷那条用例）
     const auto scene = view->renderControl()->view()->scene();
@@ -777,7 +777,7 @@ TEST(MeshStudioTest, ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt)
 
     // 一个三角形的小网格：不建树，拾取走线性扫。
     ASSERT_NE(openModel(documents, u8"单片", makePartMesh(u8"one", 0.0f)), nullptr);
-    auto* small_view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* small_view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(small_view, nullptr);
     small_view->activate();
     const auto small_scene = small_view->renderControl()->view()->scene();
@@ -801,7 +801,7 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelTreeOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -813,13 +813,13 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    const auto* model_document = dynamic_cast<const vn::meshstudio::ModelDocument*>(document);
+    const auto* model_document = dynamic_cast<const meshstudio::ModelDocument*>(document);
     ASSERT_NE(model_document, nullptr);
     EXPECT_EQ(model_document->partCount(), 2U);
     EXPECT_EQ(model_document->vertexCount(), 6U) << "两份网格各 3 个顶点";
     EXPECT_EQ(model_document->triangleCount(), 2U) << "每个部件一个三角形";
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate(); // 场景是懒建的（同文件载荷那条用例）
 
@@ -899,12 +899,12 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    ASSERT_NE(openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh()), nullptr);
+    ASSERT_NE(openModel(documents, u8"立方体", meshstudio::makeBoxMesh()), nullptr);
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto* control = view->renderControl();
     ASSERT_NE(control, nullptr);
@@ -923,7 +923,7 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
 
     // ① 视图装的是自己的点击工具（不是"只有导航"）：激活的是 `ModelPickTool`。
     ASSERT_NE(scene_view->tool(), nullptr) << "视图必须把点击交回自己（ModelPickTool）";
-    EXPECT_NE(dynamic_cast<vn::meshstudio::ModelPickTool*>(scene_view->tool()), nullptr);
+    EXPECT_NE(dynamic_cast<meshstudio::ModelPickTool*>(scene_view->tool()), nullptr);
 
     const auto scene = scene_view->scene();
     ASSERT_NE(scene, nullptr);
@@ -1016,12 +1016,12 @@ TEST(MeshStudioTest, CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    ASSERT_NE(openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh()), nullptr);
+    ASSERT_NE(openModel(documents, u8"立方体", meshstudio::makeBoxMesh()), nullptr);
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
     auto* control = view->renderControl();
@@ -1081,14 +1081,14 @@ TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    vn::appfw::Document* first = openModel(documents, u8"第一份", vn::meshstudio::makeBoxMesh());
+    vn::appfw::Document* first = openModel(documents, u8"第一份", meshstudio::makeBoxMesh());
     ASSERT_NE(first, nullptr);
 
-    auto* first_view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* first_view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(first_view, nullptr);
     first_view->activate();
     auto* first_scene = first_view->renderControl()->view();
@@ -1108,14 +1108,14 @@ TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
     ASSERT_TRUE(first_scene->inputRouter().isGestureRunning()) << "按下把这次点击挂在了第一份文档上";
 
     // 打开并切到第二份：宿主对第一份的视图调一次 deactivate()。
-    vn::appfw::Document* second = openModel(documents, u8"第二份", vn::meshstudio::makeGridMesh(2));
+    vn::appfw::Document* second = openModel(documents, u8"第二份", meshstudio::makeGridMesh(2));
     ASSERT_NE(second, nullptr);
     EXPECT_EQ(documents.current(), second);
 
     EXPECT_FALSE(first_scene->inputRouter().isGestureRunning()) << "下屏的视图不再持有手势：松手可能落在另一页上";
     EXPECT_FALSE(first_view->selectedNode().has_value()) << "取消不提交任何东西";
 
-    auto* second_view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* second_view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(second_view, nullptr);
     ASSERT_NE(second_view, first_view);
     ASSERT_NE(second_view->renderControl()->view(), nullptr);
@@ -1146,12 +1146,12 @@ TEST(MeshStudioTest, TheViewFramesTheSceneItDraws)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
     // 毫米级的立方体：边长 2000，半对角线约 1732 —— 正是报告里那个工作台的量级。
-    auto                     box = vn::meshstudio::makeBoxMesh();
+    auto                     box = meshstudio::makeBoxMesh();
     vn::models::Vec3fArray scaled;
     scaled.reserve(box->positions().size());
     for (const auto& position : box->positions()) {
@@ -1160,7 +1160,7 @@ TEST(MeshStudioTest, TheViewFramesTheSceneItDraws)
     box->setPositions(std::move(scaled));
     ASSERT_NE(openModel(documents, u8"毫米级立方体", box), nullptr);
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate(); // 场景是懒建的：上屏（这里显式叫一次）才造
 
@@ -1249,16 +1249,16 @@ TEST(MeshStudioTest, TheCommandTargetTravelsWithTheExecution)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
     // 什么都没有：空目标（合法状态，不是失败）。
     EXPECT_TRUE(vn::appfw::gui::resolveCommandTarget(&window).isEmpty());
 
-    vn::appfw::Document* document = openModel(documents, u8"立方体", vn::meshstudio::makeBoxMesh());
+    vn::appfw::Document* document = openModel(documents, u8"立方体", meshstudio::makeBoxMesh());
     ASSERT_NE(document, nullptr);
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
 
     const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
@@ -1296,7 +1296,7 @@ TEST(MeshStudioTest, SelectionIsAModelIndexAndSurvivesAContentChange)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelTreeOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1307,9 +1307,9 @@ TEST(MeshStudioTest, SelectionIsAModelIndexAndSurvivesAContentChange)
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* model_document = dynamic_cast<vn::meshstudio::ModelDocument*>(document);
+    auto* model_document = dynamic_cast<meshstudio::ModelDocument*>(document);
     ASSERT_NE(model_document, nullptr);
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
@@ -1365,7 +1365,7 @@ TEST(MeshStudioTest, HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocum
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelTreeOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1376,9 +1376,9 @@ TEST(MeshStudioTest, HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocum
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* model_document = dynamic_cast<vn::meshstudio::ModelDocument*>(document);
+    auto* model_document = dynamic_cast<meshstudio::ModelDocument*>(document);
     ASSERT_NE(model_document, nullptr);
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
@@ -1425,7 +1425,7 @@ TEST(MeshStudioTest, FramingAPartAimsTheCameraAtItsBox)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelTreeOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1436,7 +1436,7 @@ TEST(MeshStudioTest, FramingAPartAimsTheCameraAtItsBox)
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
@@ -1460,20 +1460,20 @@ TEST(MeshStudioTest, FramingAPartAimsTheCameraAtItsBox)
     EXPECT_FALSE(view->frameNode(99)) << "越界的索引什么也不做";
 
     // 对准一个空选择对应的索引也拒绝（同样是"没有那个部件"）。
-    EXPECT_FALSE(view->frameNode(vn::meshstudio::ModelRenderView::kNoNode));
+    EXPECT_FALSE(view->frameNode(meshstudio::ModelRenderView::kNoNode));
 }
 
 TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
 {
     // 重读装回**同一份文档**：内容回到文件，文档变干净，并且只广播一次 —— 视图与面板不会看到“新内容 + 仍然脏”。
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_same.stl";
-    vn::meshstudio::writeTriangleStlFile(path);
+    meshstudio::writeTriangleStlFile(path);
 
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
 
-    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
     ASSERT_EQ(document->triangleCount(), 1U);
     ASSERT_EQ(document->partCount(), 1U);
@@ -1481,7 +1481,7 @@ TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
     ASSERT_NE(before_model, nullptr);
 
     int        changed    = 0;
-    const auto connection = document->changed.connect([&changed](vn::meshstudio::ModelDocument&) { ++changed; });
+    const auto connection = document->changed.connect([&changed](meshstudio::ModelDocument&) { ++changed; });
 
     // 一次编辑（按命令的规矩标脏；几何变不变不影响脏标记这个事实）。
     document->commitChange();
@@ -1490,7 +1490,7 @@ TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
     changed = 0;
 
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
 
     const auto result = reloadDocument(commands, document);
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
@@ -1507,12 +1507,12 @@ TEST(MeshStudioTest, AReloadSeesAFileThatChangedOnDisk)
 {
     // 重读读的是文件**现在**的内容，不是打开时的快照（没有内存里的“原始副本”，meshstudio-reload.md D1）。
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_changed.stl";
-    vn::meshstudio::writeTriangleStlFile(path);
+    meshstudio::writeTriangleStlFile(path);
 
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
-    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
     ASSERT_EQ(document->triangleCount(), 1U);
 
@@ -1520,7 +1520,7 @@ TEST(MeshStudioTest, AReloadSeesAFileThatChangedOnDisk)
     writeBoxStlFile(path);
 
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
 
     const auto result = reloadDocument(commands, document);
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
@@ -1533,12 +1533,12 @@ TEST(MeshStudioTest, AFailedReloadLeavesTheDocumentAsItWas)
 {
     // 先读后装：文件没了，重读失败，文档里的模型、脏标记和来源一个都不动 —— 失败不毁掉要求它替换的东西。
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_missing.stl";
-    vn::meshstudio::writeTriangleStlFile(path);
+    meshstudio::writeTriangleStlFile(path);
 
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
-    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
     document->commitChange();
     ASSERT_TRUE(document->isDirty());
@@ -1551,7 +1551,7 @@ TEST(MeshStudioTest, AFailedReloadLeavesTheDocumentAsItWas)
     std::filesystem::remove(path);
 
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
 
     const auto result = reloadDocument(commands, document);
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed);
@@ -1570,16 +1570,16 @@ TEST(MeshStudioTest, ReloadWithoutASourceIsNotApplicable)
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
 
-    vn::appfw::Document* raw = openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh());
+    vn::appfw::Document* raw = openModel(documents, u8"cube", meshstudio::makeBoxMesh());
     ASSERT_NE(raw, nullptr);
-    auto* document = dynamic_cast<vn::meshstudio::ModelDocument*>(raw);
+    auto* document = dynamic_cast<meshstudio::ModelDocument*>(raw);
     ASSERT_NE(document, nullptr);
     ASSERT_FALSE(document->source().valid());
 
     const vn::models::Model* const before_model = document->model();
 
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
 
     const auto result = reloadDocument(commands, document);
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::NotApplicable);
@@ -1591,23 +1591,23 @@ TEST(MeshStudioTest, ExportDoesNotMoveTheSource)
 {
     // export 是序列化，不是 save：它写另一条路径，来源不跟着走；重读读的仍然是打开的那个文件。
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_export.stl";
-    vn::meshstudio::writeTriangleStlFile(path);
+    meshstudio::writeTriangleStlFile(path);
 
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
-    vn::meshstudio::ModelDocument* document = openModelFile(documents, path);
+    meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
 
     const std::filesystem::path exported = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_export_copy.stl";
-    ASSERT_EQ(vn::meshstudio::kit::exportModel(*document->model(), exported, vn::meshio::MeshFormat::Stl, false), vn::io::IoError::Ok);
+    ASSERT_EQ(meshstudio::kit::exportModel(*document->model(), exported, vn::meshio::MeshFormat::Stl, false), vn::io::IoError::Ok);
     EXPECT_EQ(document->source().address, vn::String(path.u8string())) << "导出不移动来源";
 
     // 打开的那个文件变了：重读读它，不是刚才导出的副本。
     writeBoxStlFile(path);
 
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<vn::meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
 
     const auto result = reloadDocument(commands, document);
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
@@ -1622,20 +1622,20 @@ TEST(MeshStudioTest, AFileDocumentRecordsItsSource)
     // 文件那条路记下 scheme "file" + 路径的 UTF-8 拼写（原样往返）；内存那条路没有来源，于是登记的
     // source_schemes 只报 file（meshstudio-reload.md 3.3 / C4）。
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_source.stl";
-    vn::meshstudio::writeTriangleStlFile(path);
+    meshstudio::writeTriangleStlFile(path);
 
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
 
-    vn::meshstudio::ModelDocument* file_document = openModelFile(documents, path);
+    meshstudio::ModelDocument* file_document = openModelFile(documents, path);
     ASSERT_NE(file_document, nullptr);
     EXPECT_TRUE(file_document->source().valid());
     EXPECT_EQ(file_document->source().scheme, vn::String(u8"file"));
     EXPECT_EQ(file_document->source().address, vn::String(path.u8string())) << "UTF-8 拼写，读回来还是同一条路径";
 
-    vn::appfw::Document* memory = openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh());
+    vn::appfw::Document* memory = openModel(documents, u8"cube", meshstudio::makeBoxMesh());
     ASSERT_NE(memory, nullptr);
     EXPECT_FALSE(memory->source().valid()) << "内存载荷不是位置，没有来源";
 

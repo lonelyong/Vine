@@ -60,7 +60,7 @@ struct DisplayMeshPayload : public vn::Object {
 
 VN_OBJECT_META_IMPL(DisplayMeshPayload, vn::Object)
 
-constexpr const char8_t* kModelType = vn::meshstudio::ModelDocument::kTypeId;
+constexpr const char8_t* kModelType = meshstudio::ModelDocument::kTypeId;
 
 bool registerModelType(vn::appfw::DocumentManager& documents)
 {
@@ -74,7 +74,7 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
     return documents.registerOpener<DisplayMeshPayload>({
       .type_id = kModelType,
       .open    = [](const DisplayMeshPayload& payload) -> vn::appfw::Document* {
-          return new vn::meshstudio::ModelDocument(payload.name, payload.mesh);
+          return new meshstudio::ModelDocument(payload.name, payload.mesh);
       },
     });
 }
@@ -155,11 +155,11 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
     // Open and show a model: the host shows it, the view activates, and it becomes the window's current view.
-    ASSERT_NE(openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto* control = view->renderControl();
     ASSERT_NE(control, nullptr);
@@ -276,10 +276,10 @@ TEST(AppShellDisplayTest, ARecipeButtonIsGreyedWhileTheHostOwnsThePicture)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
-    ASSERT_NE(openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto* control = view->renderControl();
     ASSERT_NE(control, nullptr);
@@ -367,10 +367,10 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, vn::meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
 
-    ASSERT_NE(openModel(documents, u8"cube", vn::meshstudio::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<vn::meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto* control = view->renderControl();
     ASSERT_NE(control, nullptr);

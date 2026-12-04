@@ -4,11 +4,12 @@
 
 // The kit's export macro: a Windows build must mark every symbol the content plugin, a front end or a suite
 // imports from MeshStudioKit, and on the other platforms both branches expand to nothing.
-// VN_MESHSTUDIOKIT_LIB is stated by that library's own CMake target and by nothing else.
-#ifdef VN_MESHSTUDIOKIT_LIB
-#    define VN_MESHSTUDIOKIT_API VN_EXPORT
+// MESHSTUDIO_KIT_LIB is stated by that library's own CMake target and by nothing else; the macro's head is the
+// owner's (`meshstudio`, the product's namespace), so two products may each own a `Kit` without colliding.
+#ifdef MESHSTUDIO_KIT_LIB
+#    define MESHSTUDIO_KIT_API VN_EXPORT
 #else
-#    define VN_MESHSTUDIOKIT_API VN_IMPORT
+#    define MESHSTUDIO_KIT_API VN_IMPORT
 #endif
 
 /**
@@ -25,4 +26,4 @@
  *   what states the binary contract a plugin and its host share, the role `VN_APPFW_PLUGIN_ABI_VERSION` plays for a
  *   content plugin.
  */
-#define VN_MESHSTUDIOKIT_ABI_VERSION 1u
+#define MESHSTUDIO_KIT_ABI_VERSION 1u
