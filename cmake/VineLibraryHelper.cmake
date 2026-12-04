@@ -8,8 +8,9 @@
 #                         is an alias of the same target, and that target is the module's installed name - the owner is
 #                         `vn` for a framework module, the product's namespace for a product library
 #                         (`_vn_owner_namespace`).
-# @param short_name       The module's name (`Graphics`): the target's name, the library file's, and the prefix of the
-#                         object set (`<ShortName>Objects`).
+# @param short_name       The module's name (`Graphics`): the target's name and the prefix of the object set
+#                         (`<ShortName>Objects`). The library FILE is `<owner><short_name>` (`libvnGraphics.so`,
+#                         `libmeshstudioKit.so`), because the owner's name leads it.
 # @param OBJECT_TARGET    Optional keyword. It takes the NAME OF A VARIABLE, not a target name: the helper derives
 #                         the object set's target name itself and sets that variable in the caller's scope, so the
 #                         module, its test and any loop over both images cannot disagree about it. Asking for it
@@ -197,8 +198,9 @@ function(vn_add_library target_name_var short_name)
     endif()
 
 
-    # The SDK headers are the module's installed promise: <prefix>/<includedir>/vine/<module>/..., stated relative to
-    # the prefix so --prefix and DESTDIR both work.
+    # The SDK headers are the module's installed promise: <prefix>/<includedir>/<owner>/<module>/... - `vine/models`
+    # for a framework module, `meshstudio/kit` for a product library. Stated relative to the prefix so --prefix and
+    # DESTDIR both work.
     if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
         install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/sdk/" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     endif()
@@ -217,9 +219,9 @@ function(vn_add_library target_name_var short_name)
         # The root names the package (vn_begin_product(<id> PACKAGE <Name>)); _vn_owner_namespace already refused a
         # product library whose package is missing, because it has no namespace to publish in.
         # Record that the product has something to publish: the package is finished at the end of the product root.
-        get_property(_vn_library_ids GLOBAL PROPERTY VN_PRODUCT_LIBRARY_IDS)
-        if(NOT DEFINED _vn_library_ids OR NOT "${VN_PRODUCT_ID}" IN_LIST _vn_library_ids)
-            set_property(GLOBAL APPEND PROPERTY VN_PRODUCT_LIBRARY_IDS "${VN_PRODUCT_ID}")
+        get_property(_vn_products_with_libraries GLOBAL PROPERTY VN_PRODUCTS_WITH_LIBRARIES)
+        if(NOT DEFINED _vn_products_with_libraries OR NOT "${VN_PRODUCT_ID}" IN_LIST _vn_products_with_libraries)
+            set_property(GLOBAL APPEND PROPERTY VN_PRODUCTS_WITH_LIBRARIES "${VN_PRODUCT_ID}")
         endif()
     else()
         install(

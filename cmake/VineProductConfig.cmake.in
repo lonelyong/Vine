@@ -2,9 +2,10 @@
 
 # One package per PRODUCT (vn_begin_product(... PACKAGE <Name>)), not one per library: the framework package has to be
 # found first, because a product library's export file names the framework's targets (vn::Models, vn::MeshIO, ...) and a
-# targets file that names a target nobody defined fails when it is included, not at link time.
+# targets file that names a target nobody defined fails when it is included, not at link time. The version floor is the
+# release the product was built against, so a product package cannot be loaded against an older framework.
 include(CMakeFindDependencyMacro)
-find_dependency(Vine CONFIG)
+find_dependency(Vine @PROJECT_VERSION@ CONFIG)
 
 include("${CMAKE_CURRENT_LIST_DIR}/@VN_PRODUCT_PACKAGE_NAME@Targets.cmake")
 

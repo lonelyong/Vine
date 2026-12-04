@@ -3,7 +3,7 @@
 #include <vine/vn_global.hpp>
 
 // The kit's export macro: a Windows build must mark every symbol the content plugin, a front end or a suite
-// imports from MeshStudioKit, and on the other platforms both branches expand to nothing.
+// imports from this library, and on the other platforms both branches expand to nothing.
 // MESHSTUDIO_KIT_LIB is stated by that library's own CMake target and by nothing else; the macro's head is the
 // owner's (`meshstudio`, the product's namespace), so two products may each own a `Kit` without colliding.
 #ifdef MESHSTUDIO_KIT_LIB

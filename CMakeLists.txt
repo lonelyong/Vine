@@ -124,9 +124,6 @@ add_subdirectory(tests)
 
 include(CMakePackageConfigHelpers)
 
-message(${CMAKE_CURRENT_BINARY_DIR})
-message(${CMAKE_BINARY_DIR})
-
 # The framework's package, named the same way a product's is (_vn_finish_product_package): `<Package>Targets` is the
 # export set and the installed targets file, `lib/cmake/<Package>/` is its directory, `<Package>Config.cmake` is what
 # find_package() finds. The package name is the project's; the NAMESPACE is the framework's owner name, because `Vine`
@@ -136,10 +133,16 @@ configure_package_config_file(${CMAKE_SOURCE_DIR}/cmake/VineConfig.cmake.in
     "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}Config.cmake" # The output file
     INSTALL_DESTINATION "${_vn_cmake_install_dir}" # The install location, relative to CMAKE_INSTALL_PREFIX
 )
+# The version file a consumer's `find_package(Vine 1.0 CONFIG)` is checked against - the same rule the product package
+# states, so both packages answer "is this SDK new enough" the same way (SameMajorVersion).
+write_basic_package_version_file(
+    "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}ConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
 install(
     FILES
     "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}Config.cmake"
-    #"${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}ConfigVersion.cmake"
+    "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}ConfigVersion.cmake"
     DESTINATION "${_vn_cmake_install_dir}"
 )
 install(EXPORT ${CMAKE_PROJECT_NAME}Targets

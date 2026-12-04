@@ -1,6 +1,4 @@
 
-#add_definitions(-DVN_ROOT_NS=vine)
-
+# VineConfig.cmake - the framework package's entry point: find_package(Vine CONFIG) includes the targets file the
+# install rule generated (`VineTargets.cmake`, which includes its own per-configuration half).
 include("${CMAKE_CURRENT_LIST_DIR}/@CMAKE_PROJECT_NAME@Targets.cmake")
-#include("${CMAKE_CURRENT_LIST_DIR}/@CMAKE_PROJECT_NAME@Targets-debug.cmake")
-#include("${CMAKE_CURRENT_LIST_DIR}/@CMAKE_PROJECT_NAME@Targets-release.cmake")

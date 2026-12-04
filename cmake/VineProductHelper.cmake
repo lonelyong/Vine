@@ -84,13 +84,9 @@ function(vn_begin_product product_id)
         # The namespace is the package's lower-case spelling - one derivation, two readers (the alias in
         # vn_add_library() and the export set here) - so a consumer that wrote find_package(MeshStudio) writes
         # meshstudio::Target. Two products sharing it, or a product taking the framework's, is refused: a target
-        # namespace with two owners is exactly what this rule exists to prevent.
+        # namespace with two owners is exactly what this rule exists to prevent. The PACKAGE pattern above already
+        # guarantees the lower-case spelling is a valid identifier, so no second check restates it.
         string(TOLOWER "${ARG_PACKAGE}" _vn_product_namespace)
-        if(NOT "${_vn_product_namespace}" MATCHES "^[a-z][a-z0-9_]*$")
-            message(FATAL_ERROR
-                "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' does not lower-case to a namespace "
-                "(one that spells '${_vn_product_namespace}')")
-        endif()
         if("${_vn_product_namespace}" STREQUAL "${VN_FRAMEWORK_NAMESPACE}")
             message(FATAL_ERROR
                 "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' would publish its targets in the "
@@ -128,8 +124,8 @@ endfunction()
 # dependency. A product that exports no library publishes nothing - an empty export set cannot be installed, and PACKAGE
 # without a library is not an error: the library may arrive later.
 function(_vn_finish_product_package product_id package_name product_namespace)
-    get_property(_vn_library_ids GLOBAL PROPERTY VN_PRODUCT_LIBRARY_IDS)
-    if(NOT DEFINED _vn_library_ids OR NOT "${product_id}" IN_LIST _vn_library_ids)
+    get_property(_vn_products_with_libraries GLOBAL PROPERTY VN_PRODUCTS_WITH_LIBRARIES)
+    if(NOT DEFINED _vn_products_with_libraries OR NOT "${product_id}" IN_LIST _vn_products_with_libraries)
         return()
     endif()
     if("${package_name}" STREQUAL "")
