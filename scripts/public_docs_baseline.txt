@@ -358,10 +358,6 @@ src/base/models/sdk/vine/models/PhongMaterial.hpp	return|PhongMaterial::typeName
 src/base/models/sdk/vine/models/TriangleMesh.hpp	brief|TriangleMesh::TriangleMesh
 src/base/models/sdk/vine/models/TriangleMesh.hpp	brief|TriangleMesh::isValid
 src/base/models/sdk/vine/models/TriangleMesh.hpp	return|TriangleMesh::isValid
-src/base/window/sdk/vine/window/WindowContext.hpp	return|WindowContext::height
-src/base/window/sdk/vine/window/WindowContext.hpp	return|WindowContext::isVisible
-src/base/window/sdk/vine/window/WindowContext.hpp	return|WindowContext::title
-src/base/window/sdk/vine/window/WindowContext.hpp	return|WindowContext::width
 src/fw/appfw/sdk/vine/appfw/CommandManager.hpp	brief|CommandManager::CommandManager
 src/fw/appfw/sdk/vine/appfw/CommandManager.hpp	param|CommandManager::CommandManager/1
 src/fw/appfw/sdk/vine/appfw/ConfigCategory.hpp	param|ConfigCategory::description/1

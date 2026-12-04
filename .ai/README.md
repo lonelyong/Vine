@@ -99,7 +99,7 @@ related documents**.
 - `meshio-brepio-design.md` — meshio / brepio's public face (draft: format enums, `Result`/`IoError`, no singletons).
 - `robotics-io-design.md` — Robotics IO (XML, VFS packaging, material libraries).
 - `robotics-proximity-design.md` — Robotics proximity (interfaces, the VMR comparison, the FCL integration point).
-- `window-design.md` — the window module: what it owns today (the input vocabulary, plus a window contract no production code consumes) and the rule for who may create a window (contract here, platform backend as a plugin, handle carrying its native API).
+- `window-design.md` — the window module's platform-neutral event vocabulary (`KeyCode` / `MouseButton` / the event values), and the rule for who may create a window: contract here, platform backend as a plugin, handle carrying its native API. The read-only `WindowContext` was removed for want of a consumer.
 
 ## decisions/ — decision records (ADRs)
 
@@ -845,8 +845,7 @@ decision is not to do them (the reason goes into an ADR).
 - `meshstudio.md` — Mesh Studio open items (a GUI parameter form, edge-collapse simplification, save/undo, a
   flow composed of child commands, derived adjacency, welding/compaction, importing another document, and stable
   element ids).
-- `window.md` — window open items (a consumer for the unconsumed window contract or its deletion, and window creation
-  as a platform backend that retires the Vulkan backend's `Probe` window).
+- `window.md` — window open items (window creation as a platform backend that retires the Vulkan backend's `Probe` window).
 ## memory/ — module notes
 
 - `glossary.md` — **one spelling per concept**: the English code spelling ↔ the words the Chinese pages use, the retired spellings and the false friends; prose always uses the code spelling.

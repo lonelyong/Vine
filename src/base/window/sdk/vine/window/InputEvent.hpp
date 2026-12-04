@@ -13,7 +13,7 @@ VN_WINDOW_NS_BEGIN
  * Published on key press and release. A repeat is a key press generated while
  * the key is held down.
  */
-struct VN_WINDOW_API KeyEvent {
+struct KeyEvent {
     KeyCode     code      = KeyCode::Unknown; // Physical key that changed.
     ModifierKey modifiers = ModifierKey::None;
     bool        pressed   = false; // false when the key was released.
@@ -27,7 +27,7 @@ struct VN_WINDOW_API KeyEvent {
  * (pixel) units. dx/dy are the deltas relative to the previous event.
  * When only the pointer moved (no button involved) button is MouseButton::None.
  */
-struct VN_WINDOW_API MouseEvent {
+struct MouseEvent {
     MouseButton button    = MouseButton::None;
     ModifierKey modifiers = ModifierKey::None;
     double      x         = 0.0;
@@ -43,7 +43,7 @@ struct VN_WINDOW_API MouseEvent {
  * deltaX/deltaY are scroll amounts; a positive deltaY scrolls up/away, a
  * positive deltaX scrolls right. Units are lines (or notches) by default.
  */
-struct VN_WINDOW_API ScrollEvent {
+struct ScrollEvent {
     double      deltaX    = 0.0;
     double      deltaY    = 0.0;
     ModifierKey modifiers = ModifierKey::None;
@@ -59,7 +59,7 @@ struct VN_WINDOW_API ScrollEvent {
  * Carries the new client-area size in device (pixel) units, matching the
  * extent the render backend should rebuild its swapchain to.
  */
-struct VN_WINDOW_API ResizeEvent {
+struct ResizeEvent {
     int width  = 0; // New client width in pixels.
     int height = 0; // New client height in pixels.
 };
