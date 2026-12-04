@@ -119,10 +119,8 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     documents->registerOpener<MeshPayload>({
       .type_id = ModelDocument::kTypeId,
       .open    = [](const MeshPayload& payload) -> vn::appfw::Document* {
-          if (payload.mesh == nullptr) {
-              return nullptr; // 没有网格的载荷我不接（别的打开器还能收拾它）。
-          }
-          return new ModelDocument(payload.name, payload.mesh);
+          // 怎么读、补不补法线，都在这里（header-only，所以用例可以直接拿同一段代码验）。
+          return openMeshPayload(payload);
       },
       .source_scheme = u8"memory",
     });

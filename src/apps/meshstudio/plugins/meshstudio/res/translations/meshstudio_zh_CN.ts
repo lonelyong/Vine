@@ -12,10 +12,6 @@
         <translation>网格</translation>
     </message>
     <message>
-        <source>Mesh file: </source>
-        <translation>网格文件: </translation>
-    </message>
-    <message>
         <source>Model</source>
         <translation>模型</translation>
     </message>
@@ -30,10 +26,6 @@
     <message>
         <source>No opener accepts this payload</source>
         <translation>没有打开器接受这份载荷</translation>
-    </message>
-    <message>
-        <source>Open a mesh file (file payload)</source>
-        <translation>选一个网格文件打开（文件载荷）</translation>
     </message>
     <message>
         <source>Open a test model (an in-memory mesh) for Mesh Studio and the info panel</source>
@@ -66,10 +58,6 @@
     <message>
         <source>Type</source>
         <translation>类型</translation>
-    </message>
-    <message>
-        <source>User I/O is not ready</source>
-        <translation>用户 I/O 未就绪</translation>
     </message>
     <message>
         <source>Vertices</source>

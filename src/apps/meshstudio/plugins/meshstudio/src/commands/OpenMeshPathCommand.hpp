@@ -10,12 +10,15 @@ namespace vn::meshstudio
 {
 
 /**
- * @brief Opens a mesh file into a document, taking the path as an argument.
+ * @brief Opens a mesh file into a document, taking the path as a declared parameter.
  *
  * @details
- * - The scriptable counterpart of the prompting `open_mesh_file`: it takes the path directly, so a CLI or a
- *   REPL can open a document without a file dialog. It uses the same registered `MeshFilePayload` opener the
- *   GUI path uses, so what a file becomes is one answer.
+ * - The product's ONE open door: a CLI or REPL passes `input` on the command line, and the GUI's Backstage Open
+ *   entry answers the same declared parameter through the framework's generated form (its Browse button is the file
+ *   picker) - the same mechanism `export` uses from its page, so no command hand-writes a prompt
+ *   (meshstudio.md 2.12).
+ * - It uses the same registered `MeshFilePayload` opener the old prompting command used, so what a file becomes is
+ *   one answer, and a source without vertex normals still gets the smooth channel the forward stage reads.
  * - It declares no document requirement: opening is what CREATES the target other commands act on.
  */
 class OpenMeshPathCommand : public vn::appfw::Command

@@ -25,7 +25,7 @@ namespace vn::meshstudio
  *   `frame_selection`) and `CommandManager` then answers whether it can run now, what to say about it and what
  *   a click does. A processing button is therefore greyed out with its reason while no model document is open,
  *   without this function knowing what a document is.
- * - File commands are not here: `open_mesh_file` and `export` belong to the shell's file Backstage (see
+ * - File commands are not here: `open_mesh` and `export` belong to the shell's file Backstage (see
  *   MeshStudioBackstage.hpp), so the ribbon tab names what it edits rather than how a document got there.
  * - The tab is placed next to the shell's View tab (`vine.tab.view`), so content work lands before the Plugins
  *   and Help tabs; the placement falls back to the end of the block if that anchor does not exist.

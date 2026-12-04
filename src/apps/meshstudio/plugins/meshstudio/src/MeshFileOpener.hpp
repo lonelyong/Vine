@@ -52,6 +52,31 @@ inline void ensureSmoothNormals(vn::models::Model& model)
 }
 
 /**
+ * @brief 把一个"内存里的网格"载荷读成模型文档。
+ *
+ * 与 openMeshFilePayload 是同一个问题的两扇门：内容程序读顶点法线，进入查看器的模型必须带。文件来源常常只有面
+ * 法线（STL），内存来源（`open_test_model` 那种程序造的网格）更容易一个顶点法线都没有 —— 两次都是缺 location 1
+ * 的管线在 vk 后端直接建不出来（`VUID-VkGraphicsPipelineCreateInfo-Input-07904`），而不是"画得不好看"。
+ *
+ * 补齐仍然只调 `ops::smoothNormals()` 这一个实现；这里只决定"什么时候需要补"。
+ *
+ * @param payload 载荷：网格与显示名。
+ * @return 新文档（调用方拥有）；没有网格的载荷不接（空指针，别的打开器还能收拾它）。
+ */
+inline vn::appfw::Document* openMeshPayload(const MeshPayload& payload)
+{
+    if (payload.mesh == nullptr) {
+        return nullptr;
+    }
+    auto* document = new ModelDocument(payload.name, payload.mesh);
+    vn::models::Model* const model = document->model();
+    if (model != nullptr) {
+        ensureSmoothNormals(*model);
+    }
+    return document;
+}
+
+/**
  * @brief 把一个"磁盘上的网格文件"载荷读成模型文档。
  *
  * 这里是**打开器**：怎么读由它决定（见 appfw-document-model.md §5.1），谁造载荷谁只需要说清位置。它和内存载荷的

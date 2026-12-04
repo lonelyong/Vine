@@ -174,7 +174,7 @@ the headless `convert` chain - run the same operations.**
 
 - **What**: `installMeshStudioRibbon()` adds an Edit tab (one `Mesh` group) after the shell's Render tab, with large
   command buttons bound by command name: `simplify`, `generate_normals`, `frame_selection`. `installMeshStudioBackstage()`
-  adds two pages to the shell's Backstage — `Open` (role `Open`, `open_mesh_file`) and `Export` (role `Export`, `export`)
+  adds two pages to the shell's Backstage — `Open` (role `Open`, `open_mesh`) and `Export` (role `Export`, `export`)
   — each with one command-bound entry; both pages carry provider `meshstudio` and are withdrawn in the plugin's
   `unload()`.
 - **Why**: `G4`, `G12` — a command already carries its own name, description and requirement; a button or a Backstage
@@ -251,9 +251,11 @@ the headless `convert` chain - run the same operations.**
   `G5` — the values a click sends are the values the CLI can send, so the product states no widget.
 - **Boundary**: the form is the framework's (`appfw-command-arguments.md` F16); the product states defaults and
   bounds, and a bound such as `ratio` in (0, 1] stays in the command body, where it answers `InvalidArguments`.
-  `open_mesh_file` and `frame_selection` declare no parameters, so they run without a form. The file command is reached
-  from the Backstage's Open page rather than a ribbon button; `export` is reached from the Export page — the generated
-  form is the same one a ribbon button would have opened (§2.10).
+  `frame_selection` declares no parameters, so it runs without a form. `open_mesh` is reached from the Backstage's Open
+  page rather than a ribbon button, so its one `input:file` parameter is asked by the same generated form (its Browse
+  button is the file picker); `export` is reached from the Export page — the generated form is the same one a ribbon
+  button would have opened (§2.10). There is ONE open command: a second command that asked for the path itself would be
+  a second declaration of the same parameter collection, so the page binds `open_mesh` like any other command.
 
 ## 3. Features
 
@@ -332,7 +334,10 @@ the headless `convert` chain - run the same operations.**
   `vn::MeshStudioCore` (§2.11), compiled once and linked by the commands, the opener and the suites; each command
   registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes the module's queue when the product
   plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
-  reduced result of `simplify` and the opener's "a source without normals still needs some to be drawn" all call it.
+  reduced result of `simplify` and both payload openers' "a source without normals still needs some to be drawn" all
+  call it. The file payload (`openMeshFilePayload`) and the memory payload (`openMeshPayload`) are two doors of that
+  one rule, because the built-in SMOOTH content stage reads vertex location 1 unconditionally: a mesh without normals
+  would leave the stage with an input the geometry cannot satisfy, and the Vulkan pipeline would not be created.
 - **Constraints**: `C8`.
 - **Requirements**: `R8`.
 - **Acceptance**: `T4`, `T5`, `T10`.
@@ -405,8 +410,7 @@ functions (§2.11).
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `OpenMeshPathCommand` | `open_mesh`, group `Model`, opens a path into a document | no target requirement |
-| `OpenMeshFileCommand` | `open_mesh_file`, group `Model`, asks for a file, opens it | the GUI's Open button |
+| `OpenMeshPathCommand` | `open_mesh`, group `Model`, opens a path into a document | no target requirement; the Backstage Open entry binds it and the generated form asks for `input` |
 | `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}` | `--ratio` in (0, 1] |
 | `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"model"}` | serialization, not save |
@@ -475,7 +479,7 @@ functions (§2.11).
 ### 5.2 Requirements
 
 - `R1` `meshstudio-cli --version` prints the display name and exits 0; `--help` prints the grammar and exits 0.
-- `R2` Both front ends register `open_mesh`, `open_mesh_file`, `simplify`, `generate_normals`, `export` and
+- `R2` Both front ends register `open_mesh`, `simplify`, `generate_normals`, `export` and
   `convert` when the product plugin loads.
 - `R3` `open_mesh <file>` opens a `model` document and makes it current.
 - `R4` `simplify` / `generate_normals` with no current model document answer `NotApplicable` (exit 3).

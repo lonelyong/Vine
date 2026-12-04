@@ -31,7 +31,7 @@ namespace vn::meshstudio
  *          group by provider id; the actions outlive the page widgets, which is what their contract requires.
  */
 struct MeshStudioBackstage {
-    std::unique_ptr<vn::appfw::gui::BackstagePage> open;         ///< Page with role Open, holding `open_mesh_file`.
+    std::unique_ptr<vn::appfw::gui::BackstagePage> open;         ///< Page with role Open, holding `open_mesh`.
     std::unique_ptr<vn::appfw::gui::BackstagePage> export_page;  ///< Page with role Export, holding `export`.
     std::unique_ptr<vn::appfw::gui::RibbonAction>   open_item;    ///< Command-bound entry on the Open page.
     std::unique_ptr<vn::appfw::gui::RibbonAction>   export_item;  ///< Command-bound entry on the Export page.

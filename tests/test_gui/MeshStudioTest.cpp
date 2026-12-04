@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -49,23 +50,12 @@
 
 #include "MeshFileOpener.hpp"
 #include "ModelInfoPanel.hpp"
+#include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
 
 namespace
 {
-
-/**
- * @brief 用例自己的载荷：内容和插件里那个一样，但要在这里有元数据（一处 IMPL 就够）。
- */
-struct TestMeshPayload : public vn::Object {
-    VN_OBJECT_META_DECL;
-
-    vn::String                                           name;
-    vn::intrusive_ptr<vn::models::TriangleMesh> mesh;
-};
-
-VN_OBJECT_META_IMPL(TestMeshPayload, vn::Object)
 
 /**
  * @brief 一个**不是模型**的文档：面板该照样报它的类型与标题，三个数则说"不是模型文档"。
@@ -99,13 +89,14 @@ bool registerModelType(vn::appfw::DocumentManager& documents)
 }
 
 /**
- * @brief 同一个打开器（插件里那两个的简化版：载荷直接带网格）。
+ * @brief 内存载荷的打开器：和插件登记的是**同一个函数**（header-only，见 MeshFileOpener.hpp），
+ * 于是"补法线"这条规则在用例里被真跑到，而不是被一份"简化版"复述掉。
  */
 bool registerModelOpener(vn::appfw::DocumentManager& documents)
 {
-    return documents.registerOpener<TestMeshPayload>({
+    return documents.registerOpener<vn::meshstudio::MeshPayload>({
       .type_id = kModelType,
-      .open    = [](const TestMeshPayload& payload) -> vn::appfw::Document* { return new vn::meshstudio::ModelDocument(payload.name, payload.mesh); },
+      .open    = [](const vn::meshstudio::MeshPayload& payload) -> vn::appfw::Document* { return vn::meshstudio::openMeshPayload(payload); },
     });
 }
 
@@ -148,7 +139,7 @@ bool registerModelTreeOpener(vn::appfw::DocumentManager& documents)
  */
 vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::intrusive_ptr<vn::models::TriangleMesh> mesh)
 {
-    TestMeshPayload payload;
+    vn::meshstudio::MeshPayload payload;
     payload.name = std::move(name);
     payload.mesh = std::move(mesh);
 
@@ -684,6 +675,29 @@ TEST(MeshStudioTest, AFilePayloadReachesTheRenderSceneInTheSourceUnits)
     EXPECT_TRUE(hasVertex(*geometry, 0.0f, 0.0f, 0.0f));
     EXPECT_TRUE(hasVertex(*geometry, 1.0f, 0.0f, 0.0f));
     EXPECT_TRUE(hasVertex(*geometry, 0.0f, 1.0f, 0.0f));
+}
+
+TEST(MeshStudioTest, AMemoryPayloadGetsTheVertexNormalsTheForwardStageReads)
+{
+    // 内存载荷最容易忘法线：来源是程序造的，不是文件。而前向内容程序无条件读 location 1（ShaderAbi 的 Normal），
+    // 缺了它 vk 后端连管线都建不出来（VUID-VkGraphicsPipelineCreateInfo-Input-07904），不是"画得不好看"。
+    // 两个打开器因此共用同一条补齐规则；这条钉的是插件登记的那个函数本身。
+    vn::meshstudio::MeshPayload payload;
+    payload.name = u8"cube";
+    payload.mesh = vn::meshstudio::makeBoxMesh();
+
+    std::unique_ptr<vn::appfw::Document> document(vn::meshstudio::openMeshPayload(payload));
+    ASSERT_NE(document, nullptr);
+    auto* model_document = dynamic_cast<vn::meshstudio::ModelDocument*>(document.get());
+    ASSERT_NE(model_document, nullptr);
+    auto* model = model_document->model();
+    ASSERT_NE(model, nullptr);
+
+    for (const vn::models::Model::Entry& entry : model->meshes()) {
+        auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        ASSERT_NE(mesh, nullptr);
+        EXPECT_EQ(mesh->normals().size(), mesh->positions().size()) << "the smooth stage reads location 1";
+    }
 }
 
 TEST(MeshStudioTest, ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt)

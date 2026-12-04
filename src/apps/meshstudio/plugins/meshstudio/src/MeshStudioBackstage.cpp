@@ -39,7 +39,7 @@ MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& windo
     open_page->setProvider(vn::String(kProvider));
     open_page->setIcon(vn::appfw::gui::Icon(u8":/meshstudio/icons/open.svg"));
     if (auto* item = vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("meshstudio", "Open"),
-                                                         u8":/meshstudio/icons/open.svg", u8"open_mesh_file", policy)) {
+                                                         u8":/meshstudio/icons/open.svg", u8"open_mesh", policy)) {
         pages.open_item.reset(item);
         pages.open = std::move(open_page);
         backstage->addPage(pages.open.get());

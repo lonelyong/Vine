@@ -56,7 +56,7 @@ TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
 
     ASSERT_EQ(pages.open->numItems(), 1);
     EXPECT_EQ(pages.open->itemAt(0), pages.open_item.get());
-    EXPECT_EQ(pages.open_item->command(), vn::String(u8"open_mesh_file"));
+    EXPECT_EQ(pages.open_item->command(), vn::String(u8"open_mesh"));
     ASSERT_EQ(pages.export_page->numItems(), 1);
     EXPECT_EQ(pages.export_page->itemAt(0), pages.export_item.get());
     EXPECT_EQ(pages.export_item->command(), vn::String(u8"export"));
