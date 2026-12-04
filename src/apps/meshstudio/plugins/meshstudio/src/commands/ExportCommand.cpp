@@ -22,8 +22,8 @@ namespace
  * @brief The output parameter of one format's spelling: the path, restricted to that format's extension.
  *
  * @details
- * - The extension comes from `meshio::formatInfo()`, the same table `kit::formatNames()` iterates, so a format
- *   added to the exporter is offered here without a second list.
+ * - The extension comes from `meshio::formatInfo()`, the row the caller's loop reads, so a format added to the
+ *   exporter is offered here without a second list.
  *
  * @param info Static facts of the format this spelling writes.
  * @return The parameter, ready to place in that spelling's table.
@@ -75,11 +75,11 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
     // One spelling per writable format: the first token names the format, and only the formats that HAVE a
     // binary/text variant declare `encoding`, so a spelling never offers an option it would ignore.
     std::vector<CommandParameterSet> sets;
-    for (const vn::String& name : kit::formatNames()) {
-        const vn::meshio::MeshFormatInfo& info = vn::meshio::formatInfo(kit::formatFromName(name));
+    for (const vn::meshio::MeshFormat format : vn::meshio::allFormats()) {
+        const vn::meshio::MeshFormatInfo& info = vn::meshio::formatInfo(format);
 
         CommandParameterSet set;
-        set.name       = name;
+        set.name       = vn::String::fromUtf8(vn::meshio::formatName(format));
         set.parameters = { outputParameter(info) };
 
         if (info.has_encoding) {

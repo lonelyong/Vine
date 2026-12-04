@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <span>
 
 VN_MESHIO_NS_BEGIN
 
@@ -75,5 +76,19 @@ VN_MESHIO_API MeshFormat formatFromPath(const std::filesystem::path& file_path) 
  *         MeshFormat::Unknown and out-of-range values.
  */
 VN_MESHIO_API const MeshFormatInfo& formatInfo(MeshFormat format) noexcept;
+
+/**
+ * @brief Enumerates every format this module reads and writes, in table order.
+ *
+ * @details
+ * - This is the table's own list, so a caller that OFFERS formats - a file picker, a `--format` choice, a test that
+ *   walks the vocabulary - iterates it instead of ranging the enum or naming the last enumerator.
+ *   A format added to the table appears here without a second edit (`C1`).
+ * - `MeshFormat::Unknown` is not a member: it is the absence of a format, not one a caller can read or write.
+ *
+ * @return The declared formats, never empty. A non-owning view of the module's static list: valid for the lifetime of
+ *         the program, and it stays valid across calls.
+ */
+VN_MESHIO_API std::span<const MeshFormat> allFormats() noexcept;
 
 VN_MESHIO_NS_END

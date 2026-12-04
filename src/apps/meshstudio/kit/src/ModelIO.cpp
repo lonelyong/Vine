@@ -1,6 +1,5 @@
 #include <vine/meshstudio/kit/Operations.hpp>
 
-#include <cstdint>
 #include <vector>
 
 #include <vine/meshio/MeshExporter.hpp>
@@ -16,9 +15,7 @@ vn::String pathText(const std::filesystem::path& path)
 std::vector<vn::String> formatNames()
 {
     std::vector<vn::String> names;
-    const auto              last = static_cast<std::uint8_t>(vn::meshio::MeshFormat::ThreeMf);
-    for (std::uint8_t value = 1; value <= last; ++value) {
-        const auto format = static_cast<vn::meshio::MeshFormat>(value);
+    for (const vn::meshio::MeshFormat format : vn::meshio::allFormats()) {
         names.push_back(vn::String::fromUtf8(vn::meshio::formatName(format)));
     }
     return names;
@@ -26,9 +23,7 @@ std::vector<vn::String> formatNames()
 
 vn::meshio::MeshFormat formatFromName(const vn::String& name)
 {
-    const auto last = static_cast<std::uint8_t>(vn::meshio::MeshFormat::ThreeMf);
-    for (std::uint8_t value = 1; value <= last; ++value) {
-        const auto format = static_cast<vn::meshio::MeshFormat>(value);
+    for (const vn::meshio::MeshFormat format : vn::meshio::allFormats()) {
         if (name == vn::String::fromUtf8(vn::meshio::formatName(format))) {
             return format;
         }

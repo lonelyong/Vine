@@ -26,7 +26,7 @@
  *   commands, the openers and the front ends are consumers, never the other way round - nothing here includes
  *   `vine/appfw` or `vine/graphics`, and that absence is the contract.
  * - These headers are the product's SDK: they are installed, and a third-party plugin compiles against them and
- *   links `vn::MeshStudioKit` (`find_package(MeshStudioKit)`). A change to a signature, a struct's layout or an
+ *   links `vn::MeshStudioKit` (`find_package(MeshStudio)`). A change to a signature, a struct's layout or an
  *   enum's width bumps `VN_MESHSTUDIOKIT_ABI_VERSION` and the plugin is rebuilt.
  * - Every operation takes the model by reference and reports what it did in an `OperationResult`; an operation
  *   that finds nothing to do answers `ok` with `changed == false` instead of pretending to have worked.
@@ -154,12 +154,13 @@ inline vn::meshio::MeshLoader::Options loadOptions()
 VN_MESHSTUDIOKIT_API vn::String pathText(const std::filesystem::path& path);
 
 /**
- * @brief The output formats a user may name, in the enum's order.
+ * @brief The output formats a user may name, in the exporter's table order.
  *
  * @details
- * - The spelling comes from `vn::meshio::formatName()`, so the `--format` choices and the exporter's own
- *   vocabulary cannot drift (`G1`). The enum is contiguous after `Unknown` by design; a value added to
- *   it appears here without a second list.
+ * - The list is `vn::meshio::allFormats()` and each spelling is `vn::meshio::formatName()`, so the `--format` choices
+ *   and the exporter's own vocabulary cannot drift (`G1`): a format added to meshio's table appears here without a
+ *   second list. Ranging the enum instead would name its last enumerator here, which is the second list this
+ *   function exists to avoid.
  *
  * @return One name per writable format.
  */

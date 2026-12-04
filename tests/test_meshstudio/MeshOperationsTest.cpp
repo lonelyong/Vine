@@ -484,6 +484,7 @@ TEST(MeshOperationsVocabularyTest, TheFormatChoicesAreTheExporterVocabulary)
     const auto names = kit::formatNames();
     EXPECT_NE(std::find(names.begin(), names.end(), vn::String(u8"stl")), names.end());
     EXPECT_NE(std::find(names.begin(), names.end(), vn::String(u8"obj")), names.end());
+    EXPECT_EQ(names.size(), vn::meshio::allFormats().size()) << "the choices ARE meshio's table, not a range of its enum";
 
     for (const vn::String& name : names) {
         const auto format = kit::formatFromName(name);

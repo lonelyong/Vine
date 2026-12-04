@@ -1,7 +1,7 @@
 # meshio / brepio - the public face of shape I/O
 
 > **Status**: current (the public face is implemented as described here; the OCCT backend is still missing, see 9.2)
-> **Last verified**: 2026-12-01
+> **Last verified**: 2026-12-04
 > **Scope**: the public API of `src/loaders/meshio` and `src/loaders/brepio`: the format vocabulary, the loaders, the
 > exporters, failure and caching.
 > Excludes the geometry data itself (see `graphics-geometry.md`) and the definition of VFS / Stream (see
@@ -53,17 +53,21 @@ none inside the implementation:
 ### 1.4 Conclusion in one sentence
 
 **A format is an enum and the capability is one table; reads go through `Result` and writes through `IoError`; both
-modules share one shape: `Loader` (options + cache) and `Exporter` (options) - four classes and five free functions.**
+modules share one shape: `Loader` (options + cache) and `Exporter` (options) - four classes and six free functions.**
 
 ## 2. Design Points
 
 ### 2.1 A format is a type, not a string
 
-- **What**: the `MeshFormat` / `BrepFormat` enums; the three free functions `formatFromPath()` / `formatName()` /
-  `formatInfo()`; and `supportedExtensions()` generated from the table.
+- **What**: the `MeshFormat` / `BrepFormat` enums; the free functions `formatFromPath()` / `formatName()` /
+  `formatInfo()`; meshio's `allFormats()`, the table's own list; and `supportedExtensions()` generated from the table.
 - **Why**: `G1`, `G4` - it removes the two traps `dae`/`collada` and `obj`/`objnomtl`; "can it stream" turns from a
   run-time exception into a boolean in the table; and it uses the same vocabulary as imageio's `formatFromPath()`
-  (`G6`).
+  (`G6`). `allFormats()` closes the last way to hold a second copy of the vocabulary: a caller that OFFERS formats (a
+  file picker, a `--format` choice) used to range the enum and name its last enumerator, which silently stopped at the
+  enumerator that happened to be last when it was written. The list exists in meshio because a consumer enumerates it
+  today (`meshstudio`'s kit and `export` command); `brepio` and `imageio` gain the same accessor when one of their own
+  consumers enumerates, not before (`G8`).
 - **Boundary**: the table IS the **read/write contract** - every value in it can be read and written; for an extension
   outside it `load()` returns `Unsupported` instead of passing through assimp's forty-odd formats (`.3ds`/`.x`/`.x3d`
   are therefore no longer supported by default).
@@ -152,7 +156,7 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 ### 3.1.1 F1 Format vocabulary and capability table
 
 - **Behaviour**: the `MeshFormat` / `BrepFormat` enums + `formatFromPath()` / `formatName()` / `formatInfo()` +
-  `supportedExtensions()`; the table answers `extension` / `has_encoding` / `streamable`.
+  meshio's `allFormats()` + `supportedExtensions()`; the table answers `extension` / `has_encoding` / `streamable`.
 - **Constraints/requirements/acceptance**: `C1`, `R1`, `R3`, `T1`, `T2`.
 - **Caveats**: `N1`; `Gltf`/`ThreeMf` need a second file or a path ⇒ `streamable == false`; only `Stl`/`Ply`/`Fbx`
   honour `Options::encoding`.
@@ -214,6 +218,7 @@ struct MeshFormatInfo { const char* extension; bool has_encoding; bool streamabl
 const char*           formatName(MeshFormat) noexcept;                                 // "stl"
 MeshFormat            formatFromPath(const std::filesystem::path&) noexcept;           // unknown → Unknown
 const MeshFormatInfo& formatInfo(MeshFormat) noexcept;
+std::span<const MeshFormat> allFormats() noexcept;                                     // the table's order; Unknown is not a member
 
 // vn::brepio - same names and shapes; no capability table (all three are single-file)
 enum class BrepFormat : std::uint8_t { Unknown = 0, Step, Iges, Brep };
@@ -257,8 +262,9 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 
 ### 5.1 Constraints
 
-- `C1` The enum and the table are the only format vocabulary: `supportedExtensions()`, `formatFromPath()` and both ends
-  of reading and writing take it from there, and no second copy is hand-written.
+- `C1` The enum and the table are the only format vocabulary: `allFormats()`, `supportedExtensions()`, `formatFromPath()`
+  and both ends of reading and writing take it from there, and no second copy is hand-written - a caller that offers
+  formats iterates `allFormats()` instead of ranging the enum.
 - `C2` The cache key is the file's content fingerprint; options belong to the instance, so the key carries none.
 - `C3` A stream entry first lands the stream as one run of bytes and then parses it, hitting the same cache entry as the
   path entry.
@@ -332,6 +338,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | T7 | `Model` → STL: a node with translation/scaling is exported and read back, and the bounding box equals the world-space result (the transform is applied exactly once), with materials and hierarchy dropped | `MeshIoTest.ModelToStlAppliesTransformsOnce` |
 | T8 | `BrepShape` with no shape set has `isValid()` false; `setShape({})` clears it | `BrepIoTest.AnEmptyShapeIsNotValid` |
 | T9 | OCCT round trip: box → STEP / IGES / BREP → read back `isValid`; a stream entry of the same bytes hits the same cache | `BrepIoTest.ExportsABoxAndReadsItBack` |
+| T10 | the list IS the table: no `Unknown`, no duplicate, one entry per extension, and each row's own extension leads back to it (`C1`) | `MeshIoTest.TheFormatListIsTheTable` |
 
 ## 9. Status and Evolution
 

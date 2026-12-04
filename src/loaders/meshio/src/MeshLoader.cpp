@@ -23,8 +23,6 @@
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector3.hpp>
 
-#include "FormatTable.hpp"
-
 VN_MESHIO_NS_BEGIN
 
 namespace
@@ -683,11 +681,11 @@ vn::intrusive_ptr<Model> ModelBuilder::build()
 const std::set<String>& MeshLoader::supportedExtensions()
 {
     // Generated from the format table: the set a file picker filters on and the formats the loader actually accepts are
-    // one list, so a format added to the enum shows up here without a second edit - and a table that says .ply is
+    // one list, so a format added to the table shows up here without a second edit - and a table that says .ply is
     // impossible to forget again, which is exactly what a hand-written copy did before.
     static const std::set<String> extensions = [] {
         std::set<String> parsed;
-        for (const MeshFormat format : detail::allFormats()) {
+        for (const MeshFormat format : allFormats()) {
             parsed.insert(String::fromUtf8(std::string(formatInfo(format).extension)));
         }
         return parsed;

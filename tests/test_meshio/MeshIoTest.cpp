@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -29,6 +30,7 @@ using vn::models::ShapeType;
 using vn::math::Vec3f;
 using vn::math::Vec3d;
 using vn::math::Vec4f;
+using vn::meshio::allFormats;
 using vn::meshio::formatFromPath;
 using vn::meshio::formatInfo;
 using vn::meshio::formatName;
@@ -118,6 +120,27 @@ TEST(MeshIoTest, FormatVocabularyIsTheReadContract)
     EXPECT_FALSE(formatInfo(MeshFormat::Obj).has_encoding);
     EXPECT_FALSE(formatInfo(MeshFormat::Gltf).streamable) << "glTF's main form needs a companion .bin";
     EXPECT_FALSE(formatInfo(MeshFormat::Unknown).streamable);
+}
+
+TEST(MeshIoTest, TheFormatListIsTheTable)
+{
+    // The table is the only place a format is stated (C1): the list names every row and each row's own extension
+    // leads back to it, so a caller that OFFERS formats (a picker, a --format choice) can neither offer one the
+    // exporter cannot write nor miss one it can.
+    const auto formats = allFormats();
+    ASSERT_FALSE(formats.empty());
+
+    const std::set<MeshFormat> distinct(formats.begin(), formats.end());
+    EXPECT_EQ(distinct.size(), formats.size()) << "a format appears once in the list";
+    EXPECT_EQ(formats.size(), MeshLoader::supportedExtensions().size()) << "one format, one extension: the list and the picker's set are one vocabulary";
+
+    for (const MeshFormat format : formats) {
+        SCOPED_TRACE(formatName(format));
+        EXPECT_NE(format, MeshFormat::Unknown) << "Unknown is the absence of a format, not one of them";
+        const std::string extension(formatInfo(format).extension);
+        ASSERT_FALSE(extension.empty()) << "a listed format states the extension that selects it";
+        EXPECT_EQ(formatFromPath(std::filesystem::path(std::string("x") + extension)), format) << "the table's own spelling must round-trip";
+    }
 }
 
 TEST(MeshIoTest, DaeAndColladaAreOneFormat)

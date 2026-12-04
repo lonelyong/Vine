@@ -4,9 +4,8 @@
 #include <cctype>
 #include <cstddef>
 #include <iterator>
+#include <span>
 #include <string>
-
-#include "FormatTable.hpp"
 
 VN_MESHIO_NS_BEGIN
 
@@ -16,8 +15,9 @@ namespace
 /**
  * @brief One row of the format table: the format, its diagnostic name and the facts callers may query.
  *
- * The table is the only place a format is stated. MeshLoader::supportedExtensions(), formatFromPath() and formatInfo()
- * read it, so a format added here is readable, writable, offered by a file picker and reported by name in one edit.
+ * The table is the only place a format is stated. allFormats(), MeshLoader::supportedExtensions(), formatFromPath()
+ * and formatInfo() read it, so a format added here is readable, writable, offered by a file picker and reported by
+ * name in one edit.
  */
 struct Entry {
     MeshFormat     format;
@@ -56,23 +56,6 @@ const Entry* findEntry(MeshFormat format) noexcept
 
 } // namespace
 
-namespace detail
-{
-
-std::span<const MeshFormat> allFormats() noexcept
-{
-    static const std::array<MeshFormat, std::size(kEntries)> formats = [] {
-        std::array<MeshFormat, std::size(kEntries)> values{};
-        for (std::size_t i = 0; i < std::size(kEntries); ++i) {
-            values[i] = kEntries[i].format;
-        }
-        return values;
-    }();
-    return formats;
-}
-
-} // namespace detail
-
 const char* formatName(MeshFormat format) noexcept
 {
     const Entry* const entry = findEntry(format);
@@ -104,6 +87,18 @@ const MeshFormatInfo& formatInfo(MeshFormat format) noexcept
 {
     const Entry* const entry = findEntry(format);
     return entry != nullptr ? entry->info : kUnknownInfo;
+}
+
+std::span<const MeshFormat> allFormats() noexcept
+{
+    static const std::array<MeshFormat, std::size(kEntries)> formats = [] {
+        std::array<MeshFormat, std::size(kEntries)> values{};
+        for (std::size_t i = 0; i < std::size(kEntries); ++i) {
+            values[i] = kEntries[i].format;
+        }
+        return values;
+    }();
+    return formats;
 }
 
 VN_MESHIO_NS_END

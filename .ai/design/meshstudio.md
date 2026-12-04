@@ -108,8 +108,9 @@ the headless `convert` chain - run the same operations.**
 - **Why**: `G4`, `G6` — a document holds a format-agnostic model, so the target format is a property of the export
   request, not of the document or of the operation that produced it. `export` is not `save`: it writes a NEW file and
   leaves the document's source and dirty state alone.
-- **Boundary**: the format vocabulary is `vn::meshio`'s; `kit::formatNames()` and `kit::formatFromName()` iterate the
-  exporter's own table, so the choices cannot drift from what can be written.
+- **Boundary**: the format vocabulary is `vn::meshio`'s; `kit::formatNames()` and `kit::formatFromName()` iterate its
+  `allFormats()` list, so the choices cannot drift from what can be written - a format added to meshio's table reaches
+  the `--format` choice without an edit here.
 
 ### 2.5 An operation answers success, change and availability separately
 
@@ -250,10 +251,11 @@ the headless `convert` chain - run the same operations.**
 
 - **What**: a ribbon button runs its command through `vn::appfw::gui::executeCommandFromUi()`, which asks for the
   declared parameters through the framework's generated form: `simplify` asks for its `ratio`, `generate_normals`
-  for its `mode`, `export` for its output path (a save dialog behind Browse), format and encoding. `export`'s output
-  parameter declares one picker filter per format (`formatFileFilters()` over `kit::formatNames()` and
-  `meshio::formatInfo()`) and names `format` as the choice that retargets it, so choosing a format filters the save
-  dialog and rewrites the typed extension - the same fact that decides what the command writes. The product
+  for its `mode`, `export` for its output path (a save dialog filtered to that format's own extension) and, in the
+  formats that have both encodings, its encoding. `export` declares one parameter SET per writable format
+  (`meshio::allFormats()`, each spelled by `meshio::formatName()`), so the form's set drop-down IS the format picker
+  and the chosen set's name is the format the command writes (`CommandArguments::setName()`;
+  `appfw-command-arguments.md` 2.16 / F8) - a spelling never shows an option it would ignore. The product
   contributes only the declaration (`parameterSets()`: name, kind, default, choices, description, path filters) and
   reads `CommandArguments` in its body exactly as the CLI does.
 - **Why**: `G1`, `G7` — the declaration already states name, kind, default and choices for four readers (dispatch,
@@ -727,7 +729,7 @@ reaches the same I/O through `vn::meshio` directly.
 - Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/`, `plugins/meshstudio/`).
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
 - Backstage contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`.
-- Algorithm kit and commands: `src/apps/meshstudio/kit/include/vine/meshstudio/kit/Operations.hpp`,
+- Algorithm kit and commands: `src/apps/meshstudio/kit/sdk/vine/meshstudio/kit/Operations.hpp`,
   `src/apps/meshstudio/kit/src/`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
 - Workbench: `src/apps/meshstudio/plugins/meshstudio/src/StructurePanel.hpp`, `ModelRenderView.hpp`,
   `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
