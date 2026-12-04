@@ -2,15 +2,18 @@
 
 > Open items only; without a trigger condition it is not done. Closed items are deleted.
 
-The module's current design is `../design/windowing-design.md`; the ownership rule for a window (who may
-create one, and what a handle carries) is stated there in 2.5-2.7 and is not built yet.
+The module's design is `../design/windowing-design.md`. The window contract and its platform half are built (X11 and
+Win32 create, Cocoa refuses with a sentence); what remains open is where that window replaces the one a render backend
+still makes for itself, and the input a created window has not learned to report.
 
 ## 1. Actionable Now (No Trigger)
 
-Empty.
+| # | Item | What | Source |
+|---|---|---|---|
+| W2 | A device presents through a module-created window | `DevicePresentation::Probe` asks `windowing::createWindow()` instead of `WindowSystem::openOwnWindow()` (the window lives in the device and is pumped at frame start), and `DeviceDesc::native_handle` / `WindowPresentTarget::setWindowHandle` take a `NativeWindowHandle`, so a backend refuses an API it cannot create a surface for. The backend's `WindowSystem` keeps surface creation only | `../design/windowing-design.md` 2.5 / 2.6 / 2.7 / 6.4 / 6.5; `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md` |
 
 ## 2. Trigger-gated
 
 | # | Item | What | Trigger | Source |
 |---|---|---|---|---|
-| W2 | Window creation by the module's platform half | An owning `Window` (create / destroy / resize) plus `createWindow()` in `windowing`; one file per OS under `src/` implements it (`WindowX11`, `WindowWin32`, Cocoa a placeholder), chosen by CMake - no plugin and no registry (`ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md`); the handle it hands over carries its platform API (`windowing-design.md` 2.7), and `C5` / `N1` keep the link line free of platform libraries. `DevicePresentation::Probe` - today a window owned by the Vulkan backend - then asks this factory instead | a host that has no window of its own needs to render (today only the vk backend's `Probe` mode answers that, inside the backend), or a second render backend has to present into a window | `../design/windowing-design.md` 2.5 / 2.6 / 6.4; `../research/windowing-2026-12-04-window-creation.md` |
+| W3 | Input of a window the module created | `KeyEvent` / `MouseEvent` / `ScrollEvent` mapped by each platform half into the module's values (an X11 KeySym table, a Win32 `VK_*` table) and delivered by `processEvents()` | a consumer of a created window needs input - today a `Probe` window ignores it and the GUI host maps its own | `../design/windowing-design.md` 1.3, 9.2 |

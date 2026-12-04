@@ -2,8 +2,8 @@
 
 > **Status**: current
 > **Last verified**: 2026-12-04
-> **Scope**: the platform-neutral input values every layer exchanges (`KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / `ScrollEvent` / `ResizeEvent`), and the rule that decides who may create a window (2.5-2.8); the module holds no window object yet, and the platform half that creates one is not built.
-> **Sources**: `src/base/windowing/sdk/vine/windowing/**`, `tests/test_windowing`, `src/base/crash/CMakeLists.txt` (the platform-half precedent), `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp`, `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp`.
+> **Scope**: the platform-neutral input values every layer exchanges (`KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / `ScrollEvent` / `ResizeEvent`), the window contract and its factory (`Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, `createWindow`), and the rule that decides who may create a window (2.5-2.8). X11 and Win32 are implemented; Cocoa is a placeholder that refuses with a sentence.
+> **Sources**: `src/base/windowing/sdk/vine/windowing/**`, `src/base/windowing/src/**`, `tests/test_windowing`, `src/base/crash/CMakeLists.txt` (the platform-half precedent), `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp`, `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp`.
 > **Backlog**: `../backlog/windowing.md`
 
 ## 1. Overview
@@ -13,18 +13,19 @@
 Rendering, camera manipulation and the application framework all need the window's size, visibility, native handle and input events, but none of them should depend on a platform
 window library, and the base layer should not create the window. `windowing` provides the **platform-neutral event vocabulary** those layers exchange.
 
-**Today the word "window" has three owners in this tree, and none of them is this module.** The GUI host owns the real window (`appfw::gui::SurfaceWindow`, a Qt window); `graphics` receives a native handle as device input (`DeviceDesc::native_handle`, `DevicePresentation::Handle`) and presents into it; and the Vulkan backend creates a window of its own for `DevicePresentation::Probe`, which is that enum's default (`WindowSystem::openOwnWindow()`). What `windowing` owns is the **vocabulary** - key, mouse, scroll and resize values, used by `graphics` (`InputRouter::pushEvent`) and by the GUI host - and nothing else: a read-only `WindowContext` with its `WindowEvent` existed here and was removed when no host implemented it (9.2, `D9`).
+**The word "window" had three owners in this tree, and none of them was this module.** The GUI host owns the real window (`appfw::gui::SurfaceWindow`, a Qt window); `graphics` receives a native handle as device input (`DeviceDesc::native_handle`, `DevicePresentation::Handle`) and presents into it; and the Vulkan backend creates a window of its own for `DevicePresentation::Probe`, which is that enum's default (`WindowSystem::openOwnWindow()`). What `windowing` owns is the **vocabulary** - key, mouse, scroll and resize values, used by `graphics` (`InputRouter::pushEvent`) and by the GUI host - and, since `W2`'s module half landed, the **contract and the one factory** (`Window`, `createWindow()`) whose platform half creates a window for a host that has none: X11 and Win32 create, Cocoa refuses with a sentence (2.5). The read-only `WindowContext` with its `WindowEvent` existed here and was removed when no host implemented it (9.2, `D9`).
 
 Two consequences follow, and both are stated where they act:
 
-- The module is named for the CONCERN, not for an object: `windowing` covers the events a window produces today and the `Window` the plan adds, so the name holds in both states and no second rename is owed (2.8, `D5`-`D7`).
-- "Who may create a window" was unanswered, so the render backend answered it for itself. 2.5-2.7 state the rule that replaces that answer.
+- The module is named for the CONCERN, not for an object: `windowing` covers the events a window produces and the `Window` it creates, so the name holds in both states (2.8, `D5`-`D7`).
+- "Who may create a window" was unanswered, so the render backend answered it for itself. 2.5-2.7 state the rule that replaces that answer; the Vulkan backend's `Probe` is the last place that still creates its own (2.6, `C6`).
 
 ```mermaid
 flowchart LR
     HostWin["host window (Qt SurfaceWindow)"] -->|"void* nativeHandle"| Device["graphics device (DeviceDesc::native_handle)"]
+    ModuleWin["windowing::createWindow() (X11 / Win32)"] -->|"NativeWindowHandle"| Device
     Device --> Surface["vk backend: VkSurfaceKHR"]
-    Surface -.->|"Probe (the default): own window"| OwnWin["window created inside the backend"]
+    Surface -.->|"Probe (still): own window"| OwnWin["window created inside the backend"]
     Values["windowing: key / mouse / scroll / resize values"] -->|"InputRouter::pushEvent"| Device
 ```
 
@@ -37,20 +38,21 @@ flowchart LR
 
 ### 1.3 Non-goals
 
-- No window object today: no creating / destroying / polling here. The external host owns the window; the owning `Window` the module is named after is designed in `../research/windowing-2026-12-04-window-creation.md` and gated by `W2` (2.5).
+- No window for the HOST: a Qt host keeps its own window, and `createWindow()` is for a host that has none. Nothing in the tree calls it yet except the tests - the Vulkan backend's `Probe` still brings up its own (`W2`, 2.6).
 - No platform translation of a HOST's window (a Qt host maps its own events); the platform half maps only the window it created itself (2.5).
+- No input translation of a created window yet: it reports size, position and a close request, and key / mouse / scroll mapping waits for a consumer (backlog `W3`).
 - No stored window state, and no read-only window interface: the one that existed was removed for want of a consumer (`D9`).
 - No plugin or registry for window creation (`D10`, `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md`), and no Cocoa implementation: the macOS file is a placeholder that refuses with a sentence (2.5).
 
 ### 1.4 One-paragraph conclusion
 
-`windowing` is the base layer's **event vocabulary**: it defines the key, mouse, scroll and resize values that a host produces and the render and interaction layers consume, and it states the rule for the window object it does not yet have - an owning `Window` arrives as the module's own platform half (2.5), one file per OS chosen at build time, never as a plugin and never inside the render backend.
+`windowing` is the base layer's **event vocabulary** and the **owner of the window contract**: it defines the values a host produces and the render and interaction layers consume, and it creates a window for a host that has none - through one factory whose implementation is one file per OS compiled into the module (2.5), never a plugin and never inside the render backend.
 
 ## 2. Design Points
 
 ### 2.1 Values for events, a contract for the window
 
-The event half is values: enum vocabularies and plain structures, no object, no handle, no lifetime. The window half is a contract (`Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`) and one factory; the platform half implements it (2.5). A host builds the values from its own window and hands them over; nothing in the SDK opens a handle (`G1`, `N1`).
+The event half is values: enum vocabularies and plain structures, no object, no handle, no lifetime. The window half is a contract (`Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`) and one factory, which X11 and Win32 implement and Cocoa refuses with a sentence (2.5). A host builds the values from its own window and hands them over; the SDK itself opens no handle (`G1`, `N1`).
 
 ### 2.2 Dependencies point only upward
 
@@ -102,7 +104,7 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 | --- | --- | --- | --- |
 | F1 | platform-neutral key codes / mouse buttons / modifiers | `KeyCode` / `MouseButton` / `ModifierKey` bit flags | landed |
 | F2 | input events | `KeyEvent` / `MouseEvent` / `ScrollEvent` / `ResizeEvent` | landed |
-| F5 | creation by the module's platform half | an owning `Window` + `createWindow()`, implemented by one file per OS; the render side then receives its handle | not started (`W2`) |
+| F5 | creation by the module's platform half | an owning `Window` + `createWindow()`, implemented by one file per OS; the render side then receives its handle | landed (X11, Win32; Cocoa a placeholder) |
 
 ### 3.1.1 F1 key codes / mouse buttons / modifiers
 
@@ -125,11 +127,11 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 
 ### 3.1.5 F5 creation by the module's platform half
 
-- **Behaviour**: when the framework itself has to create a window - a host without one, a second render backend - the owning `Window` comes from `windowing::createWindow()`, whose implementation is the module's platform half, and the window hands out its native handle plus the read-only queries it will need (2.5, 2.7).
+- **Behaviour**: when the framework itself has to create a window - a host without one, a second render backend - the owning `Window` comes from `windowing::createWindow()`, whose implementation is the module's platform half. The window hands out its native handle, its client size, its title and its visibility, and reports the lifecycle a presentation target consumes: `resized`, `moved`, `closeRequested` (2.5, 2.7).
 - **Constraints**: C5, C6.
 - **Requirements**: R5.
-- **Acceptance**: none yet; the item is trigger-gated in `../backlog/windowing.md` `W2`, which states the trigger and the shape.
-- **Caveats**: 6.4.
+- **Acceptance**: T7.
+- **Caveats**: 6.4, 6.5.
 
 ## 4. Public Interface
 
@@ -143,6 +145,19 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 | `ResizeEvent` | `width,height` |
 
 The enums `KeyCode`, `MouseButton` and `ModifierKey` are part of the same surface (the member lists are in the headers).
+
+### 4.2 Window types
+
+| Type | Contract |
+| --- | --- |
+| `WindowOptions` | what a window is created with: `title` (UTF-8), client `width` / `height` in pixels (positive), `visible` |
+| `WindowCreateResult` | `window` or `reason`; exactly one is set |
+| `NativeApi` | which library may interpret a handle: `None` / `Xcb` / `Xlib` / `Win32` / `Cocoa` |
+| `NativeWindowHandle` | `value` + `api`, carried by value; `isValid()` |
+| `Window` | the owning window: `nativeHandle` / `width` / `height` / `isVisible` / `title`, `setTitle` / `resize` / `show` / `hide` / `requestClose` / `processEvents`, and the `resized` / `moved` / `closeRequested` signals (2.5, 2.6) |
+| `createWindow` | the factory: answers the window or the sentence saying why there is none (2.5) |
+
+The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHandle.hpp`; the platform halves are one file per OS under `src/` (X11 and Win32 implemented, Cocoa a placeholder).
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -168,7 +183,8 @@ The enums `KeyCode`, `MouseButton` and `ModifierKey` are part of the same surfac
 | # | Invariant |
 | --- | --- |
 | N1 | the event values depend only on `vn::Global` and the standard library; the window contract adds `vn::Core` (`Object` / `RefCounted` / `Signal`); the module links no platform library and no base module. |
-| N4 | the module holds no window object today: nothing may assume `vn::windowing` can create, query or own a window until `W2` changes this page (`../backlog/windowing.md` `W2`). |
+| N4 | a created window is closed only by its owner: the platform raises `closeRequested` (the title bar's button or `requestClose()`) and never destroys what the caller holds. |
+| N5 | the module starts no thread and holds no event loop: `processEvents()` delivers what the platform queued, on the calling thread (2.6, 6.5). |
 
 ## 6. Caveats and Traps
 
@@ -183,6 +199,12 @@ The enums `KeyCode`, `MouseButton` and `ModifierKey` are part of the same surfac
 - How it fails: a window created by Xlib is handed to a surface creator that expects xcb (or vice versa). Creation succeeds, the swapchain never presents, and the window stays black - no error is raised at the hand-off.
 - How to detect it: the surface is created and the first frames never reach the present path; the backend logs a surface the device accepted but cannot acquire from.
 - How to prevent it: the handle states its `NativeApi` (2.7, R5); the two ends refuse a mismatch instead of guessing.
+
+### 6.5 A resize is a request, and the platform answers later
+
+- How it fails: a consumer calls `resize()` and reads `width()` on the next line, then builds a swapchain for a size the platform never applied (or, worse, for zero when the window is still unmapped).
+- How to detect it: the size the platform settled on disagrees with the one that was requested, or arrives only after the caller has moved on (measured: on X11 `XSync` returns before a reparenting manager has acted, so a round trip proves nothing).
+- How to prevent it: act on `resized`, never on the value passed to `resize()`; a caller that must have the new size pumps `processEvents()` until it reports. Win32 is the fast half (its `WM_SIZE` arrives inside the call) and X11 the slow one - code that relies on either order breaks on the other.
 
 ## 7. Rejected Options
 
@@ -203,28 +225,30 @@ The enums `KeyCode`, `MouseButton` and `ModifierKey` are part of the same surfac
 | T4 | every event value starts at its documented default | `WindowingVocabularyTest.EventValuesStartAtTheirDocumentedDefaults` |
 | T5 | `ResizeEvent` is `{width, height}` positionally | `WindowingVocabularyTest.ResizeEventTakesWidthThenHeight` |
 | T6 | modifiers combine as bit flags; the thumb buttons stay distinct | `WindowingVocabularyTest.ModifierKeysCombineAsBitFlags`, `WindowingVocabularyTest.MouseButtonsKeepTheirThumbButtons` |
+| T7 | a created window carries a tagged handle, the client size it was asked for, and reports a resize and a close request without being destroyed | `WindowTest.ACreatedWindowReportsTheHandleAndClientSizeItWasAskedFor`, `WindowTest.ResizeReportsTheSizeThePlatformSettledOn`, `WindowTest.RequestCloseReportsWithoutDestroyingTheWindow`, `WindowTest.TitleAndVisibilityFollowTheCalls`, `WindowCreationTest.CreationRefusesANonPositiveSize` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-The vocabulary is live: `KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / `ScrollEvent` / `ResizeEvent` are produced by the hosts and consumed by `graphics` (`InputRouter::pushEvent` -> `CameraManipulator::onMousePress` / `onScroll` / `onKeyDown` / `onResize`) and by the GUI host. The module holds no window object: the read-only contract was removed for want of a consumer (`D9`), and the owning `Window` is backlog `W2`. Window creation does not exist: the host owns the window, and the Vulkan backend's `Probe` mode is the one place a window is created inside the framework (2.6); the module's own platform half is `W2` (2.5).
+The vocabulary is live: `KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / `ScrollEvent` / `ResizeEvent` are produced by the hosts and consumed by `graphics` (`InputRouter::pushEvent` -> `CameraManipulator::onMousePress` / `onScroll` / `onKeyDown` / `onResize`) and by the GUI host. The window contract is live too (`W2`'s module half): `createWindow()` returns an owning `Window`, the X11 and Win32 halves create it, and the Cocoa half refuses with a sentence. Nothing in the tree calls it yet except `test_windowing`: the GUI host owns its Qt window, and the Vulkan backend's `Probe` mode is still the one place a window is created inside the framework (2.6); presenting through a module-created window is `W2`'s remaining half.
 
 ### 9.2 Known Gaps and Backlog
 
-1. **Window creation by the module's platform half** (`W2`): an owning `Window` plus `createWindow()` here, one file per OS in `src/` (X11 and Win32 implemented, Cocoa a placeholder), and the handle carrying its `NativeApi` (2.5, 2.7). `DevicePresentation::Probe` - today a window owned by the Vulkan backend - then asks that factory instead (2.6). The proposed surface (`Window`, `WindowOptions`, `WindowCreateResult`, the handle type, the render path and the open pump question) is `../research/windowing-2026-12-04-window-creation.md`; the registry that proposal first had is rejected in `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md`.
-2. The module is header-only: `vn::Windowing` is an INTERFACE target, so there is no library file to link and no symbol to import (9.3).
+1. **A device presents through a module window** (`W2`): `DevicePresentation::Probe` asks `windowing::createWindow()` instead of `WindowSystem::openOwnWindow()`, and `DeviceDesc::native_handle` carries a `NativeWindowHandle` so the backend can refuse an API it cannot create a surface for (2.6, 2.7, `R5`). The backend's `WindowSystem` then keeps surface creation only.
+2. **Input of a created window** (`W3`): `KeyEvent` / `MouseEvent` / `ScrollEvent` from the window the module owns. Nothing consumes them yet - the `Probe` window's input is ignored and the GUI host maps its own - so the mapping waits for a consumer (`G8`); the platform halves already own the event loops it would read.
 
 ### 9.3 Compatibility and Migration
 
-The module was renamed from `window` to `windowing` with nothing built against it (2.8): directory `src/base/windowing`, namespace `vn::windowing`, headers `vine/windowing/`, target `vn::Windowing`, macros `VN_WINDOWING_*`, tests `test_windowing`. A consumer outside this tree updates its `#include` paths and namespace. `WindowContext`, `WindowEvent` and the `VN_WINDOW_API` / `VN_WINDOW_LIB` macros were deleted earlier in the same round; no consumer used them, so nothing migrates. The module is now a header-only vocabulary, `vn::Windowing` names the target (an INTERFACE library, so a consumer's `target_link_libraries(...)` is unchanged but no `libvnWindowing` file exists yet - `W2` adds sources and with them the export macro), and the event values keep their names, fields and defaults. The planned owning `Window` and the `NativeApi` value are backlog items, not API: nothing may be built against their names yet (9.2).
+The module was renamed from `window` to `windowing` with nothing built against it (2.8): directory `src/base/windowing`, namespace `vn::windowing`, headers `vine/windowing/`, target `vn::Windowing`, macros `VN_WINDOWING_*`, tests `test_windowing`. A consumer outside this tree updates its `#include` paths and namespace. `WindowContext`, `WindowEvent` and the `VN_WINDOW_API` / `VN_WINDOW_LIB` macros were deleted earlier in the same round; no consumer used them, so nothing migrates. The event values keep their names, fields and defaults, and a consumer's `target_link_libraries(... vn::Windowing)` is unchanged - but the target is now a shared library with an export macro (`VN_WINDOWING_API`), so `libvnWindowing` joins the installed set (9.2). A consumer that builds against this tree outside CMake links it and updates nothing else: the contract's names are new, so no old spelling migrates.
 
 ## 10. References
 
 ### 10.1 Code
 
 - `src/base/windowing/sdk/vine/windowing/**`
-- `tests/test_windowing/WindowingTest.cpp`
+- `src/base/windowing/src/Window.cpp` (the contract's out-of-line half) and the three platform halves beside it
+- `tests/test_windowing/WindowingTest.cpp`, `tests/test_windowing/WindowTest.cpp`
 - `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp` (the `Probe` window and surface creation)
 - `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp` (`DeviceDesc::native_handle`, `DevicePresentation`)
 - `src/viz/graphics/sdk/vine/graphics/RenderArea.hpp` (the handle comparison the host asks)
@@ -236,8 +260,7 @@ The module was renamed from `window` to `windowing` with nothing built against i
 - `.ai/design/graphics-architecture.md`
 - `.ai/design/appfw-render-surface.md`
 - `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md` (why there is no registry)
-- `../research/windowing-2026-12-04-window-creation.md` (the proposed surface, `W2`)
-- `../backlog/windowing.md` (`W2`)
+- `../backlog/windowing.md` (`W2`, `W3`)
 
 ### 10.3 External Sources
 
