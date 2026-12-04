@@ -12,6 +12,9 @@
 #include <vine/math/Vector3.hpp>
 #include <vine/raw_ptr.hpp>
 
+// The result OWNS a Geometry, and intrusive_ptr finds add_ref/release by ADL on the complete type - a forward
+// declaration here compiles until a consumer instantiates the result's special members without Geometry.hpp.
+#include "Geometry.hpp"
 #include "Node.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -20,7 +23,6 @@ using vn::math::Mat4d;
 using vn::math::Vec2d;
 using vn::math::Vec3d;
 
-class Geometry;
 class Scene;
 
 /**
