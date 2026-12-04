@@ -19,6 +19,13 @@ option(VN_USE_FETCHCONTENT "Automatically download third-party dependencies via 
 # CMAKE_INSTALL_BINDIR: Executable programs
 include(GNUInstallDirs)
 
+# The framework's owner name, stated once and before every reader: the installed package's target NAMESPACE, each
+# framework library's file-name prefix and its export macro head. Both the install rule below and
+# cmake/VineLibraryHelper.cmake read it, so the build-tree alias, the installed NAMESPACE and the library file name
+# cannot drift. A product's owner name is its package's (vn_begin_product), handed down as VN_PRODUCT_NAMESPACE - the two
+# never share a variable.
+include(${CMAKE_SOURCE_DIR}/cmake/VineModuleHelper.cmake)
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
@@ -120,18 +127,22 @@ include(CMakePackageConfigHelpers)
 message(${CMAKE_CURRENT_BINARY_DIR})
 message(${CMAKE_BINARY_DIR})
 
-# configure VineConfig.cmake
+# The framework's package, named the same way a product's is (_vn_finish_product_package): `<Package>Targets` is the
+# export set and the installed targets file, `lib/cmake/<Package>/` is its directory, `<Package>Config.cmake` is what
+# find_package() finds. The package name is the project's; the NAMESPACE is the framework's owner name, because `Vine`
+# publishes as `vn`.
+set(_vn_cmake_install_dir "${CMAKE_INSTALL_LIBDIR}/cmake/${CMAKE_PROJECT_NAME}")
 configure_package_config_file(${CMAKE_SOURCE_DIR}/cmake/VineConfig.cmake.in
-    "${CMAKE_BINARY_DIR}/VineConfig.cmake" # The output file
-    INSTALL_DESTINATION lib/cmake/vine # The install location for the generated config file, relative to CMAKE_INSTALL_PREFIX
+    "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}Config.cmake" # The output file
+    INSTALL_DESTINATION "${_vn_cmake_install_dir}" # The install location, relative to CMAKE_INSTALL_PREFIX
 )
 install(
     FILES
-    "${CMAKE_BINARY_DIR}/VineConfig.cmake"
-    #"${CMAKE_BINARY_DIR}/VineConfigVersion.cmake"
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/vine
+    "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}Config.cmake"
+    #"${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}ConfigVersion.cmake"
+    DESTINATION "${_vn_cmake_install_dir}"
 )
-install(EXPORT VineTargets
-    NAMESPACE vn::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/vine
+install(EXPORT ${CMAKE_PROJECT_NAME}Targets
+    NAMESPACE ${VN_FRAMEWORK_NAMESPACE}::
+    DESTINATION "${_vn_cmake_install_dir}"
 )

@@ -38,7 +38,7 @@
 #
 #   product library (inside src/apps/<id>/, product root open)
 #       the product's own SDK: marked VN_HOST_SHIPPED (so vn_add_plugin() knows the host already carries the image),
-#       and installed into the PRODUCT's export set (`<product>Targets`), which vn_begin_product() publishes as ONE
+#       and installed into the PRODUCT's export set (`<Package>Targets`), which vn_begin_product() publishes as ONE
 #       package for the whole product - a consumer asks for the product, not for whichever library exists. NOT in
 #       VineTargets, because a product in the framework's export set would ship a product to every consumer of the
 #       framework.
@@ -153,7 +153,7 @@ function(vn_add_library target_name_var short_name)
         set_target_properties(${shared_target} PROPERTIES
             VN_HOST_SHIPPED ON
             VN_LIBRARY_SCOPE product
-            VN_PACKAGE_NAME "${VN_PRODUCT_PACKAGE_NAME}")
+            VN_PRODUCT_PACKAGE_NAME "${VN_PRODUCT_PACKAGE_NAME}")
     else()
         set_target_properties(${shared_target} PROPERTIES VN_LIBRARY_SCOPE framework)
     endif()
@@ -204,12 +204,12 @@ function(vn_add_library target_name_var short_name)
     endif()
 
     if(is_product_library)
-        # The PRODUCT's export set, not this library's: _vn_finish_product_package() publishes `<product>Targets` as
-        # one package at the end of the product root. NOT appended to VN_SDK_EXPORTED_TARGETS - that set is the
+        # The PRODUCT's export set, not this library's: _vn_finish_product_package() publishes `<Package>Targets` as
+        # one package at the end of the product root. NOT appended to VN_FRAMEWORK_EXPORTED_TARGETS - that set is the
         # framework's export set, and a product inside it would ship to every consumer of the framework.
         install(
             TARGETS ${shared_target}
-            EXPORT ${VN_PRODUCT_ID}Targets
+            EXPORT ${VN_PRODUCT_PACKAGE_NAME}Targets
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
@@ -232,7 +232,7 @@ function(vn_add_library target_name_var short_name)
         # The export set is the one answer to "will every host built against this SDK already have this file?".
         # vn_add_plugin reads it to decide what it must NOT copy beside a plugin: a second copy of a framework
         # library would satisfy the plugin's imports from that copy and fork the process's registries.
-        set_property(GLOBAL APPEND PROPERTY VN_SDK_EXPORTED_TARGETS ${shared_target})
+        set_property(GLOBAL APPEND PROPERTY VN_FRAMEWORK_EXPORTED_TARGETS ${shared_target})
     endif()
 
     # The scope is shown once, here: the product case names what was published (the only line that differs), and the

@@ -18,7 +18,7 @@
 # ONE PACKAGE PER PRODUCT, NOT ONE PER LIBRARY. A product's libraries ship together, carry one version and one
 # dependency chain, and a consumer asks for the PRODUCT ("the meshstudio SDK"), never for whichever library exists this
 # month. It mirrors the framework, where find_package(Vine) is one package holding twenty modules: every library the
-# product declares with vn_add_library() in this subtree joins `<product_id>Targets`, and the package is generated once,
+# product declares with vn_add_library() in this subtree joins `<PackageName>Targets`, and the package is generated once,
 # here, at the END of this directory - only then is it known whether the product exports a library at all, since
 # add_subdirectory(kit) runs after this call.
 #
@@ -43,7 +43,7 @@
 # carry the same spelling and ninja's output alias would shadow the plugin target. One definition, two rules that must
 # agree - the creator and the refusal read the same string (apps-product-template.md 2.10).
 #
-# VineModuleHelper.cmake states the framework's own prefix (`VN_SHARED_LIBRARY_PREFIX`) and the rule that a module's
+# VineModuleHelper.cmake states the framework's own namespace (`VN_FRAMEWORK_NAMESPACE`) and the rule that a module's
 # target lives in its owner's namespace. A product's owner name is its package's lower-case spelling, derived once in
 # vn_begin_product() and handed down as VN_PRODUCT_NAMESPACE; _vn_finish_product_package() exports the package under
 # that same name. Reusing the framework's `vn::` here would put two independently versioned packages in one target
@@ -91,10 +91,10 @@ function(vn_begin_product product_id)
                 "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' does not lower-case to a namespace "
                 "(one that spells '${_vn_product_namespace}')")
         endif()
-        if("${_vn_product_namespace}" STREQUAL "${VN_SHARED_LIBRARY_PREFIX}")
+        if("${_vn_product_namespace}" STREQUAL "${VN_FRAMEWORK_NAMESPACE}")
             message(FATAL_ERROR
                 "vn_begin_product(${product_id}): PACKAGE '${ARG_PACKAGE}' would publish its targets in the "
-                "framework's '${VN_SHARED_LIBRARY_PREFIX}::' namespace; a product owns its own")
+                "framework's '${VN_FRAMEWORK_NAMESPACE}::' namespace; a product owns its own")
         endif()
         get_property(_vn_namespaces GLOBAL PROPERTY VN_PRODUCT_NAMESPACES)
         if(DEFINED _vn_namespaces AND "${_vn_product_namespace}" IN_LIST _vn_namespaces)
@@ -123,7 +123,7 @@ endfunction()
 # _vn_finish_product_package(<product_id> <package_name> <product_namespace>) — the product's SDK package, made once, at
 # the end of the product root (scheduled by vn_begin_product).
 #
-# It publishes what the product's libraries installed into `<product_id>Targets` (vn_add_library in a product scope),
+# It publishes what the product's libraries installed into `<PackageName>Targets` (vn_add_library in a product scope),
 # under the namespace vn_begin_product() derived from the package name, with the framework package as its one
 # dependency. A product that exports no library publishes nothing - an empty export set cannot be installed, and PACKAGE
 # without a library is not an error: the library may arrive later.
@@ -140,11 +140,13 @@ function(_vn_finish_product_package product_id package_name product_namespace)
 
     include(CMakePackageConfigHelpers)
     set(_vn_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/${package_name}")
-    set(VN_PACKAGE_NAME "${package_name}")
-    set(VN_PACKAGE_TARGETS_FILE "${package_name}Targets.cmake")
+    # The config template names the package it belongs to through this variable, set from the function's parameter so
+    # the template and the export rule below read one fact.
+    set(VN_PRODUCT_PACKAGE_NAME "${package_name}")
     # VineProductConfig.cmake.in is the template of a PRODUCT's package config, mirroring VineConfig.cmake.in for the
-    # framework. It cannot be named after the package: the package's name is the product's choice (@VN_PACKAGE_NAME@),
-    # so the file is named after the one thing that is fixed - this config belongs to a product.
+    # framework. It cannot be named after the package: the package's name is the product's choice
+    # (@VN_PRODUCT_PACKAGE_NAME@), so the file is named after the one thing that is fixed - this config belongs to a
+    # product.
     configure_package_config_file(
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/VineProductConfig.cmake.in"
         "${CMAKE_CURRENT_BINARY_DIR}/${package_name}Config.cmake"
@@ -155,9 +157,10 @@ function(_vn_finish_product_package product_id package_name product_namespace)
         "${CMAKE_CURRENT_BINARY_DIR}/${package_name}ConfigVersion.cmake"
         VERSION ${PROJECT_VERSION}
         COMPATIBILITY SameMajorVersion)
-    install(EXPORT ${product_id}Targets
+    # The export set is named after the package, exactly as the framework's is after `Vine`, and CMake names the
+    # installed file after the export set - so the set, the file and the config's include line are one name.
+    install(EXPORT ${package_name}Targets
         NAMESPACE ${product_namespace}::
-        FILE ${package_name}Targets.cmake
         DESTINATION "${_vn_cmake_dir}")
     install(FILES
         "${CMAKE_CURRENT_BINARY_DIR}/${package_name}Config.cmake"

@@ -6,6 +6,6 @@
 include(CMakeFindDependencyMacro)
 find_dependency(Vine CONFIG)
 
-include("${CMAKE_CURRENT_LIST_DIR}/@VN_PACKAGE_TARGETS_FILE@")
+include("${CMAKE_CURRENT_LIST_DIR}/@VN_PRODUCT_PACKAGE_NAME@Targets.cmake")
 
-check_required_components(@VN_PACKAGE_NAME@)
+check_required_components(@VN_PRODUCT_PACKAGE_NAME@)

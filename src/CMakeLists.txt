@@ -2,10 +2,10 @@
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# VN_SHARED_LIBRARY_PREFIX - the FRAMEWORK's installed namespace (`vn::`) and the base name of its library files - is
-# stated in cmake/VineModuleHelper.cmake, beside the helpers that read it; the includes below pull it in. Stating it
-# here meant a helper included without this directory produced an alias with an empty namespace. A product's namespace
-# is its package name, derived by vn_begin_product() (ADR-2026-12-04-a-package-names-its-own-targets).
+# VN_FRAMEWORK_NAMESPACE - the FRAMEWORK's installed namespace (`vn::`) and the base name of its library files - is
+# stated in cmake/VineModuleHelper.cmake and included by the TOP-LEVEL CMakeLists.txt before this directory, so the
+# installed package's NAMESPACE and this directory's targets read one variable. A product's namespace is its package
+# name, derived by vn_begin_product() (ADR-2026-12-04-a-package-names-its-own-targets).
 include(VineLibraryHelper)
 include(VinePluginHelper)
 

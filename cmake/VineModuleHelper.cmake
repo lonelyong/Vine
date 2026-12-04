@@ -16,19 +16,19 @@
 # directory - which is why the globs and the include roots are here and not in either of them (G1).
 #
 # THE OWNER NAMES THE NAMESPACE (ADR-2026-12-04-a-package-names-its-own-targets). A module's target lives in the
-# namespace of whoever publishes it: the framework's `vn` (`VN_SHARED_LIBRARY_PREFIX`) for a framework module, and the
-# product's own namespace for a product library - the lower-case spelling of the product's package name, derived once
-# by vn_begin_product() and handed down as `VN_PRODUCT_NAMESPACE`. One name is then the alias head, the library file's
-# base prefix, the install root under include/ and the root of the C++ namespace the headers declare, so a helper, a
-# package config and a consumer cannot spell the owner three ways.
+# namespace of whoever publishes it: the framework's (`VN_FRAMEWORK_NAMESPACE`) for a framework module, and the
+# product's own for a product library - the lower-case spelling of the product's package name, derived once by
+# vn_begin_product() and handed down as `VN_PRODUCT_NAMESPACE`. That one name is the alias head, the library file's
+# base prefix, the export macro's head and the package's export NAMESPACE, so a helper, a package config and a
+# consumer cannot spell the owner four ways.
 #
-# VN_SHARED_LIBRARY_PREFIX lives here because it is the FRAMEWORK's installed name and both library modes read this
-# file. It used to be set in src/CMakeLists.txt, one directory away from every reader, which meant including a helper
-# without that directory produced an alias with an empty namespace.
+# VN_FRAMEWORK_NAMESPACE lives here because it is the FRAMEWORK's name and both library modes read this file. It is
+# included at the TOP LEVEL (CMakeLists.txt includes this file before add_subdirectory(src)), so the installed
+# package's NAMESPACE, the build-tree alias and the library file name read one variable stated once.
 include_guard(GLOBAL)
 
-if(NOT DEFINED VN_SHARED_LIBRARY_PREFIX)
-    set(VN_SHARED_LIBRARY_PREFIX "vn")
+if(NOT DEFINED VN_FRAMEWORK_NAMESPACE)
+    set(VN_FRAMEWORK_NAMESPACE "vn")
 endif()
 
 # _vn_owner_namespace(<out_var>) - the namespace the targets built in this directory live in.
@@ -47,7 +47,7 @@ function(_vn_owner_namespace out_var)
         endif()
         set(${out_var} "${VN_PRODUCT_NAMESPACE}" PARENT_SCOPE)
     else()
-        set(${out_var} "${VN_SHARED_LIBRARY_PREFIX}" PARENT_SCOPE)
+        set(${out_var} "${VN_FRAMEWORK_NAMESPACE}" PARENT_SCOPE)
     endif()
 endfunction()
 

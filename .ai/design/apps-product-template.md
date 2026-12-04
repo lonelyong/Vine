@@ -134,7 +134,7 @@ src/apps/<id>/
 - **Boundary**: the library is not a framework SDK module - it never joins `VineTargets`, because that set is what
   every consumer of the framework receives. A product with out-of-tree consumers publishes the product's ONE package
   instead: the root names it (`vn_begin_product(<id> PACKAGE <Name>)`), every library `vn_add_library` declares in the
-  subtree joins `<product>Targets`, and the package is generated at the end of the root - headers under `sdk/` (also
+  subtree joins `<Package>Targets`, and the package is generated at the end of the root - headers under `sdk/` (also
   what the documentation and comment gates read), installed into `include/<package-lower>/`, exported as
   `<package-lower>::<Name>` under `lib/cmake/<Package>/`, with an ABI constant in each library's global header, and a
   config that finds `Vine` first (§2.9, `C4`). The namespace is the package name lower-cased (`MeshStudio` ->
@@ -421,7 +421,7 @@ states only what every product has, so one product's vocabulary never becomes pa
   of base modules only (no GUI type in its headers). It IS marked `VN_HOST_SHIPPED`, because the host carries the one
   copy in `lib/` (`vn_add_plugin` reads that to give the plugin no private duplicate). When it has out-of-tree
   consumers, the PRODUCT publishes one package: `vn_begin_product(<id> PACKAGE <Name>)` names it, every library of the
-  product joins `<id>Targets`, and the package is finished at the end of the product root (`find_package(<Name>)`;
+  product joins `<Package>Targets`, and the package is finished at the end of the product root (`find_package(<Name>)`;
   headers under `sdk/`, installed into `include/<package-lower>/`, exported as `<package-lower>::<Name>` under
   `lib/cmake/<Package>/`, with an ABI constant in each library's global header - `MeshStudio` -> `meshstudio::Kit` is
   the worked example). The namespace is the package name lower-cased, so the target, the library file prefix, the

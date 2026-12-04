@@ -42,15 +42,21 @@ about who owns the name. The cost it left:
 **Option A.**
 
 - **The rule, stated once.** `cmake/VineModuleHelper.cmake` owns the answer to "which namespace does a module's
-  target live in": the framework's `vn` for a framework module, the product's package name lower-cased for a product
-  library. `vn_begin_product(<id> PACKAGE <Name>)` derives `VN_PRODUCT_NAMESPACE` from `PACKAGE` and hands it down
-  the way it hands down the id, so `vn_add_library()` and `_vn_finish_product_package()` read one variable and cannot
-  disagree about the export namespace.
-- **One spelling drives four facts.** The namespace is the alias head, the library file's base prefix, the install
-  root under `include/`, and the root of the C++ namespace the headers declare. A product library's short name
-  therefore does not repeat the product: `vn_add_library(... Kit)` gives `meshstudio::Kit`, `libmeshstudioKit.so`,
-  `include/meshstudio/kit/` and `meshstudio::kit`. The framework keeps `vn::Models`, `libvnModels.so`,
-  `include/vine/models/` and `vn::models`.
+  target live in": the framework's (`VN_FRAMEWORK_NAMESPACE`, stated at the top level) for a framework module, the
+  product's package name lower-cased for a product library. `vn_begin_product(<id> PACKAGE <Name>)` derives
+  `VN_PRODUCT_NAMESPACE` from `PACKAGE` and hands it down the way it hands down the id, so `vn_add_library()` and
+  `_vn_finish_product_package()` read one variable and cannot disagree about the export namespace.
+- **One name, derived renderings - not one variable per use.** The namespace is the alias head, the library file's
+  base prefix, the export macro's head and the export set's NAMESPACE. Those are renderings of one fact, so they are
+  derived, never independently settable: a product library's short name does not repeat the product
+  (`vn_add_library(... Kit)` gives `meshstudio::Kit`, `libmeshstudioKit.so`, `MESHSTUDIO_KIT_LIB`), and the framework
+  keeps `vn::Models`, `libvnModels.so`, `VN_MODELS_LIB`. The *include root* is the one spelling that is a second
+  fact: it is the `sdk/` directory's name - `vine` for the framework against `vn` for its namespace, `meshstudio`
+  for the product - which is why `check_include_hygiene.py` derives it from the tree instead of from a variable.
+- **The package names its export set and its directory.** `<Package>Targets` is both the CMake export set and the
+  installed file (`VineTargets`/`VineTargets.cmake`, `MeshStudioTargets`/`MeshStudioTargets.cmake`), and
+  `lib/cmake/<Package>/` is where the config sits with `<Package>Config.cmake` naming the package. The framework and
+  the products follow the same rule; only the NAMESPACE inside the file differs per owner.
 - **The export macro follows the same head.** `vn_add_library()` defines `<OWNER>_<SHORT>_LIB` (`VN_MODELS_LIB`,
   `MESHSTUDIO_KIT_LIB`) and the module's global header declares `<OWNER>_<SHORT>_API` from it. Two products may both
   own a `Kit` without their macros colliding, which a bare `VN_KIT_API` would allow.
@@ -89,7 +95,7 @@ about who owns the name. The cost it left:
 
 ## References
 
-- `cmake/VineModuleHelper.cmake` (`VN_SHARED_LIBRARY_PREFIX`, the owner-namespace rule)
+- `cmake/VineModuleHelper.cmake` (`VN_FRAMEWORK_NAMESPACE`, the owner-namespace rule)
 - `cmake/VineLibraryHelper.cmake` (alias, `OUTPUT_NAME`, export macro, install root)
 - `cmake/VineProductHelper.cmake` (`VN_PRODUCT_NAMESPACE`, the product package's export `NAMESPACE`)
 - `src/apps/meshstudio/kit/CMakeLists.txt` (the worked example)

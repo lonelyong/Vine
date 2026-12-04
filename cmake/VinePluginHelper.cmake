@@ -51,9 +51,10 @@ include("${CMAKE_CURRENT_LIST_DIR}/VineModuleHelper.cmake")
 # after the caller's target_link_libraries() call.
 #
 # What counts as private: a SHARED/MODULE target linked by the plugin that is built in this tree and that the host does
-# not ship. "The host ships it" is the SDK export set (VN_SDK_EXPORTED_TARGETS, filled by vn_add_library) plus a target
-# marked VN_HOST_SHIPPED (a product library installed into lib/). Every other same-tree library would otherwise resolve
-# only on the machine that built it - exactly the case of a plugin installed on someone else's machine.
+# not ship. "The host ships it" is the FRAMEWORK's export set (VN_FRAMEWORK_EXPORTED_TARGETS, filled by vn_add_library)
+# plus a target marked VN_HOST_SHIPPED (a product library installed into lib/). Every other same-tree library would
+# otherwise resolve only on the machine that built it - exactly the case of a plugin installed on someone else's
+# machine.
 #
 # A framework library is refused: a second copy beside the plugin would satisfy the plugin's imports from that copy and
 # fork the process's registries (appfw-plugin-system.md D8).
@@ -68,7 +69,7 @@ function(_vn_deploy_private_files target_name short_name private_dir install_dir
         return()
     endif()
 
-    get_property(vn_sdk_targets GLOBAL PROPERTY VN_SDK_EXPORTED_TARGETS)
+    get_property(vn_framework_targets GLOBAL PROPERTY VN_FRAMEWORK_EXPORTED_TARGETS)
     set(deploy_targets "")
 
     get_target_property(vn_linked ${target_name} LINK_LIBRARIES)
@@ -89,7 +90,7 @@ function(_vn_deploy_private_files target_name short_name private_dir install_dir
             if(dep_imported OR dep_host_shipped OR NOT dep_type MATCHES "^(SHARED|MODULE)_LIBRARY$")
                 continue()
             endif()
-            if(dep_real IN_LIST vn_sdk_targets)
+            if(dep_real IN_LIST vn_framework_targets)
                 continue()
             endif()
             list(APPEND deploy_targets "${dep_real}")
@@ -111,7 +112,7 @@ function(_vn_deploy_private_files target_name short_name private_dir install_dir
         # The SAME question the automatic pass asks: does the host already ship this image? An SDK-exported target and a
         # product library marked VN_HOST_SHIPPED are both installed in the host's own lib/, so a copy beside the plugin
         # would satisfy its imports from the copy and fork the process's registries (appfw-plugin-system.md D8).
-        if(dep_real IN_LIST vn_sdk_targets OR dep_host_shipped)
+        if(dep_real IN_LIST vn_framework_targets OR dep_host_shipped)
             message(FATAL_ERROR
                 "vn_add_plugin(${short_name}): '${dep}' is already shipped by the host (the SDK export set or a "
                 "VN_HOST_SHIPPED product library); a plugin uses the host's copy and never deploys its own (a second "
