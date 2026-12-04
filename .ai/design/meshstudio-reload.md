@@ -7,8 +7,8 @@
 > the document, and where the action lives in the GUI. It excludes save and undo (`M5`), a prompt before a
 > destructive action, file watching, and importing another document (`M12`).
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `MeshFileOpener.hpp`,
-> `OpenMeshPathCommand.cpp`, `MeshStudioBackstage.cpp`, `ModelRenderView.hpp`, `Command.hpp`,
-> `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
+> `OpenMeshPathCommand.cpp`, `ReloadDocumentCommand.cpp`, `MeshStudioRibbon.cpp`, `MeshStudioBackstage.cpp`,
+> `ModelRenderView.hpp`, `Command.hpp`, `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
 > **Backlog**: `../backlog/meshstudio.md` (`M5` shares the source record).
 
 ## 1. Overview
@@ -126,16 +126,19 @@ original.**
 - **Boundary**: `save` (`M5`) clears dirty WITHOUT changing content - the reverse operation - so it gets its own
   verb; the two are not one function with a parameter.
 
-### 2.6 The action is a command, and the entry binds it
+### 2.6 The action is a command, and the Edit tab's Document group binds it
 
 - **What**: `reload_document` declares `document_types = { ModelDocument::kTypeId }` and no parameters. Its
   availability is "a model document", not "a dirty one": a clean document still reloads, because the file may
-  have changed. The Backstage's Open page gains one entry bound to it.
+  have changed. The product's Edit tab carries a second group, `Document`, holding one entry bound to it, placed
+  after the `Mesh` group.
 - **Why**: `G4`, `G6`, `G8` - a command is the one surface both front ends share, and an item bound to a command
-  name inherits enablement, tooltip and the refusal reason (`meshstudio.md` 2.10). `reload_document` follows the
-  shell's own document verbs (`close_document`, `switch_document`); the read side of the file pair is the Open
-  page, as the write side is the Export page, and a page created for one entry would be navigation without a
-  reason.
+  name inherits enablement, tooltip and the refusal reason (`meshstudio.md` 2.10). The PLACEMENT names what the
+  action changes: reload resets the content of the document being edited and chooses no file of its own, so it
+  stands on the tab that edits this document rather than behind a menu that picks a file. It gets its own group
+  because `Mesh` names mesh algorithms, and it is placed last because it is the one destructive entry - a button
+  that keeps a step away from `Simplify` and `Delete`. The Backstage keeps the two pages whose entries choose a
+  file (`Open`, `Export`).
 - **Boundary**: the GUI entry carries no logic. The refusal reasons (no document, no readable source) are the
   command's and reach the user through the binding and the result.
 
@@ -181,7 +184,8 @@ original.**
 | `ModelDocument` | the content owner: `model()`, `commitChange()`, `replaceModel()`, `adoptSourceModel()`, `changed` | records the source at construction; `adoptSourceModel()` is the one "content from the source" verb |
 | `MeshFilePayload` | a file path; the opener reads it | the payload of the only file door |
 | `openMeshFilePayload` | payload to document, or null | the opener's rule; reload calls the same reader |
-| `MeshStudioBackstage` | the product's Backstage pages (`Open`, `Export`) | the Open page gains the reload entry |
+| `MeshStudioBackstage` | the product's Backstage pages (`Open`, `Export`) | each page holds the command that chooses a file |
+| `installMeshStudioRibbon` | the product's Edit tab (`Mesh` and `Document` groups) | the `Document` group carries the reload entry |
 | `addBackstageCommand` | one command-bound entry unless the policy hides the command | the entry owns no logic |
 
 The surface this design adds:
@@ -311,7 +315,7 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 | T3 | A failed reload answers `Failed` and leaves the model and the dirty flag unchanged | `MeshStudioTest.AFailedReloadLeavesTheDocumentAsItWas` |
 | T4 | A document without a source answers `NotApplicable` with a reason | `MeshStudioTest.ReloadWithoutASourceIsNotApplicable` |
 | T5 | Reload after `export` to another path still reads the opened path | `MeshStudioTest.ExportDoesNotMoveTheSource` |
-| T6 | The Backstage Open page carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document) | `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries`, `MeshStudioBackstageTest.AHiddenEntryLeavesThePageHoldingTheOther` |
+| T6 | The Edit tab's `Document` group carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document), and the Backstage Open page holds `open_mesh` only | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsRenderTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries` |
 | T7 | The file opener records `file` + the path; the memory opener records nothing, and the type lists `file` only | `MeshStudioTest.AFileDocumentRecordsItsSource` |
 
 ## 9. Status and Evolution
@@ -320,9 +324,9 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 
 Implemented (2026-12-04). The file opener records `DocumentSource{u8"file", <UTF-8 path>}`, the memory opener
 records none, `readModelFile()` is the one reading rule `open_mesh` and `reload_document` share,
-`ModelDocument::adoptSourceModel()` is the one clean install, and the Backstage Open page carries the
-command-bound reload entry. `ModelDocument::canClose()` still accepts every document, so the source record stays
-inert until `M5`.
+`ModelDocument::adoptSourceModel()` is the one clean install, and the Edit tab's `Document` group carries the
+command-bound reload entry (the Backstage keeps the two pages that choose a file). `ModelDocument::canClose()`
+still accepts every document, so the source record stays inert until `M5`.
 
 ### 9.2 Known gaps and backlog
 
@@ -353,6 +357,7 @@ document with no source and `source_scheme` states what the opener puts in `Docu
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshFileOpener.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/OpenMeshPathCommand.cpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`
 
 ### 10.2 Documents and ADRs

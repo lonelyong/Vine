@@ -31,10 +31,9 @@ namespace meshstudio
  *          group by provider id; the actions outlive the page widgets, which is what their contract requires.
  */
 struct MeshStudioBackstage {
-    std::unique_ptr<vn::appfw::gui::BackstagePage> open;         ///< Page with role Open, holding `open_mesh` and `reload_document`.
+    std::unique_ptr<vn::appfw::gui::BackstagePage> open;         ///< Page with role Open, holding `open_mesh`.
     std::unique_ptr<vn::appfw::gui::BackstagePage> export_page;  ///< Page with role Export, holding `export`.
     std::unique_ptr<vn::appfw::gui::RibbonAction>   open_item;    ///< Command-bound `open_mesh` entry on the Open page.
-    std::unique_ptr<vn::appfw::gui::RibbonAction>   reload_item;  ///< Command-bound `reload_document` entry on the Open page.
     std::unique_ptr<vn::appfw::gui::RibbonAction>   export_item;  ///< Command-bound entry on the Export page.
 };
 
@@ -46,9 +45,9 @@ struct MeshStudioBackstage {
  *   leave entries pointing at commands the plugin no longer owns.
  * - Each entry is a command-bound `RibbonAction`, so its enabled state, tooltip and click come from the command
  *   registry - the same source a ribbon button uses. The file commands therefore keep one identity on both surfaces.
- * - The Open page carries the read side of the file pair: opening a file, and re-reading the file this document was
- *   opened from (the same page, because both answer "where does the content come from"; the Export page is the write
- *   side, `meshstudio-reload.md` 2.6).
+ * - The Open page carries the read side of the file pair: choosing a file to open. The other read action,
+ *   `reload_document`, is on the product's Edit tab instead, because it does not choose a file - it resets the
+ *   content of the document being edited (the Export page is the write side, `meshstudio-reload.md` 2.6).
  * - A host with no Backstage (a window built by a different shell) gets empty owners: no page is created for a
  *   navigation surface that does not exist.
  * - A command the product does not show gets no page: a page exists to hold its entry, and the product's command

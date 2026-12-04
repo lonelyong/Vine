@@ -78,7 +78,6 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
         backstage_pages_.open.reset();
         backstage_pages_.export_page.reset();
         backstage_pages_.open_item.reset();
-        backstage_pages_.reload_item.reset();
         backstage_pages_.export_item.reset();
     }
 }

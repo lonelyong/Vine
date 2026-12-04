@@ -12,6 +12,10 @@
         <translation>网格</translation>
     </message>
     <message>
+        <source>Document</source>
+        <translation>文档</translation>
+    </message>
+    <message>
         <source>Model</source>
         <translation>模型</translation>
     </message>

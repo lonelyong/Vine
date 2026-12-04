@@ -1,5 +1,7 @@
 // The product's Backstage contribution: Open and Export are role-ordered pages whose entries are command bindings,
 // and the plugin can withdraw exactly its own pages on unload. The cases call the same installer the plugin calls.
+// Reload is not here: it resets the current document's content, so its entry is a button on the Edit tab
+// (meshstudio-reload.md 2.6, MeshStudioRibbonTest).
 
 #include <gtest/gtest.h>
 
@@ -43,7 +45,6 @@ TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
     ASSERT_NE(pages.open, nullptr);
     ASSERT_NE(pages.export_page, nullptr);
     ASSERT_NE(pages.open_item, nullptr);
-    ASSERT_NE(pages.reload_item, nullptr);
     ASSERT_NE(pages.export_item, nullptr);
 
     // Roles, not ids, place file pages before the shell's plugin/help navigation.
@@ -55,13 +56,11 @@ TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
     EXPECT_EQ(pages.export_page->provider(), vn::String(u8"meshstudio"));
     EXPECT_LT(pageIndex(*backstage, pages.open.get()), pageIndex(*backstage, pages.export_page.get()));
 
-    // The Open page is the READ side of the file pair: opening a file, and re-reading the file this document was
-    // opened from (meshstudio-reload.md 2.6).
-    ASSERT_EQ(pages.open->numItems(), 2);
+    // The Open page is the READ side of the file pair: choosing a file. Reload resets THIS document's content and
+    // lives on the Edit tab instead (meshstudio-reload.md 2.6).
+    ASSERT_EQ(pages.open->numItems(), 1);
     EXPECT_EQ(pages.open->itemAt(0), pages.open_item.get());
     EXPECT_EQ(pages.open_item->command(), vn::String(u8"open_mesh"));
-    EXPECT_EQ(pages.open->itemAt(1), pages.reload_item.get());
-    EXPECT_EQ(pages.reload_item->command(), vn::String(u8"reload_document"));
     ASSERT_EQ(pages.export_page->numItems(), 1);
     EXPECT_EQ(pages.export_page->itemAt(0), pages.export_item.get());
     EXPECT_EQ(pages.export_item->command(), vn::String(u8"export"));
@@ -72,7 +71,6 @@ TEST(MeshStudioBackstageTest, AddsRoleOrderedPagesWithCommandBoundEntries)
     EXPECT_EQ(pages.open, nullptr);
     EXPECT_EQ(pages.export_page, nullptr);
     EXPECT_EQ(pages.open_item, nullptr);
-    EXPECT_EQ(pages.reload_item, nullptr);
     EXPECT_EQ(pages.export_item, nullptr);
 }
 
@@ -113,26 +111,19 @@ TEST(MeshStudioBackstageTest, ACommandTheProductHidesGetsNoPage)
     EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Export), nullptr);
 }
 
-TEST(MeshStudioBackstageTest, AHiddenEntryLeavesThePageHoldingTheOther)
+TEST(MeshStudioBackstageTest, AHiddenOpenLeavesNoPageBehind)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* backstage = new guifw::Backstage(wnd.get());
     wnd->setBackstage(backstage);
 
     vn::appfw::CommandPolicy policy;
-    policy.hidden = { vn::String(u8"reload_document") };
+    policy.hidden = { vn::String(u8"open_mesh") };
 
     auto pages = meshstudio::installMeshStudioBackstage(*wnd, policy);
-    ASSERT_NE(pages.open, nullptr) << "the page still holds the open entry";
-    ASSERT_NE(pages.open_item, nullptr);
-    EXPECT_EQ(pages.reload_item, nullptr);
-    EXPECT_EQ(pages.open->numItems(), 1);
+    EXPECT_EQ(pages.open, nullptr) << "no entry shown: no page is created for nothing";
+    EXPECT_EQ(pages.open_item, nullptr);
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Open), nullptr);
+    EXPECT_NE(pages.export_page, nullptr) << "the other page is unaffected";
     meshstudio::removeMeshStudioBackstage(*wnd, pages);
-
-    // Neither entry shown: no page is created for an Open page with nothing on it.
-    policy.hidden = { vn::String(u8"open_mesh"), vn::String(u8"reload_document") };
-    auto none     = meshstudio::installMeshStudioBackstage(*wnd, policy);
-    EXPECT_EQ(none.open, nullptr);
-    EXPECT_EQ(none.open_item, nullptr);
-    EXPECT_EQ(none.reload_item, nullptr);
 }

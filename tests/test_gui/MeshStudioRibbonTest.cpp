@@ -1,6 +1,7 @@
 // The product's ribbon contribution: the Edit tab exists, sits next to the shell's Render tab, and names the
-// model-editing commands the product registers. File commands live in the Backstage, not here. The tab is built by
-// the same function the plugin calls at load time, so the cases pin the plugin's own code rather than a restatement.
+// model-editing commands the product registers plus the reload of the document's own source. File commands that
+// choose a file live in the Backstage, not here. The tab is built by the same function the plugin calls at load
+// time, so the cases pin the plugin's own code rather than a restatement.
 //
 // The buttons are command bindings (RibbonButton::setCommand): their enabled state, tooltip and click all come
 // from the command registry, so what this file pins is the structure and the placement - the part a command
@@ -15,6 +16,7 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
@@ -61,10 +63,23 @@ TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsRenderTab)
     ASSERT_NE(tab, nullptr);
     EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
     EXPECT_EQ(tab->title(), vn::String(u8"Edit"));
-    EXPECT_EQ(tab->numGroups(), 1) << "file commands moved to the Backstage; the tab only edits the model";
+    ASSERT_EQ(tab->numGroups(), 2) << "the algorithms and the document's own source are two groups";
 
-    EXPECT_EQ(tab->findGroup(u8"meshstudio.model"), nullptr) << "Open / Export no longer sit on the ribbon";
-    ASSERT_NE(tab->findGroup(u8"meshstudio.mesh"), nullptr);
+    EXPECT_EQ(tab->findGroup(u8"meshstudio.model"), nullptr) << "Open / Export sit on the Backstage, not the ribbon";
+    auto* mesh_group = tab->findGroup(u8"meshstudio.mesh");
+    ASSERT_NE(mesh_group, nullptr);
+    EXPECT_EQ(tab->groupAt(0), mesh_group) << "the editing buttons keep the left edge";
+
+    // `reload_document` is not a mesh algorithm: own group, last on the tab, bound by command name like every other
+    // entry (meshstudio-reload.md 2.6).
+    auto* document_group = tab->findGroup(u8"meshstudio.document");
+    ASSERT_NE(document_group, nullptr);
+    EXPECT_EQ(tab->groupAt(1), document_group) << "the destructive entry stays away from the editing buttons";
+    const auto buttons = document_group->impl<QWidget>()->findChildren<QToolButton*>();
+    ASSERT_EQ(buttons.size(), 1);
+    EXPECT_EQ(buttons.front()->text().toStdString(),
+              vn::appfw::translate("meshstudio", "Reload from source").as_std_str())
+        << "the entry is labelled after the action it names";
 
     const int view_index = tabIndex(*bar, view_tab);
     const int mesh_index = tabIndex(*bar, tab);
@@ -92,7 +107,7 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     auto* bar = wnd->ribbonBar();
     ASSERT_NE(bar, nullptr);
 
-    // One of five commands hidden: the tab still edits the model, with the other four entries.
+    // One of five mesh commands hidden: that group still edits the model, with the other four entries.
     vn::appfw::CommandPolicy one_hidden;
     one_hidden.hidden = { vn::String(u8"simplify") };
     meshstudio::installMeshStudioRibbon(*wnd, one_hidden);
@@ -102,15 +117,31 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     auto* group = tab->findGroup(u8"meshstudio.mesh");
     ASSERT_NE(group, nullptr);
     EXPECT_EQ(group->impl<QWidget>()->findChildren<QToolButton*>().size(), 4) << "the hidden command gets no button";
+    EXPECT_NE(tab->findGroup(u8"meshstudio.document"), nullptr) << "the other group is unaffected";
 
-    // Every command hidden: the group has nothing to hold, so the tab is not added either.
+    // The one entry of the document group hidden: that whole group has nothing to hold, so it is not added, and the
+    // tab survives on its algorithms alone.
+    auto  wnd_reload_hidden = std::make_unique<guifw::MainWindow>();
+    auto* bar_reload_hidden = wnd_reload_hidden->ribbonBar();
+    ASSERT_NE(bar_reload_hidden, nullptr);
+
+    vn::appfw::CommandPolicy reload_hidden;
+    reload_hidden.hidden = { vn::String(u8"reload_document") };
+    meshstudio::installMeshStudioRibbon(*wnd_reload_hidden, reload_hidden);
+
+    auto* reload_hidden_tab = bar_reload_hidden->findTab(u8"meshstudio.tab.mesh");
+    ASSERT_NE(reload_hidden_tab, nullptr) << "a tab left with one group is still added";
+    EXPECT_EQ(reload_hidden_tab->numGroups(), 1);
+    EXPECT_EQ(reload_hidden_tab->findGroup(u8"meshstudio.document"), nullptr) << "no empty group is added";
+
+    // Every command hidden: the groups have nothing to hold, so the tab is not added either.
     auto  wnd_all_hidden = std::make_unique<guifw::MainWindow>();
     auto* bar_all_hidden = wnd_all_hidden->ribbonBar();
     ASSERT_NE(bar_all_hidden, nullptr);
 
     vn::appfw::CommandPolicy all_hidden;
     all_hidden.hidden = { vn::String(u8"simplify"), vn::String(u8"generate_normals"), vn::String(u8"delete_triangles"), vn::String(u8"merge"),
-                           vn::String(u8"frame_selection") };
+                           vn::String(u8"frame_selection"), vn::String(u8"reload_document") };
     meshstudio::installMeshStudioRibbon(*wnd_all_hidden, all_hidden);
 
     EXPECT_EQ(bar_all_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr) << "a tab left with no group is not added";

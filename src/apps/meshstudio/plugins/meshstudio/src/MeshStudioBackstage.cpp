@@ -38,13 +38,12 @@ MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& windo
     open_page->setRole(vn::appfw::gui::BackstagePageRole::Open);
     open_page->setProvider(vn::String(kProvider));
     open_page->setIcon(vn::appfw::gui::Icon(u8":/meshstudio/icons/open.svg"));
-    // The READ side of the file pair: opening a file, and reading the file this document came from again. Both answer
-    // "where does the content come from"; the Export page is the write side (meshstudio-reload.md 2.6).
+    // The READ side of the file pair: opening a file. Choosing a file is what the Backstage is for; the action that
+    // resets THIS document's content (`reload_document`) lives on the Edit tab, beside the edits it undoes
+    // (meshstudio-reload.md 2.6).
     pages.open_item.reset(vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("meshstudio", "Open"),
                                                               u8":/meshstudio/icons/open.svg", u8"open_mesh", policy));
-    pages.reload_item.reset(vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("meshstudio", "Reload from source"),
-                                                                u8":/meshstudio/icons/reload.svg", u8"reload_document", policy));
-    if (pages.open_item != nullptr || pages.reload_item != nullptr) {
+    if (pages.open_item != nullptr) {
         pages.open = std::move(open_page);
         backstage->addPage(pages.open.get());
     }
@@ -74,7 +73,6 @@ void removeMeshStudioBackstage(vn::appfw::gui::MainWindow& window, MeshStudioBac
     pages.open.reset();
     pages.export_page.reset();
     pages.open_item.reset();
-    pages.reload_item.reset();
     pages.export_item.reset();
 }
 
