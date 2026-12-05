@@ -9,8 +9,8 @@ VN_WINDOWING_NS_BEGIN
 /**
  * @brief Platform-independent key codes.
  *
- * Window backends (Win32, X11, VulkanSceneGraph, ...) translate their native
- * key identifiers into these codes before publishing input events. The enum
+ * Hosts (the Qt GUI host, a platform half mapping the window it created, ...) translate their native key
+ * identifiers into these codes before publishing input events. The enum
  * intentionally does not cover every physical key of every keyboard layout;
  * unknown keys map to KeyCode::Unknown.
  */

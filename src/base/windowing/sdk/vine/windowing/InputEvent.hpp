@@ -23,8 +23,10 @@ struct KeyEvent {
 /**
  * @brief Mouse button / motion event.
  *
- * x/y are in window client coordinates (origin at the top-left), in device
- * (pixel) units. dx/dy are the deltas relative to the previous event.
+ * x/y are the pointer position in the SURFACE's logical coordinates (origin at the top-left); dx/dy are the deltas
+ * since the previous event in the same space. A host whose platform reports device pixels converts them once, where
+ * it builds the value: this vocabulary states one space, and it is the logical one (see ResizeEvent for the
+ * deliberate exception, a size that a swapchain is built from).
  * When only the pointer moved (no button involved) button is MouseButton::None.
  */
 struct MouseEvent {
@@ -47,7 +49,7 @@ struct ScrollEvent {
     double      deltaX    = 0.0;
     double      deltaY    = 0.0;
     ModifierKey modifiers = ModifierKey::None;
-    /// Cursor position the wheel turned at, in the surface's logical pixels (top-left origin).
+    /// Cursor position the wheel turned at, in the same surface logical coordinates MouseEvent::x/y uses.
     /// A surface shared by several views routes by it; a single-view host ignores it.
     double x              = 0.0;
     double y              = 0.0;
@@ -56,8 +58,8 @@ struct ScrollEvent {
 /**
  * @brief Window surface resize event.
  *
- * Carries the new client-area size in device (pixel) units, matching the
- * extent the render backend should rebuild its swapchain to.
+ * Carries the new client-area size in DEVICE pixels - the deliberate exception to the pointer events' logical
+ * space: this is the extent a render backend rebuilds its swapchain to, and a swapchain is measured in pixels.
  */
 struct ResizeEvent {
     int width  = 0; // New client width in pixels.

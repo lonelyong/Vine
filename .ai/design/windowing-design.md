@@ -75,7 +75,7 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 ### 2.5 The module owns the concept; a platform half implements it
 
 - **What**: the contract lives in the SDK - `Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, and one factory `createWindow()` - and the implementation is one file per OS in the module's `src/` (`WindowX11`, `WindowWin32`, `WindowCocoa` - one `.cpp` each), chosen by CMake, the others marked `HEADER_FILE_ONLY` (`src/base/crash/CMakeLists.txt` is the same shape). macOS is a placeholder that answers a reason, not an `#error`.
-- **Why**: `G8` - a window API is fixed by the operating system the binary runs on, so a registry of window backends would offer a choice no machine can make; `G2` - the only plugin loader in the tree belongs to `appfw`, and a `base` module may not depend on it, so a registrar would need a host to have loaded the module or a second loader inside `base`. `G6` - the tree already adds a platform with one file and one CMake branch (`base/crash`, the Vulkan backend's `WindowSystem`), so a reader has met the shape. It also gave the word "window" an owner again: the host creates its own window, `graphics` consumes a tagged handle, and the Vulkan backend asks THIS module for the one a `Probe` device owns - one answer for the window the framework creates (`G1`, `G5`).
+- **Why**: `G8` - a window API is fixed by the operating system the binary runs on, so a registry of window backends would offer a choice no machine can make; `G2` - the only plugin loader in the tree belongs to `appfw`, and a `base` module may not depend on it, so a registrar would need a host to have loaded the module or a second loader inside `base`. `G6` - `base/crash` already adds a platform this way: one file per OS and a CMake line that marks the others `HEADER_FILE_ONLY`, so a reader has met the shape. (The Vulkan backend's internal `WindowSystem` is a single file with per-platform branches - the shape a plugin with one connection object per platform and no platform library in its link line keeps; the module, whose halves own whole platform APIs, follows the CMake-selected shape.) It also gave the word "window" an owner again: the host creates its own window, `graphics` consumes a tagged handle, and the Vulkan backend asks THIS module for the one a `Probe` device owns - one answer for the window the framework creates (`G1`, `G5`).
 - **Boundary**: the SDK names no platform type and includes no platform header; the platform file holds the `<windows.h>` include or the Xlib declarations, and no toolkit. The module links no platform library - the X11 half resolves `libX11` with `dlopen` - so a headless process still loads and "no display" is a sentence (`G10`). A render API stays a plugin because it IS a product choice; a window API is not (`D10`). The contract is built and has one consumer: `DevicePresentation::Probe` asks for its window (2.6).
 
 ### 2.6 A render backend presents into a window; it does not create one
@@ -87,8 +87,8 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 ### 2.7 The native handle carries the API it belongs to
 
 - **What**: a handle that crosses a module boundary is a value of `{ void* value, NativeApi api }` (`Xcb` / `Xlib` / `Win32` / `Cocoa`), not a bare `void*`.
-- **Why**: `G4` - a `void*` says nothing about which library may interpret it; `G10` - the pairing is a lifetime fact (an Xlib window on an xcb connection is not "close enough"); `G11` - the failure it causes is a window that never presents, not an error. The Vulkan backend already holds two connections (`xcb` for the surface, Xlib for the probe window) and picks `vkCreate*SurfaceKHR` by platform, so a bare pointer works only while one library owns both ends - the assumption a module-owned window half ends.
-- **Boundary**: the enum is ours and platform-neutral; no platform header appears here (`C5`). The tag is carried by the handle, not stored on the window: the same window can be described to two consumers. The Vulkan backend holds two X11 connections - `xcb` for an xcb window and Xlib for a module-created one - and picks `vkCreate*SurfaceKHR` from the handle's tag, so a bare pointer would work only while one library owned both ends - the assumption a module-owned window half ends.
+- **Why**: `G4` - a `void*` says nothing about which library may interpret it; `G10` - the pairing is a lifetime fact (an Xlib window on an xcb connection is not "close enough"); `G11` - the failure it causes is a window that never presents, not an error. The Vulkan backend opens the surface connection a handle's API names, on first use, and the `Probe` window lives on the module's own `Display` - so a Probe device holds two connections (the window's, and the Xlib one its surface is created through) while a Qt xcb host holds one. It picks `vkCreate*SurfaceKHR` by platform, so a bare pointer works only while one library owns both ends - the assumption a module-owned window half ends.
+- **Boundary**: the enum is ours and platform-neutral; no platform header appears here (`C5`). The tag is carried by the handle, not stored on the window: the same window can be described to two consumers. The Vulkan backend opens a connection only for the API a handle names (see `WindowSystem::createArea`), and the module's window keeps its own display, so a `Probe` device holds two connections while a Qt xcb host holds one - and every surface is created by the extension the handle's tag selects, never by "whichever library accepts the other's window".
 
 ### 2.8 The name is the concern, not the object
 
@@ -120,14 +120,14 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 - **Behaviour**: `KeyEvent{code, modifiers, pressed, repeat}`;
   `MouseEvent{button, modifiers, x, y, dx, dy, pressed}`; `ScrollEvent{deltaX, deltaY, modifiers, x, y}`;
   `ResizeEvent{width, height}`.
-- **Constraints** (C2): `MouseEvent::button` is `None` for a pure move; the coordinates are client-area pixels; `ResizeEvent` is `{width, height}` positionally, because a consumer builds it that way.
+- **Constraints** (C2): `MouseEvent::button` is `None` for a pure move; the pointer coordinates are in the surface's logical space (one definition for `MouseEvent` and `ScrollEvent`), while `ResizeEvent` is in device pixels - the swapchain extent; `ResizeEvent` is `{width, height}` positionally, because a consumer builds it that way.
 - **Requirements** (R2): the event types are values with stated defaults; they hold no window pointer.
 - **Acceptance** (T4): `WindowingVocabularyTest.EventValuesStartAtTheirDocumentedDefaults`, `WindowingVocabularyTest.ResizeEventTakesWidthThenHeight`.
 - **Caveats** (N2): the wheel delta is in lines / notches, decided by the host.
 
 ### 3.1.5 F5 creation by the module's platform half
 
-- **Behaviour**: when the framework itself has to create a window - a `Probe` device, a tool without a host window - the owning `Window` comes from `windowing::createWindow()`, whose implementation is the module's platform half. The window hands out its tagged native handle, its client size, its title and its visibility, and reports the lifecycle a presentation target consumes: `resized`, `moved`, `closeRequested` (2.5, 2.7). The device that owns one holds the `intrusive_ptr<Window>`, pumps `processEvents()` at each presenting frame's start and drops it on a close request (2.6).
+- **Behaviour**: when the framework itself has to create a window - a `Probe` device, a tool without a host window - the owning `Window` comes from `windowing::createWindow()`, whose implementation is the module's platform half. The window hands out its tagged native handle, its client size, its title and its visibility, and reports the lifecycle a presentation target consumes (`closeRequested`) plus the client size the platform settled on (`resized`), which a host reads instead of the value it passed to `resize()` (2.5, 2.7, 6.5). The device that owns one holds the `intrusive_ptr<Window>`, pumps `processEvents()` at each presenting frame's start and drops it on a close request (2.6).
 - **Constraints**: C5, C6.
 - **Requirements**: R5.
 - **Acceptance**: T7.
@@ -154,7 +154,7 @@ The enums `KeyCode`, `MouseButton` and `ModifierKey` are part of the same surfac
 | `WindowCreateResult` | `window` or `reason`; exactly one is set |
 | `NativeApi` | which library may interpret a handle: `None` / `Xcb` / `Xlib` / `Win32` / `Cocoa` |
 | `NativeWindowHandle` | `value` + `api`, carried by value; `isValid()` |
-| `Window` | the owning window: `nativeHandle` / `width` / `height` / `isVisible` / `title`, `setTitle` / `resize` / `show` / `hide` / `requestClose` / `processEvents`, and the `resized` / `moved` / `closeRequested` signals (2.5, 2.6) |
+| `Window` | the owning window: `nativeHandle` / `width` / `height` / `isVisible` / `title`, `setTitle` / `resize` / `show` / `hide` / `requestClose` / `processEvents`, and the `resized` / `closeRequested` signals (2.5, 2.6) |
 | `createWindow` | the factory: answers the window or the sentence saying why there is none (2.5) |
 
 The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHandle.hpp`; the platform halves are one file per OS under `src/` (X11 and Win32 implemented, Cocoa a placeholder).
@@ -166,7 +166,7 @@ The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHand
 | # | Constraint |
 | --- | --- |
 | C1 | the enum values are platform-neutral; the native key mapping lives in the host. |
-| C2 | `MouseEvent::button` is `None` for a pure move; the coordinates are client-area pixels; `ResizeEvent` is `{width, height}` positionally. |
+| C2 | `MouseEvent::button` is `None` for a pure move; pointer coordinates are surface-logical, `ResizeEvent` is in device pixels, and `ResizeEvent` is `{width, height}` positionally. |
 | C5 | the SDK holds no platform header, type or `#ifdef`; each platform is one file under `src/`, chosen by CMake, and the module links no platform library - the X11 half resolves its entry points with `dlopen` (2.5). |
 | C6 | a render backend presents into the tagged handle it is given and creates no window; a `Probe` device's window is created by `windowing::createWindow()`, owned by the device and pumped at each presenting frame's start (2.6). |
 
@@ -185,6 +185,7 @@ The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHand
 | N1 | the event values depend only on `vn::Global` and the standard library; the window contract adds `vn::Core` (`Object` / `RefCounted` / `Signal`); the module links no platform library and no base module. |
 | N4 | a created window is closed only by its owner: the platform raises `closeRequested` (the title bar's button or `requestClose()`) and never destroys what the caller holds. |
 | N5 | the module starts no thread and holds no event loop: `processEvents()` delivers what the platform queued, on the calling thread (2.6, 6.5). |
+| N6 | a signal handler may release the window's last reference: `processEvents()` holds a reference until it returns, so the window is destroyed after the pump, never inside its own dispatch (2.5). |
 
 ## 6. Caveats and Traps
 
@@ -206,6 +207,12 @@ The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHand
 - How to detect it: the size the platform settled on disagrees with the one that was requested, or arrives only after the caller has moved on (measured: on X11 `XSync` returns before a reparenting manager has acted, so a round trip proves nothing).
 - How to prevent it: act on `resized`, never on the value passed to `resize()`; a caller that must have the new size pumps `processEvents()` until it reports. Win32 is the fast half (its `WM_SIZE` arrives inside the call) and X11 the slow one - code that relies on either order breaks on the other.
 
+### 6.6 An Xlib display connection does not survive its server
+
+- How it fails: the X server goes away (logout, a remote display, a crash). Xlib reports the fatal I/O error through a PROCESS-WIDE handler whose default prints `XIO: fatal IO error` and terminates the process, and a replacement handler that returns still ends it. The module cannot answer "the display is gone" as a value, and every connection in the process - the module's window, the backend's surface connections, the host's own - fails at once.
+- How to detect it: the process dies with the Xlib I/O message rather than a module diagnostic, and nothing in the window contract was asked.
+- How to prevent it: nothing inside this module can. A dead connection is not recoverable through Xlib, and `XSetIOErrorHandler` exists for logging or emergency cleanup only. This is the accepted residual cost of the platform half: a host that must survive a display crash runs its UI in a child process, or treats the X server's lifetime as its own (2.5, `C5`).
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -216,7 +223,7 @@ The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHand
 | D7 | rename to `WindowSystem` | "window system" means X11 / Win32 - the thing `D2` and `C5` exclude; and the Vulkan backend already has an internal class of that name that creates surfaces, so the tree would hold two `WindowSystem`s meaning different things (`G1`, `G4`). | — |
 | D8 | keep window creation inside the render backend (today's `Probe` default) | the device would own a window it cannot describe, keep a second connection for it, and the backend would stop being interchangeable (`G1`, `G5`, `G10`); 2.6 states the rule it breaks. | — |
 | D9 | keep the read-only window contract (`WindowContext`, `WindowEvent`, `exposed`) and grow it | no host implemented it; its only consumer was its own test, and it duplicated what `InputRouter` already carries (two input paths, one of them never fired). A contract with no consumer is not kept warm: the owning `Window` arrived with the platform half (`W2`), and `N4` holds for it. | — |
-| D10 | a `WindowBackend` registry plus one `window_backend_<platform>` plugin per OS | a window API is fixed by the target OS, so the registry would offer a choice no machine can make (`G8`); the only plugin loader lives in `appfw`, which a base module may not depend on (`G2`); the tree already adds a platform with one file and one CMake branch (`base/crash`, `WindowSystem`). The `Window` contract makes a registry addable later without an API break. | `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md` |
+| D10 | a `WindowBackend` registry plus one `window_backend_<platform>` plugin per OS | a window API is fixed by the target OS, so the registry would offer a choice no machine can make (`G8`); the only plugin loader lives in `appfw`, which a base module may not depend on (`G2`); `base/crash` already adds its platform halves with one file per OS and a CMake line that marks the others `HEADER_FILE_ONLY`. The `Window` contract makes a registry addable later without an API break. | `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md` |
 
 ## 8. Tests and Acceptance
 
@@ -225,8 +232,9 @@ The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHand
 | T4 | every event value starts at its documented default | `WindowingVocabularyTest.EventValuesStartAtTheirDocumentedDefaults` |
 | T5 | `ResizeEvent` is `{width, height}` positionally | `WindowingVocabularyTest.ResizeEventTakesWidthThenHeight` |
 | T6 | modifiers combine as bit flags; the thumb buttons stay distinct | `WindowingVocabularyTest.ModifierKeysCombineAsBitFlags`, `WindowingVocabularyTest.MouseButtonsKeepTheirThumbButtons` |
-| T7 | a created window carries a tagged handle, the client size it was asked for, and reports a resize and a close request without being destroyed | `WindowTest.ACreatedWindowReportsTheHandleAndClientSizeItWasAskedFor`, `WindowTest.ResizeReportsTheSizeThePlatformSettledOn`, `WindowTest.RequestCloseReportsWithoutDestroyingTheWindow`, `WindowTest.TitleAndVisibilityFollowTheCalls`, `WindowCreationTest.CreationRefusesANonPositiveSize` |
-| T8 | a `Probe` device presents through the module's window, refuses a window it did not make, and ends the presentation on a close request | `VkProbeTest.AProbeDeviceBringsUpItsOwnWindowAndPresents`, `VkProbeTest.AProbeDeviceRefusesAWindowItDidNotMake`, `VkProbeTest.AWindowAlreadyServedIsRefusedWithItsReason`, `VkProbeTest.ACloseRequestOnTheProbeWindowEndsThePresentation` |
+| T7 | a created window carries a tagged handle, the client size it was asked for, reports a resize and a close request without being destroyed, may be released from a signal handler, and ignores a non-positive resize | `WindowTest.ACreatedWindowReportsTheHandleAndClientSizeItWasAskedFor`, `WindowTest.ResizeReportsTheSizeThePlatformSettledOn`, `WindowTest.RequestCloseReportsWithoutDestroyingTheWindow`, `WindowTest.TitleAndVisibilityFollowTheCalls`, `WindowTest.TheOwnerMayReleaseTheWindowFromASignalHandler`, `WindowTest.ANonPositiveResizeIsIgnored`, `WindowCreationTest.CreationRefusesANonPositiveSize`, `WindowCreationTest.AnInvisibleWindowComesUpUnmappedAndShowMapsIt` |
+| T8 | a `Probe` device presents through the module's window, refuses a window it did not make, ends the presentation on a close request, and recovers from a failed move of the same window | `VkProbeTest.AProbeDeviceBringsUpItsOwnWindowAndPresents`, `VkProbeTest.AProbeDeviceRefusesAWindowItDidNotMake`, `VkProbeTest.AWindowAlreadyServedIsRefusedWithItsReason`, `VkProbeTest.ACloseRequestOnTheProbeWindowEndsThePresentation`, `VkProbeTest.AFailedMoveDropsTheBindingAndTheSameWindowCanBeAnnouncedAgain` |
+| T9 | a native handle is valid only with both a value and its API, and the API is part of its identity | `WindowingVocabularyTest.AHandleIsValidOnlyWithAValueAndItsApi` |
 
 ## 9. Status and Evolution
 
@@ -237,10 +245,15 @@ The vocabulary is live: `KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / 
 ### 9.2 Known Gaps and Backlog
 
 1. **Input of a created window** (`W3`): `KeyEvent` / `MouseEvent` / `ScrollEvent` from the window the module owns. Nothing consumes them yet - the `Probe` window's input is ignored and the GUI host maps its own - so the mapping waits for a consumer (`G8`); the platform halves already own the event loops it would read.
+2. **Window position** (`W4`): `Window::moved` was removed because nothing read it and its two halves disagreed on the reference frame (9.3); a host that needs the screen position of a module-created window states the frame and the trigger in `W4`.
 
 ### 9.3 Compatibility and Migration
 
 The module was renamed from `window` to `windowing` with nothing built against it (2.8): directory `src/base/windowing`, namespace `vn::windowing`, headers `vine/windowing/`, target `vn::Windowing`, macros `VN_WINDOWING_*`, tests `test_windowing`. A consumer outside this tree updates its `#include` paths and namespace. `WindowContext`, `WindowEvent` and the `VN_WINDOW_API` / `VN_WINDOW_LIB` macros were deleted earlier in the same round; no consumer used them, so nothing migrates. The event values keep their names, fields and defaults, and a consumer's `target_link_libraries(... vn::Windowing)` is unchanged - but the target is a shared library with an export macro (`VN_WINDOWING_API`), so `libvnWindowing` joins the installed set (9.2). The window handle that crosses a module boundary is a `NativeWindowHandle` (`DeviceDesc::native_handle`, `WindowPresentTarget::setWindowHandle` / `nativeHandle()`): a consumer that passed a bare `void*` states its API once, which is the change `R5` exists to force.
+
+`Window::moved` was removed in the same round. It had no consumer in the tree, and its two halves disagreed under one sentence: X11's `ConfigureNotify` position is relative to the parent (a window manager's frame), while Win32 answered the outer frame's SCREEN position - one name, two meanings (`G4`, `G8`; the removal follows `D9`). A host that needs the position of a window the module created states the reference frame in backlog `W4`.
+
+The tagged handle is also a BACKEND CONTRACT event: `DeviceDesc::native_handle`, `RenderDevice::createSurfaceTarget` and `WindowPresentTarget::setWindowHandle` / `nativeHandle` changed from a bare `void*` to `NativeWindowHandle` (a pointer plus its `NativeApi`), so the backend contract revision moved to `9u` (`BackendAbi.hpp`; `graphics-rendering.md` 9.3). A backend module built against `8u` must be rebuilt.
 
 ## 10. References
 
@@ -260,7 +273,7 @@ The module was renamed from `window` to `windowing` with nothing built against i
 - `.ai/design/graphics-architecture.md`
 - `.ai/design/appfw-render-surface.md`
 - `ADR-2026-12-04-a-window-is-a-platform-half-not-a-plugin.md` (why there is no registry)
-- `../backlog/windowing.md` (`W3`)
+- `../backlog/windowing.md` (`W3`, `W4`)
 
 ### 10.3 External Sources
 

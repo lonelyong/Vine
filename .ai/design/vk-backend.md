@@ -43,11 +43,12 @@
 - **A dedicated transfer queue / queue-family ownership transfer** (audit F11): the gain under the synchronous submission model is tiny (`G8`).
 - **`VMA`**: no third-party dependency; the hand-written pool already covers today's consumers (§2.4, `MemoryAllocator`).
 - **Wayland** (backlog T13): **NOT served** - there is no Wayland branch (`instanceExtensions()` answers
-  `VK_KHR_xcb_surface` + `VK_KHR_xlib_surface` on Linux, and `WindowSystem` has one file per served platform: X11 and Win32), so a Wayland-only
+  `VK_KHR_xcb_surface` + `VK_KHR_xlib_surface` on Linux, and `WindowSystem` is one file with a per-platform branch: X11 and Win32), so a Wayland-only
   host gets `UnsupportedSurface` from every window target and the session runs off-screen. Measured 2026-11-28 on a
-  host that has both `DISPLAY` and `WAYLAND_DISPLAY`: with `DISPLAY` unset `WindowSystem::open()` answers "no X display
-  is reachable (is DISPLAY set?)" and all eight `test_vk` window/probe cases SKIP, because the instrument connects with
-  `xcb_connect` - so the off-screen path itself is covered and the TRANSITION (a window refused, then frames on) is not.
+  host that has both `DISPLAY` and `WAYLAND_DISPLAY`: with `DISPLAY` unset the `Probe` window cannot be brought up
+  (`windowing::createWindow()` answers "no X display is reachable (is DISPLAY set?)") and all eight `test_vk`
+  window/probe cases SKIP, because the instrument connects with `xcb_connect` - so the off-screen path itself is
+  covered and the TRANSITION (a window refused, then frames on) is not.
   The two SERVED branches are measured on hardware - X11 through `XGetImage` and Win32 through a `PrintWindow`
   compositor read, one shared instrument for `WindowPresentTest` (2026-11-23).
 - **Becoming the default backend**: the gate is in `../decisions/ADR-2026-11-14-vk-becomes-the-default-target.md`. **This backend is the one the application names
@@ -975,12 +976,13 @@ and every cache has a witness a test can read.**
 
 ### 3.1.3 F3 Window and swap chain
 
-- **Behaviour**: `WindowSystem` creates the surface for a TAGGED handle (X11: `NativeApi::Xcb` uses `vkCreateXcbSurfaceKHR` on its xcb connection, `NativeApi::Xlib` uses `vkCreateXlibSurfaceKHR` on its Xlib display - the window `windowing::createWindow()` makes is Xlib; Win32: `NativeApi::Win32` uses `vkCreateWin32SurfaceKHR`); the swap chain is FIFO, and its format pair, extent,
+- **Behaviour**: `WindowSystem` creates the surface for a TAGGED handle (X11: `NativeApi::Xcb` uses `vkCreateXcbSurfaceKHR` on its xcb connection, `NativeApi::Xlib` uses `vkCreateXlibSurfaceKHR` on its Xlib display - the window `windowing::createWindow()` makes is Xlib; Win32: `NativeApi::Win32` uses `vkCreateWin32SurfaceKHR`); **the connection an API needs is opened on first use and held for the session**, so a session that serves one API never opens the other and a Win32 session holds none; the swap chain is FIFO, and its format pair, extent,
   image count and composite mode are the surface's own answers, resolved once (see the next bullet); **one present-wait
   semaphore per swap-chain image**; `vkAcquireNextImageKHR` has a 1 s timeout, and a timeout skips "this frame got no
   image" and reports once per episode; `OUT_OF_DATE` rebuilds and asks once more, while `SUBOPTIMAL` is an image WITH A REBUILD
   OWED - the meaning `present` gives it, so the frame draws and presents from the chain it has and the next acquire replaces it
-  (review 20 `Z24`).
+  (review 20 `Z24`). A **Probe** session whose machine or device cannot present fails `initialize()` with a sentence
+  before a window is made (a promise is kept or it is refused); a **Handle** session answers a warning and runs off-screen.
 - **The surface states what the chain may be** (`G4`, review 29): `surfaceSwapchain` resolves the surface's capabilities
   and format list into ONE value (`SurfaceSwapchain`: format pair, extent, image count, composite mode), and
   `createSwapchain` fills `VkSwapchainCreateInfoKHR` from it - §2.28. Two answers that used to be assumed became
@@ -988,7 +990,9 @@ and every cache has a witness a test can read.**
   attachments is refused as `SurfaceRefusal::NoColorUsage` before the create, not inside the driver.
 - **A failed rebuild is a state, not an ending** (`G1`, review 20 `Z23`): a target that was ATTACHED owes a chain, and
   `destroySwapchain` - the one function that removes one - raises `needs_recreate`, so an acquire that finds no chain builds it
-  instead of refusing. THE FRAME WALK ASKS THE QUESTION EACH MODE NEEDS: a recorded frame asks for its IMAGE (the acquire, which
+  instead of refusing. **The FIRST chain follows the same rule**: `attach` binds the surface and checks that the queue can
+  present to it, and the first acquire builds the chain - so a window that is temporarily unpresentable (a zero-extent
+  surface) is retried by the next frame instead of ending the session's presentation. THE FRAME WALK ASKS THE QUESTION EACH MODE NEEDS: a recorded frame asks for its IMAGE (the acquire, which
   is what repairs), a warm-up asks for the CHAIN (it acquires nothing, `P11`). Both used to ask `ready()` first, and because the
   rebuild destroys the old chain BEFORE it builds the new one, one failed rebuild - a zero extent, a refused
   `vkCreateSwapchainKHR`, a refused depth-image allocation - ended the window for the session.
@@ -1713,8 +1717,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   extension is refused with `vk.init.dynamic_state_missing`. Multisample depth resolve is one attachment field of dynamic
   rendering (the 1.3 floor guarantees it), and creation feedback is core 1.3, so neither needs an extension or a version
   check any more.
-- **Platforms**: Linux/X11 (two surface APIs: xcb for a host's xcb window, Xlib for a `windowing`-created one) and Win32 both have a `WindowSystem` implementation and both are measured with a pixel instrument; a `Probe` device's window comes from `windowing::createWindow()` (the backend creates none). Wayland is implemented against the WSI
-  contract only.
+- **Platforms**: Linux/X11 (two surface APIs: xcb for a host's xcb window, Xlib for a `windowing`-created one) and Win32 both have a `WindowSystem` implementation and both are measured with a pixel instrument; a `Probe` device's window comes from `windowing::createWindow()` (the backend creates none). Wayland is **not served** (backlog `T13`): a Wayland-only host gets `UnsupportedSurface` and the session runs off-screen.
 
 ## 10. References
 

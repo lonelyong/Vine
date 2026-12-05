@@ -52,6 +52,14 @@ struct XlibSurfaceCreateInfo {
     void*           dpy;
     unsigned long   window;
 };
+
+// VULKAN'S PLATFORM CREATE-INFO LAYOUT IS A FIXED ABI, and these structures are hand-written because this plugin
+// includes no platform header (see the file note). The assertions pin the shape on both pointer widths: a field a
+// future edit adds or drops fails here instead of handing `vkCreate*SurfaceKHR` a window read from the wrong offset.
+static_assert(sizeof(void*) != 8 || (sizeof(XcbSurfaceCreateInfo) == 40 && sizeof(XlibSurfaceCreateInfo) == 40),
+              "a hand-written surface create-info must keep Vulkan's x64 layout");
+static_assert(sizeof(void*) != 4 || (sizeof(XcbSurfaceCreateInfo) == 20 && sizeof(XlibSurfaceCreateInfo) == 20),
+              "a hand-written surface create-info must keep Vulkan's x86 layout");
 #endif
 
 /**
@@ -93,10 +101,10 @@ struct WindowSystem::Impl {
     OpenDisplayFn  open_display{ nullptr };
     CloseDisplayFn close_display{ nullptr };
 
-    /** @brief Loads libxcb and opens the connection an `NativeApi::Xcb` surface is created on. */
+        /** @brief Opens (once) the connection an `NativeApi::Xcb` surface is created on. */
     [[nodiscard]] bool openXcb(vn::String* why);
 
-    /** @brief Loads libX11 and opens the display an `NativeApi::Xlib` surface is created on. */
+    /** @brief Opens (once) the display an `NativeApi::Xlib` surface is created on. */
     [[nodiscard]] bool openXlib(vn::String* why);
 
     /** @brief Closes the xcb connection and unloads the library (idempotent). */
@@ -106,10 +114,10 @@ struct WindowSystem::Impl {
     void closeXlib() noexcept;
 
     /** @brief Creates a `VkSurfaceKHR` from an xcb window on the session's xcb connection. */
-    [[nodiscard]] bool createXcbArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const;
+    [[nodiscard]] bool createXcbArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why);
 
     /** @brief Creates a `VkSurfaceKHR` from an Xlib window on the session's Xlib display. */
-    [[nodiscard]] bool createXlibArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const;
+    [[nodiscard]] bool createXlibArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why);
 #endif
 };
 
@@ -133,38 +141,6 @@ std::span<const char* const> WindowSystem::instanceExtensions() noexcept
 #endif
 }
 
-bool WindowSystem::open(vn::String* why)
-{
-#if defined(_WIN32)
-    (void)why;
-    return true; // no connection object: the HWND and the module instance are the whole input
-#elif defined(__APPLE__)
-    if (why != nullptr) {
-        *why = vn::String(u8"vk: no window-system surface is served on this platform (X11 and Win32 are served)");
-    }
-    return false;
-#else
-    // BOTH CONNECTIONS, because one session may serve both worlds: an xcb window (a Qt host) and an Xlib window
-    // (`windowing::createWindow()`). Either one opening makes the session able to present; a handle that needs the
-    // missing half is refused by `createArea` with that half's own sentence.
-    vn::String xcb_reason;
-    vn::String xlib_reason;
-    if (impl->connection == nullptr) {
-        (void)impl->openXcb(&xcb_reason);
-    }
-    if (impl->display == nullptr) {
-        (void)impl->openXlib(&xlib_reason);
-    }
-    if (impl->connection != nullptr || impl->display != nullptr) {
-        return true;
-    }
-    if (why != nullptr) {
-        *why = !xcb_reason.empty() ? std::move(xcb_reason) : std::move(xlib_reason);
-    }
-    return false;
-#endif
-}
-
 void WindowSystem::close() noexcept
 {
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -179,6 +155,16 @@ void WindowSystem::close() noexcept
 #if !defined(_WIN32) && !defined(__APPLE__)
 bool WindowSystem::Impl::openXcb(vn::String* why)
 {
+    if (connection != nullptr && has_error != nullptr && has_error(connection) == 0) {
+        return true; // opened once per session, by the first xcb handle that needs it (see createXcbArea)
+    }
+    if (connection != nullptr) {
+        // THE CONNECTION DIED (the X server restarted, a socket was severed): drop what is left and open a new one.
+        // A surface created on the dead connection cannot present, and reusing it silently is the failure
+        // `xcb_connection_has_error` exists to answer - a host that recreated its window after the restart can be
+        // served again once `createArea` is asked for the new handle.
+        closeXcb();
+    }
     library = dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL);
     if (library == nullptr) {
         library = dlopen("libxcb.so", RTLD_NOW | RTLD_LOCAL);
@@ -213,6 +199,9 @@ bool WindowSystem::Impl::openXcb(vn::String* why)
 
 bool WindowSystem::Impl::openXlib(vn::String* why)
 {
+    if (display != nullptr) {
+        return true; // opened once per session, by the first Xlib handle that needs it (see createXlibArea)
+    }
     display_library = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
     if (display_library == nullptr) {
         display_library = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
@@ -273,7 +262,7 @@ void WindowSystem::Impl::closeXlib() noexcept
 }
 #endif
 
-bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why) const
+bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why)
 {
     surface = VK_NULL_HANDLE;
     if (instance == VK_NULL_HANDLE || !window.isValid()) {
@@ -299,6 +288,10 @@ bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::Na
         void*           hinstance;
         void*           hwnd;
     };
+    static_assert(sizeof(void*) != 8 || sizeof(Win32SurfaceCreateInfo) == 40,
+                  "a hand-written surface create-info must keep Vulkan's x64 layout");
+    static_assert(sizeof(void*) != 4 || sizeof(Win32SurfaceCreateInfo) == 20,
+                  "a hand-written surface create-info must keep Vulkan's x86 layout");
     const auto create = reinterpret_cast<CreateSurfaceFn<Win32SurfaceCreateInfo>>(vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
     if (create == nullptr) {
         if (why != nullptr) {
@@ -340,12 +333,9 @@ bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::Na
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
-bool WindowSystem::Impl::createXcbArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const
+bool WindowSystem::Impl::createXcbArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why)
 {
-    if (connection == nullptr) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: libxcb is not available, so no xcb window surface can be created");
-        }
+    if (connection == nullptr && !openXcb(why)) {
         return false;
     }
     const auto create = reinterpret_cast<CreateSurfaceFn<XcbSurfaceCreateInfo>>(vkGetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));
@@ -369,12 +359,9 @@ bool WindowSystem::Impl::createXcbArea(const VkInstance instance, const void* wi
     return true;
 }
 
-bool WindowSystem::Impl::createXlibArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why) const
+bool WindowSystem::Impl::createXlibArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why)
 {
-    if (display == nullptr) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: libX11 is not available, so no Xlib window surface can be created");
-        }
+    if (display == nullptr && !openXlib(why)) {
         return false;
     }
     const auto create = reinterpret_cast<CreateSurfaceFn<XlibSurfaceCreateInfo>>(vkGetInstanceProcAddr(instance, "vkCreateXlibSurfaceKHR"));

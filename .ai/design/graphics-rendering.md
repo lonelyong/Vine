@@ -706,6 +706,15 @@ See `../backlog/graphics.md`; open items stay by trigger condition.
 
 Old names/paths appear only in §7's rejected options or in git history; new code follows §4's interfaces.
 
+2026-12-05 - the backend contract moved to `VN_RENDER_BACKEND_ABI_VERSION` `9u`: the tagged native window handle
+replaced a bare `void*` (`windowing-design.md` 2.7) in `DeviceDesc::native_handle`, `RenderDevice::createSurfaceTarget`
+and `WindowPresentTarget::setWindowHandle` / `nativeHandle`. The value is LARGER than a pointer, and the virtual's
+parameter type changed, so a module built against `8u` cannot be used. What a host must change: recompile every backend
+module and state a `NativeWindowHandle` where it passed a pointer (the API is `{ value, api }`). What a module must
+change: nothing beyond the rebuild - it answers the tagged handle it is given and picks `vkCreate*SurfaceKHR` from the
+tag instead of guessing. Why: the bump was missed by the batch that landed the handle; `scripts/check_backend_abi.py`
+caught it at `8u` and this entry is the revision moving with its surface.
+
 2026-12-03 - the backend contract moved to `VN_RENDER_BACKEND_ABI_VERSION` `8u`: `Capabilities::Limits` gained
 `max_sampler_lod_bias` and `max_sampler_count` (review 42 `R42-2`), the same by-value hazard as `4u`/`5u`. What a host
 must change: recompile every backend module; a host that reads the two numbers from a `7u` module would read its

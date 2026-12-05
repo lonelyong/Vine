@@ -45,11 +45,12 @@ struct WindowDevice {
  *   borrowed `WindowDevice` (see @ref attach), so the target never destroys what it did not make. The CONNECTION a
  *   surface is created on is borrowed the same way, from the device's `WindowSystem` - one per session, outliving
  *   every target made through it.
- * - LIFECYCLE. @ref attach is called once the logical device exists and BUILDS THE FIRST CHAIN there - a target whose
- *   chain cannot be built is not attached. Afterwards a resize, an out-of-date acquire or a SUBOPTIMAL answer OWES a
- *   rebuild, and the next @ref acquire performs it (`vkDeviceWaitIdle` first, then the old chain is replaced).
- *   A REBUILD THAT FAILS IS A STATE, NOT AN ENDING: the old chain is destroyed before the new one is built, so a
- *   failure leaves the target attached with a chain OWED, and the next @ref acquire builds it (see @ref ready).
+ * - LIFECYCLE. @ref attach binds the target to its window and device (the surface, and the queue's ability to present
+ *   to it), and the FIRST CHAIN IS OWED TO THE FIRST @ref acquire - the same rule every later rebuild follows, so a
+ *   window that is temporarily unpresentable (a minimised 0x0 surface) attaches and is retried rather than ending the
+ *   session's presentation. A resize, an out-of-date acquire or a SUBOPTIMAL answer owes a replacement the same way.
+ *   A BUILD THAT FAILS IS A STATE, NOT AN ENDING: the old chain is destroyed before the new one is built, so a failure
+ *   leaves the target attached with a chain OWED, and the next @ref acquire builds it (see @ref ready).
  *   A window the platform destroyed under the target leaves it DETACHED: every later call answers the truth instead
  *   of touching a dead surface.
  * - THE WINDOW PIXELS ARE THE SWAPCHAIN'S. A presented image cannot be read back (that is the platform's picture),
@@ -64,9 +65,11 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     enum class PresentationState : std::uint8_t
     {
         Ready,       // A swapchain and the depth image it draws with exist.
-        Detached,    // No live host window: setWindowHandle({}), or the move to a new handle could not be rebuilt.
+        Detached,    // No live window: setWindowHandle({}), or the surface a moved handle names could not be created.
+                     // The binding is dropped with it (see nativeHandle), so the host may announce that window again.
         NotAttached, // attach() was never called, or it was refused.
-        NoSwapchain, // Attached, but the last swapchain (re)build produced none: the next acquire builds one.
+        NoSwapchain, // Attached, but no chain exists (the first build has not run, or the last (re)build produced none):
+                     // the next acquire builds one.
     };
 
   public:
@@ -96,11 +99,12 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     [[nodiscard]] bool createArea(VkInstance instance, vn::String* why);
 
     /**
-     * @brief Gives the target the device objects it borrows, then creates the surface and the swapchain.
+     * @brief Gives the target the device objects it borrows, creates the surface and checks that the queue may present
+     *        to it; the FIRST SWAPCHAIN IS OWED TO THE NEXT @ref acquire (see the class note).
      *
      * @param device The device's handles (borrowed; outlives this target).
-     * @param why    Receives the reason when the surface/swapchain cannot be created, or null.
-     * @return true when the target can present.
+     * @param why    Receives the reason when the surface cannot be created or the queue cannot present to it, or null.
+     * @return true when the target is bound; the first chain is built by the next @ref acquire.
      */
     [[nodiscard]] bool attach(const WindowDevice& device, vn::String* why);
 
@@ -243,6 +247,10 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      * @details
      * - A platform recreation is a MOVE: the surface is re-created on the same instance and the swapchain is rebuilt;
      *   the device, its caches and every pipeline stay. An invalid handle detaches the target (the window is gone).
+     * - A HANDLE WHOSE SURFACE CANNOT BE CREATED ALSO DETACHES IT, and the binding is dropped: the target answers an
+     *   invalid handle (see @ref nativeHandle) and the host's next announcement - the same window included - is a
+     *   fresh attempt instead of a no-op. A surface that IS created owes its chain to the next @ref acquire, the
+     *   same rule a failed rebuild follows.
      *
      * @param native_handle The window to move onto, tagged with its API; an invalid handle detaches the target.
      */

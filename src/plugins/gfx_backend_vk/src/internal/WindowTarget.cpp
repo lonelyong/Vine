@@ -571,13 +571,12 @@ bool WindowTarget::attach(const WindowDevice& device, vn::String* why)
         return false;
     }
 
-    // THE ACQUIRE SEMAPHORE IS CREATED WITH THE SWAPCHAIN'S OBJECTS (see createSwapchainObjects), because it has to be
-    // rebuilt whenever the chain is: an abandoned acquire (see abandonFrame) leaves it signalled, and a rebuild is the
-    // moment that signal is retired.
-    if (!impl->createSwapchain(why)) {
-        impl->attached = false;
-        return false;
-    }
+    // THE FIRST CHAIN IS OWED, NOT A CREATION GATE (`G3`, `G6`). `acquire` is the one verb that builds a chain - the
+    // rule every later rebuild already follows - so binding a target and obtaining an image are two facts: a window
+    // that is temporarily unpresentable (a minimised surface whose extent is zero) attaches here and is retried by the
+    // next frame, instead of ending the session's presentation for a condition the next resize repairs. What this call
+    // refuses is a window the DEVICE cannot serve at all: no surface, or a queue family that cannot present to it.
+    impl->needs_recreate = true;
     return true;
 }
 
@@ -589,8 +588,9 @@ bool WindowTarget::ready() const noexcept
 WindowTarget::PresentationState WindowTarget::presentationState() const noexcept
 {
     // THE FACTS IN THE ORDER THAT DECIDES THE SENTENCE (see the header): no window at all, a window this target was
-    // never attached to, then the swapchain the (re)build leaves behind. `detached` with a live handle means a move to
-    // a new handle could not be rebuilt, which is the same answer to the pass as "there is no window".
+    // never attached to, then the swapchain the (re)build leaves behind. `detached` always means "no binding": a move
+    // whose surface could not be created drops the handle with the surface (see setWindowHandle), so the first
+    // condition covers both "the window is gone" and "the move could not be served".
     if (impl == nullptr || !impl->handle.isValid() || impl->detached) {
         return PresentationState::Detached;
     }
@@ -880,10 +880,20 @@ void WindowTarget::setWindowHandle(const vn::windowing::NativeWindowHandle nativ
     if (impl->detached || !impl->attached) {
         return;
     }
+    // THE MOVE RE-CREATES THE SURFACE AND OWES A CHAIN (`G3`, `G4`). The chain is the NEXT ACQUIRE's verb - that is
+    // the rule a failed rebuild already follows (see WindowTarget::acquire) - so a surface that was created here is
+    // not built on eagerly, and the acquire reports whatever the surface refuses with its own sentence.
     vn::String why;
-    if (!createArea(impl->instance, &why) || !impl->createSwapchain(&why)) {
-        impl->detached = true;
+    if (createArea(impl->instance, &why)) {
+        impl->needs_recreate = true;
+        return;
     }
+    // A SURFACE THAT CANNOT BE CREATED IS DIFFERENT: no later call can present on it, so the target detaches AND
+    // DROPS THE BINDING it could not serve. Clearing the handle is what makes the host's next announcement - the SAME
+    // window included - a fresh attempt; keeping it would trip the `handle == native_handle` early return above and
+    // leave the target permanently detached (the defect review F3 names).
+    impl->handle   = {};
+    impl->detached = true;
 }
 
 vn::windowing::NativeWindowHandle WindowTarget::nativeHandle() const

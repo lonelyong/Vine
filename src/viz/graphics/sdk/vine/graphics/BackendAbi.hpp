@@ -70,8 +70,15 @@
  *      host's return slot, and both sampler numbers would read whatever the caller's memory held. A host reads them to
  *      bound the sampler states it authors; a backend clamps `lod_bias` and refuses past the count against the same
  *      two numbers (the limit census its own design page states).
+ * 9u - the tagged native window handle replaced a bare `void*` (`windowing-design.md` 2.7). `DeviceDesc::native_handle`,
+ *      `RenderDevice::createSurfaceTarget`'s parameter and `WindowPresentTarget`'s `setWindowHandle` / `nativeHandle` now
+ *      carry `vn::windowing::NativeWindowHandle` (a pointer PLUS a platform-API tag), which is LARGER than a pointer: a
+ *      module built against 8u reads the argument's first bytes as the handle and the tag as whatever follows, and its
+ *      `setWindowHandle` vtable slot takes a pointer where the host passes a structure. The batch that landed the tagged
+ *      handle missed this bump; `scripts/check_backend_abi.py` caught it at 8u, and the revision moved before any module
+ *      was built against the changed surface (the windowing review round, 2026-12-05).
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 8u
+#define VN_RENDER_BACKEND_ABI_VERSION 9u
 
 VN_GRAPHICS_NS_BEGIN
 

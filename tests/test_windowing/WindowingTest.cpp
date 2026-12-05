@@ -6,9 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+
 #include <vine/windowing/InputEvent.hpp>
 #include <vine/windowing/KeyCode.hpp>
 #include <vine/windowing/MouseButton.hpp>
+#include <vine/windowing/NativeWindowHandle.hpp>
 
 namespace
 {
@@ -17,6 +20,8 @@ using vn::testFlag;
 using vn::windowing::KeyCode;
 using vn::windowing::ModifierKey;
 using vn::windowing::MouseButton;
+using vn::windowing::NativeApi;
+using vn::windowing::NativeWindowHandle;
 
 } // namespace
 
@@ -75,4 +80,20 @@ TEST(WindowingVocabularyTest, MouseButtonsKeepTheirThumbButtons)
     EXPECT_NE(MouseButton::XButton1, MouseButton::Left);
     EXPECT_NE(MouseButton::XButton2, MouseButton::Right);
     EXPECT_EQ(MouseButton::None, static_cast<MouseButton>(0));
+}
+
+TEST(WindowingVocabularyTest, AHandleIsValidOnlyWithAValueAndItsApi)
+{
+    // THE TAG IS PART OF THE VALUE (`windowing-design.md` 2.7 / R5): a pointer whose API nobody stated may be handed
+    // to the wrong library, and two libraries' windows are never "the same window".
+    const auto address = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234U));
+
+    EXPECT_FALSE(NativeWindowHandle{}.isValid());
+    EXPECT_FALSE((NativeWindowHandle{ address, NativeApi::None }).isValid())
+        << "a value with no API names a library that may not interpret it";
+    EXPECT_FALSE((NativeWindowHandle{ nullptr, NativeApi::Xlib }).isValid());
+    EXPECT_TRUE((NativeWindowHandle{ address, NativeApi::Xlib }).isValid());
+
+    EXPECT_NE((NativeWindowHandle{ address, NativeApi::Xlib }), (NativeWindowHandle{ address, NativeApi::Xcb }))
+        << "the API is part of the handle's identity";
 }

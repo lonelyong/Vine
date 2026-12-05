@@ -9,8 +9,13 @@
 // library, so building it does not require libX11's development files and loading it does not require a display. The
 // entry points are resolved with dlopen and the structures are Xlib's own ABI, which has been fixed since X11R1:
 // `XEvent` is 24 longs on every architecture, and the event layouts used here are the published ones. The test suite
-// pins the parts this file decodes (a resize, a move and a close request), so a layout mistake fails a case instead of
+// pins the parts this file decodes (a resize and a close request), so a layout mistake fails a case instead of
 // producing a window that never reacts.
+//
+// A DISPLAY CONNECTION DOES NOT SURVIVE ITS SERVER. Xlib reports a fatal I/O error through its PROCESS-WIDE handler,
+// whose default prints `XIO: fatal IO error` and terminates the process; returning from a replacement handler still
+// ends the process. A dead X server is therefore a process-level event rather than a window state this class could
+// answer, and the module deliberately installs no handler (`windowing-design.md` 6.6 - the accepted residual cost).
 
 #include <vine/windowing/Window.hpp>
 
@@ -227,8 +232,6 @@ class X11Window final : public Window {
     String    title_;
     int       width_{ 0 };
     int       height_{ 0 };
-    int       x_{ 0 };
-    int       y_{ 0 };
     bool      mapped_{ false };
 };
 
@@ -413,23 +416,20 @@ void X11Window::processEvents()
     if (display_ == nullptr) {
         return;
     }
+    // THE WINDOW OUTLIVES ITS OWN DISPATCH (`Window::processEvents`): a handler may drop the owner's last reference,
+    // and this local releases it only after the platform loop below has finished - so `this` is not destroyed
+    // between two events of the same pump.
+    const intrusive_ptr<Window> keep_alive(this);
     while (xlib_.pending(display_) > 0) {
         XEventLayout event{};
         (void)xlib_.nextEvent(display_, &event);
         if (event.type == kConfigureNotify && event.xconfigure.window == window_) {
             const int new_width  = event.xconfigure.width;
             const int new_height = event.xconfigure.height;
-            const int new_x      = event.xconfigure.x;
-            const int new_y      = event.xconfigure.y;
             if (new_width != width_ || new_height != height_) {
                 width_  = new_width;
                 height_ = new_height;
                 resized.trigger(width_, height_);
-            }
-            if (new_x != x_ || new_y != y_) {
-                x_ = new_x;
-                y_ = new_y;
-                moved.trigger(x_, y_);
             }
         } else if (event.type == kClientMessage && event.xclient.window == window_) {
             if (event.xclient.message_type == wm_protocols_ && event.xclient.format == 32 &&

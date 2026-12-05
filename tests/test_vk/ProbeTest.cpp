@@ -231,6 +231,13 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
     }
     EXPECT_TRUE(backend->capabilities().presentation);
 
+    // THE FIRST CHAIN IS OWED TO THE FIRST FRAME (see WindowTarget): binding the window and obtaining an image are two
+    // facts, so a temporarily unpresentable window would be retried instead of failing the session.
+    auto* const bound_target = dynamic_cast<vn::backend_vk::WindowTarget*>(target);
+    ASSERT_NE(bound_target, nullptr);
+    EXPECT_EQ(bound_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::NoSwapchain)
+        << "initialize() bound the window; the first frame owes it the chain";
+
     // THE FRAME REACHES THE PRESENT CALL: the picture is the display server's from here, and the OUTCOME is what
     // this case can measure (see the file note on the pixel half).
     EXPECT_EQ(presentUntilReady(*backend, windowFrame(), target, 40), PresentOutcome::Presented)
@@ -318,6 +325,57 @@ TEST(VkProbeTest, AProbeDeviceRefusesAWindowItDidNotMake)
 }
 
 /**
+ * @brief A move whose surface cannot be created drops the binding, and the same window can be announced again.
+ *
+ * @details
+ * - `WindowPresentTarget::setWindowHandle` is a MOVE, not a creation: a handle whose API this build cannot create a
+ *   surface for leaves the target detached AND drops the binding, so `nativeHandle()` answers an invalid handle (see
+ *   WindowPresentTarget) and the next announcement - the same window included - is a fresh attempt instead of the
+ *   no-op an unchanged handle would otherwise be (the defect review F3 names).
+ * - A surface that IS created owes its swapchain to the next acquire - the same rule a failed rebuild follows - so
+ *   the re-announced window presents on the next frame without a new target.
+ */
+TEST(VkProbeTest, AFailedMoveDropsTheBindingAndTheSameWindowCanBeAnnouncedAgain)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{});
+    ASSERT_NE(backend, nullptr);
+
+    SurfaceTargetResult why = SurfaceTargetResult::Ok;
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
+    if (target == nullptr) {
+        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
+    }
+    ASSERT_EQ(why, SurfaceTargetResult::Ok);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
+    }
+    ASSERT_EQ(presentUntilReady(*backend, windowFrame(), target, 40), PresentOutcome::Presented);
+
+    const vn::windowing::NativeWindowHandle probe_handle = target->nativeHandle();
+    ASSERT_TRUE(probe_handle.isValid());
+
+    // THE API THIS BUILD DOES NOT SERVE FOR THIS WINDOW: no surface can be created from it, so the move detaches.
+#if defined(_WIN32)
+    const vn::windowing::NativeApi foreign_api = vn::windowing::NativeApi::Xlib;
+#else
+    const vn::windowing::NativeApi foreign_api = vn::windowing::NativeApi::Win32;
+#endif
+    target->setWindowHandle(vn::windowing::NativeWindowHandle{ probe_handle.value, foreign_api });
+    auto* const window_target = dynamic_cast<vn::backend_vk::WindowTarget*>(target);
+    ASSERT_NE(window_target, nullptr);
+    EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::Detached);
+    EXPECT_FALSE(target->nativeHandle().isValid()) << "a detached target answers an invalid handle (see WindowPresentTarget)";
+
+    // THE SAME WINDOW AGAIN: the binding was dropped, so this is a fresh surface and the chain is owed to the frame.
+    target->setWindowHandle(probe_handle);
+    EXPECT_EQ(presentUntilReady(*backend, windowFrame(), target, 40), PresentOutcome::Presented)
+        << "the re-announced window did not present again";
+    EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::Ready);
+
+    backend->shutdown();
+}
+
+/**
  * @brief The window a Probe device owns is pumped at each presenting frame's start: a close request ends it.
  *
  * @details
@@ -394,11 +452,14 @@ TEST(VkProbeTest, ACloseRequestOnTheProbeWindowEndsThePresentation)
     ASSERT_NE(window_target, nullptr);
     EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::Detached);
     EXPECT_TRUE(backend->initialized()) << "the user closing a window is not a device loss";
+    EXPECT_FALSE(backend->capabilities().presentation)
+        << "the session has no window to present through until a host asks again (see Capabilities)";
 
     // AND THE NEXT ASK BRINGS UP A NEW WINDOW: dropping it is the device's answer, not the session's end.
     SurfaceTargetResult rebuilt_why = SurfaceTargetResult::Ok;
     const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = backend->createSurfaceTarget({}, &rebuilt_why);
     ASSERT_NE(rebuilt, nullptr) << "the device did not bring its window up again (result " << static_cast<int>(rebuilt_why) << ")";
+    EXPECT_TRUE(backend->capabilities().presentation) << "a served window is a presenting session again";
     EXPECT_EQ(presentUntilReady(*backend, windowFrame(), rebuilt, 40), PresentOutcome::Presented);
 
     backend->shutdown();

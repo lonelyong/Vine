@@ -28,3 +28,7 @@
 #     are what a host keeps its own sampler states in range with: the bias is CLAMPED, the count REFUSED
 #     (`vk-backend.md` 2.27).
 8 2183f14496592bef371123c8792b782750ca2901f033a96eee64599b2abd0e10
+# 9 - the tagged native window handle replaced a bare `void*` in `DeviceDesc::native_handle`,
+#     `RenderDevice::createSurfaceTarget` and `WindowPresentTarget::setWindowHandle` / `nativeHandle`
+#     (`windowing-design.md` 2.7; the bump the batch that landed the handle had missed).
+9 faf9a717ea8ab7cba590503fe95687c8ccd0349949e93e55294d02b3d0b8f0d7

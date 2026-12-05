@@ -20,6 +20,8 @@ VN_WINDOWING_NS_BEGIN
  * - A description is a value: no method, and no back-pointer to the window it creates.
  *
  * @note `visible == false` creates the window unmapped; `Window::show()` maps it later.
+ * @note A default-constructed `WindowOptions` names no valid client size (0x0) and is refused by `createWindow()`:
+ *       a caller states `width` / `height`, because a window has no size a framework could invent.
  */
 struct WindowOptions {
     String title;           ///< Window title, UTF-8.
@@ -41,6 +43,9 @@ struct WindowOptions {
  * - WHEN EVENTS ARRIVE. The module never starts a thread and never polls on its own: `processEvents()` dispatches
  *   what the platform queued, on the thread that owns the window. A host with an event loop calls it per iteration;
  *   on Win32 a host's own `GetMessage` loop already dispatches this window's messages, so the call is optional there.
+ * - WHO MAY RELEASE THE WINDOW. A signal handler runs inside `processEvents()`, which holds a reference to the window
+ *   until it returns: a handler MAY drop the owner's last `intrusive_ptr` (the natural answer to `closeRequested`),
+ *   and the window is destroyed as the pump returns - never in the middle of its own dispatch.
  * - WHAT IT DOES NOT DO. No decoration policy, no placement, no input translation yet: the first round reports the
  *   lifecycle a presentation target consumes (size, position, close request). Input mapping waits for a consumer
  *   (backlog `W3`).
@@ -62,7 +67,8 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
     /**
      * @brief Gets the native handle and the API that may interpret it.
      *
-     * @return The handle by value; `isValid()` is false once the window is gone.
+     * @return The handle by value; `isValid()` is false only when the platform window is gone, which a window
+     *         `createWindow()` answered never is.
      */
     [[nodiscard]] virtual NativeWindowHandle nativeHandle() const = 0;
 
@@ -71,7 +77,8 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
      *
      * @details
      * - The value is the one the platform last reported, not the one last requested: a window manager may clamp a
-     *   request, and the clamped size arrives through `resized`.
+     *   request, and the clamped size arrives through `resized`. Before the platform has reported one, it is the size
+     *   the window was created with.
      *
      * @return Client width in pixels.
      */
@@ -141,15 +148,15 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
      * - The owner decides when events are delivered: the module holds no loop and starts no thread. One call per
      *   event-loop iteration is enough, and a call with nothing queued returns immediately.
      * - On Win32 the pump is scoped to this window's messages, so a host's own loop keeps its own.
+     * - SIGNAL HANDLERS RUN INSIDE THIS CALL, and it holds a reference to the window until it returns: a handler may
+     *   drop the owner's last `intrusive_ptr`, and the window is then destroyed as this call returns - never between
+     *   two events of the same pump.
      */
     virtual void processEvents() = 0;
 
   public:
     /// Client area in pixels, after the platform settled on a size (a clamped request reports here).
     Signal<int, int> resized;
-
-    /// Screen position in pixels, after the platform moved the window.
-    Signal<int, int> moved;
 
     /// The platform asked to close (the title bar's button or `requestClose`); the owner decides what happens.
     Signal<> closeRequested;

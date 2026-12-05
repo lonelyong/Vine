@@ -975,6 +975,14 @@ struct Device::Impl {
     /// image cache. The frame's own half (the uniform ring and the descriptor pool) is each driver's `FrameScratch`.
     ContentCaches caches{};
 
+    /// The window system this device's surfaces are created through (one per session, owned here).
+    ///
+    /// DECLARED FIRST OF THE SESSION'S WINDOW STATE so it is destroyed LAST (reverse member order): a target's surface
+    /// names the connection it was created on, and the connection must outlive every target made through it
+    /// (`WindowSystem`'s warning). `shutdown()` states that order explicitly as well, so a future field cannot silently
+    /// invert it.
+    std::unique_ptr<WindowSystem> window_system;
+
     /**
      * @brief The window a `Probe` device owns (see DevicePresentation): created through `windowing::createWindow()`.
      *
@@ -994,11 +1002,21 @@ struct Device::Impl {
 
     /// The windows this device presents through (one per host handle; owned here, borrowed by the host).
     std::vector<std::unique_ptr<WindowTarget>> surfaces;
-    /// The window system this device's surfaces are created through (one per session, owned here; the connection
-    /// outlives every window target made through it).
-    std::unique_ptr<WindowSystem> window_system;
-    /// Whether this session was opened with a presentation intent (a window half exists).
+    /// Whether this session serves a window (its window half came up); `capabilities().presentation` follows it.
     bool presentation_wanted{ false };
+
+    /// Borrows this session's window-system services, creating the object on first use.
+    ///
+    /// The object opens no connection itself: `WindowSystem::createArea` opens the one a handle's API needs (see
+    /// WindowSystem), so a Win32 session - or a device that never presents - holds none, and an X11 session holds only
+    /// the APIs its windows use. One per session; `shutdown()` closes and drops it.
+    WindowSystem& windowSystem()
+    {
+        if (window_system == nullptr) {
+            window_system = std::make_unique<WindowSystem>();
+        }
+        return *window_system;
+    }
 
     /**
      * @brief Creates the window a `Probe` device owns, once per device.
@@ -1030,7 +1048,7 @@ struct Device::Impl {
      * @brief The window half's refusals, one episode each (see ReportOnce).
      *
      * @details
-     * - SIX CONDITIONS, NOT ONE FLAG: "this device has no window of its own", "this window's surface could not be
+     * - ONE EPISODE PER CONDITION, NOT ONE FLAG: "this device has no window of its own", "this window's surface could not be
      *   created" and "the frame's image could not be acquired" are different facts with different repairs.
      * - THE EPISODE ENDS WHEN THE HALF WORKS: `rearmCreation` once a window target is handed out, `rearmFrames` once a
      *   window pass has acquired its image.
@@ -1042,8 +1060,6 @@ struct Device::Impl {
         vn::graphics::ReportOnce own_window;
         /// A Probe device was handed a window it did not create (a host states Handle for its own window).
         vn::graphics::ReportOnce foreign_window;
-        /// No display connection, so no window surface can exist.
-        vn::graphics::ReportOnce window_system;
         /// The window's surface / swapchain could not be created.
         vn::graphics::ReportOnce attach;
         /// A window this device already hands a target out for was asked for again.
@@ -1057,13 +1073,12 @@ struct Device::Impl {
         /// The window's next image could not be acquired.
         vn::graphics::ReportOnce acquire;
 
-        /** @brief Ends the four creation episodes: a window target is being handed out (see createSurfaceTarget). */
+        /** @brief Ends every creation episode: a window target is being handed out (see createSurfaceTarget). */
         void rearmCreation() noexcept
         {
             handle_missing.rearm();
             own_window.rearm();
             foreign_window.rearm();
-            window_system.rearm();
             attach.rearm();
         }
 
@@ -2984,9 +2999,12 @@ bool Device::initialize()
     std::uint32_t extension_count = 0;
     bool          has_surface_extension = false;
     // THE WINDOW API THIS BUILD SERVES needs its instance extensions: on X11 both are named (xcb for a Qt host, Xlib
-    // for the window `windowing::createWindow()` creates), and `initialize` enables every one that exists.
-    const std::span<const char* const> platform_extensions      = WindowSystem::instanceExtensions();
-    std::size_t                        platform_extensions_found = 0;
+    // for the window `windowing::createWindow()` creates). EVERY ONE THE LOADER OFFERS IS ENABLED, and an API whose
+    // extension the loader does not offer is absent from the instance: a handle that needs it is refused by
+    // `createArea` with that API's own sentence. Requiring the whole pair here would refuse a window the other half
+    // can serve (review F6: one rule at the session, the precise answer at the handle).
+    const std::span<const char* const> platform_extensions = WindowSystem::instanceExtensions();
+    std::vector<const char*>           served_platform_extensions;
     if (vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, nullptr) == VK_SUCCESS && extension_count > 0U) {
         std::vector<VkExtensionProperties> extensions(extension_count);
         if (vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, extensions.data()) == VK_SUCCESS) {
@@ -2999,43 +3017,44 @@ bool Device::initialize()
                 }
                 for (const char* platform_extension : platform_extensions) {
                     if (std::strcmp(extension.extensionName, platform_extension) == 0) {
-                        ++platform_extensions_found;
+                        served_platform_extensions.push_back(platform_extension);
                     }
                 }
             }
         }
     }
-    // EVERY EXTENSION THIS BUILD SERVES HAS TO EXIST: half of X11's pair cannot serve the windows the other half
-    // names, and a device that asked for one of them would be created against an instance that cannot make the surface.
-    const bool has_platform_extensions =
-        !platform_extensions.empty() && platform_extensions_found == platform_extensions.size();
+    // AT LEAST ONE SURFACE API HAS TO EXIST: with none, no window can present and the session runs off-screen. A
+    // missing half is not fatal - the handle that needs it is refused where it is named (see `createArea`).
+    const bool has_platform_extensions = !served_platform_extensions.empty();
 
     // THE WINDOW HALF'S CREATION INTENT. Handle names the host's window (a wiring error otherwise); Probe's own
     // window is brought up HERE, before the instance exists, because the surface is created on it and the physical
-    // device is judged against that surface (see DevicePresentation). A missing surface extension is the same answer:
-    // this machine cannot present, and the off-screen path still runs whole frames.
+    // device is judged against that surface (see DevicePresentation). No connection is opened yet: the window system
+    // opens the one a handle's API needs when its surface is created (see WindowSystem), so a Probe session holds the
+    // window's own display plus one surface connection, and a Win32 session holds none.
     impl->presentation_wanted = impl->desc.presentation != DevicePresentation::None;
-    if (impl->presentation_wanted) {
-        vn::String why;
-        if (!ensureWindowSystem(&why)) {
-            // A Probe device PROMISED a window (it is what the creation input says), so not having one is a failed
-            // session rather than a quiet degradation - a host that wants the off-screen form asks for None. A
-            // Handle device keeps its session: the off-screen path still runs whole frames.
-            const bool probe = impl->desc.presentation == DevicePresentation::Probe;
-            reportDiagnostic(deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
-                                              probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
-                                              u8"vk.window.system_missing",
-                                              why.empty() ? vn::String(u8"vk: no window system is available, so this device presents nothing") : std::move(why)));
-            if (probe) {
-                shutdown();
-                return false;
-            }
-            impl->presentation_wanted = false;
+    // A SESSION THAT CANNOT PRESENT ANSWERS BEFORE IT MAKES A WINDOW: the surface extensions are a fact about this
+    // machine, known before anything is created. A Probe device PROMISED a window, so a missing one is a failed session
+    // (the same answer as a window that would not come up) instead of a visible window that never presents; a Handle
+    // device keeps its session and runs the off-screen frames (the host may fix its window and ask again).
+    if (impl->presentation_wanted && (!has_surface_extension || !has_platform_extensions)) {
+        const bool probe = impl->desc.presentation == DevicePresentation::Probe;
+        reportDiagnostic(deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
+                                          probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
+                                          u8"vk.window.present_unsupported",
+                                          probe ? vn::String(u8"vk: the instance does not offer a surface extension the window a Probe device promised needs")
+                                                : vn::String(u8"vk: the instance does not offer a surface extension a window needs; this device presents nothing")));
+        if (probe) {
+            shutdown();
+            return false;
         }
+        impl->presentation_wanted = false;
     }
     if (impl->presentation_wanted && impl->desc.presentation == DevicePresentation::Probe && impl->surfaces.empty()) {
         vn::String why;
         if (!impl->ensureOwnWindow(&why)) {
+            // A PROBE DEVICE PROMISED A WINDOW (it is what the creation input says), so not having one is a failed
+            // session rather than a quiet degradation - a host that wants the off-screen form asks for None.
             reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
                                               DiagnosticCategory::InitFailed,
                                               u8"vk.window.own_window_failed",
@@ -3043,7 +3062,7 @@ bool Device::initialize()
             shutdown();
             return false;
         }
-        impl->surfaces.push_back(std::make_unique<WindowTarget>(*impl->window_system, impl->own_window->nativeHandle()));
+        impl->surfaces.push_back(std::make_unique<WindowTarget>(impl->windowSystem(), impl->own_window->nativeHandle()));
     }
     if (impl->presentation_wanted && impl->desc.presentation == DevicePresentation::Handle && !impl->desc.native_handle.isValid() &&
         impl->surfaces.empty()) {
@@ -3053,17 +3072,10 @@ bool Device::initialize()
                                           u8"vk: DevicePresentation::Handle needs a valid native window handle; this device presents nothing"));
         impl->presentation_wanted = false;
     }
-    if (impl->presentation_wanted && (!has_surface_extension || !has_platform_extensions)) {
-        reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
-                                          DiagnosticCategory::UnsupportedRequest,
-                                          u8"vk.window.present_unsupported",
-                                          u8"vk: the instance does not offer the surface extensions a window needs; this device presents nothing"));
-        impl->presentation_wanted = false;
-    }
     if (impl->presentation_wanted && impl->desc.presentation == DevicePresentation::Handle && impl->surfaces.empty()) {
         // The SDK's Handle form names the window as a CREATION input; the target object exists before the instance so
         // the surface can be created as soon as it does.
-        impl->surfaces.push_back(std::make_unique<WindowTarget>(*impl->window_system, impl->desc.native_handle));
+        impl->surfaces.push_back(std::make_unique<WindowTarget>(impl->windowSystem(), impl->desc.native_handle));
     }
 
     const bool want_validation = has_validation;
@@ -3079,20 +3091,18 @@ bool Device::initialize()
 
     const char*   layer_names[1]{};
     std::uint32_t layer_name_count = 0;
-    // 1 debug-utils + 1 surface + at most 2 platform extensions (X11's xcb/xlib pair).
-    const char*   extension_names[4]{};
-    std::uint32_t extension_name_count = 0;
+    // The instance's extension list is built from what the loader reported above: debug utils when validation is on,
+    // and the surface extension plus every platform half the loader offers when a window is to be presented.
+    std::vector<const char*> extension_names;
     if (want_validation) {
         layer_names[layer_name_count++] = kValidationLayerName;
     }
     if (want_debug) {
-        extension_names[extension_name_count++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+        extension_names.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
     if (impl->presentation_wanted) {
-        extension_names[extension_name_count++] = VK_KHR_SURFACE_EXTENSION_NAME;
-        for (const char* platform_extension : platform_extensions) {
-            extension_names[extension_name_count++] = platform_extension;
-        }
+        extension_names.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+        extension_names.insert(extension_names.end(), served_platform_extensions.begin(), served_platform_extensions.end());
     }
 
     VkInstanceCreateInfo instance_info{};
@@ -3100,8 +3110,8 @@ bool Device::initialize()
     instance_info.pApplicationInfo        = &application;
     instance_info.enabledLayerCount       = layer_name_count;
     instance_info.ppEnabledLayerNames     = layer_name_count > 0U ? layer_names : nullptr;
-    instance_info.enabledExtensionCount   = extension_name_count;
-    instance_info.ppEnabledExtensionNames = extension_name_count > 0U ? extension_names : nullptr;
+    instance_info.enabledExtensionCount   = static_cast<std::uint32_t>(extension_names.size());
+    instance_info.ppEnabledExtensionNames = extension_names.empty() ? nullptr : extension_names.data();
 
     if (vkCreateInstance(&instance_info, nullptr, &impl->instance) != VK_SUCCESS) {
         reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Error,
@@ -3396,8 +3406,9 @@ bool Device::initialize()
     device_info.pEnabledFeatures     = &wanted_features;
 
     // THE EXTENSIONS THE CHOSEN DEVICE IS ASKED FOR, from what the filter proved about it (see the candidate scan):
-    //  - VK_KHR_swapchain, only when a window is to be served. Without it this device presents nothing: a warning, and
-    //    a device that still runs off-screen frames.
+    //  - VK_KHR_swapchain, only when a window is to be served. A device that does not offer it cannot keep a Probe
+    //    device's promise (its window would never show a picture), so a Probe session fails here; a Handle session is a
+    //    warning and runs its off-screen frames.
     //  - VK_EXT_extended_dynamic_state3, which IS the raster floor's extension (`T54`).
     // Creation feedback needs no extension: it is core 1.3, and the floor is 1.3 - `impl->creation_feedback` carries
     // what the session can rely on, and a 1.3 device always can.
@@ -3407,10 +3418,16 @@ bool Device::initialize()
             device_extension_names.push_back("VK_KHR_swapchain");
         }
         else {
-            reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
-                                              DiagnosticCategory::UnsupportedRequest,
+            const bool probe = impl->desc.presentation == DevicePresentation::Probe;
+            reportDiagnostic(deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
+                                              probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.present_unsupported",
-                                              u8"vk: the device does not offer VK_KHR_swapchain; this device presents nothing"));
+                                              probe ? vn::String(u8"vk: the device does not offer VK_KHR_swapchain, so the window the Probe device promised cannot present")
+                                                    : vn::String(u8"vk: the device does not offer VK_KHR_swapchain; this device presents nothing")));
+            if (probe) {
+                shutdown();
+                return false;
+            }
             impl->presentation_wanted = false;
         }
     }
@@ -3520,9 +3537,10 @@ bool Device::initialize()
     // six sites used to throw the reason away, so a lost device read as "out of memory" all the way to the host.
     impl->allocator.setFailureSink([this](const MemoryRefusalReport& report) { noteMemoryRefusal(report); });
 
-    // THE TIMESLICE WHERE THE SWAPCHAINS ARE MADE: the device (and therefore its tables) exist, so each window's
-    // surface can now be paired with a swapchain. A target that cannot be attached stays detached: the host still
-    // holds the object it was given, and every later call answers the truth instead of touching a dead surface.
+    // THE TIMESLICE WHERE EACH TARGET IS BOUND: the device (and therefore its tables) exist, so each window's surface
+    // can be created and checked against the queue. THE FIRST CHAIN IS OWED TO THE FIRST FRAME (see WindowTarget), so
+    // a window that is temporarily unpresentable does not fail the session here. A target whose surface cannot be
+    // created stays not-attached: the host still holds the object it was given, and every later call answers the truth.
     if (impl->presentation_wanted) {
         const WindowDevice window_device{ &impl->device_table, impl->instance, impl->physical, impl->device, impl->queue, impl->queue_family, &impl->allocator };
         for (const auto& surface : impl->surfaces) {
@@ -3846,6 +3864,8 @@ void Device::shutdown()
     impl->device_lost_report.rearm();
     // THE WINDOW SYSTEM GOES LAST, and whether or not a Vulkan session came up: its connection is older than the
     // session and every surface created through it was destroyed above (see WindowSystem's lifetime warning).
+    // A TARGET ASKED FOR BEFORE initialize() NEVER MET A DEVICE, so the block above did not destroy it; this is the
+    // one place every surface target is gone before the window and the connections.
     impl->surfaces.clear();
     // THE WINDOW GOES AFTER THE SURFACES AND BEFORE THE CONNECTIONS: a VkSurfaceKHR still names the native window
     // while it exists, and the windowing module's own display is independent of the surface connections (see
@@ -3858,19 +3878,6 @@ void Device::shutdown()
     }
     // The frame's books went with the driver (see FrameDriver::destroy): the next initialize() starts a device that
     // measured nothing yet.
-}
-
-bool Device::ensureWindowSystem(vn::String* why)
-{
-    if (impl->window_system != nullptr) {
-        return impl->window_system->open(why); // idempotent: the connection is opened once
-    }
-    auto window_system = std::make_unique<WindowSystem>();
-    if (!window_system->open(why)) {
-        return false;
-    }
-    impl->window_system = std::move(window_system);
-    return true;
 }
 
 bool Device::Impl::ensureOwnWindow(vn::String* why)
@@ -3918,6 +3925,11 @@ void Device::Impl::pumpOwnWindow()
     }
     // THE OWNER DECIDES (N4): a close request on a window whose whole purpose is presenting ends the presentation.
     releaseOwnWindow();
+    // AND THE SESSION SAYS SO: `capabilities().presentation` answers "can this device present a picture right now"
+    // (see Capabilities). The window is gone and its target is detached, so the answer is false until a host asks
+    // again (`createSurfaceTarget` brings up a new window and sets it back to true).
+    presentation_wanted = false;
+    caps.presentation   = false;
 }
 
 void Device::Impl::releaseOwnWindow() noexcept
@@ -4247,19 +4259,7 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
             }
             return nullptr;
         }
-        // THE CONNECTION AND THE WINDOW ARE TWO FACTS: a display that cannot be reached and a window that would not
-        // come up have different repairs, so each is its own episode (see WindowReports).
         vn::String why_window;
-        if (!ensureWindowSystem(&why_window)) {
-            answer(SurfaceTargetResult::UnsupportedSurface);
-            if (impl->window_reports.window_system.shouldReport()) {
-                reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
-                                                  DiagnosticCategory::UnsupportedRequest,
-                                                  u8"vk.window.system_missing",
-                                                  why_window.empty() ? vn::String(u8"vk: no window system is available, so no window surface can be created") : std::move(why_window)));
-            }
-            return nullptr;
-        }
         if (!impl->ensureOwnWindow(&why_window)) {
             answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.own_window.shouldReport()) {
@@ -4287,21 +4287,6 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
             return nullptr;
         }
     }
-    // A HOST WINDOW NEEDS THE CONNECTION TOO, and this is the call that opens it: a target asked for before
-    // initialize() still creates its surface later, through the same object.
-    {
-        vn::String why_window;
-        if (!ensureWindowSystem(&why_window)) {
-            answer(SurfaceTargetResult::UnsupportedSurface);
-            if (impl->window_reports.window_system.shouldReport()) {
-                reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
-                                                  DiagnosticCategory::UnsupportedRequest,
-                                                  u8"vk.window.system_missing",
-                                                  why_window.empty() ? vn::String(u8"vk: no window system is available, so no window surface can be created") : std::move(why_window)));
-            }
-            return nullptr;
-        }
-    }
     for (const auto& surface : impl->surfaces) {
         if (surface->nativeHandle() == window_handle) {
             // THE ASK IS REFUSED, and the host already holds the target the first ask answered (see RenderDevice):
@@ -4320,7 +4305,7 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
         }
     }
 
-    auto target = std::make_unique<WindowTarget>(*impl->window_system, window_handle);
+    auto target = std::make_unique<WindowTarget>(impl->windowSystem(), window_handle);
     if (initialized()) {
         const WindowDevice window_device{
             &impl->device_table, impl->instance, impl->physical, impl->device, impl->queue, impl->queue_family, &impl->allocator

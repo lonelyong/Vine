@@ -141,8 +141,79 @@ TEST_F(WindowTest, TitleAndVisibilityFollowTheCalls)
     window->setTitle(String(u8"renamed"));
     EXPECT_EQ(window->title(), String(u8"renamed"));
 
+    // UTF-8 ROUND-TRIPS: the SDK states the title in UTF-8 and each half converts at its own platform call.
+    const String utf8_title(u8"Vine \u00e9t\u00e9 \u7a93\u53e3");
+    window->setTitle(utf8_title);
+    EXPECT_EQ(window->title(), utf8_title);
+
     window->hide();
     EXPECT_FALSE(window->isVisible());
     window->show();
     EXPECT_TRUE(window->isVisible());
+}
+
+TEST_F(WindowTest, ANonPositiveResizeIsIgnored)
+{
+    // THE CONTRACT SAYS A NON-POSITIVE SIZE IS IGNORED (`Window::resize`): neither half may turn it into a platform
+    // request (X11 would answer BadValue; Win32 would ask for a 0x0 window).
+    window->resize(0, 0);
+    window->resize(-10, 240);
+
+    EXPECT_EQ(window->width(), 320);
+    EXPECT_EQ(window->height(), 240);
+}
+
+/**
+ * @brief The owner may release the window from a signal handler - the pump keeps it alive until it returns.
+ *
+ * @details
+ * - DROPPING THE OWNER'S LAST REFERENCE IS THE NATURAL ANSWER TO `closeRequested` (`Window::requestClose` says the
+ *   owner decides whether to drop it), so the contract has to make it safe: `processEvents()` holds a reference, and
+ *   the window is destroyed as the pump returns, not between two events of its own dispatch.
+ * - The case is the regression witness for that hold: without it, the handler releases the last reference and the
+ *   rest of `processEvents()` runs on a destroyed object (the finding the module's review recorded).
+ */
+TEST_F(WindowTest, TheOwnerMayReleaseTheWindowFromASignalHandler)
+{
+    intrusive_ptr<Window> released = window;
+    window.reset();
+    ASSERT_TRUE(released != nullptr);
+
+    int                         requests = 0;
+    [[maybe_unused]] const auto connection = released->closeRequested.connect([&requests, &released]() {
+        ++requests;
+        released.reset();
+    });
+
+    released->requestClose();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+    while (requests == 0 && std::chrono::steady_clock::now() < deadline) {
+        released->processEvents();
+        if (requests == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    EXPECT_EQ(requests, 1) << "the close request must reach the handler that released the window";
+    EXPECT_TRUE(released == nullptr) << "the handler's release is the owner's last reference";
+}
+
+/**
+ * @brief `visible == false` creates the window unmapped, and `show()` maps it.
+ *
+ * @details
+ * - The option is part of `WindowOptions` and a host uses it to build a window without flashing it on screen; the X11
+ *   and Win32 halves reach that state by different platform calls, which is what this pins.
+ */
+TEST(WindowCreationTest, AnInvisibleWindowComesUpUnmappedAndShowMapsIt)
+{
+    const WindowCreateResult created =
+        createWindow(WindowOptions{ .title = String(u8"unmapped"), .width = 100, .height = 80, .visible = false });
+    if (!created.window) {
+        EXPECT_FALSE(created.reason.empty()) << "a refusal must say why there is no window";
+        GTEST_SKIP() << std::string(created.reason.std_str_view());
+    }
+
+    EXPECT_FALSE(created.window->isVisible()) << "visible == false creates the window unmapped";
+    created.window->show();
+    EXPECT_TRUE(created.window->isVisible());
 }

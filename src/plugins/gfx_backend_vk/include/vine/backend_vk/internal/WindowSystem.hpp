@@ -13,7 +13,7 @@
 VN_BACKEND_VK_NS_BEGIN
 
 /**
- * @brief One device session's surface services: the connection a `VkSurfaceKHR` is created on, and nothing else.
+ * @brief One device session's surface services: the connections a `VkSurfaceKHR` is created on, and nothing else.
  *
  * @details
  * - WHY ONE OBJECT PER DEVICE. A window target needs two platform facts the Vulkan layer cannot invent: the connection
@@ -27,6 +27,12 @@ VN_BACKEND_VK_NS_BEGIN
  *   `NativeApi::Win32` and needs no connection object. A platform this build does not serve answers false with a reason
  *   rather than pretending - the same honesty `SurfaceTargetResult::UnsupportedSurface` carries; a handle whose API this
  *   build does not serve is refused BY NAME, not reinterpreted (`windowing-design.md` 2.7 / 6.4).
+ * - A CONNECTION IS OPENED ON FIRST USE, by the surface that needs it (see @ref createArea): a session that serves only
+ *   a Qt host's xcb window never opens an Xlib display, and a Win32 session holds no connection at all. One rule for
+ *   the whole seam - "the handle's API names the library, and the library is opened where the surface is created" - so
+ *   there is no session-wide "can this machine present" answer that a later handle could contradict. An XCB
+ *   connection that reports a fatal error is recreated by the next surface instead of being reused dead; an Xlib
+ *   connection cannot be recovered (`windowing-design.md` 6.6).
  *
  * @note Not thread-safe: the device drives one frame at a time (the SDK's contract).
  *
@@ -37,7 +43,7 @@ class VN_BACKEND_VK_API WindowSystem final {
   public:
     WindowSystem();
 
-    /** @brief Closes the connections (idempotent; the surfaces must be gone first). */
+    /** @brief Closes every connection this session opened (idempotent; the surfaces must be gone first). */
     ~WindowSystem();
 
     WindowSystem(const WindowSystem&)            = delete;
@@ -58,20 +64,8 @@ class VN_BACKEND_VK_API WindowSystem final {
     [[nodiscard]] static std::span<const char* const> instanceExtensions() noexcept;
 
     /**
-     * @brief Opens what a surface needs: the connections this build serves.
-     *
-     * @details
-     * - Idempotent, and a no-op that answers true on platforms whose surface creation needs no connection (Win32).
-     * - On X11 it opens BOTH connections, because one session may serve an xcb window (a Qt host) and an Xlib window
-     *   (`windowing::createWindow()`) at the same time. The call answers true when at least one of them opened, and
-     *   `createArea` names the missing one if a handle needs it.
-     *
-     * @param why Receives the reason when neither connection can be opened, or null.
-     * @return true when at least one surface API can be served.
+     * @brief Closes every connection this session opened (idempotent; the surfaces must be gone first).
      */
-    [[nodiscard]] bool open(vn::String* why);
-
-    /** @brief Closes the connections (idempotent; every surface created through them must be destroyed first). */
     void close() noexcept;
 
     /**
@@ -83,7 +77,9 @@ class VN_BACKEND_VK_API WindowSystem final {
      *   `NativeApi::Win32` uses `vkCreateWin32SurfaceKHR`. A handle tagged with an API this build does not serve is
      *   refused with a sentence naming it - a window and a connection from two different libraries are the pairing
      *   `NativeWindowHandle` exists to refuse.
-     * - @ref open must have answered true first on platforms that need a connection.
+     * - THE CONNECTION IS OPENED HERE, on first use: a handle whose API needs `libxcb` or `libX11` opens that
+     *   library's connection (idempotent, held until @ref close) before the surface is created, so a session that never
+     *   serves that API never opens it - and a move onto another API opens that one then.
      *
      * @param instance The instance the surface belongs to.
      * @param window   The window to create the surface for (must be valid).
@@ -91,7 +87,7 @@ class VN_BACKEND_VK_API WindowSystem final {
      * @param why      Receives the reason when it cannot be created, or null.
      * @return true when @p surface exists.
      */
-    [[nodiscard]] bool createArea(VkInstance instance, vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why) const;
+    [[nodiscard]] bool createArea(VkInstance instance, vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why);
 
   private:
     struct Impl;

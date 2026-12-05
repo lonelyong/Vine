@@ -40,6 +40,8 @@ class VN_GRAPHICS_API WindowPresentTarget : public PresentTarget {
      *
      * @param native_handle The window to present through; an invalid handle (`isValid()` false) detaches the target -
      *                      its window is gone, and every later call answers the truth instead of touching a dead surface.
+     *                      A handle whose API this device cannot create a surface for detaches it the same way, and the
+     *                      binding is dropped: announcing that window again is a fresh attempt, not a no-op.
      */
     virtual void setWindowHandle(vn::windowing::NativeWindowHandle native_handle) = 0;
 
@@ -52,7 +54,9 @@ class VN_GRAPHICS_API WindowPresentTarget : public PresentTarget {
      * - The API is part of the answer: a host window created by one library is never mistaken for another's, and a
      *   target that follows a window the device owns answers that window's API too.
      *
-     * @return The attached handle; `isValid()` is false when the target has none (detached, or not initialized).
+     * @return The handle the target is BOUND to; `isValid()` is false only while the target is detached (an invalid
+     *         handle was announced, or the surface for a moved handle could not be created - see @ref setWindowHandle).
+     *         A target that has not been attached yet still answers the handle it was created with.
      */
     [[nodiscard]] virtual vn::windowing::NativeWindowHandle nativeHandle() const = 0;
 };

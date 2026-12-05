@@ -117,8 +117,6 @@ class Win32Window final : public Window {
 
     HWND   hwnd_{ nullptr };
     String title_;
-    int    x_{ 0 };
-    int    y_{ 0 };
 };
 
 Win32Window::Win32Window(const WindowOptions& options)
@@ -201,15 +199,6 @@ LRESULT CALLBACK Win32Window::windowProc(const HWND window, const UINT message, 
                 self->resized.trigger(static_cast<int>(LOWORD(lparam)), static_cast<int>(HIWORD(lparam)));
             }
             return 0;
-        case WM_MOVE: {
-            RECT frame{};
-            if (GetWindowRect(window, &frame) != 0 && (frame.left != self->x_ || frame.top != self->y_)) {
-                self->x_ = frame.left;
-                self->y_ = frame.top;
-                self->moved.trigger(self->x_, self->y_);
-            }
-            return 0;
-        }
         case WM_CLOSE:
             // The request is the owner's to act on (`Window::requestClose`): the window stays, and nothing here
             // destroys what the caller holds.
@@ -305,6 +294,10 @@ void Win32Window::processEvents()
     if (hwnd_ == nullptr) {
         return;
     }
+    // THE WINDOW OUTLIVES ITS OWN DISPATCH (`Window::processEvents`): a handler may drop the owner's last reference,
+    // and this local releases it only after the queue below has been dispatched - so `this` is not destroyed in the
+    // middle of its own message loop.
+    const intrusive_ptr<Window> keep_alive(this);
     // Scoped to this window: a host that owns a loop of its own keeps every message that is not ours, and a host that
     // has none gets exactly the messages this window produced.
     MSG message{};

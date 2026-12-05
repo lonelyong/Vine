@@ -71,3 +71,8 @@ Three facts decide the question, all read from the tree:
 > retired when `W2`'s remaining half landed - the `Probe` window is now `windowing::createWindow()`'s, owned and
 > pumped by the device. The decision (a platform half, not a registry) is unchanged; the current fact is
 > `../design/windowing-design.md` 2.6.
+>
+> **Correction 2026-12-05 (later)**: the backend's `WindowSystem::open()` is retired as well. Each surface connection
+> is opened on first use by `WindowSystem::createArea`, for the API the handle names, so the class holds the surface
+> services and opens only what a window needs; the sentence above about the shape it used to have is kept as the
+> record of that date. The decision is unchanged; the current fact is `../design/windowing-design.md` 2.7.

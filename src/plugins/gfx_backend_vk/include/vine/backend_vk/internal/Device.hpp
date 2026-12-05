@@ -674,20 +674,6 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
 
   private:
     /**
-     * @brief Brings up the session's window system, opening its connection once.
-     *
-     * @details
-     * - Called from `initialize()` (a Probe device's window must exist before the surface is created on it, and a
-     *   Handle device's surface needs the connection) and from `createSurfaceTarget()` when a host asks for a target
-     *   first - the SDK's documented order for the Handle form.
-     * - Idempotent: one window system per session, and a second call only re-opens a connection that was closed.
-     *
-     * @param why Receives the reason when no window system came up, or null.
-     * @return true when surfaces can be created through it.
-     */
-    [[nodiscard]] bool ensureWindowSystem(vn::String* why);
-
-    /**
      * @brief Classifies a queue/acquire/present result: `VK_ERROR_DEVICE_LOST` ends the session and is reported once.
      *
      * @details
