@@ -50,6 +50,9 @@
   only reports a frame left up by a boot that never reached its last phase.
 - Progress updates per phase; there is no continuous animation or heartbeat. The splash has only a status
   line and a spinner, never a percentage or a progress bar.
+- An uncountable stage (`stage(name)`) resets the host's scale to zero and holds it there, so the status bar and the
+  console show "busy" instead of the previous counted stage's finished 100 %. Both presenters derive "determinate"
+  from the live position (`position == 0` = busy), never from a remembered flag.
 - During startup the splash is the only thing on screen; the main window `show()`s for the first time in
   `startupEnd()`, and the splash is closed at the same time with `raise()`/`activate()`.
 - The Windows question "an embedded surface already has a valid HWND before the main window is shown" is
@@ -296,6 +299,18 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - The top-level overlay window (Backstage) follows the main window: while dragging, synchronise the overlay
   geometry in the **same call**; relying on the main window's `Move` event depends on whether the platform
   dispatches it synchronously, and when queued the two windows are one frame apart.
+- The status bar is a framework surface (`appfw-status-bar.md`): `addItem(item, StatusBarSide::Left|Right)`,
+  `removeItem`, `findItem(name)`; **add order is the order** and `itemAt()` reports the left block then the right
+  block. The bar owns an item's NATIVE widget and never the wrapper: `removeItem()` hides and unparents it, and the
+  caller deletes the wrapper afterwards - deleting a wrapper while it is still added leaves a dangling bar entry.
+  The progress cluster is the first left-side item and reads bar, cancel (a flat `×` with the translated tooltip),
+  badge, message (the message is last, so a changing stage name never moves a control; it elides at 260 px with a
+  tooltip). The bar's own text is
+  the percentage alone (`position == 0` draws the scrolling bar) and it stays ~110 px wide. The bar and its stage
+  message follow the show gate TOGETHER (400 ms in, gone when the host leaves); a cluster kept up for the badge or
+  the hide delay shows NO bar. A presenter takes ONE `ProgressHost::currentView()` per refresh (chain + active from
+  one lock) and writes the WHOLE cluster every time - no partial updates, so a stale value from the previous run is
+  impossible. `showMessage()` passes its timeout to Qt.
 
 ## Dock panels
 
@@ -332,6 +347,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - A dynamic fact is announced, not polled: its owner calls `CommandManager::notifyAvailabilityChanged()`
   once per change, and every `CommandBinding` re-asks through `availabilityChanged`. One notification is
   priced per bound item, so a producer must not notify per frame.
+- The busy gate's ambient half (a `ProgressHost` no chain explains: the startup sink, an embedder's block) is
+  announced by the manager itself: it watches the process-wide `ProgressHost::changed()`, records the sampled
+  `GateState` and fires only when the ANSWER moves, so a command's own host push/pop stays silent. Without this,
+  the catalogue built during the boot stays greyed forever (the startup host is gone but nothing announced it).
 - `CommandAvailabilityReason` has two values beyond the declared checks: `NotApplicable` (the command's own
   refuse) and `Unavailable` (it could not be asked); `CliOutput.cpp`'s `reasonName()` must spell both.
 - `AppConfig::commands` (`CommandPolicy`) is the PRODUCT's answer, fixed at construction: `excluded` is refused by

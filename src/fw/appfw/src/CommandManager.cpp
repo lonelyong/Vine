@@ -1623,6 +1623,8 @@ struct CommandManager::Impl {
         bool boot_host{ false };
         /// true when the bar is held: the foreground slot is claimed, or a running chain owns a foreground host.
         bool slot_held{ false };
+
+        bool operator==(const GateState&) const = default;
     };
 
     /**
@@ -1643,6 +1645,38 @@ struct CommandManager::Impl {
      * @return The facts one decision is made from.
      */
     GateState gateState(bool ambient_host_busy) const;
+
+    /**
+     * @brief Subscribes the gate to the progress registry, so a host no command chain explains is announced.
+     *
+     * @details
+     * - The gate reads a fact this manager does not create: a foreground host that no command chain explains (the
+     *   startup sink, or an embedder's block of work). Its arrival and departure are therefore the one gate fact no
+     *   manager event reports, and the shell's catalogue is built DURING the boot - without this announcement every
+     *   item made then would stay greyed for the life of the process.
+     * - The announcement is driven by the gate ANSWER, not by presence: a running command's own host push and pop are
+     *   already bracketed by the claim and release announcements, so they record the same state again and stay silent.
+     * - One subscription per manager, cancelled with it. The handler holds this block weakly and reads it only after
+     *   the check, because the progress signal is process-wide and may be firing on another thread while the manager
+     *   is torn down.
+     *
+     * @param owner Manager whose availabilityChanged() the handler fires.
+     */
+    void watchAmbientHosts(CommandManager& owner);
+
+    /**
+     * @brief Records the gate's facts and announces that availability may have moved.
+     *
+     * @details
+     * - The gate's claim, its release and an ambient host all change the same answer, so they record and announce it
+     *   through this one entry: a second spelling of "the facts moved" would let the recorded state drift from what a
+     *   host watcher compares against.
+     * - Called outside every lock, like every manager event; the availabilityChanged() listeners re-ask
+     *   commandAvailability(), which samples the facts itself.
+     *
+     * @param owner Manager firing the event.
+     */
+    void announceGate(CommandManager& owner);
 
     /**
      * @brief Decides whether a command may run and gives it a chain.
@@ -1773,6 +1807,19 @@ struct CommandManager::Impl {
     /// Leaf lock: never taken while another lock of this manager is held, and no
     /// user code (factory, command, event handler) runs while it is held.
     mutable std::mutex registry_mutex;
+
+    /// Guards handlers the process-wide progress signal may still be running while this block is destroyed.
+    ///
+    /// The signal outlives the manager and fires from any thread; the handler checks this token before touching
+    /// anything, the same lifetime rule CommandBinding follows.
+    std::shared_ptr<int> lifetime{ std::make_shared<int>(0) };
+
+    /// Ambient foreground-host subscription; cancelled with this block (see watchAmbientHosts()).
+    Connection ambient_host_changed;
+
+    /// The gate's facts at the last announcement, so a host event only announces when the ANSWER moved; guarded by
+    /// mutex. Written by announceGate() and watchAmbientHosts().
+    GateState reported_gate;
 };
 
 void CommandManager::Impl::rememberChain(const std::shared_ptr<Chain>& chain)
@@ -1893,6 +1940,52 @@ CommandManager::Impl::GateState CommandManager::Impl::gateState(bool ambient_hos
 {
     std::lock_guard<std::mutex> lock(mutex);
     return gateStateLocked(ambient_host_busy);
+}
+
+void CommandManager::Impl::watchAmbientHosts(CommandManager& owner)
+{
+    {
+        // The state the manager is built in is the state the gate is in now; nothing is announced yet - a listener
+        // that exists asks on its own first evaluation.
+        const bool                  ambient = vn::appfw::ProgressHost::hasForegroundHost();
+        std::lock_guard<std::mutex> lock(mutex);
+        reported_gate = gateStateLocked(ambient);
+    }
+
+    CommandManager* const manager = &owner;
+    std::weak_ptr<int>    alive   = lifetime;
+
+    ambient_host_changed = vn::appfw::ProgressHost::changed().connect([this, manager, alive] {
+        if (alive.expired()) {
+            return; // The manager is gone; the signal outlived it by one firing.
+        }
+
+        // Sampled before the critical section, like admit() does: the progress registry has its own lock and is never
+        // nested under this manager's mutex.
+        const bool ambient = vn::appfw::ProgressHost::hasForegroundHost();
+        bool       moved   = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            const GateState             state = gateStateLocked(ambient);
+            moved                             = !(state == reported_gate);
+            reported_gate                     = state;
+        }
+
+        if (moved) {
+            // Outside the lock, like every manager event: a listener re-asks commandAvailability().
+            manager->notifyAvailabilityChanged();
+        }
+    });
+}
+
+void CommandManager::Impl::announceGate(CommandManager& owner)
+{
+    {
+        const bool                  ambient = vn::appfw::ProgressHost::hasForegroundHost();
+        std::lock_guard<std::mutex> lock(mutex);
+        reported_gate = gateStateLocked(ambient);
+    }
+    owner.notifyAvailabilityChanged();
 }
 
 CommandManager::Impl::Admission CommandManager::Impl::admit(CommandFlags flags, bool exclusive, bool declares_document, ChainScope scope,
@@ -2213,7 +2306,9 @@ class CommandManager::Context : public CommandExecutionContext {
 
 CommandManager::CommandManager(Application* app)
   : d(new Impl(app))
-{}
+{
+    d->watchAmbientHosts(*this);
+}
 
 CommandManager::~CommandManager()
 {
@@ -2584,8 +2679,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     if (holds_gate) {
         // The gate just closed: every bound item re-asks in this instant instead of keeping a stale enabled state.
         // Fired outside the manager lock, like every manager event (admit() has already released it).
-        EventArgs args;
-        fireEvent(availabilityChanged, *this, args);
+        d->announceGate(*this);
     }
 
     // Joining the chain happens before the guard exists, so the guard's scope covers exactly what this
@@ -2623,8 +2717,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
                 // The gate opened again: make every bound item re-ask in this instant. Outside the lock, like every
                 // manager event; the destructor runs at the end of the frame, and a handler may call back into the
                 // manager.
-                EventArgs args;
-                fireEvent(manager->availabilityChanged, *manager, args);
+                impl->announceGate(*manager);
             }
             chain->leaveStack(command);
             chain->leaveChain();

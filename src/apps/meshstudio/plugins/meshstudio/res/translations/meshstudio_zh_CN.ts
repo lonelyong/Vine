@@ -44,6 +44,10 @@
         <translation>正在打开</translation>
     </message>
     <message>
+        <source>Building the scene</source>
+        <translation>正在构建场景</translation>
+    </message>
+    <message>
         <source>Parts</source>
         <translation>部件数</translation>
     </message>

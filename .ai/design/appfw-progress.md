@@ -43,7 +43,7 @@ time there may be no foreground host. The host belongs to appfw because it needs
 - **The presentation layer**: `gui::ProgressPresenter`, `ConsoleProgressReporter`.
 
 The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns ranges and scopes by value, so `vn::Progress` is a **PUBLIC** link dependency of appfw.
-`VN_APPFW_PLUGIN_ABI_VERSION` is currently **10u**.
+`VN_APPFW_PLUGIN_ABI_VERSION` is currently **20u**.
 
 ### 2.2 The push model
 
@@ -54,6 +54,9 @@ The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns r
   because the operation destroys its host on whichever thread it ran on, so the pointer can die between the sample and the read.
 - A snapshot names its host by `Snapshot::id` (a process-unique number, never reused) instead of a pointer - that is how a presenter tells "a new operation owns the bar"
   from "the same one reported again" - and it carries the shared `std::stop_source`, so the cancel button stays valid after the host is gone.
+- An observer that needs MORE than one list takes **one read**: `currentView()` returns the foreground chain and every active host sampled under the same lock and derives
+  `backgroundCount()` from them. Asking `foregroundSnapshots()` and `activeHostCount()` separately answers from two instants, so a host that registered between the calls
+  can be counted as "background" while it already owns the bar (`G1`, `G10`).
 - The firing thread is the thread that changed the state (possibly a worker): the presentation layer marshals on its own; firing happens outside the lock and never nests
   with the registry lock.
 
@@ -77,13 +80,14 @@ notifications.
 
 ### 2.6 One registry, presenters with different time constants (G1, G11)
 
-- What: the bar is a **delayed indicator** - it appears 400 ms after a foreground host shows up and hides 300 ms after the stack empties - while the task list is an **exact view** (a row exists exactly while its host is registered). Both read the same snapshots; neither owns task state. When the foreground task ends and only background tasks remain, the bar hides and the badge stays: the list is then the only place that shows what is still running.
+- What: the bar is a **delayed indicator** - it appears 400 ms after a foreground host shows up and hides 300 ms after the stack empties - while the task list is an **exact view** (a row exists exactly while its host is registered). Both read the same snapshots; neither owns task state. When the foreground task ends and only background tasks remain, the bar hides and the badge stays: the list is then the only place that shows what is still running. The presenter is an ordinary left-side item of the status bar (`appfw-status-bar.md` F2), and its cluster reads bar, cancel, badge, message - only the message resizes, so no control moves when a stage name changes; the bar's own text is the percentage alone (2.7's rule for the task list is the same one: `position == 0` means "no progress reported yet"). The presenter derives "determinate" from the LIVE position on every refresh, never from a remembered "has reported" flag: a host that starts a new scale reads as busy again (`N5`).
+  **One refresh writes the WHOLE cluster** - bar visibility/range/value/text/format, the stage text, and the visibility of the bar, message and cancel - from one `currentView()` plus the show gate. Writing only the fields that "changed" is what used to let a value survive from an earlier operation (the old 100 %, a message without its bar, a cancel button in a background-only cluster); with a total write the widget state is a function of the view, never a memory of the previous run. The bar and its stage message follow the show gate TOGETHER: they appear after 400 ms and disappear when the host leaves, while the cluster itself may stay up for the background badge or the hide delay - a cluster up for either reason shows no bar.
 - Why: a bar that appears for every 50 ms command is noise, and a list that lags would be a second truth. The delay is the bar's own presentation policy, not a fact about the task.
 - Boundary: the two are not redundant - one is ambient, the other is complete; their disagreement is a time-constant difference, never a state difference.
 
 ### 2.7 The task list reads value snapshots and owns no task state (G1, G5, C6)
 
-- What: `TaskListPanel` (app_shell, dock id `vine.dock.tasks`, opened by `show_tasks`) asks `ProgressHost` for value snapshots and redraws on `changed()`. It needs two additions that land with it: a value snapshot of the whole registry (`activeSnapshots()`, because `activeHosts()` is borrowed and unsafe across threads) and a `Snapshot::title` - the task's identity (set once by the creator: the command manager uses the command's description, `StartupProgress` says "Starting") separate from the live `label` (the stage). A row shows the title, the label, the progress, the role (foreground rows in stack order, indented; background rows after) and a cancel button. `position == 0` is the same "no progress reported yet" rule the bar uses. Live hosts only.
+- What: `TaskListPanel` (app_shell, dock id `vine.dock.tasks`, opened by `show_tasks`) asks `ProgressHost` for ONE `currentView()` per refresh and redraws on `changed()` - the chain and the whole registry from the same instant, so a row set and its foreground roles cannot describe two different registries. It needs one addition that landed with it: `Snapshot::title` - the task's identity (set once by the creator: the command manager uses the command's description, `StartupProgress` says "Starting") separate from the live `label` (the stage). A row shows the title, the label, the progress, the role (foreground rows in stack order, indented; background rows after) and a cancel button. `position == 0` is the same "no progress reported yet" rule the bar uses. Live hosts only.
 - Why: the registry is already the task registry; a list that kept its own rows would be a second truth that drifts on every register/unregister (`G1`), and one presenter-side heuristic for "busy" would drift from the other's (`G5`).
 - Boundary: the list is a presenter, not a manager - its only control is cancel, which requests a stop on that host's source. Nested foreground rows share their chain's stop source, so a row's cancel stops the operation, not one nesting level. The badge is the list's contextual second entry: the presenter exposes the activation and the shell connects it to `show_tasks`, so appfw names no shell command (`G2`).
 
@@ -129,7 +133,7 @@ notifications.
 
 ### 3.1.4 F4 Headless presentation
 
-- **Behaviour**: `ConsoleProgressReporter` subscribes to `changed()`; the show delay uses a one-shot wake-up from the async shared timer service.
+- **Behaviour**: `ConsoleProgressReporter` subscribes to `changed()`; the show delay uses a one-shot wake-up from the async shared timer service. A line is due when the label changed, the position gained `step_percent`, the end was reached, or the position moved BACKWARDS - a restarted scale, which the "report growth" rule alone would never report again (`ReportsAScaleThatRestarts`).
 - **Constraints** (C4): a generation counter turns a wake-up that comes due after `stop()` into a no-op; `sleeping_` guarantees only one is outstanding.
 - **Requirements** (R4): `poll()` stays for a host-driven loop and for tests, and does not need a prior `start()`.
 - **Acceptance** (T4): `ConsoleProgressReporterTest.*`.
@@ -166,14 +170,16 @@ notifications.
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `current()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the operation's own entry point (`current()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots |
-| `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`; `activeSnapshots()` is the whole-registry view the task list uses, in registration order |
+| `currentView()` / `View` | the foreground chain and every active host from ONE lock acquisition, plus `backgroundCount()` | the one read a presenter that needs the chain AND the background split takes; `foregroundSnapshots()` / `activeSnapshots()` stay as single-list conveniences |
+| `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`; `activeSnapshots()` is the whole-registry view, in registration order |
 | `changed()` | `Signal<>` | no payload |
 | `setForeground(bool)` / `isForeground()` | foreground promotion | nested push / restore |
 | `label()` / `setLabel()` | returns by value / writes | an unchanged value fires nothing |
-| `stop()` | stops reporting | the fence + the generation |
+| `range()` / `scope(name, max)` | the top-level portion of one run; a non-empty name is also written as the stage label | both reset the scale, so one run starts one of them (`base-progress.md` 6.3); a scope's own `name()` has no consumer, the label is what presenters draw |
 
-The task list needs nothing from the registry that the table above does not name: `activeSnapshots()` is its row set,
-`foregroundSnapshots()` is the role, `Snapshot::title` is the row's identity and `Snapshot::label` its stage.
+The task list needs nothing from the registry that the table above does not name: `currentView().active` is its row set,
+`currentView().foreground` is the role (from the same read), `Snapshot::title` is the row's identity and `Snapshot::label`
+its stage.
 `Snapshot::determinate` is deliberately NOT part of it: `position == 0` is already the rule the bar uses, and a second
 field would be a second answer to the same question.
 
@@ -216,7 +222,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | R3 | A presenter holds no timer while idle. |
 | R4 | `poll()` does not need a prior `start()`. |
 | R5 | After `stop()` returns there is no further output. |
-| R6 | The badge count is `activeHostCount()` minus the foreground stack size; a background host never affects the main bar. |
+| R6 | The badge count is `currentView().backgroundCount()` (active minus the foreground chain from the same read); a background host never affects the main bar. |
 | R7 | The task list shows every live host, live only, and its rows come from value snapshots - never from a widget-tree walk or a pointer sampled from the registry. |
 
 ### 5.3 Invariants (N#)
@@ -227,7 +233,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | N2 | A snapshot is a value: it stays readable after its host is destroyed, and its `cancelSource` stays usable. |
 | N3 | The startup phase shares the same foreground-stack semantics as an ordinary command. |
 | N4 | One foreground slot per process; the stack is depth, not occupancy. |
-| N5 | `position == 0` means "no progress reported yet" (the bar shows busy); the task list and the bar read the same rule. |
+| N5 | `position == 0` means "no progress reported yet" (the bar shows busy); the task list and the bar read the same rule from the live position, so a host that starts a new scale is busy again. |
 
 ## 6. Caveats and Traps
 
@@ -248,7 +254,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 
 - How it fails: a presenter treats the badge (a count) as the list, so "which task, how far, cancel which" has no answer; or the list treats the bar's visibility as "a task is running" and misses the time the bar is hiding while background work continues.
 - How to detect it: two foreground tasks in a row, or one foreground task ending while a background one runs - the badge and the bar disagree with the registry.
-- How to prevent it: both question the registry (`activeSnapshots()` / `activeHostCount()`), never each other's presentation state.
+- How to prevent it: both question the registry - one `currentView()` per refresh gives the row set, the roles and the badge count from the same instant - never each other's presentation state.
 
 ### 6.4 A row's cancel stops the whole chain
 
@@ -266,7 +272,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 
 - How it fails: a presenter asks `CommandManager::currentCommand()` (the most recently dispatched chain) to decide who drives the bar, and a background task that started later is treated as the foreground one.
 - How to detect it: start a background task while a foreground one runs; `currentCommand()` names the newer chain while the stack still holds the older.
-- How to prevent it: the bar and the badge read `ProgressHost` only - `foregroundSnapshots()` for the bar, `activeHostCount()` minus the stack size for the badge. The two "foreground" words mean different things and only the registry's one is presentation state.
+- How to prevent it: the bar and the badge read `ProgressHost` only - one `currentView()` supplies the chain (the bar) and `backgroundCount()` (the badge). The two "foreground" words mean different things and only the registry's one is presentation state.
 
 ## 7. Rejected Options
 
@@ -285,8 +291,8 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | # | Criterion | Case / command |
 | --- | --- | --- |
 | T1 | position arithmetic / range / scope / callback merging | `tests/test_progress/ProgressIndicatorTest.cpp` (9 cases) |
-| T2 | registry / foreground stack / label / cancellation / `changed()` / snapshot lifetime / title / whole-registry snapshot | `tests/test_gui/ProgressHostTest.cpp` (19 cases, including `SnapshotCarriesTheTitleTheCreatorChose` and `ActiveSnapshotsListEveryHostAsAValue`) |
-| T3 | console throttling / silence / end to end | `ConsoleProgressReporterTest.*` (3 cases) |
+| T2 | registry / foreground stack / label / cancellation / `changed()` / snapshot lifetime / title / whole-registry view | `tests/test_gui/ProgressHostTest.cpp` (20 cases, including `SnapshotCarriesTheTitleTheCreatorChose`, `ActiveSnapshotsListEveryHostAsAValue` and `ViewAnswersTheChainAndTheBackgroundCountTogether`) |
+| T3 | console throttling / silence / end to end / a restarted scale | `ConsoleProgressReporterTest.*` |
 | T4 | status-bar cancellation / `isBusy()` | `ProgressPresenterTest.*` |
 | T5 | a background host never drives the bar and the badge counts it, and the badge reports its activation without naming a command | `ProgressPresenterTest.BackgroundBadgeReportsItsActivation` |
 | T6 | the task list shows every live host with title, stage, progress, role and cancel; a finished host's row disappears | not automated: `TaskListPanel` is an app_shell class and `test_gui` loads no plugins. The framework half it draws from is covered by T2 |

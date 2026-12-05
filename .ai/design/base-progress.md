@@ -67,7 +67,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 
 - What it is: `ProgressScope(range, name, max)` becomes active by consuming the range; `next(step)` advances the local position and returns the range covering the mapped portion; `complete()` (also run by the destructor) reports the remainder and deactivates the scope.
 - Why: a loop counts items locally and never converts to a global fraction; nesting is the same call pattern with a child scope built from `next()`'s range.
-- Boundary: the local length is `max` clamped at `kMinLength` (`1e-6`), so a zero length cannot divide by zero; a step that does not advance the mapping returns an empty range.
+- Boundary: the local length is `max` clamped at `kMinLength` (`1e-6`), so a zero length cannot divide by zero; a step that does not advance the mapping returns an empty range, and a step that would pass the stage's end is clamped to the remainder, so a stage never spends a later stage's share.
 
 ### 2.7 The base layer stays dependency-free (`G2`, `G5`)
 
@@ -120,11 +120,11 @@ A long-running operation has to answer two questions while it runs: "how far alo
 
 ### 3.1.4 F4 The stage
 
-- **Behaviour**: `ProgressScope(ProgressRange&&, name, max)` consumes the range and maps `[0, max]` onto it; `next(step)` returns the covering range; `complete()` reports what is left of the stage and deactivates it.
+- **Behaviour**: `ProgressScope(ProgressRange&&, name, max)` consumes the range and maps `[0, max]` onto it; `next(step)` returns the covering range, clamping a step to the stage's remainder; `complete()` reports what is left of the stage and deactivates it.
 - **Constraints** (C2): a scope is neither copyable nor movable; an empty range yields an inactive scope that reports nothing.
-- **Requirements** (R5): the mapping is linear and the local length is clamped at `kMinLength`.
-- **Acceptance** (T1, T6, T13): `StartsAtZeroAndReportsThroughScope`, `NestedScopesMapOntoTheParentRange`, `ConcurrentScopesReportTheirOwnPortions`.
-- **Caveats** (N4, N5): the step is reported when its range dies, and a zero length completes instantly.
+- **Requirements** (R5): the mapping is linear, the local length is clamped at `kMinLength`, and a stage reports no more than its own portion however large the step.
+- **Acceptance** (T1, T6, T13, T15): `StartsAtZeroAndReportsThroughScope`, `NestedScopesMapOntoTheParentRange`, `ConcurrentScopesReportTheirOwnPortions`, `AStageNeverSpendsAnotherStagesShare`.
+- **Caveats** (N4, N5): the step is reported when its range dies, and a count that does not match the stage is clamped at both ends.
 
 ### 3.1.5 F5 Nested stages
 
@@ -191,7 +191,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 - **R2**: the position callback is installed before reporting starts.
 - **R3**: no code path drops a pending portion silently - destruction, `complete()` and move assignment all report it.
 - **R4**: `complete()` is idempotent on a range and on a scope.
-- **R5**: a scope maps its local `[0, max]` linearly onto its portion, with `max` clamped at `kMinLength`.
+- **R5**: a scope maps its local `[0, max]` linearly onto its portion, with `max` clamped at `kMinLength`; a step past `max` reports only the remainder, so the stage's contribution never exceeds its `globalLength()`.
 - **R6**: a cancellation is a request; the module never decides to stop for the caller.
 - **R7**: several threads may report through disjoint, pre-allocated ranges or stages; allocation (`start()`, `next()`) stays on one thread, and no two threads share a scope.
 
@@ -227,11 +227,15 @@ A long-running operation has to answer two questions while it runs: "how far alo
 - How to detect it: the bar reaching 100 % while the last item is still processing.
 - How to prevent it: call `next()` at the end of the loop body when the bar must not lead, or accept the lead - it is a deliberate consequence of "the step reports when its range dies".
 
-### 6.5 A zero or negative local length
+### 6.5 A count that does not match the stage
 
 - How it fails: `max <= 1e-6` is clamped to `1e-6`, so an operation that computes a total of zero gets a stage that completes instantly and reports 100 %.
 - How to detect it: a stage that reaches the end before reporting anything.
 - How to prevent it: treat "no items" as "no stage" at the call site (as `StartupProgress::stage(name, total)` does with `total > 0.0`).
+
+- How it fails: a caller that reports more units than `max` - a count that grew, a total that was an estimate - would map past the stage's `globalLength()` and spend the next stage's share, so the bar reaches 100 % while that work still runs.
+- How to detect it: a bar that reaches the end before the operation's last stage has started; two stages that share one scale and the first one's steps outnumber its `max`.
+- How to prevent it: nothing to do at the call site - `next()` clamps the step to the remainder, the overrun is inert, and `AStageNeverSpendsAnotherStagesShare` pins it.
 
 ### 6.6 A throwing position callback
 
@@ -274,6 +278,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 | T12 | eight threads completing pre-allocated ranges lose no step and never expose a position outside `[0, 1]` | `ProgressIndicatorTest.ConcurrentRangesReportWithoutLosingAStep` |
 | T13 | eight stages, one per thread, together cover the whole scale | `ProgressIndicatorTest.ConcurrentScopesReportTheirOwnPortions` |
 | T14 | the position callback is callable from several reporting threads at once | `ProgressIndicatorTest.PositionCallbackIsSafeFromConcurrentReporters` |
+| T15 | a step past the stage's end reports the remainder only and never a later stage's share | `ProgressIndicatorTest.AStageNeverSpendsAnotherStagesShare` |
 
 Run with `ctest -R test_progress` (or `ctest -R test_gui` for the host-level case).
 

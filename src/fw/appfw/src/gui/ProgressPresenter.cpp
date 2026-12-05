@@ -4,7 +4,10 @@
 #include <cstdint>
 #include <optional>
 #include <stop_token>
+#include <vector>
 
+#include <QFont>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QProgressBar>
@@ -30,6 +33,40 @@ constexpr int kShowDelayMs = 400;
 /// How long the bar stays visible after the operation ends.
 constexpr int kHideDelayMs = 300;
 
+/// Widest the stage message draws before it is elided; the message is the cluster's only flexible element.
+constexpr int kStageTextWidthPx = 260;
+
+/**
+ * @brief The one line that names what the foreground stack is doing now.
+ *
+ * A nested chain reads as a breadcrumb ("parent \u25B8 child"); a single host reads as its live stage, falling back to the
+ * title it was created with, so a host that never sets a label still names itself.
+ *
+ * @param chain Foreground snapshots, outermost first.
+ * @return The stage text; empty when nothing is running.
+ */
+QString stageText(const std::vector<vn::appfw::ProgressHost::Snapshot>& chain)
+{
+    if (chain.empty()) {
+        return {};
+    }
+
+    if (chain.size() > 1) {
+        QString text;
+        for (const auto& host : chain) {
+            if (!text.isEmpty()) {
+                text += QStringLiteral(" \u25B8 ");
+            }
+            const QString name = Convert::toQString(host.label);
+            text += name.isEmpty() ? QStringLiteral("\u2026") : name;
+        }
+        return text;
+    }
+
+    const auto& foreground = chain.back();
+    return foreground.label.empty() ? Convert::toQString(foreground.title) : Convert::toQString(foreground.label);
+}
+
 } // namespace
 
 VN_OBJECT_META_IMPL(ProgressPresenter, Control)
@@ -39,7 +76,7 @@ struct ProgressPresenter::Impl : public ControlData {
     ProgressPresenter* self = nullptr;
 
     QProgressBar* bar              = nullptr;
-    QLabel*       chain_label      = nullptr;
+    QLabel*       stage_label     = nullptr;
     QPushButton*  background_button = nullptr;
     QPushButton*  cancel           = nullptr;
     QTimer*       timer            = nullptr;
@@ -56,9 +93,8 @@ struct ProgressPresenter::Impl : public ControlData {
     std::stop_source foreground_cancel{};
     std::chrono::steady_clock::time_point host_seen_at{};
     std::chrono::steady_clock::time_point hide_at{};
-    bool                                  bar_visible   = false;
-    bool                                  progress_seen = false;
-    bool                                  hide_pending  = false;
+    bool                                  bar_visible  = false;
+    bool                                  hide_pending = false;
 
     /**
      * @brief Redraws on every progress state change, whichever thread reported it.
@@ -97,18 +133,45 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     data->self = this;
 
     auto* layout = new QHBoxLayout(root);
-    layout->setContentsMargins(4, 0, 4, 0);
-    layout->setSpacing(4);
+    layout->setContentsMargins(6, 0, 6, 0);
+    layout->setSpacing(6);
 
+    // The cluster is flat and palette-driven so it reads as one line of the status bar, not as a dialog row: a thin
+    // track with a highlight chunk, hairline colours that survive a light/dark switch, and borderless buttons.
+    root->setStyleSheet(
+        QStringLiteral("QProgressBar { border: 1px solid rgba(127, 127, 127, 70); border-radius: 5px;"
+                       " background: rgba(127, 127, 127, 30); text-align: center; }"
+                       "QProgressBar::chunk { border-radius: 4px; background-color: palette(highlight); }"
+                       "QPushButton { border: none; padding: 0px 4px; }"
+                       "QPushButton:hover { background-color: rgba(127, 127, 127, 40); border-radius: 4px; }")
+        );
+
+    // THE CONTROLS COME FIRST AND THE MESSAGE LAST: bar, cancel, badge are fixed-width, so the only element whose size
+    // changes - the stage text - sits after all of them and nothing moves when it does. A message in the middle pushed
+    // the cancel button right and left on every stage change; a control must not move under the pointer. The bar's own
+    // text is the percentage alone, so the message is never repeated inside it.
     data->bar = new QProgressBar(root);
+    data->bar->setObjectName(QStringLiteral("progressBar"));
     data->bar->setRange(0, 1000);
-    data->bar->setFixedWidth(160);
+    data->bar->setFixedWidth(110);
+    data->bar->setFixedHeight(16);
     data->bar->setTextVisible(false);
     layout->addWidget(data->bar);
 
-    data->chain_label = new QLabel(root);
-    data->chain_label->setVisible(false);
-    layout->addWidget(data->chain_label);
+    // A flat "×" with the translated tooltip instead of a text button: it is the same glyph the tab strip and the
+    // config window use for their close affordances, it is language-neutral (the English "Cancel" was the longest
+    // text in the cluster) and it keeps the control a fixed, small width.
+    data->cancel = new QPushButton(QStringLiteral("×"), root);
+    data->cancel->setObjectName(QStringLiteral("progressCancel"));
+    data->cancel->setToolTip(translate("appfw", "Cancel"));
+    data->cancel->setAccessibleName(translate("appfw", "Cancel"));
+    data->cancel->setFlat(true);
+    data->cancel->setCursor(Qt::PointingHandCursor);
+    data->cancel->setFixedSize(20, 18);
+    QFont glyph = data->cancel->font();
+    glyph.setPointSizeF(glyph.pointSizeF() + 1.5);
+    data->cancel->setFont(glyph);
+    layout->addWidget(data->cancel);
 
     data->background_button = new QPushButton(root);
     data->background_button->setObjectName(QStringLiteral("progressBackground"));
@@ -119,10 +182,11 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     data->background_button->setCursor(Qt::PointingHandCursor);
     layout->addWidget(data->background_button);
 
-    data->cancel = new QPushButton(QStringLiteral("Cancel"), root);
-    data->cancel->setObjectName(QStringLiteral("progressCancel"));
-    data->cancel->setFixedHeight(data->bar->sizeHint().height());
-    layout->addWidget(data->cancel);
+    data->stage_label = new QLabel(root);
+    data->stage_label->setObjectName(QStringLiteral("progressLabel"));
+    data->stage_label->setMaximumWidth(kStageTextWidthPx);
+    data->stage_label->setVisible(false);
+    layout->addWidget(data->stage_label);
 
     // The wrapper is not a QObject, so signal contexts use the native widget.
     // The cancel button stops the foreground operation only.
@@ -167,87 +231,84 @@ void ProgressPresenter::refresh()
 {
     using namespace std::chrono;
 
-    auto* const data  = dptr();
-    const auto  now   = steady_clock::now();
-    const auto  chain = vn::appfw::ProgressHost::foregroundSnapshots();
-    // 后台宿主 = 活跃宿主中不在前台栈里的（真正并行的任务）。
-    const auto        active   = vn::appfw::ProgressHost::activeHostCount();
-    const std::size_t bg_count = active >= chain.size() ? active - chain.size() : 0;
+    auto* const data = dptr();
+    const auto  now  = steady_clock::now();
 
-    // Track the current foreground (top of stack) by identity; reset per-host state on change. When a
-    // nested child takes over the bar, keep it visible instead of flickering. The identity, not a pointer,
-    // is what survives the operation destroying its host on another thread.
+    // ONE registry answer: the foreground chain and the hosts beside it, sampled under one lock. Asking twice would let
+    // a host that registered between the calls be counted as background while it is already on the stack (2.2).
+    const vn::appfw::ProgressHost::View view     = vn::appfw::ProgressHost::currentView();
+    const std::vector<vn::appfw::ProgressHost::Snapshot>& chain = view.foreground;
+
+    // The owner of the bar, and since when it has been showing: a NEW owner starts with no progress reported and gets
+    // its own show delay. The identity, not a pointer, is what survives the operation destroying its host on another
+    // thread; a nested child taking over keeps the bar visible, so nesting does not make it blink.
     const std::uint64_t foreground_id = chain.empty() ? 0 : chain.back().id;
     if (foreground_id != data->foreground_id) {
-        data->foreground_id = foreground_id;
-        if (foreground_id != 0) {
-            data->foreground_cancel = chain.back().cancelSource;
-            data->host_seen_at      = now;
-            data->progress_seen     = false;
+        data->foreground_id     = foreground_id;
+        data->foreground_cancel = chain.empty() ? std::stop_source{} : chain.back().cancelSource;
+        if (chain.empty()) {
+            data->bar_visible = false;
+        }
+        else if (!data->bar_visible) {
+            data->host_seen_at = now;
+        }
+    }
+
+    if (!chain.empty() && !data->bar_visible && duration_cast<milliseconds>(now - data->host_seen_at).count() >= kShowDelayMs) {
+        data->bar_visible = true;
+    }
+    const bool bar_shown = data->bar_visible && !chain.empty();
+
+    // APPLY THE WHOLE PRESENTATION, every refresh. Writing only the fields that "changed" is what lets a value from the
+    // previous operation survive into this one (the bar showing the last 100 %, a message without its bar, a cancel
+    // button for a background-only cluster); the widget state here is a function of the view and the show gate, never a
+    // memory. Hidden fields are written too, so nothing stale is left behind for the next appearance.
+    data->bar->setVisible(bar_shown);
+    data->cancel->setVisible(bar_shown);
+    data->stage_label->setVisible(bar_shown);
+    if (bar_shown) {
+        const auto& fg = chain.back();
+
+        // The message is the only element that may change width, and it sits after every control; eliding keeps the
+        // cluster compact, and the tooltip keeps the full text readable.
+        const QString stage = stageText(chain);
+        const QString shown = QFontMetrics(data->stage_label->font()).elidedText(stage, Qt::ElideMiddle, kStageTextWidthPx);
+        data->stage_label->setText(shown);
+        data->stage_label->setToolTip(shown == stage ? QString() : stage);
+
+        // Determinate exactly while the host reports progress: `position == 0` is the ONE rule the task list draws by
+        // as well (appfw-progress.md N5). A remembered "has reported" flag would keep a determinate 0 % after the same
+        // host restarted its scale - the state that means "busy" again.
+        if (fg.position > 0.0) {
+            data->bar->setRange(0, 1000);
+            data->bar->setValue(static_cast<int>(fg.position * 1000));
+            data->bar->setTextVisible(true);
+            // The percentage alone: the stage message is the label right after the bar, so the bar never repeats it.
+            data->bar->setFormat(QStringLiteral("%p%"));
         }
         else {
-            data->foreground_cancel = std::stop_source{};
-            data->bar_visible       = false;
+            // No progress reported yet: show an indeterminate busy bar.
+            data->bar->setRange(0, 0);
+            data->bar->setTextVisible(false);
         }
+    }
+    else {
+        data->stage_label->clear();
+        data->stage_label->setToolTip(QString());
+        data->bar->setRange(0, 0);
+        data->bar->setValue(0);
+        data->bar->setTextVisible(false);
     }
 
-    // Foreground main bar (innermost LongRunning command).
-    if (!chain.empty()) {
-        const auto& fg = chain.back();
-        if (fg.position > 0.0) {
-            data->progress_seen = true;
-        }
-        if (!data->bar_visible) {
-            const auto elapsed = duration_cast<milliseconds>(now - data->host_seen_at).count();
-            if (elapsed >= kShowDelayMs) {
-                data->bar_visible = true;
-            }
-        }
-        if (data->bar_visible) {
-            if (data->progress_seen) {
-                data->bar->setRange(0, 1000);
-                data->bar->setValue(static_cast<int>(fg.position * 1000));
-                data->bar->setTextVisible(true);
-                if (fg.label.empty()) {
-                    data->bar->setFormat(QStringLiteral("%p%"));
-                }
-                else {
-                    data->bar->setFormat(Convert::toQString(fg.label) + QStringLiteral(" %p%"));
-                }
-            }
-            else {
-                // No progress reported yet: show an indeterminate busy bar.
-                data->bar->setRange(0, 0);
-                data->bar->setTextVisible(false);
-            }
-        }
-    }
-
-    // Chain breadcrumb (only meaningful while a nested child is running).
-    const bool has_chain = chain.size() > 1;
-    data->chain_label->setVisible(has_chain);
-    if (has_chain) {
-        QString text;
-        for (const auto& host : chain) {
-            if (!text.isEmpty()) {
-                text += QStringLiteral(" \u25B8 ");
-            }
-            QString name = Convert::toQString(host.label);
-            text += name.isEmpty() ? QStringLiteral("\u2026") : name;
-        }
-        data->chain_label->setText(text);
-    }
-
-    // Background activity badge (parallel tasks running alongside).
-    const bool has_bg = bg_count > 0;
-    data->background_button->setVisible(has_bg);
-    if (has_bg) {
-        data->background_button->setText(translate("appfw", "Background %1").arg(static_cast<int>(bg_count)));
-    }
+    // Background activity badge (parallel tasks running alongside). Its count comes from the same view as the chain.
+    const std::size_t bg_count    = view.backgroundCount();
+    const bool        badge_shown = bg_count > 0;
+    data->background_button->setVisible(badge_shown);
+    data->background_button->setText(badge_shown ? translate("appfw", "Background %1").arg(static_cast<int>(bg_count)) : QString());
 
     // Overall visibility: foreground bar past the threshold, or background
     // activity; hide shortly after everything drains.
-    const bool want_show = data->bar_visible || has_bg;
+    const bool want_show = bar_shown || badge_shown;
     if (want_show) {
         data->hide_pending = false;
         setVisible(true);

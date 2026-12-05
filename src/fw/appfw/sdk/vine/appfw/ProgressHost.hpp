@@ -80,6 +80,47 @@ class VN_APPFW_API ProgressHost {
         std::stop_source cancelSource;
     };
 
+    /**
+     * @brief One registry answer: the foreground chain and every active host, sampled together.
+     *
+     * @details
+     * - Both lists come from ONE lock acquisition, so a host cannot be counted as "background" by a read that
+     *   happened before it joined the stack: the split `active - foreground` is a fact of one instant.
+     * - `foreground` is outermost first (the stack); `active` is registration order (the task list's order). Both hold
+     *   value copies, so the caller may draw after the hosts are gone.
+     * - `backgroundCount()` is derived here rather than by each presenter: "operations running beside the foreground
+     *   chain" is one rule, and the status bar's badge and the task list's role column ask the same question.
+     *
+     * @note A presenter takes this once per refresh instead of calling foregroundSnapshots() and activeHostCount()
+     *       separately - the two would answer from two different instants.
+     */
+    struct View {
+        /// The foreground stack, outermost first; empty when nothing owns the bar.
+        std::vector<Snapshot> foreground;
+        /// Every active host, in registration order.
+        std::vector<Snapshot> active;
+
+        /**
+         * @brief Hosts running beside the foreground chain (the badge's count).
+         *
+         * @return active.size() - foreground.size(), never negative.
+         */
+        [[nodiscard]] std::size_t backgroundCount() const noexcept
+        {
+            return active.size() >= foreground.size() ? active.size() - foreground.size() : 0;
+        }
+    };
+
+    /**
+     * @brief Returns one consistent view of the whole registry.
+     *
+     * This is the observer's single read: the foreground chain and every active host, sampled under one lock, so a
+     * presenter's "who drives the bar" and "how many run beside it" cannot disagree.
+     *
+     * @return The foreground chain and every active host, sampled together.
+     */
+    static View currentView();
+
   public:
     /**
      * @brief Constructs a background host owning its own cancellation source.
@@ -186,7 +227,8 @@ class VN_APPFW_API ProgressHost {
      * operations themselves (or a test holding the registry still) may use.
      *
      * @note Order is registration order, not stack order: a presenter that marks the foreground chain asks
-     *       foregroundSnapshots() and matches the ids it reports.
+     *       foregroundSnapshots() and matches the ids it reports. A presenter that needs BOTH this list and the
+     *       chain takes currentView() once, so the two lists belong to the same instant.
      *
      * @return One snapshot per active host; empty when nothing is running.
      */
@@ -195,8 +237,8 @@ class VN_APPFW_API ProgressHost {
     /**
      * @brief Returns how many hosts are registered, foreground and background together.
      *
-     * A presenter derives "operations running beside the foreground chain" from this count and the size of
-     * foregroundSnapshots().
+     * @note Prefer `currentView().backgroundCount()` when the answer is "hosts beside the foreground chain": counting
+     *       here and reading foregroundSnapshots() separately would sample two instants.
      *
      * @return The number of active hosts.
      */
@@ -320,14 +362,18 @@ class VN_APPFW_API ProgressHost {
     progress::ProgressRange range();
 
     /**
-     * @brief Creates the top-level scope covering the whole [0, 1] scale.
+     * @brief Creates the top-level scope covering the whole [0, 1] scale, and names the stage it starts.
      *
-     * Preferred over range(): it hides the one-shot ProgressRange entirely, so
-     * the operation cannot trip over its move-only semantics. The returned
-     * scope maps its local [0, max] range onto the global scale; nest further
-     * scopes inside it for sub-stages.
+     * @details
+     * - Preferred over range(): it hides the one-shot ProgressRange entirely, so
+     *   the operation cannot trip over its move-only semantics. The returned
+     *   scope maps its local [0, max] range onto the global scale; nest further
+     *   scopes inside it for sub-stages.
+     * - A non-empty name is also written as the host's stage label, because that is the fact every presenter draws.
+     *   Passing it only to the scope would name something no consumer reads.
+     * - The call resets the scale: use one top-level scope per run, not one beside a range() call.
      *
-     * @param name Stage label.
+     * @param name Stage label; empty leaves the current label alone.
      * @param max Local range length.
      * @return The operation's top-level progress scope.
      */

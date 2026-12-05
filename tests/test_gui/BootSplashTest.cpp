@@ -122,6 +122,27 @@ TEST(StartupProgressTest, StageWithoutTotalIsIndeterminate)
     EXPECT_FALSE(boot.fraction().has_value());
 }
 
+// An uncountable stage is "busy", and busy means position 0 - the rule every presenter draws by. A stage that begins
+// after a counted one must go back to zero, or the status bar keeps that stage's finished 100 % while the boot runs on.
+TEST(StartupProgressTest, AnUncountedStageAfterACountedOneGoesBackToBusy)
+{
+    StartupProgress boot;
+
+    boot.stage(u8"正在加载插件", 2);
+    boot.setDone(2);
+    ASSERT_NE(ProgressHost::current(), nullptr);
+    EXPECT_NEAR(ProgressHost::current()->indicator().position(), 1.0, 1e-9);
+
+    boot.stage(u8"正在准备主窗口");
+    ASSERT_NE(ProgressHost::current(), nullptr);
+    EXPECT_NEAR(ProgressHost::current()->indicator().position(), 0.0, 1e-9) << "不可计数阶段回到“没有进度”";
+    EXPECT_FALSE(boot.fraction().has_value());
+
+    // The end of the boot is still a visible completion, not a silent stop at zero.
+    boot.complete();
+    EXPECT_NEAR(ProgressHost::current()->indicator().position(), 1.0, 1e-9);
+}
+
 TEST(BootSplashTest, ShowsReportedStageAndKeepsItsIndicatorTurning)
 {
     StartupProgress boot;

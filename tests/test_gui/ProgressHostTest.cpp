@@ -39,6 +39,24 @@ TEST(ProgressHostTest, HostBecomesActiveAndClears)
     EXPECT_FALSE(ProgressHost::isActive());
 }
 
+// 一次取样回答两个问题：谁在前台、旁边还有几个。两个列表来自同一把锁，后台数不会是“两次读之间注册”的产物。
+TEST(ProgressHostTest, ViewAnswersTheChainAndTheBackgroundCountTogether)
+{
+    ProgressHost background(std::stop_source{}, u8"Background work");
+    ProgressHost foreground(std::stop_source{}, u8"Foreground work");
+    foreground.setForeground(true);
+
+    const ProgressHost::View view = ProgressHost::currentView();
+    ASSERT_EQ(view.foreground.size(), 1u);
+    EXPECT_EQ(view.foreground.front().id, ProgressHost::currentSnapshot()->id);
+    EXPECT_EQ(view.active.size(), 2u) << "两个宿主都被列出";
+    EXPECT_EQ(view.backgroundCount(), 1u) << "只有链外的那一个是后台";
+
+    // 已有的单列表查询与同一个视图一致。
+    EXPECT_EQ(ProgressHost::activeSnapshots().size(), view.active.size());
+    EXPECT_EQ(ProgressHost::foregroundSnapshots().size(), view.foreground.size());
+}
+
 // 观察者拿到的是值：宿主在别的线程销毁后，快照仍然可读，其中的取消状态也仍然可用。
 TEST(ProgressHostTest, SnapshotIsAValueThatOutlivesItsHost)
 {
@@ -155,6 +173,33 @@ TEST(ProgressHostTest, ScopeHelperReportsProgress)
     }
     // 顶层 scope 销毁后推进到结尾。
     EXPECT_NEAR(host.indicator().position(), 1.0, 1e-9);
+}
+
+// The name a scope is given must be the stage a presenter draws: the scope's own name has no reader, so the helper
+// writes it through the host label instead of leaving the parameter inert (appfw-progress.md 4.1).
+TEST(ProgressHostTest, ScopeHelperNamesTheStageItStarts)
+{
+    ProgressHost host;
+    host.setForeground(true);
+
+    auto scope = host.scope(u8"Exporting", 4);
+    EXPECT_EQ(host.label(), u8"Exporting");
+
+    const auto snapshot = ProgressHost::currentSnapshot();
+    ASSERT_TRUE(snapshot.has_value());
+    EXPECT_EQ(snapshot->label, vn::String(u8"Exporting"));
+}
+
+// An anonymous scope (the default argument) is a progress handle, not a label command: it must not erase the stage an
+// operation already set.
+TEST(ProgressHostTest, ScopeWithoutANameLeavesTheStageAlone)
+{
+    ProgressHost host;
+    host.setForeground(true);
+    host.setLabel(u8"Reading");
+
+    auto scope = host.scope(vn::String{}, 4);
+    EXPECT_EQ(host.label(), u8"Reading");
 }
 
 TEST(ProgressHostTest, RangeIsActiveOnceOnly)

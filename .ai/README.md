@@ -61,6 +61,7 @@ related documents**.
 - `appfw-ribbon.md` — Ribbon identity/roles/placement: id, role, placement, the drop zone and order resolution, plus the `RibbonComboBox` value-picker control.
 - `appfw-command-binding.md` — a command entry's display state: enabled / target requirements / tooltip description / checked provider.
 - `appfw-backstage.md` — the application-button event, menu versus Backstage, the top-level overlay window and page navigation.
+- `appfw-status-bar.md` — the status bar as a framework surface: two item zones (left message area, right indicators), the borrow/return ownership contract, the progress cluster as an ordinary left-side item, and the cluster's control-first layout (bar, cancel, badge, elided message) with flat palette styling.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
 - `appfw-app-hosts.md` — host profiles (kind + capabilities), plugin state/order, shared vs product plugin domains, command requirements and availability, product plugin policy, the CLI host leaf, and the product/app-target contract.
 - `apps-product-template.md` — the installed product's composition: one `AppConfig` declaration, the standard GUI/console boot in `src/apps/common`, the product library, the content plugin, shell contributions by id/role, capability guards, the three test seams and the F10 conformance checklist; MeshStudio is the reference implementation.

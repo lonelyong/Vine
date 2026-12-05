@@ -85,7 +85,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 2.9 The busy fact is the manager's, and the item and the gate read one answer (G1, G4)
 
-- What: while a top-level `LongRunning` command holds the foreground slot, `CommandManager::commandAvailability()` answers unavailable for a command that declares a document target (never for `Exclusive`), after the declared requirements so "no document open" keeps its reason. The manager fires `availabilityChanged` once when the slot is claimed and once when it is released; every bound item re-asks, so the grey and the dispatch refusal are the same answer at the same instant.
+- What: while a top-level `LongRunning` command holds the foreground slot, `CommandManager::commandAvailability()` answers unavailable for a command that declares a document target (never for `Exclusive`), after the declared requirements so "no document open" keeps its reason. The manager fires `availabilityChanged` once when the slot is claimed and once when it is released, and once when a foreground host no command chain explains (the startup sink, an embedder's host) arrives or leaves - the shell's catalogue is built during the boot, so that last announcement is what lets an item made then recover; every bound item re-asks, so the grey and the dispatch refusal are the same answer at the same instant.
 - Why: an item that stays enabled while the gate would refuse it is the lie this page exists to remove; a second busy flag in the item (or a second timer) would drift from the gate (`G1`).
 - Boundary: the binding changes nothing - it already subscribes to `availabilityChanged` and calls `commandAvailability()`. A view-only command stays enabled and is admitted; a command created while the task already runs starts greyed from its first `setCommand()` evaluation.
 
@@ -114,7 +114,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | F5 | Every item kind covered | buttons, drop-down items, application menus, Backstage | landed |
 | F6 | A dynamic condition greys before the click | the command's own `availability()` is asked on every refresh, and one notification makes every item re-ask | landed |
 | F7 | A hidden command has no item | the catalogue builder asks the policy before it creates an item; empty groups, tabs and pages are not added | landed |
-| F8 | A busy operation greys exactly what it refuses | `commandAvailability()` includes the busy fact for document-target commands; one `availabilityChanged` at claim and release flips every item in every window | landed |
+| F8 | A busy operation greys exactly what it refuses | `commandAvailability()` includes the busy fact for document-target commands; one `availabilityChanged` at claim and release - and when the ambient host the gate reads comes or goes - flips every item in every window | landed |
 
 ### 3.1.1 F1 The enabled state follows the command
 
@@ -174,7 +174,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 3.1.8 F8 A busy operation greys exactly what it refuses
 
-- **Behaviour**: while a top-level `LongRunning` command holds the foreground slot, a document-target command's item is greyed with the busy reason and its dispatch answers `NotApplicable`; a view-only or file-only command stays enabled and is admitted. The transition is one `availabilityChanged` at slot claim and one at release, marshalled to the application thread; items created during the busy period evaluate once in `setCommand()`.
+- **Behaviour**: while a top-level `LongRunning` command holds the foreground slot, a document-target command's item is greyed with the busy reason and its dispatch answers `NotApplicable`; a view-only or file-only command stays enabled and is admitted. The transition is one `availabilityChanged` at slot claim and one at release - plus one when a foreground host no command chain explains arrives or leaves - marshalled to the application thread; items created during the busy period (the whole catalogue, during the boot) evaluate once in `setCommand()` and re-ask on that announcement.
 - **Constraints** (`C7`, `C8`).
 - **Requirements** (`R7`).
 - **Acceptance** (`T10`, `T11`).
@@ -317,7 +317,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 | T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
 | T9 | a hidden command has no item, and an empty container is not added | `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` |
-| T10 | a document command greys at slot claim and recovers at release; a view command stays enabled; an item created during the task starts greyed | the query half of `GuiTest.CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (a document command answers NotApplicable while a document task runs, a command with no document target answers available); `GuiTest.CommandManager_AvailabilityChangedBracketsTheBusyInterval` is the announcement the bound items listen to |
+| T10 | a document command greys at slot claim and recovers at release; a view command stays enabled; an item created during the task starts greyed; an item created while the boot host is current recovers when the boot ends | the query half of `GuiTest.CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (a document command answers NotApplicable while a document task runs, a command with no document target answers available); `GuiTest.CommandManager_AvailabilityChangedBracketsTheBusyInterval` is the announcement the bound items listen to; `GuiTest.CommandItemsRecoverWhenTheBootHostLeavesTheForeground` is the boot half |
 | T11 | an item in another window follows the same busy fact, and a refresh may arrive from another thread | the busy fact is process-global (`CommandManager`), so every binding asks the same manager; the cross-thread path is the existing `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 
 ## 9. Status and Evolution

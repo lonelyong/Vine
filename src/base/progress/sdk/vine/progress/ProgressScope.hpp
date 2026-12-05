@@ -67,10 +67,12 @@ class VN_PROGRESS_API ProgressScope {
      * - The returned range reports the step when it is completed or destroyed, so the statement
      *   `scope.next(1);` reports it immediately: place the call after the work if the bar must not run ahead.
      * - Ignoring the result is the common case and is not an error; the temporary reports on the same line.
+     * - A step that would pass the stage's end is clamped to the remainder: the stage reports exactly what it
+     *   owns and never spends a later stage's share, whatever the caller's count turned out to be.
      *
-     * @param step Local step size, in [0, max].
-     * @return The range covering the step, or an empty range if the scope is inactive or the step does not
-     *         advance the progress.
+     * @param step Local step size, in [0, max]; a larger value reports the remainder only.
+     * @return The range covering the step, or an empty range if the scope is inactive, the stage is already
+     *         complete, or the step does not advance the progress.
      */
     ProgressRange next(double step = 1.0);
 

@@ -45,9 +45,20 @@ ProgressRange ProgressScope::next(double step)
         return ProgressRange();
     }
 
+    // A step is bounded by what the stage still owns. A loop that reports more units than the stage declared - a count
+    // that grew, a total that was an estimate - would otherwise map past global_length_ and spend a later stage's
+    // share, which is how a bar reaches 100 % while work is still running. The overrun is inert: the stage's share is
+    // spent, and further steps report nothing.
+    const double remaining = local_length_ - local_pos_;
+    if (remaining <= kMinLength) {
+        return ProgressRange();
+    }
+
+    const double applied = step < remaining ? step : remaining;
+
     const double current = localToGlobal(local_pos_);
-    const double next    = localToGlobal(local_pos_ + step);
-    local_pos_ += step;
+    local_pos_ += applied;
+    const double next = localToGlobal(local_pos_);
 
     const double delta = next - current;
     if (delta <= 0.0) {

@@ -27,11 +27,31 @@ struct StartupProgress::Impl {
     /// The current counted stage; empty while the current stage is indeterminate.
     std::unique_ptr<progress::ProgressScope> stage_scope;
 
+    /// Root range of a stage that cannot be counted.
+    ///
+    /// It is held for the stage's whole duration so the scale sits at zero, which is what every presenter draws as
+    /// its busy bar. Without it the bar would keep the previous counted stage's end and read 100 % while the boot is
+    /// still working, and dropping the range at once would complete it (base-progress.md 6.3).
+    std::optional<progress::ProgressRange> root_range;
+
     /// Units already reported for the current stage (reporting thread only).
     double done = 0.0;
 
     /// Whether the current stage is counted; presenters read it from their own thread.
     std::atomic<bool> counted{ false };
+
+    /**
+     * @brief Ends the current stage, reporting whatever it still owes.
+     *
+     * Both handles are destroyed before the next range resets the indicator, so a stale handle can never report
+     * into the next stage (base-progress.md 6.2).
+     */
+    void endStage()
+    {
+        stage_scope.reset();
+        root_range.reset();
+        done = 0.0;
+    }
 };
 
 StartupProgress::StartupProgress()
@@ -79,11 +99,11 @@ void StartupProgress::requestCancel()
 
 void StartupProgress::stage(const String& name)
 {
-    // Ending the counted stage advances the bar to its end, which the presenters then hide behind a busy bar until the
-    // next counted stage starts over.
-    d->stage_scope.reset();
-    d->done = 0.0;
+    // Ending the counted stage advances the bar to its end; holding a root range for this stage then takes the scale
+    // back to zero, so the presenters show their busy bar instead of the finished stage's 100 %.
+    d->endStage();
     d->counted.store(false, std::memory_order_release);
+    d->root_range.emplace(d->host.range());
     d->host.setLabel(name);
 }
 
@@ -94,8 +114,8 @@ void StartupProgress::stage(const String& name, double total)
         return;
     }
 
-    d->stage_scope.reset();
-    d->done = 0.0;
+    // End the previous stage - counted or not - before range() resets, so nothing of it reports into this one.
+    d->endStage();
     d->counted.store(true, std::memory_order_release);
 
     // range() resets the scale, so every counted stage starts at zero: the bar reads as this stage's own progress.
@@ -128,18 +148,14 @@ void StartupProgress::setLabel(const String& text)
 
 void StartupProgress::complete()
 {
-    if (d->stage_scope != nullptr) {
-        // Completing the scope advances the indicator to the end of the stage and notifies.
-        d->stage_scope.reset();
-    }
-    else {
-        // No counted stage to complete: the root range is what fills the bar, and completing it is what tells the
-        // presenters the boot is over (a stage that reported no total would otherwise leave the bar where it was).
-        progress::ProgressRange root = d->host.range();
-        root.complete();
+    if (d->stage_scope == nullptr && !d->root_range.has_value()) {
+        // No stage to complete: the root range is what fills the bar, and completing it is what tells the presenters
+        // the boot is over (a boot that never started a stage would otherwise leave the bar where it was).
+        d->root_range.emplace(d->host.range());
     }
 
-    d->done = 0.0;
+    // Destroying whichever handle the current stage holds advances the indicator to its end and notifies.
+    d->endStage();
     d->counted.store(false, std::memory_order_release);
 }
 

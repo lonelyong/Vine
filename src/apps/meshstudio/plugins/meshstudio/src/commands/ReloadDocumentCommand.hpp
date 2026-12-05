@@ -19,6 +19,11 @@ namespace meshstudio
  *   `NotApplicable` and says so.
  * - It reads first and installs second (`readModelFile()`, then `ModelDocument::adoptSourceModel()`), so a failed
  *   read leaves the model, the dirty flag and the source exactly as they were (`C3`).
+ * - It is `LongRunning`, exactly like `open_mesh`: the read is the slow half, so it runs on a worker while the bar
+ *   reports and offers cancel, and the model is installed back on the application thread. A loader that reports no
+ *   fraction leaves the bar in its indeterminate (busy) form - the presenter's `position == 0` rule
+ *   (`appfw-progress.md` 2.7) - so a reload is never a silent freeze, and a fast one stays under the bar's
+ *   show delay.
  * - The console and the GUI share this command; the Backstage's Open page carries the one GUI entry bound to it.
  */
 class ReloadDocumentCommand : public vn::appfw::Command
@@ -33,7 +38,7 @@ class ReloadDocumentCommand : public vn::appfw::Command
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::None;
+        return vn::appfw::CommandFlags::LongRunning;
     }
 
     vn::appfw::CommandRequirements requirements() const override;

@@ -429,14 +429,19 @@ void GuiApplication::createWindows(const SplashConfig& splash)
 
     d->main_window = std::make_unique<MainWindow>();
 
-    // Embed the automatic progress bar into the main window's status bar: the framework's startup progress follows that
-    // presenter too, so what the boot reports stays visible for as long as the window is up.
-    // Qt owns the native widget via the status bar; the presenter self-destructs with it (UIElement ownership model).
-    if (auto* status = d->main_window->statusBar()->impl<QStatusBar>()) {
+    // The progress cluster is the framework's first status bar ITEM, on the LEFT zone (the normal area beside the
+    // transient message): that is where a status readout belongs, and a product's own indicators can take the right.
+    // The bar takes the native widget and the presenter releases itself with it (UIElement ownership model), so nothing
+    // is added to the native bar directly.
+    if (auto* status = d->main_window->statusBar()) {
         auto* presenter = new ProgressPresenter();
-        status->addPermanentWidget(static_cast<QWidget*>(presenter->impl()));
-        // Borrowed in the data block: the status bar owns the native widget, and the wrapper destroys itself with it.
-        d->progress_presenter = presenter;
+        if (status->addItem(presenter, StatusBarSide::Left)) {
+            // Borrowed in the data block: the status bar owns the native widget, and the wrapper destroys itself with it.
+            d->progress_presenter = presenter;
+        }
+        else {
+            delete presenter;
+        }
     }
 
     // The view layer. GUI-only by construction: a view is a UIElement, so a headless Application has none, and the

@@ -193,12 +193,13 @@ void TaskListPanel::requestRefresh()
 
 void TaskListPanel::refresh()
 {
-    const std::vector<ProgressHost::Snapshot> active     = ProgressHost::activeSnapshots();
-    const std::vector<ProgressHost::Snapshot> foreground = ProgressHost::foregroundSnapshots();
+    // ONE registry answer (the chain and every active host from the same instant): a row list built from two samples
+    // could classify a host that registered between them as background while it already owns the bar.
+    const ProgressHost::View view       = ProgressHost::currentView();
+    const auto&              active     = view.active;
+    const auto&              foreground = view.foreground;
 
-    // Display order: the foreground chain first (stack order), then every host that is not part of it. The two calls
-    // are separate snapshots, so a host may register between them; the next changed() notification redraws, and a row
-    // that is one notification stale never claims a state the registry does not have (2.6).
+    // Display order: the foreground chain first (stack order), then every host that is not part of it.
     std::vector<ProgressHost::Snapshot> ordered;
     ordered.reserve(active.size());
     std::vector<std::uint64_t> order_ids;
@@ -222,7 +223,7 @@ void TaskListPanel::refresh()
         same_order = rows_[index].id == order_ids[index];
     }
     if (!same_order) {
-        rebuildRows(ordered);
+        rebuildRows(ordered, foreground.size());
     }
 
     // Fill the cells. `ordered` and `rows_` now have the same length and order.
@@ -254,16 +255,16 @@ void TaskListPanel::refresh()
     tree_->setVisible(!rows_.empty());
 }
 
-void TaskListPanel::rebuildRows(const std::vector<ProgressHost::Snapshot>& ordered)
+void TaskListPanel::rebuildRows(const std::vector<ProgressHost::Snapshot>& ordered, std::size_t chain_size)
 {
     tree_->clear();
     rows_.clear();
     rows_.reserve(ordered.size());
 
     // The chain nests through the tree itself (a child row under its parent), so the indentation and the expand arrows
-    // are Qt's, not a padding string the next font or style would misalign.
-    const std::size_t chain_size = ProgressHost::foregroundSnapshots().size();
-    QTreeWidgetItem*  parent     = nullptr;
+    // are Qt's, not a padding string the next font or style would misalign. `chain_size` comes from the same view the
+    // order was built from, so the nesting and the order cannot describe two different registries.
+    QTreeWidgetItem* parent = nullptr;
 
     for (std::size_t index = 0; index < ordered.size(); ++index) {
         auto* item = parent != nullptr && index < chain_size ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);
@@ -281,12 +282,19 @@ void TaskListPanel::rebuildRows(const std::vector<ProgressHost::Snapshot>& order
         tree_->setItemWidget(item, kCancelColumn, cancel);
 
         // Captured by value: the source is shared stop state, so the click stays safe after the snapshot is gone.
-        const std::stop_source source = ordered[index].cancelSource;
-        QObject::connect(cancel, &QPushButton::clicked, tree_, [source] {
+        // The copy is non-const and the lambda is mutable, because a capture copies the variable's type including
+        // its constness, and request_stop() is a non-const member.
+        std::stop_source source = ordered[index].cancelSource;
+        QObject::connect(cancel, &QPushButton::clicked, tree_, [this, root = tree_, source]() mutable {
             if (source.stop_requested()) {
                 return; // Already asked; the row will disappear when the operation unwinds.
             }
             source.request_stop();
+
+            // Redraw on the next event-loop turn, never from inside the click: the refresh may delete this row's own
+            // button, and a sender must not be destroyed while its signal is being delivered. The stop state is
+            // shared, so every row of the chain - not only the clicked one - redraws as "cancel requested".
+            QMetaObject::invokeMethod(root, [this] { refresh(); }, Qt::QueuedConnection);
         });
 
         rows_.push_back(Row{ ordered[index].id, item, bar, cancel });

@@ -89,6 +89,7 @@
 #include <vine/appfw/gui/ProgressPresenter.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
+#include <vine/appfw/gui/StatusBar.hpp>
 #include <vine/appfw/gui/RibbonButton.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
 #include <vine/appfw/gui/RibbonPlacement.hpp>
@@ -134,10 +135,12 @@
 
 #include <QAction>
 #include <QFileDialog>
+#include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QMetaObject>
 #include <QPlainTextEdit>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -1398,6 +1401,54 @@ TEST_F(GuiTest, RibbonItemsFollowTheCommandState)
     cm->unregisterCommand(name);
     EXPECT_FALSE(button->isEnabled());
     EXPECT_TRUE(button->isChecked()) << "勾选态只由 provider 回答";
+}
+
+// 状态栏是框架面：条目按 side 放，逻辑顺序是左侧块在前、右侧块在后；名字是稳定 id；移除把原生控件交还调用方。
+TEST_F(GuiTest, StatusBar_PlacesItemsBySideAndHandsThemBack)
+{
+    auto* bar = wnd->statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    auto* left = new guifw::Control(new QLabel(QStringLiteral("left")));
+    left->setName(u8"test.status.left");
+    auto* right = new guifw::Control(new QLabel(QStringLiteral("right")));
+    right->setName(u8"test.status.right");
+
+    ASSERT_TRUE(bar->addItem(left, guifw::StatusBarSide::Left));
+    ASSERT_TRUE(bar->addItem(right, guifw::StatusBarSide::Right));
+    EXPECT_EQ(bar->numItems(), 2);
+    EXPECT_EQ(bar->itemAt(0), left) << "逻辑顺序：左侧块在前";
+    EXPECT_EQ(bar->itemAt(1), right) << "然后是右侧块";
+    EXPECT_EQ(bar->findItem(u8"test.status.right"), right);
+
+    // side 不只是记录：Left 的原生控件真的排在 Right 的左边。
+    QCoreApplication::processEvents();
+    auto* bar_native = bar->impl<QWidget>();
+    ASSERT_NE(bar_native, nullptr);
+    const int left_x  = left->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x();
+    const int right_x = right->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x();
+    EXPECT_LT(left_x, right_x) << "Left 条目在左侧区，Right 条目在右端";
+
+    // 同一个对象再加一次、或另一个对象拿同样的名字：都拒绝。
+    EXPECT_FALSE(bar->addItem(left, guifw::StatusBarSide::Right));
+    auto* duplicate = new guifw::Control(new QLabel());
+    duplicate->setName(u8"test.status.right");
+    EXPECT_FALSE(bar->addItem(duplicate, guifw::StatusBarSide::Left));
+    delete duplicate;
+
+    // 移除：记录消失，原生控件隐藏并交出（包装对象仍是调用方的）。
+    ASSERT_TRUE(bar->removeItem(right));
+    EXPECT_EQ(bar->numItems(), 1);
+    EXPECT_EQ(bar->findItem(u8"test.status.right"), nullptr);
+    auto* native = right->impl<QWidget>();
+    ASSERT_NE(native, nullptr);
+    EXPECT_EQ(native->parentWidget(), nullptr);
+    EXPECT_FALSE(native->isVisible());
+    delete right;
+
+    ASSERT_TRUE(bar->removeItem(left));
+    delete left;
+    EXPECT_EQ(bar->numItems(), 0);
 }
 
 // NeedsDocument / NeedsView 是对**派发目标**的要求：目标没了，条目就灰显（但那不是持久化禁用）。
@@ -5024,6 +5075,106 @@ TEST(ProgressPresenterTest, ShowsBarForActiveHostAndHidesAfter)
     EXPECT_FALSE(presenter.isVisible());
 }
 
+// 进度集群的阅读顺序：进度条在前、消息紧跟其后；进度条不能太长，条内只放百分比。
+TEST(ProgressPresenterTest, PutsTheStageAfterTheBar)
+{
+    guifw::ProgressPresenter presenter;
+    auto*                    root   = presenter.impl<QWidget>();
+    auto*                    layout = root->layout();
+    ASSERT_NE(layout, nullptr);
+
+    vn::appfw::ProgressHost host(std::stop_source{}, u8"Reloading");
+    host.setForeground(true);
+    host.setLabel(u8"Reading the file");
+    auto scope = host.scope(u8"Reading the file", 10);
+    scope.next(5);
+
+    pumpEventsFor(500); // 过了显示阈值（400 ms）
+
+    auto* label  = root->findChild<QLabel*>(QStringLiteral("progressLabel"));
+    auto* bar    = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    auto* cancel = root->findChild<QPushButton*>(QStringLiteral("progressCancel"));
+    ASSERT_NE(label, nullptr);
+    ASSERT_NE(bar, nullptr);
+    ASSERT_NE(cancel, nullptr);
+    EXPECT_TRUE(label->isVisible());
+    EXPECT_TRUE(bar->isVisible()) << "条和消息一起出现";
+    EXPECT_EQ(label->text(), QStringLiteral("Reading the file"));
+    EXPECT_LT(layout->indexOf(bar), layout->indexOf(label)) << "进度条在前，消息在它后面";
+    EXPECT_LT(layout->indexOf(cancel), layout->indexOf(label)) << "控件都在消息之前";
+    EXPECT_LE(bar->width(), 120) << "进度条不该那么长";
+    EXPECT_EQ(bar->format(), QStringLiteral("%p%")) << "条内只放百分比";
+
+    // 消息是唯一会变宽的元素，而且排在所有控件之后：长度变化不得移动取消按钮。
+    const int cancel_x = cancel->x();
+    host.setLabel(u8"A much longer stage name that used to push the cancel button far to the right");
+    pumpEventsFor(50);
+    EXPECT_EQ(cancel->x(), cancel_x) << "取消按钮不随消息长度移动";
+    EXPECT_LE(label->width(), 260) << "消息超过上限就省略";
+}
+
+// 结束或换任务时条要复位：根控件在隐藏延迟里还可见，下一次开始若停在 100% 就是上一次的残留。
+TEST(ProgressPresenterTest, ClearsTheBarWhenTheForegroundOperationChanges)
+{
+    guifw::ProgressPresenter presenter;
+    auto*                    root = presenter.impl<QWidget>();
+    auto*                    bar  = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    ASSERT_NE(bar, nullptr);
+
+    {
+        vn::appfw::ProgressHost host;
+        host.setForeground(true);
+        auto scope = host.scope(u8"Work", 10);
+        scope.next(10);
+        pumpEventsFor(500); // 过了显示阈值，条走到终点
+        EXPECT_EQ(bar->maximum(), 1000);
+        EXPECT_EQ(bar->value(), 1000);
+    }
+
+    // 前台宿主结束：条立刻收起，不留一条没有消息的残影（根控件还要等隐藏延迟）。
+    pumpEventsFor(50);
+    EXPECT_FALSE(bar->isVisible()) << "结束时收起进度条";
+
+    // 紧接着开始的下一次操作：显示延迟内条和消息都不出现，也不带上一次的终点。
+    {
+        vn::appfw::ProgressHost next;
+        next.setForeground(true);
+        pumpEventsFor(50); // 还在显示延迟内
+        EXPECT_FALSE(bar->isVisible()) << "条与消息一起等过显示延迟";
+        EXPECT_EQ(bar->maximum(), 0) << "新宿主从“没有进度”开始";
+        EXPECT_EQ(bar->value(), 0);
+    }
+}
+
+// 同一个宿主重新开始一段（位置回到 0）：条必须回到“没有进度”的忙碌态。曾经用一枚“已上报”记忆位，重开后
+// 仍画成 0% 的确定条——和任务列表的规则（position == 0 即忙碌）以及 N5 不一致。
+TEST(ProgressPresenterTest, AHostThatStartsANewScaleShowsBusyAgain)
+{
+    guifw::ProgressPresenter presenter;
+    auto*                    root = presenter.impl<QWidget>();
+    auto*                    bar  = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    ASSERT_NE(bar, nullptr);
+
+    vn::appfw::ProgressHost host;
+    host.setForeground(true);
+    {
+        auto scope = host.scope(u8"Loading", 10);
+        scope.next(10);
+        pumpEventsFor(500);
+        ASSERT_TRUE(bar->isVisible());
+        EXPECT_EQ(bar->maximum(), 1000);
+        EXPECT_EQ(bar->value(), 1000);
+    }
+
+    {
+        auto scope = host.scope(u8"Preparing", 10);
+        pumpEventsFor(50);
+        ASSERT_TRUE(bar->isVisible()) << "同一宿主换阶段，条不重新等显示延迟";
+        EXPECT_EQ(bar->maximum(), 0) << "position == 0 读作“还没有进度”";
+        EXPECT_FALSE(bar->isTextVisible());
+    }
+}
+
 // 无 GUI 时的进度消费者：ConsoleUserIO 用它把 LongRunning 命令的进度打到控制台。
 // 这里手动调 poll()，所以既不依赖计时器也不依赖事件循环，节流规则可确定性断言。
 TEST(ConsoleProgressReporterTest, WritesThrottledLinesWhileAForegroundOperationRuns)
@@ -5070,6 +5221,39 @@ TEST(ConsoleProgressReporterTest, WritesThrottledLinesWhileAForegroundOperationR
     reporter.poll();
     ASSERT_EQ(lines.size(), 4u);
     EXPECT_NE(lines[3].find(u8"已结束"), vn::String::npos);
+}
+
+// 同一个宿主开始新的一段（位置回到 0）时，控制台必须重新报一次。“只等涨到 +5% 才报”的规则在位置回退后永远等不到，
+// 启动的多阶段（一个计数阶段之后又是计数阶段）会静默到结束。
+TEST(ConsoleProgressReporterTest, ReportsAScaleThatRestarts)
+{
+    std::vector<vn::String>                     lines;
+    vn::appfw::ConsoleProgressReporter::Options options;
+    options.interval     = std::chrono::milliseconds(0);
+    options.show_delay   = std::chrono::milliseconds(0);
+    options.step_percent = 10;
+
+    vn::appfw::ConsoleProgressReporter reporter([&lines](const vn::String& line) { lines.push_back(line); }, options);
+
+    vn::appfw::ProgressHost host;
+    host.setForeground(true);
+
+    {
+        auto scope = host.scope(u8"加载插件", 100);
+        reporter.poll(); // 首行 0%
+        scope.next(100);
+        reporter.poll(); // 100%
+    }
+    ASSERT_EQ(lines.size(), 2u);
+
+    // 同一宿主、同一阶段文字，重新从 0 开始：这一行不能被“只报增长”的节流吞掉。
+    {
+        auto scope = host.scope(u8"加载插件", 100);
+        reporter.poll();
+    }
+
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_NE(lines.back().find(u8"0%"), vn::String::npos);
 }
 
 // 通知驱动版本：start() 订阅变更，首行在呈现延迟到点后由定时器线程写出（无事件循环也能用），
@@ -5577,6 +5761,9 @@ TEST(ProgressPresenterTest, CancelButtonRequestsStop)
     // 包装类不是 QObject：取消按钮在原生控件上查找。
     auto* cancel = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressCancel"));
     ASSERT_NE(cancel, nullptr);
+    EXPECT_EQ(cancel->text(), QStringLiteral("×")) << "图标按钮，不用文字（英文 Cancel 太长）";
+    EXPECT_FALSE(cancel->toolTip().isEmpty()) << "图标按钮要有 tooltip 说明";
+    EXPECT_LE(cancel->width(), 24) << "定宽，不占文字宽度";
 
     pumpEventsFor(150); // 让 presenter 观察到宿主
     EXPECT_TRUE(presenter.isBusy());
@@ -5597,8 +5784,12 @@ TEST(ProgressPresenterTest, BackgroundBadgeReportsItsActivation)
     int  asked      = 0;
     auto connection = presenter.tasksRequested.connect([&asked](guifw::ProgressPresenter&, vn::EventArgs&) { ++asked; });
 
-    auto* badge = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressBackground"));
+    auto* badge  = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressBackground"));
+    auto* bar    = presenter.impl<QWidget>()->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    auto* cancel = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressCancel"));
     ASSERT_NE(badge, nullptr);
+    ASSERT_NE(bar, nullptr);
+    ASSERT_NE(cancel, nullptr);
 
     // No background host: the badge is hidden and has nothing to open.
     EXPECT_FALSE(badge->isVisible());
@@ -5608,6 +5799,8 @@ TEST(ProgressPresenterTest, BackgroundBadgeReportsItsActivation)
         vn::appfw::ProgressHost background(std::stop_source{}, u8"Exporting in the background");
         pumpEventsFor(50);
         EXPECT_TRUE(badge->isVisible());
+        EXPECT_FALSE(bar->isVisible()) << "只有后台任务时不显示主进度条";
+        EXPECT_FALSE(cancel->isVisible()) << "没有前台条时也没有前台取消";
 
         badge->click();
         pumpEventsFor(20);
@@ -7475,6 +7668,41 @@ TEST_F(GuiTest, CommandManager_AvailabilityChangedBracketsTheBusyInterval)
     cm->unregisterCommand(name);
 }
 
+// 门禁的“启动那一半”读的是管理器不创建的事实：一个没有任何命令链解释的前台宿主（启动上报口，或嵌入方包住一段
+// 工作的宿主）。外壳的目录正是在启动期间建起来的 —— 这个宿主离开时若不宣布，启动时做出来的条目会灰显到进程结束。
+TEST_F(GuiTest, CommandItemsRecoverWhenTheBootHostLeavesTheForeground)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"boot_host_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<DummyCommand>(name));
+
+    // 一个前台宿主顶替 StartupProgress 的上报口，且此时没有命令链在跑：这正是门禁的启动那一半。
+    auto boot = std::make_unique<vn::appfw::ProgressHost>();
+    boot->setForeground(true);
+
+    const vn::appfw::CommandContext context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget{});
+    auto*                         item      = new guifw::RibbonAction(); // Backstage 条目就是 RibbonAction
+    item->setCommand(name);
+    EXPECT_FALSE(item->isEnabled()) << "启动期间每一条顶层命令都被拒";
+    EXPECT_FALSE(cm->commandAvailability(name, context).available);
+
+    int  fired      = 0;
+    auto connection = cm->availabilityChanged.connect([&fired](vn::appfw::CommandManager&, vn::EventArgs&) { ++fired; });
+
+    boot.reset(); // 上报口被销毁：前台宿主离开栈（endStartupProgress() 走的就是这一步）
+    EXPECT_EQ(fired, 1) << "启动那一半的变化只宣布一次";
+    EXPECT_TRUE(cm->commandAvailability(name, context).available);
+    EXPECT_TRUE(item->isEnabled()) << "启动时建出来的条目应当恢复，而不是一直灰着";
+
+    connection.disconnect();
+    cm->unregisterCommand(name);
+}
+
 // 命令内部 co_await 异步顶层入口 = 真正新开一条链（Task 惰性 ⇒ 调用时不建链，await 时才建）：
 // 子命令在新链上运行并自己成为前台链，父链被顶下去且结束后不会自动恢复。
 TEST_F(GuiTest, CommandManager_AsyncTopLevelCallInsideCommandOpensNewChain)
@@ -8249,11 +8477,17 @@ const vn::appfw::PluginRegistration* findRegistration(const std::vector<vn::appf
  * @brief Finds a plugin library in the tree the host scans: the shared root, then the product roots one level below it. A plugin's root is the build's fact
  *   (vn_add_plugin PRODUCT), so the lookup follows the tree instead of naming a product in the test - and a plugin that moved roots is still found, which keeps
  *   the skip guard honest (N12).
+ *
+ * Only a shared library counts: a linker by-product with the same stem (`test_plugind.exp` / `.lib` / `.pdb`, or a stale copy of an old build sitting in
+ * the root) would otherwise satisfy the prefix match and be staged as if it were the plugin - which is exactly what made every lifecycle case report "the
+ * library declares no plugin metadata".
  */
 std::filesystem::path findPluginLibrary(const char* stem)
 {
     const auto matches = [stem](const std::filesystem::path& path) {
-        return path.stem().string().rfind(stem, 0) == 0;
+        const std::string extension = path.extension().string();
+        const bool        is_library = extension == ".dll" || extension == ".so" || extension == ".dylib";
+        return is_library && path.stem().string().rfind(stem, 0) == 0;
     };
 
     std::error_code ec;

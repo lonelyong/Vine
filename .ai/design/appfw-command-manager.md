@@ -130,8 +130,13 @@ bypasses the gate; on timeout ⇒ `Failed`, and it never runs alongside an older
 `cancel_generation`, so a waiting take-over winds down with `Cancelled` at its next polling point.
 
 `availabilityChanged` fires **once when the slot is claimed and once when it is released** (outside the manager's
-lock, `N3`), which is what makes every bound item re-ask the busy question in the same instant the gate closes or
-opens (`appfw-command-binding.md` 2.4).
+lock, `N3`), and **once whenever a foreground host no command chain explains arrives or leaves**: that host (the
+startup sink, or an embedder's block of work) is the one gate fact no manager event reports, and the shell's
+catalogue is built during the boot, so without the announcement every item made then would stay greyed for the life
+of the process. The manager observes the process-wide `ProgressHost::changed()`, records the gate answer it sampled
+(`Impl::announceGate()` / `watchAmbientHosts()`) and fires only when the ANSWER moved - a command's own host push and
+pop record the state the claim / release announcement already published and stay silent. Every bound item re-asks
+the busy question in the same instant the gate closes or opens (`appfw-command-binding.md` 2.4).
 
 **No queue.** A refused command is refused, not parked (`D7`).
 
@@ -139,12 +144,6 @@ Known residue: exclusion is "clear the field at start time", not an entry lock; 
 admitted while an Exclusive command that is not `LongRunning` runs can still coexist with it. The refined gate does
 not widen that - a top-level Exclusive does not set `foreground_busy`, exactly as before - and the per-target gate
 that would close it is backlog (`../backlog/appfw-command-manager.md`).
-
-A second residue is the announcement, not the gate: `availabilityChanged` brackets a slot CLAIM, while the command
-half also reads a foreground host the manager did not claim through a `LongRunning` frame (a nested child of a chain
-root that claimed nothing, or a host an embedder creates mid-run). Such a host closes the gate without an
-announcement until the next refresh; no command creates that shape today (`G8`), so its trigger is the first consumer
-that nests a `LongRunning` child under a non-`LongRunning` root (`../backlog/appfw-command-manager.md` B5).
 
 ### 2.4 Thread safety
 
@@ -311,7 +310,8 @@ The system in one table - the four questions a command name can answer, and who 
   admitted iff it does not declare a document target. A non-document `LongRunning` either takes the slot (when free)
   or runs as a background task (when held); a background task never claims `foreground_busy`, never pushes the
   foreground stack (its nested `LongRunning` children included) and is never promoted. A refused command answers
-  `NotApplicable` with the busy reason. The manager fires `availabilityChanged` at claim and release.
+  `NotApplicable` with the busy reason. The manager announces the gate answer at claim and release, and when a
+  foreground host no command chain explains arrives or leaves.
 - **Constraints** (`C10`, `C11`).
 - **Requirements** (`R10`).
 - **Acceptance** (`T10`, `T12`).
@@ -392,7 +392,7 @@ The system in one table - the four questions a command name can answer, and who 
 | R7 | The dialog offers no "unload command". |
 | R8 | `NeedsDocument` / `NeedsView` merge into the effective requirements (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the first missing fact names the refusal reason. |
 | R9 | A hidden command stays registered, listed and executable; an excluded name cannot be reached through an alias; the user's disable preference is independent of both policy lists. |
-| R10 | `commandAvailability()` answers the busy fact for a document-target command (never `Exclusive`) after the declared requirements, so "no document open" keeps its reason; `availabilityChanged` fires at claim and release, outside the manager's lock. |
+| R10 | `commandAvailability()` answers the busy fact for a document-target command (never `Exclusive`) after the declared requirements, so "no document open" keeps its reason; `availabilityChanged` fires at claim and release and when a foreground host no command chain explains arrives or leaves, outside the manager's lock. |
 | R11 | A `LongRunning` body does no heavy synchronous work on the application thread; progress and cancellation are observed on the worker. |
 
 ### 5.3 Invariants (N#)
@@ -500,7 +500,7 @@ The system in one table - the four questions a command name can answer, and who 
 | T9 | the product policy: exclusion (command and alias), hiding, the user preference staying apart, and a name that matched nothing being reported | `CommandPolicyTest.*` (`test_appfw`, including `APolicyNameThatMatchesNothingIsReported` and `ANameInBothListsIsMatchedByItsExclusion`), `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` and `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` (`test_gui`) |
 | T10 | the gate halves: a document command is refused during a document task, a command without a document target is admitted, a non-document `LongRunning` becomes background, a background task never drives the bar, and a nested `LongRunning` child inherits its chain's role | `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld`, `CommandManager_NonDocumentLongRunningRunsAsBackgroundTask`, `CommandManager_NestedLongRunningChildInheritsItsChainsRole` (`test_gui`; the manager cases live there because the fixture provides the `Application` the gate asks) |
 | T11 | the close gate refuses the running task's document and allows another; the answer comes from `isTargetBusy()` | the close-gate half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (the application wires the gate in its constructor); quitting drains via `Application::shutdown()`'s `cancelAllAndWait()`, covered by the shutdown cases |
-| T12 | the availability answer includes the busy fact and fires one `availabilityChanged` at claim and one at release | the query half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld`; `CommandManager_AvailabilityChangedBracketsTheBusyInterval` |
+| T12 | the availability answer includes the busy fact and fires one `availabilityChanged` at claim and one at release; an item built while a foreground host no command chain explains is current recovers when that host leaves | the query half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld`; `CommandManager_AvailabilityChangedBracketsTheBusyInterval`; `CommandItemsRecoverWhenTheBootHostLeavesTheForeground` |
 | T13 | a task body's progress advances while the application thread stays responsive | not automated end to end: the body-under-test is meshstudio's `SimplifyCommand`, which needs the meshstudio plugin loaded, and `test_gui` loads none. The seam it depends on is covered by `MeshOperationsContextTest.*` (`test_meshstudio`), and the host/worker rule by `async-design.md` F4 (`runOn`) |
 
 ## 9. Status and Evolution

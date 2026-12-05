@@ -67,7 +67,10 @@ class VN_APPFW_API StartupProgress {
     /**
      * @brief Begins a stage that cannot be counted.
      *
-     * The bar is shown as busy: what is happening is known, how long it takes is not.
+     * @details
+     * - The bar is shown as busy: what is happening is known, how long it takes is not.
+     * - The scale is reset to zero, so a stage that follows a counted one shows "busy" rather than that stage's
+     *   finished 100 %. The previous stage is ended before the reset, so none of its remainder lands here.
      *
      * @param name Status text, e.g. "正在查找插件".
      */

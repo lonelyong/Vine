@@ -52,7 +52,7 @@ foreground `ProgressHost` of its own, so startup progress is naturally shared by
 ### 2.2 The two kinds of phase
 
 - **A countable phase**, `stage(name, total)`: `setDone()` advances by `done/total` (plugin loading works this way, one share per plugin coming back).
-- **An indeterminate phase**, `stage(name)`: only what is being done is known.
+- **An indeterminate phase**, `stage(name)`: only what is being done is known. It also takes the scale back to zero, so a phase that follows a countable one reads as busy instead of that phase's finished 100 %.
 - **Every countable phase starts at zero** (it is that phase's own fraction), not what is left of the whole startup. A reporter cannot know how long phases it has not
   reached will take; forcing a global percentage either jumps back to 0 at every phase change or makes the application declare a table of weights up front.
 - The splash does not turn a countable phase into a number; the status-bar presenter and the console show them as before.
@@ -84,7 +84,7 @@ foreground `ProgressHost` of its own, so startup progress is naturally shared by
   the splash `repaint()`s on every report.
 - **Constraints** (C2): nothing animates inside a phase; no heartbeat and no interpolation over time.
 - **Requirements** (R2): a phase boundary must always be visible; the status bar, the console and the splash read the same `StartupProgress`.
-- **Acceptance** (T2): `BootSplashTest`'s `statusText()` follows `stage()` / `setLabel()`.
+- **Acceptance** (T2): `BootSplashTest`'s `statusText()` follows `stage()` / `setLabel()`; `StartupProgressTest.AnUncountedStageAfterACountedOneGoesBackToBusy` pins the scale reset.
 - **Caveat** (N2): animating inside a phase would need cutting the session `init()` apart or turning the loop during startup, and both cost more than "phase boundaries are
   visible".
 
@@ -129,7 +129,7 @@ foreground `ProgressHost` of its own, so startup progress is naturally shared by
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `stage(name)` / `stage(name, total)` | start an indeterminate / countable phase | every countable phase starts at zero |
+| `stage(name)` / `stage(name, total)` | start an indeterminate / countable phase | every countable phase starts at zero; an indeterminate one resets the scale to zero (busy) |
 | `setDone(double)` | advance the current phase | the value is absolute, not a delta |
 | `setLabel(String)` | change the status text | used for the per-plugin reports |
 | `fraction()` | `optional<double>` | whether a phase is countable is read from it alone |

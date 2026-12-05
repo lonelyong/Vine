@@ -78,9 +78,10 @@ class TaskListPanel final : public vn::appfw::gui::Control {
     /**
      * @brief Rebuilds the rows in the order the given snapshots are in, because the chain changed shape.
      *
-     * @param ordered Snapshots in display order: the foreground chain first (stack order), then background hosts.
+     * @param ordered    Snapshots in display order: the foreground chain first (stack order), then background hosts.
+     * @param chain_size How many leading rows are the foreground chain; from the same view `ordered` was built from.
      */
-    void rebuildRows(const std::vector<vn::appfw::ProgressHost::Snapshot>& ordered);
+    void rebuildRows(const std::vector<vn::appfw::ProgressHost::Snapshot>& ordered, std::size_t chain_size);
 
     QTreeWidget* tree_           = nullptr;
     QLabel*      empty_hint_     = nullptr;

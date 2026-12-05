@@ -1,14 +1,15 @@
 # Mesh Studio — reloading the current document from its source
 
 > **Status**: implemented
-> **Last verified**: 2026-12-04
+> **Last verified**: 2026-12-05
 > **Scope**: how the product discards a document's edits by reading its source again: the source record the
 > document needs, the one reading rule reload shares with `open_mesh`, what a successful and a failed reload do to
 > the document, and where the action lives in the GUI. It excludes save and undo (`M5`), a prompt before a
 > destructive action, file watching, and importing another document (`M12`).
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `MeshFileOpener.hpp`,
-> `OpenMeshPathCommand.cpp`, `ReloadDocumentCommand.cpp`, `MeshStudioRibbon.cpp`, `MeshStudioBackstage.cpp`,
-> `ModelRenderView.hpp`, `Command.hpp`, `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
+> `OpenMeshPathCommand.cpp`, `ReloadDocumentCommand.cpp`, `WorkerProgress.hpp`, `MeshStudioRibbon.cpp`,
+> `MeshStudioBackstage.cpp`, `ModelRenderView.hpp`, `Command.hpp`,
+> `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
 > **Backlog**: `../backlog/meshstudio.md` (`M5` shares the source record).
 
 ## 1. Overview
@@ -144,6 +145,29 @@ original.**
 - **Boundary**: the GUI entry carries no logic. The refusal reasons (no document, no readable source) are the
   command's and reach the user through the binding and the result.
 
+### 2.7 The read runs on a worker, so the bar reports and Cancel works (G3, G10)
+
+- **What**: `reload_document` declares `CommandFlags::LongRunning`, like `open_mesh`. `execute()` copies the
+  source path on the application thread, hands the READ to `runOnWorker()` (the slow half, with the command's
+  stop token and a stage label naming the file), and installs the model through `adoptSourceModel()` after
+  `MainThreadDispatcher::resumeOnMainThread()`. The run is ONE scale in two stages: the read reports into the worker
+  stage and the install - `adoptSourceModel()`, whose `changed` makes the view rebuild its scene and draw - into the
+  install stage, so the bar reaches 100 % with the picture rather than at the end of the parse (`meshstudio.md` 2.17,
+  `N12`). The fractions `readModelFile()` already reports reach the command's ambient `ProgressHost`, so the status
+  bar shows a real percentage; a loader that reports none leaves
+  the position at zero, which every presenter draws as its indeterminate (scrolling) bar
+  (`appfw-progress.md` 2.7), so a read of an unknown length is visibly busy instead of a frozen window.
+- **Why**: `G3`, `G10`, `G11` - the read is the slow half and it touches no document, so it is what moves off the
+  thread; on the application thread it would stop the loop, and the bar (or its Cancel button) could be served
+  only after the file was already loaded. The presenters already derive "real or indeterminate" from the same
+  answer, so the command contributes a label and the fractions the reader produces - there is no second progress
+  channel to keep in step (`G1`).
+- **Boundary**: the bar belongs to the framework (`appfw-command-manager.md` 2.3, `appfw-progress.md`).
+  `LongRunning` is also the admission role: while a reload runs it holds the foreground slot, and the chain's
+  recorded target makes the document busy, so a second document-target command is refused and the document cannot
+  be closed under the read (`ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`). Cancellation stays
+  cooperative: the stop is honoured before and after the parse, never during it (P5).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -152,6 +176,7 @@ original.**
 | --- | --- | --- | --- |
 | F1 | Reload from the source | `reload_document` re-reads the current document's source and installs the model in the same document; a failure leaves it untouched | implemented |
 | F2 | The document records its source | the file opener stores `DocumentSource{u8"file", <path>}`; the memory opener stores none and no longer claims a source scheme | implemented |
+| F3 | Progress and cancellation | the read runs on a worker and reports into the first stage of one scale, the install (scene rebuild, first frame) into the second; the bar shows the loader's real fraction, or its indeterminate form when none is reported, and Cancel stops the run | implemented |
 
 ### 3.2 F1 Reload from the source
 
@@ -176,6 +201,19 @@ original.**
 - **Requirements**: `R5`.
 - **Acceptance**: `T7`.
 - **Caveats**: `P3`, `P6`.
+
+### 3.4 F3 Progress and cancellation
+
+- **Behaviour**: `reload_document` is `LongRunning`, so the manager builds its ambient host. The read runs on a
+  worker through `runOnWorker()`; the loader's fractions (0.8 read, 0.9 validation, 1.0 normals) move the bar
+  within the worker stage, and with no fraction reported the bar is indeterminate. The install stage then covers
+  `adoptSourceModel()` and the scene rebuild its `changed` triggers, so the bar is still below 100 % while the
+  application thread makes the picture. A stop request that the read observes answers
+  `Cancelled` and installs nothing; a fast reload finishes under the bar's show delay and shows no bar at all.
+- **Constraints**: `C7`, `C8`.
+- **Requirements**: `R6`, `R7`.
+- **Acceptance**: `T8`, `T9`.
+- **Caveats**: `P5`, `P7`.
 
 ## 4. Public Interface
 
@@ -222,6 +260,10 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 - `C5` Recording a source does not change `canClose()` while `save` does not exist.
 - `C6` `adoptSourceModel()` is the only "content from the source" entry: one recount, clean, one `changed`
   trigger; a reload creates no history entry and clears an existing one (`M5`).
+- `C7` `reload_document` is `LongRunning` and does its file read on a worker; only the install touches the
+  document, and it runs on the application thread after `resumeOnMainThread()`.
+- `C8` Progress is reported through `runOnWorker()` into the command's ambient `ProgressHost`; the command owns no
+  bar, no timer and no show delay - "real or indeterminate" is the presenter's one rule.
 
 ### 5.2 Requirements
 
@@ -234,6 +276,10 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 - `R5` A file-opened document's `source()` reports scheme `file` and an address that round-trips to the path the
   opener read; a memory-opened document's source is invalid, and the type's listed `source_schemes` holds `file`
   only.
+- `R6` The read's fraction reaches the status bar; with no fraction reported the bar is the indeterminate form
+  rather than nothing (the application thread is not blocked either way).
+- `R7` A stop request the read observes answers `Cancelled` and leaves the document's model, dirty flag and source
+  unchanged.
 
 ### 5.3 Invariants
 
@@ -282,13 +328,15 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
   `meshstudio-editing.md` `C3`), and the view already clears a selection whose part disappeared. Reload adds no
   second rule; a user who cares re-picks.
 
-### 6.5 P5 A big file blocks the dispatching thread
+### 6.5 P5 The loader cannot be interrupted
 
-- **How it fails**: it does not fail; it freezes the window for as long as the read takes, exactly like
-  `open_mesh`.
-- **How to detect it**: the open and the reload of the same file take the same time.
-- **How to prevent it**: no reload-specific fix. The read moves off the thread in ONE change for both doors (the
-  "fix the cause" rule), when a measurement says it must.
+- **How it fails**: a Cancel clicked during a large read is answered only when `MeshLoader` returns; the result is
+  then discarded. The bar is alive while this happens (the read is on a worker), but the stop itself lands after
+  the parse, not during it.
+- **How to detect it**: cancel a very large load; the command ends `Cancelled`, but only once the file was read.
+- **How to prevent it**: `readModelFile()` checks the token before and after the parse and the caller drops the
+  result (`P5` is the loader's own limit, `meshstudio.md` 2.15). A loader-level interruption seam is that
+  page's work, not a second rule here.
 
 ### 6.6 P6 Recording a source can trap a dirty document
 
@@ -297,6 +345,17 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 - **How to detect it**: edit a file-opened document and close it.
 - **How to prevent it**: `C5` - the source record stays inert until `M5` adds `save` and the close refusal
   together.
+
+### 6.7 P7 A fast reload shows no bar
+
+- **How it fails**: it does not fail; a read that finishes in a few milliseconds stays under the presenter's show
+  delay (400 ms), so nothing appears - the same rule every short command follows (`appfw-progress.md` 2.6). A test
+  that expects a visible bar on a tiny file would be flaky rather than wrong.
+- **How to detect it**: reload a small file and watch the status bar; nothing shows, and the command still
+  finishes `Success`.
+- **How to prevent it**: none is needed, and none may be added here: a bar that flashes for every 50 ms command is
+  noise, and the delay is the presenter's one policy. A read long enough to matter is also long enough to cross
+  it.
 
 ## 7. Rejected Options
 
@@ -320,6 +379,8 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
 | T5 | Reload after `export` to another path still reads the opened path | `MeshStudioTest.ExportDoesNotMoveTheSource` |
 | T6 | The Edit tab's `Document` group carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document), and the Backstage Open page holds `open_mesh` only | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries` |
 | T7 | The file opener records `file` + the path; the memory opener records nothing, and the type lists `file` only | `MeshStudioTest.AFileDocumentRecordsItsSource` |
+| T8 | Reload is `LongRunning` and its read leaves the application thread (the tests drive it through the dispatcher pump, which only completes if the worker's resumption is delivered) | the flags assertion plus `reloadDocument()` in `MeshStudioTest.AReloadedDocumentMatchesTheFileItWasOpenedFrom` (and the other reload cases, which use the same driver) |
+| T9 | A command's scale keeps its install stage below the worker stage, so 100 % is not reported while the application thread is still working | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` (`meshstudio.md` `T28`) |
 
 ## 9. Status and Evolution
 
@@ -331,6 +392,11 @@ records none, `readModelFile()` is the one reading rule `open_mesh` and `reload_
 command-bound reload entry (the Backstage keeps the two pages that choose a file). `ModelDocument::canClose()`
 still accepts every document, so the source record stays inert until `M5`.
 
+Since 2026-12-05 it is `LongRunning` like `open_mesh` (F3): the read runs on a worker while the status bar
+reports the loader's fraction - or scrolls when the loader reports none - and Cancel stops the run, so the
+application thread stays free for the bar, the Cancel click and the task list. The scale has two stages (the read
+and the install), so a large file's bar does not reach 100 % before its scene exists.
+
 ### 9.2 Known gaps and backlog
 
 - `save` and undo (`M5`) read the same source and clear the same dirty flag; `M5` writes back through the source
@@ -338,8 +404,9 @@ still accepts every document, so the source record stays inert until `M5`.
 - No prompt before discarding edits (`D3`): when `M5` adds the close prompt, the one prompt seam is designed there
   and reload reuses it.
 - No file watcher: reload is explicit.
-- The read still runs on the dispatching thread (`P5`), exactly like `open_mesh`; both move together when a
-  measurement says they must.
+- The loader has no interruption seam: both doors (`open_mesh`, `reload_document`) honour a stop before and after
+  the parse, so a cancel during a large read lands late (`P5`). That seam is `meshstudio.md` 2.15's work, shared
+  by both commands.
 
 ### 9.3 Compatibility and migration
 
@@ -349,6 +416,10 @@ unchanged); its callers are the opener and the suites. `readModelFile()` is a ne
 header, and `reload_document` a new command. No framework type changes; no plugin ABI change. One observable
 metadata change: the model type's listed `source_schemes` became `file` only, because the memory opener builds a
 document with no source and `source_scheme` states what the opener puts in `DocumentSource::scheme`.
+
+`reload_document` now declares `CommandFlags::LongRunning`, which is also an admission change: a reload holds the
+foreground slot and makes its target document busy, so a second document-target command is refused while it runs
+and the document cannot be closed under the read (the same rule `open_mesh` follows from the gate, not a new one).
 
 ## 10. References
 

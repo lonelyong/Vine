@@ -2,6 +2,7 @@
 
 #include <exception>
 #include <filesystem>
+#include <utility>
 
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
@@ -82,9 +83,15 @@ vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw
     vn::appfw::ProgressHost* host   = vn::appfw::ProgressHost::current();
     const std::stop_token    cancel = context->stopToken();
 
+    // ONE scale for the whole open, in two stages: the read owns the worker stage, the install below owns the rest.
+    // Without the second band the run hit 100 % when the bytes were parsed and then sat there while this thread built
+    // the scene - on a large model that is the longest part of the open.
+    vn::progress::ProgressScope root       = beginOperationProgress(host, stage_label);
+    vn::progress::ProgressRange read_stage = workerStage(root);
+
     ModelFileRead read;
     try {
-        read = co_await runOnWorker(host, stage_label, cancel, [path](const kit::OperationContext& operation_context) {
+        read = co_await runOnWorker(host, std::move(read_stage), stage_label, cancel, [path](const kit::OperationContext& operation_context) {
             return readModelFile(path, operation_context);
         });
     }
@@ -107,6 +114,11 @@ vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw
     if (read.model == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read.reason);
     }
+
+    // The install stage: creating the document, the page that shows it, the view's scene build and its first frame all
+    // happen inside this block (the host calls the view synchronously), so the bar is not already at 100 % while they
+    // run - and it reaches 100 % with the picture, not before it.
+    vn::progress::ProgressScope installing = installStage(host, root, vn::appfw::translate("meshstudio", "Building the scene"));
 
     // The document door stays the opener: the read already happened (on the worker), and this payload carries its result
     // with the identity `readModelFile()` computed, so no second parse and no second naming rule.

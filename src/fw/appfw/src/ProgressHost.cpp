@@ -174,14 +174,26 @@ std::optional<ProgressHost::Snapshot> ProgressHost::currentSnapshot()
 
 std::vector<ProgressHost::Snapshot> ProgressHost::foregroundSnapshots()
 {
+    return currentView().foreground;
+}
+
+ProgressHost::View ProgressHost::currentView()
+{
     Registry&       value = registry();
     std::lock_guard lock(value.mutex);
-    std::vector<Snapshot> result;
-    result.reserve(value.foreground.size());
+
+    // Both lists from the one critical section: "the chain" and "everything active" belong to the same instant, so the
+    // derived background count cannot be off by a host that registered between two calls.
+    View view;
+    view.foreground.reserve(value.foreground.size());
     for (const ProgressHost* host : value.foreground) {
-        result.push_back(host->snapshotLocked());
+        view.foreground.push_back(host->snapshotLocked());
     }
-    return result;
+    view.active.reserve(value.active.size());
+    for (const ProgressHost* host : value.active) {
+        view.active.push_back(host->snapshotLocked());
+    }
+    return view;
 }
 
 std::size_t ProgressHost::activeHostCount()
@@ -193,14 +205,7 @@ std::size_t ProgressHost::activeHostCount()
 
 std::vector<ProgressHost::Snapshot> ProgressHost::activeSnapshots()
 {
-    Registry&       value = registry();
-    std::lock_guard lock(value.mutex);
-    std::vector<Snapshot> result;
-    result.reserve(value.active.size());
-    for (const ProgressHost* host : value.active) {
-        result.push_back(host->snapshotLocked());
-    }
-    return result;
+    return currentView().active;
 }
 
 std::vector<ProgressHost*> ProgressHost::activeHosts()
@@ -276,6 +281,13 @@ progress::ProgressRange ProgressHost::range()
 
 progress::ProgressScope ProgressHost::scope(const String& name, double max)
 {
+    // The name is the stage a presenter shows, so it goes through the host's label: a scope's own name has no
+    // consumer, and a parameter nothing displays is a parameter that lies (G4). An empty name leaves the label alone,
+    // so scope() with no argument cannot erase the stage an operation already set.
+    if (!name.empty()) {
+        setLabel(name);
+    }
+
     // The root range from range() is consumed by exactly this scope, so the
     // caller never touches the one-shot ProgressRange directly. The progress
     // module below appfw is Qt-free and spells its labels as UTF-8 std::string.

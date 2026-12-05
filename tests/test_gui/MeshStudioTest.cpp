@@ -24,6 +24,8 @@
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/MainThreadDispatcher.hpp>
+#include <vine/appfw/ProgressHost.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/Control.hpp>
@@ -56,6 +58,7 @@
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
 #include "commands/ReloadDocumentCommand.hpp"
+#include "commands/WorkerProgress.hpp"
 
 namespace
 {
@@ -188,12 +191,17 @@ void writeBoxStlFile(const std::filesystem::path& path)
 
 /**
  * @brief 跑 reload_document：目标只给文档，命令的声明也只需要文档。
+ *
+ * reload 是 `LongRunning`：读在工作线程上完成，装回去的那一步投递回应用线程（和 `open_mesh` 同一条规矩）。
+ * 直接 `Task::result()` 会让应用线程既等在任务上、又没人投递它自己的续段，所以用调度器的泵驱动它 ——
+ * 那正是“应用线程上的阻塞式驱动”这个入口存在的理由（MainThreadDispatcher::runToCompletion）。
  */
 vn::appfw::CommandResult reloadDocument(vn::appfw::CommandManager& commands, vn::appfw::Document* document)
 {
     vn::appfw::CommandTarget target;
     target.document = document;
-    return commands.executeCommandAndWait(vn::String(u8"reload_document"), target);
+    return vn::appfw::MainThreadDispatcher::runToCompletion(
+        commands.executeCommandAsync(vn::String(u8"reload_document"), target));
 }
 
 /**
@@ -1543,6 +1551,12 @@ TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
     ASSERT_TRUE(commands.registerCommand<meshstudio::ReloadDocumentCommand>(vn::String(u8"reload_document")));
 
+    // 与 open_mesh 同一形状：慢的一半在工作线程上，状态栏因此显示真实进度；读取器不报分数时就是滚动的忙条
+    // （appfw-progress.md 2.7 的 position == 0 规则）。少了这个标志，整条命令就没有宿主，也就没有进度条。
+    const auto reload_flags = commands.commandFlags(vn::String(u8"reload_document"));
+    ASSERT_TRUE(reload_flags.has_value());
+    EXPECT_TRUE(vn::testFlag(*reload_flags, vn::appfw::CommandFlags::LongRunning));
+
     const auto result = reloadDocument(commands, document);
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
     EXPECT_EQ(changed, 1) << "一个内容事实只广播一次";
@@ -1702,4 +1716,35 @@ TEST(MeshStudioTest, AFileDocumentRecordsItsSource)
     EXPECT_TRUE(saw_model_type);
 
     std::filesystem::remove(path);
+}
+
+// 一条命令的进度是**一个**刻度上的两段：工作线程那段只报到 kWorkerStageShare，剩下的留给应用线程上的安装段
+// （建文档 / 重建场景 / 首帧）—— 于是大模型装场景时条停在 80 %，而不是已经 100 % 却还在忙。
+TEST(MeshStudioTest, ACommandScaleKeepsItsInstallStageBelowTheWorkerStage)
+{
+    vn::appfw::ProgressHost host;
+
+    vn::progress::ProgressScope root = meshstudio::beginOperationProgress(&host, u8"Opening");
+    EXPECT_DOUBLE_EQ(host.indicator().position(), 0.0) << "开一条刻度不是从终点开始";
+
+    {
+        // The worker's band: carved on this thread, consumed where the hop runs.
+        vn::progress::ProgressScope worker(meshstudio::workerStage(root), "Opening", 1.0);
+        EXPECT_DOUBLE_EQ(host.indicator().position(), 0.0);
+    }
+    EXPECT_DOUBLE_EQ(host.indicator().position(), meshstudio::kWorkerStageShare) << "读取段结束只到它自己的末端";
+
+    {
+        vn::progress::ProgressScope install = meshstudio::installStage(&host, root, u8"Building the scene");
+        EXPECT_DOUBLE_EQ(host.indicator().position(), meshstudio::kWorkerStageShare) << "安装段开始时还没到 100 %";
+        EXPECT_EQ(host.label(), vn::String(u8"Building the scene")) << "阶段名同时写在宿主上，观察者读得到";
+    }
+    EXPECT_DOUBLE_EQ(host.indicator().position(), 1.0) << "安装段结束才收满整条刻度";
+
+    // No host (a fixture): the same code path is inert instead of branching around its progress.
+    vn::progress::ProgressScope no_host = meshstudio::beginOperationProgress(nullptr, u8"Opening");
+    vn::progress::ProgressRange  no_work = meshstudio::workerStage(no_host);
+    EXPECT_FALSE(no_work.isActive());
+    vn::progress::ProgressScope no_install = meshstudio::installStage(nullptr, no_host, u8"Building the scene");
+    EXPECT_FALSE(no_install.isActive());
 }

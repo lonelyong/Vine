@@ -77,14 +77,19 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     // The body runs OFF the application thread: this command is LongRunning, and a synchronous algorithm on the
     // application thread would block the event loop, so the bar could not paint and the cancel button could not be
     // clicked (appfw-command-manager.md 2.9). The manager has already built the ambient host; one shared bridge
-    // (runOnWorker) turns the kit's fraction into one ProgressScope and hands over the chain's cancel token.
+    // (runOnWorker) turns the kit's fraction into one stage of the scale and hands over the chain's cancel token.
     vn::appfw::ProgressHost* host        = vn::appfw::ProgressHost::current();
     const std::stop_token    cancel      = context->stopToken();
     const vn::String         stage_label = vn::appfw::translate("meshstudio", "Simplifying");
 
+    // ONE scale, in two stages: the algorithm owns the worker stage and the announcement below (which rebuilds the
+    // view's scene) owns the rest, so a large model does not park the bar at 100 % while that rebuild runs.
+    vn::progress::ProgressScope root          = beginOperationProgress(host, stage_label);
+    vn::progress::ProgressRange compute_stage = workerStage(root);
+
     kit::OperationResult result;
     try {
-        result = co_await runOnWorker(host, stage_label, cancel, [model, options](const kit::OperationContext& operation_context) {
+        result = co_await runOnWorker(host, std::move(compute_stage), stage_label, cancel, [model, options](const kit::OperationContext& operation_context) {
             return kit::simplify(*model, options, operation_context);
         });
     }
@@ -119,8 +124,11 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
     }
 
-    // The operation changed the model in place (on the worker); announce it here, on the application thread, once
-    // (counts, dirty flag, view/panel refresh).
+    // The install stage: the operation changed the model in place (on the worker); announcing it here - on the
+    // application thread, once - is what makes the view rebuild its scene and draw, synchronously, inside this block.
+    vn::progress::ProgressScope installing = installStage(host, root, vn::appfw::translate("meshstudio", "Building the scene"));
+
+    // Counts, dirty flag, view/panel refresh.
     document->commitChange();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }

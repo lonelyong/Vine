@@ -102,6 +102,31 @@ TEST(ProgressIndicatorTest, MoveAssignmentCompletesThePendingPortionFirst)
     EXPECT_NEAR(indicator.position(), 0.6, 1e-9);
 }
 
+// A stage reports exactly the portion it was given: a caller whose count grew past the declared total does not
+// spend the share of a stage that has not run yet (which used to drive the bar to 100 % before that work started).
+TEST(ProgressIndicatorTest, AStageNeverSpendsAnotherStagesShare)
+{
+    ProgressIndicator indicator;
+
+    ProgressScope root = ProgressScope(indicator.start(), "two stages", 2);
+    {
+        ProgressScope over(root.next(1), "over-counted", 4);
+        over.next(1);
+        over.next(1);
+        over.next(10); // far past the stage's end
+        EXPECT_NEAR(indicator.position(), 0.5, 1e-9) << "the stage stops at its own half";
+        over.next(10);
+        EXPECT_NEAR(indicator.position(), 0.5, 1e-9) << "the overrun is inert";
+    }
+
+    // The second stage still owns its half: the bar reaches the end only when that work runs.
+    {
+        ProgressScope second(root.next(1), "second", 4);
+        second.next(4);
+        EXPECT_NEAR(indicator.position(), 1.0, 1e-9);
+    }
+}
+
 TEST(ProgressIndicatorTest, NestedScopesMapOntoTheParentRange)
 {
     ProgressIndicator indicator;

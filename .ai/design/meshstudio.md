@@ -305,8 +305,9 @@ the headless `convert` chain - run the same operations.**
 - **What**: `OperationContext` (in `Operation.hpp`, beside `OperationResult`) is the one run-scoped seam between a
   caller that has progress and cancellation and a kit that must not know appfw: a `std::function<void(double)>`
   progress - the operation's completion in [0, 1], monotonic, best-effort - and a `std::stop_token` cancel, polled
-  between work items and never requested by the kit. A `LongRunning` command takes `ProgressHost::current()`,
-  carves one `ProgressScope`, bridges the fraction and hands `cancelSource().get_token()`; a caller with no host
+  between work items and never requested by the kit. A `LongRunning` command takes `ProgressHost::current()`, starts
+  its one scale (`beginOperationProgress()`), carves the worker stage and the install stage out of it
+  (`WorkerProgress.hpp`, `2.17`), bridges the fraction and hands `cancelSource().get_token()`; a caller with no host
   passes an empty context and the algorithm still runs. `Operation::apply(Model&, const OperationContext&)` is the
   overridable and the free functions gain context overloads, the two-argument forms forwarding, so existing callers
   and tests are untouched.
@@ -326,20 +327,28 @@ the headless `convert` chain - run the same operations.**
   worker (the kit's `loadModel(path, context)` plus the viewer's read rules: the triangle-mesh acceptance and the
   smooth-normal fill), and then resumes on the application thread to create the document. The payload that carries
   the result is `LoadedModelPayload` (`ModelPayload.hpp`): the already-read `Model` plus the identity the read
-  computed (`display_name`, `source`), opened by its own opener. The read reports `[0, 0.8]` for the loader,
-  `0.9` after validation and `1.0` after the normals; the bar shows the stage (`Opening <file>`) and offers
-  Cancel, the task list shows the task's title (the command description).
+  computed (`display_name`, `source`), opened by its own opener. The run is ONE scale with two stages
+  (`WorkerProgress.hpp`): the worker stage owns `kWorkerStageShare` of it - inside that stage the read reports `0.8`
+  for the loader, `0.9` after validation and `1.0` after the normals - and the install stage owns the rest, closing
+  only when the document is created, shown, its scene built and its first frame drawn. Each stage announces its own
+  label (`Opening <file>`, then `Building the scene`); the bar offers Cancel and the task list shows the task's title
+  (the command description).
 - **Why**: `G2`, `G5`, `G7` - the read is the slow half and it touches no application-thread state, so it is what
   moves off the thread; the document, the open set and the events a view subscribes to are application-thread
   state, so they stay on it (`appfw-command-manager.md` 2.9). Splitting it this way makes the bar actually paint:
   a synchronous load on the application thread would keep the event loop from drawing the bar it is reporting
   into. The read rules are NOT duplicated for the worker: `readModelFile()` is the one implementation, shared with
   the file payload's opener and with `reload_document`, and the loaded payload only carries its result (`G1`).
+  `G4` is why the install gets a band of its own: 100 % means the work is done, so the bar must not report it while
+  the scene is still being built on the application thread - before the split a large model's bar reached 100 % and
+  then sat there, which reads as a hang.
 - **Boundary**: `MeshLoader` reads and parses in one call and has no interruption seam, so cancellation is
   observed before the read and again when it returns - a cancel during a large parse lands late, and the result
-  is discarded. `export` stays synchronous (meshio's exporter has the same shape), and `reload_document` still
-  reads on the calling thread (its document is the dispatch target and the busy gate guards it); a progress bar
-  there is the same change applied to a second command, not a different design.
+  is discarded. `export` stays synchronous (meshio's exporter has the same shape). `reload_document` takes the
+  same shape as this command (`meshstudio-reload.md` F3): the same slow half, the same worker hop and the same
+  two-stage scale, which is one design applied twice rather than a second one. `simplify` shares the split too: its
+  algorithm owns the worker stage and `commitChange()` - which rebuilds the view's scene - runs under the install
+  stage, so a command that hops never closes its scale before the application-thread half is done.
 
 ## 3. Features
 
@@ -362,7 +371,7 @@ the headless `convert` chain - run the same operations.**
 | F13 | Merge parts | `merge --scope selection\|model` flattens the selected part or the whole model into one node with one entry per material | in place |
 | F14 | Composable operations | `kit::Operation` and its four concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
 | F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning` | landed |
-| F16 | Opening progress | `open_mesh` reads on a worker and reports `[0, 1]` (loader, validation, normals); the document is created back on the application thread from `LoadedModelPayload` | landed |
+| F16 | Opening progress | `open_mesh` reads on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from `LoadedModelPayload` | landed |
 
 ### 3.2 F1 Console front end
 
@@ -510,25 +519,28 @@ the headless `convert` chain - run the same operations.**
 - **Behaviour**: `simplify` reports its completion through the borrowed `OperationContext` (§2.16) - per mesh,
   weighted by triangle count, and per pass within a mesh - and polls `cancel` between items, stopping early when it
   is requested. `SimplifyCommand` declares `LongRunning`, so the command manager builds the ambient host; the
-  command bridges the kit's fraction onto one `ProgressScope`, hands `cancelSource().get_token()` into the context,
+  command bridges the kit's fraction onto the worker stage of its scale - the install stage covers
+  `commitChange()`, which makes the view rebuild its scene - hands `cancelSource().get_token()` into the context,
   and maps the stop request it reads back to `CommandStatus::Cancelled`. With no host (a fixture) the command runs
   with an empty context.
 - **Constraints**: `C16`.
 - **Requirements**: `R18`.
-- **Acceptance**: `T25`, `T26`.
-- **Caveats**: `N10`.
+- **Acceptance**: `T25`, `T26`, `T28`.
+- **Caveats**: `N10`, `N12`.
 
 ### 3.16 F16 Opening progress
 
 - **Behaviour**: `open_mesh` declares `LongRunning`. Its body runs `readModelFile(path, context)` on a worker and
   creates the document on the application thread after `MainThreadDispatcher::resumeOnMainThread()` - the opener
-  stays the one door into a document, fed by `LoadedModelPayload`. The read reports the loader's completion at
-  `0.8`, validation at `0.9` and the normals at `1.0`; the stage label names the file, and the chain's stop token
-  is handed to the read.
+  stays the one door into a document, fed by `LoadedModelPayload`. The operation is one scale in two stages: the
+  read reports `0.8` / `0.9` / `1.0` of the worker stage (loader, validation, normals), and the install stage closes
+  when the document is shown, the view's scene built and its first frame drawn - so the bar never reports 100 %
+  while the application thread is still making the picture. The stage label names the file for the read and the
+  scene for the install, and the chain's stop token is handed to the read.
 - **Constraints**: `C17`.
 - **Requirements**: `R19`.
-- **Acceptance**: `T27`.
-- **Caveats**: `N11`.
+- **Acceptance**: `T27`, `T28`.
+- **Caveats**: `N11`, `N12`.
 
 ## 4. Public Interface
 
@@ -709,6 +721,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   grid cannot reduce reports no finer granularity than the passes it actually runs.
 - `N11` `MeshLoader` cannot be interrupted: a cancel during a large read is observed when the read returns, and the
   model it produced is discarded rather than kept - "opened" and "cancelled" never leave a half-open document.
+- `N12` A command's install stage is a band of its scale, not a measurement: its share (what is left after
+  `kWorkerStageShare`) is an estimate, and while it runs the application thread is busy, so the bar holds its
+  position instead of animating. 100 % still means the picture exists, never merely that the parse finished.
 
 ## 6. Caveats and Traps
 
@@ -834,7 +849,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T24 | The navigation preference reaches a document view's manipulator: the picture opens in it, a change reaches a live picture at once, and neither dirties the document | `MeshStudioTest.TheNavigationPreferenceReachesTheViewsManipulator` |
 | T25 | `simplify` reports a monotonic fraction that reaches 1.0 and stops early when the context's token is requested | `MeshOperationsContextTest.SimplifyReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.CancellingSimplifyLeavesTheModelUntouched`, `MeshOperationsContextTest.AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel` |
 | T26 | a chain is one monotonic scale across its steps, and normals observe an empty context | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`; the command half is not automated (the plugin is not loaded by `test_gui`) |
-| T27 | reading a model reports its completion, so the open command can compose it into its `[0, 0.8]` band | `MeshOperationsTest.LoadingAModelReportsItsCompletion` (`test_meshstudio`); the command half is not automated for the T26 reason |
+| T27 | reading a model reports its completion, so the open command can give the read the first band of its scale | `MeshOperationsTest.LoadingAModelReportsItsCompletion` (`test_meshstudio`); the command half is not automated for the T26 reason |
+| T28 | one command's scale reserves its install stage: the worker stage closes at `kWorkerStageShare`, the install stage takes the scale to 1.0, and both are inert when there is no host | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` |
 
 ## 9. Status and Evolution
 
@@ -862,7 +878,9 @@ is `LongRunning`, hops to a worker, bridges the kit's fraction onto one `Progres
 reads back to `Cancelled`; the ambient bar and cancel button it reports into are `appfw-progress.md`. Opening a
 model takes the same shape through a different seam (§2.17, F16): the read runs on the worker and reports into the
 bar, and the document is created back on the application thread from `LoadedModelPayload`, so the opener stays the
-only door into a `ModelDocument`.
+only door into a `ModelDocument`. Every command that hops reports into ONE scale with two stages - the worker stage
+and the install stage that covers the application-thread half - so 100 % is reached with the picture, not with the
+parsed bytes (§2.17, `N12`).
 
 ### 9.2 Known gaps
 

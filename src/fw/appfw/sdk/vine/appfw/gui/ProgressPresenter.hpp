@@ -23,9 +23,13 @@ VN_APPFWGUI_NS_BEGIN
  * notification may arrive on any thread, because operations report from wherever they run, and is
  * marshalled to the application thread before a widget is touched.
  *
- * Embed the native widget (impl()) into a status bar, e.g. through
- * QStatusBar::addPermanentWidget(); Qt then owns the native widget and the presenter
- * self-destructs with it (UIElement ownership model).
+ * The cluster reads as one line of the status bar: a slim bar whose own text is the percentage, the cancel control, the
+ * background badge, and the stage message last (the breadcrumb while a nested chain is deeper than one). Only the
+ * message changes width, so no control ever moves under the pointer when a stage name changes. A host that has not
+ * reported progress (`position == 0`) is drawn as an indeterminate bar - the same rule the task list uses.
+ *
+ * Add it to the framework's status bar (`StatusBar::addItem(this, StatusBarSide::Right)`): the bar takes the native
+ * widget and the presenter releases itself with it (UIElement ownership model).
  */
 class VN_APPFW_API ProgressPresenter : public Control {
     VN_OBJECT_META_DECL

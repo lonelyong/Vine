@@ -171,8 +171,13 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
             shown_ = true;
         }
         else {
+            // A position that moved BACKWARDS is a restarted scale (the same host began its next stage). It must be
+            // reported even without a label change: the percent will never reach last_percent_ + step again, so a
+            // reporter that only waits for an increase would go silent for the rest of the run.
+            const bool restarted =
+                percent < last_percent_;
             const bool worth_a_line =
-                current->label != last_label_ || percent >= 100 || percent >= last_percent_ + options_.step_percent;
+                restarted || current->label != last_label_ || percent >= 100 || percent >= last_percent_ + options_.step_percent;
             if (!worth_a_line) {
                 return Refresh{};
             }
