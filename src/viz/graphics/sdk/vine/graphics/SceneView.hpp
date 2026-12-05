@@ -208,7 +208,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     /** @brief Gets the picture this view's pointer queries aim with (empty when they use the live camera). */
     [[nodiscard]] const CameraSnapshot& presentedCamera() const noexcept;
 
-    /** @brief Fits the content scene into the view.
+    /** @brief Fits the content scene into the view, leaving the camera's orientation untouched.
      *
      * @return true when a scene with valid bounds was fitted.
      */

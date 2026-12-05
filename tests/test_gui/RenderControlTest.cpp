@@ -298,6 +298,17 @@ class RecordingManipulator : public vn::graphics::CameraManipulator {
         ++resizes;
     }
 
+    bool fitToScreen() override
+    {
+        ++fits;
+        return false;
+    }
+
+    void home() override
+    {
+        ++homes;
+    }
+
   public:
     int mouse_presses{ 0 };
     int mouse_moves{ 0 };
@@ -306,6 +317,8 @@ class RecordingManipulator : public vn::graphics::CameraManipulator {
     int key_downs{ 0 };
     int key_ups{ 0 };
     int resizes{ 0 };
+    int fits{ 0 };
+    int homes{ 0 };
 };
 
 /**
@@ -816,6 +829,23 @@ TEST(RenderControlTest, AFrameAskedForBeforeAnySessionDoesNotPutTheSurfaceOnScre
     ASSERT_TRUE(pumpUntil([&] { return host.control()->init(); }, 3000));
     EXPECT_TRUE(host.control()->hasPresented()) << "attach 那一帧就是第一张画面";
     EXPECT_GE(host.stub()->surface_half.presents.load(), 1) << "attach 那一帧就是第一张画面";
+}
+
+// 适应屏幕是"取景"，不是"换视角"：视图取不到景（没有场景 / 空包围盒）时，fitToScreen() 必须是空操作，
+// 不能回退 home() —— 那会把用户调好的视角换回构造时的视角，看起来就是"适应屏幕改了视角"。
+TEST(RenderControlTest, AFitThatFramesNothingLeavesTheViewAlone)
+{
+    HostedControl host;
+    auto*        view = host.control()->view();
+    ASSERT_NE(view, nullptr);
+
+    auto* manipulator = new RecordingManipulator(view->camera());
+    view->setManipulator(vn::intrusive_ptr<vn::graphics::CameraManipulator>(manipulator));
+
+    host.control()->fitToScreen();
+
+    EXPECT_EQ(manipulator->fits, 1) << "the control must ask the view to fit";
+    EXPECT_EQ(manipulator->homes, 0) << "a refused fit must leave the camera where the user left it";
 }
 
 // 请求一帧 ≠ 立即出帧：requestFrame() 只把这一帧排进显示同步，调用返回时还没画；同一拍里的多次请求合成一帧。

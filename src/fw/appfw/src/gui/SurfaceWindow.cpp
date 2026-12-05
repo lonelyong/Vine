@@ -878,10 +878,11 @@ bool SurfaceWindow::init()
 
 void SurfaceWindow::fitToScreen()
 {
+    // A FIT THAT FRAMES NOTHING LEAVES THE VIEW ALONE: the old fallback to `home()` turned a refused fit (no scene, an
+    // empty box) into a different viewpoint, which reads as "fit to window changed my view". A host that wants the
+    // construction view calls `SceneView::home()` itself.
     if (d->view != nullptr) {
-        if (!d->view->fitToScreen()) {
-            d->view->home();
-        }
+        (void)d->view->fitToScreen();
     }
     renderFrame();
 }

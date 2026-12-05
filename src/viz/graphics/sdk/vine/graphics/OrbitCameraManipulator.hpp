@@ -207,9 +207,10 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      * - THE ONE FRAMING RULE: the orbit centre becomes the box centre, the eye-to-centre distance fits the box's
      *   bounding sphere into the field of view (perspective) or sizes the window (orthographic), and the near/far
      *   planes scale with that distance - exactly what `fitToScreen()` does for the scene.
-     * - The accumulated roll is dropped, so the part is framed level like any other fit. At a pole the azimuth is
-     *   read from the camera's up (see `syncFromCamera`), so a top view keeps its orientation instead of turning
-     *   180 degrees.
+     * - The camera's ORIENTATION IS PRESERVED: the fit moves the orbit centre and the eye distance, never the view
+     *   direction or the up (a trackball's roll is the view the user left behind; `home()` is what levels it). At a
+     *   pole the azimuth is read from the camera's up (see `syncFromCamera`), so a top view keeps its orientation
+     *   instead of turning 180 degrees.
      *
      * @param box World-space box to frame.
      * @return true when the box had valid bounds; false leaves the view untouched.

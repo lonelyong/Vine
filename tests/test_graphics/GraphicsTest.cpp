@@ -2051,6 +2051,77 @@ TEST(CameraManipulatorTest, FittingABoxFramesThatBoxNotTheScene)
     EXPECT_NEAR(manip.orbitDistance(), distance, 1e-9);
 }
 
+TEST(CameraManipulatorTest, AFitKeepsTheCamerasDirectionAndRoll)
+{
+    // FRAMING IS NOT A VIEW CHANGE: the fit moves the orbit centre and the eye distance and leaves the camera's
+    // direction and up exactly as the user left them - a trackball's roll is part of that view. The old fit levelled
+    // the picture, which read as "fit to window changed my view".
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    const Vec3d rolled_up{ 0.0, 0.5, std::sqrt(3.0) * 0.5 }; // the level +Z up turned 30 degrees about the view axis
+    cam->lookAt(Vec3d(10.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0), rolled_up);
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    Scene                  scene;
+    OrbitCameraManipulator manip(cam.get(), &scene);
+
+    const Vec3d forward_before = (cam->target() - cam->eye()).normalized();
+    const Vec3d up_before      = cam->up().normalized();
+
+    const Aabbd box(vn::math::Point3d(-5.0, -5.0, -5.0), vn::math::Point3d(15.0, 5.0, 5.0));
+    ASSERT_TRUE(manip.fitToBox(box));
+
+    EXPECT_NEAR((cam->target() - cam->eye()).normalized().dot(forward_before), 1.0, 1e-9)
+        << "the fit moved the eye, not what it looks along";
+    EXPECT_NEAR(cam->up().normalized().dot(up_before), 1.0, 1e-9)
+        << "the fit must keep the picture's up: a trackball's roll is the user's view";
+    EXPECT_NEAR(manip.orbitCenter().x, 5.0, 1e-6) << "the fit still centres on the box";
+}
+
+TEST(CameraManipulatorTest, AFitFramesTheSameWayInEveryModeAndOnlyTheTurntableLevels)
+{
+    // THE FIT IS MODE-BLIND: it never reads the metaphor, so it must frame the same picture in all three. The MODE
+    // decides what a DRAG does, and the turntable's "level horizon" is the drag's promise - one orbit() step after a
+    // fit levels the picture again, which is the division of labour design P8 states.
+    const Vec3d rolled_up{ 0.0, 0.5, std::sqrt(3.0) * 0.5 }; // level +Z up turned 30 degrees about the view axis
+    const Aabbd box(vn::math::Point3d(-5.0, -5.0, -5.0), vn::math::Point3d(15.0, 5.0, 5.0));
+
+    for (const auto mode : { CameraManipulator::Mode::Orbit, CameraManipulator::Mode::FirstPerson, CameraManipulator::Mode::Trackball }) {
+        auto cam = intrusive_ptr<Camera>(new Camera());
+        cam->lookAt(Vec3d(10.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0), rolled_up);
+        cam->setPerspective(60.0, 0.1, 1000.0);
+
+        Scene                  scene;
+        OrbitCameraManipulator manip(cam.get(), &scene);
+        manip.setMode(mode);
+
+        const Vec3d forward_before = (cam->target() - cam->eye()).normalized();
+        const Vec3d up_before      = cam->up().normalized();
+
+        ASSERT_TRUE(manip.fitToBox(box)) << "mode " << static_cast<int>(mode);
+        EXPECT_NEAR((cam->target() - cam->eye()).normalized().dot(forward_before), 1.0, 1e-9)
+            << "the fit looks along the same direction in mode " << static_cast<int>(mode);
+        EXPECT_NEAR(cam->up().normalized().dot(up_before), 1.0, 1e-9)
+            << "the fit keeps the picture's up in mode " << static_cast<int>(mode);
+        EXPECT_NEAR(manip.orbitCenter().x, 5.0, 1e-6) << "mode " << static_cast<int>(mode);
+    }
+
+    // ...and the turntable is still the turntable: its NEXT rotate levels the horizon, where the mode says it does.
+    auto cam = intrusive_ptr<Camera>(new Camera());
+    cam->lookAt(Vec3d(10.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0), rolled_up);
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    Scene                  scene;
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.setMode(CameraManipulator::Mode::Orbit);
+    ASSERT_TRUE(manip.fitToBox(box));
+    manip.orbit(0.2, 0.1);
+
+    const Vec3d world_up{ 0.0, 0.0, 1.0 };
+    const Vec3d fwd   = (cam->target() - cam->eye()).normalized();
+    const Vec3d level = (world_up - fwd * fwd.dot(world_up)).normalized();
+    EXPECT_NEAR(cam->up().normalized().dot(level), 1.0, 1e-9) << "an Orbit drag is what levels the horizon";
+}
+
 TEST(CameraManipulatorTest, TheInteractionShapeIsTheCameraPictureNotThePane)
 {
     // ONE CAMERA, ONE PICTURE SHAPE (see Camera): the interaction works in the shape of the picture the user is

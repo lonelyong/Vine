@@ -147,7 +147,7 @@ class SurfaceWindow : public QWindow {
      * shows without having anything to compute. */
     void requestFrame();
 
-    /** @brief Fits the whole scene into the view (home view when the scene is empty) and renders a frame. */
+    /** @brief Fits the whole scene into the view and renders a frame (a no-op fit leaves the view alone). */
     void fitToScreen();
 
     /** @brief Drives frames on a timer instead of on demand (see RenderControl::setContinuousRendering).

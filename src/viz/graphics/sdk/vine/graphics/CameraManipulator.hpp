@@ -131,11 +131,13 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
     /** @brief Commits pending changes to the bound camera. */
     virtual void apply() = 0;
 
-    /** @brief Frames the scene into the view.
+    /** @brief Frames the scene into the view, leaving the camera's orientation untouched.
      *
-     * The base implementation does nothing and reports that nothing was
-     * fitted; subclasses with scene awareness (e.g. an orbit manipulator)
-     * override it.
+     * @details
+     * - A FIT IS FRAMING, NOT A VIEW: it moves the orbit centre and the eye distance; the direction and up stay where
+     *   the user left them. Restoring the construction view is `home()`.
+     * - The base implementation does nothing and reports that nothing was fitted; subclasses with scene awareness
+     *   (e.g. an orbit manipulator) override it.
      *
      * @return true when a scene with valid bounds was fitted.
      */

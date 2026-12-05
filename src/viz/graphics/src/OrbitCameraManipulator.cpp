@@ -396,8 +396,8 @@ bool OrbitCameraManipulator::fitToBox(const vn::geom::spatial::Aabbd& bounds)
     else {
         cam->setPerspective(cam->fieldOfView(), near_plane, far_plane);
     }
-    // Frame the model level: drop any accumulated roll.
-    roll_ = 0.0;
+    // FRAMING IS NOT A VIEW CHANGE: the centre and the distance are the fit's business, the camera's direction and up
+    // are the user's. A trackball's roll is the view it left behind, so `home()` - not a fit - is what levels it.
     apply();
     return true;
 }
@@ -486,8 +486,8 @@ void OrbitCameraManipulator::apply()
     const Vec3d eye = center_ + dir * distance_;
 
     // Level no-roll up, then any accumulated roll about the view axis (a host
-    // may hand over a rolled camera; pan / zoom / home keep it, while the
-    // turntable drag and fitToBox clear it).
+    // may hand over a rolled camera; pan / zoom / fit / home keep it, while the
+    // turntable drag is what levels it).
     Vec3d up = viewUp(yaw_, pitch_);
     if (std::abs(roll_) > 1e-9) {
         const Vec3d view_fwd = (center_ - eye).normalized();

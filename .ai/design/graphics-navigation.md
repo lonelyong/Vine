@@ -185,7 +185,7 @@ removed again because a preference is not a ribbon state and the View page keeps
 |---|---|---|
 | F6 | Parallel scale | `Camera::orthographicHeight()` is the scale; a zoom scales all four bounds, a resize reshapes only the width (`C5`, `T6`). |
 | F7 | Zoom to the anchor | With `dollyToCursor` on, the picked point keeps its picture position: the orbit centre slides for a perspective picture, the window slides for a parallel one (`C6`, `T7`). |
-| F8 | Framing | `fitToBox` centres the orbit and sizes the picture for one explicit world box; `fitToScreen` is the same call with the scene's visible box, so a host that frames a part (a selected node) and a host that frames everything cannot drift apart. Both scale the clip planes with the content (`N2`, `T8`, `T14`). |
+| F8 | Framing | `fitToBox` centres the orbit and sizes the picture for one explicit world box; `fitToScreen` is the same call with the scene's visible box, so a host that frames a part (a selected node) and a host that frames everything cannot drift apart. Both scale the clip planes with the content (`N2`, `T8`, `T14`) and leave the camera's direction and up untouched. |
 
 ### 3.3 Vocabulary
 
@@ -241,7 +241,7 @@ removed again because a preference is not a ribbon state and the View page keeps
 | R6 | One trackball implementation: `tumble()` is it, and the `Trackball` drag only converts pixels into its angles. `orbit()` and `tumble()` differ in their axes, not in their state: both keep the centre and the distance. |
 | R7 | One navigation preference per process, held by `CameraManipulator`: a manipulator reads it at construction and follows it while it lives, so no view, document or window keeps a second copy. |
 | N1 | Travel is not undoable by a wheel notch; a host that offers "fly through" offers `moveForward`, not a factor. |
-| N2 | `fitToScreen` drops any accumulated roll and scales the clip planes with the fitted distance. |
+| N2 | `fitToScreen` preserves the camera's orientation (direction and up, including a trackball's roll) and scales the clip planes with the fitted distance. It is MODE-BLIND: the metaphor states what a drag does (`P8`), never what a fit does. |
 | N3 | `Mode` is a statement about the viewpoint and the button mapping is `DragAction`; a press an active tool claims never reaches the manipulator (`graphics-interaction.md` §2.3). |
 | N4 | An anchor is a WORLD point from the frame the user saw when the view announced one (`graphics-threading.md` N17); a miss falls back to the scene centre, then the world origin. |
 | N5 | The navigation preference is not per view: `setMode()` on one manipulator is an explicit act for that picture, and the next `setPreferredMode()` still reaches it. Nothing stores a second copy of the preference. |
@@ -284,7 +284,7 @@ removed again because a preference is not a ribbon state and the View page keeps
 | T5 | Travel moves the eye without rescaling | `CameraManipulatorTest.HomeRestoresInitialView` (dolly then home), `DollyClampsAtMinOrbitDistance` |
 | T6 | An authored off-centre window survives gestures; a resize keeps its height | `CameraManipulatorTest.AnAuthoredOffCentreOrthographicWindowSurvivesGestures`, `TheInteractionShapeIsTheCameraPictureNotThePane` |
 | T7 | A pinned zoom keeps the picked point's picture position; the switch turns it off | `CameraManipulatorTest.WheelKeepsThePickedPointWhereItWasUnlessDollyToCursorIsOff` |
-| T8 | A fit frames the content in both projections and keeps the eye outside it | `CameraManipulatorTest.AnOrthographicFitToScreenSizesTheWindowToTheScene`, `FitToScreenFramesScene` |
+| T8 | A fit frames the content in both projections, keeps the eye outside it, and leaves the camera's direction and up unchanged in every mode | `CameraManipulatorTest.AnOrthographicFitToScreenSizesTheWindowToTheScene`, `FitToScreenFramesScene`, `AFitKeepsTheCamerasDirectionAndRoll`, `AFitFramesTheSameWayInEveryModeAndOnlyTheTurntableLevels` |
 | T9 | `Mode` is settable and changes the drag's meaning (`FirstPerson` looks about the eye, `Trackball` tumbles about the centre) | `CameraManipulatorTest.AFirstPersonLookTurnsAboutTheEye`, `CameraManipulatorTest.ATrackballCrossesThePoleWithoutFlippingItsUp` |
 | T10 | A pick names a pixel's centre and a miss falls back | `CameraManipulatorTest.SetCenterFromScreenRecentersOnPick`, `PressOnEmptyKeepsCentre` |
 | T11 | An arrow key looks about the eye and does not travel it; the opposite key undoes the step | `CameraManipulatorTest.AFirstPersonArrowKeyLooksAboutTheEyeWithoutTravelling` |

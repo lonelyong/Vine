@@ -340,8 +340,14 @@ class VN_APPFW_API RenderControl : public Control {
      */
     void requestFrame();
 
-    /** @brief Fits the whole scene into the view (falls back to the home
-     * view when the scene is empty) and renders a frame. */
+    /** @brief Fits the whole scene into the view and renders a frame.
+     *
+     * @details
+     * - FRAMING ONLY: the camera's direction and up are left exactly where the user put them - the fit moves the
+     *   orbit centre and the eye distance.
+     * - A fit that cannot frame anything (no scene, or a scene with no valid bounds) is a NO-OP: the view is not
+     *   reset to its home view (a host that wants that calls the view's `home()`).
+     */
     void fitToScreen();
 
     /** @brief Gets the render surface device pixel ratio.
