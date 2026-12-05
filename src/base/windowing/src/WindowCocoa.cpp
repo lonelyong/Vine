@@ -7,9 +7,11 @@
 
 #include <vine/windowing/Window.hpp>
 
+#include "WindowPlatform.hpp"
+
 VN_WINDOWING_NS_BEGIN
 
-WindowCreateResult createWindow(const WindowOptions& options)
+WindowCreateResult createPlatformWindow(const WindowOptions& options)
 {
     (void)options;
     return { {}, String(u8"windowing: no native window is served on this platform yet (X11 and Win32 are implemented)") };

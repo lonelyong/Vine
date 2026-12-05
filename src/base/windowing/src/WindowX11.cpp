@@ -19,11 +19,12 @@
 
 #include <vine/windowing/Window.hpp>
 
-#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
 #include <dlfcn.h>
+
+#include "WindowPlatform.hpp"
 
 VN_WINDOWING_NS_BEGIN
 
@@ -212,7 +213,9 @@ class X11Window final : public Window {
     void show() override;
     void hide() override;
     void requestClose() override;
-    void processEvents() override;
+
+  protected:
+    void dispatchPlatformEvents() override;
 
   private:
     /// Pushes the title through both spellings: `WM_NAME` (ICCCM) and `_NET_WM_NAME` (UTF-8, what a modern manager reads).
@@ -411,15 +414,11 @@ void X11Window::requestClose()
     (void)xlib_.flush(display_);
 }
 
-void X11Window::processEvents()
+void X11Window::dispatchPlatformEvents()
 {
     if (display_ == nullptr) {
         return;
     }
-    // THE WINDOW OUTLIVES ITS OWN DISPATCH (`Window::processEvents`): a handler may drop the owner's last reference,
-    // and this local releases it only after the platform loop below has finished - so `this` is not destroyed
-    // between two events of the same pump.
-    const intrusive_ptr<Window> keep_alive(this);
     while (xlib_.pending(display_) > 0) {
         XEventLayout event{};
         (void)xlib_.nextEvent(display_, &event);
@@ -446,11 +445,8 @@ void X11Window::processEvents()
 
 } // namespace
 
-WindowCreateResult createWindow(const WindowOptions& options)
+WindowCreateResult createPlatformWindow(const WindowOptions& options)
 {
-    if (options.width <= 0 || options.height <= 0) {
-        return { {}, String(u8"windowing: a window needs a positive client size") };
-    }
     String          why;
     intrusive_ptr<X11Window> window = X11Window::create(options, &why);
     if (!window) {

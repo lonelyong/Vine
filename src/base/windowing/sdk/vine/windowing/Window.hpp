@@ -151,8 +151,20 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
      * - SIGNAL HANDLERS RUN INSIDE THIS CALL, and it holds a reference to the window until it returns: a handler may
      *   drop the owner's last `intrusive_ptr`, and the window is then destroyed as this call returns - never between
      *   two events of the same pump.
+     * - THE HOLD IS THE CONTRACT'S, not each half's (`N6`): this method is NOT virtual and dispatches through
+     *   @ref dispatchPlatformEvents, so a future platform half cannot forget it.
      */
-    virtual void processEvents() = 0;
+    void processEvents();
+
+  protected:
+    /**
+     * @brief The platform half's dispatch, called only by `processEvents`, which holds the window alive.
+     *
+     * @details
+     * - A HALF TAKES NO REFERENCE OF ITS OWN: the base took one before this call, and a handler may release the owner's
+     *   last reference during it - `processEvents` turns that into destruction after the dispatch returns.
+     */
+    virtual void dispatchPlatformEvents() = 0;
 
   public:
     /// Client area in pixels, after the platform settled on a size (a clamped request reports here).

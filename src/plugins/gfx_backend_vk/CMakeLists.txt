@@ -5,8 +5,8 @@
 # What its own acceptance still wants (see ADR-2026-11-14-vk-becomes-the-default-target): a measured Wayland fallback and
 # a performance reading the gate accepts.
 #
-# PLATFORMS. Linux/X11 and Win32 both have a WindowSystem implementation (one file each, selected in WindowSystem.cpp,
-# no change to Device). A platform this build does not serve answers UnsupportedSurface.
+# PLATFORMS. Linux/X11 and Win32 are the two per-platform branches of WindowSystem.cpp (no platform part of Device).
+# A platform this build does not serve answers UnsupportedSurface.
 #
 # WHAT IT CONSUMES. The graphics SDK (vine/graphics/): its shell headers expose no Vulkan type (the
 # factory and the plugin entry only name RenderBackend); everything Vulkan-shaped lives under src/internal.

@@ -12,6 +12,8 @@
 #endif
 #include <windows.h>
 
+#include "WindowPlatform.hpp"
+
 VN_WINDOWING_NS_BEGIN
 
 namespace
@@ -96,7 +98,9 @@ class Win32Window final : public Window {
     void show() override;
     void hide() override;
     void requestClose() override;
-    void processEvents() override;
+
+  protected:
+    void dispatchPlatformEvents() override;
 
   private:
     /**
@@ -289,15 +293,11 @@ void Win32Window::requestClose()
     }
 }
 
-void Win32Window::processEvents()
+void Win32Window::dispatchPlatformEvents()
 {
     if (hwnd_ == nullptr) {
         return;
     }
-    // THE WINDOW OUTLIVES ITS OWN DISPATCH (`Window::processEvents`): a handler may drop the owner's last reference,
-    // and this local releases it only after the queue below has been dispatched - so `this` is not destroyed in the
-    // middle of its own message loop.
-    const intrusive_ptr<Window> keep_alive(this);
     // Scoped to this window: a host that owns a loop of its own keeps every message that is not ours, and a host that
     // has none gets exactly the messages this window produced.
     MSG message{};
@@ -309,11 +309,8 @@ void Win32Window::processEvents()
 
 } // namespace
 
-WindowCreateResult createWindow(const WindowOptions& options)
+WindowCreateResult createPlatformWindow(const WindowOptions& options)
 {
-    if (options.width <= 0 || options.height <= 0) {
-        return { {}, String(u8"windowing: a window needs a positive client size") };
-    }
     String                    why;
     intrusive_ptr<Win32Window> window = Win32Window::create(options, &why);
     if (!window) {

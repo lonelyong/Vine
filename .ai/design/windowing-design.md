@@ -74,7 +74,7 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 
 ### 2.5 The module owns the concept; a platform half implements it
 
-- **What**: the contract lives in the SDK - `Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, and one factory `createWindow()` - and the implementation is one file per OS in the module's `src/` (`WindowX11`, `WindowWin32`, `WindowCocoa` - one `.cpp` each), chosen by CMake, the others marked `HEADER_FILE_ONLY` (`src/base/crash/CMakeLists.txt` is the same shape). macOS is a placeholder that answers a reason, not an `#error`.
+- **What**: the contract lives in the SDK - `Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, and one factory `createWindow()` - whose argument rule lives in `Window.cpp` (the contract's out-of-line half), while each platform half implements `createPlatformWindow()` in one file per OS in the module's `src/` (`WindowX11`, `WindowWin32`, `WindowCocoa` - one `.cpp` each), chosen by CMake, the others marked `HEADER_FILE_ONLY` (`src/base/crash/CMakeLists.txt` is the same shape). macOS is a placeholder that answers a reason, not an `#error`.
 - **Why**: `G8` - a window API is fixed by the operating system the binary runs on, so a registry of window backends would offer a choice no machine can make; `G2` - the only plugin loader in the tree belongs to `appfw`, and a `base` module may not depend on it, so a registrar would need a host to have loaded the module or a second loader inside `base`. `G6` - `base/crash` already adds a platform this way: one file per OS and a CMake line that marks the others `HEADER_FILE_ONLY`, so a reader has met the shape. (The Vulkan backend's internal `WindowSystem` is a single file with per-platform branches - the shape a plugin with one connection object per platform and no platform library in its link line keeps; the module, whose halves own whole platform APIs, follows the CMake-selected shape.) It also gave the word "window" an owner again: the host creates its own window, `graphics` consumes a tagged handle, and the Vulkan backend asks THIS module for the one a `Probe` device owns - one answer for the window the framework creates (`G1`, `G5`).
 - **Boundary**: the SDK names no platform type and includes no platform header; the platform file holds the `<windows.h>` include or the Xlib declarations, and no toolkit. The module links no platform library - the X11 half resolves `libX11` with `dlopen` - so a headless process still loads and "no display" is a sentence (`G10`). A render API stays a plugin because it IS a product choice; a window API is not (`D10`). The contract is built and has one consumer: `DevicePresentation::Probe` asks for its window (2.6).
 
@@ -185,7 +185,7 @@ The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHand
 | N1 | the event values depend only on `vn::Global` and the standard library; the window contract adds `vn::Core` (`Object` / `RefCounted` / `Signal`); the module links no platform library and no base module. |
 | N4 | a created window is closed only by its owner: the platform raises `closeRequested` (the title bar's button or `requestClose()`) and never destroys what the caller holds. |
 | N5 | the module starts no thread and holds no event loop: `processEvents()` delivers what the platform queued, on the calling thread (2.6, 6.5). |
-| N6 | a signal handler may release the window's last reference: `processEvents()` holds a reference until it returns, so the window is destroyed after the pump, never inside its own dispatch (2.5). |
+| N6 | a signal handler may release the window's last reference: `Window::processEvents()` holds a reference until the platform dispatch returns (the hold is the contract's, not each half's), so the window is destroyed after the pump, never inside its own dispatch (2.5). |
 
 ## 6. Caveats and Traps
 
@@ -255,12 +255,14 @@ The module was renamed from `window` to `windowing` with nothing built against i
 
 The tagged handle is also a BACKEND CONTRACT event: `DeviceDesc::native_handle`, `RenderDevice::createSurfaceTarget` and `WindowPresentTarget::setWindowHandle` / `nativeHandle` changed from a bare `void*` to `NativeWindowHandle` (a pointer plus its `NativeApi`), so the backend contract revision moved to `9u` (`BackendAbi.hpp`; `graphics-rendering.md` 9.3). A backend module built against `8u` must be rebuilt.
 
+`Window::processEvents()` is no longer virtual: the lifetime hold a signal handler relies on is the contract's (`N6`), and the platform halves implement the protected `dispatchPlatformEvents()`. A consumer compiled against the previous header must be recompiled; no source-level call changes.
+
 ## 10. References
 
 ### 10.1 Code
 
 - `src/base/windowing/sdk/vine/windowing/**`
-- `src/base/windowing/src/Window.cpp` (the contract's out-of-line half) and the three platform halves beside it
+- `src/base/windowing/src/Window.cpp` (the contract's out-of-line half and the factory's argument rule), `WindowPlatform.hpp` (the internal declaration the halves share) and the three platform halves beside them
 - `tests/test_windowing/WindowingTest.cpp`, `tests/test_windowing/WindowTest.cpp`
 - `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp` (surface creation for a tagged handle) and `Device.cpp` (the window a `Probe` device owns, and its pump)
 - `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp` (`DeviceDesc::native_handle`, `DevicePresentation`)
