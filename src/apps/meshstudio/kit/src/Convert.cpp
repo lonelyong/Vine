@@ -9,7 +9,7 @@
 namespace meshstudio::kit
 {
 
-OperationResult convert(const ConvertOptions& options)
+OperationResult convert(const ConvertOptions& options, const OperationContext& context)
 {
     OperationResult result;
     if (options.input.empty() || options.output.empty()) {
@@ -38,6 +38,11 @@ OperationResult convert(const ConvertOptions& options)
 
     vn::models::Model& model = *loaded.value();
 
+    // The load is not observed (`MeshLoader` has no progress seam of its own), so the scale starts when it is done:
+    // the processing chain reports in [0.1, 0.9] and the export completes it. A bar that jumped to 100% here and then
+    // sat still while the file is written would be worse than a late start.
+    context.report(0.1);
+
     std::vector<std::unique_ptr<Operation>> steps;
     if (options.simplify.has_value()) {
         SimplifyOptions simplify_options;
@@ -54,13 +59,26 @@ OperationResult convert(const ConvertOptions& options)
         borrowed.push_back(step.get());
     }
 
-    const OperationResult processed = runOperations(model, borrowed);
+    OperationContext processing;
+    processing.cancel = context.cancel;
+    if (context.progress) {
+        processing.progress = [outer = context.progress](double fraction) { outer(0.1 + fraction * 0.8); };
+    }
+
+    const OperationResult processed = runOperations(model, borrowed, processing);
     if (!processed.ok) {
         result.ok      = false;
         result.changed = false;
         result.message = vn::String(u8"could not process the model: ") + processed.message;
         return result;
     }
+    if (processed.message == vn::String(u8"the operation was cancelled")) {
+        result.ok      = false;
+        result.changed = false;
+        result.message = processed.message;
+        return result;
+    }
+    context.report(0.9);
 
     const vn::io::IoError error = exportModel(model, options.output, format, options.text);
     if (error != vn::io::IoError::Ok) {
@@ -71,8 +89,14 @@ OperationResult convert(const ConvertOptions& options)
         return result;
     }
 
+    context.report(1.0);
     result.ok = true;
     return result;
+}
+
+OperationResult convert(const ConvertOptions& options)
+{
+    return convert(options, OperationContext{});
 }
 
 } // namespace meshstudio::kit

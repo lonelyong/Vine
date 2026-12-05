@@ -69,13 +69,18 @@ class MESHSTUDIO_KIT_API MergeOperation final : public Operation
      */
     vn::String name() const override;
 
+    /// Keeps the base's convenience overload visible: this class' override would otherwise hide it (name hiding).
+    using Operation::apply;
+
     /**
      * @brief Applies `kit::mergeNodes()` with the stored roots and options.
      *
-     * @param model Model to transform; borrowed for the call.
+     * @param model   Model to transform; borrowed for the call.
+     * @param context Progress and cancellation of this run; the merge has no long pass to report, so it observes only
+     *                the token the caller will read back, and the work any function does with it.
      * @return What the operation produced; the merged node's index is not reported.
      */
-    OperationResult apply(vn::models::Model& model) const override;
+    OperationResult apply(vn::models::Model& model, const OperationContext& context) const override;
 
   private:
     MergeOptions               options_{};

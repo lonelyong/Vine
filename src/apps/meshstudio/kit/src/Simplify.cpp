@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -203,11 +205,17 @@ inline std::size_t countClusteredTriangles(const vn::models::Mesh& mesh, std::si
 /**
  * @brief The resolution whose clustered triangle count is closest to @p target; a tie keeps the finer grid.
  *
- * @param mesh   The mesh to cluster.
- * @param target The triangle budget the caller asked for.
- * @return The resolution to cluster at.
+ * @details
+ * - The search measures up to three candidate grids, and each measurement is a full clustering pass over the mesh.
+ *   `after_measurement` is therefore the run's progress and cancellation point: it is called once per measurement and
+ *   answers whether the run may continue.
+ *
+ * @param mesh             The mesh to cluster.
+ * @param target           The triangle budget the caller asked for.
+ * @param after_measurement Called after each candidate was measured; false means "stop the run".
+ * @return The resolution to cluster at, or std::nullopt when the run was told to stop.
  */
-inline std::size_t chooseResolution(const vn::models::Mesh& mesh, std::size_t target)
+inline std::optional<std::size_t> chooseResolution(const vn::models::Mesh& mesh, std::size_t target, const std::function<bool()>& after_measurement)
 {
     // A surface covers about resolution² cells and each cell about two triangles, so sqrt(target) is the estimate;
     // the neighbours are measured because that relation is only rough.
@@ -227,6 +235,9 @@ inline std::size_t chooseResolution(const vn::models::Mesh& mesh, std::size_t ta
             best_resolution = resolution;
             best_distance   = distance;
             best_count      = count;
+        }
+        if (!after_measurement()) {
+            return std::nullopt;
         }
     }
     return best_resolution;
@@ -327,7 +338,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> buildClusteredMesh(const vn::
 
 } // namespace detail
 
-OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options)
+OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options, const OperationContext& context)
 {
     OperationResult result;
     if (!(options.ratio > 0.0) || options.ratio > 1.0) {
@@ -338,8 +349,38 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
     }
 
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
-    std::size_t                           reduced = 0;
 
+    // The run's work: a mesh the ratio leaves untouched is no work at all, and a mesh that IS processed costs its
+    // triangles once per pass - up to three resolution measurements, the clustering and the rebuild. The weights make
+    // the fraction follow the actual cost (a big mesh moves the bar more than a small one), and the final report()
+    // corrects the difference when fewer candidates were measured than the estimate assumed.
+    constexpr std::size_t kPassesPerMesh = 5;
+    std::size_t           total_work     = 0;
+    for (const vn::models::Model::Entry& entry : entries) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh == nullptr) {
+            continue;
+        }
+        const std::size_t triangles = mesh->triangleCount();
+        if (triangles == 0u) {
+            continue;
+        }
+        const auto target = static_cast<std::size_t>(std::llround(options.ratio * static_cast<double>(triangles)));
+        if (target < triangles) {
+            total_work += triangles * kPassesPerMesh;
+        }
+    }
+
+    std::size_t work_done = 0;
+    const auto  advance   = [&context, &work_done, total_work](std::size_t units) {
+        work_done += units;
+        if (total_work > 0u) {
+            context.report(std::min(1.0, static_cast<double>(work_done) / static_cast<double>(total_work)));
+        }
+    };
+
+    std::size_t reduced   = 0;
+    bool        cancelled = false;
     for (vn::models::Model::Entry& entry : entries) {
         auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
         if (mesh == nullptr) {
@@ -354,16 +395,50 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
         if (target >= triangles) {
             continue; // Nothing to remove from this mesh.
         }
+        if (context.isCancelled()) {
+            cancelled = true;
+            break;
+        }
 
-        const std::size_t         resolution = detail::chooseResolution(*mesh, std::max<std::size_t>(target, 1u));
-        const detail::ClusterGrid grid       = detail::makeGrid(*mesh, resolution);
-        detail::ClusteredMesh     clustered  = detail::clusterTriangles(*mesh, detail::assignClusters(*mesh, grid));
+        // Each measurement, the clustering and the rebuild are one pass; the callback is where the run observes both
+        // the fraction and the stop request, so a huge mesh does not run to its end after the user pressed Cancel.
+        const auto measured  = [&advance, &context, triangles] {
+            advance(triangles);
+            return !context.isCancelled();
+        };
+        const std::optional<std::size_t> resolution = detail::chooseResolution(*mesh, std::max<std::size_t>(target, 1u), measured);
+        if (!resolution.has_value()) {
+            cancelled = true;
+            break;
+        }
+
+        const detail::ClusterGrid grid      = detail::makeGrid(*mesh, *resolution);
+        detail::ClusteredMesh     clustered = detail::clusterTriangles(*mesh, detail::assignClusters(*mesh, grid));
+        advance(triangles);
+        if (context.isCancelled()) {
+            cancelled = true;
+            break;
+        }
         if (clustered.triangles.empty() || clustered.triangles.size() >= triangles) {
             continue; // This grid cannot remove anything without destroying the mesh; keep what was there.
         }
 
         entry.mesh = detail::buildClusteredMesh(*mesh, std::move(clustered));
+        advance(triangles);
+        if (context.isCancelled()) {
+            cancelled = true;
+            break;
+        }
         ++reduced;
+    }
+
+    // Nothing has been written back yet, so a cancelled run leaves the model exactly as it was: "stop" is not "half a
+    // model was simplified".
+    if (cancelled) {
+        result.ok      = true;
+        result.changed = false;
+        result.message = vn::String(u8"the operation was cancelled");
+        return result;
     }
 
     if (reduced == 0) {
@@ -374,8 +449,14 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
     }
 
     model.setMeshes(std::move(entries));
+    context.report(1.0);
     result.ok = true;
     return result;
+}
+
+OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options)
+{
+    return simplify(model, options, OperationContext{});
 }
 
 } // namespace meshstudio::kit

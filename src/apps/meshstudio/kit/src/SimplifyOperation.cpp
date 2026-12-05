@@ -13,9 +13,9 @@ vn::String SimplifyOperation::name() const
     return vn::String(u8"simplify");
 }
 
-OperationResult SimplifyOperation::apply(vn::models::Model& model) const
+OperationResult SimplifyOperation::apply(vn::models::Model& model, const OperationContext& context) const
 {
-    return simplify(model, options_);
+    return simplify(model, options_, context);
 }
 
 } // namespace meshstudio::kit

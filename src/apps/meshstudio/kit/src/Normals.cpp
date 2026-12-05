@@ -106,7 +106,7 @@ void smoothNormals(vn::models::Mesh& mesh)
     mesh.setNormals(std::move(normals));
 }
 
-OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options)
+OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options, const OperationContext& context)
 {
     OperationResult result;
     if (model.meshes().empty()) {
@@ -117,12 +117,27 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
     }
 
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
-    std::size_t                           authored = 0;
 
+    // The run's work is one item per mesh that has faces, so the fraction weights a big mesh more than a small one and
+    // a cancellation is observed between meshes rather than only at the end.
+    std::size_t items = 0;
+    for (const vn::models::Model::Entry& entry : entries) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh != nullptr && mesh->triangleCount() > 0u) {
+            ++items;
+        }
+    }
+
+    std::size_t authored  = 0;
+    bool        cancelled = false;
     for (vn::models::Model::Entry& entry : entries) {
         auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
         if (mesh == nullptr || mesh->triangleCount() == 0u) {
             continue; // A point cloud, or a mesh without faces, has no normal to author.
+        }
+        if (context.isCancelled()) {
+            cancelled = true;
+            break;
         }
         if (options.smooth) {
             smoothNormals(*mesh);
@@ -131,6 +146,19 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
             entry.mesh = detail::flatNormalMesh(*mesh);
         }
         ++authored;
+        context.report(items == 0 ? 1.0 : static_cast<double>(authored) / static_cast<double>(items));
+    }
+
+    // Flat mode replaced the entries, so what was authored has to be written back even when the run stopped early -
+    // the meshes that were not reached keep the source object, which is still what the model holds.
+    if (!options.smooth) {
+        model.setMeshes(std::move(entries));
+    }
+    if (cancelled) {
+        result.ok      = true;
+        result.changed = authored > 0;
+        result.message = vn::String(u8"the operation was cancelled");
+        return result;
     }
 
     if (authored == 0) {
@@ -139,11 +167,13 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
         result.message = vn::String(u8"the model holds no mesh with faces to give normals to");
         return result;
     }
-    if (!options.smooth) {
-        model.setMeshes(std::move(entries));
-    }
     result.ok = true;
     return result;
+}
+
+OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options)
+{
+    return generateNormals(model, options, OperationContext{});
 }
 
 } // namespace meshstudio::kit

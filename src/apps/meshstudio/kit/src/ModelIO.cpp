@@ -31,6 +31,17 @@ vn::meshio::MeshFormat formatFromName(const vn::String& name)
     return vn::meshio::MeshFormat::Unknown;
 }
 
+vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input, const OperationContext& context)
+{
+    // The loader has no progress seam of its own, so its scale has one point: the read returned. A caller that shows a
+    // bar composes this into a wider band and finishes it after the steps it owns (see the header).
+    auto loaded = loadModel(input);
+    if (loaded.ok()) {
+        context.report(1.0);
+    }
+    return loaded;
+}
+
 vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input)
 {
     vn::meshio::MeshLoader loader(loadOptions());

@@ -4,8 +4,10 @@
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/models/TriangleMesh.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/intrusive_ptr.hpp>
+#include <vine/models/Model.hpp>
+#include <vine/models/TriangleMesh.hpp>
 
 namespace meshstudio
 {
@@ -43,6 +45,29 @@ struct MeshFilePayload : public vn::Object {
 
     /// 要读的模型文件路径。
     std::filesystem::path file_path;
+};
+
+/**
+ * @brief 载荷三：**已经读好**的模型，外加文档需要的身份（显示名与来源）。
+ *
+ * @details
+ * - 这一条载荷是"读取与建文档分开"的形状：`open_mesh` 把慢的那一半（读文件、校验、补法线）放到工作线程上做，
+ *   回到应用线程后再用这份载荷把模型变成文档。**解析仍然只有一处**——命令用的读取规则就是打开器用的那一条
+ *   （`readModelFile()`），载荷只携带结果，不重新解释文件（`G1`）。
+ * - 打开器的职责不变：只有打开器建文档，所以"一个模型怎样变成一个 `ModelDocument`"仍是一处答案。
+ * - `source` 可以为空（scheme 为空 = 没有来源，因此不可重读）：由造载荷的人说明来源，载荷不发明它。
+ */
+struct LoadedModelPayload : public vn::Object {
+    VN_OBJECT_META_DECL;
+
+    /// 显示名（面板与标题用它）；读文件的路径算出它（文件名）。
+    vn::String display_name;
+
+    /// 文档来源；空 scheme = 没有来源（与 `MeshPayload` 建出的文档相同）。
+    vn::appfw::DocumentSource source;
+
+    /// 已经读好的模型；空表示"这份载荷里没有模型"，打开器会拒绝它。
+    vn::intrusive_ptr<vn::models::Model> model;
 };
 
 } // namespace meshstudio

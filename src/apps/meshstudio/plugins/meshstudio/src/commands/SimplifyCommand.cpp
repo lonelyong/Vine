@@ -1,10 +1,17 @@
 #include "SimplifyCommand.hpp"
 
+#include <exception>
+
+#include <vine/appfw/MainThreadDispatcher.hpp>
+#include <vine/appfw/ProgressHost.hpp>
 #include <vine/appfw/Translation.hpp>
+#include <vine/logging/Log.hpp>
+
 #include <meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
+#include "WorkerProgress.hpp"
 
 namespace meshstudio
 {
@@ -65,7 +72,41 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
                                            vn::appfw::translate("meshstudio", "The triangle ratio must be in (0, 1]"));
     }
 
-    const kit::OperationResult result = kit::simplify(*document->model(), options);
+    vn::models::Model* model = document->model();
+
+    // The body runs OFF the application thread: this command is LongRunning, and a synchronous algorithm on the
+    // application thread would block the event loop, so the bar could not paint and the cancel button could not be
+    // clicked (appfw-command-manager.md 2.9). The manager has already built the ambient host; one shared bridge
+    // (runOnWorker) turns the kit's fraction into one ProgressScope and hands over the chain's cancel token.
+    vn::appfw::ProgressHost* host        = vn::appfw::ProgressHost::current();
+    const std::stop_token    cancel      = context->stopToken();
+    const vn::String         stage_label = vn::appfw::translate("meshstudio", "Simplifying");
+
+    kit::OperationResult result;
+    try {
+        result = co_await runOnWorker(host, stage_label, cancel, [model, options](const kit::OperationContext& operation_context) {
+            return kit::simplify(*model, options, operation_context);
+        });
+    }
+    catch (const std::exception& e) {
+        VN_LOGE("simplify threw on the worker: {}", e.what());
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::String::fromUtf8(e.what()));
+    }
+    catch (...) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                           vn::appfw::translate("meshstudio", "The simplification failed"));
+    }
+
+    // The coroutine resumes on the thread that completed the hop - the worker. Everything below touches the document
+    // and the views subscribed to it, so the body comes back to the application thread first (a host with no event
+    // loop continues here, which is the only option left and is safe: there is no UI to touch).
+    co_await vn::appfw::MainThreadDispatcher::resumeOnMainThread();
+
+    // The stop request is read back from the chain's own source: the kit stopped because this command's user asked it
+    // to, and cancellation is a status of the run, not a failure of the algorithm.
+    if (context->isCancelled()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled, result.message);
+    }
     if (!result.implemented) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
     }
@@ -78,7 +119,8 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
     }
 
-    // The operation changed the model in place; announce it once (counts, dirty flag, view/panel refresh).
+    // The operation changed the model in place (on the worker); announce it here, on the application thread, once
+    // (counts, dirty flag, view/panel refresh).
     document->commitChange();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }

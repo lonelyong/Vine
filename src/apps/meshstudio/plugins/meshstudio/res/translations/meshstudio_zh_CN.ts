@@ -40,6 +40,10 @@
         <translation>打开一份测试模型（内存网格），用于查看器与信息面板</translation>
     </message>
     <message>
+        <source>Opening</source>
+        <translation>正在打开</translation>
+    </message>
+    <message>
         <source>Parts</source>
         <translation>部件数</translation>
     </message>
@@ -52,8 +56,20 @@
         <translation>应用未就绪</translation>
     </message>
     <message>
-        <source>The opener could not read this file back</source>
-        <translation>打开器没能读回这个文件</translation>
+        <source>The file could not be read</source>
+        <translation>无法读取该文件</translation>
+    </message>
+    <message>
+        <source>The model could not be opened</source>
+        <translation>无法打开该模型</translation>
+    </message>
+    <message>
+        <source>The simplification failed</source>
+        <translation>简化失败</translation>
+    </message>
+    <message>
+        <source>Simplifying</source>
+        <translation>正在简化</translation>
     </message>
     <message>
         <source>Title</source>

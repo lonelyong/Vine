@@ -135,6 +135,17 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
       },
       .source_scheme = u8"file",
     });
+
+    documents->registerOpener<LoadedModelPayload>({
+      .type_id = ModelDocument::kTypeId,
+      .open    = [](const LoadedModelPayload& payload) -> vn::appfw::Document* {
+          // The half that reads already happened on a worker (`open_mesh`, readModelFile); this opener only turns the
+          // result into a document, so the document door stays one door.
+          return openLoadedModelPayload(payload);
+      },
+      // The payload carries whatever source its producer read from, so this opener declares none: an empty scheme
+      // means "no location" (`MeshPayload`), a `file` scheme is copied from the payload's own DocumentSource.
+    });
 }
 
 void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)

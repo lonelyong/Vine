@@ -56,13 +56,17 @@ class MESHSTUDIO_KIT_API GenerateNormalsOperation final : public Operation
      */
     vn::String name() const override;
 
+    /// Keeps the base's convenience overload visible: this class' override would otherwise hide it (name hiding).
+    using Operation::apply;
+
     /**
      * @brief Applies `kit::generateNormals()` with the stored options.
      *
-     * @param model Model to transform; borrowed for the call.
+     * @param model   Model to transform; borrowed for the call.
+     * @param context Progress and cancellation of this run, forwarded to `kit::generateNormals()`.
      * @return What the operation produced.
      */
-    OperationResult apply(vn::models::Model& model) const override;
+    OperationResult apply(vn::models::Model& model, const OperationContext& context) const override;
 
   private:
     NormalsOptions options_{};

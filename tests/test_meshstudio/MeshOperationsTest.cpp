@@ -902,4 +902,144 @@ TEST(MeshOperationsEditTest, MergingOneIsolatedPartIsANoOp)
     EXPECT_EQ(model->nodes().size(), 1u);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The progress / cancellation seam (OperationContext): what a LongRunning command hands a kit algorithm, and what the
+// algorithm must do with it. These cases link the same library the commands link.
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * @brief Collects the fractions a run reports, so the cases can assert monotonicity and the endpoints.
+ */
+class FractionRecorder {
+  public:
+    /**
+     * @brief The callback shape OperationContext::progress takes.
+     *
+     * @param fraction Completion reported by the operation.
+     */
+    void operator()(double fraction)
+    {
+        fractions.push_back(fraction);
+    }
+
+    /// Fractions in the order they were reported.
+    std::vector<double> fractions;
+};
+
+TEST(MeshOperationsContextTest, SimplifyReportsAMonotonicFractionThatReachesOne)
+{
+    auto                        model = makePlaneModel(32);
+    const std::size_t           before = firstMesh(*model)->triangleCount();
+    FractionRecorder            recorder;
+    kit::OperationContext       context;
+    context.progress = [&recorder](double fraction) { recorder(fraction); };
+
+    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.5 }, context);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    EXPECT_TRUE(result.changed);
+    EXPECT_LT(firstMesh(*model)->triangleCount(), before);
+
+    ASSERT_FALSE(recorder.fractions.empty()) << "a run that can divide its work reports where it is";
+    for (std::size_t index = 1; index < recorder.fractions.size(); ++index) {
+        EXPECT_LE(recorder.fractions[index - 1], recorder.fractions[index]) << "fraction went backwards at report " << index;
+        EXPECT_GE(recorder.fractions[index], 0.0);
+        EXPECT_LE(recorder.fractions[index], 1.0);
+    }
+    EXPECT_DOUBLE_EQ(recorder.fractions.back(), 1.0) << "a completed run ends its scale";
+}
+
+TEST(MeshOperationsContextTest, CancellingSimplifyLeavesTheModelUntouched)
+{
+    auto                 model = makePlaneModel(64);
+    const std::size_t    before = firstMesh(*model)->triangleCount();
+    std::stop_source     source;
+    FractionRecorder     recorder;
+    kit::OperationContext context;
+    context.cancel   = source.get_token();
+    context.progress = [&recorder, &source](double fraction) {
+        recorder(fraction);
+        // Ask to stop as soon as the first pass reported: the algorithm must notice before it writes anything back.
+        source.request_stop();
+    };
+
+    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.25 }, context);
+    EXPECT_TRUE(result.ok) << "cancellation is not a failure of the operation";
+    EXPECT_FALSE(result.changed);
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), before) << "a stopped run must not leave half a model simplified";
+    EXPECT_FALSE(recorder.fractions.empty()) << "the fraction moved before the stop was observed";
+    for (std::size_t index = 1; index < recorder.fractions.size(); ++index) {
+        EXPECT_LE(recorder.fractions[index - 1], recorder.fractions[index]);
+    }
+}
+
+TEST(MeshOperationsContextTest, AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel)
+{
+    auto                 model = makePlaneModel(8);
+    const std::size_t    before = firstMesh(*model)->triangleCount();
+    std::stop_source     source;
+    source.request_stop();
+    kit::OperationContext context;
+    context.cancel = source.get_token();
+    int reports     = 0;
+    context.progress = [&reports](double) { ++reports; };
+
+    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.5 }, context);
+    EXPECT_TRUE(result.ok);
+    EXPECT_FALSE(result.changed);
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), before);
+    EXPECT_EQ(reports, 0) << "a run cancelled before it started has nothing to report";
+}
+
+TEST(MeshOperationsContextTest, RunOperationsReportsOneMonotonicScaleAcrossItsSteps)
+{
+    auto                        model = makePlaneModel(16);
+    kit::SimplifyOperation      first{ kit::SimplifyOptions{ 0.75 } };
+    kit::SimplifyOperation      second{ kit::SimplifyOptions{ 0.5 } };
+    const std::array<const kit::Operation*, 2> chain{ &first, &second };
+
+    FractionRecorder      recorder;
+    kit::OperationContext context;
+    context.progress = [&recorder](double fraction) { recorder(fraction); };
+
+    const kit::OperationResult result = kit::runOperations(*model, chain, context);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_FALSE(recorder.fractions.empty());
+    for (std::size_t index = 1; index < recorder.fractions.size(); ++index) {
+        EXPECT_LE(recorder.fractions[index - 1], recorder.fractions[index])
+            << "a two-step chain is one scale: step two must not restart at zero (backwards at " << index << ")";
+    }
+    EXPECT_DOUBLE_EQ(recorder.fractions.back(), 1.0);
+}
+
+TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
+{
+    auto                  model = makePlaneModel(8);
+    std::stop_source      source;
+    source.request_stop();
+    kit::OperationContext context;
+    context.cancel = source.get_token();
+
+    const kit::OperationResult result = kit::generateNormals(*model, kit::NormalsOptions{ true }, context);
+    EXPECT_TRUE(result.ok);
+    EXPECT_FALSE(result.changed);
+    EXPECT_TRUE(firstMesh(*model)->normals().empty()) << "a run cancelled before it started authors nothing";
+}
+
+// Opening a model is a run too: the loader reports its completion, so the command around it can compose the read into
+// a wider scale (readModelFile() keeps [0, 0.8] for the read and finishes the rest after validation and normals).
+TEST_F(MeshOperationsTest, LoadingAModelReportsItsCompletion)
+{
+    const std::filesystem::path input = writeTriangleObj();
+
+    FractionRecorder      recorder;
+    kit::OperationContext context;
+    context.progress = [&recorder](double fraction) { recorder(fraction); };
+
+    auto loaded = kit::loadModel(input, context);
+    ASSERT_TRUE(loaded.ok());
+    ASSERT_NE(loaded.value().get(), nullptr);
+    ASSERT_EQ(recorder.fractions.size(), 1u) << "the read is one phase: it reports when it returned";
+    EXPECT_DOUBLE_EQ(recorder.fractions.back(), 1.0);
+}
+
 } // namespace

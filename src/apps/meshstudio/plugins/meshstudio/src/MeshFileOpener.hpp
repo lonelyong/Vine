@@ -77,17 +77,22 @@ inline vn::appfw::Document* openMeshPayload(const MeshPayload& payload)
 }
 
 /**
- * @brief 一个模型文件读出来的结果：模型，或者“为什么没有模型”。
+ * @brief 一个模型文件读出来的结果：模型（连同文档需要的身份），或者“为什么没有模型”。
  *
  * @details
  * - 两扇门共用同一条读取规则：`openMeshFilePayload()`（打开）与 `reload_document`（重读当前文档的来源）都调
  *   `readModelFile()`，所以“一个文件变成什么模型”只有一处答案（meshstudio-reload.md 2.3）。
+ * - `display_name` 与 `source` 是文档需要的身份，由**读它的这一处**算出来（文件名、`file` scheme + 路径）：
+ *   打开命令把读取放到工作线程后，仍用同一份身份建文档，不必把“名字怎么取、来源怎么写”再抄一遍。
  * - `reason` 是**诊断**（英文，不翻译）：打开器把它写进日志，命令把它放进 `Failed` 的 message 给用户看 ——
  *   失败原因随结果走，而不是只留在日志里。
- * - 两个字段互斥：`model != nullptr` 表示读成功（`reason` 为空），否则 `reason` 说明被拒的原因。
+ * - 两个字段互斥：`model != nullptr` 表示读成功（`reason` 为空），否则 `reason` 说明被拒的原因；
+ *   `display_name` / `source` 只在成功时有值。
  */
 struct ModelFileRead {
     vn::intrusive_ptr<vn::models::Model> model;
+    vn::String                           display_name;
+    vn::appfw::DocumentSource            source;
     vn::String                           reason;
 };
 
@@ -100,19 +105,32 @@ struct ModelFileRead {
  * - 读取规则只有这一处：`load` 而不是摊平的 `loadMerged`（节点变换、多部件、每部件材质要留下来），没有三角面的
  *   模型不接受，缺法线的网格补平滑法线。
  * - 它不知道文档、视图或命令：读文件是它唯一的活儿，失败时用 `reason` 说明。
+ * - `context` 让一次打开成为可观察、可放弃的运行：加载器的读数占 `[0, 0.8]`，校验后到 `0.9`，补法线后到 `1.0`；
+ *   token 在读取前后各看一次 —— `MeshLoader` 读到一半无法打断，所以取消在解析结束后生效（结果被丢弃）。
  *
- * @param path 要读的文件路径。
- * @return 模型，或说明为什么没有模型的句子；不会返回一个“半个模型”。
+ * @param path    要读的文件路径。
+ * @param context 本次运行的进度与取消。
+ * @return 模型与文档身份，或说明为什么没有模型的句子；不会返回一个“半个模型”。
  */
-inline ModelFileRead readModelFile(const std::filesystem::path& path)
+inline ModelFileRead readModelFile(const std::filesystem::path& path, const kit::OperationContext& context)
 {
     ModelFileRead read;
     if (path.empty()) {
         read.reason = vn::String(u8"no file was named");
         return read;
     }
+    if (context.isCancelled()) {
+        read.reason = vn::String(u8"the operation was cancelled");
+        return read;
+    }
 
-    auto loaded = kit::loadModel(path);
+    kit::OperationContext loader_context;
+    loader_context.cancel = context.cancel;
+    if (context.progress) {
+        loader_context.progress = [outer = context.progress](double fraction) { outer(fraction * 0.8); };
+    }
+
+    auto loaded = kit::loadModel(path, loader_context);
     if (!loaded) {
         read.reason = vn::String(u8"could not read ") + kit::pathText(path) + vn::String(u8" (") +
                       vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")");
@@ -131,10 +149,36 @@ inline ModelFileRead readModelFile(const std::filesystem::path& path)
         read.reason = kit::pathText(path) + vn::String(u8" holds no triangle mesh");
         return read;
     }
+    context.report(0.9);
+
+    // The stop request is honoured before the last phase: authoring normals over a model the caller will discard is
+    // work nobody asked for.
+    if (context.isCancelled()) {
+        read.reason = vn::String(u8"the operation was cancelled");
+        return read;
+    }
 
     ensureSmoothNormals(*model);
-    read.model = std::move(model);
+
+    // 名字取文件名：位置是载荷给的，怎么显示是文档的事。
+    // 来源记下来（scheme "file" + 路径的 UTF-8 拼写）：重读按它走，save 将来也按它写（meshstudio-reload.md 2.2）。
+    read.display_name   = vn::String::fromLocal8Bit(path.filename().string().c_str());
+    read.source.scheme  = u8"file";
+    read.source.address = vn::String(path.u8string());
+    read.model          = std::move(model);
+    context.report(1.0);
     return read;
+}
+
+/**
+ * @brief readModelFile() with nothing observing it.
+ *
+ * @param path 要读的文件路径。
+ * @return 模型与文档身份，或说明为什么没有模型的句子。
+ */
+inline ModelFileRead readModelFile(const std::filesystem::path& path)
+{
+    return readModelFile(path, kit::OperationContext{});
 }
 
 /**
@@ -156,13 +200,27 @@ inline vn::appfw::Document* openMeshFilePayload(const MeshFilePayload& payload)
         return nullptr;
     }
 
-    // 名字取文件名：位置是载荷给的，怎么显示是文档的事。
-    // 来源记下来（scheme "file" + 路径的 UTF-8 拼写）：重读按它走，save 将来也按它写（meshstudio-reload.md 2.2）。
-    const vn::String name = vn::String::fromLocal8Bit(payload.file_path.filename().string().c_str());
-    vn::appfw::DocumentSource source;
-    source.scheme  = u8"file";
-    source.address = vn::String(payload.file_path.u8string());
-    return new ModelDocument(name, std::move(source), std::move(read.model));
+    // 名字与来源由 readModelFile() 一起算好（它读的就是这个文件），打开器只把结果变成文档。
+    return new ModelDocument(read.display_name, std::move(read.source), std::move(read.model));
+}
+
+/**
+ * @brief 把一个"已经读好的模型"载荷变成文档（打开命令的工作线程那一半之后）。
+ *
+ * @details
+ * - 读取、校验与补法线已经发生（`readModelFile()`），这里只是文档的构造：打开器仍是**唯一**建文档的地方，
+ *   "一个模型怎样变成 `ModelDocument`"不会因为命令把读取挪到工作线程而出现第二个答案（`G1`）。
+ * - 没有模型时是空指针（别的打开器还能收拾它）；`source` 为空表示这份模型没有来源。
+ *
+ * @param payload 载荷：模型与文档身份。
+ * @return 新文档（调用方拥有），或空指针。
+ */
+inline vn::appfw::Document* openLoadedModelPayload(const LoadedModelPayload& payload)
+{
+    if (payload.model == nullptr) {
+        return nullptr;
+    }
+    return new ModelDocument(payload.display_name, payload.source, payload.model);
 }
 
 } // namespace meshstudio

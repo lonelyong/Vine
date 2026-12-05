@@ -300,6 +300,47 @@ the headless `convert` chain - run the same operations.**
   index is a view concern a chain has no target for. The full argument:
   `../decisions/ADR-2026-12-04-meshstudio-operations-are-configured-objects.md`.
 
+### 2.16 Progress and cancellation are a borrowed, dependency-free seam
+
+- **What**: `OperationContext` (in `Operation.hpp`, beside `OperationResult`) is the one run-scoped seam between a
+  caller that has progress and cancellation and a kit that must not know appfw: a `std::function<void(double)>`
+  progress - the operation's completion in [0, 1], monotonic, best-effort - and a `std::stop_token` cancel, polled
+  between work items and never requested by the kit. A `LongRunning` command takes `ProgressHost::current()`,
+  carves one `ProgressScope`, bridges the fraction and hands `cancelSource().get_token()`; a caller with no host
+  passes an empty context and the algorithm still runs. `Operation::apply(Model&, const OperationContext&)` is the
+  overridable and the free functions gain context overloads, the two-argument forms forwarding, so existing callers
+  and tests are untouched.
+- **Why**: `G2`, `G5`, `G8` - the kit's boundary is "no `vn::Appfw`, no `vn::Graphics`" (`C8`), so the seam carries
+  only the `std::` vocabulary the kit already may use; progress and cancellation are facts of one run, not of the
+  configuration, so they belong to the call rather than to `SimplifyOptions` (`G14`); and the command owns the
+  status vocabulary - cancellation is the command's own stop source read back, not a new `OperationResult` field
+  (`G4`).
+- **Boundary**: the seam is NOT a second `ProgressHost` - no registry, no stack, no signal - and it is not the
+  `vn::progress` module either: `base/progress` stays dependency-free on its own side and the kit does not gain
+  that edge for a leaf callback. `export` stays non-`LongRunning` until meshio grows a seam of its own; opening a
+  file reports progress through a different shape, `2.17`.
+
+### 2.17 Opening a model: read on a worker, create the document on the application thread
+
+- **What**: `open_mesh` is `LongRunning`. It extracts the path, runs `readModelFile(path, OperationContext)` on a
+  worker (the kit's `loadModel(path, context)` plus the viewer's read rules: the triangle-mesh acceptance and the
+  smooth-normal fill), and then resumes on the application thread to create the document. The payload that carries
+  the result is `LoadedModelPayload` (`ModelPayload.hpp`): the already-read `Model` plus the identity the read
+  computed (`display_name`, `source`), opened by its own opener. The read reports `[0, 0.8]` for the loader,
+  `0.9` after validation and `1.0` after the normals; the bar shows the stage (`Opening <file>`) and offers
+  Cancel, the task list shows the task's title (the command description).
+- **Why**: `G2`, `G5`, `G7` - the read is the slow half and it touches no application-thread state, so it is what
+  moves off the thread; the document, the open set and the events a view subscribes to are application-thread
+  state, so they stay on it (`appfw-command-manager.md` 2.9). Splitting it this way makes the bar actually paint:
+  a synchronous load on the application thread would keep the event loop from drawing the bar it is reporting
+  into. The read rules are NOT duplicated for the worker: `readModelFile()` is the one implementation, shared with
+  the file payload's opener and with `reload_document`, and the loaded payload only carries its result (`G1`).
+- **Boundary**: `MeshLoader` reads and parses in one call and has no interruption seam, so cancellation is
+  observed before the read and again when it returns - a cancel during a large parse lands late, and the result
+  is discarded. `export` stays synchronous (meshio's exporter has the same shape), and `reload_document` still
+  reads on the calling thread (its document is the dispatch target and the busy gate guards it); a progress bar
+  there is the same change applied to a second command, not a different design.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -320,6 +361,8 @@ the headless `convert` chain - run the same operations.**
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
 | F13 | Merge parts | `merge --scope selection\|model` flattens the selected part or the whole model into one node with one entry per material | in place |
 | F14 | Composable operations | `kit::Operation` and its four concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
+| F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning` | landed |
+| F16 | Opening progress | `open_mesh` reads on a worker and reports `[0, 1]` (loader, validation, normals); the document is created back on the application thread from `LoadedModelPayload` | landed |
 
 ### 3.2 F1 Console front end
 
@@ -332,11 +375,11 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.3 F2 Open a document
 
-- **Behaviour**: `open_mesh <input>` builds a `MeshFilePayload` and opens it through the registered opener (the same
-  one the GUI's file dialog uses), then sets it current. It declares no document requirement.
-- **Constraints**: `C6`.
-- **Requirements**: `R3`.
-- **Acceptance**: `T6`.
+- **Behaviour**: `open_mesh <input>` reads the file (on a worker, reporting progress - `2.17`, F16) and creates the
+  document through the `LoadedModelPayload` opener, then sets it current. It declares no document requirement.
+- **Constraints**: `C6`, `C17`.
+- **Requirements**: `R3`, `R19`.
+- **Acceptance**: `T6`, `T27`.
 
 ### 3.4 F3/F4 Processing commands
 
@@ -462,6 +505,31 @@ the headless `convert` chain - run the same operations.**
 - **Acceptance**: `T21`, `T22`, `T23`.
 - **Caveats**: `P9`.
 
+### 3.15 F15 Simplification progress and cancellation
+
+- **Behaviour**: `simplify` reports its completion through the borrowed `OperationContext` (§2.16) - per mesh,
+  weighted by triangle count, and per pass within a mesh - and polls `cancel` between items, stopping early when it
+  is requested. `SimplifyCommand` declares `LongRunning`, so the command manager builds the ambient host; the
+  command bridges the kit's fraction onto one `ProgressScope`, hands `cancelSource().get_token()` into the context,
+  and maps the stop request it reads back to `CommandStatus::Cancelled`. With no host (a fixture) the command runs
+  with an empty context.
+- **Constraints**: `C16`.
+- **Requirements**: `R18`.
+- **Acceptance**: `T25`, `T26`.
+- **Caveats**: `N10`.
+
+### 3.16 F16 Opening progress
+
+- **Behaviour**: `open_mesh` declares `LongRunning`. Its body runs `readModelFile(path, context)` on a worker and
+  creates the document on the application thread after `MainThreadDispatcher::resumeOnMainThread()` - the opener
+  stays the one door into a document, fed by `LoadedModelPayload`. The read reports the loader's completion at
+  `0.8`, validation at `0.9` and the normals at `1.0`; the stage label names the file, and the chain's stop token
+  is handed to the read.
+- **Constraints**: `C17`.
+- **Requirements**: `R19`.
+- **Acceptance**: `T27`.
+- **Caveats**: `N11`.
+
 ## 4. Public Interface
 
 ### 4.1 Algorithm kit (`meshstudio/kit/`, in `meshstudio::Kit`)
@@ -473,27 +541,28 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `MESHSTUDIO_KIT_ABI_VERSION` | 1 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not |
+| `MESHSTUDIO_KIT_ABI_VERSION` | 2 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not; revision 2 is the `OperationContext` seam replacing `Operation::apply(Model&)` |
 | --- | --- | --- |
+| `OperationContext` | `progress` (`std::function<void(double)>`, [0,1] monotonic, best effort), `cancel` (`std::stop_token`, polled, never requested by the kit), `report()` / `isCancelled()` | the run-scoped seam; default-constructed = no observation, never cancelled; standard-library vocabulary only (`C8`) |
 | `OperationResult` | `ok`, `implemented`, `changed`, `message` | `ok` ran; `changed` the model differs; `implemented` this build has the algorithm |
 | `SimplifyOptions` | `ratio` in (0, 1] | a target the grid approximates |
 | `NormalsOptions` | `smooth` | smooth keeps the vertex set; flat rebuilds as a soup |
 | `ConvertOptions` | input, output, format (`Unknown` = from extension), `text`, optional `simplify` and `normals` | the batch entry; steps run simplify then normals |
-| `loadModel` | path -> `Result<intrusive_ptr<Model>>`, scaling disabled | one loader |
+| `loadModel` | path -> `Result<intrusive_ptr<Model>>`, scaling disabled; the context overload reports the read's completion | one loader; the loader itself cannot be interrupted |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
 | `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
 | `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms; read-only, cyclic references cut |
-| `simplify` | `Model&` + options -> `OperationResult` | vertex clustering, deterministic |
-| `generateNormals` | `Model&` + options -> `OperationResult` | smooth or flat channel |
+| `simplify` | `Model&` + options (+ optional `OperationContext`) -> `OperationResult` | vertex clustering, deterministic; a cancelled run leaves the model untouched |
+| `generateNormals` | `Model&` + options (+ optional `OperationContext`) -> `OperationResult` | smooth or flat channel; a cancelled run stops between meshes |
 | `smoothNormals` | `Mesh&` -> replaces the normal channel | the one smooth-normal implementation |
 | `TriangleRef` | entry index + triangle ordinal | the element address |
 | `deleteTriangles` | `Model&` + refs -> `OperationResult` | rebuilds each affected entry's index stream; prunes empty entries |
 | `MergeOptions` / `MergeResult` | scope / merged node index | `MergeScope::Selection` or `Model` |
 | `mergeNodes` | `Model&` + roots + options -> `MergeResult` | flatten, bake, group by material |
-| `Operation` | one configured algorithm: `name()`, `const apply(Model&)`; no model, no run state | `Operation.hpp`; copy disabled; vtable append-only |
+| `Operation` | one configured algorithm: `name()`, `apply(Model&, const OperationContext&)` (virtual) and `apply(Model&)` (convenience); no model, no run state | `Operation.hpp`; copy disabled; vtable append-only |
 | `SimplifyOperation` / `GenerateNormalsOperation` / `DeleteTrianglesOperation` / `MergeOperation` | one operation per header; options + accessors; `apply()` calls the function | `SimplifyOperation.hpp`, `GenerateNormalsOperation.hpp`, `DeleteTrianglesOperation.hpp`, `MergeOperation.hpp` |
-| `runOperations` | `Model&` + `std::span<const Operation* const>` -> `OperationResult` | in order; stops at the first refusal; `changed` ORed; no broadcast |
-| `convert` | `loadModel` + optional steps + `exportModel`, diagnostic on failure | the batch composition, now through `runOperations` |
+| `runOperations` | `Model&` + `std::span<const Operation* const>` (+ optional context) -> `OperationResult` | in order; stops at the first refusal; `changed` ORed; the chain is one monotonic progress scale; no broadcast |
+| `convert` | `loadModel` + optional steps + `exportModel`, diagnostic on failure | the batch composition, through `runOperations`; progress sits in [0.1, 0.9] around the processing chain |
 | `formatNames` | one name per writable format, from meshio | the `--format` choices |
 | `formatFromName` | name -> `MeshFormat`, `Unknown` when absent | the inverse of `formatName` |
 | `pathText` | path -> `vn::String` in the platform's local encoding | the diagnostic text an operation result carries |
@@ -505,7 +574,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `OpenMeshPathCommand` | `open_mesh`, group `Model`, opens a path into a document | no target requirement; the Backstage Open entry binds it and the generated form asks for `input` |
 | `ReloadDocumentCommand` | `reload_document`, group `Model`, `document_types = {"model"}` | re-reads the document's source into the same document; `meshstudio-reload.md` |
-| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}` | `--ratio` in (0, 1] |
+| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}`, `LongRunning` | `--ratio` in (0, 1]; runs on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
 | `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"model"}` | serialization, not save |
 | `ConvertCommand` | `convert`, group `Mesh`, no target requirement | batch composition with `--simplify` / `--normals` |
@@ -519,6 +588,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
+| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `Model`, its display name and its source; the opener creates the `ModelDocument` without touching a file | the worker half of `open_mesh` (2.17); the file's opener is `MeshFilePayload` |
 | `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
 | `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
 | `ModelRenderView::triangleSelectionChanged` | `Signal<ModelRenderView&>` | the triangle selection changed |
@@ -576,6 +646,12 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `C15` An `Operation` owns configuration only: `apply(Model&)` is `const`, the class holds no model and no per-run
   state, and its implementation calls the free function rather than restating it. A query (`modelBounds`), a
   per-`Mesh` helper (`smoothNormals`) and I/O (`loadModel` / `exportModel` / `convert`) are not operations.
+- `C16` A kit algorithm reads progress and cancellation only through the borrowed `OperationContext`; the kit never
+  includes appfw or graphics and never requests a stop (it observes the token), and a command maps cancellation by
+  reading its own stop source after the call.
+- `C17` Opening reads on a worker and creates the document on the application thread: after the hop the body awaits
+  `MainThreadDispatcher::resumeOnMainThread()` before it touches the document manager, and `readModelFile()` stays
+  the one read rule (the loaded payload carries its result and identity, never a second parse).
 
 ### 5.2 Requirements
 
@@ -604,6 +680,12 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R16` `frame_selection` puts the camera in front of the selected part's world box, and keeps it still on refusal.
 - `R17` A caller with no command layer composes steps: `kit::runOperations` applies an ordered list to one model,
   stops at the first refusal, and its message names the step that refused.
+- `R18` `simplify` reports a monotonic fraction in [0, 1] and stops early when the context's token is requested; a
+  run with an empty context is the unchanged algorithm, and a `LongRunning` `simplify` command reports into the
+  ambient host and answers `Cancelled` when the user requests it.
+- `R19` `open_mesh` is `LongRunning`, reports `[0.8, 0.9, 1.0]` for the read, validation and normals, answers
+  `Cancelled` when the token was requested before the document is created, and leaves the open set unchanged on
+  every refusal or cancellation.
 
 ### 5.3 Invariants
 
@@ -623,6 +705,10 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   a visible child under a hidden parent stays checked (and stays invisible until the parent is shown).
 - `N9` A chain stops at the first refusal and `changed` is the logical or of the steps that ran; `runOperations`
   never broadcasts, so a caller that owns a document announces the summed change once.
+- `N10` The progress fraction is an estimate, not a promise: the bar may jump at a pass boundary, and a mesh the
+  grid cannot reduce reports no finer granularity than the passes it actually runs.
+- `N11` `MeshLoader` cannot be interrupted: a cancel during a large read is observed when the read returns, and the
+  model it produced is discarded rather than kept - "opened" and "cancelled" never leave a half-open document.
 
 ## 6. Caveats and Traps
 
@@ -714,6 +800,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | D9 | One class per algorithm as the ONLY API (remove the free functions) | `G1`/`G8`: the function is what the class calls, and a one-shot call would need an object it never reuses; the function stays the algorithm | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
 | D10 | `std::function` as the step type | `G10`: the callable type would cross the installed ABI, pinning an STL type in a product package, and a third-party algorithm could not carry its own options as a type | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
 | D11 | `Step` / `Pass` / `Filter` / `Pipeline` as the operation's name | `G1`/`G6`: `Step` names a position in a process, and the other three already mean a render pass, a sampler/file filter and a compiled pipeline in this repository | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
+| D12 | Progress and cancellation folded into `SimplifyOptions` / `NormalsOptions` | `G14`: the run lives for one call, the options live for the operation's lifetime; mixing them leaves a configured operation carrying a dead sink | `ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` |
+| D13 | The kit links `vn::progress` and borrows a `ProgressIndicator` | `G8`/`G10`: a whole module edge for a leaf callback; `geometry.md` G14 already said try a dependency-free callback first | `ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` |
+| D14 | `cancelled` added to `OperationResult` | `G4`: the command owns the shared stop source and reads its own token; a second status vocabulary is two answers to one question | `ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` |
 
 ## 8. Tests and Acceptance
 
@@ -743,6 +832,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T22 | A set-taking operation keeps the references after the caller drops them | `MeshOperationsOperationTest.ADeleteOperationKeepsTheReferencesAfterTheCallerDropsThem` |
 | T23 | A chain applies in order, stops at the first refusal and names it; an empty list is an unchanged success | `MeshOperationsOperationTest.RunOperationsAppliesEveryStepInOrderAndReportsTheSummedChange`, `MeshOperationsOperationTest.RunOperationsStopsAtTheFirstRefusalAndNamesTheStep`, `MeshOperationsOperationTest.AnEmptyOperationListIsAnUnchangedSuccess` |
 | T24 | The navigation preference reaches a document view's manipulator: the picture opens in it, a change reaches a live picture at once, and neither dirties the document | `MeshStudioTest.TheNavigationPreferenceReachesTheViewsManipulator` |
+| T25 | `simplify` reports a monotonic fraction that reaches 1.0 and stops early when the context's token is requested | `MeshOperationsContextTest.SimplifyReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.CancellingSimplifyLeavesTheModelUntouched`, `MeshOperationsContextTest.AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel` |
+| T26 | a chain is one monotonic scale across its steps, and normals observe an empty context | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`; the command half is not automated (the plugin is not loaded by `test_gui`) |
+| T27 | reading a model reports its completion, so the open command can compose it into its `[0, 0.8]` band | `MeshOperationsTest.LoadingAModelReportsItsCompletion` (`test_meshstudio`); the command half is not automated for the T26 reason |
 
 ## 9. Status and Evolution
 
@@ -764,13 +856,22 @@ structure: a Structure panel lists the current document's nodes with per-part vi
 shows the model's size, and selection is view state addressed by model index (§2.12, §2.13); `frame_selection`
 aims the camera at the selected part. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
 parts; both operations rewrite the model's own arrays and are specified in `meshstudio-editing.md`. The ribbon reaches every declared parameter through the framework's
-generated form (§2.14), so a GUI run and a CLI run send the same values.
+generated form (§2.14), so a GUI run and a CLI run send the same values. Progress and cancellation are the
+borrowed `OperationContext` seam (§2.16, F15), landed with `simplify` as the reference implementation: the command
+is `LongRunning`, hops to a worker, bridges the kit's fraction onto one `ProgressScope` and maps a stop request it
+reads back to `Cancelled`; the ambient bar and cancel button it reports into are `appfw-progress.md`. Opening a
+model takes the same shape through a different seam (§2.17, F16): the read runs on the worker and reports into the
+bar, and the document is created back on the application thread from `LoadedModelPayload`, so the opener stays the
+only door into a `ModelDocument`.
 
 ### 9.2 Known gaps
 
 - `convert` composes the kit rather than the commands, because a child execution inherits its
-  parent's target and a file flow has none; per-step history, progress and cancellation therefore do not
-  exist yet (`../backlog/meshstudio.md` M3).
+  parent's target and a file flow has none; per-step history and the batch form of progress and cancellation
+  therefore do not exist yet (`../backlog/meshstudio.md` M3). The in-memory operations take the borrowed
+  `OperationContext` seam now (F15, `simplify` first), and `convert` forwards it into its processing chain; its load
+  can use `loadModel(path, context)` (F16) but the composition does not wire it yet, and the export still reports
+  nothing.
 - Simplification is vertex clustering, so the ratio is a target rather than an exact count (`D7`); an
   edge-collapse replacement would land behind the same `kit::simplify()` contract (`../backlog/meshstudio.md`
   M4).
@@ -828,6 +929,7 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
 - Editing design: `meshstudio-editing.md`; decision
   `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
 - Operation objects: `../decisions/ADR-2026-12-04-meshstudio-operations-are-configured-objects.md`.
+- Progress and cancellation: `../decisions/ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md`.
 - Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification,
   save/undo).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, `tests/test_graphics` (the conversion's node

@@ -17,13 +17,15 @@
  *
  * @details
  * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct's layout
- *   (`OperationResult`, `SimplifyOptions`, `NormalsOptions`, `ConvertOptions`, `ModelBounds`, `TriangleRef`,
- *   `MergeOptions`, `MergeResult`) or an enum's width (`MergeScope`, whose `std::uint8_t` is part of the layout).
- *   Adding a function or a class does not bump it: an old plugin never calls one it does not know.
+ *   (`OperationContext`, `OperationResult`, `SimplifyOptions`, `NormalsOptions`, `ConvertOptions`, `ModelBounds`,
+ *   `TriangleRef`, `MergeOptions`, `MergeResult`) or an enum's width (`MergeScope`, whose `std::uint8_t` is part of
+ *   the layout). Adding a function or a class does not bump it: an old plugin never calls one it does not know.
  * - `Operation`'s vtable is a contract too, because a consumer may derive from it: a virtual added to that class
- *   goes at the END, and a change to the existing order bumps this number.
+ *   goes at the END, and a change to the existing order bumps this number. Revision 2 replaced the only pure virtual
+ *   `apply(Model&)` with `apply(Model&, const OperationContext&)` (the progress/cancellation seam), so every derived
+ *   operation implements one different slot - a rebuild is mandatory, not merely advisable.
  * - The package's `MeshStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number is
  *   what states the binary contract a plugin and its host share, the role `VN_APPFW_PLUGIN_ABI_VERSION` plays for a
  *   content plugin.
  */
-#define MESHSTUDIO_KIT_ABI_VERSION 1u
+#define MESHSTUDIO_KIT_ABI_VERSION 2u

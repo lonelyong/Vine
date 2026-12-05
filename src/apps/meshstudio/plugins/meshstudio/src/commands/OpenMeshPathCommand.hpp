@@ -20,6 +20,9 @@ namespace meshstudio
  * - It uses the same registered `MeshFilePayload` opener the old prompting command used, so what a file becomes is
  *   one answer, and a source without vertex normals still gets the smooth channel the forward stage reads.
  * - It declares no document requirement: opening is what CREATES the target other commands act on.
+ * - It is `LongRunning`: the read is the slow half of opening, so it runs on a worker while the bar reports and offers
+ *   cancel, and the document itself is created back on the application thread through the `LoadedModelPayload` opener
+ *   (meshstudio.md 2.17). The loader has no interruption seam, so a cancel lands once the read has returned.
  */
 class OpenMeshPathCommand : public vn::appfw::Command
 {
@@ -33,7 +36,7 @@ class OpenMeshPathCommand : public vn::appfw::Command
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::None;
+        return vn::appfw::CommandFlags::LongRunning;
     }
 
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;

@@ -20,7 +20,7 @@ vn::String DeleteTrianglesOperation::name() const
     return vn::String(u8"delete_triangles");
 }
 
-OperationResult DeleteTrianglesOperation::apply(vn::models::Model& model) const
+OperationResult DeleteTrianglesOperation::apply(vn::models::Model& model, const OperationContext&) const
 {
     return deleteTriangles(model, triangles_);
 }

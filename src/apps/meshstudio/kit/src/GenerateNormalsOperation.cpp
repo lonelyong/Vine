@@ -13,9 +13,9 @@ vn::String GenerateNormalsOperation::name() const
     return vn::String(u8"generate_normals");
 }
 
-OperationResult GenerateNormalsOperation::apply(vn::models::Model& model) const
+OperationResult GenerateNormalsOperation::apply(vn::models::Model& model, const OperationContext& context) const
 {
-    return generateNormals(model, options_);
+    return generateNormals(model, options_, context);
 }
 
 } // namespace meshstudio::kit
