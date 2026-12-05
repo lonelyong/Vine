@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include <vine/Signal.hpp>
 #include <vine/appfw/Plugin.hpp>
 
 namespace vn::app_shell
@@ -69,6 +70,9 @@ class AppShellPlugin : public vn::appfw::Plugin {
   private:
     /// Keeps the stored navigation preference and the live one in step; the shell owns it for the process.
     std::unique_ptr<NavigationPreferenceLink> navigation_link_;
+
+    /// Connection from the status bar's background badge to this shell's task list command; dropped on unload.
+    vn::Connection tasks_requested_;
 };
 
 } // namespace vn::app_shell

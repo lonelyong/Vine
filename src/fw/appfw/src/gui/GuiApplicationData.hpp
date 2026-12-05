@@ -17,6 +17,7 @@ class BootSplash;
 class MainWindow;
 class DocumentViewRegistry;
 class CentralDocumentHost;
+class ProgressPresenter;
 
 struct GuiApplicationData : public ApplicationData {
     GuiApplicationData()  = default;
@@ -28,6 +29,10 @@ struct GuiApplicationData : public ApplicationData {
     /// The main window: created by the constructor, shown by startupEnd(). Declared FIRST so it is destroyed LAST of
     /// the widgets below - the document host hands the central slot back through this window's dock manager.
     std::unique_ptr<MainWindow> main_window;
+
+    /// The status bar's progress presenter; BORROWED (the native widget belongs to the status bar, and the wrapper
+    /// destroys itself with that widget), exposed through GuiApplication::progressPresenter().
+    ProgressPresenter* progress_presenter = nullptr;
 
     /// Which view presents which document type. GUI-only: a view is a UIElement, so a headless run has no views at all.
     std::unique_ptr<DocumentViewRegistry> view_registry;

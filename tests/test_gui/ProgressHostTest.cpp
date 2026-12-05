@@ -188,6 +188,57 @@ TEST(ProgressHostTest, LabelRoundTrip)
     EXPECT_EQ(host.label(), u8"Importing mesh");
 }
 
+// The task's identity and its stage are two facts: a task list row needs both, and one field cannot answer both.
+TEST(ProgressHostTest, SnapshotCarriesTheTitleTheCreatorChose)
+{
+    ProgressHost host(std::stop_source{}, u8"Simplifying the model");
+    host.setForeground(true);
+    host.setLabel(u8"mesh 2/7");
+
+    const auto snapshot = ProgressHost::currentSnapshot();
+    ASSERT_TRUE(snapshot.has_value());
+    EXPECT_EQ(snapshot->title, vn::String(u8"Simplifying the model"));
+    EXPECT_EQ(snapshot->label, vn::String(u8"mesh 2/7"));
+
+    // A host created without a title reports an empty one instead of borrowing the stage label.
+    ProgressHost untitled;
+    untitled.setForeground(true); // pushed on top
+    const auto other = ProgressHost::currentSnapshot();
+    ASSERT_TRUE(other.has_value());
+    EXPECT_TRUE(other->title.empty());
+    EXPECT_NE(other->id, snapshot->id);
+}
+
+// activeSnapshots() is the observer's whole-registry view: value copies in registration order, safe across threads,
+// with the foreground stack asked separately (the role is not a snapshot field).
+TEST(ProgressHostTest, ActiveSnapshotsListEveryHostAsAValue)
+{
+    ProgressHost first(std::stop_source{}, u8"first");
+    ProgressHost second(std::stop_source{}, u8"second");
+    ProgressHost third(std::stop_source{}, u8"third");
+    second.setForeground(true);
+
+    const auto snapshots = ProgressHost::activeSnapshots();
+    ASSERT_EQ(snapshots.size(), 3u);
+    EXPECT_EQ(snapshots[0].title, vn::String(u8"first"));
+    EXPECT_EQ(snapshots[1].title, vn::String(u8"second"));
+    EXPECT_EQ(snapshots[2].title, vn::String(u8"third"));
+
+    const auto foreground = ProgressHost::foregroundSnapshots();
+    ASSERT_EQ(foreground.size(), 1u);
+    EXPECT_EQ(foreground.front().id, snapshots[1].id) << "the foreground stack names the same identity";
+
+    // A destroyed host leaves the registry: the copies that were taken keep their values, but nothing points at it.
+    {
+        ProgressHost fourth(std::stop_source{}, u8"fourth");
+    }
+    const auto after = ProgressHost::activeSnapshots();
+    ASSERT_EQ(after.size(), 3u);
+    for (const auto& snapshot : after) {
+        EXPECT_NE(snapshot.title, vn::String(u8"fourth"));
+    }
+}
+
 TEST(ProgressHostTest, NestedHostDoesNotClobberForeground)
 {
     ProgressHost outer;

@@ -40,7 +40,7 @@ struct ProgressPresenter::Impl : public ControlData {
 
     QProgressBar* bar              = nullptr;
     QLabel*       chain_label      = nullptr;
-    QLabel*       background_label = nullptr;
+    QPushButton*  background_button = nullptr;
     QPushButton*  cancel           = nullptr;
     QTimer*       timer            = nullptr;
 
@@ -110,11 +110,17 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     data->chain_label->setVisible(false);
     layout->addWidget(data->chain_label);
 
-    data->background_label = new QLabel(root);
-    data->background_label->setVisible(false);
-    layout->addWidget(data->background_label);
+    data->background_button = new QPushButton(root);
+    data->background_button->setObjectName(QStringLiteral("progressBackground"));
+    data->background_button->setVisible(false);
+    // A badge, not a command button: flat, frameless, and it only SAYS how many operations run beside the bar.
+    // Clicking it asks the shell for the list that names them (tasksRequested), which is why it is a button at all.
+    data->background_button->setFlat(true);
+    data->background_button->setCursor(Qt::PointingHandCursor);
+    layout->addWidget(data->background_button);
 
     data->cancel = new QPushButton(QStringLiteral("Cancel"), root);
+    data->cancel->setObjectName(QStringLiteral("progressCancel"));
     data->cancel->setFixedHeight(data->bar->sizeHint().height());
     layout->addWidget(data->cancel);
 
@@ -124,6 +130,13 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
         if (data->foreground_id != 0) {
             data->foreground_cancel.request_stop();
         }
+    });
+
+    // The badge names no command: it reports the click, and the host decides what opens (appfw-command-binding.md 2.10
+    // keeps the same rule for every other item appfw creates).
+    QObject::connect(data->background_button, &QPushButton::clicked, root, [data] {
+        EventArgs args;
+        data->self->tasksRequested.trigger(*data->self, args);
     });
 
     data->timer = new QTimer(root);
@@ -227,9 +240,9 @@ void ProgressPresenter::refresh()
 
     // Background activity badge (parallel tasks running alongside).
     const bool has_bg = bg_count > 0;
-    data->background_label->setVisible(has_bg);
+    data->background_button->setVisible(has_bg);
     if (has_bg) {
-        data->background_label->setText(translate("appfw", "Background %1").arg(static_cast<int>(bg_count)));
+        data->background_button->setText(translate("appfw", "Background %1").arg(static_cast<int>(bg_count)));
     }
 
     // Overall visibility: foreground bar past the threshold, or background

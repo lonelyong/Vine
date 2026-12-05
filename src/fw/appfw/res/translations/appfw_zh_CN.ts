@@ -84,6 +84,10 @@
         <translation>接受的载荷</translation>
     </message>
     <message>
+        <source>A command is acting on this document; please wait for it to finish.</source>
+        <translation>有命令正在操作此文档，请等待其完成。</translation>
+    </message>
+    <message>
         <source>Alias</source>
         <translation>别名</translation>
     </message>

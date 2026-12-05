@@ -1,10 +1,10 @@
 # appfw's CommandManager
 
 > **Status**: current
-> **Last verified**: 2026-12-01
-> **Scope**: command registration, the execution chain, history, disabling, the result status and carrying arguments; the dialog and the input / output are in `appfw-userio.md`.
+> **Last verified**: 2026-12-05
+> **Scope**: command registration, the execution chain, the serialisation gate and the busy policy (a foreground slot, the background role, the close/quit guard and the worker rule), history, disabling, the result status and carrying arguments; the dialog and the input / output are in `appfw-userio.md`.
 > **Sources**: `CommandManager.hpp`, `Command.hpp`, `CommandArguments.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`.
-> **Backlog**: none (open items are in `../backlog/`)
+> **Backlog**: `../backlog/appfw-command-manager.md`
 
 ## 1. Overview
 
@@ -57,7 +57,7 @@ A command must **not** use the synchronous entry inside itself; it should `co_aw
 ### 2.2 The chain model
 
 ```
-CommandManager ── Impl ─┬─ shared_ptr<Chain> foreground
+CommandManager ── Impl ─┬─ shared_ptr<Chain> current_chain
                         ├─ vector<weak_ptr<Chain>> live_chains
                         ├─ bool foreground_busy
                         ├─ bool exclusive_busy
@@ -65,14 +65,20 @@ CommandManager ── Impl ─┬─ shared_ptr<Chain> foreground
                         ├─ deque<CommandHistoryEntry> history
                         ├─ map<String, RegisteredCommand> registry
                         ├─ map<String, String> aliases
-                        ├─ mutex (foreground/live/history/snapshot)
+                        ├─ mutex (current_chain/live/history/snapshot)
                         └─ registry_mutex (registry/aliases, leaf lock)
 Chain ── vector<Command*> commands (the stack, innermost at the tail)
       ├─ int runs (zero = this chain is winding down)
+      ├─ bool background (role, fixed at creation)
       └─ stop_source (stopped, never replaced)
 ```
 
 - One chain = one stack + one cancellation source; chains cannot clear, pop or cancel each other.
+- `current_chain` is the most recently started top-level chain - what `currentCommand()` / `cancelCurrent()` name. It need not own
+  the bar: a background task admitted later becomes current while the foreground slot stays with the older chain. A presenter that
+  draws the bar asks `ProgressHost`, never this field.
+- A chain carries its **role** (`background`) fixed at creation, next to its target; a nested child inherits both, so every frame of
+  one chain agrees about whether it may join the foreground stack.
 - The cancellation source only ever `request_stop()`s and is never replaced ⇒ a `stop_token` handed out through a `Context` stays valid.
 - A chain's `runs` reaches zero only after its own frame has completely wound down (destroy the `ProgressHost`, pop the stack, and only then `leaveChain()`); the entry, the
   stack entry and the two gate claims are released by one RAII object (`ChainGuard`), and the entry is taken **before** that object exists, so the guard can only give back
@@ -84,12 +90,61 @@ Chain ── vector<Command*> commands (the stack, innermost at the tail)
   own the caller's reference. A `std::bad_alloc` from the tokeniser therefore leaves the function as an exception instead of becoming a `Failed` result - the same policy
   as above, not a second one, and the result language (`Failed` is for the line or the name, not for the machine) stays honest.
 
-### 2.3 The serialisation gate and exclusion
+### 2.3 The serialisation gate, the background role and exclusion
 
-- Serialisation gate: `foreground_busy || ProgressHost::current() != nullptr`; the check and the claim happen in one critical section, and `ChainGuard`'s destructor releases it.
-- Exclusion: a top-level Exclusive command takes a snapshot of the live chains, calls `request_stop()` on **each** of them, and then waits in 5 ms slices for them to drain (bounded at 2 s). On success it bypasses the serialisation gate; on timeout ⇒ `Failed`, and it never runs alongside an older chain.
-- `cancelAll()` bumps `cancel_generation`, so a waiting take-over winds down with `Cancelled` at its next polling point.
-- Known residue: exclusion is "clear the field at start time", not an entry lock; an ordinary top-level command admitted while it runs can still coexist with it.
+**Two halves.** The gate answers two different questions with two different facts:
+
+- **The boot half**: `ProgressHost::hasForegroundHost()` while no command chain exists means a startup host (or a
+  host created outside the manager) is current. Every top-level command is refused - the serving beat is unchanged
+  (`appfw-startup-phases.md` §6.4). The chain check is what tells that host from a nested `LongRunning` child's, which
+  a command created even when its parent claimed no slot.
+- **The command half**: a claimed slot (`foreground_busy`) - or any other foreground host a running chain owns - means
+  the bar is held. A new top-level command is refused **iff it declares a document target** (`needs_document` or a
+  non-empty `document_types`, read from `Command::effectiveRequirements()`); a view-only or file-only command is
+  admitted. The criterion is "shares the document", not "modifies it": a read of a `model` being mutated in place is
+  a data race too, so `export` waits while `show_tasks` (a dock, no document) does not. `Exclusive` bypasses this half
+  as before.
+
+The check and the claim happen in one critical section, and `ChainGuard`'s destructor releases what this frame
+took. `holds_gate` is therefore `top_level && LongRunning && this frame CLAIMED the slot` - not merely
+`top_level && LongRunning` - or a background task's guard would clear the flag the foreground one still holds.
+Both halves are read by one `GateState` evaluator (`Impl::gateStateLocked()` / `gateState()`), which admission and
+`commandAvailability()` share, so the item and the gate cannot answer the busy question differently.
+
+**The background role.** A top-level `LongRunning` command admitted while the bar is held runs as a
+background task: the document criterion has already restricted it to no document target, its `ProgressHost` is not
+pushed onto the foreground stack, it does not claim `foreground_busy`, and it is observed through the registry count
+and the task list (`appfw-progress.md` 2.5). When the foreground task ends the background one is NOT promoted:
+promotion would be queue semantics, and the queue is rejected (`D7`). The role is the CHAIN's: a nested
+`LongRunning` child of a foreground chain pushes onto the stack (the slot is per chain root, not per host), while a
+child of a background task stays off it - otherwise the child would drive the bar and effectively promote a task
+the gate kept in the background.
+
+**A busy refusal is `NotApplicable`, not `Failed`.** Nothing went wrong and the bound item was greyed for the same
+reason; "not available right now" is the honest status (`appfw-command-binding.md` 2.9), and `executeDetached()`
+already reports `NotApplicable` as a hint instead of an error.
+
+**Exclusion is unchanged**: a top-level Exclusive command takes a snapshot of the live chains, calls
+`request_stop()` on **each** of them, and then waits in 5 ms slices for them to drain (bounded at 2 s). On success it
+bypasses the gate; on timeout ⇒ `Failed`, and it never runs alongside an older chain. `cancelAll()` bumps
+`cancel_generation`, so a waiting take-over winds down with `Cancelled` at its next polling point.
+
+`availabilityChanged` fires **once when the slot is claimed and once when it is released** (outside the manager's
+lock, `N3`), which is what makes every bound item re-ask the busy question in the same instant the gate closes or
+opens (`appfw-command-binding.md` 2.4).
+
+**No queue.** A refused command is refused, not parked (`D7`).
+
+Known residue: exclusion is "clear the field at start time", not an entry lock; an ordinary top-level command
+admitted while an Exclusive command that is not `LongRunning` runs can still coexist with it. The refined gate does
+not widen that - a top-level Exclusive does not set `foreground_busy`, exactly as before - and the per-target gate
+that would close it is backlog (`../backlog/appfw-command-manager.md`).
+
+A second residue is the announcement, not the gate: `availabilityChanged` brackets a slot CLAIM, while the command
+half also reads a foreground host the manager did not claim through a `LongRunning` frame (a nested child of a chain
+root that claimed nothing, or a host an embedder creates mid-run). Such a host closes the gate without an
+announcement until the next refresh; no command creates that shape today (`G8`), so its trigger is the first consumer
+that nests a `LongRunning` child under a non-`LongRunning` root (`../backlog/appfw-command-manager.md` B5).
 
 ### 2.4 Thread safety
 
@@ -128,6 +183,37 @@ The system in one table - the four questions a command name can answer, and who 
 | Can it run right now? | the command and the current target | `CommandRequirements` + `Command::availability()`, through `commandAvailability()` |
 | How does an item that exists show that state? | `CommandBinding` | `appfw-command-binding.md` §2 (`enabled`, tooltip, checked) |
 
+### 2.8 Closing the target document and quitting while a task runs
+
+- **What**: while a chain runs, the document it resolved as its target cannot be closed. The manager records the
+  resolved document on the chain (a child inherits the parent's fixed target, so there is one document per chain);
+  `CommandManager::isTargetBusy(const Document*)` answers "is some live chain targeting this document"; `Application`
+  composes that as `DocumentManager`'s close gate, checked before `canClose()`, so every `close()` caller gets the
+  same answer. Quitting calls `cancelAllAndWait()` (bounded) and only then destroys the application.
+- **Why**: `DocumentManager::close()` destroys the document, while a running command holds a borrowed
+  `CommandTarget::document` and - for the in-memory operations - its worker mutates `model()` in place; closing
+  mid-run is a use-after-free and a data race. `canClose()` cannot answer it: a task in progress has not called
+  `commitChange()`, so the document is not dirty yet and the default answer is "may close".
+- **Boundary**: the gate answers one question and is internal composition (the application wires the two services),
+  not a plugin extension point. A refused close leaves everything as it was. Making the execution OWN the document
+  (`intrusive_ptr` in `CommandTarget`) is rejected (`D10`): it changes the ownership vocabulary every command reads
+  and has to answer "`commitChange()` after the tab is gone".
+
+### 2.9 A task body runs off the application thread
+
+- **What**: a `LongRunning` command's body does not run its heavy, synchronous work on the application thread. It
+  hops to a worker (`co_await vn::async::runOn(pool, ...)`, the `ThreadPoolScheduler` / `runOn` seam of
+  `async-design.md` F4) and reports progress from there; presenters and bindings marshal their own updates back
+  (`appfw-progress.md` 2.2, `appfw-command-binding.md` 2.4).
+- **Why**: `executeDetached()` drives the lazy task on the calling thread until its first suspension, and the GUI
+  calls it from the application thread; a synchronous algorithm therefore blocks the event loop, so the bar never
+  paints and the cancel button cannot be clicked - the progress machinery would exist and stay invisible. It is also
+  what makes the document rule meaningful: the worker is the one writer, and every other reader is held off by the
+  busy policy.
+- **Boundary**: the framework does not schedule the body. The manager provides the ambient host, the token and the
+  gate; choosing a pool and the hop belongs to the command. The framework cannot detect a body that blocks the
+  application thread; the acceptance test is that the bar advances while the command runs.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -143,6 +229,8 @@ The system in one table - the four questions a command name can answer, and who 
 | F7 | The command manager dialog | list / state / disable / enable | landed |
 | F8 | Declared availability | `CommandRequirements` + one evaluator; the manager, the binding and the CLI's listing agree | landed |
 | F9 | Product command policy | `AppConfig::commands`: `excluded` refuses registration, `hidden` keeps a command off generated items | landed |
+| F10 | Busy admission policy | document-target commands wait, view/file-only commands are admitted; a non-document `LongRunning` admitted while the slot is held runs as a background task | landed |
+| F11 | Close / quit guard | the target document cannot close while its chain runs; quitting drains via `cancelAllAndWait()` | landed |
 
 ### 3.1.1 F1 Top-level execution
 
@@ -170,7 +258,8 @@ The system in one table - the four questions a command name can answer, and who 
 
 ### 3.1.4 F4 Cancel / drain
 
-- **Behaviour**: `cancelCurrent()` stops the foreground chain only; `cancelAll()` stops every live chain; `cancelAllAndWait(timeout)` waits for them to drain.
+- **Behaviour**: `cancelCurrent()` stops the current chain only (the most recently started top-level chain, which may be
+  a background task); `cancelAll()` stops every live chain; `cancelAllAndWait(timeout)` waits for them to drain.
 - **Constraints** (C4): a chain's `runs` reaches zero only after the stack is popped and the host destroyed; the wait polls in 5 ms steps instead of using an `AsyncEvent`.
 - **Requirements** (R4): `Application::shutdown()` calls `UserIO::cancelPendingInput()` before `cancelAllAndWait()`.
 - **Acceptance** (T4): `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`.
@@ -216,6 +305,28 @@ The system in one table - the four questions a command name can answer, and who 
 - **Acceptance** (T9): `CommandPolicyTest.*` in `test_appfw` (exclusion before the factory, hiding, the alias gates, the unmatched-name report); `CommandItemsTest.*` (the helper contract: no item, no empty group, no dangling divider) and `AppShellCatalogueTest.*` (the shell's catalogue), `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` and `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` in `test_gui`.
 - **Caveat** (N9): a command a plugin registers after the catalogue was built gets no item; the catalogue is built once, at plugin load.
 
+### 3.1.10 F10 Busy admission policy
+
+- **Behaviour**: while a top-level `LongRunning` command holds the foreground slot, a new top-level command is
+  admitted iff it does not declare a document target. A non-document `LongRunning` either takes the slot (when free)
+  or runs as a background task (when held); a background task never claims `foreground_busy`, never pushes the
+  foreground stack (its nested `LongRunning` children included) and is never promoted. A refused command answers
+  `NotApplicable` with the busy reason. The manager fires `availabilityChanged` at claim and release.
+- **Constraints** (`C10`, `C11`).
+- **Requirements** (`R10`).
+- **Acceptance** (`T10`, `T12`).
+- **Caveats** (`P7`, `P8`).
+
+### 3.1.11 F11 Close and quit while a task runs
+
+- **Behaviour**: the manager records the resolved document on the chain and answers `isTargetBusy(const Document*)`;
+  `Application` wires that as `DocumentManager`'s close gate, so `close()` of the running task's document is refused
+  with a reason while another document still closes. Quitting calls `cancelAllAndWait()` before destruction.
+- **Constraints** (`C12`).
+- **Requirements** (`R11`).
+- **Acceptance** (`T11`).
+- **Caveats** (`P9`).
+
 ## 4. Public Interface
 
 ### 4.1 `CommandManager`
@@ -235,7 +346,7 @@ The system in one table - the four questions a command name can answer, and who 
 | `names()` / `commandInfos()` / `isRegistered()` | enumeration / existence | disabled commands are still listed |
 | `commandFlags()` / `commandDescription()` | one entry's flags / description (cached at registration, aliases resolved) | the command UI is in `appfw-command-binding.md` |
 | `commandRequirements(name)` / `declaredCommandAvailability(name, context)` | the effective declared requirements and the declared answer | never instantiates the command; aliases resolve |
-| `commandAvailability(name, context)` / `notifyAvailabilityChanged()` | the declared answer plus the command's own `availability()`, and the announcement that a fact it reads moved | builds one instance per query; the GUI binding's path |
+| `commandAvailability(name, context)` / `notifyAvailabilityChanged()` | the declared answer, then the busy fact for a document-target command (never `Exclusive`), then the command's own `availability()`; the announcement fires once when the slot is claimed and once when it is released | builds one instance per query; the GUI binding's path |
 | `historyCount()` / `historyAt()` / `clearHistory()` | history | value snapshots |
 
 ### 4.2 `Command` / `CommandExecutionContext`
@@ -264,6 +375,9 @@ The system in one table - the four questions a command name can answer, and who 
 | C7 | The dialog greys a disabled row out and never hides it. |
 | C8 | Declared availability is typed data, evaluated before the body; the manager, the GUI binding and the CLI listing call the same `CommandRequirements::evaluate()`, and the full answer adds the command's own `availability()` on a throwaway instance. |
 | C9 | The product's `excluded` list is enforced at command and alias registration, before the factory runs; `hidden` changes no execution path; a spelling is either a command or an alias, never both. |
+| C10 | The gate's boot half refuses every top-level command; its command half refuses exactly the commands that declare a document target (`needs_document` or a non-empty `document_types`). |
+| C11 | A background task does not claim `foreground_busy`, never pushes the foreground stack (its nested `LongRunning` children included), is never promoted, and never drives the main bar; `holds_gate` means "this frame claimed the slot". |
+| C12 | The target document cannot close while its chain is live; the answer comes from one close gate composed by the application, checked before `canClose()`; quitting drains before destruction. |
 
 ### 5.2 Requirements (R#)
 
@@ -278,6 +392,8 @@ The system in one table - the four questions a command name can answer, and who 
 | R7 | The dialog offers no "unload command". |
 | R8 | `NeedsDocument` / `NeedsView` merge into the effective requirements (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the first missing fact names the refusal reason. |
 | R9 | A hidden command stays registered, listed and executable; an excluded name cannot be reached through an alias; the user's disable preference is independent of both policy lists. |
+| R10 | `commandAvailability()` answers the busy fact for a document-target command (never `Exclusive`) after the declared requirements, so "no document open" keeps its reason; `availabilityChanged` fires at claim and release, outside the manager's lock. |
+| R11 | A `LongRunning` body does no heavy synchronous work on the application thread; progress and cancellation are observed on the worker. |
 
 ### 5.3 Invariants (N#)
 
@@ -286,10 +402,12 @@ The system in one table - the four questions a command name can answer, and who 
 | N1 | One chain = one stack + one cancellation source; chains are independent. |
 | N2 | The cancellation source is stopped, never replaced. |
 | N3 | No user callback runs under a lock. |
-| N4 | The foreground chain is unique; `cancelCurrent()` acts on it only. |
+| N4 | The current chain is unique; `cancelCurrent()` acts on it only. It is the most recently started top-level chain, not necessarily the task that owns the bar. |
 | N5 | An exclusive command either takes over or is `Failed`; two exclusives never run at once. |
 | N6 | History and nesting depth are bounded. |
 | N7 | `AppConfig::commands` is fixed for the process lifetime; no setter changes it. |
+| N8 | One foreground slot per process; the foreground stack is depth (nested children), not occupancy; background hosts are outside it. |
+| N9 | A refused command is refused, never queued; a background task is never promoted when the slot frees. |
 
 ## 6. Caveats and Traps
 
@@ -328,6 +446,30 @@ The system in one table - the four questions a command name can answer, and who 
 - How it fails: a misspelled `excluded` or `hidden` entry matches nothing, so the command it was meant to narrow stays on the surface.
 - How to detect it: the boot reports it - `Application::run()` asks `CommandManager::unmatchedCommandPolicyNames()` after the startup phase and logs one warning per name; a tool or a product test asks the same query.
 - How to prevent it: fix the name the warning prints; the lists name canonical commands, so an alias spelling is not a match.
+
+### 6.7 P7 A view command still refused by the global gate
+
+- How it fails: the gate checks `foreground_busy` without the document criterion, so a view-only command (`frame_selection`) is refused at dispatch while its item stays enabled - the exact lie the binding page exists to remove.
+- How to detect it: run a view command while a `LongRunning` document command runs; it must be admitted.
+- How to prevent it: one predicate decides both the gate and `commandAvailability()` ("declares a document target"), and the test covers both halves.
+
+### 6.8 P8 A background task that shares the document
+
+- How it fails: a command that declares no document target yet reaches `DocumentManager::current()` in its body runs as a background task while a document task mutates the same model.
+- How to detect it: a data race under TSan, or a review of every `documentManager()->current()` in a command body.
+- How to prevent it: a command acts on `context->target()` (`C3`); reaching ambient state is the defect, not the gate's blind spot.
+
+### 6.9 P9 Closing the document a task mutates
+
+- How it fails: `close()` destroys the document while the worker is inside `kit::simplify(*document->model())`; the command's borrowed target dangles (ASan: heap-use-after-free).
+- How to detect it: close the tab of the document being processed and watch the worker.
+- How to prevent it: the close gate answers from the live chains' recorded target (`2.8`); the document type's `canClose()` cannot see an uncommitted task and is not the mechanism.
+
+### 6.10 P10 A task body on the application thread
+
+- How it fails: the bar never paints, the cancel button does not respond, and the window stops repainting until the command returns, because the body never suspended and ran inline on the application thread.
+- How to detect it: the bar's first paint and the first progress step never appear while the command runs.
+- How to prevent it: `co_await vn::async::runOn(pool, ...)` around the heavy call (`2.9`); the acceptance case asserts the bar advances during the run.
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -338,6 +480,11 @@ The system in one table - the four questions a command name can answer, and who 
 | D4 | `setCommandEnabled()` to express "not applicable" | A user preference is persisted; not-applicable is a temporary fact. | — |
 | D5 | The framework carrying `document_types` on a command | It widens the `Command` vtable / ABI, and the command judges more accurately itself. | — |
 | D6 | Extracting a `Scheduler` class | The audit found the current shape consistent with the invariants, so the extraction buys nothing. | — |
+| D7 | Queueing a refused task | Hidden ordering state, queued cancellation, and no UI entry (the colliding items are greyed), so no consumer (`G8`); a batch that needs order is a command over `executeChild()` | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D8 | Keeping the global busy refusal (and a global grey-out) | It blocks view-only commands that share nothing with the running task, and greys items whose click would be admitted (`G4`); the document-target criterion is the same declaration the command already makes | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D9 | A command-level foreground/background mark | The role is dynamic (the same command takes the slot when it is free), so a static mark lies (`G4`); the static fact is the document declaration | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D10 | The execution owning the document (`intrusive_ptr` in `CommandTarget`) | It changes the ownership vocabulary every command reads and must answer `commitChange()` after the open-set entry is gone (`G10`); the close gate is smaller | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D11 | The next task automatically taking over | It silently discards running work; `Exclusive` already declares an intentional takeover and reports the bounded drain (`G4`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 
 ## 8. Tests and Acceptance
 
@@ -351,6 +498,10 @@ The system in one table - the four questions a command name can answer, and who 
 | T6 | the dialog | `CommandManagerDialogTest.*` |
 | T8 | aliases / the owning instance entry / the owner tag | `CommandManager_RejectsAnAliasThatShadowsOrLoops`, `CommandManager_OwningInstanceEntryOutlivesTheCaller`, `CommandManager_RegistrationTagLivesOnTheApplication` |
 | T9 | the product policy: exclusion (command and alias), hiding, the user preference staying apart, and a name that matched nothing being reported | `CommandPolicyTest.*` (`test_appfw`, including `APolicyNameThatMatchesNothingIsReported` and `ANameInBothListsIsMatchedByItsExclusion`), `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` and `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` (`test_gui`) |
+| T10 | the gate halves: a document command is refused during a document task, a command without a document target is admitted, a non-document `LongRunning` becomes background, a background task never drives the bar, and a nested `LongRunning` child inherits its chain's role | `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld`, `CommandManager_NonDocumentLongRunningRunsAsBackgroundTask`, `CommandManager_NestedLongRunningChildInheritsItsChainsRole` (`test_gui`; the manager cases live there because the fixture provides the `Application` the gate asks) |
+| T11 | the close gate refuses the running task's document and allows another; the answer comes from `isTargetBusy()` | the close-gate half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (the application wires the gate in its constructor); quitting drains via `Application::shutdown()`'s `cancelAllAndWait()`, covered by the shutdown cases |
+| T12 | the availability answer includes the busy fact and fires one `availabilityChanged` at claim and one at release | the query half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld`; `CommandManager_AvailabilityChangedBracketsTheBusyInterval` |
+| T13 | a task body's progress advances while the application thread stays responsive | not automated end to end: the body-under-test is meshstudio's `SimplifyCommand`, which needs the meshstudio plugin loaded, and `test_gui` loads none. The seam it depends on is covered by `MeshOperationsContextTest.*` (`test_meshstudio`), and the host/worker rule by `async-design.md` F4 (`runOn`) |
 
 ## 9. Status and Evolution
 
@@ -358,12 +509,22 @@ The system in one table - the four questions a command name can answer, and who 
 
 The four entries, the chain model, exclusion, cancel / drain, history, disabling, `NotApplicable` and the dialog are all in place; the argument carrier is in `appfw-command-arguments.md`. The product command policy (`AppConfig::commands`) narrows the registry and the generated surface: an excluded name is refused at registration, a hidden one gets no generated item, and a policy name that matched nothing is reported once at the end of the boot.
 
+F10 and F11 landed 2026-12-05: the gate has its two halves (a foreground host no command chain explains is the boot
+and refuses everything; a held bar refuses exactly the commands that declare a document target), a non-document
+`LongRunning` admitted beside a held bar runs as a background task, a busy refusal is `NotApplicable`, a bound item
+re-asks through `availabilityChanged` at claim and release, chains record their target document, and `Application`
+composes `isTargetBusy()` as `DocumentManager`'s close gate. The decision, its rejected options and its triggers are
+`../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`.
+
 ### 9.2 Known gaps / backlog
 
 - Declared command parameters are in the tree (`Command::parameterSets()`, validated before instantiation; ABI 16u), generated help and completion are too (ABI 17u), and so are typed child arguments (ABI 18u): parsing, defaults, parameter sets, typed values, generated prompts, `--help` / `help <command>`, declaration-driven completion and `executeChild(name, args)` are `appfw-command-arguments.md` F7-F13.
 - Exclusion is not an entry lock; an ordinary top-level command admitted while it runs can still coexist with it.
 - `CommandExecutionContext::executeChild(name)` and `executeChild(name, args)` cover a registered child; a child the parent parameterises itself still uses `executeChild(unique_ptr<Command>)`, which carries no validation.
 - The read-modify-write of the disable preference is not atomic (only the UI thread calls it, so there is no mutex); disabling or unregistering a command does not change the registry layout, and a plugin that registers again comes back with its preference.
+- Per-target serialization (edit document B while a task runs on A): `../backlog/appfw-command-manager.md`.
+- A task queue and a `Background` command flag: `../backlog/appfw-command-manager.md` (both trigger-gated).
+- Finished-task history for the task list: `../backlog/appfw-progress.md`.
 
 ### 9.3 Compatibility / migration
 
@@ -379,5 +540,7 @@ The migration of `getIntAsync` and the other `UserIO` calls is not this page; `C
 
 ### 10.2 Documents and ADRs
 
-- `appfw-userio.md`, `appfw-eventbus.md`, `appfw-command-arguments.md`, `../backlog/`
+- `appfw-userio.md`, `appfw-eventbus.md`, `appfw-command-arguments.md`, `appfw-progress.md`, `appfw-command-binding.md`, `../backlog/`
+- `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` (the busy policy, the background role and the close gate)
+- `../decisions/ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` (the first command that reports progress)
 - External material: the thread-safe snapshot semantics of `Signal`; the foreground-host semantics of `ProgressHost`.

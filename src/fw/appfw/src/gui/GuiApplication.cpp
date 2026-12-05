@@ -435,6 +435,8 @@ void GuiApplication::createWindows(const SplashConfig& splash)
     if (auto* status = d->main_window->statusBar()->impl<QStatusBar>()) {
         auto* presenter = new ProgressPresenter();
         status->addPermanentWidget(static_cast<QWidget*>(presenter->impl()));
+        // Borrowed in the data block: the status bar owns the native widget, and the wrapper destroys itself with it.
+        d->progress_presenter = presenter;
     }
 
     // The view layer. GUI-only by construction: a view is a UIElement, so a headless Application has none, and the
@@ -503,6 +505,11 @@ vn::async::Task<void> GuiApplication::startupEnd()
 raw_ptr<BootSplash> GuiApplication::bootSplash() const
 {
     return static_cast<const GuiApplicationData*>(dptr())->boot_splash.get();
+}
+
+raw_ptr<ProgressPresenter> GuiApplication::progressPresenter() const
+{
+    return static_cast<const GuiApplicationData*>(dptr())->progress_presenter;
 }
 
 void GuiApplication::setTheme(Theme theme)

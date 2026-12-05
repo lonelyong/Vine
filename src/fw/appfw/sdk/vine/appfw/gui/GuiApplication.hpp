@@ -12,6 +12,7 @@ class BootSplash;
 class Window;
 class DocumentViewRegistry;
 class CentralDocumentHost;
+class ProgressPresenter;
 
 /**
  * @brief Application theme.
@@ -115,6 +116,20 @@ class VN_APPFW_API GuiApplication : public Application {
      * @return The startup frame, or nullptr.
      */
     raw_ptr<BootSplash> bootSplash() const;
+
+    /**
+     * @brief Returns the progress presenter the status bar hosts, or nullptr before the window was built.
+     *
+     * @details
+     * - The application owns the status bar's progress bar, and the LIST of running tasks is a presentation a product
+     *   provides. This accessor is the seam between the two: a product connects ProgressPresenter::tasksRequested to
+     *   whatever opens its task list, so the framework never names a shell command.
+     * - Borrowed: the presenter is a UIElement whose native widget belongs to the status bar, and it destroys itself with
+     *   that widget. Do not keep it past the window's lifetime.
+     *
+     * @return The presenter, or nullptr when the window (and with it the status bar) was not created.
+     */
+    raw_ptr<ProgressPresenter> progressPresenter() const;
 
   public:
     /**

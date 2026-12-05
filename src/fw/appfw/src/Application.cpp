@@ -239,6 +239,19 @@ Application::Application(ApplicationData* data, const AppConfig& config, int arg
     dptr()->config_manager   = std::make_unique<ConfigManager>();
     dptr()->config_registry  = std::make_unique<ConfigRegistry>();
     dptr()->document_manager = std::make_unique<DocumentManager>(this);
+
+    // One answer to "may this document close": the manager owns the open set, and the command layer owns the fact that
+    // a chain is acting on one of its documents. Composing them here keeps every close caller - the window's tab, the
+    // console, a plugin - from having to know about commands, and it answers before canClose(): a task in progress has
+    // not committed a change yet, so the document itself would report "clean, may close" (appfw-command-manager.md 2.8).
+    dptr()->document_manager->setCloseGate([this](const Document* document) -> String {
+        CommandManager* commands = dptr()->command_manager.get();
+        if (commands != nullptr && commands->isTargetBusy(document)) {
+            return translate("appfw", "A command is acting on this document; please wait for it to finish.");
+        }
+        return String{};
+    });
+
     dptr()->main_dispatcher  = std::make_unique<MainThreadDispatcher>();
     // The marshaller is injected and outlives the bus (ApplicationData declares it
     // before the bus, so it is destroyed after it).
@@ -761,10 +774,9 @@ void Application::exit(int code)
 bool Application::isBusy() const
 {
     // Only the foreground operation blocks new commands; background hosts run in parallel and do not make the
-    // application busy. Read as a snapshot, not through ProgressHost::current(): that pointer is the operation's own
-    // entry point and stays valid only while the operation runs, while this question is asked by an observer - command
-    // admission, on whichever thread is admitting - that may outlive the operation it is looking at.
-    return vn::appfw::ProgressHost::currentSnapshot().has_value();
+    // application busy. This is the one-bit question: current() is the operation's borrowed entry point, and
+    // currentSnapshot() would copy the title, label and cancel source just to answer presence.
+    return vn::appfw::ProgressHost::hasForegroundHost();
 }
 
 raw_ptr<CommandManager> Application::commandManager() const

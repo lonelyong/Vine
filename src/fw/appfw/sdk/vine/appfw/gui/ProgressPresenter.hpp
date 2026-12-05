@@ -35,11 +35,29 @@ class VN_APPFW_API ProgressPresenter : public Control {
     ~ProgressPresenter() override;
 
     /**
-     * @brief Returns whether a progress-host-backed operation is running.
+     * @brief Returns whether any progress-host-backed operation is running.
      *
-     * @return true while the presenter is tracking an active host.
+     * @details
+     * - This is the presenter's engagement, not the busy gate: a background task keeps it true while the foreground
+     *   bar is empty. `Application::isBusy()` is the other question - whether a foreground host (the boot door or a
+     *   task that owns the bar) exists.
+     *
+     * @return true while at least one host is active, foreground or background.
      */
     bool isBusy() const;
+
+  public:
+    /**
+     * @brief Fired when the user clicks the background badge.
+     *
+     * @details
+     * - The badge says "some operations are running beside the one on the bar"; the list that names them is a
+     *   presentation the SHELL owns, so the presenter only reports the click and names no command: a host connects
+     *   this to whatever opens its task list (`show_tasks` in app_shell), and appfw keeps no knowledge of a shell
+     *   command (`G2`).
+     * - Fired on the application thread, from the widget's click handler.
+     */
+    Event<ProgressPresenter, EventArgs> tasksRequested;
 
   private:
     /**

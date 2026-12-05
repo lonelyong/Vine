@@ -106,6 +106,9 @@ struct DocumentManager::Impl {
     /// The selected document, or nullptr. Borrowed: it is one of `documents`.
     Document* current = nullptr;
 
+    /// The application-composed rule consulted before a close; empty when none is installed.
+    DocumentManager::CloseGate close_gate;
+
     auto find(Document* document)
     {
         return std::find_if(documents.begin(), documents.end(), [document](const std::unique_ptr<Document>& held) { return held.get() == document; });
@@ -185,6 +188,11 @@ bool DocumentManager::addOpener(TypeId                                          
 bool DocumentManager::isTypeRegistered(const String& type_id) const
 {
     return d->types.find(type_id) != d->types.end();
+}
+
+void DocumentManager::setCloseGate(CloseGate gate)
+{
+    d->close_gate = std::move(gate);
 }
 
 std::vector<DocumentTypeInfo> DocumentManager::types() const
@@ -402,6 +410,15 @@ bool DocumentManager::close(Document* document)
     const auto held = d->find(document);
     if (held == d->documents.end()) {
         return false;
+    }
+    if (d->close_gate) {
+        // Asked before canClose(): the gate names a fact the document cannot see (a command acting on it right now),
+        // and a task in progress has not committed a change yet, so a content-defined canClose() would say yes.
+        const String refusal = d->close_gate(document);
+        if (!refusal.empty()) {
+            VN_LOGW("document '{}' was not closed: {}", toUtf8View(document->title()), toUtf8View(refusal));
+            return false;
+        }
     }
     if (!document->canClose()) {
         // Refused: the open set and the selection are untouched, so the caller can save and try again.

@@ -307,9 +307,11 @@ class VN_APPFW_API CommandManager {
     /**
      * @brief Executes a command, blocking until it finishes.
      *
-     * Top-level entry point: the command runs on a chain of its own, which
-     * becomes the foreground chain, so it is subject to the serialization gate
-     * and owns the foreground while it runs. To run a child as part of the
+     * Top-level entry point: the command runs on a chain of its own, which becomes
+     * the current chain (the one currentCommand() reports), so it is subject to the
+     * serialization gate; a LongRunning one claims the foreground bar when the slot is
+     * free, and runs as a background task when the slot is held and it declares no
+     * document target (a declared document target is refused). To run a child as part of the
      * current execution use CommandExecutionContext::executeChild(): that is
      * what shares the chain, the cancellation source and the nesting bound, and
      * what bypasses the gate. Calling this from inside a command starts an
@@ -382,7 +384,7 @@ class VN_APPFW_API CommandManager {
      * The returned task is lazy: the command starts when the task is awaited (or
      * driven by Task::result()), and abandoning the task means it never runs. It is a
      * top-level entry point, so the command gets a chain of its own, becomes the
-     * foreground chain and is subject to the serialization gate; a nested child
+     * current chain and is subject to the serialization gate; a nested child
      * goes through CommandExecutionContext::executeChild() instead.
      *
      * @warning
@@ -502,47 +504,53 @@ class VN_APPFW_API CommandManager {
     void executeDetached(const String& name, const CommandArguments& args, const CommandTarget& target = {});
 
     /**
-     * @brief Returns the command at the top of the foreground execution chain.
+     * @brief Returns the command at the top of the current execution chain.
      *
-     * The foreground chain is the one started by the most recent top-level
-     * execution; commands started in the background with executeDetached()
-     * replace it in the same way. Commands that run concurrently each own a
-     * chain, so this reports the chain the user is currently interacting with.
-     * The returned pointer is only valid while the command runs.
+     * The current chain is the one started by the most recent top-level execution,
+     * including executeDetached(). It is NOT necessarily the task that owns the
+     * foreground bar: a background task admitted beside a running one becomes the
+     * current chain while the older chain keeps the slot, so a presenter that draws
+     * the bar asks ProgressHost, never this query.
+     *
+     * Commands that run concurrently each own a chain, so the current chain is the
+     * most recently started one. The returned pointer is only valid while the command
+     * runs.
      *
      * A command that awaits a top-level entry of its own (any entry point except
-     * CommandExecutionContext::executeChild()) hands the foreground over to that
+     * CommandExecutionContext::executeChild()) hands the current chain over to that
      * chain, which is not given back when it ends: this can therefore report
      * nothing while commands are still running.
      *
-     * @return The innermost running command of the foreground chain, or nullptr
+     * @return The innermost running command of the current chain, or nullptr
      *         when nothing is running.
      */
     raw_ptr<Command> currentCommand() const;
 
     /**
-     * @brief Returns the number of nested commands running in the foreground chain.
+     * @brief Returns the number of nested commands running in the current chain.
      *
      * Nested children started through CommandExecutionContext::executeChild()
      * count as well; independent chains do not.
      *
-     * @return Foreground chain depth.
+     * @return Current chain depth.
      */
     int runningCount() const;
 
     /**
-     * @brief Requests cancellation of the foreground command chain.
+     * @brief Requests cancellation of the current command chain.
      *
      * Cancels the chain currentCommand() reports members of: the running command
-     * and its nested children. Commands on other chains are unaffected — a chain
-     * that executeDetached() started and a later top-level execution pushed out of
-     * the foreground, for instance. Cooperative: the running command observes the
+     * and its nested children. The current chain is the most recently started
+     * top-level execution, which may be a background task rather than the task that
+     * owns the foreground bar; ask ProgressHost for that one. Commands on other
+     * chains are unaffected — an earlier detached chain a later top-level execution
+     * made non-current, for instance. Cooperative: the running command observes the
      * request through CommandExecutionContext::stopToken()/isCancelled().
      * Cancellable async operations throw TaskCancelledException. A nested command
      * rethrows the exception so cancellation propagates upward by default; the
      * outermost command reports it as a CommandStatus::Cancelled result. A command
      * that wants to react differently to a cancelled child catches the exception in
-     * its own execute(). No-op when the foreground chain has already ended, even
+     * its own execute(). No-op when the current chain has already ended, even
      * when other chains are still running: use cancelAll() for those.
      */
     void cancelCurrent();
@@ -592,6 +600,26 @@ class VN_APPFW_API CommandManager {
      *         one chain is still running.
      */
     bool cancelAllAndWait(std::chrono::milliseconds timeout = exclusiveDrainTimeout());
+
+    /**
+     * @brief Answers whether a live command chain is acting on the given document.
+     *
+     * @details
+     * - This is the object-level half of the busy policy: a chain records the document its dispatch resolved, and a
+     *   child command inherits the parent's chain, so there is one document per chain. "Busy" means the chain has a
+     *   run that has not finished yet - a chain that is winding down but still executing is busy, a finished one is
+     *   not.
+     * - The application composes this as DocumentManager's close gate (`DocumentManager::setCloseGate()`), checked
+     *   before `canClose()`, so closing the document a running command acts on is refused whatever the caller. The
+     *   document cannot answer that question itself: a task in progress has not committed a change yet, so a
+     *   content-defined `canClose()` sees a clean document and says yes.
+     * - A process-wide rule (a document-target command waits for the foreground slot, `2.3`) keeps this case rare:
+     *   the gate answers for the target document of the chain that IS running.
+     *
+     * @param document Document to ask about; nullptr answers false.
+     * @return true when some live chain of this manager targets that document.
+     */
+    bool isTargetBusy(const Document* document) const;
 
     /**
      * @brief Returns the number of executions recorded in the history.
@@ -1006,7 +1034,7 @@ class VN_APPFW_API CommandManager {
      */
     enum class ChainScope
     {
-        /// Fresh chain: becomes the foreground chain and is subject to the gate.
+        /// Fresh chain: becomes the current chain and is subject to the gate.
         TopLevel,
 
         /// The parent's chain, reached through CommandExecutionContext::executeChild().
@@ -1015,7 +1043,7 @@ class VN_APPFW_API CommandManager {
 
     /// Shared execution path.
     ///
-    /// A top-level scope creates a fresh chain, which becomes the foreground chain and
+    /// A top-level scope creates a fresh chain, which becomes the current chain and
     /// faces the serialization gate; a nested scope joins the chain the context passes
     /// in, which also skips the gate.
     vn::async::Task<CommandResult>
@@ -1037,10 +1065,10 @@ class VN_APPFW_API CommandManager {
     vn::async::Task<CommandResult> executeNamedCommand(String name, CommandArguments args, const CommandTarget& target, bool prompt_missing);
 
     /**
-     * @brief Returns a strong reference to the foreground chain, or an empty pointer when nothing ran yet. Taken under the manager mutex and handed out by
+     * @brief Returns a strong reference to the current chain, or an empty pointer when nothing ran yet. Taken under the manager mutex and handed out by
      *   value, so the caller works on it without holding the lock.
      */
-    std::shared_ptr<Chain> foregroundChain() const;
+    std::shared_ptr<Chain> currentChain() const;
 
     /**
      * @brief One registered command, copied out under the registry lock.

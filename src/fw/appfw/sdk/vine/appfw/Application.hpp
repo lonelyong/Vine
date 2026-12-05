@@ -582,13 +582,16 @@ class VN_APPFW_API Application : public Object {
     char* const* argv() const;
 
     /**
-     * @brief Returns whether a long-running operation is in progress.
+     * @brief Returns whether a foreground operation is in progress (a boot host or a task that owns the bar).
      *
-     * While busy, the framework refuses new top-level commands with a
-     * "another operation is in progress" result (see CommandFlags::LongRunning)
-     * and the UI may show a progress bar / disable actions.
+     * @details
+     * - While busy, the framework refuses top-level commands that declare a document target and the UI may grey the
+     *   items from the same answer (see CommandFlags::LongRunning and appfw-command-manager.md 2.3).
+     * - A background task - a non-document LongRunning command admitted beside a running one - is NOT reported here:
+     *   it runs in parallel and does not close the gate. Ask `ProgressHost::activeHostCount()` when the question is
+     *   "is any work running at all"; the presenter's `isBusy()` answers the same "any host" question.
      *
-     * @return true while a progress-host-backed operation is running.
+     * @return true while a foreground host exists (the startup/boot host, or a command holding the bar).
      */
     bool isBusy() const;
 

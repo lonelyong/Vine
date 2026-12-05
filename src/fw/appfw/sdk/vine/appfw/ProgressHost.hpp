@@ -30,12 +30,13 @@ VN_APPFW_NS_BEGIN
  * is why the host lives here rather than next to the arithmetic it drives.
  *
  * Multiple hosts may be active concurrently. LongRunning commands form a
- * foreground stack: nested LongRunning commands push their host on top of the
- * parent's, so the innermost running command drives the main progress bar, and
- * when it ends the parent's host is restored automatically. Hosts outside the
- * stack are background hosts that run in parallel and are shown as a compact
- * indicator. New hosts are background by default; the command layer promotes
- * LongRunning commands with setForeground(true).
+ * foreground stack: nested LongRunning commands of a FOREGROUND task push their
+ * host on top of the parent's, so the innermost running command drives the main
+ * progress bar, and when it ends the parent's host is restored automatically. A
+ * background task's nested children stay off the stack with it. Hosts outside the
+ * stack are background hosts that run in parallel and are shown by the status bar's
+ * badge and the task list. New hosts are background by default; the command layer
+ * promotes a foreground chain's LongRunning commands with setForeground(true).
  *
  * The host performs no presentation; a presenter subscribes to changed() and
  * renders currentSnapshot()/foregroundSnapshots() when it is called, so nothing has to poll.
@@ -68,6 +69,11 @@ class VN_APPFW_API ProgressHost {
         std::uint64_t id{ 0 };
         /// Overall progress of that host in [0, 1].
         double position{ 0.0 };
+        /// What this operation IS (the task identity), fixed by its creator for the host's whole lifetime; empty when unset.
+        ///
+        /// @note Separate from label on purpose: the title names the task ("Simplifying the model"), the label names the
+        ///       stage it is in right now. A task list row needs both, and one field cannot answer both questions.
+        String title;
         /// Stage label at the time of the snapshot; empty when unset.
         String label;
         /// Shared cancellation state: it stays valid (and request_stop() stays meaningful) after the host is gone.
@@ -92,6 +98,20 @@ class VN_APPFW_API ProgressHost {
      */
     explicit ProgressHost(std::stop_source source);
 
+    /**
+     * @brief Constructs a background host observing an external source, titled for the task list.
+     *
+     * @details
+     * - The title is set here and never changes, because "what this operation is" is a fact of the whole run, while
+     *   the stage label moves. A presenter that lists tasks reads both from Snapshot.
+     * - Passing it to the constructor rather than through a setter is what makes "set once" structural: an observer can
+     *   never read a host whose identity is still being decided.
+     *
+     * @param source Cancellation source shared with the operation.
+     * @param title  What the operation is, in the user's words; may be empty.
+     */
+    ProgressHost(std::stop_source source, String title);
+
     ~ProgressHost();
 
     ProgressHost(const ProgressHost&)            = delete;
@@ -105,11 +125,26 @@ class VN_APPFW_API ProgressHost {
      *
      * @note The pointer is BORROWED: it is alive only while its operation runs, which is why this is the
      *       operation's own entry point ("my host, while I report"). An observer, which outlives the operation
-     *       it draws, takes currentSnapshot() / foregroundSnapshots() instead.
+     *       it draws, takes currentSnapshot() / foregroundSnapshots() instead; a caller that only asks WHETHER the
+     *       bar is held uses hasForegroundHost().
      *
      * @return The current foreground host, or nullptr.
      */
     static ProgressHost* current();
+
+    /**
+     * @brief Returns whether a host currently owns the main progress bar.
+     *
+     * @details
+     * - This is the one-bit question the command gate asks ("is the bar held?"): true while the foreground stack is
+     *   non-empty, whoever put the host there - a LongRunning command, a nested child of a foreground task, or an
+     *   embedder around a block of work.
+     * - Use it instead of testing current() when no pointer is needed: current() is the operation's own entry point,
+     *   and a caller that only asks whether the bar is held would otherwise borrow a pointer it must not keep.
+     *
+     * @return true when the foreground stack is non-empty.
+     */
+    static bool hasForegroundHost();
 
     /**
      * @brief Returns whether any host is currently active.
@@ -141,6 +176,21 @@ class VN_APPFW_API ProgressHost {
      * @return One snapshot per foreground host, outermost first; empty when nothing is on the stack.
      */
     static std::vector<Snapshot> foregroundSnapshots();
+
+    /**
+     * @brief Returns a value snapshot of the whole registry, in registration order.
+     *
+     * This is the observer's view of every running operation - foreground stack and background hosts together - and it
+     * is what a task list draws. The copy is taken under the registry lock, which is what makes the read safe while the
+     * operations register and destroy their hosts on other threads; activeHosts() is the borrowed view that only the
+     * operations themselves (or a test holding the registry still) may use.
+     *
+     * @note Order is registration order, not stack order: a presenter that marks the foreground chain asks
+     *       foregroundSnapshots() and matches the ids it reports.
+     *
+     * @return One snapshot per active host; empty when nothing is running.
+     */
+    static std::vector<Snapshot> activeSnapshots();
 
     /**
      * @brief Returns how many hosts are registered, foreground and background together.
@@ -206,9 +256,11 @@ class VN_APPFW_API ProgressHost {
     /**
      * @brief Pushes this host onto / removes it from the foreground stack.
      *
-     * Promoting pushes on top of the current foreground (so a nested child
-     * takes over the bar); demoting removes it from the stack. The host
-     * destructor also removes it, restoring the previous foreground.
+     * Promoting pushes on top of the current foreground (so a nested child of a
+     * foreground task takes over the bar); demoting removes it from the stack. The
+     * host destructor also removes it, restoring the previous foreground. The
+     * command layer promotes only a foreground chain's hosts: a background task's
+     * hosts stay off the stack, its nested children included.
      *
      * @param fg true to push, false to remove.
      */
@@ -217,7 +269,8 @@ class VN_APPFW_API ProgressHost {
     /**
      * @brief Returns whether this host is part of the foreground stack.
      *
-     * true for in-chain LongRunning hosts; false for background hosts.
+     * true for the hosts the command layer put on the stack (a foreground chain's
+     * LongRunning commands); false for a background task's hosts, its children included.
      *
      * @return true if this host is in the foreground stack.
      */
@@ -318,6 +371,9 @@ class VN_APPFW_API ProgressHost {
 
     /// Identity of this host instance; a snapshot names the host by it without pointing at it.
     const std::uint64_t id_;
+
+    /// What this operation is, fixed at construction and read by the snapshots.
+    const String title_;
 
     /// Guards label_, which the operation writes and observers read.
     mutable std::mutex label_mutex_;

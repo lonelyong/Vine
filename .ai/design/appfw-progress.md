@@ -1,10 +1,10 @@
 # appfw's ambient progress (`ProgressHost`)
 
 > **Status**: current
-> **Last verified**: 2026-10-23
-> **Scope**: `ProgressHost`'s ownership, its push model, its two consumers and its contract.
-> **Sources**: `ProgressHost.hpp`, `tests/test_gui`.
-> **Backlog**: none (open items are in `../backlog/`)
+> **Last verified**: 2026-12-05
+> **Scope**: `ProgressHost`'s ownership, its push model, the one foreground slot with its background role, and the presenters that observe it (status bar, headless console, task list) and their contracts.
+> **Sources**: `ProgressHost.hpp`, `gui/ProgressPresenter.hpp`, `ConsoleProgressReporter.hpp`, the app_shell task list (designed), `tests/test_gui`.
+> **Backlog**: `../backlog/appfw-progress.md`
 
 ## 1. Overview
 
@@ -16,7 +16,8 @@ time there may be no foreground host. The host belongs to appfw because it needs
 ### 1.2 Goals
 
 - `ProgressHost`: a process-level registry, a foreground stack, labels, a shared cancel source and change notification.
-- Two consumers: `gui::ProgressPresenter` (the status bar) and `ConsoleProgressReporter` (headless).
+- One foreground slot per process: the stack is depth (nested children), a background host is outside it and never drives the main bar.
+- Three consumers: `gui::ProgressPresenter` (the status bar), `ConsoleProgressReporter` (headless) and the task list (the shell's `show_tasks`).
 - Zero wake-ups when idle: no timer is armed when there is no pending deadline.
 
 ### 1.3 Non-goals
@@ -24,6 +25,8 @@ time there may be no foreground host. The host belongs to appfw because it needs
 - No polling model; notification is driven by state changes.
 - The whole progress module does not move into appfw (`ProgressIndicator` / Range / Scope stay dependency-free).
 - No foreground host is built in a constructor; a process that never runs a startup must not be judged "busy".
+- No task history in the task list: it shows live hosts only. The `CommandManager::executed` event is the hook when "did the last one finish" is asked for (`../backlog/appfw-progress.md`).
+- The registry does not decide which command may run; the command gate owns admission and the busy policy (`appfw-command-manager.md` 2.3).
 
 ### 1.4 One-paragraph conclusion
 
@@ -60,6 +63,30 @@ The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns r
 reset", while `increment()` is a per-item hot path. Measured (-O3, 20 million items): `next(1)` went from 10.0 to 9.9 ns/item and the 20 million items fired **101**
 notifications.
 
+### 2.4 A foreground slot is occupancy; the stack is depth (G1, G4)
+
+- What: one top-level operation at a time drives the main bar. A nested `executeChild()` `LongRunning` child of a FOREGROUND chain pushes onto the same stack (depth, breadcrumb, innermost drives); a child of a background task stays off it with its parent, because the role belongs to the chain. A host outside the stack is a **background host** that runs in parallel and only feeds the badge. "One foreground task" means one slot, not one host.
+- Why: two top-level tasks driving one bar would have to arbitrate ownership and would make the cancel button ambiguous; nesting is the only "many" the single bar can express, and its order is the command chain's own.
+- Boundary: the registry does not enforce the policy. Which command may take the slot, and which may run as background, is the command gate's rule (`appfw-command-manager.md` 2.3); the registry only reports what is.
+
+### 2.5 A background host is admitted by the gate, never promoted (G3, G8)
+
+- What: a top-level `LongRunning` command that declares no document target and is admitted while the slot is held gets a background host: it is registered, counted and listed, but it is not pushed onto the foreground stack, does not claim `foreground_busy`, and never drives the main bar - its nested `LongRunning` children included. When the foreground task ends the background one stays background.
+- Why: promoting it would be queue semantics wearing a bar - the newest finish changes what the user is watching, and the ordering is hidden (`D7` of `appfw-command-manager.md`). A background task is visible where it matters (the badge and the task list) and silent where it would lie (the main bar).
+- Boundary: a background task's work must not share the document (`appfw-command-manager.md` 2.3); the registry cannot check that and the declaration is the contract.
+
+### 2.6 One registry, presenters with different time constants (G1, G11)
+
+- What: the bar is a **delayed indicator** - it appears 400 ms after a foreground host shows up and hides 300 ms after the stack empties - while the task list is an **exact view** (a row exists exactly while its host is registered). Both read the same snapshots; neither owns task state. When the foreground task ends and only background tasks remain, the bar hides and the badge stays: the list is then the only place that shows what is still running.
+- Why: a bar that appears for every 50 ms command is noise, and a list that lags would be a second truth. The delay is the bar's own presentation policy, not a fact about the task.
+- Boundary: the two are not redundant - one is ambient, the other is complete; their disagreement is a time-constant difference, never a state difference.
+
+### 2.7 The task list reads value snapshots and owns no task state (G1, G5, C6)
+
+- What: `TaskListPanel` (app_shell, dock id `vine.dock.tasks`, opened by `show_tasks`) asks `ProgressHost` for value snapshots and redraws on `changed()`. It needs two additions that land with it: a value snapshot of the whole registry (`activeSnapshots()`, because `activeHosts()` is borrowed and unsafe across threads) and a `Snapshot::title` - the task's identity (set once by the creator: the command manager uses the command's description, `StartupProgress` says "Starting") separate from the live `label` (the stage). A row shows the title, the label, the progress, the role (foreground rows in stack order, indented; background rows after) and a cancel button. `position == 0` is the same "no progress reported yet" rule the bar uses. Live hosts only.
+- Why: the registry is already the task registry; a list that kept its own rows would be a second truth that drifts on every register/unregister (`G1`), and one presenter-side heuristic for "busy" would drift from the other's (`G5`).
+- Boundary: the list is a presenter, not a manager - its only control is cancel, which requests a stop on that host's source. Nested foreground rows share their chain's stop source, so a row's cancel stops the operation, not one nesting level. The badge is the list's contextual second entry: the presenter exposes the activation and the shell connects it to `show_tasks`, so appfw names no shell command (`G2`).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -71,15 +98,17 @@ notifications.
 | F3 | Status-bar presentation | `ProgressPresenter` subscribes + 400 / 300 ms single-shot timers | landed |
 | F4 | Headless presentation | `ConsoleProgressReporter` subscribes + one-shot wake-up | landed |
 | F5 | Cancellation | `ProgressIndicator`'s external cancel token, shared | landed |
+| F6 | Background hosts and the badge | a host outside the foreground stack runs in parallel; the presenter shows `Background N` | landed (no command consumer yet) |
+| F7 | The task list | every live host as a row (title, stage, progress, role, cancel), opened by `show_tasks` and the badge | landed |
 
 ### 3.1.1 F1 The foreground stack
 
-- **Behaviour**: `ProgressHost` holds the process-level registry and the foreground stack; `setForeground(true)` promotes, a nested sub-command pushes, and the destructor
-  restores the parent host automatically.
+- **Behaviour**: `ProgressHost` holds the process-level registry and the foreground stack; `setForeground(true)` promotes, a nested sub-command of a foreground chain pushes, and the destructor
+  restores the parent host automatically; a nested sub-command of a background task stays off the stack.
 - **Constraints** (C1): with no foreground host `current()` is nullptr; the startup phase is a foreground host itself.
-- **Requirements** (R1): a constructor builds no foreground host; a process that never runs a startup must have `isBusy()` false.
+- **Requirements** (R1): a constructor builds no foreground host; a process that never runs a startup must have `isBusy()` false (the presenter's `isBusy()` answers "any host is active", the foreground or a background one).
 - **Acceptance** (T1): `ProgressHostTest`'s registry / foreground-stack cases.
-- **Caveat** (N1): `isBusy()` = there is a foreground host.
+- **Caveat** (N1): the presenter's `isBusy()` = at least one host is active; `Application::isBusy()` = a foreground host exists (the gate's fact). They deliberately differ for a background task.
 
 ### 3.1.2 F2 Change notification
 
@@ -114,18 +143,39 @@ notifications.
 - **Acceptance** (T5): `ProgressHostTest`'s cancellation cases, `ProgressPresenterTest`'s cancel button.
 - **Caveat** (N5): after the unregister notification an observer sees the **already restored** foreground (the parent host or nullptr).
 
+### 3.1.6 F6 Background hosts and the badge
+
+- **Behaviour**: a `ProgressHost` that is not on the foreground stack is a background host: it registers, counts and fires `changed()` like any other, the main bar ignores it, and `ProgressPresenter` shows a compact `Background N` label (the count is `activeHostCount()` minus the stack size).
+- **Constraints** (`C7`, `C8`).
+- **Requirements** (`R6`).
+- **Acceptance** (`T5`).
+- **Caveat** (`N6`).
+
+### 3.1.7 F7 The task list
+
+- **Behaviour**: a dock panel (`vine.dock.tasks`, app_shell) lists every live host: the foreground chain in stack order (indented, the innermost marked as driving the bar) and the background hosts after it. Each row carries the title, the stage label, progress (or busy while `position == 0`), the role and a cancel button. The panel redraws from value snapshots on `changed()`; a row disappears when its host unregisters. It is opened by the shell's `show_tasks` command (a ribbon entry and the status-bar badge are its two entry points), which requires `Widgets` and declares no document target, so it stays usable while a foreground task runs. Live tasks only.
+- **Constraints** (`C9`, `C10`).
+- **Requirements** (`R7`).
+- **Acceptance** (`T6`, `T7`, `T8`).
+- **Caveat** (`N5`).
+
 ## 4. Public Interface
 
 ### 4.1 `ProgressHost`
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `current()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry | the operation's own entry point (`current()`) and the identity a test asserts on; an observer uses the snapshots |
-| `currentSnapshot()` / `foregroundSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `label` / `cancelSource` |
+| `current()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the operation's own entry point (`current()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots |
+| `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`; `activeSnapshots()` is the whole-registry view the task list uses, in registration order |
 | `changed()` | `Signal<>` | no payload |
 | `setForeground(bool)` / `isForeground()` | foreground promotion | nested push / restore |
 | `label()` / `setLabel()` | returns by value / writes | an unchanged value fires nothing |
 | `stop()` | stops reporting | the fence + the generation |
+
+The task list needs nothing from the registry that the table above does not name: `activeSnapshots()` is its row set,
+`foregroundSnapshots()` is the role, `Snapshot::title` is the row's identity and `Snapshot::label` its stage.
+`Snapshot::determinate` is deliberately NOT part of it: `position == 0` is already the rule the bar uses, and a second
+field would be a second answer to the same question.
 
 ### 4.2 The presenters
 
@@ -133,6 +183,12 @@ notifications.
 | --- | --- | --- |
 | `gui::ProgressPresenter` | subscribe + single-shot timers | zero timers when idle |
 | `ConsoleProgressReporter` | subscribe + one-shot wake-up | `poll()` for a host-driven loop / tests |
+
+The task list is a third presenter: `TaskListPanel` in app_shell, docked as `vine.dock.tasks` and opened by
+`show_tasks` (a ribbon entry and the status-bar badge). It reads `activeSnapshots()` / `foregroundSnapshots()` and owns
+no task state (`2.7`); a row carries the task title, the stage, progress (or a busy bar while `position == 0`), the role
+and a cancel button that stops the host's shared source. The badge half is appfw's: `ProgressPresenter::tasksRequested`
+reports the click and the shell connects it to `show_tasks`, so the framework names no shell command.
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -146,16 +202,22 @@ notifications.
 | C4 | A wake-up coming due after `stop()` is a no-op; only one is outstanding at a time. |
 | C5 | A cancellation is a request; the host does not decide for the consumer. |
 | C6 | An observer reads a snapshot, never a host pointer: the host may be destroyed on another thread at any point after the sample. |
+| C7 | The foreground stack is one slot plus depth; a background host is outside it (its nested children included), never drives the main bar and is never promoted. |
+| C8 | A host is registered by whoever runs the operation; the registry does not decide which command may run or which may run as background (the command gate does). |
+| C9 | A row's cancel requests a stop on its host's shared source; nested foreground hosts share the chain's source, so cancelling one row stops the operation. |
+| C10 | The bar is a delayed indicator (400 ms show / 300 ms hide); the task list is exact. Neither is authoritative for admission. |
 
 ### 5.2 Requirements (R#)
 
 | # | Requirement |
 | --- | --- |
-| R1 | A constructor builds no foreground host; `isBusy()` = there is a foreground host. |
+| R1 | A constructor builds no foreground host; the presenter's `isBusy()` = at least one host is active, `Application::isBusy()` = a foreground host exists (the gate's fact). |
 | R2 | Setting the same label fires nothing; observers re-sample. |
 | R3 | A presenter holds no timer while idle. |
 | R4 | `poll()` does not need a prior `start()`. |
 | R5 | After `stop()` returns there is no further output. |
+| R6 | The badge count is `activeHostCount()` minus the foreground stack size; a background host never affects the main bar. |
+| R7 | The task list shows every live host, live only, and its rows come from value snapshots - never from a widget-tree walk or a pointer sampled from the registry. |
 
 ### 5.3 Invariants (N#)
 
@@ -164,6 +226,8 @@ notifications.
 | N1 | Firing the signal holds no registry lock. |
 | N2 | A snapshot is a value: it stays readable after its host is destroyed, and its `cancelSource` stays usable. |
 | N3 | The startup phase shares the same foreground-stack semantics as an ordinary command. |
+| N4 | One foreground slot per process; the stack is depth, not occupancy. |
+| N5 | `position == 0` means "no progress reported yet" (the bar shows busy); the task list and the bar read the same rule. |
 
 ## 6. Caveats and Traps
 
@@ -180,6 +244,30 @@ notifications.
 - How to detect it: a timer exists with no pending deadline.
 - How to prevent it: arm single-shot timers for the 400 / 300 ms deadlines only; the console uses a one-shot wake-up.
 
+### 6.3 The badge is not the task list
+
+- How it fails: a presenter treats the badge (a count) as the list, so "which task, how far, cancel which" has no answer; or the list treats the bar's visibility as "a task is running" and misses the time the bar is hiding while background work continues.
+- How to detect it: two foreground tasks in a row, or one foreground task ending while a background one runs - the badge and the bar disagree with the registry.
+- How to prevent it: both question the registry (`activeSnapshots()` / `activeHostCount()`), never each other's presentation state.
+
+### 6.4 A row's cancel stops the whole chain
+
+- How it fails: a user cancels a nested child's row expecting only that step to stop, and the whole operation unwinds, because every host of one chain shares the chain's `std::stop_source`.
+- How to detect it: a nested `LongRunning` child and a cancel on either row both return `Cancelled` for the parent.
+- How to prevent it: label the action as "cancel the operation" and treat the chain - not the row - as the cancellation unit; a per-step cancel would need a per-step source the command layer does not own.
+
+### 6.5 A background task that touches the document
+
+- How it fails: a command that declares no document target but reaches `DocumentManager::current()` runs beside a document task and races the model.
+- How to detect it: TSan on a background command started during a foreground one.
+- How to prevent it: a command acts on `context->target()`; the background role is only for work that owns its data (`appfw-command-manager.md` 2.3).
+
+### 6.6 The registry's foreground is not the manager's current chain
+
+- How it fails: a presenter asks `CommandManager::currentCommand()` (the most recently dispatched chain) to decide who drives the bar, and a background task that started later is treated as the foreground one.
+- How to detect it: start a background task while a foreground one runs; `currentCommand()` names the newer chain while the stack still holds the older.
+- How to prevent it: the bar and the badge read `ProgressHost` only - `foregroundSnapshots()` for the bar, `activeHostCount()` minus the stack size for the badge. The two "foreground" words mean different things and only the registry's one is presentation state.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -188,25 +276,38 @@ notifications.
 | D2 | moving the whole progress module into appfw | `ProgressIndicator` / Range / Scope are dependency-free primitives. | — |
 | D3 | a resident console polling loop | event-driven plus a one-shot wake-up is enough, and it wakes nothing when idle. | — |
 | D4 | a host polling its own indicator | that falls back to a pull model. | — |
+| D5 | A per-task popup instead of a dock panel for the task list | No id, no single instance and it floats over the view it must not block; the shell already owns a dock manager (`G6`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D6 | Finished-task history in the list now | No consumer, and it drags the result vocabulary (`CommandResult::data()`) into a progress presenter (`G8`) | `../backlog/appfw-progress.md` |
+| D7 | A command-level background mark | The role is dynamic - the same command takes the slot when it is free - so a static mark lies (`G4`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
 | --- | --- | --- |
 | T1 | position arithmetic / range / scope / callback merging | `tests/test_progress/ProgressIndicatorTest.cpp` (9 cases) |
-| T2 | registry / foreground stack / label / cancellation / `changed()` / snapshot lifetime | `tests/test_gui/ProgressHostTest.cpp` (16 cases) |
+| T2 | registry / foreground stack / label / cancellation / `changed()` / snapshot lifetime / title / whole-registry snapshot | `tests/test_gui/ProgressHostTest.cpp` (19 cases, including `SnapshotCarriesTheTitleTheCreatorChose` and `ActiveSnapshotsListEveryHostAsAValue`) |
 | T3 | console throttling / silence / end to end | `ConsoleProgressReporterTest.*` (3 cases) |
 | T4 | status-bar cancellation / `isBusy()` | `ProgressPresenterTest.*` |
+| T5 | a background host never drives the bar and the badge counts it, and the badge reports its activation without naming a command | `ProgressPresenterTest.BackgroundBadgeReportsItsActivation` |
+| T6 | the task list shows every live host with title, stage, progress, role and cancel; a finished host's row disappears | not automated: `TaskListPanel` is an app_shell class and `test_gui` loads no plugins. The framework half it draws from is covered by T2 |
+| T7 | `show_tasks` opens the shell's task list and stays usable while a foreground task runs | not automated for the same reason; the requirement that it stays usable is the no-document-target half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (`test_gui`) |
+| T8 | the bar's delay and the list's exactness: a short task never shows the bar but appears in the list | not automated (the list); the bar's delay is `ProgressPresenterTest.ShowsBarForActiveHostAndHidesAfter` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-`ProgressHost`, both presenters and the shared cancel source are landed; an idle system wakes nothing.
+`ProgressHost`, both presenters, the task list and the shared cancel source are landed; an idle system wakes nothing.
+The background role has its consumer now: the command gate admits a non-document `LongRunning` beside a held bar as a
+background task (`appfw-command-manager.md` 2.3 / F10), it shows in the badge and in the task list, and it is never
+promoted when the foreground task ends. The task list's registry additions (`activeSnapshots()`, `Snapshot::title`)
+landed with it; the decision and its rejected options are
+`../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`.
 
 ### 9.2 Known gaps / backlog
 
-None; a new requirement is judged by "does it really need polling or a resident timer".
+None for the landed contract; a new requirement is judged by "does it really need polling or a resident timer". The
+task list's history, the badge-click-to-row jump and elapsed time are `../backlog/appfw-progress.md`.
 
 ### 9.3 Compatibility / migration
 
@@ -220,11 +321,15 @@ None; a new requirement is judged by "does it really need polling or a resident 
 - `src/fw/appfw/sdk/vine/appfw/gui/ProgressPresenter.hpp`
 - `src/fw/appfw/sdk/vine/appfw/ConsoleProgressReporter.hpp`
 - `src/base/progress/**`
+- `src/plugins/app_shell/src/commands/` (the `show_tasks` command, following `ShowCommandsCommand`)
 
 ### 10.2 Documents and ADRs
 
 - `appfw-startup-splash.md`
 - `appfw-startup-phases.md`
+- `appfw-command-manager.md` (the gate and the background admission, 2.3 / F10)
+- `appfw-command-binding.md` (the busy availability and the item collection, 2.9-2.11)
+- `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`
 - `../backlog/`
 
 ### 10.3 External material

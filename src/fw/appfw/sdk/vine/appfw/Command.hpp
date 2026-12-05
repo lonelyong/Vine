@@ -28,9 +28,10 @@ class Document;
  * @brief Execution characteristics of a Command.
  *
  * Flags describe how the CommandManager treats a command at run time.
- * Version 1 defines three flags: Undoable for commands that modify business
- * data, Exclusive for commands that take over the foreground, and LongRunning
- * for commands that may take a long time.
+ * A plain command uses None. Undoable, Exclusive and LongRunning change how the manager SCHEDULES a run;
+ * NeedsDocument and NeedsView declare which part of the dispatch target the body acts on (they merge into
+ * CommandRequirements::needs_document / needs_view, so the UI and the CLI can see the same fact before the
+ * command runs).
  */
 enum class CommandFlags : std::uint32_t
 {
@@ -59,8 +60,11 @@ enum class CommandFlags : std::uint32_t
      * because two chains running at once would break the exclusivity the caller
      * asked for. The cancelled chains kept their own call stacks and cancellation
      * sources throughout, so they always unwind cleanly. An Exclusive command also
-     * bypasses the serialization gate that rejects other top-level commands while
-     * a LongRunning operation is busy.
+     * bypasses the COMMAND HALF of the serialization gate - the half that refuses a
+     * document-target command while another operation holds the foreground slot. It does
+     * not bypass the boot half: while a startup (or embedder-created) foreground host is
+     * current and no command chain is running, every top-level command waits, this one
+     * included.
      *
      * The takeover itself is cancellable: CommandManager::cancelAll() (the
      * stop-everything request, used by application shutdown) ends the wait and the
@@ -74,13 +78,27 @@ enum class CommandFlags : std::uint32_t
     Exclusive = 1 << 1,
 
     /**
-     * @brief May run for a long time; reports progress and serializes input.
+     * @brief May run for a long time; gets a progress host and a place in the task view.
      *
-     * A LongRunning top-level command creates an ambient ProgressHost so the
-     * command can report progress through ProgressScope without wiring any
-     * UI. While it runs, the application is considered busy: other top-level
-     * commands are rejected with a "another operation is in progress" result
-     * and the UI may show a progress bar with a cancel button.
+     * A top-level LongRunning command creates an ambient ProgressHost so the command can report progress through
+     * ProgressScope without wiring any UI, and the run appears in the task list (and in the status bar while it owns
+     * the bar), identified there by description().
+     *
+     * The flag makes the run ELIGIBLE for the one foreground slot; admission decides the role:
+     * - admitted while nothing else holds the bar: it claims the slot, its host is on the foreground stack and
+     *   drives the main progress bar;
+     * - admitted while the bar is held and the command declares NO document target: it runs as a BACKGROUND task -
+     *   its host is registered and listed, but it stays off the foreground stack, never drives the main bar, and is
+     *   never promoted when the holder ends;
+     * - a document target while the bar is held: refused with NotApplicable ("another operation is in progress") -
+     *   the same rule every top-level command obeys, whatever its flags;
+     * - nested through CommandExecutionContext::executeChild(): it joins its parent's chain and inherits the chain's
+     *   role - a foreground chain's child pushes onto the foreground stack (depth: the innermost host drives the bar),
+     *   while a background task's child stays off it with its parent - and it never claims the slot.
+     *
+     * Foreground and background are therefore not two kinds of command: they are two outcomes of one admission, and
+     * a command cannot declare itself background. Cancellation is the chain's: the host shares the chain's stop
+     * source, so the bar's Cancel button and the command's own token are the same request.
      */
     LongRunning = 1 << 2,
 
@@ -443,6 +461,21 @@ struct VN_APPFW_API CommandRequirements {
 
     /// Whether the command asks the user for input while it runs.
     bool interactive = false;
+
+    /**
+     * @brief Whether this declaration carries a document target.
+     *
+     * @details
+     * - One spelling for the two facts that say it: `needs_document`, and a non-empty `document_types` (naming the
+     *   accepted types already requires an open document). The busy policy and the availability evaluator both ask
+     *   this question, and asking two fields in two places is how the gate and the greyed item drift apart.
+     *
+     * @return true when the command acts on a document.
+     */
+    bool declaresDocumentTarget() const noexcept
+    {
+        return needs_document || !document_types.empty();
+    }
 
     /**
      * @brief Evaluates the declaration against one context.

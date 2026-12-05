@@ -3,6 +3,7 @@
 #include <atomic>
 
 #include <vine/appfw/ProgressHost.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
@@ -19,7 +20,9 @@ std::atomic<StartupProgress*> s_current{ nullptr };
 
 struct StartupProgress::Impl {
     /// Foreground host: a boot is the foreground activity of its process, and this is what the presenters render.
-    ProgressHost host;
+    ///
+    /// The title is what a task list row says while the boot runs; the stages below move the label, not the title.
+    ProgressHost host{ std::stop_source{}, translate("appfw", "Starting") };
 
     /// The current counted stage; empty while the current stage is indeterminate.
     std::unique_ptr<progress::ProgressScope> stage_scope;

@@ -407,5 +407,65 @@
         <source>Save the current document to its source</source>
         <translation>将当前文档保存到其来源</translation>
     </message>
+    <message>
+        <source>Background</source>
+        <translation>后台</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Foreground</source>
+        <translation>前台</translation>
+    </message>
+    <message>
+        <source>Foreground (bar)</source>
+        <translation>前台（进度条）</translation>
+    </message>
+    <message>
+        <source>Nested</source>
+        <translation>嵌套</translation>
+    </message>
+    <message>
+        <source>No tasks are running.</source>
+        <translation>没有正在运行的任务。</translation>
+    </message>
+    <message>
+        <source>Progress</source>
+        <translation>进度</translation>
+    </message>
+    <message>
+        <source>Role</source>
+        <translation>角色</translation>
+    </message>
+    <message>
+        <source>Show the running tasks</source>
+        <translation>显示正在运行的任务</translation>
+    </message>
+    <message>
+        <source>Stage</source>
+        <translation>阶段</translation>
+    </message>
+    <message>
+        <source>Task</source>
+        <translation>任务</translation>
+    </message>
+    <message>
+        <source>Tasks</source>
+        <translation>任务</translation>
+    </message>
+    <message>
+        <source>The tasks panel could not be docked</source>
+        <translation>无法停靠任务面板</translation>
+    </message>
+    <message>
+        <source>There is no window to show the tasks in</source>
+        <translation>没有可显示任务的窗口</translation>
+    </message>
+    <message>
+        <source>Unnamed task</source>
+        <translation>未命名任务</translation>
+    </message>
 </context>
 </TS>

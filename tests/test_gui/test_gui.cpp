@@ -767,6 +767,26 @@ class RibbonProbeView final : public guifw::DocumentView, public guifw::View3D {
     guifw::RenderControl* control_ = nullptr;
 };
 
+/**
+ * @brief Registers a minimal document type (when it is not registered yet) and creates one document of it.
+ *
+ * The busy policy and the close gate are asked about a real `Document` owned by the application's manager, so a case
+ * needs one that no other case shares. The shared manager keeps a registered type for the process, so a repeat
+ * registration is expected and not an error.
+ *
+ * @param type_id Id unique to the calling case.
+ * @return The new document, owned by the manager; the caller closes it when the case is done.
+ */
+vn::appfw::Document* createGateDocument(const char8_t* type_id)
+{
+    auto* documents = GuiEnv::app->documentManager();
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = type_id;
+    registration.create  = [type_id] { return new RibbonStateDocument(type_id); };
+    documents->registerType(registration);
+    return documents->create(type_id);
+}
+
 // ---------------------------------------------------------------------------
 // 窗口几何用例的环境前提。
 //
@@ -4952,14 +4972,15 @@ TEST_F(GuiTest, CommandManager_BusyGateRejectsNewCommand)
     EXPECT_EQ(ok.status(), vn::appfw::CommandStatus::Success);
 
     {
-        // 外部前台长任务持有宿主（模拟用户触发的耗时操作）。
+        // 外部前台长任务持有宿主（模拟用户触发的耗时操作）。这不是命令占的槽，而是“启动相位”那一半：
+        // 它拒绝每一条顶层命令，不论声明了什么。
         vn::appfw::ProgressHost host;
         host.setForeground(true);
         EXPECT_TRUE(app->isBusy());
 
-        // 忙时新命令被拒并提示。
+        // 忙时新命令被拒：什么也没出错，“现在不行”，所以是 NotApplicable 而不是 Failed。
         auto busy = cm->executeCommandAndWait(name);
-        EXPECT_EQ(busy.status(), vn::appfw::CommandStatus::Failed);
+        EXPECT_EQ(busy.status(), vn::appfw::CommandStatus::NotApplicable);
         EXPECT_EQ(busy.message(), vn::String(u8"另一个操作正在进行中，请稍候。"));
     }
 
@@ -5554,7 +5575,7 @@ TEST(ProgressPresenterTest, CancelButtonRequestsStop)
     host.setForeground(true); // 取消按钮只作用于前台操作
 
     // 包装类不是 QObject：取消按钮在原生控件上查找。
-    auto* cancel = presenter.impl<QWidget>()->findChild<QPushButton*>();
+    auto* cancel = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressCancel"));
     ASSERT_NE(cancel, nullptr);
 
     pumpEventsFor(150); // 让 presenter 观察到宿主
@@ -5565,6 +5586,48 @@ TEST(ProgressPresenterTest, CancelButtonRequestsStop)
 
     EXPECT_TRUE(host.cancelSource().stop_requested());
     EXPECT_TRUE(host.indicator().isCancelled());
+}
+
+// The background badge is the task list's contextual entry: the presenter reports the click and names no command, and
+// the shell decides what opens (appfw-progress.md 2.7).
+TEST(ProgressPresenterTest, BackgroundBadgeReportsItsActivation)
+{
+    guifw::ProgressPresenter presenter;
+
+    int  asked      = 0;
+    auto connection = presenter.tasksRequested.connect([&asked](guifw::ProgressPresenter&, vn::EventArgs&) { ++asked; });
+
+    auto* badge = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressBackground"));
+    ASSERT_NE(badge, nullptr);
+
+    // No background host: the badge is hidden and has nothing to open.
+    EXPECT_FALSE(badge->isVisible());
+
+    {
+        // A background host (outside the foreground stack) is what the badge counts.
+        vn::appfw::ProgressHost background(std::stop_source{}, u8"Exporting in the background");
+        pumpEventsFor(50);
+        EXPECT_TRUE(badge->isVisible());
+
+        badge->click();
+        pumpEventsFor(20);
+        EXPECT_EQ(asked, 1) << "the click is reported to the host, which owns the task-list presentation";
+    }
+
+    pumpEventsFor(50);
+    EXPECT_FALSE(badge->isVisible());
+
+    {
+        // A foreground host alone is the main bar's business, not the badge's.
+        vn::appfw::ProgressHost foreground;
+        foreground.setForeground(true);
+        pumpEventsFor(50);
+        EXPECT_FALSE(badge->isVisible()) << "one foreground host, zero background hosts";
+    }
+
+    pumpEventsFor(50);
+    EXPECT_FALSE(badge->isVisible());
+    connection.disconnect();
 }
 
 TEST_F(GuiTest, CommandManager_NestedProgressRunsChild)
@@ -5827,7 +5890,7 @@ class TopLevelCallingParentCommand : public vn::appfw::Command {
         }
 
         // 父命令持有串联门（LongRunning），顶层入口会被拒。
-        const auto child = cm->executeCommandAndWait(s_child_name);
+        const auto child = cm->executeCommandAndWait(s_child_name, context->target());
         s_child_status   = child.status();
         s_child_message  = child.message();
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
@@ -6014,6 +6077,203 @@ class GateHoldCommand : public vn::appfw::Command {
 };
 
 VN_OBJECT_META_IMPL(GateHoldCommand, vn::appfw::Command)
+
+// LongRunning command that declares a document target: the only shape the busy policy refuses a second time, and the
+// shape the close gate guards. It holds the slot until the test releases it, so a case can ask questions while the
+// slot is held without racing a timer.
+class DocumentSlotHoldCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"documentSlotHold";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"holds the slot on a document";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements value;
+        value.needs_document = true;
+        return value;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        ++s_runs;
+        co_await s_release;
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// Released by the test; reset() restores the unset state before each case.
+    inline static vn::async::AsyncEvent s_release{};
+    /// How many times the body actually ran (the gate refusal must keep this at zero for the refused call).
+    inline static std::atomic<int> s_runs{ 0 };
+};
+
+VN_OBJECT_META_IMPL(DocumentSlotHoldCommand, vn::appfw::Command)
+
+// LongRunning command WITHOUT a document target: the busy policy admits it beside the slot holder, where it runs as a
+// background task (no slot, no foreground stack, never promoted). It records what the registry looked like from
+// inside, which is the only vantage point that can tell "background" from "foreground".
+class BackgroundProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"backgroundProbe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"runs beside the foreground slot";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        // The registry is the only vantage point that can tell "background" from "foreground": this command's own host
+        // is not on the foreground stack, so it is one of the hosts that stay after the stack is subtracted.
+        const auto active     = vn::appfw::ProgressHost::activeSnapshots();
+        const auto foreground = vn::appfw::ProgressHost::foregroundSnapshots();
+        s_active_at_start     = static_cast<int>(active.size());
+        s_foreground_at_start = static_cast<int>(foreground.size());
+        s_background_hosts    = 0;
+        for (const auto& snapshot : active) {
+            const bool in_chain = std::ranges::any_of(foreground, [&snapshot](const vn::appfw::ProgressHost::Snapshot& chain) { return chain.id == snapshot.id; });
+            if (!in_chain) {
+                ++s_background_hosts;
+            }
+        }
+        // The host on the bar is the OTHER task's: its title is the holder's description, never this command's.
+        s_foreground_title = foreground.empty() ? vn::String{} : foreground.back().title;
+        ++s_runs;
+
+        co_await s_release;
+
+        // After the slot holder drained, the background task must still be background: no promotion, ever.
+        s_foreground_after_holder = static_cast<int>(vn::appfw::ProgressHost::foregroundSnapshots().size());
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    inline static vn::async::AsyncEvent s_release{};
+    inline static std::atomic<int>      s_runs{ 0 };
+    inline static int                   s_active_at_start{ 0 };
+    inline static int                   s_foreground_at_start{ 0 };
+    inline static int                   s_background_hosts{ 0 };
+    inline static vn::String            s_foreground_title;
+    inline static int                   s_foreground_after_holder{ -1 };
+};
+
+VN_OBJECT_META_IMPL(BackgroundProbeCommand, vn::appfw::Command)
+
+// LongRunning command that nests another LongRunning command: the parent takes a role from admission, and the child
+// must inherit it. The child records what the bar looked like while it ran, which is the only vantage point that can
+// tell "the child joined the stack" from "the child stayed beside it".
+class BackgroundNestedLongRunningCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"backgroundNested";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"nests a long-running child";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        s_child_status   = vn::appfw::CommandStatus::Failed;
+        const auto child = co_await context->executeChild(s_child_name);
+        s_child_status   = child.status();
+        co_return vn::appfw::CommandResult(child.status());
+    }
+
+    inline static vn::String               s_child_name{ u8"nestedLongRunningProbe" };
+    inline static vn::appfw::CommandStatus s_child_status{ vn::appfw::CommandStatus::Failed };
+};
+
+VN_OBJECT_META_IMPL(BackgroundNestedLongRunningCommand, vn::appfw::Command)
+
+// The nested child: LongRunning, and it pauses so the test can ask the registry where its host was put.
+class NestedLongRunningProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"nestedLongRunningProbe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"nested long-running probe";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        const auto foreground = vn::appfw::ProgressHost::foregroundSnapshots();
+        s_foreground_at_start = static_cast<int>(foreground.size());
+        s_bar_title_at_start  = foreground.empty() ? vn::String{} : foreground.back().title;
+        ++s_runs;
+        co_await s_release;
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    inline static vn::async::AsyncEvent s_release{};
+    inline static std::atomic<int>      s_runs{ 0 };
+    inline static int                   s_foreground_at_start{ -1 };
+    inline static vn::String            s_bar_title_at_start;
+};
+
+VN_OBJECT_META_IMPL(NestedLongRunningProbeCommand, vn::appfw::Command)
 
 // 自递归命令：每次通过 context->executeChild() 再进一层，用于验证嵌套深度上限。
 class RecursiveCommand : public vn::appfw::Command {
@@ -6903,8 +7163,8 @@ TEST_F(GuiTest, CommandManager_UndoableSnapshotHandlerRunsBeforeExecution)
     cm->unregisterCommand(name);
 }
 
-// 顶层入口用错位置会被串联门拦住：LongRunning 父命令内部调 executeCommandAndWait() 属于新链，
-// 得到 Failed（在命令内部跑子命令必须走 context->executeChild()）。
+// 顶层入口用错位置会被门拦住：LongRunning 父命令内部调 executeCommandAndWait() 属于新链。父命令不碰文档，
+// 所以它自己占着槽；子命令声明了文档目标，于是被忙策略拒绝（在命令内部跑子命令必须走 context->executeChild()）。
 TEST_F(GuiTest, CommandManager_TopLevelCallInsideLongRunningParentIsRefused)
 {
     auto* app = GuiEnv::app.get();
@@ -6912,18 +7172,23 @@ TEST_F(GuiTest, CommandManager_TopLevelCallInsideLongRunningParentIsRefused)
     auto* cm = app->commandManager();
     ASSERT_NE(cm, nullptr);
 
+    auto* document = createGateDocument(u8"gate_parent_doc");
+    ASSERT_NE(document, nullptr);
+
     const auto parent_name = vn::String(u8"topLevelCaller");
-    const auto child_name  = TopLevelCallingParentCommand::s_child_name;
+    const auto child_name  = vn::String(u8"needs_document");
+    TopLevelCallingParentCommand::s_child_name    = child_name;
     cm->unregisterCommand(parent_name);
     cm->unregisterCommand(child_name);
-    ASSERT_TRUE(cm->registerCommand<DummyCommand>(child_name));
+    ASSERT_TRUE(cm->registerCommand<NeedsDocumentCommand>(child_name));
     ASSERT_TRUE(cm->registerCommand<TopLevelCallingParentCommand>(parent_name));
     TopLevelCallingParentCommand::s_child_status  = vn::appfw::CommandStatus::Success;
     TopLevelCallingParentCommand::s_child_message = {};
 
-    const auto result = cm->executeCommandAndWait(parent_name);
+    // 父命令带着目标文档运行（它自己不声明文档需求，目标只是随执行传递）。
+    const auto result = cm->executeCommandAndWait(parent_name, vn::appfw::CommandTarget{ document });
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
-    EXPECT_EQ(TopLevelCallingParentCommand::s_child_status, vn::appfw::CommandStatus::Failed);
+    EXPECT_EQ(TopLevelCallingParentCommand::s_child_status, vn::appfw::CommandStatus::NotApplicable);
     EXPECT_EQ(TopLevelCallingParentCommand::s_child_message, vn::String(u8"另一个操作正在进行中，请稍候。"));
 
     // 门随父命令结束释放。
@@ -6932,6 +7197,7 @@ TEST_F(GuiTest, CommandManager_TopLevelCallInsideLongRunningParentIsRefused)
 
     cm->unregisterCommand(parent_name);
     cm->unregisterCommand(child_name);
+    EXPECT_TRUE(app->documentManager()->close(document));
 }
 
 // 组合标志：`Undoable | LongRunning` 的命令必须**两条**特性同时生效
@@ -6948,7 +7214,11 @@ TEST_F(GuiTest, CommandManager_CombinedFlagsAreHonoured)
     cm->unregisterCommand(name);
     cm->unregisterCommand(other);
     ASSERT_TRUE(cm->registerCommand<CombinedFlagsCommand>(name));
-    ASSERT_TRUE(cm->registerCommand<DummyCommand>(other));
+    ASSERT_TRUE(cm->registerCommand<NeedsDocumentCommand>(other));
+
+    // 忙策略只拒绝“声明了文档目标”的命令，所以对照组必须带着文档。
+    auto* document = createGateDocument(u8"combined_flags_doc");
+    ASSERT_NE(document, nullptr);
 
     int snapshots = 0;
     cm->setSnapshotHandler([&snapshots] { ++snapshots; });
@@ -6957,9 +7227,9 @@ TEST_F(GuiTest, CommandManager_CombinedFlagsAreHonoured)
     cm->clearHistory();
     cm->executeDetached(name);
 
-    // LongRunning 部分：命令正在 50ms 的 sleep 里，顶层命令必须被门拒绝。
-    const auto refused = cm->executeCommandAndWait(other);
-    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::Failed);
+    // LongRunning 部分：命令正在 50ms 的 sleep 里，声明了文档目标的顶层命令必须被门拒绝。
+    const auto refused = cm->executeCommandAndWait(other, vn::appfw::CommandTarget{ document });
+    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_EQ(refused.message(), vn::String(u8"另一个操作正在进行中，请稍候。"));
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -6976,6 +7246,233 @@ TEST_F(GuiTest, CommandManager_CombinedFlagsAreHonoured)
     cm->unregisterCommand(name);
     cm->unregisterCommand(other);
     cm->clearHistory();
+    EXPECT_TRUE(app->documentManager()->close(document));
+}
+
+// The busy policy, end to end: while a document-target LongRunning command holds the slot, another document command
+// waits (and the UI's own query agrees), a command without a document target still runs, the held document cannot be
+// closed, and the availability announcement brackets the whole interval.
+TEST_F(GuiTest, CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm        = app->commandManager();
+    auto* documents = app->documentManager();
+    ASSERT_NE(cm, nullptr);
+    ASSERT_NE(documents, nullptr);
+
+    auto* document = createGateDocument(u8"busy_policy_doc");
+    auto* other    = createGateDocument(u8"busy_policy_other");
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(other, nullptr);
+
+    const auto holder_name = vn::String(u8"documentSlotHold");
+    const auto waiter_name = vn::String(u8"needs_document");
+    const auto free_name   = vn::String(u8"busyDummy");
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(waiter_name);
+    cm->unregisterCommand(free_name);
+    ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(holder_name));
+    ASSERT_TRUE(cm->registerCommand<NeedsDocumentCommand>(waiter_name));
+    ASSERT_TRUE(cm->registerCommand<DummyCommand>(free_name));
+
+    int availability_changes = 0;
+    auto connection = cm->availabilityChanged.connect([&availability_changes](vn::appfw::CommandManager&, vn::EventArgs&) { ++availability_changes; });
+
+    DocumentSlotHoldCommand::s_release.reset();
+    DocumentSlotHoldCommand::s_runs = 0;
+
+    // The holder starts; `executeDetached` drives the task until its first suspension, so the slot is held when this
+    // returns, and the wait below is only a guard against an implementation that starts later.
+    cm->executeDetached(holder_name, vn::appfw::CommandTarget{ document });
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().size() == 1u; }, 2000));
+    EXPECT_GE(availability_changes, 1) << "claiming the slot announces availability";
+
+    // A second document command is refused with the busy explanation, and its body never runs.
+    const auto refused = cm->executeCommandAndWait(waiter_name, vn::appfw::CommandTarget{ document });
+    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(refused.message(), vn::String(u8"另一个操作正在进行中，请稍候。"));
+
+    // The same question the ribbon asks gets the same answer, so a bound item is greyed for the gate's reason.
+    const vn::appfw::CommandContext context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget{ document });
+    const auto                      answer  = cm->commandAvailability(waiter_name, context);
+    EXPECT_FALSE(answer.available);
+    EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
+    EXPECT_TRUE(cm->commandAvailability(free_name, context).available) << "a command with no document target still runs";
+
+    // A command without a document target is admitted while the slot is held.
+    EXPECT_EQ(cm->executeCommandAndWait(free_name).status(), vn::appfw::CommandStatus::Success);
+
+    // Only the held document is busy; another open document is not.
+    EXPECT_TRUE(cm->isTargetBusy(document));
+    EXPECT_FALSE(cm->isTargetBusy(other));
+    EXPECT_FALSE(cm->isTargetBusy(nullptr));
+
+    // The application's close gate refuses the held document - canClose() alone would say yes, because the task has not
+    // committed a change yet - and leaves the open set untouched.
+    EXPECT_FALSE(documents->close(document));
+    const auto open = documents->documents();
+    EXPECT_NE(std::find(open.begin(), open.end(), document), open.end());
+    EXPECT_TRUE(documents->close(other)) << "a document no chain targets still closes";
+
+    DocumentSlotHoldCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([cm, document] { return !cm->isTargetBusy(document); }, 4000));
+    EXPECT_EQ(DocumentSlotHoldCommand::s_runs.load(), 1);
+    EXPECT_GE(availability_changes, 2) << "releasing the slot announces availability again";
+    EXPECT_TRUE(documents->close(document)) << "once the chain drained the document closes";
+
+    connection.disconnect();
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(waiter_name);
+    cm->unregisterCommand(free_name);
+}
+
+// A LongRunning command that declares no document target is admitted while the slot is held and runs as a BACKGROUND
+// task: registered, visible in the registry, off the foreground stack, and never promoted when the holder ends.
+TEST_F(GuiTest, CommandManager_NonDocumentLongRunningRunsAsBackgroundTask)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    auto* document = createGateDocument(u8"background_policy_doc");
+    ASSERT_NE(document, nullptr);
+
+    const auto holder_name  = vn::String(u8"documentSlotHold");
+    const auto probe_name   = vn::String(u8"backgroundProbe");
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(probe_name);
+    ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(holder_name));
+    ASSERT_TRUE(cm->registerCommand<BackgroundProbeCommand>(probe_name));
+
+    DocumentSlotHoldCommand::s_release.reset();
+    BackgroundProbeCommand::s_release.reset();
+    BackgroundProbeCommand::s_runs                = 0;
+    BackgroundProbeCommand::s_active_at_start     = 0;
+    BackgroundProbeCommand::s_foreground_at_start = 0;
+    BackgroundProbeCommand::s_background_hosts    = 0;
+    BackgroundProbeCommand::s_foreground_title.clear();
+    BackgroundProbeCommand::s_foreground_after_holder = -1;
+
+    cm->executeDetached(holder_name, vn::appfw::CommandTarget{ document });
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().size() == 1u; }, 2000));
+
+    cm->executeDetached(probe_name);
+    ASSERT_TRUE(pumpUntil([] { return BackgroundProbeCommand::s_runs.load() > 0; }, 2000));
+    EXPECT_EQ(BackgroundProbeCommand::s_foreground_at_start, 1) << "the holder still owns the bar";
+    EXPECT_EQ(BackgroundProbeCommand::s_background_hosts, 1) << "the probe's own host runs beside the chain";
+    EXPECT_EQ(BackgroundProbeCommand::s_active_at_start, 2);
+    EXPECT_EQ(BackgroundProbeCommand::s_foreground_title, vn::String(u8"holds the slot on a document"))
+        << "the bar shows the holder's title (its description), not the background task's";
+
+    // The holder ends first; the background task keeps running and must NOT be promoted onto the freed bar.
+    DocumentSlotHoldCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().empty(); }, 4000));
+    EXPECT_EQ(vn::appfw::ProgressHost::activeHostCount(), 1u) << "the background task is still registered";
+
+    BackgroundProbeCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::activeHostCount() == 0u; }, 4000));
+    EXPECT_EQ(BackgroundProbeCommand::s_foreground_after_holder, 0) << "a background task is never promoted";
+
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(probe_name);
+    EXPECT_TRUE(app->documentManager()->close(document));
+}
+
+// A nested LongRunning child inherits its CHAIN's role: beside a held bar the parent is a background task, so the child
+// must stay off the foreground stack with it - otherwise the child would drive the main bar and effectively promote a
+// task the gate kept in the background. With the slot free the same parent is a foreground task, and its child pushes.
+TEST_F(GuiTest, CommandManager_NestedLongRunningChildInheritsItsChainsRole)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    auto* document = createGateDocument(u8"nested_role_doc");
+    ASSERT_NE(document, nullptr);
+
+    const auto holder_name = vn::String(u8"documentSlotHold");
+    const auto parent_name = vn::String(u8"backgroundNested");
+    const auto child_name  = vn::String(u8"nestedLongRunningProbe");
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(parent_name);
+    cm->unregisterCommand(child_name);
+    ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(holder_name));
+    ASSERT_TRUE(cm->registerCommand<BackgroundNestedLongRunningCommand>(parent_name));
+    ASSERT_TRUE(cm->registerCommand<NestedLongRunningProbeCommand>(child_name));
+
+    BackgroundNestedLongRunningCommand::s_child_name = child_name;
+
+    // One nested run: reset the child's observation point, start the parent, and wait until the child is inside its
+    // body (its host exists and the registry can be asked where it went).
+    auto run_nested = [&] {
+        NestedLongRunningProbeCommand::s_release.reset();
+        NestedLongRunningProbeCommand::s_runs                = 0;
+        NestedLongRunningProbeCommand::s_foreground_at_start = -1;
+        NestedLongRunningProbeCommand::s_bar_title_at_start.clear();
+        BackgroundNestedLongRunningCommand::s_child_status = vn::appfw::CommandStatus::Failed;
+        cm->executeDetached(parent_name);
+        return pumpUntil([] { return NestedLongRunningProbeCommand::s_runs.load() > 0; }, 2000);
+    };
+
+    // Phase 1: the holder owns the bar; the parent is admitted as a background task; its child must stay off the bar.
+    DocumentSlotHoldCommand::s_release.reset();
+    cm->executeDetached(holder_name, vn::appfw::CommandTarget{ document });
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().size() == 1u; }, 2000));
+
+    ASSERT_TRUE(run_nested());
+    EXPECT_EQ(NestedLongRunningProbeCommand::s_foreground_at_start, 1)
+        << "a background task's child does not join the foreground stack";
+    EXPECT_EQ(NestedLongRunningProbeCommand::s_bar_title_at_start, vn::String(u8"holds the slot on a document"))
+        << "the bar still shows the slot holder, not the background child";
+    EXPECT_EQ(vn::appfw::ProgressHost::activeHostCount(), 3u) << "holder + background parent + its child";
+
+    NestedLongRunningProbeCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([] { return BackgroundNestedLongRunningCommand::s_child_status == vn::appfw::CommandStatus::Success; }, 2000));
+    EXPECT_EQ(vn::appfw::ProgressHost::foregroundSnapshots().size(), 1u) << "the background chain never drives the bar";
+
+    DocumentSlotHoldCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::activeHostCount() == 0u; }, 4000));
+
+    // Phase 2: the slot is free, so the same parent is a foreground task and the child joins the stack (depth).
+    ASSERT_TRUE(run_nested());
+    EXPECT_EQ(NestedLongRunningProbeCommand::s_foreground_at_start, 2) << "a foreground chain's child pushes (depth)";
+    EXPECT_EQ(NestedLongRunningProbeCommand::s_bar_title_at_start, vn::String(u8"nested long-running probe"))
+        << "the innermost child drives the bar";
+
+    NestedLongRunningProbeCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([] { return BackgroundNestedLongRunningCommand::s_child_status == vn::appfw::CommandStatus::Success; }, 2000));
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::activeHostCount() == 0u; }, 4000));
+    EXPECT_TRUE(vn::appfw::ProgressHost::foregroundSnapshots().empty());
+
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(parent_name);
+    cm->unregisterCommand(child_name);
+    EXPECT_TRUE(app->documentManager()->close(document));
+}
+
+// The announcement brackets the busy interval exactly: one fire when the slot is claimed, one when it is released.
+TEST_F(GuiTest, CommandManager_AvailabilityChangedBracketsTheBusyInterval)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const auto name = vn::String(u8"availabilityBracket");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<LongCommand>(name)); // LongRunning, no document target: it takes the slot
+
+    std::atomic<int> fired{ 0 };
+    auto             connection = cm->availabilityChanged.connect([&fired](vn::appfw::CommandManager&, vn::EventArgs&) { fired.fetch_add(1); });
+
+    EXPECT_EQ(cm->executeCommandAndWait(name).status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(fired.load(), 2) << "claim and release, one announcement each";
+
+    connection.disconnect();
+    cm->unregisterCommand(name);
 }
 
 // 命令内部 co_await 异步顶层入口 = 真正新开一条链（Task 惰性 ⇒ 调用时不建链，await 时才建）：
@@ -7550,8 +8047,9 @@ TEST_F(GuiTest, CommandManager_DetachedNotApplicableIsExplainedAndNotReportedAsA
     cm->unregisterCommand(name);
 }
 
-// 串联门：门的检查与占用在同一临界区内完成 ⇒ 并发提交两个顶层 LongRunning 命令
-// 恰有一个被接受（旧实现检查与占用分离，两者都可能通过）。
+// 串联门：门的检查与占用在同一临界区内完成 ⇒ 并发提交两个**声明了文档目标**的顶层 LongRunning 命令
+// 恰有一个被接受（旧实现检查与占用分离，两者都可能通过）。不碰文档的命令按忙策略并行运行，
+// 所以这场竞争用的是文档命令。
 TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
 {
     auto* app = GuiEnv::app.get();
@@ -7559,31 +8057,35 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
     auto* cm = app->commandManager();
     ASSERT_NE(cm, nullptr);
 
-    const auto name = vn::String(u8"gateHold");
+    auto* document = createGateDocument(u8"gate_race_doc");
+    ASSERT_NE(document, nullptr);
+    const vn::appfw::CommandTarget target{ document };
+
+    const auto name = vn::String(u8"documentSlotHold");
     cm->unregisterCommand(name);
-    ASSERT_TRUE(cm->registerCommand<GateHoldCommand>(name));
+    ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(name));
     ASSERT_FALSE(vn::appfw::ProgressHost::isActive());
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
-    // 阶段 1：持有者挂着不放 ⇒ 第二个顶层命令被门拒绝。
-    GateHoldCommand::s_release.reset();
+    // 阶段 1：持有者挂着不放 ⇒ 第二个文档命令被忙策略拒绝（“现在不行” ⇒ NotApplicable）。
+    DocumentSlotHoldCommand::s_release.reset();
     vn::appfw::CommandResult holder_result;
-    std::thread              holder([&] { holder_result = cm->executeCommandAndWait(name); });
+    std::thread              holder([&] { holder_result = cm->executeCommandAndWait(name, target); });
 
     while (cm->runningCount() == 0 && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     ASSERT_EQ(cm->runningCount(), 1);
-    EXPECT_EQ(cm->executeCommandAndWait(name).status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_EQ(cm->executeCommandAndWait(name, target).status(), vn::appfw::CommandStatus::NotApplicable);
 
-    GateHoldCommand::s_release.set();
+    DocumentSlotHoldCommand::s_release.set();
     holder.join();
     EXPECT_EQ(holder_result.status(), vn::appfw::CommandStatus::Success);
     EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
 
     // 阶段 2：两个线程同时抢门 ⇒ 恰好一个成功（赢家一直持有门到我们释放）。
-    GateHoldCommand::s_release.reset();
+    DocumentSlotHoldCommand::s_release.reset();
     std::atomic<int>  successes{ 0 };
     std::atomic<int>  rejections{ 0 };
     std::atomic<int>  ready{ 0 };
@@ -7593,7 +8095,7 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
         while (!go.load()) {
             std::this_thread::yield();
         }
-        const auto result = cm->executeCommandAndWait(name);
+        const auto result = cm->executeCommandAndWait(name, target);
         if (result.succeeded()) {
             successes.fetch_add(1);
         }
@@ -7619,7 +8121,7 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
     EXPECT_EQ(rejections.load(), 1);
     EXPECT_EQ(successes.load(), 0);
 
-    GateHoldCommand::s_release.set();
+    DocumentSlotHoldCommand::s_release.set();
     first.join();
     second.join();
     EXPECT_EQ(successes.load(), 1);
@@ -7627,6 +8129,7 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
     EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
     EXPECT_EQ(cm->runningCount(), 0);
     cm->unregisterCommand(name);
+    EXPECT_TRUE(app->documentManager()->close(document));
 }
 
 // 注册表在并发访问下保持可用（注册/注销/列举/按名创建同时进行）。

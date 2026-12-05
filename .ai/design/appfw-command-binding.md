@@ -1,8 +1,8 @@
 # The display state of a command item
 
 > **Status**: current
-> **Last verified**: 2026-12-01
-> **Scope**: how a command item (a button, a drop-down or application-menu entry, a Backstage item) derives its enabled / tooltip / checked state from `CommandManager` and from this dispatch's target; not the identity and placement of ribbon tabs and groups (see `appfw-ribbon.md`).
+> **Last verified**: 2026-12-05
+> **Scope**: how a command item (a button, a drop-down or application-menu entry, a Backstage item) derives its enabled / tooltip / checked state from `CommandManager` and from this dispatch's target, including the busy fact that greys exactly what the gate would refuse; not the identity and placement of ribbon tabs and groups (see `appfw-ribbon.md`).
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `gui/RibbonButton.hpp`, `gui/RibbonAction.hpp`, `src/fw/appfw/src/gui/CommandBinding.hpp`; the cases in `tests/test_gui`.
 > **Backlog**: `../backlog/appfw-ribbon.md`
 
@@ -24,8 +24,9 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 ### 1.3 Non-goals
 
 - Not writing `CommandManager::setCommandEnabled()`: that is the user's persisted preference, not the current context.
-- No global busy grey-out during a `LongRunning` command (no consumer, and it would flicker).
-- No multi-window target (there is one window today: both refresh and dispatch use `MainWindow::current()`).
+- No global busy grey-out: a busy foreground task greys exactly the commands the gate would refuse - those that declare a document target - never a view-only command and never by hiding the item (`2.9`). The former "no busy grey-out at all" non-goal is superseded: the consumer exists now, and an honest item is this page's whole point.
+- No collection of windows or widgets to disable: the unit is the item, and the subscriptions are the collection (`2.10`).
+- No multi-window target yet: the binding resolves `MainWindow::current()`; a second main window resolves its own (backlog `T9`), while the busy fact is already process-global.
 - No id for a control without a command, no contextual tabs and no user-defined layout (see `../backlog/appfw-ribbon.md`).
 
 ### 1.4 One-paragraph conclusion
@@ -82,6 +83,24 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - Why: hiding an item that was already created leaves an empty container to prune, and an invisible item is still an item that can be shown by accident. A command that is not on the product's surface should never have a view.
 - Where: the rule has one implementation for both shapes a generated catalogue has - `gui::buildCommandGroup()` (a ribbon group, with dividers that survive only between shown entries) and `gui::addBackstageCommand()` (one Backstage item) in `gui/CommandItems.hpp`. The shell and the product's own ribbon call them (`AppShellUi`, `MeshStudioRibbon`, `MeshStudioBackstage`), and a hand-built catalogue asks `CommandPolicy::isShown()` itself. The policy is the product's (`AppConfig::commands`, `appfw-command-manager.md` §2.7); the binding never reads it.
 
+### 2.9 The busy fact is the manager's, and the item and the gate read one answer (G1, G4)
+
+- What: while a top-level `LongRunning` command holds the foreground slot, `CommandManager::commandAvailability()` answers unavailable for a command that declares a document target (never for `Exclusive`), after the declared requirements so "no document open" keeps its reason. The manager fires `availabilityChanged` once when the slot is claimed and once when it is released; every bound item re-asks, so the grey and the dispatch refusal are the same answer at the same instant.
+- Why: an item that stays enabled while the gate would refuse it is the lie this page exists to remove; a second busy flag in the item (or a second timer) would drift from the gate (`G1`).
+- Boundary: the binding changes nothing - it already subscribes to `availabilityChanged` and calls `commandAvailability()`. A view-only command stays enabled and is admitted; a command created while the task already runs starts greyed from its first `setCommand()` evaluation.
+
+### 2.10 There is no window or widget collection (G5, G7)
+
+- What: the unit of disabling is the item, not the window. Every `RibbonButton` / `RibbonAction` (and the Backstage and quick-access items built on them) holds its own `CommandBinding` subscription; the "collection" is the signal's subscriber list. A floating palette, a child dialog or a plugin-created window participates exactly when its items bind a command, and none is enumerated by the framework.
+- Why: a widget-tree walk would miss windows created later, cross into plugin code the framework does not own, run on the wrong thread, and couple appfw to the widget tree (`G5`, `G7`). The subscription is the same rule for any number of windows (`G9`).
+- Boundary: an item destroyed while a refresh is queued is safe (the posted refresh holds the binding's lifetime weakly, and `Connection` RAII disconnects); an unbound item subscribes to nothing (`2.7`). A control that mutates the model without binding a command is outside this page's contract: a mutating surface must be a command (`appfw-command-manager.md` 2.3).
+
+### 2.11 The target is per window; the busy fact is per process (G4, G14)
+
+- What: the busy fact is process-global (one foreground slot), so every window's document items grey together with no collection. The target is not global: a bound item is judged against the target of the window it belongs to. `resolveCommandTarget(MainWindow* window)` already takes the window; the binding passes `MainWindow::current()` today because there is one main window.
+- Why: a floating palette or a child dialog is a TOOL of the main window and acts on that window's current document, so the main window's target is correct for it. An independent document window (a second `MainWindow` with its own central host) must resolve its own target, or a button in window B would edit window A's document (`G4`).
+- Boundary: the per-window resolution is backlog `T9` (`../backlog/appfw-ribbon.md`) - the function already accepts a window, so the change is confined to the item's window source and adds no public API; `CommandBinding` is an internal `src/` type.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -95,6 +114,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | F5 | Every item kind covered | buttons, drop-down items, application menus, Backstage | landed |
 | F6 | A dynamic condition greys before the click | the command's own `availability()` is asked on every refresh, and one notification makes every item re-ask | landed |
 | F7 | A hidden command has no item | the catalogue builder asks the policy before it creates an item; empty groups, tabs and pages are not added | landed |
+| F8 | A busy operation greys exactly what it refuses | `commandAvailability()` includes the busy fact for document-target commands; one `availabilityChanged` at claim and release flips every item in every window | landed |
 
 ### 3.1.1 F1 The enabled state follows the command
 
@@ -152,6 +172,14 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Acceptance** (T7): `CommandItemsTest.*` (the helper's own contract: no item for a hidden command, no empty group, no dangling divider, no Backstage entry), `AppShellCatalogueTest.*` (the shell's catalogue), `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage`.
 - **Caveat** (N7): the policy is read at build time; a command registered after the catalogue was built gets no item.
 
+### 3.1.8 F8 A busy operation greys exactly what it refuses
+
+- **Behaviour**: while a top-level `LongRunning` command holds the foreground slot, a document-target command's item is greyed with the busy reason and its dispatch answers `NotApplicable`; a view-only or file-only command stays enabled and is admitted. The transition is one `availabilityChanged` at slot claim and one at release, marshalled to the application thread; items created during the busy period evaluate once in `setCommand()`.
+- **Constraints** (`C7`, `C8`).
+- **Requirements** (`R7`).
+- **Acceptance** (`T10`, `T11`).
+- **Caveats** (`P7`, `P8`).
+
 ## 4. Public Interface
 
 ### 4.1 CommandManager
@@ -161,7 +189,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | `commandFlags(name)` | the flags cached at registration; an alias resolves the same way | `nullopt` when unregistered |
 | `commandDescription(name)` | the description cached at registration | `nullopt` when unregistered |
 | `isCommandEnabled(name)` | whether it can be executed | false for both disabled and unregistered |
-| `commandAvailability(name, context)` | the declared answer and the command's own `availability()`, on a throwaway instance | the binding's only availability query; may build one instance |
+| `commandAvailability(name, context)` | the declared answer, then the busy fact for a document-target command (never `Exclusive`), then the command's own `availability()`, on a throwaway instance | the binding's only availability query; may build one instance |
 | `declaredCommandAvailability(name, context)` | the declared half only | what `--list-commands` uses; builds nothing |
 | `notifyAvailabilityChanged()` / `availabilityChanged` | announces that a fact the dynamic half reads moved | the owner of the fact calls it once per change |
 
@@ -191,6 +219,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - C4: a provider only takes effect with a named command; its exception is not propagated.
 - C5: no new item type and no second identity.
 - C6: whether an item exists is the catalogue builder's decision; the binding derives only the state of an existing item.
+- C7: the busy fact is the manager's; the binding asks the same `commandAvailability()` and never caches or recomputes it.
+- C8: no window or widget registry exists for disabling; the unit is the item and the subscriptions are the collection.
 
 ### 5.2 Requirements (R#)
 
@@ -200,6 +230,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - R4: the checked state is re-evaluated after the command executes.
 - R5: the rule for every command item has one implementation, `CommandBinding`.
 - R6: a generated catalogue creates its items through `gui::buildCommandGroup()` / `gui::addBackstageCommand()` (or asks `CommandPolicy::isShown()` itself), and an empty container is not added.
+- R7: an item created while a task runs is greyed on its first paint; a `view` command stays enabled during the task; an `Exclusive` command stays enabled (it is the takeover).
 
 ### 5.3 Invariants (N#)
 
@@ -208,6 +239,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - N3: one refresh resolves the name twice (availability, description) and builds at most one command instance - the dynamic half cannot be answered without it; a disabled or unknown name builds nothing.
 - N4: the refresh happens on the application thread.
 - N5: a hidden command is not disabled: it stays registered and executable by name.
+- N6: the busy fact is process-global; the target is per window. A floating palette uses its owning main window's target; a second main window resolves its own (`T9`).
+- N7: a refresh touches only its own item; no refresh walks a window or widget tree.
 
 ## 6. Caveats and Traps
 
@@ -247,6 +280,18 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - How to detect it: the item becomes correct again on the next `currentChanged` / `executed` (the other refresh triggers) but not on the change itself, and the log has nothing because nothing was announced.
 - How to prevent it: the owner of the fact calls `CommandManager::notifyAvailabilityChanged()` once per change. If a framework-owned fact covers the condition, declare it in `requirements()` instead: it needs no notification and no instance.
 
+### 6.7 P7 A view command greyed by a global busy rule
+
+- How it fails: the busy check is global instead of "this command declares a document target", so `frame_selection` is greyed and refused while a simplify runs - the view freezes exactly when the user wants to look at it.
+- How to detect it: run a view-only command during a `LongRunning` document command; it must stay enabled and be admitted.
+- How to prevent it: one predicate decides both the gate and `commandAvailability()` (`appfw-command-manager.md` 2.3), and `T10` covers both halves.
+
+### 6.8 P8 A hand-rolled control that disables itself
+
+- How it fails: a floating panel calls `setEnabled(false)` on its own on task start; the next derived refresh overwrites it, or it never follows the task at all and stays wrong.
+- How to detect it: the control's state disagrees with `commandAvailability()` before and after the task.
+- How to prevent it: bind the command (`setCommand()`); a control that must be disabled without a command owns its own subscription to `availabilityChanged` - at that point it is outside the one rule and owns the drift.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -256,6 +301,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | D3 | A global "currently checked item" table or a radio-group model | The exclusion is a business fact and a general mechanism has no consumer (G8) | §2.6 of this page |
 | D4 | Polling the dynamic answer on a timer | The cost follows the clock for every bound item and the answer is still a tick old (G10); a notification is priced per change | `../decisions/ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md` |
 | D5 | A per-item availability provider next to the checked provider | A second implementation of the command's own answer: every consumer re-derives the condition and the copies drift (G1, G7) | `../decisions/ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md` |
+| D6 | Walking the window / widget tree to disable everything while busy | It misses windows created later, crosses into plugin code, runs on the wrong thread and couples appfw to the widget tree (G5, G7); the per-item subscription covers any number of windows | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D7 | A per-item busy flag written by the manager | A second copy of one fact: the item would cache "busy" while `commandAvailability()` already answers it (G1); the announcement, not a flag, is what changes | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 
 ## 8. Tests and Acceptance
 
@@ -270,17 +317,19 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 | T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
 | T9 | a hidden command has no item, and an empty container is not added | `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` |
+| T10 | a document command greys at slot claim and recovers at release; a view command stays enabled; an item created during the task starts greyed | the query half of `GuiTest.CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (a document command answers NotApplicable while a document task runs, a command with no document target answers available); `GuiTest.CommandManager_AvailabilityChangedBracketsTheBusyInterval` is the announcement the bound items listen to |
+| T11 | an item in another window follows the same busy fact, and a refresh may arrive from another thread | the busy fact is process-global (`CommandManager`), so every binding asks the same manager; the cross-thread path is the existing `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-F1–F6 are in place; `test_gui` is green; all nine of app_shell's display buttons carry a checked provider. F7 adds the surface rule: a command the product does not show gets no generated item.
+F1–F8 are in place; `test_gui` is green; all nine of app_shell's display buttons carry a checked provider. F7 adds the surface rule: a command the product does not show gets no generated item. F8 landed 2026-12-05: `CommandManager::commandAvailability()` answers the busy fact for a document-target command (never for an `Exclusive` one), and the manager fires `availabilityChanged` at claim and at release, which is what makes every bound item re-ask in the same instant the gate closes or opens. The decision is `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`.
 
 ### 9.2 Known gaps / backlog
 
-- Multiple windows: refresh and dispatch both ask `MainWindow::current()`; with a second window the target resolves per window (see `../backlog/appfw-ribbon.md`).
-- A grey-out during a `LongRunning` command, contextual tabs and an id for a control without a command have no consumer; they reopen on the triggers in `../backlog/`.
+- Multiple windows: refresh and dispatch both ask `MainWindow::current()`; with a second window the target resolves per window (see `../backlog/appfw-ribbon.md`, `T9`). The busy fact needs no change - it is process-global.
+- Contextual tabs and an id for a control without a command have no consumer; they reopen on the triggers in `../backlog/`.
 - A change in the view registry does not re-resolve the target (P3); the registry gains an event when that is needed.
 
 ### 9.3 Compatibility / migration
@@ -300,9 +349,11 @@ F1–F6 are in place; `test_gui` is green; all nine of app_shell's display butto
 
 ### 10.2 Documents and ADRs
 
-- `appfw-command-manager.md` (the single-entry reads of §4.1, N3)
-- `appfw-ribbon.md` (item identity and placement)
+- `appfw-command-manager.md` (the single-entry reads of §4.1, N3; the gate and the busy policy, 2.3)
+- `appfw-progress.md` (the registry the presenters read)
+- `appfw-ribbon.md` (item identity and placement; `T9` per-window state)
 - `appfw-backstage.md` (an item is a command action)
+- `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`
 
 ### 10.3 External material
 

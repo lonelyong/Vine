@@ -1301,6 +1301,22 @@ String commandUsageText(const String& command_name, std::span<const CommandParam
  */
 struct CommandManager::Chain {
     /**
+     * @brief Creates a chain that acts on the document its dispatch resolved.
+     *
+     * The target is fixed here and never changes: a child command joins the parent's chain and therefore inherits its
+     * target, so one chain has one document. It is written before the chain is published (admit() inserts it under the
+     * manager lock), which is why the accessor needs no lock.
+     *
+     * @param target_document Document the chain acts on, or nullptr for an execution with no document target.
+     * @param background      true when the chain runs as a background task; fixed here with the target, because the
+     *                        role belongs to the whole chain and every frame of it must agree.
+     */
+    Chain(Document* target_document, bool background)
+      : target_document(target_document)
+      , background(background)
+    {}
+
+    /**
      * @brief Registers a command that starts running on this chain.
      */
     void enter(Command* command);
@@ -1330,21 +1346,48 @@ struct CommandManager::Chain {
      */
     Command* innermost() const;
 
+    /**
+     * @brief Returns the document this chain acts on, or nullptr.
+     *
+     * Fixed at construction and read without a lock: the value is written before the chain is published, and a reader
+     * reaches the chain only after that (see the constructor).
+     *
+     * @return The resolved target document, or nullptr.
+     */
+    Document* target() const noexcept
+    {
+        return target_document;
+    }
+
+    /// The document the dispatch resolved for this chain, or nullptr; fixed for the chain's lifetime.
+    Document* const target_document;
+
+    /// true when this chain runs as a background task; fixed at construction like the target.
+    ///
+    /// The role belongs to the CHAIN, not to a frame: a nested LongRunning child inherits it, so only a foreground
+    /// chain's hosts join the foreground stack. Without that, a background task's child would drive the bar and
+    /// effectively promote a task the gate decided to keep in the background (`G1`).
+    bool const background;
+
     /// Commands of this chain that are running, innermost last (guarded by mutex).
     std::vector<Command*> commands;
 
-    /// Commands of this chain that have not finished yet (guarded by mutex).
+    /// Commands of this chain that have not finished yet.
     ///
     /// Never smaller than commands.size(): the stack entry is popped and the run
     /// is accounted for only after the frame's progress host is gone, so zero here
     /// means the whole frame has been torn down and an Exclusive command waiting
     /// for the chain to unwind never observes a half-dead chain.
-    int runs{ 0 };
+    ///
+    /// Atomic because the admission gate asks "is any chain running" from inside its own critical section, at a
+    /// moment when the chain it asks about may be ending on another thread: the answer is a liveness hint, and the
+    /// two mutexes are never nested (see Impl::mutex).
+    std::atomic<int> runs{ 0 };
 
     /// Cancellation source of the whole chain; stopped, never replaced.
     std::stop_source stop_source;
 
-    /// Guards commands and runs.
+    /// Guards commands.
     mutable std::mutex mutex;
 };
 
@@ -1370,14 +1413,14 @@ void CommandManager::Chain::leaveChain()
     // progress host are already gone), so a reader that sees zero sees a settled
     // chain.
     std::lock_guard<std::mutex> lock(mutex);
-    assert(runs > 0);
-    --runs;
+    const int                   before = runs.fetch_sub(1, std::memory_order_acq_rel);
+    assert(before > 0);
+    static_cast<void>(before);
 }
 
 int CommandManager::Chain::liveRuns() const
 {
-    std::lock_guard<std::mutex> lock(mutex);
-    return runs;
+    return runs.load(std::memory_order_acquire);
 }
 
 int CommandManager::Chain::stackSize() const
@@ -1558,24 +1601,86 @@ struct CommandManager::Impl {
     vn::async::Task<TakeOverOutcome> takeOverForeground(const Command& command);
 
     /**
+     * @brief What the serialization gate decided for one command frame.
+     */
+    struct Admission {
+        /// false when the gate refused the command; nothing was taken.
+        bool admitted{ false };
+        /// true when THIS frame claimed the one foreground slot (`foreground_busy`), so only this frame may release it.
+        bool claimed_slot{ false };
+        /// true when the frame's progress host must stay off the foreground stack: a background task, or a child of one.
+        bool background{ false };
+    };
+
+    /**
+     * @brief The two facts the serialization gate reads, sampled together.
+     *
+     * @note When boot_host is true, slot_held is false: the boot refusal answers first, so "the bar is held" is only
+     *       asked - and only meaningful - once the boot half has let the command through.
+     */
+    struct GateState {
+        /// true when a foreground host exists that no command chain explains: the startup host, or an embedder's.
+        bool boot_host{ false };
+        /// true when the bar is held: the foreground slot is claimed, or a running chain owns a foreground host.
+        bool slot_held{ false };
+    };
+
+    /**
+     * @brief Reads the gate facts; the caller holds the manager mutex.
+     *
+     * One definition of the two halves, so admission and commandAvailability() cannot disagree about which half
+     * refuses (`G1`, `G5`).
+     *
+     * @param ambient_host_busy Whether a host is on the foreground stack.
+     * @return The facts one decision is made from.
+     */
+    GateState gateStateLocked(bool ambient_host_busy) const;
+
+    /**
+     * @brief Reads the gate facts for a caller that does not hold the manager mutex.
+     *
+     * @param ambient_host_busy Whether a host is on the foreground stack.
+     * @return The facts one decision is made from.
+     */
+    GateState gateState(bool ambient_host_busy) const;
+
+    /**
      * @brief Decides whether a command may run and gives it a chain.
      *
-     * Evaluation of the serialization gate, becoming the foreground chain and
+     * Evaluation of the serialization gate, becoming the current chain and
      * taking the gate flag happen in one critical section, so two top-level
      * commands racing on different threads cannot both pass a check whose effect
-     * they only apply later. The ambient progress host is sampled before that
-     * section (its accessor locks the progress registry, which must not be nested
-     * with this manager's mutex); the progress host itself is created by the caller
-     * after this returns, and has to outlive the critical section anyway.
+     * they only apply later. The bar fact is sampled before that section (the
+     * progress registry has its own lock, which must not be nested with this
+     * manager's mutex); the progress host itself is created by the caller after
+     * this returns, and has to outlive the critical section anyway.
      *
-     * @param flags     Flags of the command being admitted.
-     * @param exclusive Whether the command takes the foreground over the gate.
-     * @param scope     Whether the command starts a chain or joins its parent's.
-     * @param chain     Chain of a nested command, or an empty pointer for a
-     *                  top-level one; replaced with the chain to run on.
-     * @return true when the command may run, false when the gate refuses it.
+     * The gate has two halves (2.3): while a startup host is current with no command holding the slot, every
+     * top-level command is refused; while a command holds the slot, a new top-level command is refused iff it
+     * declares a document target, and a `LongRunning` one that does not runs as a background task.
+     *
+     * @param flags             Flags of the command being admitted.
+     * @param exclusive         Whether the command takes the foreground over the gate.
+     * @param declares_document Whether the command declares a document target (`CommandRequirements`).
+     * @param scope             Whether the command starts a chain or joins its parent's.
+     * @param target_document   Document the chain acts on; recorded on a chain this call creates.
+     * @param chain             Chain of a nested command, or an empty pointer for a
+     *                          top-level one; replaced with the chain to run on.
+     * @return What the gate decided; `admitted == false` means nothing was taken.
      */
-    bool admit(CommandFlags flags, bool exclusive, ChainScope scope, std::shared_ptr<Chain>& chain);
+    Admission admit(CommandFlags flags, bool exclusive, bool declares_document, ChainScope scope, Document* target_document, std::shared_ptr<Chain>& chain);
+
+    /**
+     * @brief Whether any command chain is running right now; the caller holds the manager mutex.
+     *
+     * The boot half needs it to tell a host the command layer created - a nested LongRunning child's, even when the
+     * parent claimed no slot - from one nobody's chain explains (the startup host, or one an embedder created around a
+     * block of work). It reads each chain's atomic run counter and never takes a chain mutex, because the two are never
+     * nested.
+     *
+     * @return true when at least one chain has a run that has not finished.
+     */
+    bool anyRunningChainLocked() const;
 
     /**
      * @brief Reports a finished execution: outcome log, executed event, history.
@@ -1599,13 +1704,20 @@ struct CommandManager::Impl {
     /// Application that owns this manager (non-owning).
     Application* app;
 
-    /// Chain the user interacts with: the most recent top-level chain.
-    std::shared_ptr<Chain> foreground;
+    /// Most recently started top-level chain: what currentCommand()/cancelCurrent() name.
+    ///
+    /// This is NOT necessarily the task that owns the bar: a background task admitted later replaces it here while
+    /// the foreground slot stays with the older chain. A presenter that draws the bar asks ProgressHost, never this
+    /// member; keeping the two facts apart is what stops "newest" from meaning "foreground" (`G1`, `G4`).
+    std::shared_ptr<Chain> current_chain;
 
     /// Every chain that has not ended yet; cancelAll() stops them all.
     std::vector<std::weak_ptr<Chain>> live_chains;
 
-    /// True while an admitted top-level LongRunning command has not drained.
+    /// True while an admitted top-level LongRunning command holds the one foreground slot.
+    ///
+    /// A background task (a non-document LongRunning command admitted while the slot is held) never sets it; only the
+    /// frame that claimed the slot clears it, which is what ChainGuard::holds_gate records.
     bool foreground_busy{ false };
 
     /// True while an admitted top-level Exclusive command has not drained.
@@ -1647,7 +1759,7 @@ struct CommandManager::Impl {
     /// policy name from a typo. Duplicates are dropped, so it grows no further than the policy's own size.
     std::vector<String> excluded_attempts;
 
-    /// Guards foreground, live_chains, foreground_busy, history and snapshot_handler,
+    /// Guards current_chain, live_chains, foreground_busy, history and snapshot_handler,
     /// i.e. everything a running command reads or writes through this manager.
     /// Critical sections here are short: no user code (factory, command, event
     /// handler) runs while it is held. It is also never held together with
@@ -1761,44 +1873,94 @@ vn::async::Task<CommandManager::Impl::TakeOverOutcome> CommandManager::Impl::tak
     co_return TakeOverOutcome::StillStopping;
 }
 
-bool CommandManager::Impl::admit(CommandFlags flags, bool exclusive, ChainScope scope, std::shared_ptr<Chain>& chain)
+bool CommandManager::Impl::anyRunningChainLocked() const
+{
+    return std::ranges::any_of(live_chains, [](const std::weak_ptr<Chain>& weak) {
+        const std::shared_ptr<Chain> chain = weak.lock();
+        return chain != nullptr && chain->liveRuns() > 0;
+    });
+}
+
+CommandManager::Impl::GateState CommandManager::Impl::gateStateLocked(bool ambient_host_busy) const
+{
+    GateState gate;
+    gate.boot_host = ambient_host_busy && !anyRunningChainLocked();
+    gate.slot_held = !gate.boot_host && (foreground_busy || ambient_host_busy);
+    return gate;
+}
+
+CommandManager::Impl::GateState CommandManager::Impl::gateState(bool ambient_host_busy) const
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return gateStateLocked(ambient_host_busy);
+}
+
+CommandManager::Impl::Admission CommandManager::Impl::admit(CommandFlags flags, bool exclusive, bool declares_document, ChainScope scope,
+                                                            Document* target_document, std::shared_ptr<Chain>& chain)
 {
     if (scope == ChainScope::Nested) {
         if (!chain) {
             // A nested command always arrives with its parent's chain; keep a
             // private one instead of dereferencing nothing.
-            chain = std::make_shared<Chain>();
+            chain = std::make_shared<Chain>(target_document, /*background=*/false);
         }
-        return true;
+        // A child's host belongs on its parent's chain, and so does its ROLE: the chain root claimed the slot (or did
+        // not), and the child must not undo that. The slot itself is per chain root, not per frame.
+        return Admission{ true, false, chain->background };
     }
 
-    // Sampled before the critical section: ProgressHost::current() locks the
-    // progress registry, which is a module-global lock, and taking it while this
-    // manager's mutex is held would nest the two (the manager never calls out
-    // under its own lock). The ambient host only complements the gate flag; the
-    // gate decision itself is still one atomic step with the flag update below.
-    const bool ambient_host_busy = vn::appfw::ProgressHost::current() != nullptr;
+    // Sampled before the critical section: the progress registry has its own lock, and taking it while this manager's
+    // mutex is held would nest the two (the manager never calls out under its own lock). The ambient fact only
+    // complements the gate flag; the decision itself is still one atomic step with the flag update below.
+    const bool ambient_host_busy = vn::appfw::ProgressHost::hasForegroundHost();
+    const bool long_running      = testFlag(flags, CommandFlags::LongRunning);
 
-    std::lock_guard<std::mutex> lock(mutex);
-    if (exclusive) {
-        // One Exclusive command at a time; see exclusive_busy. A command that took
-        // over another Exclusive one is fine: that one drained before this check.
-        if (exclusive_busy) {
-            return false;
+    bool claimed_slot = false;
+    bool background   = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+
+        // The gate's two facts, read in the same critical section that claims the slot. The boot half is a foreground
+        // host no command chain explains: the startup host (or one an embedder created around a block of work), whose
+        // serving beat owns the application - every top-level command waits, an Exclusive one included, because taking
+        // over from a boot is not a thing a command can ask for. The chain check is what keeps a nested LongRunning
+        // child's host - a command the manager DID create, even when its parent claimed no slot - from being mistaken
+        // for a boot. The command half is any other foreground host or claimed slot: the bar is held.
+        const GateState gate = gateStateLocked(ambient_host_busy);
+        if (gate.boot_host) {
+            return Admission{};
         }
-        exclusive_busy = true;
-    }
-    else if (foreground_busy || ambient_host_busy) {
-        return false;
+
+        if (exclusive) {
+            // One Exclusive command at a time; see exclusive_busy. A command that took
+            // over another Exclusive one is fine: that one drained before this check. An
+            // Exclusive command bypasses the command half below on purpose - taking the
+            // slot over is what it is for - but not the boot half above.
+            if (exclusive_busy) {
+                return Admission{};
+            }
+            exclusive_busy = true;
+        }
+        else if (gate.slot_held) {
+            // The command half: the slot is held, so a second command waits iff it declares a document target. The
+            // criterion is "shares the document", not "modifies it" - a read of a model being mutated in place is a
+            // data race too. Everything else is admitted, and a LongRunning one runs beside the slot holder.
+            if (declares_document) {
+                return Admission{};
+            }
+            background = long_running;
+        }
+
+        chain         = std::make_shared<Chain>(target_document, background);
+        current_chain = chain;
+        rememberChain(chain);
+        if (long_running && !background) {
+            foreground_busy = true;
+            claimed_slot    = true;
+        }
     }
 
-    chain      = std::make_shared<Chain>();
-    foreground = chain;
-    rememberChain(chain);
-    if (testFlag(flags, CommandFlags::LongRunning)) {
-        foreground_busy = true;
-    }
-    return true;
+    return Admission{ true, claimed_slot, background };
 }
 
 CommandResult CommandManager::Impl::report(CommandManager& owner, Command& command, const CommandArguments& args, CommandResult result)
@@ -2068,8 +2230,8 @@ CommandManager::~CommandManager()
         live = d->live_chains;
     }
 
-    // Checked outside the manager mutex: liveRuns() takes the chain's own mutex, and
-    // the two are never held together.
+    // Checked outside the manager mutex: liveRuns() is an atomic read, so this does not hold the chain's own mutex
+    // while the manager's is held (the two are never nested).
     const bool still_running = std::ranges::any_of(live, [](const std::weak_ptr<Chain>& weak) {
         const std::shared_ptr<Chain> chain = weak.lock();
         return chain != nullptr && chain->liveRuns() > 0;
@@ -2403,18 +2565,28 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
         }
     }
 
-    if (!d->admit(flags, exclusive, scope, chain)) {
-        // Visible for the callers that cannot read the result: a detached command
-        // that is refused would otherwise fail silently.
+    const bool declares_document = command->effectiveRequirements().declaresDocumentTarget();
+    const Impl::Admission admission = d->admit(flags, exclusive, declares_document, scope, target.document, chain);
+    if (!admission.admitted) {
+        // "Nothing went wrong; this cannot run right now" is NotApplicable, not Failed: the bound item was greyed for the
+        // same reason, and executeDetached() already reports NotApplicable as a hint instead of an error. The log line
+        // stays for the callers that cannot read the result (a fire-and-forget trigger).
         VN_LOGW("Command refused by the serialization gate: {}", toUtf8View(command->name()));
-        co_return failedResult(translate("appfw", "Another operation is in progress; please wait."));
+        co_return CommandResult(CommandStatus::NotApplicable, translate("appfw", "Another operation is in progress; please wait."));
     }
 
-    // Whether this run took the serialization gate (a top-level LongRunning
-    // command) or the exclusive occupancy (a top-level Exclusive command); the guard
-    // below releases whichever it is when the run ends.
-    const bool holds_gate      = top_level && testFlag(flags, CommandFlags::LongRunning);
+    // Whether this run claimed the one foreground slot; the guard below releases exactly what admit() took. A
+    // background task and a nested child never claim it, so their guards must not clear the flag the slot holder
+    // still owns.
+    const bool holds_gate      = admission.claimed_slot;
     const bool holds_exclusive = top_level && exclusive;
+
+    if (holds_gate) {
+        // The gate just closed: every bound item re-asks in this instant instead of keeping a stale enabled state.
+        // Fired outside the manager lock, like every manager event (admit() has already released it).
+        EventArgs args;
+        fireEvent(availabilityChanged, *this, args);
+    }
 
     // Joining the chain happens before the guard exists, so the guard's scope covers exactly what this
     // frame holds: the stack entry and the run taken here, plus the gate claims admit() made. A guard
@@ -2427,38 +2599,58 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     // that waited for the drain from resuming into a half-torn-down state. The gate is released before
     // the drain signal, so a command woken by it also sees a cleared gate.
     struct ChainGuard {
-        Impl*    impl;
-        Chain*   chain;
-        Command* command;
-        bool     holds_gate;
-        bool     holds_exclusive;
+        CommandManager* manager;
+        Impl*           impl;
+        Chain*          chain;
+        Command*        command;
+        bool            holds_gate;
+        bool            holds_exclusive;
 
         ~ChainGuard()
         {
-            if (holds_gate || holds_exclusive) {
+            bool slot_released = false;
+            {
                 std::lock_guard<std::mutex> lock(impl->mutex);
                 if (holds_gate) {
                     impl->foreground_busy = false;
+                    slot_released         = true;
                 }
                 if (holds_exclusive) {
                     impl->exclusive_busy = false;
                 }
             }
+            if (slot_released) {
+                // The gate opened again: make every bound item re-ask in this instant. Outside the lock, like every
+                // manager event; the destructor runs at the end of the frame, and a handler may call back into the
+                // manager.
+                EventArgs args;
+                fireEvent(manager->availabilityChanged, *manager, args);
+            }
             chain->leaveStack(command);
             chain->leaveChain();
         }
-    } chain_guard{ d.get(), chain.get(), command, holds_gate, holds_exclusive };
+    } chain_guard{ this, d.get(), chain.get(), command, holds_gate, holds_exclusive };
 
-    // Every LongRunning command — top-level or nested — owns its own progress
-    // host, pushed onto the foreground stack so a nested child takes over the
-    // bar and the parent's host is restored when the child ends. The host is a
-    // coroutine-local: it lives for this command's execution and is destroyed
-    // (popping the stack) when the command completes. All hosts in the chain
-    // bind to the same chain-wide cancellation source.
+    // Every LongRunning command - top-level or nested - owns its own progress
+    // host, and the host carries the task's identity (the command's description,
+    // or its name when it has none) separately from the stage label it reports
+    // while it runs. A top-level host is pushed onto the foreground stack unless
+    // admit() made this run a background task, and a nested child inherits its
+    // chain's role: only a foreground chain's child pushes (taking over the bar
+    // until it ends), while a background task and its children stay off the stack.
+    // The host is a coroutine-local: it lives for this command's execution and is
+    // destroyed (popping the stack) when the command completes. All hosts in the
+    // chain bind to the same chain-wide cancellation source.
     std::unique_ptr<vn::appfw::ProgressHost> progress_host;
     if (testFlag(flags, CommandFlags::LongRunning)) {
-        progress_host = std::make_unique<vn::appfw::ProgressHost>(chain->stop_source);
-        progress_host->setForeground(true);
+        String title = command->description();
+        if (title.empty()) {
+            title = command->name();
+        }
+        progress_host = std::make_unique<vn::appfw::ProgressHost>(chain->stop_source, std::move(title));
+        if (!admission.background) {
+            progress_host->setForeground(true);
+        }
     }
 
     VN_LOGI("Executing command: {}", toUtf8View(command->name()));
@@ -2593,27 +2785,27 @@ void CommandManager::executeDetached(const String& name, const CommandArguments&
     }
 }
 
-std::shared_ptr<CommandManager::Chain> CommandManager::foregroundChain() const
+std::shared_ptr<CommandManager::Chain> CommandManager::currentChain() const
 {
     std::lock_guard<std::mutex> lock(d->mutex);
-    return d->foreground;
+    return d->current_chain;
 }
 
 raw_ptr<Command> CommandManager::currentCommand() const
 {
-    const std::shared_ptr<Chain> chain = foregroundChain();
+    const std::shared_ptr<Chain> chain = currentChain();
     return chain ? chain->innermost() : nullptr;
 }
 
 int CommandManager::runningCount() const
 {
-    const std::shared_ptr<Chain> chain = foregroundChain();
+    const std::shared_ptr<Chain> chain = currentChain();
     return chain ? chain->stackSize() : 0;
 }
 
 void CommandManager::cancelCurrent()
 {
-    if (const std::shared_ptr<Chain> chain = foregroundChain(); chain) {
+    if (const std::shared_ptr<Chain> chain = currentChain(); chain) {
         chain->stop_source.request_stop();
     }
 }
@@ -2638,6 +2830,24 @@ bool CommandManager::cancelAllAndWait(std::chrono::milliseconds timeout)
     // teardown forever. The wait watches no generation here - this call is the one
     // that bumps it.
     return d->waitChainsDrained(std::move(chains), timeout).result() == Impl::DrainOutcome::Drained;
+}
+
+bool CommandManager::isTargetBusy(const Document* document) const
+{
+    if (document == nullptr) {
+        return false;
+    }
+
+    // The chain snapshot is taken without the chain locks and the question is then asked of each chain separately:
+    // the manager mutex is never held together with a chain's own (see Impl::mutex). A chain that ends between the
+    // snapshot and the check reports zero runs, so the only stale answer is a conservative "busy" for a chain that
+    // finished a moment ago - a close refused in that instant, not an unsafe one.
+    for (const std::shared_ptr<Chain>& chain : d->collectLiveChains()) {
+        if (chain->target() == document && chain->liveRuns() > 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 int CommandManager::historyCount() const
@@ -2814,6 +3024,8 @@ std::optional<CommandRequirements> CommandManager::commandRequirements(const Str
 CommandAvailability CommandManager::commandAvailability(const String& name, const CommandContext& context) const
 {
     std::function<Command*()> factory;
+    CommandRequirements       requirements;
+    CommandFlags              flags = CommandFlags::None;
     {
         std::lock_guard<std::mutex> lock(d->registry_mutex);
         const auto                  it = d->registry.find(d->resolveName(name));
@@ -2823,7 +3035,25 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
         if (!it->second.enabled) {
             return { false, CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
         }
-        factory = it->second.factory;
+        factory      = it->second.factory;
+        requirements = it->second.requirements;
+        flags        = it->second.flags;
+    }
+
+    // The busy facts are the manager's, sampled outside the registry lock, and they are asked BEFORE the command's own
+    // availability(): an item must be greyed for exactly the reason the gate would refuse it, and "no document open"
+    // keeps its own reason rather than being masked by "an operation is running". An Exclusive command bypasses the
+    // command half on purpose, so it is never greyed by it. The answer comes from the same GateState admit() reads, so
+    // the item and the gate cannot disagree about which half refuses.
+    const bool            ambient_host_busy = vn::appfw::ProgressHost::hasForegroundHost();
+    const Impl::GateState gate              = d->gateState(ambient_host_busy);
+    if (gate.boot_host) {
+        // The boot half refuses every command; it is reported with the same text the command half uses, because to the
+        // user both mean "wait until the operation in progress is done".
+        return { false, CommandAvailabilityReason::NotApplicable, translate("appfw", "Another operation is in progress; please wait.") };
+    }
+    if (gate.slot_held && !testFlag(flags, CommandFlags::Exclusive) && requirements.declaresDocumentTarget()) {
+        return { false, CommandAvailabilityReason::NotApplicable, translate("appfw", "Another operation is in progress; please wait.") };
     }
 
     // Outside the registry lock: the factory and availability() are user code, and a factory may register commands

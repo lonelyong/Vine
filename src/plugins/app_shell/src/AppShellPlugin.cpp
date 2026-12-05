@@ -6,13 +6,16 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/ProgressPresenter.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/VisualUserIO.hpp>
 #include <vine/appfw/plugin_export.hpp>
@@ -141,6 +144,22 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
     reportPhase(vn::appfw::translate("app_shell", "Preparing the panels"));
     auto* console_panel = installAppShellConsole(wnd);
 
+    // The status bar's background badge is the task list's second entry: the framework's presenter reports the click,
+    // and the shell decides what it opens. The connection lives here, not in the framework, so appfw keeps naming no
+    // shell command (appfw-progress.md 2.7).
+    if (auto* gui = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current()); gui != nullptr) {
+        if (auto* presenter = gui->progressPresenter(); presenter != nullptr) {
+            tasks_requested_ = presenter->tasksRequested.connect([](vn::appfw::gui::ProgressPresenter&, vn::EventArgs&) {
+                if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+                    if (auto* commands = app->commandManager(); commands != nullptr) {
+                        // A fire-and-forget trigger: the command reports its own refusal (no window, a dock refusal).
+                        commands->executeDetached(u8"show_tasks");
+                    }
+                }
+            });
+        }
+    }
+
     // 控制台日志路由：配置项注册、配置同步与 sink 安装（见 ConsoleLogRouter）。
     reportPhase(vn::appfw::translate("app_shell", "Connecting the console"));
     installConsoleLogSink(console_panel, context);
@@ -166,6 +185,8 @@ vn::async::Task<void> AppShellPlugin::postLoad(vn::appfw::PluginLoadContext* con
 void AppShellPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     (void)context;
+    // The shell's own subscription goes with the shell; the presenter (and its widget) outlives the plugin.
+    tasks_requested_.disconnect();
     uninstallConsoleLogSink();
 
     // The shell bound the console to the application's visual I/O; a plugin that unloads hands that seam back, or the

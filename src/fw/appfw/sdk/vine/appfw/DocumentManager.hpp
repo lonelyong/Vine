@@ -374,14 +374,45 @@ class VN_APPFW_API DocumentManager {
      * may read it - this is where a host saves what it needs from the document), and is destroyed when close()
      * returns unless the caller kept it alive some other way.
      *
+     * The close gate the application installed (setCloseGate()) is asked BEFORE canClose(): while a command is acting
+     * on the document, closing it would destroy what the command holds a borrowed pointer to, and a task in progress
+     * has not committed a change yet - so the document's own answer would be "clean, may close" and cannot carry this
+     * fact. A gate that refuses leaves everything as it was, exactly like a canClose() refusal.
+     *
      * A closed document that was current leaves NO current document, and `currentChanged` fires BEFORE `closed`: a
      * host that wants "the next one" as its new current does that in its `closed` handler, and firing it first is what
      * keeps that choice from being overwritten a moment later.
      *
      * @param document Document to close, which must be one this manager owns.
-     * @return true when it was closed, false when it is not a document of this manager or it refused (canClose()).
+     * @return true when it was closed, false when it is not a document of this manager, the close gate refused it, or it
+     *         refused (canClose()).
      */
     bool close(Document* document);
+
+    /**
+     * @brief The rule checked before a document may close: empty = allowed, otherwise the reason it is refused.
+     *
+     * @details
+     * - The application composes this from the services it owns (`CommandManager::isTargetBusy()`), so every close
+     *   caller - the window's tab, the console, a plugin - gets the same answer without knowing who else is using the
+     *   document.
+     * - Returning the REASON rather than a bool is what lets the manager log why the close was refused; an unexplained
+     *   "nothing happened" is the failure mode this seam exists to remove.
+     */
+    using CloseGate = std::function<String(const Document*)>;
+
+    /**
+     * @brief Installs the rule asked before a document closes.
+     *
+     * @details
+     * - The gate runs on the thread that asks to close, BEFORE canClose() and outside every manager lock; it must be
+     *   cheap and must not close documents itself.
+     * - An empty function removes the gate. The default is "no gate": a DocumentManager used without an application
+     *   closes exactly as it did before this seam existed.
+     *
+     * @param gate Rule to consult; may be empty.
+     */
+    void setCloseGate(CloseGate gate);
 
   private:
     /**

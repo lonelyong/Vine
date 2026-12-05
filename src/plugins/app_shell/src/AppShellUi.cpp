@@ -155,6 +155,7 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
         u8"help.commands",
         vn::appfw::translate("app_shell", "Help"),
         {
+            { vn::appfw::translate("app_shell", "Tasks"), u8":/icons/show_tasks.svg", u8"show_tasks", {} },
             { vn::appfw::translate("app_shell", "Command manager"), u8":/icons/show_commands.svg", u8"show_commands", {} },
             { vn::appfw::translate("app_shell", "Document manager"), u8":/icons/show_documents.svg", u8"show_document_types", {} },
             { vn::appfw::translate("app_shell", "Help"), u8":/icons/show_help.svg", u8"show_help", {} },
@@ -209,6 +210,8 @@ void buildAppShellBackstage(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Co
     bool help_any = false;
     help_any |= addCommandEntry(*help_page, vn::appfw::translate("app_shell", "Help"), u8":/icons/show_help.svg",
                                 u8"show_help", policy);
+    help_any |= addCommandEntry(*help_page, vn::appfw::translate("app_shell", "Tasks"), u8":/icons/show_tasks.svg",
+                                u8"show_tasks", policy);
     help_any |= addCommandEntry(*help_page, vn::appfw::translate("app_shell", "Command manager"),
                                 u8":/icons/show_commands.svg", u8"show_commands", policy);
     help_any |= addCommandEntry(*help_page, vn::appfw::translate("app_shell", "Document manager"),

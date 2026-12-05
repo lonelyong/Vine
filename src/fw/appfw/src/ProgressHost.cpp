@@ -13,34 +13,59 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/// Guards the active-host registry (hosts register/deregister on any thread).
-std::mutex s_mutex;
-/// All active hosts (foreground stack + background), registration order.
-std::vector<ProgressHost*> s_active;
-/// The foreground stack: nested LongRunning hosts, outermost first.
-std::vector<ProgressHost*> s_foreground_stack;
+/**
+ * @brief The one table the process-wide registry owns: every live host, the foreground stack and the identity counter.
+ *
+ * The members share one mutex, so they live in one object: a second global next to the mutex would let a future edit
+ * guard one and forget the other (`G1`).
+ */
+struct Registry {
+    /// Guards active and foreground; hosts register, unregister and move between the two on any thread.
+    std::mutex mutex;
+
+    /// All active hosts (foreground stack + background), registration order.
+    std::vector<ProgressHost*> active;
+
+    /// The foreground stack: a foreground chain's LongRunning hosts, outermost first.
+    std::vector<ProgressHost*> foreground;
+
+    /// Hands every host a distinct identity.
+    ///
+    /// A presenter has to tell "a new operation owns the bar" from "the same one reported again", and it may not
+    /// do that by pointer: the host can be destroyed on another thread. The number is relayed in Snapshot::id.
+    std::atomic<std::uint64_t> next_id{ 1 };
+};
 
 /**
- * @brief Removes this host from the foreground stack if present.
+ * @brief Returns the process registry.
  *
- * @param host Host to remove.
- * @return true if the host was in the stack.
+ * Function-local static: it is built on first use, so a host constructed from a worker thread - the first thing an
+ * operation typically does - cannot race a static initialization at program start.
+ *
+ * @return The registry.
  */
-bool removeFromForegroundStack(ProgressHost* host)
+Registry& registry()
 {
-    auto it = std::find(s_foreground_stack.begin(), s_foreground_stack.end(), host);
-    if (it == s_foreground_stack.end()) {
-        return false;
-    }
-    s_foreground_stack.erase(it);
-    return true;
+    static Registry value;
+    return value;
 }
 
-/// Hands every host a distinct identity.
-///
-/// A presenter has to tell "a new operation owns the bar" from "the same one reported again", and it may not
-/// do that by pointer: the host can be destroyed on another thread. The number is relayed in Snapshot::id.
-std::atomic<std::uint64_t> s_next_host_id{ 1 };
+/**
+ * @brief Removes this host from the foreground stack if present; the caller holds Registry::mutex.
+ *
+ * @param value Registry to edit.
+ * @param host  Host to remove.
+ * @return true if the host was in the stack.
+ */
+bool removeFromForegroundStack(Registry& value, ProgressHost* host)
+{
+    auto it = std::find(value.foreground.begin(), value.foreground.end(), host);
+    if (it == value.foreground.end()) {
+        return false;
+    }
+    value.foreground.erase(it);
+    return true;
+}
 
 /**
  * @brief Returns the next host identity.
@@ -49,7 +74,7 @@ std::atomic<std::uint64_t> s_next_host_id{ 1 };
  */
 std::uint64_t nextHostId() noexcept
 {
-    return s_next_host_id.fetch_add(1, std::memory_order_relaxed);
+    return registry().next_id.fetch_add(1, std::memory_order_relaxed);
 }
 
 } // namespace
@@ -68,15 +93,21 @@ ProgressHost::ProgressHost()
 {}
 
 ProgressHost::ProgressHost(std::stop_source source)
+  : ProgressHost(std::move(source), String{})
+{}
+
+ProgressHost::ProgressHost(std::stop_source source, String title)
   : stop_source_(std::move(source))
   , indicator_(stop_source_.get_token())
   , id_(nextHostId())
+  , title_(std::move(title))
 {
     indicator_.setPositionCallback([this] { changed().trigger(); });
 
     {
-        std::lock_guard lock(s_mutex);
-        s_active.push_back(this);
+        Registry&       value = registry();
+        std::lock_guard lock(value.mutex);
+        value.active.push_back(this);
     }
 
     changed().trigger();
@@ -85,13 +116,13 @@ ProgressHost::ProgressHost(std::stop_source source)
 ProgressHost::~ProgressHost()
 {
     {
-        std::lock_guard lock(s_mutex);
-        auto            it = std::find(s_active.begin(), s_active.end(), this);
-        if (it != s_active.end()) {
-            s_active.erase(it);
+        Registry&       value = registry();
+        std::lock_guard lock(value.mutex);
+        if (auto it = std::find(value.active.begin(), value.active.end(), this); it != value.active.end()) {
+            value.active.erase(it);
         }
         // Removing from the stack restores the previous foreground host.
-        removeFromForegroundStack(this);
+        removeFromForegroundStack(value, this);
     }
 
     // Signalled after the host left the registry, so an observer that samples it in its handler sees the
@@ -104,6 +135,7 @@ ProgressHost::Snapshot ProgressHost::snapshotLocked() const
     Snapshot snapshot;
     snapshot.id           = id_;
     snapshot.position     = indicator_.position();
+    snapshot.title        = title_;
     snapshot.label        = label();
     snapshot.cancelSource = stop_source_;
     return snapshot;
@@ -111,31 +143,42 @@ ProgressHost::Snapshot ProgressHost::snapshotLocked() const
 
 ProgressHost* ProgressHost::current()
 {
-    std::lock_guard lock(s_mutex);
-    return s_foreground_stack.empty() ? nullptr : s_foreground_stack.back();
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    return value.foreground.empty() ? nullptr : value.foreground.back();
+}
+
+bool ProgressHost::hasForegroundHost()
+{
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    return !value.foreground.empty();
 }
 
 bool ProgressHost::isActive()
 {
-    std::lock_guard lock(s_mutex);
-    return !s_active.empty();
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    return !value.active.empty();
 }
 
 std::optional<ProgressHost::Snapshot> ProgressHost::currentSnapshot()
 {
-    std::lock_guard lock(s_mutex);
-    if (s_foreground_stack.empty()) {
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    if (value.foreground.empty()) {
         return std::nullopt;
     }
-    return s_foreground_stack.back()->snapshotLocked();
+    return value.foreground.back()->snapshotLocked();
 }
 
 std::vector<ProgressHost::Snapshot> ProgressHost::foregroundSnapshots()
 {
-    std::lock_guard lock(s_mutex);
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
     std::vector<Snapshot> result;
-    result.reserve(s_foreground_stack.size());
-    for (const ProgressHost* host : s_foreground_stack) {
+    result.reserve(value.foreground.size());
+    for (const ProgressHost* host : value.foreground) {
         result.push_back(host->snapshotLocked());
     }
     return result;
@@ -143,36 +186,52 @@ std::vector<ProgressHost::Snapshot> ProgressHost::foregroundSnapshots()
 
 std::size_t ProgressHost::activeHostCount()
 {
-    std::lock_guard lock(s_mutex);
-    return s_active.size();
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    return value.active.size();
+}
+
+std::vector<ProgressHost::Snapshot> ProgressHost::activeSnapshots()
+{
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    std::vector<Snapshot> result;
+    result.reserve(value.active.size());
+    for (const ProgressHost* host : value.active) {
+        result.push_back(host->snapshotLocked());
+    }
+    return result;
 }
 
 std::vector<ProgressHost*> ProgressHost::activeHosts()
 {
-    std::lock_guard lock(s_mutex);
-    return s_active;
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    return value.active;
 }
 
 std::vector<ProgressHost*> ProgressHost::foregroundStack()
 {
-    std::lock_guard lock(s_mutex);
-    return s_foreground_stack;
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    return value.foreground;
 }
 
 void ProgressHost::setForeground(bool fg)
 {
     bool stack_changed = false;
     {
-        std::lock_guard lock(s_mutex);
+        Registry&       value = registry();
+        std::lock_guard lock(value.mutex);
         if (fg) {
-            auto it = std::find(s_foreground_stack.begin(), s_foreground_stack.end(), this);
-            if (it == s_foreground_stack.end()) {
-                s_foreground_stack.push_back(this);
+            auto it = std::find(value.foreground.begin(), value.foreground.end(), this);
+            if (it == value.foreground.end()) {
+                value.foreground.push_back(this);
                 stack_changed = true;
             }
         }
         else {
-            stack_changed = removeFromForegroundStack(this);
+            stack_changed = removeFromForegroundStack(value, this);
         }
     }
 
@@ -185,8 +244,9 @@ void ProgressHost::setForeground(bool fg)
 
 bool ProgressHost::isForeground() const
 {
-    std::lock_guard lock(s_mutex);
-    return std::find(s_foreground_stack.begin(), s_foreground_stack.end(), this) != s_foreground_stack.end();
+    Registry&       value = registry();
+    std::lock_guard lock(value.mutex);
+    return std::find(value.foreground.begin(), value.foreground.end(), this) != value.foreground.end();
 }
 
 progress::ProgressIndicator& ProgressHost::indicator()
