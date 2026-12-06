@@ -1,0 +1,25 @@
+#pragma once
+
+#include <vine/vn_global.hpp>
+
+// The kit's export macro: a Windows build must mark every symbol the content plugin, the front end or a suite imports
+// from this library, and on the other platforms both branches expand to nothing. ROBOTSTUDIO_KIT_LIB is stated by that
+// library's own CMake target and by nothing else; the macro's head is the owner's (`robotstudio`, the product's
+// package namespace), so two products may each own a `Kit` without colliding.
+#ifdef ROBOTSTUDIO_KIT_LIB
+#    define ROBOTSTUDIO_KIT_API VN_EXPORT
+#else
+#    define ROBOTSTUDIO_KIT_API VN_IMPORT
+#endif
+
+/**
+ * @brief The kit's ABI revision: a consumer compiled against a different one must be rebuilt.
+ *
+ * @details
+ * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct's layout (`DeviceRead`,
+ *   `WorkcellRead`, `SaveResult`, `EditResult`, `DeviceSummary`, `SceneSummary`) or an enum's width. Adding a function
+ *   does not bump it: an old consumer never calls one it does not know.
+ * - The package's `RobotStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number states
+ *   the binary contract a plugin and its host share.
+ */
+#define ROBOTSTUDIO_KIT_ABI_VERSION 1u

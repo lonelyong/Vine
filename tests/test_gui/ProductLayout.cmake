@@ -8,6 +8,7 @@
 # -DAPP=<file>       the product's executable
 # -DAPP_NAME=<name>  the executable name vn_add_product(... ID <id> [NAME <name>]) must produce
 # -DSHARED=<file>    a plugin declared without PRODUCT
+# -DPACKAGE_CONFIG=<file>  optional: the product package's config file ({PACKAGE}Config.cmake at the product root)
 if(NOT DEFINED PLUGIN OR NOT DEFINED PRODUCT OR NOT DEFINED APP OR NOT DEFINED APP_NAME OR NOT DEFINED SHARED)
     message(FATAL_ERROR "ProductLayout.cmake: PLUGIN, PRODUCT, APP, APP_NAME and SHARED must be set")
 endif()
@@ -25,6 +26,12 @@ endif()
 get_filename_component(shared_dir "${SHARED}" DIRECTORY)
 if(NOT shared_dir MATCHES "plugins[/\\\\]vine$")
     message(FATAL_ERROR "the shared plugin is not in the shared root: ${SHARED}")
+endif()
+
+# A product that ships a library also ships its package: the config file is what `find_package()` reads, and a missing
+# one is a product a third party cannot consume at all.
+if(DEFINED PACKAGE_CONFIG AND NOT EXISTS "${PACKAGE_CONFIG}")
+    message(FATAL_ERROR "the product package config is missing: ${PACKAGE_CONFIG}")
 endif()
 
 message(STATUS "product layout ${PRODUCT}: plugin under plugins/vine/${PRODUCT}, executable named ${APP_NAME}, shared root intact")

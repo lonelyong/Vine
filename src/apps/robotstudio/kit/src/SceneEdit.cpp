@@ -1,0 +1,110 @@
+#include <robotstudio/kit/SceneEdit.hpp>
+
+#include <exception>
+#include <utility>
+
+#include <vine/meshio/MeshLoader.hpp>
+#include <vine/models/Mesh.hpp>
+#include <vine/robotics/workcell/Visual.hpp>
+
+namespace robotstudio::kit
+{
+
+EditResult addRigidObject(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn::robotics::workcell::RigidObject> object,
+                          vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+{
+    if (object == nullptr) {
+        return { false, false, vn::String(u8"no object was given") };
+    }
+
+    if (cell.addObject(std::move(object), parent) == nullptr) {
+        return { false, false, vn::String(u8"the object could not be added (its name is taken or the mount frame is invalid)") };
+    }
+    return { true, true, {} };
+}
+
+EditResult addRigidObjectFromFile(vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path, const vn::String& name,
+                                  vn::raw_ptr<vn::robotics::kinematics::Frame> parent, vn::progress::ProgressRange progress)
+{
+    if (path.empty()) {
+        return { false, false, vn::String(u8"no mesh file was named") };
+    }
+
+    vn::meshio::MeshLoader loader;
+    auto                   loaded = loader.loadMerged(path, std::move(progress));
+    if (!loaded) {
+        return { false, false, vn::String(u8"could not read the mesh (") + vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")") };
+    }
+
+    auto mesh = loaded.take();
+    const vn::String object_name = name.empty() ? vn::String::fromLocal8Bit(path.stem().string().c_str()) : name;
+
+    auto object = std::make_unique<vn::robotics::workcell::RigidObject>(object_name);
+    vn::robotics::workcell::Visual visual;
+    visual.setShape(mesh);
+    object->body().setVisuals({ visual });
+
+    return addRigidObject(cell, std::move(object), parent);
+}
+
+EditResult removeObject(vn::robotics::workcell::Workcell& cell, const vn::String& name)
+{
+    if (!cell.removeObject(name)) {
+        return { true, false, vn::String(u8"no object named ") + name };
+    }
+    return { true, true, {} };
+}
+
+EditResult renameObject(vn::robotics::workcell::Workcell& cell, vn::robotics::workcell::SceneObject& object, const vn::String& new_name)
+{
+    const vn::String old_name = object.name();
+    if (old_name == new_name) {
+        return { true, false, vn::String(u8"the name is already ") + new_name };
+    }
+    if (!cell.changeObjectName(&object, new_name)) {
+        return { false, false, vn::String(u8"the name could not be changed (empty or already taken)") };
+    }
+    return { true, true, {} };
+}
+
+EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::workcell::SceneObject& object,
+                       vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+{
+    if (!cell.changeObjectParent(&object, parent)) {
+        return { false, false, vn::String(u8"the frame cannot hold this object") };
+    }
+    return { true, true, {} };
+}
+
+EditResult applyQ(vn::robotics::workcell::MotionDevice& device, const vn::robotics::kinematics::Q& q, vn::robotics::kinematics::State& state)
+{
+    auto* kinematics = device.kinematics();
+    if (kinematics == nullptr) {
+        return { false, false, vn::String(u8"the device has no kinematics") };
+    }
+    if (q.size() != kinematics->dof()) {
+        return { false, false, vn::String(u8"the joint count does not match the device") };
+    }
+    if (device.getQ(state) == q) {
+        return { true, false, {} };
+    }
+
+    try {
+        device.setQ(q, state);
+        return { true, true, {} };
+    }
+    catch (const std::exception& e) {
+        return { false, false, vn::String::fromUtf8(e.what()) };
+    }
+}
+
+EditResult applyHome(vn::robotics::workcell::MotionDevice& device, vn::robotics::kinematics::State& state)
+{
+    const vn::robotics::kinematics::Q& home = device.homeQ();
+    if (home.empty()) {
+        return { false, false, vn::String(u8"the device has no home configuration") };
+    }
+    return applyQ(device, home, state);
+}
+
+} // namespace robotstudio::kit

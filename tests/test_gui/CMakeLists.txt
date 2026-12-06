@@ -26,6 +26,10 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # they speak (ModelDocument.hpp) sits beside them in that same
                                              # directory, so it is found through the include path above.
                                              ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src
+                                             # RobotStudioTest.cpp includes the robotstudio plugin's own headers
+                                             # (the two documents, the scene walk and the one view): they are
+                                             # header-only exactly so the suite drives the code load() registers.
+                                             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src
                                              # ShadingModeCommands.hpp of the shared shell: the display
                                              # commands live there, and the cases include the plugin's
                                              # own path.
@@ -44,6 +48,13 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
 # does, the payload metadata has to move out of this target again.
 target_sources(${TEST_NAME}
     PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/ModelPayload.cpp
+            # The RobotStudio payloads' metadata: the cases register the plugin's OWN loaded-payload openers, and
+            # registerOpener<T> reads T's Type. Nothing here loads the robotstudio plugin module, so the metadata
+            # exists once in this target.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotPayloads.cpp
+            # The documents' source<->path helpers: save() and the openers share them, so the two documents the
+            # cases build link the same implementation the plugin does instead of carrying a copy.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotDocumentSupport.cpp
             # The product's ribbon contribution is an ordinary function (not plugin metadata), so the cases call
             # the same one the plugin's load() calls; that is what makes the tab's placement testable here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp
@@ -98,7 +109,10 @@ target_link_libraries(${TEST_NAME}
     vn::MeshIO
     # The algorithms those cases run through the plugin's real commands: the kit, compiled once and linked exactly
     # as the plugin links it (its include root is what makes meshstudio/kit/*.hpp resolvable).
-    meshstudio::Kit)
+    meshstudio::Kit
+    # The RobotStudio cases drive the product's real view over the product's real file rules: the device case opens
+    # the shared .vdev fixture through the kit, so the suite needs exactly what the plugin links.
+    robotstudio::Kit)
 
 # Plugins that a current host must refuse, to test the ABI guard end to end: one
 # built before the handshake existed, one built against a newer framework. They live
@@ -120,6 +134,9 @@ target_compile_definitions(${TEST_NAME} PRIVATE
     # The suite models the installed host, so it declares the same product id - read from the product target instead of
     # repeated here, or the two would drift apart silently (appfw-app-hosts.md N12).
     VN_TEST_PRODUCT_ID="$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>"
+    # Where the shared assets live: test_data/CMakeLists.txt stages them beside the binaries, so the RobotStudio
+    # device case joins this with a relative path instead of inventing one.
+    VN_TEST_DATA_DIR="${VN_TEST_DATA_STAGE_DIR}"
     VN_LEGACY_ABI_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_legacy>"
     VN_FUTURE_ABI_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_future>"
     VN_CHAIN_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_chain>"
@@ -142,6 +159,16 @@ add_test(NAME meshstudio_product_layout
         -DSHARED=$<TARGET_FILE:vn_plugin_app_shell>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
 
+add_test(NAME robotstudio_product_layout
+    COMMAND ${CMAKE_COMMAND}
+        -DPLUGIN=$<TARGET_FILE:vn_plugin_robotstudio>
+        -DPRODUCT=robotstudio
+        -DAPP=$<TARGET_FILE:RobotStudio>
+        -DAPP_NAME=robotstudio
+        -DSHARED=$<TARGET_FILE:vn_plugin_app_shell>
+        -DPACKAGE_CONFIG=${CMAKE_BINARY_DIR}/src/apps/robotstudio/RobotStudioConfig.cmake
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
+
 # The test harness' own product: demo_plugin is installed into plugins/vine/<id>, the GUI front end is named after the
 # id, and the shell every product loads stays shared.
 add_test(NAME vntest_product_layout
@@ -152,7 +179,8 @@ add_test(NAME vntest_product_layout
         -DAPP_NAME=vntest
         -DSHARED=$<TARGET_FILE:vn_plugin_app_shell>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
-add_dependencies(${TEST_NAME} MeshStudio vn_plugin_meshstudio VnTest vn_plugin_demo_plugin vn_plugin_app_shell)
+add_dependencies(${TEST_NAME} MeshStudio vn_plugin_meshstudio VnTest vn_plugin_demo_plugin vn_plugin_app_shell
+                          RobotStudio vn_plugin_robotstudio stage_test_data)
 
 # 这个用例会创建真实的 QWidget：在 ctest 下强制用 offscreen 平台，
 # 否则 WSLg / 远程桌面里会弹出一堆窗口（被中断时会留下卡死的窗口）。
