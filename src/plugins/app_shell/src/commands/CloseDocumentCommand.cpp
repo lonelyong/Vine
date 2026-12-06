@@ -24,7 +24,9 @@ namespace
  * - A document that vetoed through `canClose()` carries no sentence, and this command does not invent one: what
  *   "cannot close" means belongs to the document type, which may already have asked the user itself. The tab's
  *   close button answers the same way, so every close path says the same thing.
- * - A document that is no longer known to the manager (closed by someone else in between) has nothing to report.
+ * - A document that is no longer known to the manager (closed by someone else in between) has nothing to report: the
+ *   step runs after the execution, so the user or another chain may have closed it in the meantime, and `close()`
+ *   answers "not mine" instead of acting on a document that no longer exists.
  */
 void closeAndReport(vn::appfw::DocumentManager& documents, vn::appfw::Document& document)
 {

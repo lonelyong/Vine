@@ -770,8 +770,18 @@ class VN_APPFW_API CommandExecutionContext {
      *   for instance: `close()` refuses while a live chain targets the document, and the chain is this execution.
      * - Dropped, not deferred, when the application is tearing down: a step queued after the loop stopped never runs, which
      *   is what keeps it from touching services that are being destroyed.
+     * - It runs whatever this run's outcome was - Success, Failed, Cancelled, or an exception escaping the body: the step
+     *   is a decision already taken, not a compensation for one.
+     * - A step that throws is logged and contained. It runs after the frame, where there is no caller left to hand the
+     *   exception to, so an escaping exception would reach std::terminate instead.
      * - Every call is one step, run at most once; several calls run in registration order. Use it for one deferred step,
      *   not for periodic work.
+     *
+     * @warning
+     * - Nothing about the target outlives the run. The document this execution acted on is borrowed, and by the time the
+     *   step runs it may already be closed (by another chain, or by the user): a manager answers a document it no longer
+     *   holds as "not mine" rather than acting on something else. A step that names a document must be written for "it may
+     *   already be gone".
      *
      * @param continuation Callable to run; an empty callable is ignored. It must not touch this context (the frame is
      *                     gone) and must not assume the command instance still exists.

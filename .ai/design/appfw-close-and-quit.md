@@ -97,7 +97,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 - What it is: `DocumentManager::close()` is the only way a document closes, and it asks the gate
   `setCloseGate()` holds before it asks `canClose()`. `Application` composes that gate from `isTargetBusy()`.
-  A window close will be gated the same way (`F5`), so an operating-system close request and a programmatic
+  A window close is gated the same way (`F5`), so an operating-system close request and a programmatic
   `close()` get one answer.
 - Why: the same question answered at the call sites drifts - the tab, the floating window and the `close_document`
   command already answer it three ways (`G1`, `G5`, `G6`).
@@ -150,7 +150,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 2.7 A quitting product composes its question; the framework does not
 
 - What it is: a product that must ask before quitting installs the window close gate, reads the facts the
-  framework publishes (`documents()` with `isDirty()`, `isTargetBusy()` per document, the task list), asks its own
+  framework publishes (`documents()` with `isDirty()`, `CommandManager::isTargetBusy()` per document, the task list), asks its own
   question, performs the chosen action (cancel a task, save a document), and then answers the gate - empty to
   allow, a reason to refuse.
 - Why: "wait for it", "cancel it and quit" and "quit anyway" are not framework choices - each is an action on
@@ -270,7 +270,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 - **Behaviour**: `CommandManager::busyCommandName()` returns the innermost running command of a chain that declared
   the document, so the application's gate composes "`<command>` is acting on this document" instead of "a command".
-  `Application::isTargetBusy()` and it read the same chains and the same declaration.
+  The gate `Application` installs asks `isTargetBusy()` for WHETHER and `busyCommandName()` for WHO, and the two read
+  the same chains and the same declaration.
 - **Constraints** (`C3`).
 - **Requirements** (`R2`).
 - **Acceptance** (`T2`).
@@ -342,7 +343,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `afterExecution()` | defers one step to the application thread once the run is no longer live | `F3`; dropped when the application is tearing down, run at frame end without an event loop |
+| `afterExecution()` | defers one step to the application thread once the run is no longer live; a step that throws is contained and logged | `F3`; dropped when the application is tearing down, run at frame end without an event loop; nothing about the target outlives the run, so the step must be written for "it may already be closed" |
 | `putString()` | presents one line to the user | the only text channel the framework presents through |
 | `hasPendingInput()` | true while a read holds the interaction slot | the slot's own query |
 | `cancelPendingInput()` | releases whatever holds the slot; the read answers "cancelled" | the teardown calls it first |
@@ -557,6 +558,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T8 | an unattended wait: a stop request lets the command finish and the process exits with the work's own code | `vntest_cli_stop_policies` (`test_cli`, `StopPolicies.cmake`) |
 | T9 | a second stop request during the wait escalates to cancel; `SIGTERM` cancels and exits 143 | `vntest_cli_stop_policies` (`test_cli`, `StopPolicies.cmake`) |
 | T10 | a top-level-only command refuses a nested run without touching the target, and runs at the top level | `CloseAndQuitTest.ATopLevelOnlyCommandRefusesANestedRun`, `CloseAndQuitTest.AChildsDeclarationOutlivesItsFrame` (`test_appfw`) |
+| T11 | a step that throws is logged and contained, and the run still ends normally | `CloseAndQuitTest.ADeferredStepThatThrowsIsContained` (`test_appfw`) |
 
 ## 9. Status and Evolution
 

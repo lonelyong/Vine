@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <stdexcept>
 
 #include <QCoreApplication>
 #include <QStandardPaths>
@@ -190,6 +191,44 @@ class AfterExecutionProbe : public vn::appfw::Command {
 VN_OBJECT_META_IMPL(AfterExecutionProbe, vn::appfw::Command)
 
 /**
+ * @brief Defers a step that throws: the framework must contain it rather than end the process.
+ */
+class ThrowingStepProbe : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static bool s_ran = false;
+
+    vn::String name() const override
+    {
+        return u8"probe_throwing_step";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        if (context != nullptr) {
+            context->afterExecution([] {
+                s_ran = true;
+                throw std::runtime_error("a deferred step threw");
+            });
+        }
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(ThrowingStepProbe, vn::appfw::Command)
+
+/**
  * @brief Declares the document and records what the chain answers while it runs as a CHILD.
  */
 class DeclaredChild : public vn::appfw::Command {
@@ -347,6 +386,19 @@ TEST_F(CloseAndQuitTest, ACommandClosesItsOwnTargetAfterItsExecution)
     EXPECT_TRUE(AfterExecutionProbe::s_observation.after_ran);
     EXPECT_TRUE(AfterExecutionProbe::s_observation.after_closed) << "with the execution gone, the gate allows the close";
     EXPECT_TRUE(documents->documents().empty());
+}
+
+TEST_F(CloseAndQuitTest, ADeferredStepThatThrowsIsContained)
+{
+    ASSERT_TRUE(manager->registerCommand<ThrowingStepProbe>(u8"probe_throwing_step"));
+    ThrowingStepProbe::s_ran = false;
+
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_throwing_step").status(), vn::appfw::CommandStatus::Success);
+    QCoreApplication::processEvents();
+
+    // The step ran, threw, and the process is still here: a step runs after its frame, where there is no caller left to
+    // hand an exception to, so the framework contains it the way it contains an event handler.
+    EXPECT_TRUE(ThrowingStepProbe::s_ran);
 }
 
 TEST_F(CloseAndQuitTest, ANestedChildsDeclarationCountsForTheWholeChain)

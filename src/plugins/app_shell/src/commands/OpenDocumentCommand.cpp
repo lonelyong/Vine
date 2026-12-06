@@ -2,11 +2,14 @@
 
 #include <cstddef>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+
+#include <vine/logging/Log.hpp>
 
 namespace vn::app_shell
 {
@@ -83,8 +86,15 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
                                                + vn::appfw::translate("app_shell", "' refused to create a document"));
     }
     if (!documents->setCurrent(document)) {
-        // Selecting is a separate decision; a document that cannot be selected must not stay open half-created.
-        static_cast<void>(documents->close(document));
+        // Selecting is a separate decision; a document that cannot be selected must not stay open half-created. The
+        // close can itself be refused (its own canClose(), or a live chain that declared it), and the Failed answer
+        // below already says the selection failed - a document nobody has touched has no sentence to add, so the
+        // refusal is logged rather than presented.
+        if (const vn::appfw::CloseResult outcome = documents->close(document); !outcome.closed()) {
+            // The id is echoed as bytes: it is what the user typed, not an identifier this code resolves.
+            const std::string_view requested_text{ reinterpret_cast<const char*>(requested->data()), requested->size() };
+            VN_LOGW("open_document: the new '{}' document could not be made current, and closing it again was refused", requested_text);
+        }
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The new document could not be made current"));
     }

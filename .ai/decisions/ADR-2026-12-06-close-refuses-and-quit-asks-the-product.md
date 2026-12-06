@@ -89,3 +89,16 @@ Three things were decided together because they are one question asked at two sc
 - The gate contract and the reason: `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp`.
 - External precedent for the two-phase shape: Qt's `QWidget::closeEvent()` ignored versus `aboutToQuit`, Windows'
   `WM_CLOSE` versus `WM_QUERYENDSESSION`, macOS' `applicationShouldTerminate` returning "later".
+
+## Correction (2026-12-06)
+
+- The declaration rule stated in the third Decision bullet has LANDED: `CommandManager::Chain` carries
+  `declares_document` (OR-ed by `enter()`, so a nested child's declaration counts for the whole chain), and
+  `isTargetBusy()` / `busyCommandName()` both read it. A chain that declared no document need no longer blocks the
+  close of the document its dispatch carried (`appfw-close-and-quit.md` `P4`); `appfw-command-manager.md` `B7` is
+  closed and gone.
+- An action that must observe the END of its chain now declares `CommandRequirements::top_level_only`, and the manager
+  refuses a nested run with `NotApplicable` before the body runs. `afterExecution()` orders a step against its own run
+  only, so a nested close used to close the document or be refused depending on whether the parent happened to
+  suspend, answering `Success` either way (`P13`, `P14`). The value crosses the plugin boundary, so plugin ABI is
+  26u; 25u marked the batch this ADR's status names.

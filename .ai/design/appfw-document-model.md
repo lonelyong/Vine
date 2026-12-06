@@ -78,7 +78,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 - **Behaviour**: `Document` has `typeId/title/isDirty/canClose` + `source()` / `save()`; `DocumentManager` has `create`/`open`/`close`/`current`, `findByTitleOrTypeId()` (title first, returning every match) and the three events.
 - **Constraints** (C1): `create` does not touch `current`; `setCurrent` accepts only a document this manager owns; no event when the value does not change.
-- **Requirements** (R1): `close(doc)` asks `canClose()` first; a refusal returns false and leaves the set and `current` alone.
+- **Requirements** (R1): `close(doc)` asks the close gate and then `canClose()`; a refusal returns its `CloseResult` and leaves the set and `current` alone (the gate is the application's composition, see `appfw-close-and-quit.md` `F1`).
 - **Acceptance** (T1): `tests/test_appfw/DocumentTest.cpp`.
 - **Caveat** (N1): a closing document leaves the set before the event fires; the object is still alive during the event; `currentChanged(null)` comes before `closed`.
 
@@ -119,7 +119,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 ### 3.1.6 F6 Type metadata / panel
 
-- **Behaviour**: `DocumentTypeInfo` (owner / icon / can_create / payload_types / source_schemes) + `gui::DocumentManagerDialog` + the `app_shell` commands: `show_document_types` (a read-only panel), `switch_document` (switch by title or type id, refusing an ambiguity) and `close_document` (close the dispatch target once its own execution has ended, so the gate answers about other work; see `appfw-close-and-quit.md` `F3`).
+- **Behaviour**: `DocumentTypeInfo` (owner / icon / can_create / payload_types / source_schemes) + `gui::DocumentManagerDialog` + the `app_shell` commands: `show_document_types` (a read-only panel), `switch_document` (switch by title or type id, refusing an ambiguity) and `close_document` (close the dispatch target once its own execution has ended, so the gate answers about other work; the command declares `CommandRequirements::top_level_only`, because only a top-level execution is ordered against its chain; see `appfw-close-and-quit.md` `F3`).
 - **Constraints** (C6): a type has no enable / disable switch; the owner comes from `Application::registrationOwner()`.
 - **Requirements** (R6): the panel shows "open only / creatable" truthfully and pretends nothing.
 - **Acceptance** (T6): `DocumentManagerDialogTest`.
@@ -168,7 +168,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 | # | Requirement |
 | --- | --- |
-| R1 | `close` asks `canClose()` first; a refusal leaves the set and `current` alone. |
+| R1 | `close` asks the close gate, then `canClose()`; a refusal returns its `CloseResult` and leaves the set and `current` alone. |
 | R2 | The `typeId()` a factory returns must match the registration. |
 | R3 | Opener selection order: most specific first → refine → priority → registration order. |
 | R4 | `core` knows nothing about `Vfs`; `save()` takes no arguments. |

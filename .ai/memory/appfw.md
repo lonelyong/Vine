@@ -159,6 +159,9 @@
   parent finishes. A command whose action must observe the end of the chain therefore declares
   `CommandRequirements::top_level_only` (a value returned across the plugin boundary, so plugin ABI is 26u) and the
   manager refuses a nested run with `NotApplicable`; `close_document` declares it.
+- A deferred step is CONTAINED (an exception is logged, not propagated) and runs whatever the run's outcome was; it is
+  NOT ordered against the target's lifetime - a `Document*` captured there may already be closed, and `close()` then
+  answers `None`. A stable identity across a close is backlog `T8` (`../backlog/appfw-close-and-quit.md`).
 
 ## Products and plugin deployment (CMake)
 

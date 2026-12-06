@@ -2818,10 +2818,14 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     const bool         exclusive = testFlag(flags, CommandFlags::Exclusive);
     const bool         top_level = scope == ChainScope::TopLevel;
 
+    // Asked ONCE for the whole execution: the placement rule below and the declaration admission reads are one
+    // question, and a command whose requirements() reads its own state must not be able to answer it twice.
+    const CommandRequirements requirements = command->effectiveRequirements();
+
     // Checked before the availability evaluation: the place of the CALL is the more specific fact, and a command that
     // destroys what the chain borrows cannot be told "start it from the top level" by any context check. The answer is
     // NotApplicable - the command is fine, this call is not - and no executing/executed event exists for it.
-    if (!top_level && command->effectiveRequirements().top_level_only) {
+    if (!top_level && requirements.top_level_only) {
         VN_LOGW("Command '{}' runs only at the top level; refusing a nested run", toUtf8View(command->name()));
         co_return CommandResult(CommandStatus::NotApplicable,
                                 translate("appfw", "This command runs only at the top level; start it as a command of its own."));
@@ -2846,7 +2850,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
         }
     }
 
-    const bool declares_document = command->effectiveRequirements().declaresDocumentTarget();
+    const bool declares_document = requirements.declaresDocumentTarget();
     const Impl::Admission admission = d->admit(flags, exclusive, declares_document, scope, target.document, chain);
     if (!admission.admitted) {
         // "Nothing went wrong; this cannot run right now" is NotApplicable, not Failed: the bound item was greyed for the
@@ -2887,10 +2891,22 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
             if (pending == nullptr || pending->empty()) {
                 return;
             }
+            // One step failing must not take the others - or the process - down: the callable runs from this
+            // destructor (or later, inside the event loop), so an escaping exception has no caller left to reach and
+            // would end in std::terminate. A step is user code, so it is contained the way a handler is.
             auto run = [callbacks = std::move(*pending)] {
                 for (const std::function<void()>& callback : callbacks) {
-                    if (callback) {
+                    if (!callback) {
+                        continue;
+                    }
+                    try {
                         callback();
+                    }
+                    catch (const std::exception& e) {
+                        VN_LOGE("A step deferred by afterExecution() threw: {}", e.what());
+                    }
+                    catch (...) {
+                        VN_LOGE("A step deferred by afterExecution() threw");
                     }
                 }
             };
