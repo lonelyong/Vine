@@ -91,7 +91,7 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
         model_connection_.disconnect();
         updateLabels(document);
         if (auto* model = dynamic_cast<ModelDocument*>(document)) {
-            model_connection_ = model->changed.connect([this](ModelDocument& changed) { updateLabels(&changed); });
+            model_connection_ = model->changed.connect([this](vn::appfw::ContentDocument& changed) { updateLabels(static_cast<ModelDocument*>(&changed)); });
         }
     }
 

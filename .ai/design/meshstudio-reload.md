@@ -7,7 +7,7 @@
 > the document, and where the action lives in the GUI. It excludes save and undo (`M5`), a prompt before a
 > destructive action, file watching, and importing another document (`M12`).
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `ModelRead.hpp`, `MeshFileOpener.hpp`,
-> `OpenMeshPathCommand.cpp`, `ReloadDocumentCommand.cpp`, `WorkerProgress.hpp`, `MeshStudioRibbon.cpp`,
+> `OpenMeshPathCommand.cpp`, `ReloadDocumentCommand.cpp`, `appfw/CommandProgress.hpp`, `MeshStudioRibbon.cpp`,
 > `MeshStudioBackstage.cpp`, `ModelRenderView.hpp`, `Command.hpp`,
 > `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
 > **Backlog**: `../backlog/meshstudio.md` (`M5` shares the source record).

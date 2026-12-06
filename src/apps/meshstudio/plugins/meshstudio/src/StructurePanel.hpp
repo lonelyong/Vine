@@ -286,7 +286,7 @@ class StructurePanel : public vn::appfw::gui::Control {
         }
 
         selection_connection_.disconnect();
-        model_connection_ = model->changed.connect([this](ModelDocument&) { rebuild(); });
+        model_connection_ = model->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
         if (view != nullptr) {
             selection_connection_ = view->selectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
         }

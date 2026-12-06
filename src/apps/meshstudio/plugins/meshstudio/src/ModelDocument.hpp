@@ -3,8 +3,8 @@
 #include <cstddef>
 #include <utility>
 
-#include <vine/Signal.hpp>
 #include <vine/String.hpp>
+#include <vine/appfw/ContentDocument.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/models/MixedMesh.hpp>
@@ -58,13 +58,10 @@ inline std::size_t meshTriangleCount(const vn::models::Mesh& mesh)
  * 来源（`Document::source()`）由打开器在构造时写进来：文档只**保存**它，不解释它；重读（`reload_document`）与将来的
  * save 都按同一个来源走，所以文档里没有第二份“原始模型”（见 meshstudio-reload.md 2.2）。
  */
-class ModelDocument : public vn::appfw::Document {
+class ModelDocument : public vn::appfw::ContentDocument {
   public:
     /// 登记用的类型 id：registerType() 与 typeId() 必须说同一个，面板也按它认文档。
     static constexpr const char8_t* kTypeId = u8"model";
-
-    /// 内容变更信号：命令在内存里改完模型后由 commitChange() 触发，视图与面板各自订阅。
-    vn::Signal<ModelDocument&> changed;
 
   public:
     /**
@@ -130,19 +127,14 @@ class ModelDocument : public vn::appfw::Document {
         return vn::String(kTypeId);
     }
 
+    /**
+     * @brief 显示名（面板与标签页用它）。
+     *
+     * @return 文档标题。
+     */
     vn::String title() const override
     {
         return name_;
-    }
-
-    /**
-     * @brief 命令改过内容即为脏；文档自己是信号源，视图与面板据此知道要刷新。
-     *
-     * @return true 表示内容自上次提交后改过。
-     */
-    bool isDirty() const override
-    {
-        return dirty_;
     }
 
     /**
@@ -218,12 +210,12 @@ class ModelDocument : public vn::appfw::Document {
      * @details
      * - 命令在 `model()` 上原地修改，改完只调这一个入口，于是“文档内容变了”只有一种广播方式；
      *   视图重建场景、面板重读数字都订阅同一个信号。
+     * - 基类负责标脏与广播；本类先重算面板要读的三个数，再交给基类（ContentDocument::commitChange）。
      */
-    void commitChange()
+    void commitChange() override
     {
         count(model_.get(), vertices_, triangles_, parts_);
-        dirty_ = true;
-        changed.trigger(*this);
+        vn::appfw::ContentDocument::commitChange();
     }
 
     /**
@@ -251,8 +243,7 @@ class ModelDocument : public vn::appfw::Document {
     {
         model_ = std::move(model);
         count(model_.get(), vertices_, triangles_, parts_);
-        dirty_ = false;
-        changed.trigger(*this);
+        vn::appfw::ContentDocument::adoptContent();
     }
 
   private:
@@ -293,7 +284,6 @@ class ModelDocument : public vn::appfw::Document {
     std::size_t                          vertices_{ 0 };
     std::size_t                          triangles_{ 0 };
     std::size_t                          parts_{ 0 };
-    bool                                 dirty_{ false };
 };
 
 } // namespace meshstudio

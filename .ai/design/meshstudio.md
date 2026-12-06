@@ -308,7 +308,7 @@ the headless `convert` chain - run the same operations.**
 - **What**: the run-scoped seam between a caller that has progress and cancellation and a kit that must not know
   appfw is `vn::progress::ProgressRange`, passed BY VALUE and consumed by the call. A `LongRunning` command takes the
   progress surface of its own execution (`CommandExecutionContext::progress()`), starts its one scale
-  (`beginOperationProgress()`), carves the worker stage and the install stage out of it (`WorkerProgress.hpp`,
+  (`beginOperationProgress()`), carves the worker stage and the install stage out of it (`appfw/CommandProgress.hpp`,
   `2.17`) and hands the worker stage's range to the kit. The kit opens its own `ProgressScope` from that range and
   decides how its work divides the portion, so the caller only states how much of its own scale the call owns
   (`G1`, `G4`). The range also carries cancellation: its indicator observes the execution's own stop source, so the
@@ -336,7 +336,7 @@ the headless `convert` chain - run the same operations.**
   two-stage scale are ONE function (`readAndInstallModelFile()`, `ModelFileStage.hpp`): `open_mesh` and
   `reload_document` call it and supply only their install, so the two commands cannot disagree about the slow half
   (`G1`, `G5`). The run is ONE scale with two stages
-  (`WorkerProgress.hpp`): the worker stage owns `kWorkerStageShare` of it - the loader owns its first `0.9`, inside
+  (`appfw/CommandProgress.hpp`): the worker stage owns `kWorkerStageShare` of it - the loader owns its first `0.9`, inside
   which its byte-level read and its per-mesh build report through the very range it was handed, and validation plus
   normal authoring own the last `0.1` - and the install stage owns the rest, closing only when the document is
   created, shown, its scene built and its first frame drawn. Each stage announces its own label

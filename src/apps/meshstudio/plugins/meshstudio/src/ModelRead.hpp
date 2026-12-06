@@ -27,7 +27,7 @@ namespace meshstudio
  * @details
  * - The loader is the slow half (`MeshLoader` reports its byte-level read and its build), so it takes the larger share;
  *   the fraction is an estimate, like every other split here (`meshstudio.md` N10).
- * - Same shape as meshio's `kReadShare` and the command layer's `kWorkerStageShare`: one named share per level, so a
+ * - Same shape as meshio's `kReadShare` and appfw's `kWorkerStageShare`: one named share per level, so a
  *   reader can follow the nesting instead of guessing what `0.9` means.
  */
 inline constexpr double kLoaderShare = 0.9;

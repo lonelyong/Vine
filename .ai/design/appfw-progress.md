@@ -118,7 +118,7 @@ notifications.
   would let one command be a stage in one call and a task in another while claiming one identity.
 - Boundary: the child's CODE does not change between the modes - `scope(name, max)`, `setLabel()` and `isObserved()` mean one
   thing, and `range()` is "the root of this execution's scale" (a stage's root is its portion, already positioned and never
-  reset). A helper that takes the surface (`meshstudio`'s `runOnWorker`) therefore works in both. The mode is visible only
+  reset). A helper that takes the surface (`appfw`'s `runOnWorker`) therefore works in both. The mode is visible only
   where it is DECLARED (the caller's call) and never as a flag the child branches on.
 - Boundary: a stage borrows the message line the way it borrows the share - the framework writes the child's title while it
   runs and restores the owner's own label when it returns, on every outcome. A stage of a stage still names the host that
@@ -126,6 +126,22 @@ notifications.
 - Boundary: one child at a time (`C11`). The parent awaits its child, and the chain is a stack plus a breadcrumb, so a second
   live child would be recorded as one nested inside the other; work that runs beside a stage belongs inside it, where it
   carves its own portions (`base-progress.md` R7).
+
+### 2.9 One worker/install split and one hop helper (G1, G4)
+
+- **What**: `CommandProgress.hpp` states the command-layer pattern in four pieces: `kWorkerStageShare` (the share a
+  worker call owns), `beginOperationProgress(progress, label)` (reset the execution's scale and name its first stage),
+  `workerStage(root)` (carve the worker's range), `installStage(progress, root, label)` (the application-thread band
+  that stays open until its block ends), and `runOnWorker(progress, range, label, work)` (the one hop onto a worker,
+  handing the callable its range).
+- **Why**: the calling thread is the application thread, so a synchronous read or kernel keeps the event loop from
+  painting the bar or taking the cancel click; and without a band for the install half the run reaches 100 % in the
+  worker and then sits there while the document is installed and the first frame is drawn. Two products copied this
+  rule once (MeshStudio) and needed it again (RobotStudio), so it moved to the framework before the second copy
+  existed (`G1`).
+- **Boundary**: the helper takes the surface, never a `ProgressHost`; it reads the same in a task and a stage
+  execution (`2.8`), and an unobserved execution gets inert scopes and an inert range, so a command keeps one code
+  path. What the install stage DOES is the command's, not the helper's.
 
 ## 3. Features
 
@@ -141,6 +157,7 @@ notifications.
 | F6 | Background hosts and the badge | a host outside the foreground stack runs in parallel; the presenter shows `Background N` | landed (no command consumer yet) |
 | F7 | The task list | every live host as a row (title, stage, progress, role, cancel), opened by `show_tasks` and the badge | landed |
 | F8 | A nested child as a task or a stage | `executeChild(name, args)` = own scale; `executeChild(name, args, portion)` = a share of the caller's scale, no host, continuous bar | landed |
+| F9 | The worker/install split | `CommandProgress.hpp`: one scale, the worker band, the install band and the one hop helper | landed |
 
 ### 3.1.1 F1 The foreground stack
 
@@ -208,6 +225,20 @@ notifications.
 - **Acceptance** (`T10`).
 - **Caveat** (`N7`): the caller must carve the portion and await the call immediately - a report in between is ordered after the share.
 
+### 3.1.9 F9 The worker/install split
+
+- **Behaviour**: `beginOperationProgress` resets and names the execution's one scale; `workerStage` carves the first
+  `kWorkerStageShare`; `installStage` writes the install label and returns the remaining scope; `runOnWorker` writes the
+  worker label and hops the callable onto a worker with the carved range. The install scope is held by the caller's
+  application-thread block, so the bar reaches 100 % with the result. MeshStudio's `readAndInstallModelFile` and
+  `simplify` use it; RobotStudio's open commands use it next.
+- **Constraints** (`C12`): stages are carved on the thread that owns the scope graph; the caller awaits the hop in the
+  same frame that carved the range (`N7`).
+- **Requirements** (`R9`): the helper never names a host; an execution without one runs the same code path unobserved.
+- **Acceptance** (`T12`): `tests/test_appfw/CommandProgressTest.cpp`.
+- **Caveat** (`N8`): the share is an estimate, not a promise; a very large result's install may own more, and the
+  number is stated once for every command that hops.
+
 ## 4. Public Interface
 
 ### 4.1 The registry and the execution surface
@@ -217,6 +248,7 @@ notifications.
 | `foregroundHost()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the host that drives the bar (`foregroundHost()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots. A command asks its execution, not this query |
 | `CommandExecutionContext::executeChild(name, args)` / `(name, args, portion)` | the child is a TASK / a STAGE of the caller (`2.8`) | a task owns a host and appears in the badge and the list; a stage owns nothing, reports inside `portion` and never reaches the registry |
 | `CommandExecutionContext::progress()` / `OperationProgress` | the progress surface of ONE execution: `range()`, `scope()`, `setLabel()`; inert when the command is not `LongRunning` | the command-facing half of the host. It borrows the manager's host, so it cannot promote the host; a background task reports here and the bar never reads it |
+| `CommandProgress.hpp` (`beginOperationProgress` / `workerStage` / `installStage` / `runOnWorker`) | one scale split into the worker band and the install band, plus the one hop onto a worker | takes the execution's surface and makes the install finish the bar with the result (`2.9`) |
 | `currentView()` / `View` | the foreground chain and every active host from ONE lock acquisition, plus `backgroundCount()` | the one read a presenter that needs the chain AND the background split takes; `foregroundSnapshots()` / `activeSnapshots()` stay as single-list conveniences |
 | `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`; `activeSnapshots()` is the whole-registry view, in registration order |
 | `changed()` | `Signal<>` | no payload |
@@ -260,6 +292,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | C9 | A row's cancel requests a stop on its host's shared source; nested foreground hosts share the chain's source, so cancelling one row stops the operation. |
 | C10 | The bar is a delayed indicator (400 ms show / 300 ms hide); the task list is exact. Neither is authoritative for admission. |
 | C11 | One child at a time: a second `executeChild` while one has not returned is refused with `Failed`. A stage child creates no host, so it cannot join the foreground stack, drive the bar or be listed. |
+| C12 | The worker band of a command's scale is carved on the thread that owns the scope graph, and the install band is held open until the application-thread half ends. |
 
 ### 5.2 Requirements (R#)
 
@@ -273,6 +306,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | R6 | The badge count is `currentView().backgroundCount()` (active minus the foreground chain from the same read); a background host never affects the main bar. |
 | R7 | The task list shows every live host, live only, and its rows come from value snapshots - never from a widget-tree walk or a pointer sampled from the registry. |
 | R8 | A stage's portion is consumed exactly once and is carved from a scope that outlives the child's frame; the child is awaited in that frame. |
+| R9 | `runOnWorker` takes an `OperationProgress` and a carved range, never a host; an unobserved execution gets inert scopes and runs the same body. |
 
 ### 5.3 Invariants (N#)
 
@@ -285,6 +319,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | N5 | `position == 0` means "no progress reported yet" (the bar shows busy); the task list and the bar read the same rule from the live position, so a host that starts a new scale is busy again. |
 | N6 | A stage owns no host: it cannot join the foreground stack, appear in the badge or the task list, or be cancelled separately from its operation. |
 | N7 | A stage's portion is a step of its owner's scale, so reporting after the carve and before the await orders that report after the share. |
+| N8 | `kWorkerStageShare` is an estimate stated once for every command that hops; a command never declares its own split beside it. |
 
 ## 6. Caveats and Traps
 
@@ -351,6 +386,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | D7 | A command-level background mark | The role is dynamic - the same command takes the slot when it is free - so a static mark lies (`G4`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D8 | One `ProgressHost` handed from parent to child and back | The position belongs to the stage (`G14`); the hand-over needs a save/restore protocol and a parent reporting during the child is a race the type cannot prevent (`G4`, `G10`) | `ADR-2026-12-06-a-nested-child-is-a-task-or-a-stage.md` |
 | D9 | A global "nesting mode" switch or a per-command flag | One percentage with two meanings inside one operation (`G1`) | `ADR-2026-12-06-a-nested-child-is-a-task-or-a-stage.md` |
+| D10 | Each product's private worker-progress helper | Three copies of the label/stage/lifetime rule drift apart; the helper moved to appfw before the second copy existed (`G1`, `G5`) | none |
 
 ## 8. Tests and Acceptance
 
@@ -367,6 +403,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | T9 | the bar's message names each foreground host by stage -> title -> ellipsis, and the show delay is owned by the operation (a nested takeover keeps the deadline) | `ProgressPresenterTest.NamesANestedHostByItsTitleUntilItReportsAStage`, `ProgressPresenterTest.ANestedHostDoesNotRestartTheShowDelay` |
 | T10 | a stage child reports into the caller's scale and creates no host; a background chain's stage never touches the bar; a second child is refused; an empty portion runs the child unobserved | `CommandManager_AStageChildReportsIntoItsParentsScale`, `CommandManager_AStageChildOfABackgroundChainNeverTouchesTheBar`, `CommandManager_ASecondChildIsRefusedWhileOneRuns`, `CommandManager_AnEmptyPortionRunsTheChildUnobserved` (`test_gui`) |
 | T11 | a stage transition is ONE notification, whether the reset announces it or the label change does | `ProgressHostTest.ScopePublishesTheNewStageAtTheResetPosition` (asserts one observer callback), `ProgressHostTest.ScopePublishesALabelChangeTheResetCannotAnnounce` |
+| T12 | the worker/install split: the worker band ends at `kWorkerStageShare`, the install band finishes the one scale, and an unobserved execution stays inert | `tests/test_appfw/CommandProgressTest.cpp` |
 
 ## 9. Status and Evolution
 

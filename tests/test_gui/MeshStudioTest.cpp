@@ -22,6 +22,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
@@ -59,7 +60,6 @@
 #include "TestModelData.hpp"
 #include "commands/ModelCommandSupport.hpp"
 #include "commands/ReloadDocumentCommand.hpp"
-#include "commands/WorkerProgress.hpp"
 
 namespace
 {
@@ -414,7 +414,7 @@ TEST(MeshStudioTest, AContentChangeAnnouncesItselfAndUpdatesTheCounts)
     EXPECT_EQ(document.partCount(), 2u);
 
     int  fired      = 0;
-    auto connection = document.changed.connect([&fired](meshstudio::ModelDocument&) { ++fired; });
+    auto connection = document.changed.connect([&fired](vn::appfw::ContentDocument&) { ++fired; });
 
     document.replaceModel(vn::intrusive_ptr<vn::models::Model>{});
 
@@ -434,7 +434,7 @@ TEST(MeshStudioTest, AModelEditAnswersAndAnnouncesFromOnePlace)
 
     int  broadcasts = 0; // 文档自己的 changed 信号
     int  announced  = 0; // 本用例交给 helper 的 announce
-    auto connection = document.changed.connect([&broadcasts](meshstudio::ModelDocument&) { ++broadcasts; });
+    auto connection = document.changed.connect([&broadcasts](vn::appfw::ContentDocument&) { ++broadcasts; });
     const auto announce = [&announced] { ++announced; };
 
     meshstudio::kit::OperationResult unimplemented;
@@ -1626,7 +1626,7 @@ TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
     ASSERT_NE(before_model, nullptr);
 
     int        changed    = 0;
-    const auto connection = document->changed.connect([&changed](meshstudio::ModelDocument&) { ++changed; });
+    const auto connection = document->changed.connect([&changed](vn::appfw::ContentDocument&) { ++changed; });
 
     // 一次编辑（按命令的规矩标脏；几何变不变不影响脏标记这个事实）。
     document->commitChange();
@@ -1811,28 +1811,28 @@ TEST(MeshStudioTest, ACommandScaleKeepsItsInstallStageBelowTheWorkerStage)
     vn::appfw::ProgressHost         host;
     vn::appfw::OperationProgress    progress{ &host };
 
-    vn::progress::ProgressScope root = meshstudio::beginOperationProgress(progress, u8"Opening");
+    vn::progress::ProgressScope root = vn::appfw::beginOperationProgress(progress, u8"Opening");
     EXPECT_DOUBLE_EQ(host.indicator().position(), 0.0) << "开一条刻度不是从终点开始";
 
     {
         // The worker's band: carved on this thread, consumed where the hop runs.
-        vn::progress::ProgressScope worker(meshstudio::workerStage(root), "Opening", 1.0);
+        vn::progress::ProgressScope worker(vn::appfw::workerStage(root), "Opening", 1.0);
         EXPECT_DOUBLE_EQ(host.indicator().position(), 0.0);
     }
-    EXPECT_DOUBLE_EQ(host.indicator().position(), meshstudio::kWorkerStageShare) << "读取段结束只到它自己的末端";
+    EXPECT_DOUBLE_EQ(host.indicator().position(), vn::appfw::kWorkerStageShare) << "读取段结束只到它自己的末端";
 
     {
-        vn::progress::ProgressScope install = meshstudio::installStage(progress, root, u8"Building the scene");
-        EXPECT_DOUBLE_EQ(host.indicator().position(), meshstudio::kWorkerStageShare) << "安装段开始时还没到 100 %";
+        vn::progress::ProgressScope install = vn::appfw::installStage(progress, root, u8"Building the scene");
+        EXPECT_DOUBLE_EQ(host.indicator().position(), vn::appfw::kWorkerStageShare) << "安装段开始时还没到 100 %";
         EXPECT_EQ(host.label(), vn::String(u8"Building the scene")) << "阶段名同时写在宿主上，观察者读得到";
     }
     EXPECT_DOUBLE_EQ(host.indicator().position(), 1.0) << "安装段结束才收满整条刻度";
 
     // No host (a fixture): the same code path is inert instead of branching around its progress.
     vn::appfw::OperationProgress none{};
-    vn::progress::ProgressScope  no_host    = meshstudio::beginOperationProgress(none, u8"Opening");
-    vn::progress::ProgressRange  no_work    = meshstudio::workerStage(no_host);
+    vn::progress::ProgressScope  no_host    = vn::appfw::beginOperationProgress(none, u8"Opening");
+    vn::progress::ProgressRange  no_work    = vn::appfw::workerStage(no_host);
     EXPECT_FALSE(no_work.isActive());
-    vn::progress::ProgressScope no_install = meshstudio::installStage(none, no_host, u8"Building the scene");
+    vn::progress::ProgressScope no_install = vn::appfw::installStage(none, no_host, u8"Building the scene");
     EXPECT_FALSE(no_install.isActive());
 }

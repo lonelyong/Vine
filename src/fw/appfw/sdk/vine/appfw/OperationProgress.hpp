@@ -24,7 +24,7 @@ class ProgressHost;
  *   advance the ancestor's bar inside that portion - so the bar stays continuous and the stage never becomes a task.
  * - **A command does not see which one it got.** scope(name, max), setLabel() and isObserved() mean the same thing in
  *   both modes; only where the numbers land differs. A command therefore moves from task to stage by changing the
- *   CALLER's `executeChild` overload, never its own body (`G4`). A helper that takes this value (meshstudio's
+ *   CALLER's `executeChild` overload, never its own body (`G4`). A helper that takes this value (`CommandProgress.hpp`'s
  *   `runOnWorker`) reads the same in both modes too.
  * - The value is inert when it has neither a host nor a portion: range() returns an empty ProgressRange, scope()
  *   returns an inactive ProgressScope and setLabel() does nothing, so a command keeps one code path whether or not it

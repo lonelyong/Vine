@@ -6,6 +6,7 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -15,7 +16,6 @@
 #include <vine/progress/ProgressScope.hpp>
 
 #include "ModelRead.hpp"
-#include "WorkerProgress.hpp"
 
 namespace meshstudio
 {
@@ -25,7 +25,7 @@ namespace meshstudio
  *
  * @details
  * - This is the shape `open_mesh` and `reload_document` share, written once: hop the read onto a worker with the
- *   worker stage of the execution's one scale (`WorkerProgress.hpp`), then resume on the application thread to
+ *   worker stage of the execution's one scale (`appfw/CommandProgress.hpp`), then resume on the application thread to
  *   install the result. Only the install differs - `open_mesh` creates a document, reload replaces a document's
  *   content - so that part is the caller's callable and everything around it lives here (`G1`, `G5`).
  * - The read is `readModelFile()`, the one reading rule; this function decides WHEN it runs on a worker, never HOW a
@@ -55,12 +55,12 @@ auto readAndInstallModelFile(vn::appfw::CommandExecutionContext* context, const 
 
     // ONE scale in two stages: the read owns the worker stage (which it splits again into loader and validation), the
     // install owns the rest. Carved here, on the thread that owns the scope graph; the worker only takes its range.
-    vn::progress::ProgressScope root       = beginOperationProgress(progress, stage_label);
-    vn::progress::ProgressRange read_stage = workerStage(root);
+    vn::progress::ProgressScope root       = vn::appfw::beginOperationProgress(progress, stage_label);
+    vn::progress::ProgressRange read_stage = vn::appfw::workerStage(root);
 
     ModelFileRead read;
     try {
-        read = co_await runOnWorker(progress, std::move(read_stage), stage_label, [path](vn::progress::ProgressRange read_progress) {
+        read = co_await vn::appfw::runOnWorker(progress, std::move(read_stage), stage_label, [path](vn::progress::ProgressRange read_progress) {
             return readModelFile(path, std::move(read_progress));
         });
     }
@@ -84,7 +84,7 @@ auto readAndInstallModelFile(vn::appfw::CommandExecutionContext* context, const 
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read.reason);
     }
 
-    vn::progress::ProgressScope installing = installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
+    vn::progress::ProgressScope installing = vn::appfw::installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
     co_return install(std::move(read));
 }
 

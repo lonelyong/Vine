@@ -186,7 +186,10 @@ src/apps/<id>/
 
 - **What**: the document type owns the session: content, its own `changed` signal, `isDirty()`, `commitChange()` after
   a successful in-memory change, a `DocumentSource` naming where it was opened, `save()` back to that source, an undo
-  stack of shallow models (shared meshes, O(#entries)), and a `canClose()` that refuses while dirty. The shell's `save`
+  stack of shallow models (shared meshes, O(#entries)), and a `canClose()` that refuses while dirty. The framework
+  supplies the half every editable type repeats - `appfw::ContentDocument` holds the dirty flag, the `changed` signal
+  and the `commitChange` / `adoptContent` / `markClean` verbs (`appfw-document-model.md` 2.4) - while the content, the
+  source, `save()`, undo and the close policy stay the type's. The shell's `save`
   and `close_document` commands act on whatever `Document` the dispatch resolved; they add no policy of their own.
 - **Why**: the framework owns identity, lifetime and the open set; the type owns content, saving and undo. Putting the
   session in the shell would make every document type adapt to one editor policy, and putting it in a command would

@@ -2,6 +2,7 @@
 
 #include <exception>
 
+#include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -11,7 +12,6 @@
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
-#include "WorkerProgress.hpp"
 
 namespace meshstudio
 {
@@ -84,12 +84,12 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
 
     // ONE scale, in two stages: the algorithm owns the worker stage and the announcement below (which rebuilds the
     // view's scene) owns the rest, so a large model does not park the bar at 100 % while that rebuild runs.
-    vn::progress::ProgressScope root          = beginOperationProgress(progress, stage_label);
-    vn::progress::ProgressRange compute_stage = workerStage(root);
+    vn::progress::ProgressScope root          = vn::appfw::beginOperationProgress(progress, stage_label);
+    vn::progress::ProgressRange compute_stage = vn::appfw::workerStage(root);
 
     kit::OperationResult result;
     try {
-        result = co_await runOnWorker(progress, std::move(compute_stage), stage_label, [model, options](vn::progress::ProgressRange compute_progress) {
+        result = co_await vn::appfw::runOnWorker(progress, std::move(compute_stage), stage_label, [model, options](vn::progress::ProgressRange compute_progress) {
             return kit::simplify(*model, options, std::move(compute_progress));
         });
     }
@@ -117,7 +117,7 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     // model's broadcast rebuilds the view's scene and draws, so it reaches its end WITH the picture - and a run that
     // changed nothing announces nothing, leaving the document clean.
     co_return commitModelEdit(result, [&progress, &root, document] {
-        vn::progress::ProgressScope installing = installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
+        vn::progress::ProgressScope installing = vn::appfw::installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
         document->commitChange();
     });
 }

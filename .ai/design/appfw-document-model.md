@@ -61,6 +61,23 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - The view layer lives in `GuiApplication` only; a view is instantiated per document and `content()` is what goes into the central area.
 - The central area is a single slot, and `setCentralWidget()` reparents (Qt recreates the native window) ⇒ put a container in it, install it once, and switch pages inside it with a `QStackedWidget`.
 
+### 2.4 A content document owns the dirty fact and one broadcast (G1, G4, G5)
+
+- **What**: `ContentDocument` is the optional base for a document type whose content lives in memory and changes
+  under the user's edits. It holds one `dirty_` flag, one `changed` signal, and three verbs: `commitChange()`
+  (an edit: mark dirty + announce once), `adoptContent()` (content that now EQUALS its source: clear dirty +
+  announce once), `markClean()` (a successful save: clear dirty, announce nothing). `isDirty()` is final and
+  reports the flag. `commitChange()` is virtual so a type that derives facts from its content (a count, a flattened
+  view, bounds) recomputes them and then calls the base.
+- **Why**: `Document` deliberately owns no content, but every editable type in this tree had hand-written the same
+  three facts and the same broadcast rule - MeshStudio's model document and now RobotStudio's device and scene
+  documents. Three copies of one rule is the duplication a framework base removes (`G1`), and the "one edit, one
+  broadcast" rule is exactly what a view rebuild and a future undo entry depend on (`G5`).
+- **Boundary**: the type still owns its content, its source, `save()` and `canClose()`. The base imposes NO close
+  policy: refusing a dirty close is the product's decision (`C12` of `apps-product-template.md`), and a product that
+  has no save yet may keep accepting the close. `adoptContent()` is protected because "content now equals its
+  source" is a fact only the type can establish.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -73,6 +90,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | F4 | Saving | `save()` writes back through `DocumentSource` with no arguments; the base class refuses by default | landed |
 | F5 | The view layer | `DocumentView` + the registry + the central host (tab bar, floating windows) | landed |
 | F6 | Type metadata / panel | `DocumentTypeInfo` + `DocumentManagerDialog` | landed |
+| F7 | Content document | `ContentDocument`: dirty flag + `changed` + `commitChange` / `adoptContent` / `markClean` for an in-memory editable type | landed |
 
 ### 3.1.1 F1 Document semantics
 
@@ -127,6 +145,19 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   (`createDockPanel` / `addDockPanel`, keyed by its id); there is no document-type → panel declaration, so the panel
   follows the current document itself.
 
+### 3.1.7 F7 Content document
+
+- **Behaviour**: `ContentDocument` declares `changed` (a `Signal<ContentDocument&>`), a final `isDirty()` reading one
+  flag, and the verbs `commitChange()` (public virtual), `adoptContent()` and `markClean()` (protected).
+  `ContentDocument` itself is abstract: `typeId()` and `title()` stay the type's.
+- **Constraints** (C8): exactly one `commitChange()` per committed edit; `adoptContent()` is "content equals its
+  source", never an edit; `markClean()` announces nothing.
+- **Requirements** (R8): a type that derives facts from its content overrides `commitChange()`, recomputes, then calls
+  `ContentDocument::commitChange()`.
+- **Acceptance** (T7): `tests/test_appfw/ContentDocumentTest.cpp`.
+- **Caveat** (N9): `changed` carries the DOCUMENT (the base type), not a diff; a subscriber that needs the typed
+  document casts, and the two products' documents publish through this one signal.
+
 ## 4. Public Interface
 
 ### 4.1 core
@@ -134,6 +165,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `Document` | `typeId/title/isDirty/canClose` + `source()` / `save()` | pure data + lifetime |
+| `ContentDocument` | `changed` + final `isDirty()` + `commitChange` / `adoptContent` / `markClean` | an editable type's base; save and close stay the type's |
 | `DocumentManager::registerType` | one type per id | a duplicate / empty id / empty factory is refused |
 | `DocumentManager::create/open/close/current` | the set and the current document | the events are in §5 |
 | `DocumentManager::findByTitleOrTypeId` | look up the open set by title (first) or type id | returns every match; an empty text or no match gives an empty result |
@@ -163,6 +195,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | C5 | A view is instantiated per document; `content()` is what goes into the central area. |
 | C6 | A type has no enable / disable switch; the owner comes from `registrationOwner()`. |
 | C7 | A document never enters the docking tree of DockingPanes: its place is either a central-area tab or its own floating window. |
+| C8 | A content document commits once per edit (`commitChange`), adopts only content equal to its source (`adoptContent`) and clears dirty after a save without announcing (`markClean`). |
 
 ### 5.2 Requirements (R#)
 
@@ -175,6 +208,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | R5 | The host owns the view objects and the container owns the page widgets; `owns=false`. |
 | R6 | The panel shows creatable / open-only truthfully. |
 | R7 | The tab selection and `current` are decided by `DocumentManager` alone: both sides are only requests, and it selects the other back (no two truths). |
+| R8 | A content type that derives facts from its content overrides `commitChange()`, recomputes them, then calls the base; `isDirty()` is not overridden. |
 
 ### 5.3 Invariants (N#)
 
@@ -188,6 +222,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | N6 | A floating window is not a dock pane: it has no dock target and cannot be dragged to an edge or an auto-hide strip; the only way back is the dock button / API / closing the document. |
 | N7 | A page moves once between the tab (`QStackedWidget`) and the floating window: two parent windows exist, never both attached, and `takePage()` detaches it first. |
 | N8 | The central area always shows the current document's page or the explanation page; the tab selection, `current()` and the central content never disagree. Activating a floating window is only a `setCurrent()` request. After the current document closes, the host requests the successor tab to become current (closing a non-current document leaves `current` alone). |
+| N9 | `ContentDocument::changed` carries the document as `ContentDocument&`; a typed subscriber casts to its own type, and no type adds a second change signal. |
 
 ## 6. Caveats and Traps
 
@@ -249,6 +284,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | T4 | saving / source | `DocumentTest` |
 | T5 | the view layer / the central host | `tests/test_gui/DocumentViewTest.cpp` (16 cases) |
 | T6 | the type metadata panel | `DocumentManagerDialogTest` |
+| T7 | a content document: clean start, one commit = dirty + one announcement, adoption = clean + one announcement, a save = clean + silence | `tests/test_appfw/ContentDocumentTest.cpp` |
 
 ## 9. Status and Evolution
 

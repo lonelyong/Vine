@@ -184,7 +184,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
 
         // 内容变了要重建场景/拾取树：文档自己是信号源（appfw-document-model.md D5），视图只订阅；
         // 连接随本视图销毁自动断开（Connection 的 RAII）。
-        model_connection_ = model_->changed.connect([this](ModelDocument&) { onModelChanged(); });
+        model_connection_ = model_->changed.connect([this](vn::appfw::ContentDocument&) { onModelChanged(); });
     }
 
     ~ModelRenderView() override
