@@ -451,6 +451,8 @@ struct VN_APPFW_API CommandAvailabilityContext {
  *   exportable"); empty means any document.
  * - `host_capabilities` is a required subset: empty means any host, otherwise every declared bit must be provided.
  * - `interactive` means the command prompts the user; the console implementation answers it from the terminal.
+ * - `top_level_only` is about the call's PLACE, not about the context: the manager refuses a nested run of such a
+ *   command, because what the command destroys or replaces is what the whole chain borrows.
  */
 struct VN_APPFW_API CommandRequirements {
     /// Whether the command needs an open document; implied by a non-empty `document_types`.
@@ -467,6 +469,23 @@ struct VN_APPFW_API CommandRequirements {
 
     /// Whether the command asks the user for input while it runs.
     bool interactive = false;
+
+    /**
+     * @brief Whether the command may only be started as a top-level execution.
+     *
+     * @details
+     * - A command that destroys or replaces what its execution borrows needs the WHOLE chain to be over, and a nested
+     *   execution cannot know when that is: its own step runs once its run is released, which may be before or after the
+     *   parent finishes (see CommandExecutionContext::afterExecution()). Such a command declares this and the manager
+     *   refuses a nested run with NotApplicable, instead of letting it act on a chain that may still be using the target
+     *   - or quietly succeed after the chain ended, so that the same call answers differently depending on whether the
+     *   parent happened to suspend.
+     * - This is an admission rule, not an availability one: a listing still offers the command, because starting it from
+     *   the top level is exactly how it is meant to run.
+     * - A command that does not declare it may be nested like any other; only a command that must observe the end of the
+     *   chain pays for this.
+     */
+    bool top_level_only = false;
 
     /**
      * @brief Whether this declaration carries a document target.
@@ -741,9 +760,10 @@ class VN_APPFW_API CommandExecutionContext {
      * - "Ended" is the run accounting, not the call stack: the frame's stack entry is popped and its run is released
      *   before the step runs, so a caller that asks the document manager anything sees this run already finished. The call
      *   itself may return before the step runs.
-     * - The boundary is THIS execution, not the chain: a child's step runs once the child's run is released, while the
-     *   parent that awaited it is still live - so a target the parent declared is still busy and `close()` still refuses it.
-     *   A step that must run after the whole chain belongs to the top-level command's execution.
+     * - The boundary is THIS execution's run, not the chain's: the step is queued on the application thread, so when it
+     *   runs the parent that awaited a child may still be running, may have finished, or may have moved on. Only a
+     *   top-level execution is ordered against its chain, because that chain is that one frame. A command whose action
+     *   must observe the end of a chain declares CommandRequirements::top_level_only rather than guessing.
      * - The application thread is where steps run, queued through the main-thread dispatcher. A host without an event loop
      *   runs it at the end of the frame instead; either way it is not run inside the command body.
      * - This is what a command uses when its result destroys what its own target borrows - closing the document it acts on,

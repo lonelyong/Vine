@@ -155,6 +155,10 @@
   `vntest_cli_stop_policies` covers wait, escalation and SIGTERM. `DocumentManager::close()` now returns
   `CloseResult{closed, refusal(Gate|Document), reason}`, `Window` has a close gate, `CommandExecutionContext` has
   `afterExecution()` (plugin ABI 25u) and `CommandManager::busyCommandName()` names the blocking command.
+- `afterExecution()` is ordered against THIS run only, and its step is queued: a nested step may run before or after its
+  parent finishes. A command whose action must observe the end of the chain therefore declares
+  `CommandRequirements::top_level_only` (a value returned across the plugin boundary, so plugin ABI is 26u) and the
+  manager refuses a nested run with `NotApplicable`; `close_document` declares it.
 
 ## Products and plugin deployment (CMake)
 

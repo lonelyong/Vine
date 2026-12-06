@@ -256,6 +256,11 @@ interrupted status, or let the work finish and report its own outcome - while a 
 - **Behaviour**: the context's `afterExecution()` runs a step on the application thread once this run's stack entry and
   run count are gone, so the gate answers about OTHER work and the close succeeds. `close_document` uses it; a refusal
   is presented by the same step through `UserIO`.
+- **Boundary**: the step is queued, so it is ordered against THIS run only. A top-level execution's step is also ordered
+  against its whole chain (that chain is the one frame); a nested step's is not - when the loop delivers it, the parent
+  may still be running, may have finished, or may have moved on. `close_document` therefore declares
+  `CommandRequirements::top_level_only`, and a nested run is refused with `NotApplicable` before its body: the same
+  nested call used to close the document or to be refused depending on whether the parent happened to suspend.
 - **Constraints** (`C5`).
 - **Requirements** (`R3`).
 - **Acceptance** (`T3`).
@@ -503,6 +508,26 @@ interrupted status, or let the work finish and report its own outcome - while a 
 - How to prevent it: the shell's interrupted/terminated status for the cancelled half, the work's own code when it
   finished (`C11`).
 
+### 6.13 P13 A step that assumes its chain has ended
+
+- How it fails: a nested command defers work that destroys what the chain borrows. Its step runs once its OWN run is
+  released, and whether the parent is still alive when the loop delivers it depends on whether the parent suspended in
+  between - so the same call closes the document, or is refused with a sentence that names the parent.
+- How to detect it: run the nested command twice, once from a parent that awaits something and once from a parent that
+  does not; the two outcomes differ.
+- How to prevent it: a command that must observe the end of the chain declares `CommandRequirements::top_level_only`
+  (`close_document` does). A child cannot destroy what its parent borrows, and must not answer as if it could.
+
+### 6.14 P14 A refused close that reported success
+
+- How it fails: `close_document` answers `Success` when the close was REQUESTED; the outcome arrives later through a
+  step, so a caller that reads only the result believes a refused document is gone.
+- How to detect it: run `close_document` on a document another task acts on; the command is successful and the document
+  is still open, with the gate's sentence printed after it.
+- How to prevent it: read the outcome where it is decided (the deferred step, an event, or the manager afterwards), and
+  do not treat `Success` from this one command as "the document is gone". The two-phase result is
+  `../backlog/appfw-close-and-quit.md` `T7`; a pre-check in the body can only see itself.
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -531,6 +556,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T7 | an unattended cancel: a stop request cancels the live chain and the process exits with the interrupted status | `SigintCancels.cmake` (`test_cli`, `app-vntest-cli.md` `F8` `T11`) |
 | T8 | an unattended wait: a stop request lets the command finish and the process exits with the work's own code | `vntest_cli_stop_policies` (`test_cli`, `StopPolicies.cmake`) |
 | T9 | a second stop request during the wait escalates to cancel; `SIGTERM` cancels and exits 143 | `vntest_cli_stop_policies` (`test_cli`, `StopPolicies.cmake`) |
+| T10 | a top-level-only command refuses a nested run without touching the target, and runs at the top level | `CloseAndQuitTest.ATopLevelOnlyCommandRefusesANestedRun`, `CloseAndQuitTest.AChildsDeclarationOutlivesItsFrame` (`test_appfw`) |
 
 ## 9. Status and Evolution
 
@@ -557,7 +583,8 @@ the teardown, and the unattended `QuitPolicy`. The residual gaps are behaviours 
   `.closed()` (and reads `refusal()` / `reason()`); a caller that ignored the result keeps compiling if it discards
   the value explicitly.
 - `afterExecution()`, the window gate, `busyCommandName()` and the quit policy append to public headers; plugin ABI 25u
-  marks the batch, and every plugin is rebuilt.
+  marks the batch, and every plugin is rebuilt. `CommandRequirements::top_level_only` is a value returned across the
+  plugin boundary, so its layout change takes plugin ABI 26u; `close_document` declares it.
 - A host that used `CliSigintWatcher` (private to the CLI leaf) now gets `CliStopWatcher`, which reports the signal
   number and delivers every request so a second one can escalate.
 

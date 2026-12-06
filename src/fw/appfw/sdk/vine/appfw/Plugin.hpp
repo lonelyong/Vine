@@ -172,6 +172,12 @@
  * also returns a `CloseResult` (closed + reason), and `Window` gained a close gate; those are source-level changes for a
  * host, not a plugin entry point. The context vtable grew, so every plugin is rebuilt.
  *
+ * 26u: a command states that it may only run at the top level. `CommandRequirements` gained `top_level_only` (a value
+ * returned across the plugin boundary, so the layout grew) and the manager refuses a nested run of such a command with
+ * `NotApplicable`. The reason is a defect `afterExecution()` cannot close by itself: a nested step runs once its own run
+ * is released, which may be before or after the parent finishes, so the same call would answer differently depending on
+ * whether the parent happened to suspend. Every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -181,7 +187,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 25u
+#define VN_APPFW_PLUGIN_ABI_VERSION 26u
 
 VN_APPFW_NS_BEGIN
 

@@ -852,6 +852,10 @@
         <translation>该命令需要交互式输入。</translation>
     </message>
     <message>
+        <source>This command runs only at the top level; start it as a command of its own.</source>
+        <translation>该命令只能在顶层运行；请把它作为独立命令启动。</translation>
+    </message>
+    <message>
         <source>This only records a preference; it does not touch the running application and takes effect on the next start.</source>
         <translation>只写偏好，不动本次运行；下次启动生效。</translation>
     </message>

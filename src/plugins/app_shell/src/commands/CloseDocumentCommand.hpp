@@ -19,6 +19,10 @@ namespace vn::app_shell
  *   the body runs - closing inside it would make the gate refuse the command's own request.
  * - This is the same path as the tab's close button and the floating window's close button: on `closed` the host
  *   removes the tab, destroys the view and closes the floating window (see CentralDocumentHost).
+ * - It runs only at the TOP LEVEL (`CommandRequirements::top_level_only`). The close is deferred to the end of this
+ *   chain, and a nested execution cannot know when its chain ends: its step runs once its own run is released, which
+ *   may be before or after the parent finishes, so the same nested call would close the document or be refused
+ *   depending on whether the parent happened to suspend. The manager refuses a nested run with NotApplicable instead.
  */
 class CloseDocumentCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -40,13 +44,20 @@ class CloseDocumentCommand : public vn::appfw::Command {
         return vn::appfw::CommandFlags::NeedsDocument;
     }
 
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.top_level_only = true;
+        return declared;
+    }
+
     /**
-     * @brief Closes the dispatch target through DocumentManager::close(), after this frame ends.
+     * @brief Closes the dispatch target through DocumentManager::close(), after this execution ends.
      *
      * @param context Execution context; its application supplies the document manager, its target the document.
-     * @return Success when the close was requested; a refusal is presented by the host once the frame is gone, not
+     * @return Success when the close was requested; a refusal is presented by the host once the execution is over, not
      *         carried in this result. Failed when the application has no document manager; NotApplicable when there is
-     *         no target.
+     *         no target, or when the manager refused a nested run.
      */
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

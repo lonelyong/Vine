@@ -265,10 +265,10 @@ class CloseAndQuitTest : public ::testing::Test {
     void SetUp() override
     {
         QStandardPaths::setTestModeEnabled(true);
-        DeclaredProbe::s_observation   = {};
-        UndeclaredProbe::s_observation = {};
-        AfterExecutionProbe::s_observation = {};
-        DeclaredChild::s_observation   = {};
+        DeclaredProbe::s_observation          = {};
+        UndeclaredProbe::s_observation        = {};
+        AfterExecutionProbe::s_observation    = {};
+        DeclaredChild::s_observation          = {};
 
         static char  arg0[] = "test_appfw";
         static char* argv[] = { arg0, nullptr };
@@ -430,6 +430,135 @@ TEST(DocumentCloseTest, ADocumentVetoCarriesNoFrameworkSentence)
     EXPECT_FALSE(outcome.closed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Document);
     EXPECT_TRUE(outcome.reason().empty()) << "what to say about its own veto is the document type's business";
+}
+
+/**
+ * @brief Declares top_level_only: its body must not run when a parent starts it.
+ */
+class TopLevelOnlyProbe : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static bool s_ran = false;
+
+    vn::String name() const override
+    {
+        return u8"probe_top_level_only";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::NeedsDocument;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.top_level_only = true;
+        return declared;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        s_ran = true;
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(TopLevelOnlyProbe, vn::appfw::Command)
+
+/**
+ * @brief Runs one child by name and records both the child's result and what the chain answers once it returned.
+ */
+class ParentOfOneChild : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static vn::String               s_child;
+    inline static vn::appfw::CommandStatus s_child_status      = vn::appfw::CommandStatus::Success;
+    inline static vn::String               s_child_message;
+    inline static bool                     s_busy_after_child = false;
+
+    vn::String name() const override
+    {
+        return u8"probe_parent_of_one_child";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        const vn::appfw::CommandResult child = co_await context->executeChild(s_child);
+        s_child_status                       = child.status();
+        s_child_message                      = child.message();
+        if (auto* app = context->application(); app != nullptr) {
+            if (auto* manager = app->commandManager(); manager != nullptr) {
+                s_busy_after_child = manager->isTargetBusy(context->target().document);
+            }
+        }
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(ParentOfOneChild, vn::appfw::Command)
+
+TEST_F(CloseAndQuitTest, AChildsDeclarationOutlivesItsFrame)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* document = documents->create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(manager->registerCommand<ParentOfOneChild>(u8"probe_parent_of_one_child"));
+    ASSERT_TRUE(manager->registerCommand<DeclaredChild>(u8"probe_child"));
+    ParentOfOneChild::s_child            = u8"probe_child";
+    ParentOfOneChild::s_child_status     = vn::appfw::CommandStatus::Success;
+    ParentOfOneChild::s_busy_after_child = false;
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_parent_of_one_child", target).status(), vn::appfw::CommandStatus::Success);
+
+    EXPECT_EQ(ParentOfOneChild::s_child_status, vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(ParentOfOneChild::s_busy_after_child) << "the declaration belongs to the chain, not to the child's frame";
+}
+
+TEST_F(CloseAndQuitTest, ATopLevelOnlyCommandRefusesANestedRun)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* document = documents->create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(manager->registerCommand<ParentOfOneChild>(u8"probe_parent_of_one_child"));
+    ASSERT_TRUE(manager->registerCommand<TopLevelOnlyProbe>(u8"probe_top_level_only"));
+    ParentOfOneChild::s_child        = u8"probe_top_level_only";
+    ParentOfOneChild::s_child_status = vn::appfw::CommandStatus::Success;
+    TopLevelOnlyProbe::s_ran         = false;
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_parent_of_one_child", target).status(), vn::appfw::CommandStatus::Success);
+
+    // The place of the CALL is the missing fact, so the child answers an explanation rather than a failure, never runs,
+    // and leaves the document alone.
+    EXPECT_EQ(ParentOfOneChild::s_child_status, vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_FALSE(ParentOfOneChild::s_child_message.empty());
+    EXPECT_FALSE(TopLevelOnlyProbe::s_ran) << "a refused nested run never reaches the body";
+    EXPECT_EQ(documents->documents().size(), 1u);
+
+    TopLevelOnlyProbe::s_ran = false;
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_top_level_only", target).status(), vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(TopLevelOnlyProbe::s_ran) << "starting it from the top level is exactly how it is meant to run";
 }
 
 } // namespace
