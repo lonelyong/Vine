@@ -310,12 +310,17 @@ progress::ProgressScope ProgressHost::scope(const String& name, double max)
     // label alone, so scope() with no argument cannot erase the stage an operation already set.
     const bool renamed = !name.empty() && storeLabel(name);
 
+    // ONE publish per visible change. start() announces the reset by itself when observers were told a non-zero
+    // position (a finished bar must be seen to restart); when nothing was announced, the label change is the only fact
+    // to publish, and it is published here. Publishing unconditionally would announce the same state twice on every
+    // stage that follows a reported one.
+    const bool reset_publishes = indicator_.announcedPosition() > 0.0;
+
     // Consume the root range here rather than inside the scope's constructor argument, so the reset happens after the
-    // new label is stored and before it is published: every announcement an observer can run from carries the new
-    // stage at the reset position, never at the previous stage's (the reset announces by itself when the bar stood
-    // past zero; the explicit trigger below covers the case where it did not).
+    // new label is stored: every announcement an observer can run from carries the new stage at the reset position,
+    // never the previous stage's.
     progress::ProgressRange root = range();
-    if (renamed) {
+    if (renamed && !reset_publishes) {
         changed().trigger();
     }
 

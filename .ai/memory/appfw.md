@@ -565,4 +565,21 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   buttons now carry one; the empty `{}` on a new display switch is the defect this fixes
   (`AppShellDisplayTest.ThePipelineAndItsFeaturesAreSeparateSwitches` S8/S9 assert the provider follows the request).
 
+## Commands and progress: one child-start question, one transition publish (2026-12-06)
+
+- **`Context::beginChild(name)`** is the ONE child-start answer (one live child + the chain's depth budget); the four
+  `executeChild` shapes no longer repeat the pair before their hop. A refusal leaves the slot free; `ChildGuard`
+  releases a claim. The instance overload checks `command == nullptr` first - only a real instance has a name.
+- **A frame computes its task title once** (`description()` else `name()`): the host's `title` and the label a stage
+  borrows are the same words (`G1`), so the bar cannot name one execution two ways.
+- **`ProgressHost::scope()` publishes a stage transition exactly once**: the reset announces itself only when
+  `ProgressIndicator::announcedPosition()` was non-zero; otherwise `scope()` publishes the label. Publishing
+  unconditionally announced the same state twice on every rename after progress. Pinned both directions by
+  `ProgressHostTest.ScopePublishesTheNewStageAtTheResetPosition` (size 1) and
+  `ProgressHostTest.ScopePublishesALabelChangeTheResetCannotAnnounce`.
+- **`StartupProgress` holds ONE stage scope**: a counted stage takes steps, an indeterminate one takes none (the
+  scope holds the bar at zero), and the stage is named through `host.scope()`, which stores the label BEFORE the
+  reset - a transition is never announced under the previous stage's name
+  (`StartupProgressTest.ANewStageIsAnnouncedUnderItsOwnName`).
+
 

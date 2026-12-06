@@ -67,6 +67,11 @@ double ProgressIndicator::position() const
     return position_.load(std::memory_order_relaxed);
 }
 
+double ProgressIndicator::announcedPosition() const
+{
+    return announced_.load(std::memory_order_relaxed);
+}
+
 bool ProgressIndicator::isCancelled() const
 {
     return token_.stop_requested();

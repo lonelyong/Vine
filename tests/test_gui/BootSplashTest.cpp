@@ -4,6 +4,8 @@
 #include <memory>
 #include <optional>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -113,6 +115,32 @@ TEST(StartupProgressTest, EveryCountedStageStartsOver)
     // 可计数阶段各自从零开始：进度条读的是"本阶段的比例"，不是整次启动的剩余。
     boot.stage(u8"阶段二", 10);
     EXPECT_NEAR(countedFraction(boot), 0.0, 1e-9);
+}
+
+// A stage transition is TWO visible changes, never three: the old stage ends at 100 %, and the new one begins at 0 %
+// under its OWN name. A reset announced before the label moved would leave a presenter painting "previous stage, 0 %"
+// for one notification.
+TEST(StartupProgressTest, ANewStageIsAnnouncedUnderItsOwnName)
+{
+    StartupProgress boot;
+    boot.stage(u8"阶段一", 2);
+
+    std::vector<std::pair<vn::String, double>> observed;
+    auto                                       connection = ProgressHost::changed().connect([&observed] {
+        const auto snapshot = ProgressHost::currentSnapshot();
+        if (snapshot.has_value()) {
+            observed.emplace_back(snapshot->label, snapshot->position);
+        }
+    });
+
+    boot.stage(u8"阶段二", 2);
+
+    ASSERT_EQ(observed.size(), 2u) << "the first stage's end, then the second stage's start";
+    EXPECT_EQ(observed[0].first, vn::String(u8"阶段一"));
+    EXPECT_DOUBLE_EQ(observed[0].second, 1.0) << "the stage being left finishes at its own end";
+    EXPECT_EQ(observed[1].first, vn::String(u8"阶段二"));
+    EXPECT_DOUBLE_EQ(observed[1].second, 0.0) << "the new stage starts at zero, already under its own name";
+    connection.disconnect();
 }
 
 TEST(StartupProgressTest, StageWithoutTotalIsIndeterminate)

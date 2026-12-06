@@ -233,6 +233,23 @@ TEST(ProgressHostTest, ScopePublishesTheNewStageAtTheResetPosition)
         EXPECT_EQ(label, vn::String(u8"second"));
         EXPECT_DOUBLE_EQ(position, 0.0);
     }
+    EXPECT_EQ(observed.size(), 1u) << "the reset publishes the transition; the label change is not announced again";
+    connection.disconnect();
+}
+
+// A stage started from a position nobody was told about still has a visible change to report - its name - so the label
+// change itself is published exactly once. Without it a fresh run would carry the previous stage's name until its
+// first percent step.
+TEST(ProgressHostTest, ScopePublishesALabelChangeTheResetCannotAnnounce)
+{
+    ProgressHost host;
+    host.setForeground(true);
+
+    int  published  = 0;
+    auto connection = ProgressHost::changed().connect([&published] { ++published; });
+
+    auto scope = host.scope(u8"first", 4); // nothing was announced yet, so start() has no restart to report
+    EXPECT_EQ(published, 1) << "a label change is one announcement even when the reset is invisible";
     connection.disconnect();
 }
 

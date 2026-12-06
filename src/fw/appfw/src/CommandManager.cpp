@@ -2273,16 +2273,11 @@ class CommandManager::Context : public CommandExecutionContext {
 
     vn::async::Task<CommandResult> executeChild(const String& name) override
     {
-        if (const auto refusal = startChild(); refusal.has_value()) {
+        // One question before any child shape: may this frame start a child named @p name?
+        if (const auto refusal = beginChild(name); refusal.has_value()) {
             co_return failedResult(*refusal);
         }
         ChildGuard child_guard{ &child_running_ };
-
-        // Bound the nesting so a command that calls itself can only exhaust the
-        // chain's budget, not the process's coroutine frames.
-        if (refuseWhenNestedTooDeep(name)) {
-            co_return failedResult(String(u8"Command nesting is too deep"));
-        }
 
         // A child by name is a NAME entry: it validates against the child's declaration exactly like
         // the top-level name and text entries, and never prompts (the parent is already running).
@@ -2293,15 +2288,11 @@ class CommandManager::Context : public CommandExecutionContext {
 
     vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args) override
     {
-        if (const auto refusal = startChild(); refusal.has_value()) {
+        // Arguments do not buy a second child: the same one question as the no-argument overload.
+        if (const auto refusal = beginChild(name); refusal.has_value()) {
             co_return failedResult(*refusal);
         }
         ChildGuard child_guard{ &child_running_ };
-
-        // Arguments do not buy more nesting budget: the same guard as the no-argument overload.
-        if (refuseWhenNestedTooDeep(name)) {
-            co_return failedResult(String(u8"Command nesting is too deep"));
-        }
 
         // The same NAME entry as the overload above, carrying the parent's values: the child's
         // declaration validates them before the factory runs, a missing parameter answers
@@ -2312,14 +2303,10 @@ class CommandManager::Context : public CommandExecutionContext {
 
     vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args, progress::ProgressRange portion) override
     {
-        if (const auto refusal = startChild(); refusal.has_value()) {
+        if (const auto refusal = beginChild(name); refusal.has_value()) {
             co_return failedResult(*refusal);
         }
         ChildGuard child_guard{ &child_running_ };
-
-        if (refuseWhenNestedTooDeep(name)) {
-            co_return failedResult(String(u8"Command nesting is too deep"));
-        }
 
         // The stage shape: the same registration, validation and history as the task overload, and ONE difference -
         // the child reports inside `portion` of THIS execution's scale instead of owning a host. `progress_host_` is
@@ -2331,20 +2318,16 @@ class CommandManager::Context : public CommandExecutionContext {
 
     vn::async::Task<CommandResult> executeChild(std::unique_ptr<Command> command) override
     {
-        if (const auto refusal = startChild(); refusal.has_value()) {
-            co_return failedResult(*refusal);
-        }
-        ChildGuard child_guard{ &child_running_ };
-
         if (command == nullptr) {
             co_return failedResult(String(u8"Command is null"));
         }
 
-        // Bounded like the name overload: a command that nests itself through instances has to
-        // exhaust the chain's budget, not the process's coroutine frames.
-        if (refuseWhenNestedTooDeep(command->name())) {
-            co_return failedResult(String(u8"Command nesting is too deep"));
+        // The null check comes first because it is the more specific fact and only a real instance has a name to
+        // report; the child-start question is the same one every overload asks.
+        if (const auto refusal = beginChild(command->name()); refusal.has_value()) {
+            co_return failedResult(*refusal);
         }
+        ChildGuard child_guard{ &child_running_ };
 
         // The same back door rule the top-level instance entry applies: only a name that is
         // registered and disabled is refused, so a command the user disabled cannot be run
@@ -2398,21 +2381,28 @@ class CommandManager::Context : public CommandExecutionContext {
 
   private:
     /**
-     * @brief Marks a child as running, or answers why a second one is refused.
+     * @brief Claims the one live-child slot for a child named @p name, or answers why the child cannot start.
      *
      * @details
-     * - One child at a time is a FACT of the framework, not a convention: the chain is a stack and the bar is a
-     *   breadcrumb, so two live children would be recorded as one nested inside the other, and two bands carved from
-     *   one scale could interleave their reporting with no order. The parent awaits a child anyway, so refusing costs
-     *   nothing a correct command needs; work that runs beside a child belongs inside that child (it carves its own
-     *   portions) or in a task of its own.
+     * - Two rules, one call, one answer: a frame runs at most ONE child at a time (the chain is a stack and the bar is
+     *   a breadcrumb, so two live children would be recorded as one nested inside the other, and two bands carved from
+     *   one scale could interleave their reporting), and the chain's budget bounds the nesting, so a self-nesting
+     *   command exhausts the chain and never the process's coroutine frames.
+     * - The parent awaits a child anyway, so refusing costs nothing a correct command needs.
+     * - A refusal leaves the slot free; a claim must be released by ChildGuard when the child returns, whatever the
+     *   outcome.
      *
+     * @param name Name of the child, for the refusal log line.
      * @return The refusal sentence, or nothing when the child may start (the mark is then set).
      */
-    std::optional<String> startChild()
+    std::optional<String> beginChild(const String& name)
     {
         if (child_running_) {
             return String(u8"A child command is already running; await it before starting another");
+        }
+        if (chain_->stackSize() >= CommandManager::maxChainDepth()) {
+            VN_LOGE("Command nesting is too deep; refusing child command: {}", toUtf8View(name));
+            return String(u8"Command nesting is too deep");
         }
         child_running_ = true;
         return std::nullopt;
@@ -2429,25 +2419,6 @@ class CommandManager::Context : public CommandExecutionContext {
             *running = false;
         }
     };
-
-    /**
-     * @brief Answers whether the chain has no budget for one more child, logging the refusal.
-     *
-     * @details
-     * - One guard for every child shape (by name, by values, by instance): a command that nests itself may exhaust
-     *   the chain's budget, never the process's coroutine frames.
-     *
-     * @param name Name reported in the log line.
-     * @return true when the child must be refused.
-     */
-    bool refuseWhenNestedTooDeep(const String& name) const
-    {
-        if (chain_->stackSize() < CommandManager::maxChainDepth()) {
-            return false;
-        }
-        VN_LOGE("Command nesting is too deep; refusing child command: {}", toUtf8View(name));
-        return true;
-    }
 
     CommandManager*        manager_;
     std::shared_ptr<Chain> chain_;
@@ -2966,14 +2937,23 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     // the command completes. All hosts in the chain bind to the same chain-wide cancellation source.
     std::optional<progress::ProgressRange>   stage_portion = std::move(portion);
     const bool                               is_stage      = stage_portion.has_value();
+    const bool                               long_running  = testFlag(flags, CommandFlags::LongRunning);
+
+    // What this execution calls itself: the command's description, else its name. Computed ONCE - a task's title (the
+    // row's identity) and the label a stage borrows are the same words, and the bar must not name one execution two
+    // ways (`G1`).
+    String task_title;
+    if (is_stage || long_running) {
+        task_title = command->description();
+        if (task_title.empty()) {
+            task_title = command->name();
+        }
+    }
+
     std::unique_ptr<vn::appfw::ProgressHost> progress_host;
     ProgressHost*                            reporting_host = is_stage ? progress_owner : nullptr;
-    if (!is_stage && testFlag(flags, CommandFlags::LongRunning)) {
-        String title = command->description();
-        if (title.empty()) {
-            title = command->name();
-        }
-        progress_host = std::make_unique<vn::appfw::ProgressHost>(chain->stop_source, std::move(title));
+    if (long_running && !is_stage) {
+        progress_host = std::make_unique<vn::appfw::ProgressHost>(chain->stop_source, std::move(task_title));
         if (!admission.background) {
             progress_host->setForeground(true);
         }
@@ -3002,11 +2982,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     } stage_label{ is_stage ? reporting_host : nullptr };
 
     if (stage_label.owner != nullptr) {
-        String title = command->description();
-        if (title.empty()) {
-            title = command->name();
-        }
-        stage_label.owner->setLabel(title);
+        stage_label.owner->setLabel(task_title);
     }
 
     VN_LOGI("Executing command: {}", toUtf8View(command->name()));

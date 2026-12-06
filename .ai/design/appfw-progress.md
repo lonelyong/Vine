@@ -61,8 +61,13 @@ The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns r
   with the registry lock.
 - `foreground` is a PROJECTION of the same copies as `active`, never a second sample: each host's indicator and label are read once, and the chain is by construction a
   subset of the registry from one instant (`G10`).
-- A stage transition is ONE visible change: `scope(name, max)` stores the label, resets the scale, then publishes. A synchronous observer that samples from `changed()`
-  therefore never sees the new stage at the previous stage's position (`G3`).
+- A stage transition is ONE visible change, published exactly once: `scope(name, max)` stores the label, resets the
+  scale, and lets the announcement happen - the reset announces itself when the previous position had been announced
+  (a finished bar must be seen to restart), and `scope()` publishes the label when it had not, because a fresh run's
+  reset announces nothing and would otherwise carry the previous name until its first percent step
+  (`ProgressIndicator::announcedPosition()`). A synchronous observer that samples from `changed()`
+  therefore never sees the new stage at the previous stage's position, and never sees the same transition twice
+  (`G3`).
 
 ### 2.3 Where the sources merge
 
@@ -217,7 +222,7 @@ notifications.
 | `changed()` | `Signal<>` | no payload |
 | `setForeground(bool)` / `isForeground()` | foreground promotion | nested push / restore |
 | `label()` / `setLabel()` | returns by value / writes | an unchanged value fires nothing |
-| `range()` / `scope(name, max)` | the top-level portion of one run; a non-empty name is written as the stage label and carried by the scope as the stage's identity | both reset the scale, so one run starts one of them (`base-progress.md` 6.3); a later `setLabel()` moves the label only, while `name()` stays the name the stage was opened with |
+| `range()` / `scope(name, max)` | the top-level portion of one run; a non-empty name is written as the stage label and carried by the scope as the stage's identity | both reset the scale, so one run starts one of them (`base-progress.md` 6.3); a later `setLabel()` moves the label only, while `name()` stays the name the stage was opened with; a transition is published exactly once |
 
 The task list needs nothing from the registry that the table above does not name: `currentView().active` is its row set,
 `currentView().foreground` is the role (from the same read), `Snapshot::title` is the row's identity and `Snapshot::label`
@@ -361,6 +366,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | T8 | the bar's delay and the list's exactness: a short task never shows the bar but appears in the list | not automated (the list); the bar's delay is `ProgressPresenterTest.ShowsBarForActiveHostAndHidesAfter` |
 | T9 | the bar's message names each foreground host by stage -> title -> ellipsis, and the show delay is owned by the operation (a nested takeover keeps the deadline) | `ProgressPresenterTest.NamesANestedHostByItsTitleUntilItReportsAStage`, `ProgressPresenterTest.ANestedHostDoesNotRestartTheShowDelay` |
 | T10 | a stage child reports into the caller's scale and creates no host; a background chain's stage never touches the bar; a second child is refused; an empty portion runs the child unobserved | `CommandManager_AStageChildReportsIntoItsParentsScale`, `CommandManager_AStageChildOfABackgroundChainNeverTouchesTheBar`, `CommandManager_ASecondChildIsRefusedWhileOneRuns`, `CommandManager_AnEmptyPortionRunsTheChildUnobserved` (`test_gui`) |
+| T11 | a stage transition is ONE notification, whether the reset announces it or the label change does | `ProgressHostTest.ScopePublishesTheNewStageAtTheResetPosition` (asserts one observer callback), `ProgressHostTest.ScopePublishesALabelChangeTheResetCannotAnnounce` |
 
 ## 9. Status and Evolution
 

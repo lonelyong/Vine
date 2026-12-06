@@ -76,6 +76,19 @@ class VN_PROGRESS_API ProgressIndicator {
     double position() const;
 
     /**
+     * @brief Returns the position the installed callback was last told about (the coalescing mark).
+     *
+     * @details
+     * - The callback is coalesced to whole percent steps (see setPositionCallback), so this trails position() and is
+     *   0 for a run nobody has been told a non-zero position of yet. start() announces the reset only when this was
+     *   non-zero, which is the fact a caller uses when it has a change of its own in the same moment (the ambient
+     *   host's stage label): the reset either carries the new value or this is the one announcement to make.
+     *
+     * @return The last announced position, in [0, 1]; 0 when nothing was announced in the current run.
+     */
+    [[nodiscard]] double announcedPosition() const;
+
+    /**
      * @brief Returns whether cancellation has been requested.
      *
      * @return true if the operation should stop.

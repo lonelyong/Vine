@@ -377,7 +377,8 @@ class VN_APPFW_API ProgressHost {
      * - The name is written as the host's stage label, because that is the fact every presenter draws, and the same
      *   name is carried by the returned scope as the stage's identity (for a consumer that walks `name()` + `parent()`).
      *   The label is stored before the scale is reset, so an observer never sees the new stage at the previous stage's
-     *   position (the reset announcement, and the one that follows, both carry zero).
+     *   position, and the transition is published exactly once: by the reset when it is visible, by this call when
+     *   the position nobody was told about cannot announce it (`ProgressIndicator::announcedPosition()`).
      * - An empty name leaves the current label alone, so scope() with no argument cannot erase the stage an
      *   operation already set.
      * - The call resets the scale: use one top-level scope per run, not one beside a range() call.

@@ -217,6 +217,31 @@ TEST(ProgressIndicatorTest, RestartingAnnouncesAgain)
     EXPECT_GT(events, after_first_run);
 }
 
+// The coalescing mark says what observers were TOLD, not where the position is: the ambient host asks it to publish a
+// stage transition once (a reset from an announced position announces itself, one from an unannounced position does
+// not).
+TEST(ProgressIndicatorTest, AnnouncedPositionIsWhatObserversWereTold)
+{
+    ProgressIndicator indicator;
+
+    int announcements = 0;
+    indicator.setPositionCallback([&announcements] { ++announcements; });
+    EXPECT_DOUBLE_EQ(indicator.announcedPosition(), 0.0) << "nothing has been reported yet";
+
+    {
+        ProgressScope scope(indicator.start(), "half", 2);
+        scope.next(1);
+    }
+    EXPECT_DOUBLE_EQ(indicator.position(), 1.0);
+    EXPECT_DOUBLE_EQ(indicator.announcedPosition(), 1.0) << "the scope's end was announced like any other step";
+    EXPECT_EQ(announcements, 2);
+
+    // A restart announces the reset and takes the mark back to zero with it.
+    ProgressScope next_scope(indicator.start(), "next", 2);
+    EXPECT_DOUBLE_EQ(indicator.announcedPosition(), 0.0);
+    EXPECT_EQ(announcements, 3);
+}
+
 TEST(ProgressIndicatorTest, PositionIsReadableFromOtherThread)
 {
     ProgressIndicator indicator;

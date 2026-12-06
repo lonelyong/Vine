@@ -104,7 +104,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 
 ### 3.1.2 F2 Coalesced notification
 
-- **Behaviour**: the installed callback runs from `increment()` when the new position is at least `kAnnounceStep` past the announced one, when it reaches `1.0`, or when it moves backwards; `start()` announces a restart when the mark was past zero.
+- **Behaviour**: the installed callback runs from `increment()` when the new position is at least `kAnnounceStep` past the announced one, when it reaches `1.0`, or when it moves backwards; `start()` announces a restart when the mark was past zero. `announcedPosition()` exposes that mark, which is what lets the ambient host publish a stage transition once: the reset announces itself from it, and the label is published by the caller when it cannot.
 - **Constraints** (C5): the callback runs on the reporting thread with no lock held; it must be safe to run concurrently with itself.
 - **Requirements** (R2): installing a callback after reporting starts is a data race, not a supported sequence.
 - **Acceptance** (T7, T8, T9, T14): `PositionCallbackIsCoalescedToPercentSteps`, `ReachingTheEndIsAlwaysAnnounced`, `RestartingAnnouncesAgain`, `PositionCallbackIsSafeFromConcurrentReporters`.
@@ -151,6 +151,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 | `ProgressIndicator` | constructs on an externally-owned token; empty token means "never cancelled" | allocates the private root scope |
 | `start` | resets the position and announced mark, returns the root range covering `[0, 1]` | the range is one-shot and move-only |
 | `position` | overall progress in `[0, 1]` | atomic relaxed load, any thread |
+| `announcedPosition` | the position the callback was last told about | trails `position()` by up to one percent; 0 before the run's first announcement |
 | `isCancelled` / `token` | the observed cancellation state and the token itself | never requests a stop |
 | `setPositionCallback` | installs the coalesced notification | install before reporting |
 
@@ -298,6 +299,7 @@ one code path (`C3`, `N3`).
 | T13 | eight stages, one per thread, together cover the whole scale | `ProgressIndicatorTest.ConcurrentScopesReportTheirOwnPortions` |
 | T14 | the position callback is callable from several reporting threads at once | `ProgressIndicatorTest.PositionCallbackIsSafeFromConcurrentReporters` |
 | T15 | a step past the stage's end reports the remainder only and never a later stage's share | `ProgressIndicatorTest.AStageNeverSpendsAnotherStagesShare` |
+| T16 | the announced mark is what observers were told, and a restart takes it back to zero | `ProgressIndicatorTest.AnnouncedPositionIsWhatObserversWereTold` |
 
 Run with `ctest -R test_progress` (or `ctest -R test_gui` for the host-level case).
 
