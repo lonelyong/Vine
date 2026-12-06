@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stop_token>
 #include <type_traits>
 #include <utility>
 
@@ -8,7 +7,6 @@
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/async/ThreadPoolScheduler.hpp>
 #include <vine/progress/ProgressRange.hpp>
-#include <vine/progress/ProgressScope.hpp>
 
 #include <meshstudio/kit/Operation.hpp>
 
@@ -89,63 +87,39 @@ inline vn::progress::ProgressScope installStage(vn::appfw::OperationProgress pro
 }
 
 /**
- * @brief Runs one kit call on a worker thread, reporting its fraction into one stage of the operation's scale.
+ * @brief Runs one kit call on a worker thread, handing it a stage of the operation's scale.
  *
  * @details
- * - This is the command layer's bridge between the kit's borrowed `OperationContext` and appfw's progress surface
+ * - This is the command layer's bridge between appfw's progress surface and the kit's `vn::progress::ProgressRange`
  *   (`meshstudio.md` 2.16): the framework owns the host and hands this execution its reporting surface, while the
- *   command owns the stop token and the stages of its scale; this function is the ONE place that turns a fraction
- *   into a `ProgressScope` - a second command that copies the four moving parts (label, scope, monotonic step,
- *   lifetime) is a second answer waiting to drift (`G5`).
+ *   command owns the stages of its scale; this function is the ONE place that hops a kit call onto a worker - a second
+ *   command that copies the moving parts (label, stage, lifetime) is a second answer waiting to drift (`G5`).
+ * - `stage` is the range the caller carved with workerStage(); the kit call CONSUMES it and decides how its own work
+ *   divides it. There is no fraction to convert and no stop token to carry: the range's indicator observes the
+ *   execution's own stop source, so the kit's `isCancelled()` IS this command's Cancel button.
  * - The worker is what makes the bar visible at all: the calling thread is the application thread, and a synchronous
  *   load or simplify there would keep the event loop from painting the bar or taking the cancel click
- *   (`appfw-command-manager.md` 2.9).
- * - `stage` is the range the caller carved with workerStage(); the scope is created inside the worker callable, because
- *   a `ProgressScope` belongs to one thread and reports on the thread that advances it. Closing the scope closes this
- *   stage only, never the whole scale, so the caller's install stage is still owed its portion. The surface borrows
- *   the host for the call: the manager that built this execution drives it to its end, so the host (and whatever the
- *   work borrows, a document or a path) outlives the hop.
+ *   (`appfw-command-manager.md` 2.9). An empty range (no host) is inert, so the call still runs unobserved.
  *
- * @tparam Work Callable taking `const kit::OperationContext&` and returning the kit call's result.
+ * @tparam Work Callable taking a `vn::progress::ProgressRange` and returning the kit call's result.
  * @param progress    This execution's progress surface; inert when it has no host.
  * @param stage       Portion of the operation's scale this call reports into; inert when there is no host.
- * @param stage_label What the bar says while the call runs; also the stage's name.
- * @param cancel      The chain's cancellation token, handed to the kit unchanged.
+ * @param stage_label What the bar says while the call runs.
  * @param work        The kit call to run.
  * @return A task completing with the call's result, resumed on the worker that ran it.
  */
 template <typename Work>
-auto runOnWorker(vn::appfw::OperationProgress progress, vn::progress::ProgressRange stage, vn::String stage_label, std::stop_token cancel, Work work)
-    -> vn::async::Task<std::invoke_result_t<Work, const kit::OperationContext&>>
+auto runOnWorker(vn::appfw::OperationProgress progress, vn::progress::ProgressRange stage, vn::String stage_label, Work work)
+    -> vn::async::Task<std::invoke_result_t<Work, vn::progress::ProgressRange>>
 {
-    using Result = std::invoke_result_t<Work, const kit::OperationContext&>;
+    using Result = std::invoke_result_t<Work, vn::progress::ProgressRange>;
 
     // The coroutine starts on the caller's thread - the application thread - so the label is written where the
     // presenter reads it, before the hop. An unobserved execution's setLabel() is a no-op.
     progress.setLabel(stage_label);
 
-    co_return co_await vn::async::run([stage = std::move(stage), stage_label = std::move(stage_label), cancel, work = std::move(work)]() mutable -> Result {
-        kit::OperationContext context;
-        context.cancel = cancel;
-        if (!stage.isActive()) {
-            // No host (a fixture, or an embedder that never built one): the call still runs, unobserved.
-            return work(context);
-        }
-
-        // The range carries one portion of the scale; this scope consumes it, so its destructor closes that portion
-        // (or the part still owed on a throw) and nothing else. The name crosses with it as the stage's identity, while
-        // the label was already written on the host before the hop.
-        vn::progress::ProgressScope scope(std::move(stage), stage_label.as_std_str(), 1.0);
-        double                      last = 0.0;
-        context.progress                 = [&scope, &last](double fraction) {
-            const double step = fraction - last;
-            if (step <= 0.0) {
-                return; // The kit reports a monotonic fraction; a repeat has nothing to advance.
-            }
-            last = fraction;
-            scope.next(step);
-        };
-        return work(context);
+    co_return co_await vn::async::run([stage = std::move(stage), work = std::move(work)]() mutable -> Result {
+        return work(std::move(stage));
     });
 }
 

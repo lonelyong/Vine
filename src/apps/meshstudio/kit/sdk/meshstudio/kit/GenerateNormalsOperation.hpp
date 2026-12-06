@@ -66,7 +66,7 @@ class MESHSTUDIO_KIT_API GenerateNormalsOperation final : public Operation
      * @param context Progress and cancellation of this run, forwarded to `kit::generateNormals()`.
      * @return What the operation produced.
      */
-    OperationResult apply(vn::models::Model& model, const OperationContext& context) const override;
+    OperationResult apply(vn::models::Model& model, vn::progress::ProgressRange progress) const override;
 
   private:
     NormalsOptions options_{};

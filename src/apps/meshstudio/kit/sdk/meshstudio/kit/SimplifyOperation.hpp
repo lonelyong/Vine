@@ -66,7 +66,7 @@ class MESHSTUDIO_KIT_API SimplifyOperation final : public Operation
      * @param context Progress and cancellation of this run, forwarded to `kit::simplify()`.
      * @return What the operation produced.
      */
-    OperationResult apply(vn::models::Model& model, const OperationContext& context) const override;
+    OperationResult apply(vn::models::Model& model, vn::progress::ProgressRange progress) const override;
 
   private:
     SimplifyOptions options_{};

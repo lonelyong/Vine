@@ -1,5 +1,6 @@
 #include <meshstudio/kit/Operations.hpp>
 
+#include <utility>
 #include <vector>
 
 #include <vine/meshio/MeshExporter.hpp>
@@ -31,21 +32,12 @@ vn::meshio::MeshFormat formatFromName(const vn::String& name)
     return vn::meshio::MeshFormat::Unknown;
 }
 
-vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input, const OperationContext& context)
+vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress)
 {
-    // The loader has no progress seam of its own, so its scale has one point: the read returned. A caller that shows a
-    // bar composes this into a wider band and finishes it after the steps it owns (see the header).
-    auto loaded = loadModel(input);
-    if (loaded.ok()) {
-        context.report(1.0);
-    }
-    return loaded;
-}
-
-vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input)
-{
+    // The loader has the byte-level progress AND cancellation seam of its own now, so this is one pass-through: the
+    // range is the loader's, and it is the first place a read reports anything finer than "done".
     vn::meshio::MeshLoader loader(loadOptions());
-    return loader.load(input);
+    return loader.load(input, std::move(progress));
 }
 
 vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text)

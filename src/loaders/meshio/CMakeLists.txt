@@ -53,5 +53,7 @@ endif()
 
 # IOBase is PUBLIC because MeshExporter::createSource hands a vn::io::DataSource to the caller: the content-source
 # vocabulary is part of this module's public interface. Layering allows it (both are base modules; loaders sit above base).
-target_link_libraries(${MESHIO_TARGET_NAME} PUBLIC vn::Runtime vn::Geom vn::Models vn::Crypto vn::IOBase)
+# Progress is PUBLIC because MeshLoader's entries take a vn::progress::ProgressRange: the loader reports byte-level
+# progress through the same vocabulary every other producer uses (".ai/design/base-progress.md" 2.7).
+target_link_libraries(${MESHIO_TARGET_NAME} PUBLIC vn::Runtime vn::Geom vn::Models vn::Crypto vn::IOBase vn::Progress)
 target_link_libraries(${MESHIO_TARGET_NAME} PRIVATE assimp::assimp zlibstatic)

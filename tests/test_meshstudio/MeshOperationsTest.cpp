@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <random>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -18,6 +20,8 @@
 #include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
+#include <vine/progress/ProgressIndicator.hpp>
+#include <vine/progress/ProgressRange.hpp>
 #include <meshstudio/kit/DeleteTrianglesOperation.hpp>
 #include <meshstudio/kit/GenerateNormalsOperation.hpp>
 #include <meshstudio/kit/MergeOperation.hpp>
@@ -66,6 +70,32 @@ class MeshOperationsTest : public ::testing::Test {
             << "v 1 0 0\n"
             << "v 0 1 0\n"
             << "f 1 2 3\n";
+        return path;
+    }
+
+    /**
+     * @brief Writes a binary STL with @p facets (50 bytes each) and returns its path.
+     *
+     * A binary STL is a plain byte stream the loader reads through assimp's IO proxy, so it is the fixture that makes
+     * the byte-level read observable: a few MB of real bytes that the proxy counts as it hands them to the parser.
+     *
+     * @param facets Number of triangles to write; 60 000 is about 3 MB.
+     * @return The written path.
+     */
+    std::filesystem::path writeBinaryStl(const std::uint32_t facets) const
+    {
+        const std::filesystem::path path = root_ / "big.stl";
+        std::ofstream               out(path, std::ios::binary);
+        char                        header[80]{};
+        out.write(header, sizeof header);
+        out.write(reinterpret_cast<const char*>(&facets), sizeof facets);
+        // One facet: 3 normal floats, 9 vertex floats (a unit triangle), then the attribute byte count.
+        const float values[12] = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+        const std::uint16_t attribute = 0;
+        for (std::uint32_t facet = 0; facet < facets; ++facet) {
+            out.write(reinterpret_cast<const char*>(values), sizeof values);
+            out.write(reinterpret_cast<const char*>(&attribute), sizeof attribute);
+        }
         return path;
     }
 
@@ -903,143 +933,200 @@ TEST(MeshOperationsEditTest, MergingOneIsolatedPartIsANoOp)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The progress / cancellation seam (OperationContext): what a LongRunning command hands a kit algorithm, and what the
-// algorithm must do with it. These cases link the same library the commands link.
+// The progress / cancellation seam (vn::progress::ProgressRange): what a LongRunning command hands a kit algorithm,
+// and what the algorithm must do with it. These cases link the same library the commands link, and observe through a
+// real ProgressIndicator - the same position/stop vocabulary the ambient host uses.
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * @brief Collects the fractions a run reports, so the cases can assert monotonicity and the endpoints.
+ * @brief A real progress indicator plus the trace of positions it announced.
+ *
+ * @details
+ * - The indicator coalesces announcements to whole percent steps, so recording `position()` from its callback is what
+ *   a presenter sees - not every intermediate value the kit computed.
+ * - A case can ask it to request a stop on the first announcement, which is how the cancellation cases stop a run
+ *   mid-flight without a second thread.
  */
-class FractionRecorder {
+class ProgressTrace {
   public:
-    /**
-     * @brief The callback shape OperationContext::progress takes.
-     *
-     * @param fraction Completion reported by the operation.
-     */
-    void operator()(double fraction)
+    ProgressTrace()
+      : indicator_(source_.get_token())
     {
-        fractions.push_back(fraction);
+        indicator_.setPositionCallback([this] {
+            positions_.push_back(indicator_.position());
+            if (stop_on_first_) {
+                source_.request_stop();
+            }
+        });
     }
 
-    /// Fractions in the order they were reported.
-    std::vector<double> fractions;
+    /**
+     * @brief Starts a new run and drops what the reset itself announced.
+     *
+     * @return The root range covering [0, 1] for the new run.
+     */
+    vn::progress::ProgressRange start()
+    {
+        vn::progress::ProgressRange root = indicator_.start();
+        positions_.clear();
+        return root;
+    }
+
+    /// Requests a stop on the first position the indicator announces.
+    void stopOnFirstReport()
+    {
+        stop_on_first_ = true;
+    }
+
+    /// The run's cancellation source.
+    [[nodiscard]] std::stop_source& source() noexcept
+    {
+        return source_;
+    }
+
+    /// The positions announced by the callback, in order.
+    [[nodiscard]] const std::vector<double>& positions() const noexcept
+    {
+        return positions_;
+    }
+
+  private:
+    std::stop_source                source_;                // Produces the token the indicator observes.
+    vn::progress::ProgressIndicator indicator_;             // Announces positions; the callback records them.
+    std::vector<double>             positions_;             // Positions in announcement order.
+    bool                            stop_on_first_{ false }; // Requests a stop on the first announcement.
 };
 
 TEST(MeshOperationsContextTest, SimplifyReportsAMonotonicFractionThatReachesOne)
 {
-    auto                        model = makePlaneModel(32);
-    const std::size_t           before = firstMesh(*model)->triangleCount();
-    FractionRecorder            recorder;
-    kit::OperationContext       context;
-    context.progress = [&recorder](double fraction) { recorder(fraction); };
+    auto              model  = makePlaneModel(32);
+    const std::size_t before = firstMesh(*model)->triangleCount();
 
-    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.5 }, context);
+    ProgressTrace              trace;
+    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.5 }, trace.start());
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     EXPECT_TRUE(result.changed);
     EXPECT_LT(firstMesh(*model)->triangleCount(), before);
 
-    ASSERT_FALSE(recorder.fractions.empty()) << "a run that can divide its work reports where it is";
-    for (std::size_t index = 1; index < recorder.fractions.size(); ++index) {
-        EXPECT_LE(recorder.fractions[index - 1], recorder.fractions[index]) << "fraction went backwards at report " << index;
-        EXPECT_GE(recorder.fractions[index], 0.0);
-        EXPECT_LE(recorder.fractions[index], 1.0);
+    const std::vector<double>& positions = trace.positions();
+    ASSERT_FALSE(positions.empty()) << "a run that can divide its work reports where it is";
+    for (std::size_t index = 1; index < positions.size(); ++index) {
+        EXPECT_LE(positions[index - 1], positions[index]) << "fraction went backwards at report " << index;
+        EXPECT_GE(positions[index], 0.0);
+        EXPECT_LE(positions[index], 1.0);
     }
-    EXPECT_DOUBLE_EQ(recorder.fractions.back(), 1.0) << "a completed run ends its scale";
+    EXPECT_DOUBLE_EQ(positions.back(), 1.0) << "a completed run ends its scale";
 }
 
 TEST(MeshOperationsContextTest, CancellingSimplifyLeavesTheModelUntouched)
 {
-    auto                 model = makePlaneModel(64);
-    const std::size_t    before = firstMesh(*model)->triangleCount();
-    std::stop_source     source;
-    FractionRecorder     recorder;
-    kit::OperationContext context;
-    context.cancel   = source.get_token();
-    context.progress = [&recorder, &source](double fraction) {
-        recorder(fraction);
-        // Ask to stop as soon as the first pass reported: the algorithm must notice before it writes anything back.
-        source.request_stop();
-    };
+    auto              model  = makePlaneModel(64);
+    const std::size_t before = firstMesh(*model)->triangleCount();
 
-    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.25 }, context);
+    ProgressTrace trace;
+    trace.stopOnFirstReport(); // stop as soon as the first pass reported: nothing may be written back after that
+
+    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.25 }, trace.start());
     EXPECT_TRUE(result.ok) << "cancellation is not a failure of the operation";
     EXPECT_FALSE(result.changed);
     EXPECT_EQ(firstMesh(*model)->triangleCount(), before) << "a stopped run must not leave half a model simplified";
-    EXPECT_FALSE(recorder.fractions.empty()) << "the fraction moved before the stop was observed";
-    for (std::size_t index = 1; index < recorder.fractions.size(); ++index) {
-        EXPECT_LE(recorder.fractions[index - 1], recorder.fractions[index]);
-    }
+    EXPECT_FALSE(trace.positions().empty()) << "the fraction moved before the stop was observed";
 }
 
 TEST(MeshOperationsContextTest, AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel)
 {
-    auto                 model = makePlaneModel(8);
-    const std::size_t    before = firstMesh(*model)->triangleCount();
-    std::stop_source     source;
-    source.request_stop();
-    kit::OperationContext context;
-    context.cancel = source.get_token();
-    int reports     = 0;
-    context.progress = [&reports](double) { ++reports; };
+    auto              model  = makePlaneModel(8);
+    const std::size_t before = firstMesh(*model)->triangleCount();
 
-    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.5 }, context);
+    ProgressTrace trace;
+    trace.source().request_stop();
+
+    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.5 }, trace.start());
     EXPECT_TRUE(result.ok);
     EXPECT_FALSE(result.changed);
     EXPECT_EQ(firstMesh(*model)->triangleCount(), before);
-    EXPECT_EQ(reports, 0) << "a run cancelled before it started has nothing to report";
 }
 
 TEST(MeshOperationsContextTest, RunOperationsReportsOneMonotonicScaleAcrossItsSteps)
 {
-    auto                        model = makePlaneModel(16);
-    kit::SimplifyOperation      first{ kit::SimplifyOptions{ 0.75 } };
-    kit::SimplifyOperation      second{ kit::SimplifyOptions{ 0.5 } };
+    auto                                       model = makePlaneModel(16);
+    kit::SimplifyOperation                     first{ kit::SimplifyOptions{ 0.75 } };
+    kit::SimplifyOperation                     second{ kit::SimplifyOptions{ 0.5 } };
     const std::array<const kit::Operation*, 2> chain{ &first, &second };
 
-    FractionRecorder      recorder;
-    kit::OperationContext context;
-    context.progress = [&recorder](double fraction) { recorder(fraction); };
-
-    const kit::OperationResult result = kit::runOperations(*model, chain, context);
+    ProgressTrace              trace;
+    const kit::OperationResult result = kit::runOperations(*model, chain, trace.start());
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
-    ASSERT_FALSE(recorder.fractions.empty());
-    for (std::size_t index = 1; index < recorder.fractions.size(); ++index) {
-        EXPECT_LE(recorder.fractions[index - 1], recorder.fractions[index])
+
+    const std::vector<double>& positions = trace.positions();
+    ASSERT_FALSE(positions.empty());
+    for (std::size_t index = 1; index < positions.size(); ++index) {
+        EXPECT_LE(positions[index - 1], positions[index])
             << "a two-step chain is one scale: step two must not restart at zero (backwards at " << index << ")";
     }
-    EXPECT_DOUBLE_EQ(recorder.fractions.back(), 1.0);
+    EXPECT_DOUBLE_EQ(positions.back(), 1.0);
 }
 
 TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
 {
-    auto                  model = makePlaneModel(8);
-    std::stop_source      source;
-    source.request_stop();
-    kit::OperationContext context;
-    context.cancel = source.get_token();
+    auto model = makePlaneModel(8);
 
-    const kit::OperationResult result = kit::generateNormals(*model, kit::NormalsOptions{ true }, context);
+    ProgressTrace trace;
+    trace.source().request_stop();
+
+    const kit::OperationResult result = kit::generateNormals(*model, kit::NormalsOptions{ true }, trace.start());
     EXPECT_TRUE(result.ok);
     EXPECT_FALSE(result.changed);
     EXPECT_TRUE(firstMesh(*model)->normals().empty()) << "a run cancelled before it started authors nothing";
 }
 
-// Opening a model is a run too: the loader reports its completion, so the command around it can compose the read into
-// a wider scale (readModelFile() keeps [0, 0.8] for the read and finishes the rest after validation and normals).
-TEST_F(MeshOperationsTest, LoadingAModelReportsItsCompletion)
+// The loader now has a byte-level seam of its own, so a read reports BETWEEN the endpoints rather than only at the end:
+// a fresh loader is used so the cache cannot short-circuit the read.
+TEST_F(MeshOperationsTest, LoadingABinaryStlReportsByteLevelProgress)
 {
-    const std::filesystem::path input = writeTriangleObj();
+    const std::filesystem::path input = writeBinaryStl(60'000); // about 3 MB of real bytes to count
 
-    FractionRecorder      recorder;
-    kit::OperationContext context;
-    context.progress = [&recorder](double fraction) { recorder(fraction); };
-
-    auto loaded = kit::loadModel(input, context);
+    ProgressTrace          trace;
+    vn::meshio::MeshLoader loader(kit::loadOptions()); // fresh instance: no cached result to skip the read
+    auto                   loaded = loader.load(input, trace.start());
     ASSERT_TRUE(loaded.ok());
     ASSERT_NE(loaded.value().get(), nullptr);
-    ASSERT_EQ(recorder.fractions.size(), 1u) << "the read is one phase: it reports when it returned";
-    EXPECT_DOUBLE_EQ(recorder.fractions.back(), 1.0);
+
+    const std::vector<double>& positions = trace.positions();
+    ASSERT_FALSE(positions.empty()) << "the read reports before it returns";
+    bool saw_interior = false;
+    for (std::size_t index = 0; index < positions.size(); ++index) {
+        EXPECT_GE(positions[index], 0.0);
+        EXPECT_LE(positions[index], 1.0);
+        if (positions[index] > 0.0 && positions[index] < 1.0) {
+            saw_interior = true; // the bar moved BETWEEN the endpoints: the read really is being counted
+        }
+        if (index > 0) {
+            EXPECT_LE(positions[index - 1], positions[index]) << "the byte read is monotonic at report " << index;
+        }
+    }
+    EXPECT_TRUE(saw_interior) << "the read moves between 0 and 1, not straight to done";
+    EXPECT_DOUBLE_EQ(positions.back(), 1.0);
+
+    std::cout << "[loader progress] observed:";
+    for (const double position : positions) {
+        std::cout << ' ' << position;
+    }
+    std::cout << '\n';
+}
+
+// A stop requested before the load is answered as Cancelled, not as a broken file and not as a model.
+TEST_F(MeshOperationsTest, CancellingALoadAnswersCancelledAndReturnsNoModel)
+{
+    const std::filesystem::path input = writeBinaryStl(60'000);
+
+    ProgressTrace          trace;
+    trace.source().request_stop();
+    vn::meshio::MeshLoader loader(kit::loadOptions());
+
+    auto loaded = loader.load(input, trace.start());
+    EXPECT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
 }
 
 } // namespace

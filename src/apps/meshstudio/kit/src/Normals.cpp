@@ -1,9 +1,11 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 #include <vine/models/TriangleMesh.hpp>
+#include <vine/progress/ProgressScope.hpp>
 
 #include "OperationDetail.hpp"
 
@@ -106,7 +108,7 @@ void smoothNormals(vn::models::Mesh& mesh)
     mesh.setNormals(std::move(normals));
 }
 
-OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options, const OperationContext& context)
+OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options, vn::progress::ProgressRange progress)
 {
     OperationResult result;
     if (model.meshes().empty()) {
@@ -128,6 +130,9 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
         }
     }
 
+    // One stage, one step per mesh with faces; the local length is that count, so no fraction is computed by hand.
+    vn::progress::ProgressScope scope(std::move(progress), {}, items > 0u ? static_cast<double>(items) : 1.0);
+
     std::size_t authored  = 0;
     bool        cancelled = false;
     for (vn::models::Model::Entry& entry : entries) {
@@ -135,7 +140,7 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
         if (mesh == nullptr || mesh->triangleCount() == 0u) {
             continue; // A point cloud, or a mesh without faces, has no normal to author.
         }
-        if (context.isCancelled()) {
+        if (scope.isCancelled()) {
             cancelled = true;
             break;
         }
@@ -146,7 +151,7 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
             entry.mesh = detail::flatNormalMesh(*mesh);
         }
         ++authored;
-        context.report(items == 0 ? 1.0 : static_cast<double>(authored) / static_cast<double>(items));
+        scope.next(1.0);
     }
 
     // Flat mode replaced the entries, so what was authored has to be written back even when the run stopped early -
@@ -173,7 +178,7 @@ OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& 
 
 OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options)
 {
-    return generateNormals(model, options, OperationContext{});
+    return generateNormals(model, options, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit

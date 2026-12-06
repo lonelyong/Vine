@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <span>
+#include <utility>
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
@@ -11,6 +12,8 @@
 #include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/math/Vector3.hpp>
+#include <vine/progress/ProgressRange.hpp>
+#include <vine/progress/ProgressScope.hpp>
 #include <meshstudio/kit/Operations.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
@@ -105,38 +108,42 @@ struct ModelFileRead {
  * - 读取规则只有这一处：`load` 而不是摊平的 `loadMerged`（节点变换、多部件、每部件材质要留下来），没有三角面的
  *   模型不接受，缺法线的网格补平滑法线。
  * - 它不知道文档、视图或命令：读文件是它唯一的活儿，失败时用 `reason` 说明。
- * - `context` 让一次打开成为可观察、可放弃的运行：加载器的读数占 `[0, 0.8]`，校验后到 `0.9`，补法线后到 `1.0`；
- *   token 在读取前后各看一次 —— `MeshLoader` 读到一半无法打断，所以取消在解析结束后生效（结果被丢弃）。
+ * - `progress` 让一次打开成为可观察、可放弃的运行：本函数开一个 `ProgressScope`，加载器（含字节级读取）占前
+ *   `0.9`，校验与补法线占最后 `0.1`（函数返回时关）。取消走同一个 range 的 `isCancelled()` —— 加载器现在读到
+ *   一半也能被打断，并回答 `IoError::Cancelled`。
  *
- * @param path    要读的文件路径。
- * @param context 本次运行的进度与取消。
+ * @param path     要读的文件路径。
+ * @param progress 本次运行在调用者刻度上占的那一段（按值传入、被消费）；空 = 不观察。
  * @return 模型与文档身份，或说明为什么没有模型的句子；不会返回一个“半个模型”。
  */
-inline ModelFileRead readModelFile(const std::filesystem::path& path, const kit::OperationContext& context)
+inline ModelFileRead readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
     ModelFileRead read;
     if (path.empty()) {
         read.reason = vn::String(u8"no file was named");
         return read;
     }
-    if (context.isCancelled()) {
+
+    // 一张刻度两段：加载器（读取 + 建模）拥有前 0.9，校验与补法线拥有最后 0.1，最后一段在函数返回时关。
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
         read.reason = vn::String(u8"the operation was cancelled");
         return read;
     }
 
-    kit::OperationContext loader_context;
-    loader_context.cancel = context.cancel;
-    if (context.progress) {
-        loader_context.progress = [outer = context.progress](double fraction) { outer(fraction * 0.8); };
-    }
-
-    auto loaded = kit::loadModel(path, loader_context);
+    auto loaded = kit::loadModel(path, scope.next(0.9));
     if (!loaded) {
+        if (loaded.error() == vn::io::IoError::Cancelled) {
+            read.reason = vn::String(u8"the operation was cancelled");
+            return read;
+        }
         read.reason = vn::String(u8"could not read ") + kit::pathText(path) + vn::String(u8" (") +
                       vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")");
         return read;
     }
     auto model = loaded.take();
+
+    vn::progress::ProgressScope tail(scope.next(0.1), {}, 1.0);
 
     // 查看器只画三角网格：一个都没有的模型（点云、纯 b-rep）不接受 —— 与以前"不是三角网格就拒"同一条规矩。
     std::size_t triangle_entries = 0;
@@ -149,11 +156,10 @@ inline ModelFileRead readModelFile(const std::filesystem::path& path, const kit:
         read.reason = kit::pathText(path) + vn::String(u8" holds no triangle mesh");
         return read;
     }
-    context.report(0.9);
 
     // The stop request is honoured before the last phase: authoring normals over a model the caller will discard is
     // work nobody asked for.
-    if (context.isCancelled()) {
+    if (scope.isCancelled()) {
         read.reason = vn::String(u8"the operation was cancelled");
         return read;
     }
@@ -166,7 +172,6 @@ inline ModelFileRead readModelFile(const std::filesystem::path& path, const kit:
     read.source.scheme  = u8"file";
     read.source.address = vn::String(path.u8string());
     read.model          = std::move(model);
-    context.report(1.0);
     return read;
 }
 
@@ -178,7 +183,7 @@ inline ModelFileRead readModelFile(const std::filesystem::path& path, const kit:
  */
 inline ModelFileRead readModelFile(const std::filesystem::path& path)
 {
-    return readModelFile(path, kit::OperationContext{});
+    return readModelFile(path, vn::progress::ProgressRange{});
 }
 
 /**

@@ -72,7 +72,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 ### 2.7 The base layer stays dependency-free (`G2`, `G5`)
 
 - What it is: the library links `vn::Global` only, and the header does not include Core, Qt or appfw.
-- Why: a loader or a kernel reports progress without dragging in a framework; appfw's `ProgressHost` supplies the registry, labels and signal on top (`appfw-progress.md` 2.1).
+- Why: a loader or a kernel reports progress without dragging in a framework; appfw's `ProgressHost` supplies the registry, labels and signal on top (`appfw-progress.md` 2.1). The loaders and a product kit are real consumers today: `meshio::MeshLoader` takes a `ProgressRange` on each entry (an assimp IO proxy reports byte-level read progress and a progress handler aborts the parse), and meshstudio's kit takes one on `simplify`, `generateNormals`, `runOperations` and `convert`.
 - Boundary: the only seam toward presentation is `setPositionCallback(std::function<void()>)`; appfw turns that one call into its change signal.
 
 ### 2.8 The hidden root scope exists to mint the first range (`G1`, `G8`)
@@ -177,6 +177,20 @@ A long-running operation has to answer two questions while it runs: "how far alo
 These accessors are part of the stage's public vocabulary even where the app does not read them today: a stage's
 identity and its geometry are facts of the stage, and a presenter that draws sub-stages (a nested breadcrumb, a
 per-stage bar) is a consumer the type should already answer.
+
+### 4.4 How a caller carves a portion and passes it down
+
+A caller that owns a visit does not hand a `ProgressScope` to the next layer: it takes its own root range
+(`ProgressIndicator::start()`, or `appfw::OperationProgress::range()` for a command) and carves the portion with
+`scope.next(share)`. The callee opens its OWN `ProgressScope` from that range and decides how its work divides it, so
+the caller states only how much of its scale the call owns and the callee states where inside its own work it is -
+`G1`/`G4`, and it is why a `ProgressRange` appears in a public signature where a `ProgressScope` would not.
+
+`meshio::MeshLoader` and meshstudio's kit are the reference consumers: `readModelFile()` carves `0.9` for the loader
+and `0.1` for validation plus normal authoring; `MeshLoader` carves `kReadShare` for the byte read (through its
+assimp IO proxy) and the rest for the model build; `runOperations` carves one step per configured operation. An
+empty range is handed down when nothing observes the run, and every scope built from it is inert - the callee keeps
+one code path (`C3`, `N3`).
 
 ## 5. Constraints, Requirements and Invariants
 

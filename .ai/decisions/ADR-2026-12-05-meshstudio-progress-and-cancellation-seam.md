@@ -80,3 +80,24 @@ designed, and it must not become a second `appfw::ProgressHost`)*.
 - The command takes `CommandExecutionContext::progress()` (an `OperationProgress` surface), not
   `ProgressHost::current()`. The surface is inert when the run is unobserved and always names the execution's own
   host, so a background task reports into its own host while the bar keeps the foreground task. Plugin ABI 21u.
+
+## Correction (2026-12-06) — the seam is one `vn::progress::ProgressRange`
+
+- Two facts overturned Option A's `OperationContext`. First, `base-progress.md` 2.7 does not answer the question the
+  original ADR assumed: the progress module is dependency-free and NAMES a loader or a kernel as its consumer, so the
+  kit gaining the `vn::progress` edge is the intended direction, not the `G8`/`G10` cost Option C claimed. Second,
+  the kit already carried FOUR hand-written "slice a fraction into a band" helpers - the band lambda in
+  `runOperations`, the `[0.1, 0.9]` lambda in `convert`, `readModelFile`'s `fraction * 0.8`, and `runOnWorker`'s
+  monotonic clamp - each a second answer to what `ProgressScope::next()` already owns (`G1`, `G6`).
+- So the run-scoped seam is now a `vn::progress::ProgressRange` passed by value and consumed by the call: the caller
+  carves a portion (`scope.next(share)` or `OperationProgress::range()`) and the callee opens its own
+  `ProgressScope` to decide its internal phases. Cancellation rides the same range (`isCancelled()` is the
+  execution's own stop source), so nothing else is passed beside it. `OperationContext` is deleted;
+  `Operation::apply(Model&, ProgressRange)` is the overridable and every free entry keeps a two-argument convenience
+  overload that forwards an empty range.
+- `MeshLoader` grew the seam this ADR's trigger named: an assimp `IOSystem` proxy counts read bytes against the main
+  file's size (`kReadShare`), a `ProgressHandler` aborts on the range's cancellation (answering the new
+  `IoError::Cancelled`), and the model build reports per mesh. `MESHSTUDIO_KIT_ABI_VERSION` moves 2→3.
+- Rejected again: `ProgressIndicator&` / `ProgressScope&` in a public signature (an indicator owns a scale; a scope
+  pushes the phase split back onto the caller) and any second progress vocabulary (a `std::function`, a bespoke
+  sink, a return-value callback). `export` stays non-`LongRunning` until meshio's exporter grows its own seam.

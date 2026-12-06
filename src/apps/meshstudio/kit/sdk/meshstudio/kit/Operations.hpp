@@ -16,6 +16,7 @@
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 #include "Operation.hpp"
 
@@ -166,25 +167,16 @@ MESHSTUDIO_KIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name)
  * @details
  * - The one loader the product uses: `MeshLoader::load()` with scaling disabled, so a read never rewrites
  *   a coordinate. The opened document and the headless `convert` command both go through here.
- * - `context` observes the two phases a load has: the read is a single fused call inside `MeshLoader`, so the report
- *   is phase-level (the read returned, at the scale's end) rather than per chunk. The loader cannot be interrupted,
- *   so this function does not poll the token itself: a caller that must stop checks it before the call and again
- *   after the read returns, and discards the result - the meshstudio plugin's `readModelFile()` does that and
- *   composes this scale into a wider one (`0 … 0.8`), finishing it after validation and normal authoring.
+ * - The read's progress is the loader's OWN: `MeshLoader` reports byte-level progress and honours cancellation
+ *   through the same `ProgressRange`, so this function passes @p progress straight through and adds nothing - the
+ *   first real read progress appears here because the loader now has the seam.
  *
- * @param input   File to read; its extension selects the format.
- * @param context Progress and cancellation of this run.
- * @return The model, owned by the caller, or the failure class (see `MeshLoader::load`).
+ * @param input    File to read; its extension selects the format.
+ * @param progress Where this read reports on the caller's scale, consumed; empty = unobserved.
+ * @return The model, owned by the caller, or the failure class (see `MeshLoader::load`; `Cancelled` when the caller
+ *         asked to stop).
  */
-MESHSTUDIO_KIT_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input, const OperationContext& context);
-
-/**
- * @brief Reads a mesh file with no progress reporting and no cancellation.
- *
- * @param input File to read; its extension selects the format.
- * @return The model, owned by the caller, or the failure class (see `MeshLoader::load`).
- */
-MESHSTUDIO_KIT_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input);
+MESHSTUDIO_KIT_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
 
 /**
  * @brief Writes an in-memory model to a file in the chosen format.
@@ -245,23 +237,23 @@ MESHSTUDIO_KIT_API void smoothNormals(vn::models::Mesh& mesh);
  * - A mesh the grid cannot reduce without destroying it is left untouched, and the model is not marked changed
  *   when nothing at all was reduced: a caller then has nothing to announce.
  * - Progress is reported per mesh, weighted by its triangle count, and per pass within a mesh (each resolution
- *   measurement, the clustering and the rebuild); `context.cancel` is polled between those passes. A cancelled run
- *   returns `ok` with `changed == false` and leaves the model EXACTLY as it was - the entries are only written back
- *   when the whole run completed, so "stop" can never leave half a model simplified.
+ *   measurement, the clustering and the rebuild); the run's cancellation is polled between those passes. A cancelled
+ *   run returns `ok` with `changed == false` and leaves the model EXACTLY as it was - the entries are only written
+ *   back when the whole run completed, so "stop" can never leave half a model simplified.
  *
- * @param model   Model to transform in place; borrowed for the call.
- * @param options Target triangle ratio, in (0, 1].
- * @param context Progress and cancellation of this run.
+ * @param model    Model to transform in place; borrowed for the call.
+ * @param options  Target triangle ratio, in (0, 1].
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
  * @return `ok` with `changed` telling whether any mesh was reduced; `ok == false` with a diagnostic otherwise. A
  *         cancelled run reports `ok == true`, `changed == false` and a message saying so - cancellation is not a
- *         failure of the operation (`OperationContext`).
+ *         failure of the operation.
  */
-MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options, const OperationContext& context);
+MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options, vn::progress::ProgressRange progress);
 
 /**
  * @brief Simplifies a model with no progress reporting and no cancellation.
  *
- * Same as the context-taking overload with a default-constructed context.
+ * Same as the range-taking overload with an empty range.
  *
  * @param model   Model to transform; borrowed for the call.
  * @param options Target triangle ratio, in (0, 1].
@@ -279,16 +271,16 @@ MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const Simp
  *   carry two face normals. That is a geometry change (more vertices, no indices), and it is what makes the
  *   faces visibly flat.
  * - A model with no mesh stating faces is a genuine refusal, not an empty success: there is nothing to author.
- * - Progress is reported per mesh (one item per mesh with faces); `context.cancel` is polled between meshes. A run
+ * - Progress is reported per mesh (one item per mesh with faces); cancellation is polled between meshes. A run
  *   cancelled part-way keeps the meshes it already authored - each is internally consistent, and the entries it did
  *   not reach are untouched - so the model is always a valid mesh set, never a half-written one.
  *
- * @param model   Model to transform in place; borrowed for the call.
- * @param options Smoothing choice.
- * @param context Progress and cancellation of this run.
+ * @param model    Model to transform in place; borrowed for the call.
+ * @param options  Smoothing choice.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
  * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
  */
-MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options, const OperationContext& context);
+MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options, vn::progress::ProgressRange progress);
 
 /**
  * @brief Authors normals with no progress reporting and no cancellation.
@@ -403,19 +395,20 @@ MESHSTUDIO_KIT_API MergeResult mergeNodes(vn::models::Model& model, std::span<co
  * - `changed` is the logical or of the steps that ran, so a chain whose later step fails still reports that an
  *   earlier one modified the model.
  * - An empty list is an unchanged success. A null pointer in @p operations is refused before it is called.
- * - The context is SHARED out as one scale: step `i` of `n` reports into `[i/n, (i+1)/n]`, so the composite fraction
- *   stays monotonic. The cancel token is passed to every step unchanged, and a cancelled step stops the chain with
- *   that step's result (its `changed == false`; earlier steps' changes stay, because they already happened).
+ * - The range is SHARED out as one scale: step `i` of `n` reports into `[i/n, (i+1)/n]`, so the composite fraction
+ *   stays monotonic. Each step is handed its own sub-range carved from it, and the cancellation of the run is observed
+ *   before the next step; a cancelled step stops the chain with that step's result (its `changed == false`; earlier
+ *   steps' changes stay, because they already happened).
  * - Like every function here it does not broadcast: the caller that owns a document decides when to announce the
  *   summed change, once.
  *
  * @param model      Model to transform; borrowed for the call.
  * @param operations Operations to apply, in order; borrowed, and each pointer stays valid for the call.
- * @param context    Progress and cancellation of the whole chain.
+ * @param progress   Portion of the caller's scale this chain reports into, consumed; empty = unobserved.
  * @return The summed result; `ok == false` with the failing step's name in `message` when a step refused.
  */
 MESHSTUDIO_KIT_API OperationResult
-runOperations(vn::models::Model& model, std::span<const Operation* const> operations, const OperationContext& context);
+runOperations(vn::models::Model& model, std::span<const Operation* const> operations, vn::progress::ProgressRange progress);
 
 /**
  * @brief Applies operations to a model in order with no progress reporting and no cancellation.
@@ -436,15 +429,15 @@ MESHSTUDIO_KIT_API OperationResult runOperations(vn::models::Model& model, std::
  *   conversion has one implementation and the batch path is not a second algorithm.
  * - The processing steps run in a fixed order - simplify, then normals - because authoring normals against the
  *   triangles that survive is the only order that describes the written file.
- * - The run's progress is a three-band scale: the load is not observed and the bar sits at 0 until it is done, the
- *   processing chain reports in [0.1, 0.9], and the export completes the scale. The token is passed into the
- *   processing chain; a cancelled chain stops before the export.
+ * - The run's progress is a three-band scale: the load owns `[0, 0.1]`, the processing chain owns `[0.1, 0.9]` and
+ *   the export owns the last `[0.9, 1.0]`, closed after the write returns. Cancellation is observed through the same
+ *   range, so a stopped chain stops before the export.
  *
- * @param options Input, output, format, encoding and the optional processing steps.
- * @param context Progress and cancellation of this run.
+ * @param options  Input, output, format, encoding and the optional processing steps.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
  * @return `ok` on success; otherwise the diagnostic naming what failed.
  */
-MESHSTUDIO_KIT_API OperationResult convert(const ConvertOptions& options, const OperationContext& context);
+MESHSTUDIO_KIT_API OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRange progress);
 
 /**
  * @brief The headless conversion with no progress reporting and no cancellation.

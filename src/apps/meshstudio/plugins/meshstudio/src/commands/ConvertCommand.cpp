@@ -2,6 +2,7 @@
 
 #include <filesystem>
 
+#include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
@@ -127,8 +128,10 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
             options.normals        = normals_options;
         }
     }
-
-    const kit::OperationResult result = kit::convert(options);
+    // The conversion reports through this execution's scale when it has one; not LongRunning today, so the surface is
+    // inert and the kit call runs unobserved - the same one code path either way.
+    const vn::appfw::OperationProgress progress = context->progress();
+    const kit::OperationResult         result   = kit::convert(options, progress.range());
     if (!result.ok) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
     }

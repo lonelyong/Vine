@@ -79,9 +79,8 @@ vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw
 
     // The read is the slow half and it touches no document: run it on a worker so the bar paints and Cancel can be
     // clicked, and create the document back on the application thread (WorkerProgress.hpp / meshstudio.md 2.17). The
-    // loader cannot be interrupted, so a stop lands when the read returns - the result is then discarded.
+    // loader now reports byte-level progress and can be interrupted, so the read stage answers Cancelled mid-parse.
     vn::appfw::OperationProgress progress = context->progress();
-    const std::stop_token        cancel   = context->stopToken();
 
     // ONE scale for the whole open, in two stages: the read owns the worker stage, the install below owns the rest.
     // Without the second band the run hit 100 % when the bytes were parsed and then sat there while this thread built
@@ -91,8 +90,8 @@ vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw
 
     ModelFileRead read;
     try {
-        read = co_await runOnWorker(progress, std::move(read_stage), stage_label, cancel, [path](const kit::OperationContext& operation_context) {
-            return readModelFile(path, operation_context);
+        read = co_await runOnWorker(progress, std::move(read_stage), stage_label, [path](vn::progress::ProgressRange read_progress) {
+            return readModelFile(path, std::move(read_progress));
         });
     }
     catch (const std::exception& e) {

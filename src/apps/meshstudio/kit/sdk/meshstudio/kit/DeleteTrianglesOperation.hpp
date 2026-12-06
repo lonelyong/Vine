@@ -55,7 +55,7 @@ class MESHSTUDIO_KIT_API DeleteTrianglesOperation final : public Operation
      *                the token the caller will read back, and the work any function does with it.
      * @return What the operation produced.
      */
-    OperationResult apply(vn::models::Model& model, const OperationContext& context) const override;
+    OperationResult apply(vn::models::Model& model, vn::progress::ProgressRange progress) const override;
 
   private:
     std::vector<TriangleRef> triangles_;

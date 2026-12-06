@@ -33,6 +33,7 @@ enum class IoError : std::uint8_t
     Closed,           // The stream or handle is already closed.
     OutOfRange,       // An offset or seek position is out of range.
     CapacityExceeded, // The operation would exceed a capacity limit.
+    Cancelled,        // The caller asked the long-running operation to stop.
 };
 
 /**
@@ -59,6 +60,7 @@ inline const char* ioErrorName(IoError error) noexcept
     case IoError::Closed: return "Closed";
     case IoError::OutOfRange: return "OutOfRange";
     case IoError::CapacityExceeded: return "CapacityExceeded";
+    case IoError::Cancelled: return "Cancelled";
     }
     return "Unknown";
 }

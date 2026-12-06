@@ -77,10 +77,9 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     // The body runs OFF the application thread: this command is LongRunning, and a synchronous algorithm on the
     // application thread would block the event loop, so the bar could not paint and the cancel button could not be
     // clicked (appfw-command-manager.md 2.9). The manager hands this execution its progress surface (inert when the
-    // run is unobserved); one shared bridge (runOnWorker) turns the kit's fraction into one stage of the scale and
-    // hands over the chain's cancel token.
+    // run is unobserved); one shared bridge (runOnWorker) hands the kit call the worker stage of the scale, whose
+    // range also carries the cancellation.
     vn::appfw::OperationProgress progress    = context->progress();
-    const std::stop_token        cancel      = context->stopToken();
     const vn::String             stage_label = vn::appfw::translate("meshstudio", "Simplifying");
 
     // ONE scale, in two stages: the algorithm owns the worker stage and the announcement below (which rebuilds the
@@ -90,8 +89,8 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
 
     kit::OperationResult result;
     try {
-        result = co_await runOnWorker(progress, std::move(compute_stage), stage_label, cancel, [model, options](const kit::OperationContext& operation_context) {
-            return kit::simplify(*model, options, operation_context);
+        result = co_await runOnWorker(progress, std::move(compute_stage), stage_label, [model, options](vn::progress::ProgressRange compute_progress) {
+            return kit::simplify(*model, options, std::move(compute_progress));
         });
     }
     catch (const std::exception& e) {

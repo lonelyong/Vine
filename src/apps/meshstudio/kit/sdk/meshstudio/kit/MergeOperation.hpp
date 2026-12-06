@@ -80,7 +80,7 @@ class MESHSTUDIO_KIT_API MergeOperation final : public Operation
      *                the token the caller will read back, and the work any function does with it.
      * @return What the operation produced; the merged node's index is not reported.
      */
-    OperationResult apply(vn::models::Model& model, const OperationContext& context) const override;
+    OperationResult apply(vn::models::Model& model, vn::progress::ProgressRange progress) const override;
 
   private:
     MergeOptions               options_{};

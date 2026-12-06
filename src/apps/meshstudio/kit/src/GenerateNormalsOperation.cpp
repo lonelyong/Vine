@@ -1,5 +1,7 @@
 #include <meshstudio/kit/GenerateNormalsOperation.hpp>
 
+#include <utility>
+
 namespace meshstudio::kit
 {
 
@@ -13,9 +15,9 @@ vn::String GenerateNormalsOperation::name() const
     return vn::String(u8"generate_normals");
 }
 
-OperationResult GenerateNormalsOperation::apply(vn::models::Model& model, const OperationContext& context) const
+OperationResult GenerateNormalsOperation::apply(vn::models::Model& model, vn::progress::ProgressRange progress) const
 {
-    return generateNormals(model, options_, context);
+    return generateNormals(model, options_, std::move(progress));
 }
 
 } // namespace meshstudio::kit

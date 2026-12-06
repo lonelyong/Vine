@@ -18,7 +18,7 @@ vn::String MergeOperation::name() const
     return vn::String(u8"merge");
 }
 
-OperationResult MergeOperation::apply(vn::models::Model& model, const OperationContext&) const
+OperationResult MergeOperation::apply(vn::models::Model& model, vn::progress::ProgressRange) const
 {
     return mergeNodes(model, roots_, options_).result;
 }

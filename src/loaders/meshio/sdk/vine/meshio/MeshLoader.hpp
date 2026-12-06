@@ -14,6 +14,7 @@
 #include <vine/models/Model.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
+#include <vine/progress/ProgressRange.hpp>
 #include <vine/runtime/InMemoryCache.hpp>
 
 #include "MeshFormat.hpp"
@@ -159,13 +160,20 @@ class VN_MESHIO_API MeshLoader {
      * @details
      * - It is the entry to use when the file refers to OTHER files: they are resolved relative to @p file_path (an OBJ
      *   and the .mtl beside it), which a memory image cannot do.
-     * - The result is cached by CONTENT, so an edited file is parsed again and an unchanged one is not.
+     * - The result is cached by CONTENT, so an edited file is parsed again and an unchanged one is not. A cache HIT
+     *   reads nothing, so it reports @p portion as complete at once - the bar jumps to that segment's end, which is
+     *   the honest answer for work that did not happen.
+     * - The read is reported BYTE-level: an assimp IO proxy counts the bytes read against the main file's size.
+     *   assimp interleaves reading and parsing, so the split between the two is a stated share (`kReadShare`), not a
+     *   measurement.
      *
      * @param file_path The model file path; its extension selects the format.
+     * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The model, or the failure class: Unsupported when the extension names no format, NotFound when the file
-     *         is not there, IoFailure when it cannot be read, InvalidData when it cannot be parsed.
+     *         is not there, IoFailure when it cannot be read, InvalidData when it cannot be parsed, Cancelled when the
+     *         caller asked to stop.
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Model>> load(const std::filesystem::path& file_path);
+    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Model>> load(const std::filesystem::path& file_path, vn::progress::ProgressRange portion = {});
 
     /**
      * @brief Loads a whole model from a stream, keeping its structure.
@@ -177,14 +185,15 @@ class VN_MESHIO_API MeshLoader {
      * @note The bytes are keyed by content, not by @p hint: the same content parsed under a different hint after a
      *       successful load answers the first result.
      *
-     * @param in   The stream to read; it is read to its end.
-     * @param hint The format to parse as, because a stream carries no file name to infer it from. MeshFormat::Unknown
-     *             lets the parser guess from the content, which only works for a format it can recognise without a
-     *             name; state it when the source knows it.
+     * @param in      The stream to read; it is read to its end.
+     * @param hint    The format to parse as, because a stream carries no file name to infer it from. MeshFormat::Unknown
+     *                lets the parser guess from the content, which only works for a format it can recognise without a
+     *                name; state it when the source knows it.
+     * @param portion Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The model, or the failure class: IoFailure when the stream breaks, InvalidData when the bytes cannot be
-     *         parsed.
+     *         parsed, Cancelled when the caller asked to stop.
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Model>> load(std::istream& in, MeshFormat hint = MeshFormat::Unknown);
+    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Model>> load(std::istream& in, MeshFormat hint = MeshFormat::Unknown, vn::progress::ProgressRange portion = {});
 
     /**
      * @brief Loads a mesh model from a file as one flattened mesh.
@@ -204,9 +213,10 @@ class VN_MESHIO_API MeshLoader {
      *   one concrete type behind the Mesh handle.
      *
      * @param file_path The model file path; its extension selects the format.
+     * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The loaded mesh, or the failure class (see the model entry).
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMerged(const std::filesystem::path& file_path);
+    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMerged(const std::filesystem::path& file_path, vn::progress::ProgressRange portion = {});
 
     /**
      * @brief Loads a mesh model from a stream as one flattened mesh.
@@ -214,30 +224,33 @@ class VN_MESHIO_API MeshLoader {
      * The stream entry of loadMerged(): the stream is drained, the bytes are cached, and the result is one
      * TriangleMesh with the node transforms applied.
      *
-     * @param in   The stream to read; it is read to its end.
-     * @param hint The format to parse as (see the model entry); required for a format the parser cannot guess.
+     * @param in      The stream to read; it is read to its end.
+     * @param hint    The format to parse as (see the model entry); required for a format the parser cannot guess.
+     * @param portion Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The loaded mesh, or the failure class (see the model entry).
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMerged(std::istream& in, MeshFormat hint = MeshFormat::Unknown);
+    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMerged(std::istream& in, MeshFormat hint = MeshFormat::Unknown, vn::progress::ProgressRange portion = {});
 
   private:
     /**
      * @brief Parses a model out of bytes already in memory, sharing the cache with the path entry.
      *
-     * @param bytes The bytes of the model; they stay alive for the duration of the call.
-     * @param hint The format to parse as; Unknown lets the parser guess.
+     * @param bytes   The bytes of the model; they stay alive for the duration of the call.
+     * @param hint    The format to parse as; Unknown lets the parser guess.
+     * @param portion Where the parse and build report on the caller's scale, consumed by the call.
      * @return The model, or the failure class.
      */
-    vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadBytes(std::vector<unsigned char>& bytes, MeshFormat hint);
+    vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion);
 
     /**
      * @brief Parses a flattened mesh out of bytes already in memory, sharing the cache with the path entry.
      *
-     * @param bytes The bytes of the model; they stay alive for the duration of the call.
-     * @param hint The format to parse as; Unknown lets the parser guess.
+     * @param bytes   The bytes of the model; they stay alive for the duration of the call.
+     * @param hint    The format to parse as; Unknown lets the parser guess.
+     * @param portion Where the parse and build report on the caller's scale, consumed by the call.
      * @return The loaded mesh, or the failure class.
      */
-    vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMergedBytes(std::vector<unsigned char>& bytes, MeshFormat hint);
+    vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMergedBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion);
 
     /**
      * @brief Caches a built model under its content fingerprint and hands it to the caller.

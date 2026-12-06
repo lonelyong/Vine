@@ -9,9 +9,11 @@
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <vine/models/TriangleMesh.hpp>
+#include <vine/progress/ProgressScope.hpp>
 
 #include "OperationDetail.hpp"
 
@@ -338,7 +340,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> buildClusteredMesh(const vn::
 
 } // namespace detail
 
-OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options, const OperationContext& context)
+OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options, vn::progress::ProgressRange progress)
 {
     OperationResult result;
     if (!(options.ratio > 0.0) || options.ratio > 1.0) {
@@ -352,8 +354,7 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
 
     // The run's work: a mesh the ratio leaves untouched is no work at all, and a mesh that IS processed costs its
     // triangles once per pass - up to three resolution measurements, the clustering and the rebuild. The weights make
-    // the fraction follow the actual cost (a big mesh moves the bar more than a small one), and the final report()
-    // corrects the difference when fewer candidates were measured than the estimate assumed.
+    // the fraction follow the actual cost (a big mesh moves the bar more than a small one).
     constexpr std::size_t kPassesPerMesh = 5;
     std::size_t           total_work     = 0;
     for (const vn::models::Model::Entry& entry : entries) {
@@ -371,13 +372,10 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
         }
     }
 
-    std::size_t work_done = 0;
-    const auto  advance   = [&context, &work_done, total_work](std::size_t units) {
-        work_done += units;
-        if (total_work > 0u) {
-            context.report(std::min(1.0, static_cast<double>(work_done) / static_cast<double>(total_work)));
-        }
-    };
+    // One stage over the whole run, whose local length is the measured work: a unit is one triangle of one pass, so a
+    // big mesh moves the bar more than a small one and no fraction is computed by hand here.
+    vn::progress::ProgressScope scope(std::move(progress), {}, total_work > 0u ? static_cast<double>(total_work) : 1.0);
+    const auto                  advance = [&scope](std::size_t units) { scope.next(static_cast<double>(units)); };
 
     std::size_t reduced   = 0;
     bool        cancelled = false;
@@ -395,16 +393,16 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
         if (target >= triangles) {
             continue; // Nothing to remove from this mesh.
         }
-        if (context.isCancelled()) {
+        if (scope.isCancelled()) {
             cancelled = true;
             break;
         }
 
         // Each measurement, the clustering and the rebuild are one pass; the callback is where the run observes both
         // the fraction and the stop request, so a huge mesh does not run to its end after the user pressed Cancel.
-        const auto measured  = [&advance, &context, triangles] {
+        const auto measured = [&advance, &scope, triangles] {
             advance(triangles);
-            return !context.isCancelled();
+            return !scope.isCancelled();
         };
         const std::optional<std::size_t> resolution = detail::chooseResolution(*mesh, std::max<std::size_t>(target, 1u), measured);
         if (!resolution.has_value()) {
@@ -415,7 +413,7 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
         const detail::ClusterGrid grid      = detail::makeGrid(*mesh, *resolution);
         detail::ClusteredMesh     clustered = detail::clusterTriangles(*mesh, detail::assignClusters(*mesh, grid));
         advance(triangles);
-        if (context.isCancelled()) {
+        if (scope.isCancelled()) {
             cancelled = true;
             break;
         }
@@ -425,7 +423,7 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
 
         entry.mesh = detail::buildClusteredMesh(*mesh, std::move(clustered));
         advance(triangles);
-        if (context.isCancelled()) {
+        if (scope.isCancelled()) {
             cancelled = true;
             break;
         }
@@ -449,14 +447,13 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
     }
 
     model.setMeshes(std::move(entries));
-    context.report(1.0);
     result.ok = true;
     return result;
 }
 
 OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options)
 {
-    return simplify(model, options, OperationContext{});
+    return simplify(model, options, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit

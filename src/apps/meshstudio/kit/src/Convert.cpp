@@ -1,7 +1,10 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include <memory>
+#include <utility>
 #include <vector>
+
+#include <vine/progress/ProgressScope.hpp>
 
 #include <meshstudio/kit/GenerateNormalsOperation.hpp>
 #include <meshstudio/kit/SimplifyOperation.hpp>
@@ -9,7 +12,7 @@
 namespace meshstudio::kit
 {
 
-OperationResult convert(const ConvertOptions& options, const OperationContext& context)
+OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRange progress)
 {
     OperationResult result;
     if (options.input.empty() || options.output.empty()) {
@@ -27,21 +30,25 @@ OperationResult convert(const ConvertOptions& options, const OperationContext& c
         return result;
     }
 
-    auto loaded = loadModel(options.input);
+    // The run is ONE scale in three bands: the load owns [0, 0.1] and reports REAL byte-level progress inside it, the
+    // processing chain owns [0.1, 0.9], and the export owns the last [0.9, 1.0] - closed only after the write returned,
+    // so a bar that reaches 100 % while bytes are still being written cannot happen.
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+
+    auto loaded = loadModel(options.input, scope.next(0.1));
     if (!loaded) {
         result.ok      = false;
         result.changed = false;
+        if (loaded.error() == vn::io::IoError::Cancelled) {
+            result.message = vn::String(u8"the operation was cancelled");
+            return result;
+        }
         result.message = vn::String(u8"could not read ") + pathText(options.input) + vn::String(u8" (") +
                          vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")");
         return result;
     }
 
     vn::models::Model& model = *loaded.value();
-
-    // The load is not observed (`MeshLoader` has no progress seam of its own), so the scale starts when it is done:
-    // the processing chain reports in [0.1, 0.9] and the export completes it. A bar that jumped to 100% here and then
-    // sat still while the file is written would be worse than a late start.
-    context.report(0.1);
 
     std::vector<std::unique_ptr<Operation>> steps;
     if (options.simplify.has_value()) {
@@ -59,13 +66,7 @@ OperationResult convert(const ConvertOptions& options, const OperationContext& c
         borrowed.push_back(step.get());
     }
 
-    OperationContext processing;
-    processing.cancel = context.cancel;
-    if (context.progress) {
-        processing.progress = [outer = context.progress](double fraction) { outer(0.1 + fraction * 0.8); };
-    }
-
-    const OperationResult processed = runOperations(model, borrowed, processing);
+    const OperationResult processed = runOperations(model, borrowed, scope.next(0.8));
     if (!processed.ok) {
         result.ok      = false;
         result.changed = false;
@@ -78,9 +79,9 @@ OperationResult convert(const ConvertOptions& options, const OperationContext& c
         result.message = processed.message;
         return result;
     }
-    context.report(0.9);
 
     const vn::io::IoError error = exportModel(model, options.output, format, options.text);
+    scope.complete(); // the export band closes after the write returned, not before it
     if (error != vn::io::IoError::Ok) {
         result.ok      = false;
         result.changed = false;
@@ -89,14 +90,13 @@ OperationResult convert(const ConvertOptions& options, const OperationContext& c
         return result;
     }
 
-    context.report(1.0);
     result.ok = true;
     return result;
 }
 
 OperationResult convert(const ConvertOptions& options)
 {
-    return convert(options, OperationContext{});
+    return convert(options, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit
