@@ -26,6 +26,16 @@ void executeCommandFromUi(const String& command)
         return;
     }
 
+    // ONE interaction slot, one rule: this entry asks the slot itself, not "is something running". A command that is
+    // merely running touches no interaction, so a second click is dispatched and the serialization gate decides - which
+    // is the busy policy: document work waits, a view/file command runs beside it
+    // (ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md). A slot that IS busy would refuse the second read three
+    // steps away and surface as "Command cancelled", so it is answered here, where the reason is visible.
+    if (io->isReadingInput()) {
+        static_cast<void>(io->putString(vn::appfw::translate("appfw", "A command is waiting for your input; finish it first")));
+        return;
+    }
+
     // Running a command leaves the Backstage, before it runs: the command may open its own window (a form, a
     // picker, a dock), and that window belongs on the main window - not under an overlay the user then has to
     // dismiss by hand. Closing afterwards instead would hand activation back to the main window and could raise
