@@ -441,13 +441,13 @@ TEST(DocumentViewTest, ViewsAreBuiltPerDocumentInstanceAndKeptUntilTheDocumentCl
     EXPECT_EQ(shownView(host)->activations, 2) << "同一个实例被再次激活（它的相机/选择就是这里的 activations）";
 
     // 关掉非当前那一份：它的视图跟着走，当前那份不动。
-    ASSERT_TRUE(documents.close(second));
+    ASSERT_TRUE(documents.close(second).closed());
     EXPECT_EQ(book.destroyed, 1);
     ASSERT_NE(shownView(host), nullptr);
     EXPECT_EQ(&shownView(host)->document(), first);
 
     // 关掉当前那一份：说明页（管理器先发 currentChanged(nullptr)），视图也销毁了。
-    ASSERT_TRUE(documents.close(first));
+    ASSERT_TRUE(documents.close(first).closed());
     EXPECT_EQ(book.destroyed, 2);
     EXPECT_EQ(host.currentView(), nullptr);
     EXPECT_NE(host.shownContent(), nullptr) << "中央区已经是我们管了：要有说明页，不是空白";
@@ -621,7 +621,7 @@ TEST(DocumentViewTest, EveryOpenDocumentGetsATabAndATabSelectionSelectsTheDocume
     EXPECT_EQ(last_changed, third);
 
     // 关一份 ⇒ 它那一格消失，其余顺序不变。
-    ASSERT_TRUE(documents.close(second));
+    ASSERT_TRUE(documents.close(second).closed());
     EXPECT_EQ(host.documentCount(), 2);
     EXPECT_EQ(host.documentAt(0), first);
     EXPECT_EQ(host.documentAt(1), third);
@@ -663,7 +663,7 @@ TEST(DocumentViewTest, ClosingTheCurrentDocumentSelectsTheTabThatTakesItsPlaceAn
     EXPECT_EQ(strip->currentIndex(), 1);
 
     // 关掉当前那份：接替它的那一格成为当前文档，并且真的被显示出来。
-    ASSERT_TRUE(documents.close(second));
+    ASSERT_TRUE(documents.close(second).closed());
     EXPECT_EQ(documents.current(), first) << "关掉当前那份之后要有一份接替，否则条会指着一份没有显示的文档";
     EXPECT_EQ(strip->currentIndex(), 0) << "条上选中的就是当前文档";
     ASSERT_NE(host.currentView(), nullptr);
@@ -1023,7 +1023,7 @@ TEST(DocumentViewTest, ClosingADocumentThroughTheApiAlsoClosesItsTabAndFloatingW
     ASSERT_FALSE(floating_window.isNull());
 
     // API 关闭当前（浮动）文档：窗口销毁、tab 消失、邻格接替。
-    ASSERT_TRUE(documents.close(first));
+    ASSERT_TRUE(documents.close(first).closed());
     EXPECT_TRUE(floating_window.isNull()) << "API 关闭后浮动窗口必须被销毁";
     EXPECT_EQ(host.documentCount(), 1);
     EXPECT_EQ(documents.current(), second) << "接替的是另一份";
@@ -1035,7 +1035,7 @@ TEST(DocumentViewTest, ClosingADocumentThroughTheApiAlsoClosesItsTabAndFloatingW
     EXPECT_TRUE(strip->isHidden()) << "只剩一份时条隐藏";
 
     // 再 API 关闭最后一份：条清空、中央区是说明页（已经接管过，不再交还）。
-    ASSERT_TRUE(documents.close(second));
+    ASSERT_TRUE(documents.close(second).closed());
     EXPECT_EQ(host.documentCount(), 0);
     EXPECT_EQ(strip->count(), 0);
     EXPECT_EQ(host.currentView(), nullptr);

@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <functional>
+
 #include <vine/Signal.hpp>
 
 #include "Control.hpp"
@@ -45,8 +47,37 @@ class VN_APPFW_API Window : public Control {
     void show();
     /**
      * @brief Closes the window.
+     *
+     * The close gate installed by setCloseGate() is asked first; a refusal leaves the window open.
      */
     void close();
+
+    /**
+     * @brief The rule asked when this window is about to close: empty = allowed, otherwise the reason it is refused.
+     *
+     * @details
+     * - It is asked for EVERY close request - the operating system's decoration, a programmatic close() - so one rule
+     *   answers all of them, like DocumentManager's close gate answers every document close.
+     * - Returning the REASON rather than a bool is what lets the framework present it: the window is the party the
+     *   close request reaches, so it shows the sentence through `UserIO` (a console host writes a line).
+     * - A window is where a product asks before the PROCESS ends: the last window closing is what quits the
+     *   application, so a product that must not lose unsaved state refuses here, asks its own question and closes
+     *   again. The framework never asks on its own.
+     * - Asked on the application thread, once per close request; it may show a modal (a click is not a frame). It must
+     *   not close the window itself and must be cheap enough for a user's click.
+     */
+    using CloseGate = std::function<String()>;
+
+    /**
+     * @brief Installs the rule asked when this window is about to close.
+     *
+     * @details
+     * - An empty function removes the gate: the window then closes as it always did.
+     * - Every close request asks it, including close() called by the product itself.
+     *
+     * @param gate Rule to consult; may be empty.
+     */
+    void setCloseGate(CloseGate gate);
     /**
      * @brief Runs modally (blocks until closed), returns the dialog result code.
      */

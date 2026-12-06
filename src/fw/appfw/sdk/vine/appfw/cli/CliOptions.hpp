@@ -4,12 +4,14 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include <vine/String.hpp>
 
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/HostProfile.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -48,6 +50,7 @@ enum class CliExitCode : int
     Usage         = 2,
     NotApplicable = 3,
     Cancelled     = 130,
+    Terminated    = 143,
 };
 
 /**
@@ -83,6 +86,9 @@ struct VN_APPFW_API CliInvocation
 
     /// Refuse commands that need user input instead of waiting for it.
     bool non_interactive = false;
+
+    /// What a quit request nobody can answer does; empty keeps the product's `AppConfig::quit_policy`.
+    std::optional<QuitPolicy> quit_policy;
 
     /// Load no plugins in this run (AppConfig::plugins.load = false).
     bool no_plugins = false;

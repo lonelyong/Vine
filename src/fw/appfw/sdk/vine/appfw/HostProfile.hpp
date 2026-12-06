@@ -49,6 +49,26 @@ enum class HostCapability : std::uint32_t
 VN_ENABLE_ENUM_FLAGS(HostCapability);
 
 /**
+ * @brief What a process does with a quit request that nobody can answer.
+ *
+ * @details
+ * - This is the POLICY half of "unattended": `UserIO::isInteractive()` says whether a person can answer at all, and
+ *   this value says what the process does instead - the two are separate because a person can be absent for one
+ *   invocation and present for the next, while the policy is a run-wide choice.
+ * - The values name what happens to the WORK, not to the quit: `Cancel` alone would read as "cancel the request".
+ * - A signal (`SIGINT` / `SIGTERM`) is always answered from this value and never prompts; a window close may still be
+ *   asked through the window's close gate, because the desktop convention is that it can be refused.
+ */
+enum class QuitPolicy : std::uint8_t
+{
+    /// Let the running work finish, then quit; the exit code is the work's own outcome.
+    WaitForWork,
+
+    /// Stop the running work and quit now; the exit code is the shell's interrupted/terminated status.
+    CancelWork,
+};
+
+/**
  * @brief The resolved host profile of a product: kind plus capabilities.
  *
  * @details

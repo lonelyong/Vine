@@ -21,6 +21,8 @@
 
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
@@ -286,6 +288,29 @@ class FloatingDocumentWindow final : public QWidget {
     std::function<void()> on_activate_;
 };
 
+/**
+ * @brief Closes a document the user asked to close, and presents the refusal when the gate refused it.
+ *
+ * @details
+ * - The reason travels back with the outcome (`CloseResult`); this host is the party that can show it, so it does -
+ *   one line through `UserIO`, which is the console panel for a GUI host. No dialog: a click on a tab's close button
+ *   is recoverable by itself, and a modal for it would be heavier than the action.
+ * - A refusal by the document's own `canClose()` carries no reason and is left silent here: that judgement belongs to
+ *   the document type's host, which already knows what to say.
+ */
+void closeDocumentFromUi(vn::appfw::DocumentManager& documents, vn::appfw::Document& document)
+{
+    const vn::appfw::CloseResult result = documents.close(&document);
+    if (result.closed() || result.reason().empty()) {
+        return;
+    }
+    if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+        if (auto* io = app->userIO(); io != nullptr) {
+            io->putString(result.reason());
+        }
+    }
+}
+
 } // namespace
 
 VN_OBJECT_META_IMPL(CentralDocumentHost, Control)
@@ -397,7 +422,7 @@ struct CentralDocumentHost::Impl : public ControlData {
         vn::appfw::Document* const target = &document;
         QObject::connect(close, &QToolButton::clicked, tabs, [this, target] {
             if (documents != nullptr) {
-                documents->close(target); // canClose() gets its say
+                closeDocumentFromUi(*documents, *target);
             }
         });
         tabs->setTabButton(index, QTabBar::RightSide, close);
@@ -713,7 +738,7 @@ CentralDocumentHost::CentralDocumentHost(vn::appfw::DocumentManager& documents, 
             setFloating(*document, entry->window == nullptr);
         }
         else if (chosen == close_action) {
-            d->documents->close(document);
+            closeDocumentFromUi(*d->documents, *document);
         }
     });
 
@@ -935,7 +960,7 @@ void CentralDocumentHost::setFloating(vn::appfw::Document& document, bool floati
             [this, target] { setFloating(*target, false); },
             [this, target] {
                 if (auto* documents = dptr()->documents; documents != nullptr) {
-                    documents->close(target); // canClose() gets its say; a veto leaves the window alone
+                    closeDocumentFromUi(*documents, *target); // a veto leaves the window alone
                 }
             });
 

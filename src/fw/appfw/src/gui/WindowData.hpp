@@ -1,5 +1,9 @@
 #pragma once
 
+#include <functional>
+
+#include <vine/String.hpp>
+
 #include "ControlData.hpp"
 
 class QObject;
@@ -22,6 +26,13 @@ struct WindowData : public ControlData {
     /// Watches the window's widget tree for its first paint; see Window::hasPainted().
     /// Held as a QObject* because the watcher is a Window.cpp detail: this header carries the pointer, not the type.
     QObject* paint_watcher = nullptr;
+
+    /// The rule asked when a close is requested; empty means "allowed" (no gate installed).
+    std::function<vn::String()> close_gate;
+
+    /// Installs close_gate on the window's widget as an event filter; null while no gate is installed.
+    /// Held as a QObject* for the same reason as paint_watcher: the filter is a Window.cpp detail.
+    QObject* close_filter = nullptr;
 };
 
 VN_APPFWGUI_NS_END

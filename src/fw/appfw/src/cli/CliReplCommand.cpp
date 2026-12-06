@@ -11,6 +11,7 @@
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/cli/CliApplication.hpp>
 
 #include "CliOutput.hpp"
 
@@ -99,8 +100,15 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
     const String    prompt  = app->appInfo().name + String(u8"> ");
 
     DocumentManager* const documents = app->documentManager();
+    auto* const             cli       = dynamic_cast<CliApplication*>(app);
     while (!context->isCancelled()) {
+        if (cli != nullptr) {
+            cli->setReplPromptWaiting(true);
+        }
         const std::optional<String> line = co_await io->getStringAsync(prompt);
+        if (cli != nullptr) {
+            cli->setReplPromptWaiting(false);
+        }
         if (!line) {
             // A read that ends without a line is either end of input (normal) or a cancellation (shutdown, Ctrl-C).
             // End of input must end the shell - refusing it would read the same EOF forever - but it must not be
@@ -137,7 +145,14 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
         target.document = documents != nullptr ? documents->current() : nullptr;
 
         // The same renderer the one-shot entry uses: the message, the declared outputs, and the stream by status.
-        cliPrintResult(co_await manager->executeCommandLineAsync(*line, target));
+        const CommandResult line_result = co_await manager->executeCommandLineAsync(*line, target);
+        cliPrintResult(line_result);
+
+        // A quit request that is being served by "let the work finish" has been served by this line: end the session
+        // with the line's own outcome, so an automated caller reads what actually happened rather than 130.
+        if (cli != nullptr && cli->stopRequested()) {
+            co_return line_result;
+        }
     }
 
     co_return CommandResult(CommandStatus::Cancelled);

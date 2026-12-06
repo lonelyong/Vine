@@ -140,7 +140,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 | F5 | Command dispatch | One command, target `{document, no view}`, requirements pre-check, result to exit code | implemented |
 | F6 | REPL | Host command, line tokenising, `quit` / EOF | implemented |
 | F7 | Configuration persistence | ReadOnly default, `--save-config`, `--no-config` | implemented |
-| F8 | Signals and prompts | SIGINT → cancel / 130; non-interactive reads fail | implemented |
+| F8 | Signals and prompts | `QuitPolicy` on a stop request (`cancel` 130/143, `wait` its own code, second request escalates); non-interactive reads fail | implemented |
 | F9 | Logging and crash identity | stderr logging, `vntest-cli` crash name, shared product data | implemented |
 | F10 | Shell and content plugins | Load `app_shell` / `demo_plugin`; text commands run, GUI commands refuse by requirement; `meshstudio` belongs to the meshstudio product | implemented |
 
@@ -171,6 +171,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 | `--no-config` | persistence `None` |
 | `--save-config` | persistence `ReadWrite` |
 | `--non-interactive` | reads fail instead of waiting |
+| `--on-quit=cancel\|wait` | what a quit request does while work runs (`QuitPolicy`; default `cancel`) |
 | `--quiet` / `--verbose` | log and progress level |
 | `--` | end global options |
 
@@ -221,7 +222,12 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 3.1.8 F8 Signals and prompts
 
-- **Behaviour**: SIGINT cancels the live chain, unblocks a read parked on stdin, and exits 130; a non-interactive read returns `nullopt`; `--non-interactive` forces it. `CliApplication` installs a `CliSigintWatcher` (self-pipe + `QSocketNotifier` on POSIX, console control handler + `QWinEventNotifier` on Windows); `test_plugin`'s `test_wait` is the cancellation-aware fixture.
+- **Behaviour**: a stop request is answered by the resolved `QuitPolicy` (see `appfw-close-and-quit.md` `F7`). The
+default `cancel` cancels the live chain, unblocks a read parked on stdin, and exits with the signal's status (130 for
+`SIGINT`, 143 for `SIGTERM`); `--on-quit=wait` lets the work finish and exits with the work's own outcome, and a
+second request escalates. A non-interactive read returns `nullopt`; `--non-interactive` forces it. `CliApplication`
+installs a `CliStopWatcher` (self-pipe + `QSocketNotifier` on POSIX, console control handler + `QWinEventNotifier` on
+Windows), which delivers one callback per request; `test_plugin`'s `test_wait` is the cancellation-aware fixture.
 - **Constraints** (C6): no complex work in the signal handler.
 - **Requirements** (R7): a missing argument fails instead of hanging.
 - **Acceptance** (T9, T11).
@@ -421,6 +427,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T9 | A non-interactive read does not block | fixture command with a missing argument |
 | T10 | The REPL dispatches a line and exits on EOF | `test_cli` REPL case |
 | T11 | SIGINT cancels and exits 130 | CTest `vntest_cli_sigint`: `test_wait` observes the stop token and the process exits 130 |
+| T11b | `--on-quit=wait` lets the work finish (exit 0), a second request escalates (130), and SIGTERM cancels (143) | CTest `vntest_cli_stop_policies`: `StopPolicies.cmake` with `test_wait <seconds>` |
 | T12 | `quit` / `exit` / EOF end the REPL with 0; a document that cannot close refuses the exit instead (T28) | `test_cli` REPL case |
 | T13 | `--list-plugins --json` is one valid document with requirements | `test_cli` JSON case |
 | T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
@@ -466,8 +473,11 @@ Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, co
 
 - `src/apps/vntest/cli/main.cpp`, `src/apps/vntest/cli/CMakeLists.txt`: the console front end's entry and target; `src/apps/vntest/CMakeLists.txt`: the product root that states the shared product id (both front ends inherit it).
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the identity both front ends share; `src/apps/common/CMakeLists.txt`: its target.
-- `src/fw/appfw/src/cli/CliSigintWatcher.hpp`, `CliSigintWatcher.cpp`: the Ctrl-C watcher (self-pipe + `QSocketNotifier`, console control handler + `QWinEventNotifier`), owned by `CliApplication`.
-- `tests/test_cli/SigintCancels.cmake`: T11's POSIX-only signal harness; `src/apps/vntest/plugins/test_plugin/src/commands/WaitCommand.hpp` (`test_wait`): the cancellation-aware fixture.
+- `src/fw/appfw/src/cli/CliStopWatcher.hpp`, `CliStopWatcher.cpp`: the signal watcher (self-pipe + `QSocketNotifier`,
+  console control handler + `QWinEventNotifier`), owned by `CliApplication`; one delivery per request, both signals.
+- `tests/test_cli/SigintCancels.cmake` and `tests/test_cli/StopPolicies.cmake`: T11's and T11b's POSIX-only signal
+  harnesses; `src/apps/vntest/plugins/test_plugin/src/commands/WaitCommand.hpp` (`test_wait`): the cancellation-aware
+  fixture, with an optional duration.
 - `tests/test_cli/product_plugin`: the T32 product-domain fixture (plugin plus the lib/ dependency that proves the RUNPATH depth).
 - `Application.hpp`, `Application.cpp`: boot, `run()`, `exit()`, `started()`, `productId()` and shutdown.
 - `PluginManager.hpp`, `PluginManager.cpp`: shared/product discovery and domain-aware install.

@@ -76,6 +76,7 @@ An application is a product declaration: identity, host profile, plugin policy, 
 - What: `HostCapability` is a bitmask (`Widgets`, `Render`); `Application::hasCapability()` answers whether this process provides one. A plugin uses it to decide which contributions to build; a command uses the same bits in `CommandRequirements::host_capabilities`.
 - Why: `app_shell` is a shell, not a GUI-only plugin. Excluding the whole plugin from a console host would lose `list_commands`, `show_help`, `show_render_backends`, `switch_document` and `close_document`. A capability is a fact about the process, not a category of plugin.
 - Boundary: `HostKind` (`Desktop`, `Console`, `Server`, `Test`, `Unspecified`) is identity and policy metadata. It is never read by a loadability or availability decision.
+- What: `QuitPolicy` (`WaitForWork` / `CancelWork`) states what the process does with a quit request nobody can answer; it is set from the product's `AppConfig::quit_policy` and overridden per invocation (`--on-quit=cancel|wait`). It is a fact about how the process is RUN, next to the profile, not a loadability or availability criterion (`appfw-close-and-quit.md` 2.10, `F7`).
 
 ### 2.3 The host leaf provides the capabilities it structurally guarantees (G1, G10)
 

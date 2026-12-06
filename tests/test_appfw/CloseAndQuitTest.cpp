@@ -1,0 +1,435 @@
+// The close/quit rules that live in the framework:
+//   1. the busy predicate reads the DECLARATION a chain was admitted under, not only the document its dispatch resolved;
+//   2. a refusal comes back with the outcome, and a gate's sentence travels with it;
+//   3. a command closes its own target after its frame, because the frame's own chain is what would refuse it.
+//
+// See .ai/design/appfw-close-and-quit.md F1-F3 and .ai/design/appfw-command-manager.md 2.8.
+
+#include <gtest/gtest.h>
+
+#include <memory>
+
+#include <QCoreApplication>
+#include <QStandardPaths>
+
+#include <vine/String.hpp>
+#include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
+#include <vine/async/Task.hpp>
+
+namespace
+{
+
+/**
+ * @brief What one probe observed while its own frame was running.
+ */
+struct Observation
+{
+    bool         busy          = false; ///< isTargetBusy() for its own dispatch target.
+    bool         closed_inside = false; ///< close() answered from inside the frame.
+    bool         gate_refused  = false; ///< the refusal came from the gate, not the document.
+    vn::String   reason;                ///< the gate's sentence, when it refused.
+    vn::String   busy_name;             ///< busyCommandName() for the same document.
+    bool         after_ran     = false; ///< the post-frame continuation ran.
+    bool         after_closed  = false; ///< and the document was closed by it.
+};
+
+class ProbeDocument : public vn::appfw::Document {
+  public:
+    vn::String typeId() const override
+    {
+        return u8"probe";
+    }
+
+    vn::String title() const override
+    {
+        return u8"probe document";
+    }
+
+    bool isDirty() const override
+    {
+        return false;
+    }
+};
+
+vn::appfw::DocumentTypeRegistration probeType()
+{
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id      = u8"probe";
+    registration.display_name = u8"probe";
+    registration.create       = [] { return new ProbeDocument(); };
+    return registration;
+}
+
+/**
+ * @brief Closes its own dispatch target inside the frame and records what the gate said.
+ */
+class DeclaredProbe : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static Observation s_observation;
+
+    vn::String name() const override
+    {
+        return u8"probe_declared";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::NeedsDocument;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        auto* app       = context != nullptr ? context->application() : nullptr;
+        auto* documents = app != nullptr ? app->documentManager() : nullptr;
+        auto* manager   = app != nullptr ? app->commandManager() : nullptr;
+        auto* document  = context != nullptr ? context->target().document : nullptr;
+
+        s_observation.busy       = manager != nullptr && manager->isTargetBusy(document);
+        s_observation.busy_name  = manager != nullptr ? manager->busyCommandName(document) : vn::String{};
+        if (documents != nullptr && document != nullptr) {
+            const vn::appfw::CloseResult outcome = documents->close(document);
+            s_observation.closed_inside = outcome.closed();
+            s_observation.gate_refused  = outcome.refusal() == vn::appfw::CloseRefusal::Gate;
+            s_observation.reason        = outcome.reason();
+        }
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(DeclaredProbe, vn::appfw::Command)
+
+/**
+ * @brief The same probe with NO document declaration: it carries the dispatch target but does not share it.
+ */
+class UndeclaredProbe : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static Observation s_observation;
+
+    vn::String name() const override
+    {
+        return u8"probe_undeclared";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        auto* app      = context != nullptr ? context->application() : nullptr;
+        auto* manager  = app != nullptr ? app->commandManager() : nullptr;
+        auto* document = context != nullptr ? context->target().document : nullptr;
+
+        s_observation.busy      = manager != nullptr && manager->isTargetBusy(document);
+        s_observation.busy_name = manager != nullptr ? manager->busyCommandName(document) : vn::String{};
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(UndeclaredProbe, vn::appfw::Command)
+
+/**
+ * @brief Closes its own target after the frame: the shape CloseDocumentCommand uses.
+ */
+class AfterFrameProbe : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static Observation s_observation;
+
+    vn::String name() const override
+    {
+        return u8"probe_after_frame";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::NeedsDocument;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        auto* app       = context != nullptr ? context->application() : nullptr;
+        auto* documents = app != nullptr ? app->documentManager() : nullptr;
+        auto* document  = context != nullptr ? context->target().document : nullptr;
+        if (documents != nullptr && document != nullptr) {
+            context->afterFrame([documents, document] {
+                s_observation.after_ran    = true;
+                s_observation.after_closed = documents->close(document).closed();
+            });
+        }
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(AfterFrameProbe, vn::appfw::Command)
+
+/**
+ * @brief Declares the document and records what the chain answers while it runs as a CHILD.
+ */
+class DeclaredChild : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static Observation s_observation;
+
+    vn::String name() const override
+    {
+        return u8"probe_child";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::NeedsDocument;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        auto* app      = context != nullptr ? context->application() : nullptr;
+        auto* manager  = app != nullptr ? app->commandManager() : nullptr;
+        auto* document = context != nullptr ? context->target().document : nullptr;
+
+        s_observation.busy      = manager != nullptr && manager->isTargetBusy(document);
+        s_observation.busy_name = manager != nullptr ? manager->busyCommandName(document) : vn::String{};
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(DeclaredChild, vn::appfw::Command)
+
+/**
+ * @brief Declares nothing and runs the declaring child: the chain must absorb the child's declaration.
+ */
+class UndeclaredParent : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"probe_parent";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        co_return co_await context->executeChild(u8"probe_child");
+    }
+};
+
+VN_OBJECT_META_IMPL(UndeclaredParent, vn::appfw::Command)
+
+/**
+ * @brief Fixture: the process' Application, a registered document type and one open document.
+ */
+class CloseAndQuitTest : public ::testing::Test {
+  protected:
+    void SetUp() override
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        DeclaredProbe::s_observation   = {};
+        UndeclaredProbe::s_observation = {};
+        AfterFrameProbe::s_observation = {};
+        DeclaredChild::s_observation   = {};
+
+        static char  arg0[] = "test_appfw";
+        static char* argv[] = { arg0, nullptr };
+
+        vn::appfw::AppConfig config;
+        config.name               = u8"test_close_and_quit";
+        config.config_persistence = vn::appfw::ConfigPersistence::None;
+        config.plugins.load       = false;
+
+        app = std::make_unique<vn::appfw::Application>(config, 1, argv);
+        documents = app->documentManager();
+        manager   = app->commandManager();
+    }
+
+    void TearDown() override
+    {
+        app.reset();
+    }
+
+    std::unique_ptr<vn::appfw::Application> app;
+    vn::appfw::DocumentManager*             documents = nullptr;
+    vn::appfw::CommandManager*              manager   = nullptr;
+};
+
+TEST_F(CloseAndQuitTest, ADeclaredTargetMakesTheDocumentBusyAndTheLockedOutCommandIsNamed)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* document = documents->create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(manager->registerCommand<DeclaredProbe>(u8"probe_declared"));
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_declared", target).status(), vn::appfw::CommandStatus::Success);
+
+    EXPECT_TRUE(DeclaredProbe::s_observation.busy) << "the chain declared the document it is acting on";
+    EXPECT_EQ(DeclaredProbe::s_observation.busy_name, vn::String(u8"probe_declared"))
+        << "a refusal can name the work instead of saying 'a command'";
+    EXPECT_FALSE(DeclaredProbe::s_observation.closed_inside) << "a command cannot close the document its own frame borrows";
+    EXPECT_TRUE(DeclaredProbe::s_observation.gate_refused) << "the refusal is the gate's, not the document's";
+    EXPECT_FALSE(DeclaredProbe::s_observation.reason.empty()) << "the gate's sentence travels with the outcome";
+    EXPECT_EQ(documents->documents().size(), 1u);
+}
+
+TEST_F(CloseAndQuitTest, AnUndeclaredCommandDoesNotMakeItsDispatchTargetBusy)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* document = documents->create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(manager->registerCommand<UndeclaredProbe>(u8"probe_undeclared"));
+
+    // The GUI resolves the current document into every dispatch target, so this command carries one it never declared.
+    // Admission admitted it BECAUSE it does not share the document; the close gate must read the same fact.
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_undeclared", target).status(), vn::appfw::CommandStatus::Success);
+
+    EXPECT_FALSE(UndeclaredProbe::s_observation.busy) << "no declaration, no shared document";
+    EXPECT_TRUE(UndeclaredProbe::s_observation.busy_name.empty());
+}
+
+TEST_F(CloseAndQuitTest, ACommandClosesItsOwnTargetAfterItsFrame)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* document = documents->create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(manager->registerCommand<AfterFrameProbe>(u8"probe_after_frame"));
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_after_frame", target).status(), vn::appfw::CommandStatus::Success);
+
+    // The continuation is posted to the application thread; drive the queue so it runs.
+    QCoreApplication::processEvents();
+
+    EXPECT_TRUE(AfterFrameProbe::s_observation.after_ran);
+    EXPECT_TRUE(AfterFrameProbe::s_observation.after_closed) << "with the frame gone, the gate allows the close";
+    EXPECT_TRUE(documents->documents().empty());
+}
+
+TEST_F(CloseAndQuitTest, ANestedChildsDeclarationCountsForTheWholeChain)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* document = documents->create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(manager->registerCommand<UndeclaredParent>(u8"probe_parent"));
+    ASSERT_TRUE(manager->registerCommand<DeclaredChild>(u8"probe_child"));
+
+    // The root declares nothing (so admission admitted it beside a running task), but the child it runs declares the
+    // document: from that moment the chain shares it and a close must be refused.
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_parent", target).status(), vn::appfw::CommandStatus::Success);
+
+    EXPECT_TRUE(DeclaredChild::s_observation.busy) << "a declaring child makes the chain share the document";
+    EXPECT_EQ(DeclaredChild::s_observation.busy_name, vn::String(u8"probe_child")) << "the innermost frame names the work";
+}
+
+TEST(DocumentCloseTest, ASuccessfulCloseCarriesNoReason)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(probeType()));
+    vn::appfw::Document* document = manager.create(u8"probe");
+    ASSERT_NE(document, nullptr);
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_TRUE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::None);
+    EXPECT_TRUE(outcome.reason().empty());
+}
+
+TEST(DocumentCloseTest, AGateRefusalCarriesItsSentence)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(probeType()));
+    vn::appfw::Document* document = manager.create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    manager.setCloseGate([](const vn::appfw::Document*) { return vn::String(u8"a command is acting on this document"); });
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate);
+    EXPECT_EQ(outcome.reason(), vn::String(u8"a command is acting on this document"));
+    EXPECT_EQ(manager.documents().size(), 1u) << "a refusal changes nothing";
+}
+
+TEST(DocumentCloseTest, ADocumentVetoCarriesNoFrameworkSentence)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(probeType()));
+    vn::appfw::Document* document = manager.create(u8"probe");
+    ASSERT_NE(document, nullptr);
+
+    // The base canClose() answers !isDirty(); make the document dirty by its own means (the probe type is clean), so
+    // the veto is exercised through a gate that refuses nothing and a document that says no.
+    struct VetoDocument : public vn::appfw::Document
+    {
+        vn::String typeId() const override
+        {
+            return u8"veto";
+        }
+        vn::String title() const override
+        {
+            return u8"veto";
+        }
+        bool isDirty() const override
+        {
+            return true;
+        }
+    };
+    vn::appfw::DocumentTypeRegistration veto;
+    veto.type_id = u8"veto";
+    veto.create  = [] { return new VetoDocument(); };
+    ASSERT_TRUE(manager.registerType(veto));
+    vn::appfw::Document* vetoed = manager.create(u8"veto");
+    ASSERT_NE(vetoed, nullptr);
+
+    const vn::appfw::CloseResult outcome = manager.close(vetoed);
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Document);
+    EXPECT_TRUE(outcome.reason().empty()) << "what to say about its own veto is the document type's business";
+}
+
+} // namespace

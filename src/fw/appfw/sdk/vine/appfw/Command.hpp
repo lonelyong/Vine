@@ -4,6 +4,7 @@
 
 #include <any>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -732,6 +733,28 @@ class VN_APPFW_API CommandExecutionContext {
      *       older header.
      */
     virtual vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args, progress::ProgressRange portion) = 0;
+
+    /**
+     * @brief Runs a continuation on the application thread once THIS execution's frame is no longer live.
+     *
+     * @details
+     * - "No longer live" is the run accounting, not the call stack: the frame's stack entry is popped and its run is
+     *   released before the continuation runs, so a caller that asks the document manager anything sees this run
+     *   already finished. The call itself may return before the continuation runs.
+     * - The application thread is where continuations run, queued through the main-thread dispatcher. A host without an
+     *   event loop runs it at the end of the frame instead; either way it is not run inside the command body.
+     * - This is what a command uses when its result destroys what its own target borrows - closing the document it acts
+     *   on, for instance: `close()` refuses while a live chain targets the document, and the chain is this frame.
+     * - Dropped, not deferred, when the application is tearing down: a continuation queued after the loop stopped never
+     *   runs, which is what keeps it from touching services that are being destroyed.
+     * - The continuation is called at most once. Use it for one deferred step, not for periodic work.
+     *
+     * @param continuation Callable to run; an empty callable is ignored. It must not touch this context (the frame is
+     *                     gone) and must not assume the command instance still exists.
+     * @note Declared last on purpose: appending a virtual keeps the slot indices of implementations compiled against an
+     *       older header.
+     */
+    virtual void afterFrame(std::function<void()> continuation) = 0;
 };
 
 /**

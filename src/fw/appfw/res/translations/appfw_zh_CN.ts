@@ -88,6 +88,10 @@
         <translation>接受的载荷</translation>
     </message>
     <message>
+        <source>&quot;%1&quot; is acting on this document; please wait for it to finish.</source>
+        <translation>“%1”正在操作此文档，请等待其完成。</translation>
+    </message>
+    <message>
         <source>A command is acting on this document; please wait for it to finish.</source>
         <translation>有命令正在操作此文档，请等待其完成。</translation>
     </message>
@@ -130,10 +134,12 @@
     <message>
         <source>Built against</source>
         <translation>构建框架</translation>
-    </message>    <message>
+    </message>
+    <message>
         <source>Browse…</source>
         <translation>浏览…</translation>
-    </message>    <message>
+    </message>
+    <message>
         <source>Can create</source>
         <translation>可新建</translation>
     </message>

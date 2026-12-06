@@ -1,5 +1,6 @@
 ﻿#include <vine/appfw/gui/VisualUserIO.hpp>
 
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -338,11 +339,25 @@ struct VisualUserIO::Impl {
     /// only way the options can travel: the read starts on the thread the command resumed on, while the answer is
     /// parsed on the application thread.
     std::shared_ptr<ReadUi> prompt_state{ std::make_shared<ReadUi>() };
+
+    /// Forced non-interactive answer (`--non-interactive`, an unattended run); atomic because reads may resume on
+    /// another thread and ask `isInteractive()` there.
+    std::atomic<bool> non_interactive{ false };
 };
 
 VisualUserIO::VisualUserIO()
   : d(std::make_unique<Impl>(this))
 {}
+
+bool VisualUserIO::isInteractive() const
+{
+    return !d->non_interactive.load(std::memory_order_relaxed);
+}
+
+void VisualUserIO::setNonInteractive(bool non_interactive)
+{
+    d->non_interactive.store(non_interactive, std::memory_order_relaxed);
+}
 
 VisualUserIO::~VisualUserIO()
 {

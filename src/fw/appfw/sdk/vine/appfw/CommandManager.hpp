@@ -606,21 +606,41 @@ class VN_APPFW_API CommandManager {
      * @brief Answers whether a live command chain is acting on the given document.
      *
      * @details
-     * - This is the object-level half of the busy policy: a chain records the document its dispatch resolved, and a
-     *   child command inherits the parent's chain, so there is one document per chain. "Busy" means the chain has a
-     *   run that has not finished yet - a chain that is winding down but still executing is busy, a finished one is
-     *   not.
+     * - This is the object-level half of the busy policy: a chain records the document its dispatch resolved AND the
+     *   declaration it was admitted under, and a child command inherits the parent's chain, so there is one document
+     *   per chain. "Busy" means the chain DECLARED a document target and has a run that has not finished yet - a
+     *   chain that is winding down but still executing is busy, a finished one is not.
+     * - The declaration is what makes the answer true: a dispatch target carries the GUI's current document into every
+     *   command, and a command that declared no document need does not share it - admission already admitted it on
+     *   that basis, so a chain that declared nothing never makes a document busy.
      * - The application composes this as DocumentManager's close gate (`DocumentManager::setCloseGate()`), checked
      *   before `canClose()`, so closing the document a running command acts on is refused whatever the caller. The
      *   document cannot answer that question itself: a task in progress has not committed a change yet, so a
      *   content-defined `canClose()` sees a clean document and says yes.
+     * - It never counts the asking chain as "other": a command that wants to close its own target asks for the close
+     *   after its frame (`CommandExecutionContext::afterFrame()`), when its run is gone.
      * - A process-wide rule (a document-target command waits for the foreground slot, `2.3`) keeps this case rare:
      *   the gate answers for the target document of the chain that IS running.
      *
      * @param document Document to ask about; nullptr answers false.
-     * @return true when some live chain of this manager targets that document.
+     * @return true when some live chain that declared that document is still running.
      */
     bool isTargetBusy(const Document* document) const;
+
+    /**
+     * @brief Returns the innermost command of the chain that is acting on the given document, or an empty name.
+     *
+     * @details
+     * - The companion of `isTargetBusy()`: that one answers WHETHER, this one answers WHO, so a refusal can name the
+     *   work instead of saying "a command". The two read the same chains and the same declaration.
+     * - The name is copied under the chain's own lock; the command instance belongs to the frame that is running it.
+     * - Innermost, not root: a running parent that is awaiting a child is named by the child, which is what the user
+     *   sees in the task list.
+     *
+     * @param document Document to ask about; nullptr answers an empty name.
+     * @return The running command's name, or an empty string when no live chain declared that document.
+     */
+    String busyCommandName(const Document* document) const;
 
     /**
      * @brief Returns the number of executions recorded in the history.

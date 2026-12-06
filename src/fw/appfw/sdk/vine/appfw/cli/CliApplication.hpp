@@ -52,6 +52,52 @@ class VN_APPFW_API CliApplication : public Application
 
     ~CliApplication() override;
 
+  public:
+    /**
+     * @brief Returns the policy this process answers a quit request with.
+     *
+     * @details
+     * - `CancelWork` (the default) stops the running work and exits with the shell's interrupted/terminated status;
+     *   `WaitForWork` lets the work finish and exits with the work's own outcome. A signal is always answered from
+     *   this value and never prompts.
+     * - The value comes from the invocation (`--on-quit=cancel|wait`) or, when the run gave none, from the product's
+     *   `AppConfig::quit_policy`.
+     *
+     * @return The resolved policy.
+     */
+    QuitPolicy quitPolicy() const;
+
+    /**
+     * @brief Reports whether a quit request is being served by "let the work finish".
+     *
+     * @details
+     * - `WaitForWork` and a running command: the command finishes and the host exits with its result. A host command
+     *   that loops for the user (the REPL) reads this after each line and ends the session, so a stop request is
+     *   served without cancelling anything.
+     *
+     * @return true once a stop request arrived and the policy is `WaitForWork`.
+     */
+    bool stopRequested() const;
+
+    /**
+     * @brief Reports whether the REPL is parked on its own prompt right now.
+     *
+     * @details
+     * - A wait-policy stop releases that read (nothing would answer it) and leaves every other read alone; this is the
+     *   fact that tells the two apart.
+     *
+     * @param waiting true around the REPL's own `getStringAsync(prompt)`.
+     */
+    void setReplPromptWaiting(bool waiting);
+
+  private:
+    /**
+     * @brief Serves one stop request according to the quit policy.
+     *
+     * @param signal_number The signal that arrived (SIGINT = 2, SIGTERM = 15).
+     */
+    void requestStop(int signal_number);
+
   protected:
     vn::async::Task<void> started() override;
     UserIO*               createUserIO() override;

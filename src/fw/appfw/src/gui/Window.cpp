@@ -1,9 +1,13 @@
 ﻿#include <vine/appfw/gui/Window.hpp>
 
 #include <QChildEvent>
+#include <QCloseEvent>
 #include <QDialog>
 #include <QEvent>
 #include <QWidget>
+
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/UserIO.hpp>
 
 #include "Convert.hpp"
 #include "WindowData.hpp"
@@ -114,6 +118,53 @@ PaintWatcher* makePaintWatcher(QWidget* native, vn::Signal<>& first_paint)
     return watcher;
 }
 
+/**
+ * @brief Asks the window's close gate on every close request, before the widget acts on it.
+ *
+ * The filter runs before the widget's own closeEvent(), so a refusal keeps a subclass's handler from running too (a
+ * floating document window, say). It ignores the event and returns true: the window stays open and nobody else may
+ * decide otherwise.
+ */
+class CloseGateFilter : public QObject {
+  public:
+    /**
+     * @brief Creates the filter for one window.
+     *
+     * @param data The window's data block, which owns the gate; must outlive the filter.
+     */
+    explicit CloseGateFilter(WindowData* data)
+      : QObject(nullptr)
+      , data_(data)
+    {}
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() != QEvent::Close || !data_->close_gate) {
+            return QObject::eventFilter(watched, event);
+        }
+
+        const String reason = data_->close_gate();
+        if (reason.empty()) {
+            return QObject::eventFilter(watched, event);
+        }
+
+        static_cast<QCloseEvent*>(event)->ignore();
+        // The window is what an operating-system close request reaches, so it is the party that presents the refusal.
+        // UserIO is the one text channel: a GUI host puts the line in its console panel, a headless host writes it.
+        if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+            if (auto* io = app->userIO(); io != nullptr) {
+                io->putString(reason);
+            }
+        }
+        return true;
+    }
+
+  private:
+    /// The window's data block; the gate is replaced through Window::setCloseGate(), so it is read live.
+    WindowData* data_;
+};
+
 } // namespace
 
 Window::Window(QWidget* native, bool owns)
@@ -128,6 +179,8 @@ Window::~Window()
     // and the widget can be destroyed first when the window does not own it - so its lifetime is managed here.
     // d is released by UIElement.
     auto* data = static_cast<WindowData*>(d);
+    delete data->close_filter;
+    data->close_filter = nullptr;
     delete data->paint_watcher;
     data->paint_watcher = nullptr;
 }
@@ -166,6 +219,27 @@ void Window::close()
 {
     if (auto* w = impl<QWidget>())
         w->close();
+}
+
+void Window::setCloseGate(CloseGate gate)
+{
+    auto* data      = static_cast<WindowData*>(d);
+    data->close_gate = std::move(gate);
+
+    if (!data->close_gate) {
+        // Removing the gate removes the filter: a window with no rule must cost nothing per close.
+        delete data->close_filter;
+        data->close_filter = nullptr;
+        return;
+    }
+
+    if (data->close_filter == nullptr) {
+        if (auto* widget = impl<QWidget>()) {
+            auto* filter = new CloseGateFilter(data);
+            widget->installEventFilter(filter);
+            data->close_filter = filter;
+        }
+    }
 }
 
 int Window::exec()

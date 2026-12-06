@@ -84,7 +84,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
     }
     if (!documents->setCurrent(document)) {
         // Selecting is a separate decision; a document that cannot be selected must not stay open half-created.
-        documents->close(document);
+        static_cast<void>(documents->close(document));
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The new document could not be made current"));
     }

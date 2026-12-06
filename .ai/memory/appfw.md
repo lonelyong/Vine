@@ -148,6 +148,13 @@
   `userIO()->cancelPendingInput()` (a REPL read holds no token), then `exit(130)`. The handler does nothing else; the
   watcher restores the previous disposition on destruction. `vntest_cli_sigint` (POSIX only) runs `test_wait` from
   `test_plugin`, which sleeps with its stop token and prints started/cancelled.
+- Quit policy (F7, implemented 2026-12-06): the SIGINT watcher is now `CliStopWatcher` (both signals, one delivery
+  per request) and the answer is `QuitPolicy` - `CancelWork` (default: cancel + 130/143) or `WaitForWork` (let the
+  work finish, exit with its own code; a second request escalates). CLI: `--on-quit=cancel|wait`, product default
+  `AppConfig::quit_policy`. A REPL parked on its own prompt is released by a wait stop; a command's read is not.
+  `vntest_cli_stop_policies` covers wait, escalation and SIGTERM. `DocumentManager::close()` now returns
+  `CloseResult{closed, refusal(Gate|Document), reason}`, `Window` has a close gate, `CommandExecutionContext` has
+  `afterFrame()` (plugin ABI 25u) and `CommandManager::busyCommandName()` names the blocking command.
 
 ## Products and plugin deployment (CMake)
 

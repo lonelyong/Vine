@@ -63,6 +63,13 @@ if(NOT WIN32)
         COMMAND ${CMAKE_COMMAND}
             -DCLI=$<TARGET_FILE:VnTestCli>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/SigintCancels.cmake)
+
+    # F7 (appfw-close-and-quit.md): --on-quit=wait lets the work finish, a second request escalates, and SIGTERM is a
+    # quit request too (143). Same POSIX-only reason as the case above.
+    add_test(NAME vntest_cli_stop_policies
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:VnTestCli>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/StopPolicies.cmake)
 endif()
 
 # T8: the pre-boot answers create no data directory. The script redirects HOME/XDG/APPDATA into one temp root and

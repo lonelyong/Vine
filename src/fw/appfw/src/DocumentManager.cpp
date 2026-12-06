@@ -405,24 +405,46 @@ bool DocumentManager::setCurrent(Document* document)
     return true;
 }
 
-bool DocumentManager::close(Document* document)
+CloseResult::CloseResult(bool closed, CloseRefusal refusal, String reason)
+  : closed_(closed)
+  , refusal_(refusal)
+  , reason_(std::move(reason))
+{}
+
+bool CloseResult::closed() const noexcept
+{
+    return closed_;
+}
+
+CloseRefusal CloseResult::refusal() const noexcept
+{
+    return refusal_;
+}
+
+const String& CloseResult::reason() const noexcept
+{
+    return reason_;
+}
+
+CloseResult DocumentManager::close(Document* document)
 {
     const auto held = d->find(document);
     if (held == d->documents.end()) {
-        return false;
+        return CloseResult(false, CloseRefusal::None, String{});
     }
     if (d->close_gate) {
         // Asked before canClose(): the gate names a fact the document cannot see (a command acting on it right now),
         // and a task in progress has not committed a change yet, so a content-defined canClose() would say yes.
-        const String refusal = d->close_gate(document);
+        String refusal = d->close_gate(document);
         if (!refusal.empty()) {
             VN_LOGW("document '{}' was not closed: {}", toUtf8View(document->title()), toUtf8View(refusal));
-            return false;
+            return CloseResult(false, CloseRefusal::Gate, std::move(refusal));
         }
     }
     if (!document->canClose()) {
-        // Refused: the open set and the selection are untouched, so the caller can save and try again.
-        return false;
+        // Refused: the open set and the selection are untouched, so the caller can save and try again. No sentence:
+        // the judgement is the document type's own product knowledge, not a sentence this manager invents for it.
+        return CloseResult(false, CloseRefusal::Document, String{});
     }
 
     // Out of the set FIRST (a handler that walks documents() sees the set as it is now), but alive until the end of
@@ -441,7 +463,7 @@ bool DocumentManager::close(Document* document)
 
     DocumentEventArgs args(document);
     fireEvent(closed, *this, args);
-    return true;
+    return CloseResult(true, CloseRefusal::None, String{});
 }
 
 VN_APPFW_NS_END

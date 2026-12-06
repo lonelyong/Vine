@@ -31,6 +31,74 @@ template <typename T>
 concept DocumentPayload = ObjectBased<T> && TypeDescribed<T> && (&T::desc != &Object::desc);
 
 /**
+ * @brief Why a close request did not close the document.
+ *
+ * @details
+ * - `Gate` is the framework's answer (a live command declared this document, so the close gate refused); the gate's
+ *   sentence is `CloseResult::reason()`.
+ * - `Document` is the document's own answer (`canClose()`), which carries no sentence: what refuses and what to say
+ *   about it belong to the document type's product.
+ * - `None` means the document closed, or it is not a document of that manager at all.
+ */
+enum class CloseRefusal : std::uint8_t
+{
+    None,     // Closed, or not a document of this manager.
+    Gate,     // The close gate refused; reason() carries its sentence.
+    Document, // The document's canClose() refused.
+};
+
+/**
+ * @brief The outcome of one close request: whether the document closed, and why not.
+ *
+ * @details
+ * - The result is returned rather than only logged because the party that ASKED for the close is the one that can
+ *   present it: the window's tab, a floating window, the console command. A close that reports only "no" is the
+ *   failure mode this type exists to remove.
+ * - `refusal()` says WHICH half refused, because the two halves answer to different owners: the gate's sentence is the
+ *   framework's to show, while the document's veto is product knowledge with no framework sentence.
+ */
+class VN_APPFW_API CloseResult {
+  public:
+    CloseResult() = default;
+
+    /**
+     * @brief Constructs the outcome of one close request.
+     *
+     * @param closed  true when the document left the open set.
+     * @param refusal Which half refused; `None` when it closed (or was not a document of this manager).
+     * @param reason  The gate's refusal sentence; empty for `Document` and `None`.
+     */
+    CloseResult(bool closed, CloseRefusal refusal, String reason);
+
+  public:
+    /**
+     * @brief Returns whether the document was closed.
+     *
+     * @return true when the open set no longer holds the document.
+     */
+    bool closed() const noexcept;
+
+    /**
+     * @brief Returns which half refused the close.
+     *
+     * @return The refusal kind; `None` when the document closed.
+     */
+    CloseRefusal refusal() const noexcept;
+
+    /**
+     * @brief Returns the close gate's refusal sentence, or an empty string.
+     *
+     * @return The gate's sentence; empty for `Document` and `None`.
+     */
+    const String& reason() const noexcept;
+
+  private:
+    bool         closed_  = false;
+    CloseRefusal refusal_ = CloseRefusal::None;
+    String       reason_;
+};
+
+/**
  * @brief Document event arguments: carry the document the event is about.
  *
  * `opened` and `closed` carry the document that entered or left the open set; `currentChanged` carries the NEW current
@@ -384,10 +452,10 @@ class VN_APPFW_API DocumentManager {
      * keeps that choice from being overwritten a moment later.
      *
      * @param document Document to close, which must be one this manager owns.
-     * @return true when it was closed, false when it is not a document of this manager, the close gate refused it, or it
-     *         refused (canClose()).
+     * @return Whether it was closed, and the gate's reason when the gate refused. A refusal by the document's own
+     *         `canClose()` carries no reason - that judgement belongs to the document's product.
      */
-    bool close(Document* document);
+    CloseResult close(Document* document);
 
     /**
      * @brief The rule checked before a document may close: empty = allowed, otherwise the reason it is refused.

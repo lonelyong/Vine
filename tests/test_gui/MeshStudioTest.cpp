@@ -380,7 +380,7 @@ TEST(MeshStudioTest, TheInfoPanelShowsTheVertexAndTriangleCountsOfTheCurrentDocu
     EXPECT_EQ(panel.trianglesText(), QStringLiteral("12"));
 
     // 关掉当前文档 ⇒ 管理器先发 currentChanged(nullptr)，面板回到空状态。
-    ASSERT_TRUE(documents.close(box));
+    ASSERT_TRUE(documents.close(box).closed());
     EXPECT_EQ(panel.verticesText(), QStringLiteral("— (no current document)"));
     EXPECT_EQ(documents.current(), nullptr);
 }
@@ -719,7 +719,7 @@ TEST(MeshStudioTest, EachDocumentViewOwnsItsOwnRenderArea)
     // 关掉当前那份：它的视图和它那套资源跟着消失，另一份接替成为当前文档（tab 条表达不了“什么都没选中”，
     // 所以宿主在 close 之后请求接替的那一格）。另一份的视图和资源原样还在 —— 视图仍按实例缓存。
     ASSERT_NE(documents.current(), nullptr);
-    ASSERT_TRUE(documents.close(documents.current()));
+    ASSERT_TRUE(documents.close(documents.current()).closed());
     ASSERT_NE(host.currentView(), nullptr) << "另一份接替成为当前文档";
     EXPECT_EQ(host.currentView(), first);
     EXPECT_EQ(host.findView(*box_document), first) << "另一份的视图还带着自己的资源在";

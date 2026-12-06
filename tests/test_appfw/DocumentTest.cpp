@@ -284,7 +284,7 @@ TEST(DocumentTest, RegisteringATypeLetsTheManagerCreateIt)
     EXPECT_EQ(manager.documents().size(), 1u) << "事件发在入集合之后，处理函数应该看得到它";
     EXPECT_EQ(manager.current(), nullptr) << "创建与选中是两件事：create() 不动 current";
 
-    EXPECT_TRUE(manager.close(document));
+    EXPECT_TRUE(manager.close(document).closed());
     EXPECT_TRUE(manager.documents().empty());
 }
 
@@ -383,7 +383,7 @@ TEST(DocumentTest, TheOpenSetIsLookedUpByTitleOrTypeId)
     EXPECT_TRUE(manager.findByTitleOrTypeId(u8"不存在").empty());
 
     // 关掉的那份不再出现。
-    ASSERT_TRUE(manager.close(second));
+    ASSERT_TRUE(manager.close(second).closed());
     EXPECT_EQ(manager.findByTitleOrTypeId(u8"立方体"), (std::vector<vn::appfw::Document*>{ first }));
     EXPECT_EQ(manager.findByTitleOrTypeId(u8"cube"), (std::vector<vn::appfw::Document*>{ first }));
     EXPECT_EQ(manager.findByTitleOrTypeId(u8"mesh"), (std::vector<vn::appfw::Document*>{ titled }));
@@ -403,7 +403,7 @@ TEST(DocumentTest, ClosingADirtyDocumentIsRefusedAndChangesNothing)
     int closed = 0;
     manager.closed.connect([&closed](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs&) { ++closed; }).detach();
 
-    EXPECT_FALSE(manager.close(document)) << "脏文档被 canClose() 拒";
+    EXPECT_FALSE(manager.close(document).closed()) << "脏文档被 canClose() 拒";
     EXPECT_EQ(manager.documents().size(), 1u) << "被拒 ⇒ 集合不动";
     EXPECT_EQ(manager.current(), document) << "被拒 ⇒ 当前选择不动";
     EXPECT_EQ(closed, 0) << "被拒 ⇒ 不发 closed";
@@ -411,7 +411,7 @@ TEST(DocumentTest, ClosingADirtyDocumentIsRefusedAndChangesNothing)
 
     // 存过之后就能关：宿主先 save()，再 close()。
     static_cast<TestDocument*>(document)->setDirty(false);
-    EXPECT_TRUE(manager.close(document));
+    EXPECT_TRUE(manager.close(document).closed());
 }
 
 TEST(DocumentTest, ATypeThatAllowsClosingWhileDirtyIsClosed)
@@ -426,7 +426,7 @@ TEST(DocumentTest, ATypeThatAllowsClosingWhileDirtyIsClosed)
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(document->isDirty());
     EXPECT_TRUE(document->canClose()) << "这个类型覆写了 canClose()";
-    EXPECT_TRUE(manager.close(document)) << "覆写之后脏也能关（“要不要问用户”是宿主的事）";
+    EXPECT_TRUE(manager.close(document).closed()) << "覆写之后脏也能关（“要不要问用户”是宿主的事）";
     EXPECT_TRUE(manager.documents().empty());
 }
 
@@ -449,7 +449,7 @@ TEST(DocumentTest, ClosingErasesTheDocumentFirstAndDestroysItAfterTheEvent)
         })
         .detach();
 
-    EXPECT_TRUE(manager.close(document));
+    EXPECT_TRUE(manager.close(document).closed());
     EXPECT_EQ(documents_seen, 0u) << "先出集合，再发事件（处理函数看到的是当下的集合）";
     EXPECT_TRUE(same_pointer);
     EXPECT_EQ(type_seen, kType) << "事件期间对象还活着，能读";
@@ -480,7 +480,7 @@ TEST(DocumentTest, ClosingTheCurrentDocumentClearsItBeforeFiringClosed)
         })
         .detach();
 
-    EXPECT_TRUE(manager.close(first));
+    EXPECT_TRUE(manager.close(first).closed());
 
     // 三次通知，次序就是契约：先"当前文档没有了"，再 closed，最后是宿主在 closed 里挑的那一个被宣告。
     ASSERT_EQ(order.size(), 3u);
@@ -496,8 +496,8 @@ TEST(DocumentTest, ClosingSomethingTheManagerDoesNotOwnIsRefused)
     ASSERT_TRUE(registerTestType(manager, false, nullptr));
 
     TestDocument stranger(kType, false, nullptr);
-    EXPECT_FALSE(manager.close(&stranger));
-    EXPECT_FALSE(manager.close(nullptr));
+    EXPECT_FALSE(manager.close(&stranger).closed());
+    EXPECT_FALSE(manager.close(nullptr).closed());
 }
 
 TEST(DocumentTest, RegisteringATypeRecordsWhatAManagerPanelNeeds)
@@ -749,7 +749,7 @@ TEST(DocumentTest, ADocumentClosedByItsOpenedHandlerIsNotHandedBack)
     int                        destroyed = 0;
     ASSERT_TRUE(registerTestType(manager, false, &destroyed));
 
-    manager.opened.connect([&destroyed](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs& args) { EXPECT_TRUE(owner.close(args.document())); })
+    manager.opened.connect([&destroyed](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs& args) { EXPECT_TRUE(owner.close(args.document()).closed()); })
         .detach();
 
     EXPECT_EQ(manager.create(kType), nullptr) << "文档在 opened 里被关掉 ⇒ 不能把已销毁的对象交回去";

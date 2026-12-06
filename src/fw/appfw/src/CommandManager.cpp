@@ -1310,16 +1310,40 @@ struct CommandManager::Chain {
      * @param target_document Document the chain acts on, or nullptr for an execution with no document target.
      * @param background      true when the chain runs as a background task; fixed here with the target, because the
      *                        role belongs to the whole chain and every frame of it must agree.
+     * @param declares_document true when the command declared a document target (`needs_document`); fixed here for
+     *                        the same reason, and it is what `isTargetBusy()` asks. A command the GUI dispatched with
+     *                        the current document but which declared no document need does not share that document,
+     *                        and must not keep it from closing.
      */
-    Chain(Document* target_document, bool background)
+    Chain(Document* target_document, bool background, bool declares_document)
       : target_document(target_document)
       , background(background)
+      , declares_document(declares_document)
     {}
 
     /**
-     * @brief Registers a command that starts running on this chain.
+     * @brief Returns whether some command of this chain declared a document target.
+     *
+     * @return true when the chain acts on `target()` by declaration, not only by dispatch.
      */
-    void enter(Command* command);
+    bool declaresDocumentTarget() const noexcept
+    {
+        return declares_document.load(std::memory_order_acquire);
+    }
+
+    /**
+     * @brief Registers a command that starts running on this chain, and its document declaration.
+     *
+     * @details
+     * - The flag is OR-ed, never replaced: a root that declared nothing can still run a CHILD that declares the
+     *   document (a nested child is admitted without the gate), and from that moment the chain shares the document
+     *   for the rest of its life. Keeping it until the chain ends is the conservative answer - the cost is a close
+     *   refused a moment longer, the alternative is a document destroyed under a live frame.
+     *
+     * @param command           Command that starts running.
+     * @param declares_document true when this frame's command declared a document target.
+     */
+    void enter(Command* command, bool declares_document);
 
     /**
      * @brief Unregisters a command that finished from the chain's stack.
@@ -1335,6 +1359,14 @@ struct CommandManager::Chain {
      * @brief Returns the number of commands of this chain that have not finished yet.
      */
     int liveRuns() const;
+
+    /**
+     * @brief Returns the name of the innermost running command, or an empty string when it is idle.
+     *
+     * The name is read under the chain's own lock: the command instance belongs to the frame that is running it and
+     * disappears when that frame pops, so a caller that wants the name cannot hold the pointer instead.
+     */
+    String innermostName() const;
 
     /**
      * @brief Returns the number of commands currently on the chain's stack.
@@ -1361,6 +1393,15 @@ struct CommandManager::Chain {
 
     /// The document the dispatch resolved for this chain, or nullptr; fixed for the chain's lifetime.
     Document* const target_document;
+
+    /// true when the chain's command declared a document target; fixed at construction like the target.
+    ///
+    /// The declaration is what makes "this chain acts on that document" true: the GUI resolves the current document
+    /// into every dispatch target, so a command that declared nothing still carries one. Admission already decided
+    /// from the declaration that such a command does NOT share the document; the close gate reads the same fact here
+    /// so the two answers cannot disagree. OR-ed by enter(), so a nested child that declares the document is counted
+    /// from the moment it starts.
+    std::atomic<bool> declares_document;
 
     /// true when this chain runs as a background task; fixed at construction like the target.
     ///
@@ -1391,9 +1432,12 @@ struct CommandManager::Chain {
     mutable std::mutex mutex;
 };
 
-void CommandManager::Chain::enter(Command* command)
+void CommandManager::Chain::enter(Command* command, bool declares_document)
 {
     std::lock_guard<std::mutex> lock(mutex);
+    if (declares_document) {
+        this->declares_document.store(true, std::memory_order_release);
+    }
     commands.push_back(command);
     ++runs;
 }
@@ -1421,6 +1465,12 @@ void CommandManager::Chain::leaveChain()
 int CommandManager::Chain::liveRuns() const
 {
     return runs.load(std::memory_order_acquire);
+}
+
+String CommandManager::Chain::innermostName() const
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return commands.empty() ? String{} : commands.back()->name();
 }
 
 int CommandManager::Chain::stackSize() const
@@ -1995,7 +2045,7 @@ CommandManager::Impl::Admission CommandManager::Impl::admit(CommandFlags flags, 
         if (!chain) {
             // A nested command always arrives with its parent's chain; keep a
             // private one instead of dereferencing nothing.
-            chain = std::make_shared<Chain>(target_document, /*background=*/false);
+            chain = std::make_shared<Chain>(target_document, /*background=*/false, declares_document);
         }
         // A child's host belongs on its parent's chain, and so does its ROLE: the chain root claimed the slot (or did
         // not), and the child must not undo that. The slot itself is per chain root, not per frame.
@@ -2044,7 +2094,7 @@ CommandManager::Impl::Admission CommandManager::Impl::admit(CommandFlags flags, 
             background = long_running;
         }
 
-        chain         = std::make_shared<Chain>(target_document, background);
+        chain         = std::make_shared<Chain>(target_document, background, declares_document);
         current_chain = chain;
         rememberChain(chain);
         if (long_running && !background) {
@@ -2192,15 +2242,18 @@ class CommandManager::Context : public CommandExecutionContext {
      * @param progress_host  Host this execution reports into: its own for a task, the ancestor's for a stage.
      * @param portion        Portion of that host's scale a STAGE reports into; nullptr when this execution owns the
      *                       whole scale.
+     * @param after_frame    Continuations to run once this frame is no longer live; owned by the frame.
      */
     Context(CommandManager* manager, std::shared_ptr<Chain> chain, const CommandAvailabilityContext& admission,
-            const CommandArguments& args, ProgressHost* progress_host, progress::ProgressRange* portion)
+            const CommandArguments& args, ProgressHost* progress_host, progress::ProgressRange* portion,
+            std::vector<std::function<void()>>* after_frame)
       : manager_(manager)
       , chain_(std::move(chain))
       , admission_(admission)
       , arguments_(args)
       , progress_host_(progress_host)
       , portion_(portion)
+      , after_frame_(after_frame)
     {}
 
     Application* application() const override
@@ -2336,6 +2389,13 @@ class CommandManager::Context : public CommandExecutionContext {
         return OperationProgress(progress_host_, portion_);
     }
 
+    void afterFrame(std::function<void()> continuation) override
+    {
+        if (continuation && after_frame_ != nullptr) {
+            after_frame_->push_back(std::move(continuation));
+        }
+    }
+
   private:
     /**
      * @brief Marks a child as running, or answers why a second one is refused.
@@ -2410,6 +2470,10 @@ class CommandManager::Context : public CommandExecutionContext {
     // cell lives in the frame that carved it (this context's own frame for a nested stage, the ancestor's for a task),
     // so the surface's one-shot read cannot outlive it.
     progress::ProgressRange* portion_;
+
+    // Continuations registered through afterFrame(), owned by this frame and run after its run is released. Pushed
+    // from the command's own execution (one logical writer), read once at the end of the frame.
+    std::vector<std::function<void()>>* after_frame_;
 
     // true while a child started by this execution has not returned; see startChild().
     bool child_running_ = false;
@@ -2799,7 +2863,35 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     // frame holds: the stack entry and the run taken here, plus the gate claims admit() made. A guard
     // declared earlier would release the run of an entry that may never have happened - a flag carried
     // for an allocation failure the manager does not model anywhere else.
-    chain->enter(command);
+    //
+    // Continuations registered through CommandExecutionContext::afterFrame() run once this run is no longer live.
+    // The vector is declared BEFORE the chain guard, so it is destroyed after it: at that point the stack entry and
+    // the run are gone, which is exactly what a close of this execution's own target needs (the close gate asks
+    // whether a live chain still targets the document). The call is posted to the application thread; without an
+    // event loop it runs at the end of the frame instead.
+    std::vector<std::function<void()>> after_frame;
+    struct AfterFrameGuard {
+        std::vector<std::function<void()>>* pending;
+
+        ~AfterFrameGuard()
+        {
+            if (pending == nullptr || pending->empty()) {
+                return;
+            }
+            auto run = [callbacks = std::move(*pending)] {
+                for (const std::function<void()>& callback : callbacks) {
+                    if (callback) {
+                        callback();
+                    }
+                }
+            };
+            if (!MainThreadDispatcher::postToMainThread(run)) {
+                run();
+            }
+        }
+    } after_frame_guard{ &after_frame };
+
+    chain->enter(command, declares_document);
 
     // Declared before the progress host below, so it is destroyed after it: the chain is reported
     // drained only once this frame's host and stack entry are gone, which keeps an Exclusive command
@@ -2898,7 +2990,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     // the admission value the gate just evaluated, so a command body reading admission() sees exactly those facts; the
     // progress host is the one this frame reports into, which keeps a background task off the bar's host and gives a
     // stage only the share it was handed.
-    Context context(this, chain, command_context, args, reporting_host, is_stage ? &*stage_portion : nullptr);
+    Context context(this, chain, command_context, args, reporting_host, is_stage ? &*stage_portion : nullptr, &after_frame);
 
     // Undoable commands notify the document to snapshot its state first. The
     // handler is taken under the lock and called outside it: it is user code from
@@ -3084,12 +3176,37 @@ bool CommandManager::isTargetBusy(const Document* document) const
     // the manager mutex is never held together with a chain's own (see Impl::mutex). A chain that ends between the
     // snapshot and the check reports zero runs, so the only stale answer is a conservative "busy" for a chain that
     // finished a moment ago - a close refused in that instant, not an unsafe one.
+    //
+    // The DECLARATION decides, not the resolved target alone: the GUI fills the current document into every dispatch
+    // target, so a command that declared no document need still carries one. Admission admitted such a command
+    // precisely because it does not share the document; answering "busy" here would be a second answer to that
+    // question.
     for (const std::shared_ptr<Chain>& chain : d->collectLiveChains()) {
-        if (chain->target() == document && chain->liveRuns() > 0) {
+        if (chain->target() == document && chain->declaresDocumentTarget() && chain->liveRuns() > 0) {
             return true;
         }
     }
     return false;
+}
+
+String CommandManager::busyCommandName(const Document* document) const
+{
+    if (document == nullptr) {
+        return {};
+    }
+
+    // Same snapshot rule as isTargetBusy(): ask each chain separately, never under the manager mutex. The name is
+    // copied under the chain's own lock, because the command instance belongs to the frame that is running it.
+    for (const std::shared_ptr<Chain>& chain : d->collectLiveChains()) {
+        if (chain->target() != document || !chain->declaresDocumentTarget() || chain->liveRuns() <= 0) {
+            continue;
+        }
+        String name = chain->innermostName();
+        if (!name.empty()) {
+            return name;
+        }
+    }
+    return {};
 }
 
 int CommandManager::historyCount() const

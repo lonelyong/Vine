@@ -1,6 +1,7 @@
 #include <vine/appfw/cli/CliApplication.hpp>
 
 #include <filesystem>
+#include <atomic>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -21,7 +22,7 @@
 #include "../ConsoleUserIO.hpp"
 #include "CliOutput.hpp"
 #include "CliReplCommand.hpp"
-#include "CliSigintWatcher.hpp"
+#include "CliStopWatcher.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -41,9 +42,19 @@ struct CliApplicationData final : ApplicationData
 
     CliInvocation invocation;
 
-    /// Process-wide Ctrl-C watcher; destroyed before the base's QCoreApplication (ApplicationData declares it first, so
-    /// it is destroyed last), and with it the notifier that runs on that application object's dispatcher.
-    std::unique_ptr<CliSigintWatcher> sigint;
+    /// What a quit request nobody can answer does; resolved from the invocation and the product's default.
+    QuitPolicy quit_policy = QuitPolicy::CancelWork;
+
+    /// The signal number of a received quit request while `WaitForWork` is serving it; 0 when none.
+    /// Atomic because the callback runs on the application thread while a resumed REPL line may read it on a worker.
+    std::atomic<int> stop_signal{ 0 };
+
+    /// true while the REPL is parked on its own prompt; a wait-policy stop releases that read, and only that read.
+    std::atomic<bool> repl_prompt_waiting{ false };
+
+    /// Process-wide stop-request watcher; destroyed before the base's QCoreApplication (ApplicationData declares it
+    /// first, so it is destroyed last), and with it the notifier that runs on that application object's dispatcher.
+    std::unique_ptr<CliStopWatcher> stop;
 };
 
 VN_OBJECT_META_IMPL(CliApplication, Application)
@@ -125,19 +136,12 @@ CliApplication::CliApplication(const AppConfig& config, CliInvocation invocation
     // display, and the base class cannot know which Qt application object a leaf wants.
     dptr()->app = std::make_unique<QCoreApplication>(dptr()->argc, dptr()->argv);
 
-    // Ctrl-C is a process concern, so this leaf owns it: cancel every live chain, unblock a read parked on stdin, and
-    // stop the loop with the shell's interrupted status. The watcher delivers the signal on this thread; the handler
-    // itself only writes to a self-pipe / sets an event (see CliSigintWatcher.hpp). Installed before initialize() so a
-    // long configuration read is interruptible too; it can only fire once the loop runs.
-    static_cast<CliApplicationData*>(dptr())->sigint = std::make_unique<CliSigintWatcher>([this] {
-        if (CommandManager* commands = commandManager(); commands != nullptr) {
-            commands->cancelAll();
-        }
-        if (UserIO* io = userIO(); io != nullptr) {
-            io->cancelPendingInput();
-        }
-        exit(static_cast<int>(CliExitCode::Cancelled));
-    });
+    // What a quit request does is the POLICY's answer, not a per-signal rule: CancelWork stops the work and ends the
+    // process, WaitForWork lets the work finish and ends it with the work's own outcome. A second request always
+    // escalates. The watcher delivers on this thread; the handler itself only counts and wakes it (see CliStopWatcher).
+    auto* data = static_cast<CliApplicationData*>(dptr());
+    data->quit_policy = data->invocation.quit_policy.value_or(config.quit_policy);
+    data->stop        = std::make_unique<CliStopWatcher>([this](int signal_number) { requestStop(signal_number); });
 
     initialize(config);
 
@@ -147,6 +151,53 @@ CliApplication::CliApplication(const AppConfig& config, CliInvocation invocation
 }
 
 CliApplication::~CliApplication() = default;
+
+QuitPolicy CliApplication::quitPolicy() const
+{
+    return static_cast<const CliApplicationData*>(dptr())->quit_policy;
+}
+
+bool CliApplication::stopRequested() const
+{
+    return static_cast<const CliApplicationData*>(dptr())->stop_signal.load(std::memory_order_acquire) != 0;
+}
+
+void CliApplication::setReplPromptWaiting(bool waiting)
+{
+    static_cast<CliApplicationData*>(dptr())->repl_prompt_waiting.store(waiting, std::memory_order_relaxed);
+}
+
+void CliApplication::requestStop(int signal_number)
+{
+    auto* data = static_cast<CliApplicationData*>(dptr());
+
+    const int exit_code = signal_number == 15 /* SIGTERM */ ? static_cast<int>(CliExitCode::Terminated)
+                                                          : static_cast<int>(CliExitCode::Cancelled);
+
+    // CancelWork is "stop it now"; a second request is the caller insisting. Both cancel the work and end the process
+    // with the shell's status for the signal - a cancelled stop must never look like a completed one.
+    const bool first_request = data->stop_signal.exchange(signal_number, std::memory_order_acq_rel) == 0;
+    if (data->quit_policy == QuitPolicy::CancelWork || !first_request) {
+        if (CommandManager* commands = commandManager(); commands != nullptr) {
+            commands->cancelAll();
+        }
+        if (UserIO* io = userIO(); io != nullptr) {
+            io->cancelPendingInput();
+        }
+        exit(exit_code);
+        return;
+    }
+
+    // WaitForWork, first request: the running work finishes, and the host exits with that work's outcome (the one-shot
+    // intent and the REPL both report it). Only a REPL parked on its OWN prompt is released - that read is not work,
+    // and nothing would ever answer it; a read a running command is serving stays parked, because the policy says
+    // "let the work finish".
+    if (data->repl_prompt_waiting.load(std::memory_order_relaxed)) {
+        if (UserIO* io = userIO(); io != nullptr) {
+            io->cancelPendingInput();
+        }
+    }
+}
 
 UserIO* CliApplication::createUserIO()
 {

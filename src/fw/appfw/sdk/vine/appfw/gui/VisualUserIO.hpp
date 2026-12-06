@@ -32,15 +32,27 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      * @brief Reports whether this host can ask the user for input.
      *
      * @details
-     * - A windowed process always has a person in front of it, so the answer is unconditional; a console
-     *   implementation reads its terminal instead.
+     * - A windowed process USUALLY has a person in front of it, so the answer defaults to true; a host driven without
+     *   one (an agent driving the GUI, an automated run) calls setNonInteractive(), and a console implementation reads
+     *   its terminal instead.
      *
-     * @return Always true.
+     * @return true unless the host declared itself non-interactive.
      */
-    bool isInteractive() const override
-    {
-        return true;
-    }
+    bool isInteractive() const override;
+
+    /**
+     * @brief Forces the non-interactive answer regardless of the window being shown.
+     *
+     * @details
+     * - The same fact the console host exposes as `ConsoleUserIO::setNonInteractive()`: a rule keyed on
+     *   `isInteractive()` - whether a quit request may be asked, for example - must fire for a GUI nobody is watching.
+     * - A non-interactive host still shows prompts; it reports that nobody can answer them, so a read that would wait
+     *   for a person is refused instead.
+     * - Call before the loop starts, or from the application thread.
+     *
+     * @param non_interactive true when no person can answer; false restores the default.
+     */
+    void setNonInteractive(bool non_interactive);
 
     VN_OBJECT_META_DECL;
     VN_DISABLE_COPY_MOVE(VisualUserIO);

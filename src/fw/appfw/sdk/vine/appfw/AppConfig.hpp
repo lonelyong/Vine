@@ -169,6 +169,11 @@ struct AppConfig {
     /// structurally guarantees (a GUI leaf adds Widgets); a product declares Render itself.
     AppHost host;
 
+    /// What a quit request nobody can answer does: let the work finish (`WaitForWork`) or stop it
+    /// (`CancelWork`, the default, which is also a signal's conventional answer). A run override parses to this via
+    /// `CliInvocation::applyTo()`.
+    QuitPolicy quit_policy = QuitPolicy::CancelWork;
+
     /// Stable, lower-case, path-safe product id ("vntest", "meshstudio", "robotstudio", "brepstudio"): it names the product plugin domain
     /// `plugins/vine/<product_id>`. Empty uses the shared domain only.
     String product_id;

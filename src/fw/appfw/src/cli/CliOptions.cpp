@@ -200,6 +200,18 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
             invocation.non_interactive = true;
             continue;
         }
+        if (token == u8"--on-quit=cancel") {
+            invocation.quit_policy = QuitPolicy::CancelWork;
+            continue;
+        }
+        if (token == u8"--on-quit=wait") {
+            invocation.quit_policy = QuitPolicy::WaitForWork;
+            continue;
+        }
+        if (token.startsWith(u8"--on-quit=")) {
+            error = String(u8"--on-quit takes 'cancel' or 'wait'");
+            return usageError(std::move(error));
+        }
         if (token == u8"--no-plugins") {
             invocation.no_plugins = true;
             continue;
@@ -335,6 +347,10 @@ void CliInvocation::applyTo(AppConfig& config) const
         config.plugins.load  = true;
         config.plugins.allow = allow_plugins;
     }
+
+    if (quit_policy.has_value()) {
+        config.quit_policy = *quit_policy;
+    }
 }
 
 String cliVersionText(const AppInfo& info)
@@ -386,6 +402,7 @@ String cliHelpText(const String& program)
     text += "      --no-config            Neither read nor write the configuration\n";
     text += "      --save-config          Write the configuration on exit (commands only)\n";
     text += "      --non-interactive      Refuse commands that need user input\n";
+    text += "      --on-quit <when>       What a quit request does while work runs: cancel (130/143) or wait\n";
     text += "      --quiet                Log warnings and errors only\n";
     text += "      --verbose              Log debug messages\n";
     text += "      --                     End global options; the next token is the command\n";

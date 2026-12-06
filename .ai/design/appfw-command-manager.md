@@ -191,19 +191,25 @@ The system in one table - the four questions a command name can answer, and who 
 
 ### 2.8 Closing the target document and quitting while a task runs
 
-- **What**: while a chain runs, the document it resolved as its target cannot be closed. The manager records the
-  resolved document on the chain (a child inherits the parent's fixed target, so there is one document per chain);
-  `CommandManager::isTargetBusy(const Document*)` answers "is some live chain targeting this document"; `Application`
-  composes that as `DocumentManager`'s close gate, checked before `canClose()`, so every `close()` caller gets the
-  same answer. Quitting calls `cancelAllAndWait()` (bounded) and only then destroys the application.
+- **What**: while a chain runs, the document it DECLARED cannot be closed. The manager records the resolved document
+  and the admission declaration on the chain (a child inherits the parent's fixed facts, so there is one document and
+  one declaration per chain); `CommandManager::isTargetBusy(const Document*)` answers "is some live chain that declared
+  this document still running", and `busyCommandName()` answers WHICH command, so a refusal can name the work.
+  `Application` composes that as `DocumentManager`'s close gate, checked before `canClose()`, and composes the sentence
+  from `busyCommandName()`; every `close()` caller gets the same answer. Quitting calls `cancelAllAndWait()` (bounded)
+  and only then destroys the application.
 - **Why**: `DocumentManager::close()` destroys the document, while a running command holds a borrowed
   `CommandTarget::document` and - for the in-memory operations - its worker mutates `model()` in place; closing
   mid-run is a use-after-free and a data race. `canClose()` cannot answer it: a task in progress has not called
-  `commitChange()`, so the document is not dirty yet and the default answer is "may close".
+  `commitChange()`, so the document is not dirty yet and the default answer is "may close". The declaration decides,
+  not the resolved target alone: the GUI fills the current document into every dispatch target, so a command that
+  declared nothing carries one it does not share - and admission already admitted it on that basis. The chain OR-s
+  the declaration of every frame, so a root that declared nothing still counts once a CHILD declares the document.
 - **Boundary**: the gate answers one question and is internal composition (the application wires the two services),
   not a plugin extension point. A refused close leaves everything as it was. Making the execution OWN the document
   (`intrusive_ptr` in `CommandTarget`) is rejected (`D10`): it changes the ownership vocabulary every command reads
-  and has to answer "`commitChange()` after the tab is gone".
+  and has to answer "`commitChange()` after the tab is gone". This point owns the busy FACT; what a host does with
+  the answer - the refusal reaching the initiator and the two phases of quitting - is `appfw-close-and-quit.md`.
 
 ### 2.9 A task body runs off the application thread
 
@@ -327,9 +333,13 @@ The system in one table - the four questions a command name can answer, and who 
 
 ### 3.1.11 F11 Close and quit while a task runs
 
-- **Behaviour**: the manager records the resolved document on the chain and answers `isTargetBusy(const Document*)`;
-  `Application` wires that as `DocumentManager`'s close gate, so `close()` of the running task's document is refused
-  with a reason while another document still closes. Quitting calls `cancelAllAndWait()` before destruction.
+- **Behaviour**: the manager records the resolved document and the declaration on the chain, answers
+  `isTargetBusy(const Document*)` and `busyCommandName(const Document*)` from them; `Application` wires the first as
+  `DocumentManager`'s close gate and composes the refusal from the second, so `close()` of the declared document is
+  refused with a sentence that names the work, while another document still closes. A command that closes its own
+  target does so after its frame (`CommandExecutionContext::afterFrame()`); quitting calls `cancelAllAndWait()` before
+  destruction. The refusal's journey to the user and the place a quit question may be asked are
+  `appfw-close-and-quit.md`.
 - **Constraints** (`C12`).
 - **Requirements** (`R11`).
 - **Acceptance** (`T11`).

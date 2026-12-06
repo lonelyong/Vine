@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <stop_token>
 
@@ -20,8 +21,8 @@ namespace vn::test_plugin
  * - The SIGINT test needs a command that is still running when the signal arrives and that observes the execution's stop
  *   token, so "cancelled" is a positive observation instead of "the process died with 130".
  * - Its two markers go to stdout (`test_wait: started`, `test_wait: cancelled`); the CLI's own log goes to stderr, which
- *   is what lets the test script tell the two exit paths apart.
- * - Test only: it ships in `test_plugin`, never in a product plugin.
+ *   is what lets the test script tell the two exit paths apart. * - An optional first argument is the duration in seconds (default 30), so a stop-policy case can run in a second
+ *   instead of half a minute. * - Test only: it ships in `test_plugin`, never in a product plugin.
  */
 class WaitCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -35,7 +36,7 @@ class WaitCommand : public vn::appfw::Command {
 
     String description() const override
     {
-        return u8"等待 30 秒；用于 SIGINT 取消用例";
+        return u8"等待 N 秒（默认 30）；用于信号/退出策略用例";
     }
 
     vn::appfw::CommandFlags flags() const override
@@ -45,9 +46,17 @@ class WaitCommand : public vn::appfw::Command {
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
     {
+        int seconds = 30;
+        if (context != nullptr && !context->arguments().tokens().empty()) {
+            const int requested = std::atoi(context->arguments().tokens().front().as_std_str().c_str());
+            if (requested > 0) {
+                seconds = requested;
+            }
+        }
+
         std::cout << "test_wait: started" << std::endl;
         try {
-            co_await vn::async::sleepFor(std::chrono::milliseconds(30000),
+            co_await vn::async::sleepFor(std::chrono::seconds(seconds),
                                          context != nullptr ? context->stopToken() : std::stop_token{});
         }
         catch (const vn::async::TaskCancelledException&) {
