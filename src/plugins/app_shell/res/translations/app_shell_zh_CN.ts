@@ -264,10 +264,6 @@
         <translation>配置管理器不可用</translation>
     </message>
     <message>
-        <source>The document was not closed: it cannot be closed right now (for example it has unsaved changes)</source>
-        <translation>文档没有关闭：它现在不允许关闭（例如有未保存的修改）</translation>
-    </message>
-    <message>
         <source>The target view has no 3D area: show a 3D view, then try again</source>
         <translation>目标视图没有 3D 区：先显示一块 3D 视图再试</translation>
     </message>

@@ -17,31 +17,24 @@ namespace
 {
 
 /**
- * @brief Closes the document and presents the reason when it stayed open.
+ * @brief Closes the document and presents the gate's sentence when it stayed open.
  *
  * @details
- * - The gate's sentence is the framework's answer and is shown as it is; a document that vetoed through
- *   `canClose()` has no framework sentence, so this command supplies the product's own wording.
+ * - The gate's sentence is the framework's answer and is shown as it is.
+ * - A document that vetoed through `canClose()` carries no sentence, and this command does not invent one: what
+ *   "cannot close" means belongs to the document type, which may already have asked the user itself. The tab's
+ *   close button answers the same way, so every close path says the same thing.
  * - A document that is no longer known to the manager (closed by someone else in between) has nothing to report.
  */
 void closeAndReport(vn::appfw::DocumentManager& documents, vn::appfw::Document& document)
 {
     const vn::appfw::CloseResult outcome = documents.close(&document);
-    if (outcome.closed()) {
-        return;
-    }
-
-    vn::String message = outcome.reason();
-    if (message.empty() && outcome.refusal() == vn::appfw::CloseRefusal::Document) {
-        message = vn::appfw::translate(
-            "app_shell", "The document was not closed: it cannot be closed right now (for example it has unsaved changes)");
-    }
-    if (message.empty()) {
+    if (outcome.closed() || outcome.reason().empty()) {
         return;
     }
     if (auto* app = vn::appfw::Application::current(); app != nullptr) {
         if (auto* io = app->userIO(); io != nullptr) {
-            io->putString(message);
+            io->putString(outcome.reason());
         }
     }
 }

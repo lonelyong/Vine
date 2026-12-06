@@ -244,6 +244,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
 - **Behaviour**: `close()` returns a `CloseResult`: whether it closed, which half refused (`Gate` = the live chain,
   `Document` = the document's own `canClose()`), and the gate's sentence. The tab's button and a floating window's
   button present that sentence through `UserIO`; the console command (`close_document`) prints it after the frame.
+  A `Document` refusal carries no sentence and no host invents one: what "cannot close" means is the type's own
+  judgement, and it may already have asked the user itself.
 - **Constraints** (`C3`, `C4`, `C6`).
 - **Requirements** (`R2`).
 - **Acceptance** (`T2`).
