@@ -187,7 +187,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 26u
+#define VN_APPFW_PLUGIN_ABI_VERSION 27u
 
 VN_APPFW_NS_BEGIN
 

@@ -102,3 +102,16 @@ Three things were decided together because they are one question asked at two sc
   only, so a nested close used to close the document or be refused depending on whether the parent happened to
   suspend, answering `Success` either way (`P13`, `P14`). The value crosses the plugin boundary, so plugin ABI is
   26u; 25u marked the batch this ADR's status names.
+
+## Correction (2026-12-06, close identity)
+
+- A close that runs after the frame which requested it now names the document by `DocumentId`, not by the pointer the
+  frame borrowed. `DocumentManager` issues an id when it adopts a document, never reuses it, and both
+  `close(Document*)` and `close(DocumentId)` run the same path. The deferred `close_document` step captures the id
+  while the borrow is live. This closes the lifetime hole where a closed document's address could be reused by a later
+  document before the step ran (`../design/appfw-close-and-quit.md` `2.13`, `P15`).
+- `CloseRefusal` gains `NotOpen`, so "the manager does not hold it" is no longer reported as `None` with
+  `closed() == false`. `None` now means exactly "it closed".
+- `presentCloseRefusal()` is the one presentation of a gate sentence through `UserIO`; the tab, the floating window
+  and `close_document` call it instead of each copying the rule. `Document` and `NotOpen` remain silent.
+- Plugin ABI is 27u; every plugin is rebuilt.

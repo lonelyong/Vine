@@ -22,7 +22,6 @@
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Application.hpp>
-#include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
@@ -301,14 +300,7 @@ class FloatingDocumentWindow final : public QWidget {
 void closeDocumentFromUi(vn::appfw::DocumentManager& documents, vn::appfw::Document& document)
 {
     const vn::appfw::CloseResult result = documents.close(&document);
-    if (result.closed() || result.reason().empty()) {
-        return;
-    }
-    if (auto* app = vn::appfw::Application::current(); app != nullptr) {
-        if (auto* io = app->userIO(); io != nullptr) {
-            io->putString(result.reason());
-        }
-    }
+    vn::appfw::presentCloseRefusal(result);
 }
 
 } // namespace

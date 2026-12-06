@@ -179,9 +179,10 @@ class AfterExecutionProbe : public vn::appfw::Command {
         auto* documents = app != nullptr ? app->documentManager() : nullptr;
         auto* document  = context != nullptr ? context->target().document : nullptr;
         if (documents != nullptr && document != nullptr) {
-            context->afterExecution([documents, document] {
+            const vn::appfw::DocumentId id = documents->documentId(document);
+            context->afterExecution([documents, id] {
                 s_observation.after_ran    = true;
-                s_observation.after_closed = documents->close(document).closed();
+                s_observation.after_closed = documents->close(id).closed();
             });
         }
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
@@ -386,6 +387,39 @@ TEST_F(CloseAndQuitTest, ACommandClosesItsOwnTargetAfterItsExecution)
     EXPECT_TRUE(AfterExecutionProbe::s_observation.after_ran);
     EXPECT_TRUE(AfterExecutionProbe::s_observation.after_closed) << "with the execution gone, the gate allows the close";
     EXPECT_TRUE(documents->documents().empty());
+}
+
+TEST_F(CloseAndQuitTest, AStaleIdNeverClosesAnotherDocument)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* first = documents->create(u8"probe");
+    ASSERT_NE(first, nullptr);
+    const vn::appfw::DocumentId first_id = documents->documentId(first);
+    ASSERT_NE(first_id, 0u);
+    ASSERT_TRUE(documents->close(first).closed());
+
+    // A deferred step carries the id, not the pointer. The allocator may hand the first address to the next document,
+    // and closing that address later would destroy a document the caller never named.
+    vn::appfw::Document* second = documents->create(u8"probe");
+    ASSERT_NE(second, nullptr);
+    const vn::appfw::CloseResult stale = documents->close(first_id);
+    EXPECT_FALSE(stale.closed()) << "an id issued to a closed document names nothing";
+    EXPECT_EQ(stale.refusal(), vn::appfw::CloseRefusal::NotOpen);
+    ASSERT_EQ(documents->documents().size(), 1u);
+    EXPECT_EQ(documents->documents().front(), second) << "the new document stays open";
+}
+
+TEST_F(CloseAndQuitTest, AnIdThatWasNeverIssuedIsNotOpen)
+{
+    ASSERT_TRUE(documents->registerType(probeType()));
+    vn::appfw::Document* document = documents->create(u8"probe");
+    ASSERT_NE(document, nullptr);
+
+    const vn::appfw::CloseResult outcome = documents->close(vn::appfw::DocumentId{ 0x7FFFFFFF'FFFFFFFFull });
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::NotOpen);
+    ASSERT_EQ(documents->documents().size(), 1u);
+    EXPECT_EQ(documents->documents().front(), document);
 }
 
 TEST_F(CloseAndQuitTest, ADeferredStepThatThrowsIsContained)

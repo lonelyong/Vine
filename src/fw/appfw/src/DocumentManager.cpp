@@ -8,6 +8,7 @@
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/UserIO.hpp>
 #include <vine/logging/Log.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -100,8 +101,17 @@ struct DocumentManager::Impl {
     /// Registered openers, in registration order (a matching pass sorts a copy).
     std::vector<Opener> openers;
 
-    /// The open documents, in creation order. unique_ptr: the manager owns them and close() destroys them.
-    std::vector<std::unique_ptr<Document>> documents;
+    /// One open document and the identity this manager issued for it; one entry per document, in creation order.
+    struct Entry {
+        DocumentId                id = 0;
+        std::unique_ptr<Document> document;
+    };
+
+    /// The open documents, in creation order. The manager owns them and close() destroys them.
+    std::vector<Entry> documents;
+
+    /// The next identity to issue. Starts at 1 (0 means "not an open document") and is never rewound.
+    DocumentId next_id = 1;
 
     /// The selected document, or nullptr. Borrowed: it is one of `documents`.
     Document* current = nullptr;
@@ -111,7 +121,7 @@ struct DocumentManager::Impl {
 
     auto find(Document* document)
     {
-        return std::find_if(documents.begin(), documents.end(), [document](const std::unique_ptr<Document>& held) { return held.get() == document; });
+        return std::find_if(documents.begin(), documents.end(), [document](const Entry& held) { return held.document.get() == document; });
     }
 
     /**
@@ -133,7 +143,7 @@ Document* DocumentManager::Impl::adopt(std::unique_ptr<Document> created, const 
     }
 
     Document* document = created.get();
-    documents.push_back(std::move(created));
+    documents.push_back(Entry{ next_id++, std::move(created) });
     return document;
 }
 
@@ -355,7 +365,7 @@ std::vector<Document*> DocumentManager::documents() const
     std::vector<Document*> result;
     result.reserve(d->documents.size());
     for (const auto& held : d->documents) {
-        result.push_back(held.get());
+        result.push_back(held.document.get());
     }
     return result;
 }
@@ -373,8 +383,8 @@ std::vector<Document*> DocumentManager::findByTitleOrTypeId(const String& title_
     }
 
     for (const auto& held : d->documents) {
-        if (held->title() == title_or_type_id) {
-            matches.push_back(held.get());
+        if (held.document->title() == title_or_type_id) {
+            matches.push_back(held.document.get());
         }
     }
     if (!matches.empty()) {
@@ -382,8 +392,8 @@ std::vector<Document*> DocumentManager::findByTitleOrTypeId(const String& title_
     }
 
     for (const auto& held : d->documents) {
-        if (held->typeId() == title_or_type_id) {
-            matches.push_back(held.get());
+        if (held.document->typeId() == title_or_type_id) {
+            matches.push_back(held.document.get());
         }
     }
     return matches;
@@ -428,10 +438,23 @@ const String& CloseResult::reason() const noexcept
 
 CloseResult DocumentManager::close(Document* document)
 {
-    const auto held = d->find(document);
-    if (held == d->documents.end()) {
-        return CloseResult(false, CloseRefusal::None, String{});
+    // A pointer names a LIVE borrow: resolve it once, then run the one close path. A pointer this manager does not
+    // hold is not a refusal by either half - the document is simply not open here.
+    const DocumentId id = documentId(document);
+    if (id == 0) {
+        return CloseResult(false, CloseRefusal::NotOpen, String{});
     }
+    return close(id);
+}
+
+CloseResult DocumentManager::close(DocumentId id)
+{
+    const auto held = std::find_if(d->documents.begin(), d->documents.end(), [id](const Impl::Entry& entry) { return entry.id == id; });
+    if (held == d->documents.end()) {
+        return CloseResult(false, CloseRefusal::NotOpen, String{});
+    }
+
+    Document* const document = held->document.get();
     if (d->close_gate) {
         // Asked before canClose(): the gate names a fact the document cannot see (a command acting on it right now),
         // and a task in progress has not committed a change yet, so a content-defined canClose() would say yes.
@@ -449,7 +472,7 @@ CloseResult DocumentManager::close(Document* document)
 
     // Out of the set FIRST (a handler that walks documents() sees the set as it is now), but alive until the end of
     // this function: the events below are the last moment a handler may read the document.
-    std::unique_ptr<Document> closing = std::move(*held);
+    std::unique_ptr<Document> closing = std::move(held->document);
     d->documents.erase(held);
 
     const bool was_current = (d->current == document);
@@ -464,6 +487,33 @@ CloseResult DocumentManager::close(Document* document)
     DocumentEventArgs args(document);
     fireEvent(closed, *this, args);
     return CloseResult(true, CloseRefusal::None, String{});
+}
+
+DocumentId DocumentManager::documentId(const Document* document) const
+{
+    if (document == nullptr) {
+        return 0;
+    }
+    for (const auto& held : d->documents) {
+        if (held.document.get() == document) {
+            return held.id;
+        }
+    }
+    return 0;
+}
+
+void presentCloseRefusal(const CloseResult& result)
+{
+    if (result.closed() || result.reason().empty()) {
+        return;
+    }
+    Application* const app = Application::current();
+    if (app == nullptr) {
+        return;
+    }
+    if (UserIO* const io = app->userIO(); io != nullptr) {
+        io->putString(result.reason());
+    }
 }
 
 VN_APPFW_NS_END

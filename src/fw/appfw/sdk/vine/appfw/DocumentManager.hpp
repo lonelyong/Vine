@@ -2,6 +2,7 @@
 
 #include "appfw_global.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -31,6 +32,17 @@ template <typename T>
 concept DocumentPayload = ObjectBased<T> && TypeDescribed<T> && (&T::desc != &Object::desc);
 
 /**
+ * @brief Stable identity of one open document, issued by the manager that adopted it.
+ *
+ * @details
+ * - An id is valid while the document is in that manager's open set, and a manager never reuses one. A close that
+ *   outlives the frame which requested it (a command's `afterExecution()` step) therefore names the document by id:
+ *   the `Document*` it was dispatched with is a borrow that ends with the frame.
+ * - Zero is not an id. It is what `DocumentManager::documentId()` returns for a document the manager does not hold.
+ */
+using DocumentId = std::uint64_t;
+
+/**
  * @brief Why a close request did not close the document.
  *
  * @details
@@ -38,13 +50,16 @@ concept DocumentPayload = ObjectBased<T> && TypeDescribed<T> && (&T::desc != &Ob
  *   sentence is `CloseResult::reason()`.
  * - `Document` is the document's own answer (`canClose()`), which carries no sentence: what refuses and what to say
  *   about it belong to the document type's product.
- * - `None` means the document closed, or it is not a document of that manager at all.
+ * - `NotOpen` is the manager's answer: it holds no document with the requested id, so no close was attempted and
+ *   nothing changed. This is a different outcome from `None`, which means the document did close.
+ * - `None` is the only value a successful close reports.
  */
 enum class CloseRefusal : std::uint8_t
 {
-    None,     // Closed, or not a document of this manager.
+    None,     // The document closed.
     Gate,     // The close gate refused; reason() carries its sentence.
     Document, // The document's canClose() refused.
+    NotOpen,  // No open document has the requested id; nothing was attempted.
 };
 
 /**
@@ -65,8 +80,8 @@ class VN_APPFW_API CloseResult {
      * @brief Constructs the outcome of one close request.
      *
      * @param closed  true when the document left the open set.
-     * @param refusal Which half refused; `None` when it closed (or was not a document of this manager).
-     * @param reason  The gate's refusal sentence; empty for `Document` and `None`.
+     * @param refusal Which half refused; `None` when it closed, `NotOpen` when no open document has the id.
+     * @param reason  The gate's refusal sentence; empty for `Document`, `NotOpen` and `None`.
      */
     CloseResult(bool closed, CloseRefusal refusal, String reason);
 
@@ -81,14 +96,14 @@ class VN_APPFW_API CloseResult {
     /**
      * @brief Returns which half refused the close.
      *
-     * @return The refusal kind; `None` when the document closed.
+     * @return The refusal kind; `None` exactly when the document closed, `NotOpen` when the manager did not hold it.
      */
     CloseRefusal refusal() const noexcept;
 
     /**
      * @brief Returns the close gate's refusal sentence, or an empty string.
      *
-     * @return The gate's sentence; empty for `Document` and `None`.
+     * @return The gate's sentence; empty for `Document`, `NotOpen` and `None`.
      */
     const String& reason() const noexcept;
 
@@ -97,6 +112,21 @@ class VN_APPFW_API CloseResult {
     CloseRefusal refusal_ = CloseRefusal::None;
     String       reason_;
 };
+
+/**
+ * @brief Presents a close refusal through the current application's `UserIO`, when the outcome carries a sentence.
+ *
+ * @details
+ * - Only a gate refusal carries a sentence, so only that half is shown. A `Document` refusal and `NotOpen` are silent:
+ *   the first is the document type's product knowledge, and the second means there is nothing left to close.
+ * - This is the framework's presentation of its own answer, not a dialog: it writes one line through the application's
+ *   text channel. A product that wants a modal asks inside its own gate, where the question belongs.
+ * - A process with no current application, or one that has no `UserIO`, presents nothing; the outcome is still the
+ *   caller's to read.
+ *
+ * @param result The close outcome to present; only a gate refusal carries a sentence.
+ */
+VN_APPFW_API void presentCloseRefusal(const CloseResult& result);
 
 /**
  * @brief Document event arguments: carry the document the event is about.
@@ -453,9 +483,39 @@ class VN_APPFW_API DocumentManager {
      *
      * @param document Document to close, which must be one this manager owns.
      * @return Whether it was closed, and the gate's reason when the gate refused. A refusal by the document's own
-     *         `canClose()` carries no reason - that judgement belongs to the document's product.
+     *         `canClose()` carries no reason - that judgement belongs to the document's product. A pointer this manager
+     *         does not hold answers `NotOpen` and acts on nothing.
      */
     CloseResult close(Document* document);
+
+    /**
+     * @brief Closes the open document with this id.
+     *
+     * @details
+     * - This is the form a close that outlives its requesting frame uses: a command captures `documentId(document)`
+     *   while it still borrows the document, then closes by that value once its execution has ended. The pointer may
+     *   be gone (and its address reused) by then, so it must not be kept.
+     * - Ids are manager-scoped and never reused, and `0` is never an id. An id this manager does not hold - because
+     *   the document closed in between, or the id belongs to another manager - answers `NotOpen` and changes nothing.
+     *
+     * @param id Identity returned by documentId() for a document of this manager.
+     * @return The same outcome close(Document*) reports; `NotOpen` when no open document has this id.
+     */
+    CloseResult close(DocumentId id);
+
+    /**
+     * @brief Returns the stable id this manager issued for an open document.
+     *
+     * @details
+     * - A caller that must name the document after the current frame captures this value, not the pointer: the
+     *   pointer is a borrow that ends at the document's close, while the id stops matching as soon as it does.
+     * - The id is issued when the manager adopts the document and is never reused by that manager, so a stale id can
+     *   never name a later document that happens to sit at the same address.
+     *
+     * @param document Document to look up; may be nullptr.
+     * @return Its id, or `0` when this manager does not hold it.
+     */
+    DocumentId documentId(const Document* document) const;
 
     /**
      * @brief The rule checked before a document may close: empty = allowed, otherwise the reason it is refused.

@@ -87,6 +87,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
   | quit request | a host asking the process to end, before anything is destroyed | `exit()` - the verb that stops the loop |
   | quit policy | what the process does with a quit request nobody can answer (`WaitForWork` / `CancelWork`) | a prompt - an unattended host never asks |
   | unattended | `UserIO::isInteractive()` is false: nobody can be asked | a mode switch - one fact already has one flag (`--non-interactive`) |
+  | document id | the stable identity a manager issues for one open document; a close that outlives its frame carries it | the `Document*` - a borrow that ends at the document's close |
+  | not open | the manager holds no document with the requested id | refused - nothing was asked and nothing changed |
 
 - Why: the naming error that produced the defects below was one word for two subjects ("is it busy?" asked of
   the application, the slot and the document), so the predicate lost its subject (`G1`, `G4`, `G12`).
@@ -214,6 +216,19 @@ interrupted status, or let the work finish and report its own outcome - while a 
 - Boundary: "cancel the task, then close" is a sequence the caller performs (it can read the task list and cancel),
   not a mode of `close()`.
 
+### 2.13 A close that outlives its frame names the document by id
+
+- What it is: `DocumentManager::documentId()` returns the stable `DocumentId` a manager issued when it adopted a
+  document. `close(DocumentId)` is the form a deferred close uses; `close(Document*)` remains for a caller whose
+  pointer is a live borrow. Both run one close path, and both answer `NotOpen` when the manager holds no such document.
+- Why: `afterExecution()` runs a step after the frame that borrowed the document. That frame's pointer is invalid, and
+  the allocator may hand the same address to a later document, so closing by address would destroy a document the
+  caller never named - a lifetime defect the type system would otherwise let through (`G1`, `G4`, `G10`). An id is a
+  value that stops matching at the close, so a stale request can only report `NotOpen`.
+- Boundary: ids are manager-scoped and never reused; `0` means "not held". This is not a document registry and it does
+  not make a pointer safe past close - a caller with a live borrow still closes by pointer, and a caller naming the
+  document later must capture the id before the borrow ends.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -242,10 +257,11 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 3.1.2 F2 A refusal reaches the initiator
 
 - **Behaviour**: `close()` returns a `CloseResult`: whether it closed, which half refused (`Gate` = the live chain,
-  `Document` = the document's own `canClose()`), and the gate's sentence. The tab's button and a floating window's
-  button present that sentence through `UserIO`; the console command (`close_document`) prints it after the frame.
-  A `Document` refusal carries no sentence and no host invents one: what "cannot close" means is the type's own
-  judgement, and it may already have asked the user itself.
+  `Document` = the document's own `canClose()`, `NotOpen` = the manager holds no such document), and the gate's
+  sentence. The tab's button and a floating window's button present that sentence through `UserIO`; the console
+  command (`close_document`) prints it after the frame. A `Document` refusal carries no sentence and no host invents
+  one: what "cannot close" means is the type's own judgement, and it may already have asked the user itself. Only the
+  gate's half is presented, through `presentCloseRefusal()`, so every close path shows the same answer.
 - **Constraints** (`C3`, `C4`, `C6`).
 - **Requirements** (`R2`).
 - **Acceptance** (`T2`).
@@ -254,8 +270,9 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 3.1.3 F3 A command closes its own target once its execution has ended
 
 - **Behaviour**: the context's `afterExecution()` runs a step on the application thread once this run's stack entry and
-  run count are gone, so the gate answers about OTHER work and the close succeeds. `close_document` uses it; a refusal
-  is presented by the same step through `UserIO`.
+  run count are gone, so the gate answers about OTHER work and the close succeeds. `close_document` captures the
+  document's id while its borrow is live, uses it after the frame, and presents a refusal through
+  `presentCloseRefusal()`.
 - **Boundary**: the step is queued, so it is ordered against THIS run only. A top-level execution's step is also ordered
   against its whole chain (that chain is the one frame); a nested step's is not - when the loop delivers it, the parent
   may still be running, may have finished, or may have moved on. `close_document` therefore declares
@@ -317,10 +334,12 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `close()` | asks the gate, then the document; the result says whether it closed, which half refused and why | `F1`, `F2` |
+| `close(DocumentId)` | closes the open document with that id; `NotOpen` when none has it | `F3`, `2.13`; the form a deferred close uses |
+| `documentId()` | the stable id of an open document, `0` when this manager does not hold it | `2.13` |
 | `setCloseGate()` | installs the rule asked before a close; empty removes it | internal composition by `Application` |
 | `CloseGate` | `String(const Document*)`; empty = allowed, otherwise the reason | the type of the rule, not the answer |
 | `CloseResult` | `closed()` / `refusal()` / `reason()`: the outcome of one close request | `F2` |
-| `CloseRefusal` | `None` / `Gate` / `Document`: which half refused | `F2`; the gate's half carries the sentence |
+| `CloseRefusal` | `None` / `Gate` / `Document` / `NotOpen`: which half refused, or that nothing was open | `F2`; `None` exactly when the document closed |
 
 ### 4.2 `CommandManager`
 
@@ -364,6 +383,13 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | `QuitPolicy` | `WaitForWork` / `CancelWork`; a fact about how the process is run | `F7`; beside the host profile vocabulary |
 | `CliExitCode` | `Success` / `Failed` / `Usage` / `NotApplicable` / `Cancelled` / `Terminated` | `Cancelled` = 130, `Terminated` = 143 |
 
+### 4.7 Close vocabulary
+
+| Interface | Contract | Note |
+| --- | --- | --- |
+| `presentCloseRefusal()` | presents a gate sentence through the current application's `UserIO`; silent for `Document` and `NotOpen` | `F2`; the one presentation every close path uses |
+| `DocumentId` | the stable id a manager issues for an open document; `0` means "not held" | `2.13` |
+
 ## 5. Constraints, Requirements and Invariants
 
 ### 5.1 Constraints (C#)
@@ -382,6 +408,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | C10 | A stop request that arrives as a signal is marshalled to the application thread; the handler calls no framework object. |
 | C11 | The exit code reports what happened: the shell's interrupted/terminated status when the work was cancelled, the work's own code when it finished. |
 | C12 | An unattended host never prompts; a question it cannot ask is answered by policy. |
+| C13 | A close that runs after the frame which requested it names the document by its id, never by its address. |
+| C14 | A close outcome says one thing: closed, refused by the gate, refused by the document, or not open. |
 
 ### 5.2 Requirements (R#)
 
@@ -406,6 +434,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | N4 | A command still live after the drain bound is outside every guarantee this page makes. |
 | N5 | A question about a quit is never asked after the loop has stopped. |
 | N6 | A signal handler never calls a framework object; it only wakes the application thread. |
+| N7 | A manager never reuses an id; `NotOpen` leaves the open set and the selection untouched. |
 
 ## 6. Caveats and Traps
 
@@ -529,6 +558,16 @@ interrupted status, or let the work finish and report its own outcome - while a 
   do not treat `Success` from this one command as "the document is gone". The two-phase result is
   `../backlog/appfw-close-and-quit.md` `T7`; a pre-check in the body can only see itself.
 
+### 6.15 P15 A deferred close that kept the pointer
+
+- How it fails: an `afterExecution()` step captures `Document*`, the document closes before the step runs, a later
+  document is allocated at the same address, and `close(pointer)` destroys the later one - a document the caller never
+  named.
+- How to detect it: close a document from a deferred step after another document was created in between; if the second
+  one disappears, the step kept an address instead of an id.
+- How to prevent it: capture `documentId(document)` while the borrow is live and call `close(id)`; a stale id answers
+  `NotOpen` and acts on nothing. Witness: `CloseAndQuitTest.AStaleIdNeverClosesAnotherDocument`.
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -559,6 +598,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T9 | a second stop request during the wait escalates to cancel; `SIGTERM` cancels and exits 143 | `vntest_cli_stop_policies` (`test_cli`, `StopPolicies.cmake`) |
 | T10 | a top-level-only command refuses a nested run without touching the target, and runs at the top level | `CloseAndQuitTest.ATopLevelOnlyCommandRefusesANestedRun`, `CloseAndQuitTest.AChildsDeclarationOutlivesItsFrame` (`test_appfw`) |
 | T11 | a step that throws is logged and contained, and the run still ends normally | `CloseAndQuitTest.ADeferredStepThatThrowsIsContained` (`test_appfw`) |
+| T12 | a stale id never names a later document, and an id never issued is `NotOpen` | `CloseAndQuitTest.AStaleIdNeverClosesAnotherDocument`, `CloseAndQuitTest.AnIdThatWasNeverIssuedIsNotOpen` (`test_appfw`) |
 
 ## 9. Status and Evolution
 
@@ -589,12 +629,17 @@ the teardown, and the unattended `QuitPolicy`. The residual gaps are behaviours 
   plugin boundary, so its layout change takes plugin ABI 26u; `close_document` declares it.
 - A host that used `CliSigintWatcher` (private to the CLI leaf) now gets `CliStopWatcher`, which reports the signal
   number and delivers every request so a second one can escalate.
+- `DocumentId`, `close(DocumentId)`, `documentId()` and `presentCloseRefusal()` append to the public close vocabulary;
+  `CloseRefusal` gains `NotOpen`. Plugin ABI 27u marks the batch. `close(Document*)` now answers `NotOpen` for a
+  pointer the manager does not hold (it used to answer `None` with `closed() == false`): a caller that branches on
+  `closed()` is unaffected, while a caller that read `refusal() == None` as "closed" must use `closed()`.
 
 ## 10. References
 
 ### 10.1 Code
 
 - `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp` - the close gate and `close()` contract.
+- `src/fw/appfw/src/DocumentManager.cpp` - the open set, the ids it issues and the two close paths.
 - `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp` - `isTargetBusy()`, the drain and its bound.
 - `src/fw/appfw/sdk/vine/appfw/Application.hpp` - `exit()` and `shutdown()`.
 - `src/fw/appfw/src/Application.cpp` - the composed close gate and the teardown order.

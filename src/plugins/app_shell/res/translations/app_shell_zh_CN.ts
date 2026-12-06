@@ -288,6 +288,10 @@
         <translation>没有要关闭的文档</translation>
     </message>
     <message>
+        <source>The document is no longer open</source>
+        <translation>文档已不再打开</translation>
+    </message>
+    <message>
         <source>There is no execution context</source>
         <translation>没有执行上下文</translation>
     </message>
