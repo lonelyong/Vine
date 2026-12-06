@@ -70,6 +70,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - What: `setCheckedProvider(std::function<bool()>)` answers "is this mode on right now"; with a provider the item becomes checkable and is re-evaluated on every refresh.
 - Why: the mutual exclusion is a business fact (the current shading mode), not a general ribbon concept; the five buttons' providers read the same target, so exactly one of them is true.
 - Boundary: a provider that throws is logged as a warning and the previous state is kept; with no provider the checked state belongs entirely to the caller.
+- Boundary: **a click re-reads the provider.** The native `QToolButton` / `QAction` toggles itself when it is activated, before anything asks whether the command ran, so the item would otherwise keep a state no command ever produced - a click the gate or the interaction slot refuses (neither fires `executed`) left the switch visibly on. `RibbonButton` and `RibbonAction` call `CommandBinding::refresh()` right after `executeCommandFromUi()`, which re-applies the provider's answer: an accepted click shows what the command just applied, a refused one returns to where the command still is (`GuiTest.RibbonButtonRevertsItsToggleWhenTheCommandIsRefused`).
 
 ### 2.7 An item with no command subscribes to nothing and changes nothing (G8)
 

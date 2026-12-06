@@ -50,6 +50,12 @@ is in the tree, but no command needs a point picked in the view, so the producer
   clicks. Without the GUI half, a second click on an Open button starts a command whose own file read is refused by
   the single slot, which surfaces as a misleading "Command cancelled". The modeless collector does not lock the window
   to preserve that rule.
+  > **Correction (2026-12-06).** The GUI half now asks the SLOT, not the run count: `UserIO::isReadingInput()` (plugin
+  > ABI 24u) answers whether a read is waiting, and `executeCommandFromUi()` refuses only then. The old rule answered a
+  > question the serialization gate already answers, so a ribbon switch that declares no document target stayed
+  > clickable while it was refused with "A command is running, please wait" - the gate said yes, the entry said no.
+  > The console keeps its run-count rule (a REPL is one line long). `appfw-command-arguments.md` C9 states the
+  > corrected rule.
 - **Deferred, trigger-gated**: a generated row's picker affordance is derived from facts the declaration already
   carries. `File` and `Directory` have dialogs today; `Point3d` would gain a "pick in view" affordance writing canonical
   `x,y,z` into that row, with submission running the same validator. No new kind and no second grammar.

@@ -8064,6 +8064,91 @@ TEST_F(GuiTest, CommandManager_AStageChildOfABackgroundChainNeverTouchesTheBar)
     EXPECT_TRUE(app->documentManager()->close(document));
 }
 
+// 一次点击不需要输入的命令，不该被"有命令在跑"挡下：串行门才是数据安全的答案，交互槽只保护表单。
+// 这条与 `CommandManager_BusyGateRejectsNewCommand` 一人一半：那条说文档命令等，这条说别的照跑。
+TEST_F(GuiTest, UiEntryRunsACommandThatNeedsNoInputWhileAnotherRuns)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    auto* document = createGateDocument(u8"ui_entry_doc");
+    ASSERT_NE(document, nullptr);
+
+    const auto holder_name = vn::String(u8"documentSlotHold");
+    const auto free_name   = vn::String(u8"uiEntryFree");
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(free_name);
+    ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(holder_name));
+    ASSERT_TRUE(cm->registerCommand<DummyCommand>(free_name));
+
+    std::atomic<int> executed{ 0 };
+    auto connection = cm->executed.connect([&executed](vn::appfw::CommandManager&, vn::appfw::CommandExecutedEventArgs&) { executed.fetch_add(1); });
+
+    DocumentSlotHoldCommand::s_release.reset();
+    cm->executeDetached(holder_name, vn::appfw::CommandTarget{ document });
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().size() == 1u; }, 2000));
+
+    // 槽被文档任务占着，但这一条不声明文档、也不需要参数 ⇒ 同一个入口就该把它派发出去。
+    vn::appfw::gui::executeCommandFromUi(free_name);
+    ASSERT_TRUE(pumpUntil([&executed] { return executed.load() > 0; }, 2000)) << "the click reached the command";
+
+    DocumentSlotHoldCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([cm, document] { return !cm->isTargetBusy(document); }, 4000));
+    connection.disconnect();
+    cm->unregisterCommand(free_name);
+    cm->unregisterCommand(holder_name);
+    EXPECT_TRUE(app->documentManager()->close(document));
+}
+
+// 条目是命令状态的视图：点击被拒（这里由串行门拒绝，所以没有 executed 事件）之后，勾选态必须回到 provider 的
+// 答案，而不是 Qt 自己翻转的那一格。修复前这一格会一直亮着，看起来像命令生效了。
+TEST_F(GuiTest, RibbonButtonRevertsItsToggleWhenTheCommandIsRefused)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    auto* document = createGateDocument(u8"toggle_state_doc");
+    ASSERT_NE(document, nullptr);
+
+    const auto holder_name = vn::String(u8"documentSlotHold");
+    const auto needs_name  = vn::String(u8"toggleNeedsDocument");
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(needs_name);
+    ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(holder_name));
+    ASSERT_TRUE(cm->registerCommand<NeedsDocumentCommand>(needs_name));
+
+    auto* button = new guifw::RibbonButton();
+    button->setText(u8"Toggle");
+    groupClip->addButton(button);
+    button->setCommand(needs_name);
+
+    bool mode_on = false;
+    button->setCheckedProvider([&mode_on] { return mode_on; });
+    ASSERT_TRUE(button->isCheckable());
+    ASSERT_FALSE(button->isChecked());
+
+    DocumentSlotHoldCommand::s_release.reset();
+    cm->executeDetached(holder_name, vn::appfw::CommandTarget{ document });
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().size() == 1u; }, 2000));
+
+    // 真点击：原生按钮先把自己翻成"选中"，命令随后被门拒绝 —— 条目要自己回到 provider 的答案。
+    auto* native = button->impl<QToolButton>();
+    ASSERT_NE(native, nullptr);
+    native->click();
+    EXPECT_FALSE(button->isChecked()) << "a refused click leaves no checked state behind";
+    EXPECT_FALSE(mode_on) << "and the provider was never the thing that changed";
+
+    DocumentSlotHoldCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([cm, document] { return !cm->isTargetBusy(document); }, 4000));
+    cm->unregisterCommand(needs_name);
+    cm->unregisterCommand(holder_name);
+    EXPECT_TRUE(app->documentManager()->close(document));
+}
+
 // A nested LongRunning child inherits its CHAIN's role: beside a held bar the parent is a background task, so the child
 // must stay off the foreground stack with it - otherwise the child would drive the main bar and effectively promote a
 // task the gate kept in the background. With the slot free the same parent is a foreground task, and its child pushes.

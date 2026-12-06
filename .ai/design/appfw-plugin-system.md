@@ -422,7 +422,10 @@ scope** with the class named in full, because the macro also defines the module'
 
 Installation is a bundle now: `<data>/plugins/<id>/` holds the module and the private directory beside it, `installed.d/<id>.plugin` names that directory, and the per-plugin data directory moved from `<data>/plugins/<name>` to `<data>/plugin-data/<name>`. The registration format did not change, so a registration written by an earlier version (pointing at a library file or at a directory of libraries) keeps working; the files a plugin had written under the old data path are not migrated, and the plugin's data directory is recreated lazily.
 
-`VN_APPFW_PLUGIN_ABI_VERSION` is **23u**. 23u appends `CommandExecutionContext::executeChild(name, args, portion)`: a
+`VN_APPFW_PLUGIN_ABI_VERSION` is **24u**. 24u appends `UserIO::isReadingInput()` (pure): an entry point that is about
+to start a command asks the interaction slot itself rather than "is something running", because a command that merely
+runs touches no interaction and the serialization gate decides what may run beside what (`appfw-command-arguments.md`
+C9). 23u appends `CommandExecutionContext::executeChild(name, args, portion)`: a
 nested child is either a separate TASK (`executeChild(name, args)`, its own host and scale) or a STAGE of the caller
 (the new overload, reporting inside a `ProgressRange` carved from the caller's scale - no host of its own, a continuous
 bar, no row in the task list), and "one child at a time" is enforced by the context (`appfw-progress.md` 2.8 / 4.1).

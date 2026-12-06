@@ -26,14 +26,6 @@ void executeCommandFromUi(const String& command)
         return;
     }
 
-    // The console entry already refuses a new command while one is running; a button must obey the same rule.
-    // Without this, a second click starts a command whose own read is then refused by the single interaction slot -
-    // the user sees "Command cancelled" with no clue that the first command was still waiting for input.
-    if (manager->runningCount() > 0) {
-        static_cast<void>(io->putString(vn::appfw::translate("appfw", "A command is running, please wait")));
-        return;
-    }
-
     // Running a command leaves the Backstage, before it runs: the command may open its own window (a form, a
     // picker, a dock), and that window belongs on the main window - not under an overlay the user then has to
     // dismiss by hand. Closing afterwards instead would hand activation back to the main window and could raise

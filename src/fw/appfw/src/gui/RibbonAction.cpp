@@ -42,6 +42,11 @@ RibbonAction::RibbonAction()
             // here is the one whose view the command acts on (single window today; the initiator's own window once
             // there are several). A command that declares parameters is asked for them through the generated form.
             executeCommandFromUi(self.command());
+
+            // A checkable action toggles ITSELF when it is triggered. The entry is a view of the command's state, so
+            // the answer is re-read here: a refused click (the gate, the interaction slot) cannot leave a menu entry
+            // showing a state the command never reached.
+            self.dptr()->binding.refresh();
         })
         .detach();
 

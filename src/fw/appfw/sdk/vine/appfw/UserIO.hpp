@@ -308,6 +308,25 @@ class VN_APPFW_API UserIO : public Object {
         readInputAsync(const String& command, const String& title, std::span<const CommandParameterSet> sets);
 
     /**
+     * @brief Returns whether a read is waiting for the user right now.
+     *
+     * @details
+     * - This is the one INTERACTION-slot fact a caller elsewhere has to know: an entry that is about to start a command
+     *   which may prompt asks it first, so a second form is not opened over the first (the slot would refuse the second
+     *   read three steps away, and the command would surface as "Command cancelled").
+     * - It is deliberately narrower than "a command is running": a host with one interaction slot can still start a
+     *   command that never asks anything, and the serialization gate - not this query - decides what may run beside
+     *   what. A caller that refuses on "something is running" instead is answering a question the gate already answers.
+     * - May be called from any thread: an implementation reports its own slot state, taken under whatever lock it uses
+     *   for that slot.
+     *
+     * @return true while a read waits for the user's answer.
+     * @note Declared after readInputAsync() for the same reason as every other appended entry: implementations compiled
+     *       against an older header keep the slot indices they already used.
+     */
+    virtual bool isReadingInput() const = 0;
+
+    /**
      * @brief Returns the bound command manager.
      *
      * @return The command manager, or nullptr if unbound.

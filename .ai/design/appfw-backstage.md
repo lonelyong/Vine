@@ -198,7 +198,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 - C13: `removePages(provider)` withdraws the matching pages only; a withdrawn page's widget is taken out of the stack and handed back to the page (so it can be added again), and an empty provider matches nothing.
 - C14: a page has exactly one body — the command column or the widget installed by `setBody()`; the two never coexist, and replacing the body hands the old one back to its owner.
 - C15: the layout is a grid — a navigation row and an item row are both 40 px high, 2 px apart, with a 20 px icon slot; the page title and the item column share a 32 px left indent. Changing one dimension means looking at the other column, or the two columns stop keeping time.
-- C16: a command started through `executeCommandFromUi()` leaves the Backstage before it is dispatched (after the running-command guard, before the declaration is read); Backstage items, ribbon buttons and menu entries share that one rule, a navigation row and a page body never close the surface, and a command that opens the Backstage itself (About) runs after the close and wins.
+- C16: a command started through `executeCommandFromUi()` leaves the Backstage before it is dispatched (after the interaction-slot refusal, before the declaration is read); Backstage items, ribbon buttons and menu entries share that one rule, a navigation row and a page body never close the surface, and a command that opens the Backstage itself (About) runs after the close and wins.
 - C17: an add keeps the selected page, except when that page is the top row: then the selection moves to the first VISIBLE page of the new order, so the row a user sees at the top is the one the surface opens on.
 
 ### 5.2 Requirements (R#)

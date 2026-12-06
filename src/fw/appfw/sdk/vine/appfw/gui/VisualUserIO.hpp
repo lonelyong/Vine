@@ -69,6 +69,13 @@ class VN_APPFW_API VisualUserIO : public UserIO {
     virtual void clear() override;
     virtual void cancelPendingInput() override;
 
+    /**
+     * @brief Reports whether a read - a prompt or the parameter form - is waiting for the user.
+     *
+     * @return true while the interaction slot is claimed.
+     */
+    bool isReadingInput() const override;
+
     virtual vn::async::Task<std::optional<String>>        getStringAsync(const String& prompt = {}) override;
     virtual vn::async::Task<std::optional<int>>           getIntAsync(const String& prompt = {}) override;
     virtual vn::async::Task<std::optional<double>>        getDoubleAsync(const String& prompt = {}) override;

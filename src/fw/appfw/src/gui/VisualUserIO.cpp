@@ -510,6 +510,11 @@ VisualUserIO::Impl::PendingRead VisualUserIO::Impl::pendingRead() const
     return pending;
 }
 
+bool VisualUserIO::isReadingInput() const
+{
+    return d != nullptr && d->pendingRead() != Impl::PendingRead::None;
+}
+
 template <typename TValue>
 bool VisualUserIO::Impl::beginRead(PendingRead kind, std::optional<TValue> VisualUserIO::Impl::* slot)
 {

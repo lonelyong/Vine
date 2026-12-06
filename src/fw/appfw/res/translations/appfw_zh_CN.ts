@@ -68,6 +68,10 @@
         <translation>命令正在执行，请稍候</translation>
     </message>
     <message>
+        <source>A command is waiting for your input; finish it first</source>
+        <translation>有命令正在等待你的输入，请先完成它</translation>
+    </message>
+    <message>
         <source>A disabled command stays in the manager (it just cannot run) and can be enabled again at any time; the choice survives a restart.</source>
         <translation>禁用的命令仍留在管理器里（只是不能执行），随时可以再启用；该选择重启后依然有效。</translation>
     </message>

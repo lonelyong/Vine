@@ -161,6 +161,11 @@
  * overload states in its own documentation that its child is a separate task. The context vtable grew, so every plugin
  * is rebuilt.
  *
+ * 24u: the interaction slot says whether it is busy. `UserIO` gained a pure `isReadingInput()` (appended last), so an
+ * entry point that is about to start a command asks the slot itself instead of comparing "is something running" - a
+ * command that merely runs touches no interaction, and the serialization gate decides what may run beside what. Every
+ * `UserIO` implementation answers it; the vtable grew, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -170,7 +175,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 23u
+#define VN_APPFW_PLUGIN_ABI_VERSION 24u
 
 VN_APPFW_NS_BEGIN
 

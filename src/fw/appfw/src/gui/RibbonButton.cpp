@@ -86,6 +86,12 @@ RibbonButton::RibbonButton()
             // Same rule as RibbonAction: the target is resolved at dispatch, and a command that declares parameters
             // is asked for them through the form its declaration generates.
             executeCommandFromUi(self.command());
+
+            // A checkable native button toggles ITSELF on the click, before anything asks whether the command ran. The
+            // item is a view of the command's state, so the answer is re-read here: a click the framework refuses (the
+            // gate, the interaction slot) then leaves the button where the command actually is, and an accepted one
+            // shows the state the command just applied.
+            self.dptr()->binding.refresh();
         })
         .detach();
 
