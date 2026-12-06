@@ -10,6 +10,7 @@ add_subdirectory(stb)
 add_subdirectory(volk)
 add_subdirectory(tinyxml2)
 add_subdirectory(nlohmann)
+add_subdirectory(qwindowkit)
 
 # glslang is NOT added here: it is provisioned at the TOP LEVEL by vn_provide_glslang() (see
 # cmake/VineGlslang.cmake), because an IMPORTED target created in this directory would be invisible to src/.
