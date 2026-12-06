@@ -42,6 +42,11 @@ file does not repeat the table.
   and deleting the workaround; a platform guard that leaves the same defect on the other platform is
   a patch, and a redesign names its rejected alternatives (`G1` / `G10`). See "Fixing a Finding" in
   `.github/copilot-instructions.md`.
+- **An unused public API is not a finding by itself.** `G8` rejects a capability built for an
+  imagined consumer; it does not authorize deleting vocabulary that names a fact of its own type
+  (a stage's `name()` and geometry, a borrowed identity view). Correct the wrong answer, the wrong
+  name or the wrong doc, and treat removal as a public-API change that needs an explicit go (see
+  "A Finding About a Public Surface" in `.github/copilot-instructions.md`).
 - **One fact one home.** Do not restate a header contract, a test or a principle body in a
   design doc; cite the `G#`, the header or the test name.
 

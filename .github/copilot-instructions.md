@@ -405,6 +405,27 @@ anything the client owns, and the framework cannot know what that is. Three rule
 * Avoid unnecessary abstractions.
 * Prefer simple, maintainable designs.
 
+### A Finding About a Public Surface: Fix It, Don't Delete It
+
+`G8` rejects a capability BUILT for an imagined consumer. It does not authorize deleting a
+capability that names a fact of its own type, and in an SDK the difference is the product.
+
+* **A concept's own vocabulary stays.** An accessor that states what the type IS - a stage's
+  `name()` and `parent()`, its `localPos()` / `localLength()` / `globalLength()`, a registry's
+  borrowed identity view - is kept even when nothing in the tree reads it today. A type that
+  cannot describe itself forces the next consumer to re-derive the fact, or to add the accessor
+  back under another name (`G1`, `G4`, `G12`).
+* **Fix the answer, the name or the doc, not the signature.** An inert object reporting a length
+  that reads as "complete", a query whose name sits beside a narrower sibling, a parameter nothing
+  displays - each is a defect of one implementation and is closed there (`G6`, `G10`).
+* **Removing public surface is a public-API change.** It needs the same explicit go as any other
+  change to the surface, and the commit states the migration and the ABI consequence. "No caller
+  in this tree" is evidence for the discussion, never the decision.
+
+The test is what the API NAMES, not who calls it: a name that is a fact of its own type is
+vocabulary; a name that is an implementation convenience, or a second answer to a question another
+member already answers, is what `G8` actually rejects.
+
 ## File Modification Safety
 
 Before editing any file:

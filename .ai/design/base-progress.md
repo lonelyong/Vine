@@ -297,7 +297,9 @@ All six features are landed, the fourteen cases above pass, and the module is cl
 - The stage name is carried by the scope (its identity) while the label a presenter draws is the host's: appfw writes
   both from one argument, so they cannot drift at creation, and a batch that renames a stage mid-run moves only the
   label. An inert scope's `localPos()` / `localLength()` / `globalLength()` answer 0 (an inert scope is inside no
-  stage), which is the one implementation fix this surface needed.
+  stage), which is the one implementation fix this surface needed. The accessors stay despite having no in-tree
+  consumer: a stage's identity and geometry are facts of the stage - "A Finding About a Public Surface" in
+  `.github/copilot-instructions.md`.
 - The restart trap (6.2) is documented, not detected. A debug assertion is the proposed cheap fix.
 - `max <= 0` silently becomes `1e-6` (6.5); whether that should be an assertion is undecided.
 
