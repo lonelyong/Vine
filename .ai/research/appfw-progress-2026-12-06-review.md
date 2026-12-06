@@ -282,3 +282,17 @@ promise "background tasks may nest" is kept.
   (0 new), `check_header_symbols`, `check_export_annotations`, `check_api_style`, `check_include_hygiene`,
   `check_comment_blocks`, `check_diagnostic_formats`, `check_translations`, `check_product_ids` green. The
   include-hygiene sweep also removed a pre-existing duplicate `<QLabel>` in `tests/test_gui/test_gui.cpp`.
+
+## 8. Landed (2026-12-06) - the admission side renamed
+
+- `CommandContext` -> `CommandAvailabilityContext` (now `VN_APPFW_API`; `documentTypeId()` is an out-of-line public
+  method, so the missing annotation was a Windows link defect, not a style issue).
+- `CommandExecutionContext::context()` -> `admission()`: it returns the exact value the gate evaluated. The manager
+  builds it once at admission, the `Context` carries it, and `target()` reads that value's target - one home for the
+  target, and no second `makeCommandAvailabilityContext()` that could report a different `interactive` answer.
+- `documentType()` -> `documentTypeId()` (the method returns an id, like `Document::typeId()` and `document_types`);
+  `makeCommandContext()` -> `makeCommandAvailabilityContext()`.
+- Plugin ABI **22u**. The command-manager interface table, the app-host design sketch, the command-argument prompt
+  notes, the vntest CLI page, the older open proposal and `memory/appfw.md` carry the new names. Verified: build clean;
+  `test_gui` / `test_appfw` / `test_meshstudio` / `test_progress` / `test_cli` green; every documentation, style,
+  public-surface and include gate green.

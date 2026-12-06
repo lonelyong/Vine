@@ -99,7 +99,7 @@ void CommandBinding::refresh()
     // The same question the dispatcher asks, asked on a throwaway instance: the declared requirements AND the
     // command's own judgement, so an item refused here would be refused at dispatch with the same reason. This
     // disables the ITEM only: the persisted enabled preference is a different thing and is never written from here.
-    const CommandContext      context      = makeCommandContext(Application::current(), resolveCommandTarget(MainWindow::current()));
+    const CommandAvailabilityContext      context      = makeCommandAvailabilityContext(Application::current(), resolveCommandTarget(MainWindow::current()));
     const CommandAvailability availability = manager->commandAvailability(command_, context);
 
     const String description = manager->commandDescription(command_).value_or(String());

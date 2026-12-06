@@ -43,7 +43,7 @@ time there may be no foreground host. The host belongs to appfw because it needs
 - **The presentation layer**: `gui::ProgressPresenter`, `ConsoleProgressReporter`.
 
 The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns ranges and scopes by value, so `vn::Progress` is a **PUBLIC** link dependency of appfw.
-`VN_APPFW_PLUGIN_ABI_VERSION` is currently **21u**.
+`VN_APPFW_PLUGIN_ABI_VERSION` is currently **22u**.
 
 ### 2.2 The push model
 
@@ -327,7 +327,7 @@ task list's history, the badge-click-to-row jump and elapsed time are `../backlo
 
 `label()` returns by value now; `ConsoleProgressOptions::interval` means the minimum line spacing now.
 
-21u adds `CommandExecutionContext::progress()` (appended after `executeChild(name, args)`; the plugin ABI is **21u**), so every `CommandExecutionContext` implementation is rebuilt. A command that reported through `ProgressHost::current()` must report through `context->progress()` instead; the returned `OperationProgress` is inert when the command is not `LongRunning`. `ProgressHost::current()` is renamed `foregroundHost()` (source-only): it names the host that drives the bar, never the execution's own host.
+21u adds `CommandExecutionContext::progress()` (appended after `executeChild(name, args)`), so every `CommandExecutionContext` implementation is rebuilt. A command that reported through `ProgressHost::current()` must report through `context->progress()` instead; the returned `OperationProgress` is inert when the command is not `LongRunning`. `ProgressHost::current()` is renamed `foregroundHost()` (source-only): it names the host that drives the bar, never the execution's own host. 22u renames the admission side: `CommandContext` → `CommandAvailabilityContext` (with its export annotation), `context()` → `admission()`, `documentType()` → `documentTypeId()`; see `appfw-plugin-system.md` 9.3.
 
 ## 10. References
 

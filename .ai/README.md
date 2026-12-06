@@ -832,7 +832,9 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   host vs chain (badge counts hosts, the list has no chain identity). Seven P2s: borrowed-pointer views with no
   consumer, `isActive` naming, `scope()` label-before-reset, the dead `ProgressScope::name`, per-percent row rewrite,
   the product's mixed `LongRunning` classification, and the two cancel affordances. Records the batch plan
-  (`B1`-`B3`) and the four questions (`Q1`-`Q4`) to settle before fixing.
+  (`B1`-`B3`) and the four questions (`Q1`-`Q4`) to settle before fixing. The admission side then took accurate names
+  (`CommandAvailabilityContext`, `admission()`, `documentTypeId()`; plugin ABI 22u) and now returns the exact value the
+  gate evaluated.
 
 ## backlog/ — open work
 

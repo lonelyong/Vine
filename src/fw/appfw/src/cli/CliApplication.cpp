@@ -195,7 +195,7 @@ vn::async::Task<void> CliApplication::started()
         CommandTarget target;
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
 
-        const CommandContext           command_context = makeCommandContext(this, target);
+        const CommandAvailabilityContext           command_context = makeCommandAvailabilityContext(this, target);
         const std::vector<CommandInfo> infos           = commandManager()->commandInfos();
         std::vector<CliCommandRow>     rows;
         rows.reserve(infos.size());

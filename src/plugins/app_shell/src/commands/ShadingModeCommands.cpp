@@ -126,7 +126,7 @@ bool isAntiAliasingEnabled()
     return viewer != nullptr && viewer->ownsPicture() && viewer->viewerOptions().recipe.samples > 1;
 }
 
-vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::CommandContext& context) const
+vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
     vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
     if (!answer.available) {

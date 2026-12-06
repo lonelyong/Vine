@@ -356,8 +356,8 @@ The system in one table - the four questions a command name can answer, and who 
 | --- | --- | --- |
 | `execute(CommandExecutionContext*)` | the command body | a coroutine |
 | `flags()` / `name()` / `group()` | metadata | called outside the locks |
-| `requirements()` / `effectiveRequirements()` / `availability(context)` | the declared facts and the answer | the default availability evaluates the effective requirements |
-| `context()` / `target()` / `arguments()` | this execution's facts, target and tokens | immutable / borrowed for the frame |
+| `requirements()` / `effectiveRequirements()` / `availability(CommandAvailabilityContext)` | the declared facts and the answer | the default availability evaluates the effective requirements; the value is the same one the gate used |
+| `admission()` / `target()` / `arguments()` | the admission facts this run was admitted with, its target and its tokens | `admission()` returns the VALUE the gate evaluated; `target()` is that value's target; all borrowed for the frame |
 | `progress()` / `OperationProgress` | the progress surface of THIS execution: `range()`, `scope()`, `setLabel()` | inert for a non-`LongRunning` command; a background task reports into its own host and the bar never reads it |
 | `executeChild(name)` / `executeChild(unique_ptr<Command>)` | nesting | joins the parent chain |
 | `stopToken()` / `isCancelled()` | cancellation | stopped, never replaced |

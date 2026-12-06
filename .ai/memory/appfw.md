@@ -74,9 +74,12 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **21u** (21u: `CommandExecutionContext::progress()` returns the execution's
-  `OperationProgress` surface, so a background task reports into its own host; `ProgressHost::current()` renamed
-  `foregroundHost()`; 20u: `gui::View3D` answers `viewer()` + `requestFrame()` instead of
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **22u** (22u: `CommandContext` → `CommandAvailabilityContext` (exported),
+  `CommandExecutionContext::context()` → `admission()` returning the admission value the gate evaluated,
+  `CommandContext::documentType()` → `documentTypeId()`, `makeCommandContext()` → `makeCommandAvailabilityContext()`;
+  21u: `CommandExecutionContext::progress()` returns the execution's `OperationProgress` surface, so a background task
+  reports into its own host; `ProgressHost::current()` renamed `foregroundHost()`; 20u: `gui::View3D` answers
+  `viewer()` + `requestFrame()` instead of
   `renderControl()`; 19u: `UserIO::readInputAsync` appended, `CommandParameter::require_existing`, `OutputFile` collapsed
   into `File`; 18u: `executeChild` + declared outputs; 17u: console completion; 16u: declared parameters; 15u:
   `PluginInfo::min_framework_version`; 14u: the 3D-area ability; 13u: the view-kind taxonomy removed; 12u:

@@ -543,7 +543,7 @@ class DynamicAvailabilityCommand : public vn::appfw::Command {
         return vn::appfw::CommandFlags::None;
     }
 
-    vn::appfw::CommandAvailability availability(const vn::appfw::CommandContext& context) const override
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override
     {
         vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
         if (answer.available && !s_has_target) {
@@ -580,7 +580,7 @@ class ThrowingAvailabilityCommand : public vn::appfw::Command {
         return vn::appfw::CommandFlags::None;
     }
 
-    vn::appfw::CommandAvailability availability(const vn::appfw::CommandContext&) const override
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext&) const override
     {
         throw std::runtime_error("availability exploded");
     }
@@ -1543,7 +1543,7 @@ TEST_F(GuiTest, DeclaredDocumentTypeImpliesTheDocumentRequirement)
     EXPECT_TRUE(effective.needs_document) << "document_types 非空 ⇒ needs_document";
 
     // 没有文档时必须是 NeedsDocument：派生之前这里会拿空类型名回答 WrongDocumentType（一个误导人的拒绝理由）。
-    const auto answer = effective.evaluate(vn::appfw::makeCommandContext(nullptr, vn::appfw::CommandTarget()));
+    const auto answer = effective.evaluate(vn::appfw::makeCommandAvailabilityContext(nullptr, vn::appfw::CommandTarget()));
     EXPECT_FALSE(answer.available);
     EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NeedsDocument);
 }
@@ -1598,7 +1598,7 @@ TEST_F(GuiTest, CommandAvailabilityAsksTheCommandItself)
     EXPECT_EQ(DynamicAvailabilityCommand::s_live, 0) << "注册探测出来的实例已经销毁";
     const int created_by_registration = DynamicAvailabilityCommand::s_created;
 
-    const vn::appfw::CommandContext context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget());
+    const vn::appfw::CommandAvailabilityContext context = vn::appfw::makeCommandAvailabilityContext(app, vn::appfw::CommandTarget());
 
     // 声明的一半满足；动态的一半由命令自己拒绝 —— 这正是"点击前灰显"要问的那个答案。
     EXPECT_TRUE(cm->declaredCommandAvailability(name, context).available);
@@ -1639,7 +1639,7 @@ TEST_F(GuiTest, CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable)
     cm->unregisterCommand(name);
     ASSERT_TRUE(cm->registerCommand<ThrowingAvailabilityCommand>(name));
 
-    const vn::appfw::CommandContext      context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget());
+    const vn::appfw::CommandAvailabilityContext      context = vn::appfw::makeCommandAvailabilityContext(app, vn::appfw::CommandTarget());
     const vn::appfw::CommandAvailability answer  = cm->commandAvailability(name, context);
     EXPECT_FALSE(answer.available);
     EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::Unavailable);
@@ -7511,7 +7511,7 @@ TEST_F(GuiTest, CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld)
     EXPECT_EQ(refused.message(), vn::String(u8"另一个操作正在进行中，请稍候。"));
 
     // The same question the ribbon asks gets the same answer, so a bound item is greyed for the gate's reason.
-    const vn::appfw::CommandContext context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget{ document });
+    const vn::appfw::CommandAvailabilityContext context = vn::appfw::makeCommandAvailabilityContext(app, vn::appfw::CommandTarget{ document });
     const auto                      answer  = cm->commandAvailability(waiter_name, context);
     EXPECT_FALSE(answer.available);
     EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
@@ -7721,7 +7721,7 @@ TEST_F(GuiTest, CommandItemsRecoverWhenTheBootHostLeavesTheForeground)
     auto boot = std::make_unique<vn::appfw::ProgressHost>();
     boot->setForeground(true);
 
-    const vn::appfw::CommandContext context = vn::appfw::makeCommandContext(app, vn::appfw::CommandTarget{});
+    const vn::appfw::CommandAvailabilityContext context = vn::appfw::makeCommandAvailabilityContext(app, vn::appfw::CommandTarget{});
     auto*                         item      = new guifw::RibbonAction(); // Backstage 条目就是 RibbonAction
     item->setCommand(name);
     EXPECT_FALSE(item->isEnabled()) << "启动期间每一条顶层命令都被拒";

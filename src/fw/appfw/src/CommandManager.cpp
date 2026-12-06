@@ -2182,11 +2182,11 @@ void CommandManager::Impl::setDisabledPreference(const String& name, bool disabl
  */
 class CommandManager::Context : public CommandExecutionContext {
   public:
-    Context(CommandManager* manager, std::shared_ptr<Chain> chain, const CommandTarget& target, const CommandArguments& args,
-            ProgressHost* progress_host)
+    Context(CommandManager* manager, std::shared_ptr<Chain> chain, const CommandAvailabilityContext& admission,
+            const CommandArguments& args, ProgressHost* progress_host)
       : manager_(manager)
       , chain_(std::move(chain))
-      , target_(target)
+      , admission_(admission)
       , arguments_(args)
       , progress_host_(progress_host)
     {}
@@ -2218,7 +2218,7 @@ class CommandManager::Context : public CommandExecutionContext {
         // the top-level name and text entries, and never prompts (the parent is already running).
         // Its factory exception becomes a Failed outcome inside the funnel, not an exception in the
         // parent's frame.
-        co_return co_await manager_->executeRegisteredCommand(String(name), CommandArguments{}, chain_, ChainScope::Nested, target_, /*prompt_missing=*/false);
+        co_return co_await manager_->executeRegisteredCommand(String(name), CommandArguments{}, chain_, ChainScope::Nested, admission_.target, /*prompt_missing=*/false);
     }
 
     vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args) override
@@ -2232,7 +2232,7 @@ class CommandManager::Context : public CommandExecutionContext {
         // declaration validates them before the factory runs, a missing parameter answers
         // InvalidArguments instead of a prompt (C7), and the child reports itself under its own name.
         // `args` is copied into the child frame before this call returns, so a temporary is safe.
-        co_return co_await manager_->executeRegisteredCommand(String(name), args, chain_, ChainScope::Nested, target_, /*prompt_missing=*/false);
+        co_return co_await manager_->executeRegisteredCommand(String(name), args, chain_, ChainScope::Nested, admission_.target, /*prompt_missing=*/false);
     }
 
     vn::async::Task<CommandResult> executeChild(std::unique_ptr<Command> command) override
@@ -2262,12 +2262,19 @@ class CommandManager::Context : public CommandExecutionContext {
 
         // The parameter lives in this frame, so the child stays alive for its whole execution and
         // is destroyed when this coroutine returns.
-        co_return co_await manager_->executeCommandAsyncImpl(command.get(), chain_, ChainScope::Nested, target_, CommandArguments{});
+        co_return co_await manager_->executeCommandAsyncImpl(command.get(), chain_, ChainScope::Nested, admission_.target, CommandArguments{});
     }
 
     const CommandTarget& target() const override
     {
-        return target_;
+        // The target is the admission value's layer, not a second copy: the gate and the body read one object.
+        return admission_.target;
+    }
+
+    CommandAvailabilityContext admission() const override
+    {
+        // The exact value the gate evaluated, so the body cannot see a recomputed interactive answer.
+        return admission_;
     }
 
     const CommandArguments& arguments() const override
@@ -2306,8 +2313,9 @@ class CommandManager::Context : public CommandExecutionContext {
     CommandManager*        manager_;
     std::shared_ptr<Chain> chain_;
 
-    // What the dispatch resolved for this execution, or empty (see CommandTarget).
-    CommandTarget target_;
+    // The facts this execution was admitted against, as evaluated. One value owns the target (see CommandTarget),
+    // so admission() and target() cannot describe two different dispatches.
+    CommandAvailabilityContext admission_;
 
     // Tokens the dispatch carried. Aliases the execution frame's copy, which outlives this
     // context and the command's execute() call; the context never owns or modifies them.
@@ -2549,7 +2557,7 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
         }
         if (!registered->parameter_sets.empty() && !validation.ok && prompt_missing) {
             UserIO* io = d->app != nullptr ? d->app->userIO() : nullptr;
-            if (io != nullptr && makeCommandContext(d->app, target).interactive) {
+            if (io != nullptr && makeCommandAvailabilityContext(d->app, target).interactive) {
                 std::vector<String> tokens(canonical.tokens().begin(), canonical.tokens().end());
 
                 // 1) No parameter set was named yet: ask which one. This stays a spelling question here because the set
@@ -2659,8 +2667,8 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     // into it by effectiveRequirements()) is checked against the context the dispatch resolved. A refusal names the most
     // specific missing fact, and NotApplicable is an explanation, not a failure - a console or headless run is a legal
     // host, not a broken one. A command that overrides availability() adds its dynamic half in the same call.
-    const CommandContext      command_context = makeCommandContext(d->app, target);
-    const CommandAvailability availability   = command->availability(command_context);
+    const CommandAvailabilityContext command_context = makeCommandAvailabilityContext(d->app, target);
+    const CommandAvailability        availability    = command->availability(command_context);
     if (!availability.available) {
         VN_LOGI("Command '{}' is not applicable: {}", toUtf8View(command->name()), toUtf8View(availability.detail));
         co_return CommandResult(CommandStatus::NotApplicable, availability.detail);
@@ -2762,9 +2770,10 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
 
     VN_LOGI("Executing command: {}", toUtf8View(command->name()));
 
-    // The chain exists from here on (admit() above created it), so the context can hold it; the progress host is
-    // the one this frame created, and handing it here is what keeps a background task off the bar's host.
-    Context context(this, chain, target, args, progress_host.get());
+    // The chain exists from here on (admit() above created it), so the context can hold it. The context also carries
+    // the admission value the gate just evaluated, so a command body reading admission() sees exactly those facts; the
+    // progress host is the one this frame created, which keeps a background task off the bar's host.
+    Context context(this, chain, command_context, args, progress_host.get());
 
     // Undoable commands notify the document to snapshot its state first. The
     // handler is taken under the lock and called outside it: it is user code from
@@ -3129,7 +3138,7 @@ std::optional<CommandRequirements> CommandManager::commandRequirements(const Str
     return it->second.requirements;
 }
 
-CommandAvailability CommandManager::commandAvailability(const String& name, const CommandContext& context) const
+CommandAvailability CommandManager::commandAvailability(const String& name, const CommandAvailabilityContext& context) const
 {
     std::function<Command*()> factory;
     CommandRequirements       requirements;
@@ -3186,7 +3195,7 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
     }
 }
 
-CommandAvailability CommandManager::declaredCommandAvailability(const String& name, const CommandContext& context) const
+CommandAvailability CommandManager::declaredCommandAvailability(const String& name, const CommandAvailabilityContext& context) const
 {
     std::lock_guard<std::mutex> lock(d->registry_mutex);
     const auto                  it = d->registry.find(d->resolveName(name));

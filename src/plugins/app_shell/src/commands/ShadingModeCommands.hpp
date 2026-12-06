@@ -114,7 +114,7 @@ class DisplayCommand : public vn::appfw::Command
         return vn::appfw::CommandFlags::NeedsView;
     }
 
-    vn::appfw::CommandAvailability availability(const vn::appfw::CommandContext& context) const override;
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override;
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 
   protected:

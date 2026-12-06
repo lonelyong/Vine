@@ -794,7 +794,7 @@ class VN_APPFW_API CommandManager {
      * @param context The facts to evaluate against.
      * @return The answer with the reason and a detail text.
      */
-    CommandAvailability commandAvailability(const String& name, const CommandContext& context) const;
+    CommandAvailability commandAvailability(const String& name, const CommandAvailabilityContext& context) const;
 
     /**
      * @brief Answers whether a command would be admitted in a context, from the declared requirements only.
@@ -810,7 +810,7 @@ class VN_APPFW_API CommandManager {
      * @param context The facts to evaluate against.
      * @return The answer with the reason and a detail text.
      */
-    CommandAvailability declaredCommandAvailability(const String& name, const CommandContext& context) const;
+    CommandAvailability declaredCommandAvailability(const String& name, const CommandAvailabilityContext& context) const;
 
     /**
      * @brief Announces that a fact a command's dynamic availability depends on may have changed.

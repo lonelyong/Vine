@@ -63,16 +63,16 @@ void CommandResult::setOutput(const String& name, CommandValue value)
     outputs_.emplace_back(name, std::move(value));
 }
 
-String CommandContext::documentType() const
+String CommandAvailabilityContext::documentTypeId() const
 {
     // Read from the target, never stored: the document is the one owner of its type id, and a second copy beside it
     // could disagree after a document is replaced between listing and dispatch.
     return target.document != nullptr ? target.document->typeId() : String();
 }
 
-CommandContext makeCommandContext(Application* application, const CommandTarget& target)
+CommandAvailabilityContext makeCommandAvailabilityContext(Application* application, const CommandTarget& target)
 {
-    CommandContext context;
+    CommandAvailabilityContext context;
     context.application = application;
     context.target      = target;
     if (application != nullptr) {
@@ -98,7 +98,7 @@ std::vector<CommandOutput> Command::outputs() const
     return {};
 }
 
-CommandAvailability CommandRequirements::evaluate(const CommandContext& context) const
+CommandAvailability CommandRequirements::evaluate(const CommandAvailabilityContext& context) const
 {
     // Fixed order, first failure wins: the reason a user sees must not depend on which check happened to run first (see
     // §2.7 of appfw-app-hosts.md).
@@ -111,7 +111,7 @@ CommandAvailability CommandRequirements::evaluate(const CommandContext& context)
     }
 
     if (!document_types.empty()) {
-        const String type = context.documentType();
+        const String type = context.documentTypeId();
         if (std::find(document_types.begin(), document_types.end(), type) == document_types.end()) {
             return { false,
                      CommandAvailabilityReason::WrongDocumentType,
@@ -162,16 +162,16 @@ CommandRequirements Command::effectiveRequirements() const
     return result;
 }
 
-CommandAvailability Command::availability(const CommandContext& context) const
+CommandAvailability Command::availability(const CommandAvailabilityContext& context) const
 {
     return effectiveRequirements().evaluate(context);
 }
 
-CommandContext CommandExecutionContext::context() const
+CommandAvailabilityContext CommandExecutionContext::admission() const
 {
     // The default reads the two facts every execution already exposes. A manager that built the context once for
     // admission overrides this, so the body and the declaration see the same value.
-    return makeCommandContext(application(), target());
+    return makeCommandAvailabilityContext(application(), target());
 }
 
 OperationProgress CommandExecutionContext::progress() const

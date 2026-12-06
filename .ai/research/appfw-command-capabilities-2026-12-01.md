@@ -56,7 +56,7 @@ The following is a conditional candidate, not a recommendation to implement now.
 ### 2.2 The target publishes its own declared IDs (G1, G5, G10)
 
 - **What**: add an optional `CommandCapabilityProvider` SDK interface with `hasCommandCapability(const String& id) const`. A document or view may implement it; an object without it answers false. The document provider is queried only for document IDs, and the view provider only for view IDs.
-- **Why**: `CommandContext` already carries the resolved document and opaque view references. A direct membership query avoids exporting a borrowed collection and its lifetime contract, and avoids a global registry or a second registration path.
+- **Why**: `CommandAvailabilityContext` already carries the resolved document and opaque view references. A direct membership query avoids exporting a borrowed collection and its lifetime contract, and avoids a global registry or a second registration path.
 - **Boundary**: this answers stable structural support only; it must not inspect selection, mode, backend readiness or other mutable state. The query is read-only, allocation-free and safe under the target's documented access model. Dynamic state uses `availabilityChanged` and `Command::availability()`.
 
 ### 2.2.1 The ID mapping is an explicit, testable mirror (G1, G11)
@@ -80,7 +80,7 @@ The following is a conditional candidate, not a recommendation to implement now.
 
 ### 2.5 CLI output distinguishes requirement from target evidence (G4, G11)
 
-- **What**: human and JSON `--list-commands` output includes both capability requirement arrays. The availability field continues to describe only the facts present in its `CommandContext`.
+- **What**: human and JSON `--list-commands` output includes both capability requirement arrays. The availability field continues to describe only the facts present in its `CommandAvailabilityContext`.
 - **Why**: `CliApplication` supplies the current document but no view. It can evaluate document capabilities; it cannot report a view capability as present or absent. A command requiring a view remains unavailable as `NeedsView`, while its required view IDs remain visible as metadata.
 - **Boundary**: do not add a tri-state availability answer or construct command instances for listing. If a future CLI host gains a real view target, the same evaluator can check it without changing the schema's meaning.
 

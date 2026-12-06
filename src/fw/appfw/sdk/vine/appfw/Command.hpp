@@ -400,16 +400,19 @@ struct CommandTarget {
 };
 
 /**
- * @brief The facts a command's availability is evaluated against.
+ * @brief The facts one candidate command execution is evaluated against (a VALUE, not the run handle).
  *
  * @details
- * - Built once by the dispatcher (`makeCommandContext()`), so a plugin guard, a command declaration and a listing all
- *   answer from the same host profile and target.
+ * - Built once by the dispatcher (`makeCommandAvailabilityContext()`), so a plugin guard, a command declaration and a
+ *   listing all answer from the same host profile and target.
+ * - This is the input to `CommandRequirements::evaluate()` and `Command::availability()`; it also exists for a listing
+ *   row, where there is no execution at all. It carries no cancellation, arguments or progress - those are
+ *   `CommandExecutionContext`'s, which contains the value the run was admitted with (`admission()`).
  * - `application` is borrowed for the call; the target's layers are borrowed the same way (they are what the dispatch
  *   resolved, not owned copies).
  * - The document type is read from the target, not stored beside it: two copies of that fact could disagree.
  */
-struct CommandContext {
+struct VN_APPFW_API CommandAvailabilityContext {
     /// The application whose host profile and user IO answer the host facts; may be null in a fixture.
     Application* application = nullptr;
 
@@ -427,7 +430,7 @@ struct CommandContext {
      *
      * @return The document type id the availability checks and the command body both read.
      */
-    String documentType() const;
+    String documentTypeId() const;
 };
 
 /**
@@ -492,7 +495,7 @@ struct VN_APPFW_API CommandRequirements {
      * @param context The facts of one dispatch or one listing row.
      * @return The answer; `available` is true when every declared fact is satisfied.
      */
-    CommandAvailability evaluate(const CommandContext& context) const;
+    CommandAvailability evaluate(const CommandAvailabilityContext& context) const;
 };
 
 /**
@@ -507,7 +510,7 @@ struct VN_APPFW_API CommandRequirements {
  * @param target What the dispatch resolved (or the listing is about).
  * @return The context.
  */
-VN_APPFW_API CommandContext makeCommandContext(Application* application, const CommandTarget& target);
+VN_APPFW_API CommandAvailabilityContext makeCommandAvailabilityContext(Application* application, const CommandTarget& target);
 
 /**
  * @brief Execution context handed to Command::execute().
@@ -615,17 +618,19 @@ class VN_APPFW_API CommandExecutionContext {
     virtual const CommandTarget& target() const = 0;
 
     /**
-     * @brief Returns the availability context this execution was admitted with.
+     * @brief Returns the admission facts of this execution (a value, not the run handle).
      *
      * @details
-     * - The body reads the same facts the manager evaluated, instead of recomputing the host profile or the document
-     *   type: a command that asks `context().documentType()` cannot disagree with the declaration that admitted it.
-     * - The default implementation builds the value from `application()` and `target()`; a manager that already has it
-     *   may override this to avoid recomputing the interactive answer.
+     * - The body reads the same facts the manager evaluated: a command that asks `admission().documentTypeId()`
+     *   cannot disagree with the declaration that admitted it.
+     * - The CommandManager returns the value it admitted the run with; a context that does not override builds one
+     *   from `application()` and `target()`.
+     * - `admission()` is the VALUE the gate used; this object is the RUN handle that carries cancellation, arguments,
+     *   child execution and progress.
      *
-     * @return The context of this execution.
+     * @return The facts this execution was admitted against.
      */
-    virtual CommandContext context() const;
+    virtual CommandAvailabilityContext admission() const;
 
     /**
      * @brief Returns the tokens that followed the command name.
@@ -959,7 +964,7 @@ class VN_APPFW_API Command : public Object {
      * @param context The facts of the dispatch being admitted.
      * @return The answer; a refusal carries the reason and a detail text.
      */
-    virtual CommandAvailability availability(const CommandContext& context) const;
+    virtual CommandAvailability availability(const CommandAvailabilityContext& context) const;
 
     /**
      * @brief Runs the command business logic.

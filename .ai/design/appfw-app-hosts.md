@@ -414,13 +414,13 @@ struct CommandTarget {
     vn::Object* view = nullptr; // references only; abilities are asked of the objects
 };
 
-struct CommandContext {
+struct CommandAvailabilityContext {
     Application*     application = nullptr;
     CommandTarget    target;
     HostCapability   host_capabilities = HostCapability::None;
     bool             interactive = false;
 
-    String documentType() const; // target.document->typeId(), computed; never stored twice
+    String documentTypeId() const; // target.document->typeId(), computed; never stored twice
 };
 
 struct CommandRequirements {
@@ -430,18 +430,19 @@ struct CommandRequirements {
     HostCapability       host_capabilities = HostCapability::None; // empty: any host
     bool                 interactive = false;        // true: prompts the user
 
-    CommandAvailability evaluate(const CommandContext& context) const;
+    CommandAvailability evaluate(const CommandAvailabilityContext& context) const;
 };
 
 class Command {
   public:
     virtual CommandRequirements requirements() const;                       // non-target facts; the manager ORs the target flags
-    virtual CommandAvailability availability(const CommandContext&) const;  // defaults to the effective requirements
+    virtual CommandAvailability availability(const CommandAvailabilityContext&) const;  // defaults to the effective requirements
 };
 
 class CommandExecutionContext {
   public:
-    virtual const CommandContext& context() const = 0;
+    virtual CommandAvailabilityContext admission() const = 0; // the value the gate evaluated
+    virtual const CommandTarget&         target() const    = 0; // that value's target layer
 };
 
 struct CommandInfo {
@@ -452,8 +453,8 @@ struct CommandInfo {
 class CommandManager {
   public:
     std::optional<CommandRequirements> commandRequirements(const String& name) const; // effective, cached
-    CommandAvailability commandAvailability(const String& name, const CommandContext& context) const;         // declared + dynamic
-    CommandAvailability declaredCommandAvailability(const String& name, const CommandContext& context) const; // declared only
+    CommandAvailability commandAvailability(const String& name, const CommandAvailabilityContext& context) const;         // declared + dynamic
+    CommandAvailability declaredCommandAvailability(const String& name, const CommandAvailabilityContext& context) const; // declared only
     void notifyAvailabilityChanged(); // announces that a fact the dynamic half reads moved
 };
 
@@ -511,7 +512,7 @@ std::unique_ptr<CliApplication> createCliApplication(
 
 `CliInvocation::applyTo(AppConfig&)` is the single mapping from the run flags to `PluginPolicy`, `ConfigPersistence`, `built_in_plugin_dir` and the configuration path; no other layer re-reads the flags.
 
-Placement: `HostKind` / `HostCapability` / `AppHost` in the new host-profile header; `ConfigPersistence` / `PluginPolicy` / `product_id` in `AppConfig.hpp`; `PluginDomain` / `PluginState` / `PluginEntry` / `PluginRegistration` in `PluginManager.hpp`; `CommandRequirements` / `CommandAvailability` / `CommandContext` in `Command.hpp`; the CLI types in headers under `cli/`.
+Placement: `HostKind` / `HostCapability` / `AppHost` in the new host-profile header; `ConfigPersistence` / `PluginPolicy` / `product_id` in `AppConfig.hpp`; `PluginDomain` / `PluginState` / `PluginEntry` / `PluginRegistration` in `PluginManager.hpp`; `CommandRequirements` / `CommandAvailability` / `CommandAvailabilityContext` in `Command.hpp`; the CLI types in headers under `cli/`.
 
 CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`; `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>])` installs into the shared root without the keyword and under `plugins/vine/<product_id>` with it, deriving the RUNPATH depth from the same choice. `VN_APP_TARGET` is removed. There is one plugin entry point; D22 records the rejected split.
 
