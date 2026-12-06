@@ -10,9 +10,9 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/logging/Log.hpp>
 
-#include "MeshFileOpener.hpp"
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
+#include "ModelRead.hpp"
 #include "WorkerProgress.hpp"
 
 namespace meshstudio

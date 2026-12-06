@@ -17,12 +17,13 @@ namespace meshstudio
  *   entry answers the same declared parameter through the framework's generated form (its Browse button is the file
  *   picker) - the same mechanism `export` uses from its page, so no command hand-writes a prompt
  *   (meshstudio.md 2.12).
- * - It uses the same registered `MeshFilePayload` opener the old prompting command used, so what a file becomes is
- *   one answer, and a source without vertex normals still gets the smooth channel the forward stage reads.
+ * - It reads through the same `readModelFile()` the file payload opener and `reload_document` use, so what a file
+ *   becomes is one answer - including the viewer's acceptance rule (`prepareModelForViewer()`, `ModelRead.hpp`).
  * - It declares no document requirement: opening is what CREATES the target other commands act on.
  * - It is `LongRunning`: the read is the slow half of opening, so it runs on a worker while the bar reports and offers
  *   cancel, and the document itself is created back on the application thread through the `LoadedModelPayload` opener
- *   (meshstudio.md 2.17). The loader has no interruption seam, so a cancel lands once the read has returned.
+ *   (meshstudio.md 2.17). The loader observes the stop between read slices and the build between meshes, so a cancel
+ *   lands inside a large file rather than at its end.
  */
 class OpenMeshPathCommand : public vn::appfw::Command
 {

@@ -805,6 +805,40 @@ TEST(MeshStudioTest, AMemoryPayloadGetsTheVertexNormalsTheForwardStageReads)
     }
 }
 
+TEST(MeshStudioTest, ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor)
+{
+    // 已读载荷是最容易被"生产者自觉"绕过的一道门：读取规则（有三角面、有法线）只在 `readModelFile()` 里跑过，
+    // 而这条载荷任何生产者都能造。所以文档门口再走一遍**同一条**规则（`prepareModelForViewer()`）：缺法线的模型
+    // 当场补齐，画不出三角形的模型不收 —— 这条钉的是门口本身，而不是读取那一半。
+    auto mesh = meshstudio::makeBoxMesh(); // 盒子只有位置与索引：没有法线正是要补的那条
+
+    auto                    model = vn::make_intrusive<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = mesh;
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    meshstudio::LoadedModelPayload payload;
+    payload.display_name = u8"box";
+    payload.model        = model;
+
+    std::unique_ptr<vn::appfw::Document> document(meshstudio::openLoadedModelPayload(payload));
+    ASSERT_NE(document, nullptr);
+    for (const vn::models::Model::Entry& model_entry : model->meshes()) {
+        auto* loaded_mesh = vn::obj_cast<vn::models::Mesh>(model_entry.mesh.get());
+        ASSERT_NE(loaded_mesh, nullptr);
+        EXPECT_EQ(loaded_mesh->normals().size(), loaded_mesh->positions().size()) << "the smooth stage reads location 1";
+    }
+
+    // 一个没有三角面的模型（点云、纯 b-rep 的形状）没有东西可画：门口拒绝，原因进日志。
+    meshstudio::LoadedModelPayload empty;
+    empty.model = vn::make_intrusive<vn::models::Model>();
+    EXPECT_EQ(meshstudio::openLoadedModelPayload(empty), nullptr);
+}
+
 TEST(MeshStudioTest, ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt)
 {
     // 拾取用的树是几何自己的缓存（graphics-geometry.md F33）：查看器在建场景时按阈值**一次**备好，第一次点击因此

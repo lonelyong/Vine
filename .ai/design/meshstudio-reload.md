@@ -6,7 +6,7 @@
 > document needs, the one reading rule reload shares with `open_mesh`, what a successful and a failed reload do to
 > the document, and where the action lives in the GUI. It excludes save and undo (`M5`), a prompt before a
 > destructive action, file watching, and importing another document (`M12`).
-> **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `MeshFileOpener.hpp`,
+> **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `ModelRead.hpp`, `MeshFileOpener.hpp`,
 > `OpenMeshPathCommand.cpp`, `ReloadDocumentCommand.cpp`, `WorkerProgress.hpp`, `MeshStudioRibbon.cpp`,
 > `MeshStudioBackstage.cpp`, `ModelRenderView.hpp`, `Command.hpp`,
 > `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
@@ -94,9 +94,12 @@ original.**
 ### 2.3 One reading rule, and its failure travels with it
 
 - **What**: the file opener is split into `readModelFile(path)` and the document that names it. `readModelFile()`
-  runs `kit::loadModel`, refuses a model with no triangle entry, fills missing normals, and answers
-  `ModelFileRead{ model, reason }`: the model, or the sentence that says why there is none.
-  `openMeshFilePayload()` logs that reason and returns null; `reload_document` puts it in its `Failed` result.
+  runs `kit::loadModel`, then the viewer's ONE acceptance rule (`prepareModelForViewer()`: refuse a model with no
+  triangle entry, fill missing normals), and answers `ModelFileRead{ model, reason }`: the model, or the sentence
+  that says why there is none. `openMeshFilePayload()` logs that reason and returns null; `reload_document` puts it
+  in its `Failed` result. The rule lives in `ModelRead.hpp` and every document door applies it - the file read, the
+  file payload, the in-memory mesh payload and the already-read payload - so a payload producer cannot hand the
+  document a model the viewer cannot draw.
 - **Why**: `G1`, `G4`, `G6`, `G7` - "what a model file becomes" is one rule, so a reload cannot drift from an
   open the day the opener learns a new refusal (the same defect the two openers already had once,
   `meshstudio.md` 3.8). The reason travels because the caller has to show it: a failure that exists only in the
@@ -166,7 +169,8 @@ original.**
   `LongRunning` is also the admission role: while a reload runs it holds the foreground slot, and the chain's
   recorded target makes the document busy, so a second document-target command is refused and the document cannot
   be closed under the read (`ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`). Cancellation stays
-  cooperative: the stop is honoured before and after the parse, never during it (P5).
+  cooperative: the read stops between 256 KiB slices and the build between meshes, while a parse step that reads
+  nothing (assimp's post-processing, the normal fill) runs to its end (`P5`).
 
 ## 3. Features
 
@@ -205,11 +209,12 @@ original.**
 ### 3.4 F3 Progress and cancellation
 
 - **Behaviour**: `reload_document` is `LongRunning`, so the manager builds its ambient host. The read runs on a
-  worker through `runOnWorker()`; the loader's fractions (0.8 read, 0.9 validation, 1.0 normals) move the bar
-  within the worker stage, and with no fraction reported the bar is indeterminate. The install stage then covers
-  `adoptSourceModel()` and the scene rebuild its `changed` triggers, so the bar is still below 100 % while the
-  application thread makes the picture. A stop request that the read observes answers
-  `Cancelled` and installs nothing; a fast reload finishes under the bar's show delay and shows no bar at all.
+  worker through `runOnWorker()`; within the worker stage the loader owns `kLoaderShare` (`0.9`, its own byte-level
+  read and per-mesh build inside it) and validation plus normal authoring own the rest, and with no fraction reported
+  the bar is indeterminate. The install stage then covers `adoptSourceModel()` and the scene rebuild its `changed`
+  triggers, so the bar is still below 100 % while the application thread makes the picture. A stop request that the
+  read observes answers `Cancelled` and installs nothing; a fast reload finishes under the bar's show delay and
+  shows no bar at all.
 - **Constraints**: `C7`, `C8`.
 - **Requirements**: `R6`, `R7`.
 - **Acceptance**: `T8`, `T9`.
@@ -328,15 +333,17 @@ ModelFileRead readModelFile(const std::filesystem::path& path);
   `meshstudio-editing.md` `C3`), and the view already clears a selection whose part disappeared. Reload adds no
   second rule; a user who cares re-picks.
 
-### 6.5 P5 The loader cannot be interrupted
+### 6.5 P5 A stop lands between slices, not inside a parse step
 
-- **How it fails**: a Cancel clicked during a large read is answered only when `MeshLoader` returns; the result is
-  then discarded. The bar is alive while this happens (the read is on a worker), but the stop itself lands after
-  the parse, not during it.
-- **How to detect it**: cancel a very large load; the command ends `Cancelled`, but only once the file was read.
-- **How to prevent it**: `readModelFile()` checks the token before and after the parse and the caller drops the
-  result (`P5` is the loader's own limit, `meshstudio.md` 2.15). A loader-level interruption seam is that
-  page's work, not a second rule here.
+- **How it fails**: a Cancel clicked during a large read is observed by the IO proxy before the next 256 KiB slice and
+  by the build between meshes, so it lands within a slice rather than at the end of the file. What it cannot reach is a
+  phase that reads nothing: assimp's post-processing of an already-read file and the smooth-normal fill run to their
+  end, and an in-memory parse answers only when it returns.
+- **How to detect it**: cancel a very large load; the command ends `Cancelled` after the current slice, and a cancel
+  during a long post-process still waits for that step.
+- **How to prevent it**: `readModelFile()` checks the token before and after the read, and the loader observes it on
+  the paths it runs itself (`meshstudio.md` `N11`). The residual is stated, not hidden: a third-party importer's parse
+  step is not interruptible from here.
 
 ### 6.6 P6 Recording a source can trap a dirty document
 
@@ -404,16 +411,16 @@ and the install), so a large file's bar does not reach 100 % before its scene ex
 - No prompt before discarding edits (`D3`): when `M5` adds the close prompt, the one prompt seam is designed there
   and reload reuses it.
 - No file watcher: reload is explicit.
-- The loader has no interruption seam: both doors (`open_mesh`, `reload_document`) honour a stop before and after
-  the parse, so a cancel during a large read lands late (`P5`). That seam is `meshstudio.md` 2.15's work, shared
-  by both commands.
+- A stop lands between read slices and between meshes, and a phase that reads nothing (assimp's post-processing, the
+  normal fill) is not interruptible from here (`P5`, `meshstudio.md` `N11`).
 
 ### 9.3 Compatibility and migration
 
 Everything here is in-tree product code, and `meshstudio::Kit` states no compatibility promise
 (`meshstudio.md` 2.11). `ModelDocument` gained a source-bearing constructor (the two existing constructors are
-unchanged); its callers are the opener and the suites. `readModelFile()` is a new free function in the plugin's
-header, and `reload_document` a new command. No framework type changes; no plugin ABI change. One observable
+unchanged); its callers are the opener and the suites. `readModelFile()` and the acceptance rule it applies
+(`prepareModelForViewer()`) live in `ModelRead.hpp`, and `reload_document` is a new command. No framework type
+changes; no plugin ABI change. One observable
 metadata change: the model type's listed `source_schemes` became `file` only, because the memory opener builds a
 document with no source and `source_scheme` states what the opener puts in `DocumentSource::scheme`.
 
@@ -428,6 +435,7 @@ and the document cannot be closed under the read (the same rule `open_mesh` foll
 - `src/fw/appfw/sdk/vine/appfw/Document.hpp`
 - `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/ModelDocument.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/ModelRead.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshFileOpener.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/OpenMeshPathCommand.cpp`

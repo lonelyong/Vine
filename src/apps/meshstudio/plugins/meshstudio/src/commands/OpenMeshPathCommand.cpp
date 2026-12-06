@@ -13,8 +13,8 @@
 #include <vine/logging/Log.hpp>
 #include <vine/meshio/MeshLoader.hpp>
 
-#include "MeshFileOpener.hpp"
 #include "ModelPayload.hpp"
+#include "ModelRead.hpp"
 #include "WorkerProgress.hpp"
 
 namespace meshstudio

@@ -54,7 +54,9 @@ struct MeshFilePayload : public vn::Object {
  * - 这一条载荷是"读取与建文档分开"的形状：`open_mesh` 把慢的那一半（读文件、校验、补法线）放到工作线程上做，
  *   回到应用线程后再用这份载荷把模型变成文档。**解析仍然只有一处**——命令用的读取规则就是打开器用的那一条
  *   （`readModelFile()`），载荷只携带结果，不重新解释文件（`G1`）。
- * - 打开器的职责不变：只有打开器建文档，所以"一个模型怎样变成一个 `ModelDocument`"仍是一处答案。
+ * - 打开器的职责不变：只有打开器建文档，所以"一个模型怎样变成一个 `ModelDocument`"仍是一处答案。打开器同时
+ *   会再走一遍**同一条**接受规则（`prepareModelForViewer()`，`ModelRead.hpp`）：这条载荷可以被任何生产者造出来，
+ *   所以"模型合不合格"由文档门口说了算，不靠生产者自觉（`G1`、`G4`）。
  * - `source` 可以为空（scheme 为空 = 没有来源，因此不可重读）：由造载荷的人说明来源，载荷不发明它。
  */
 struct LoadedModelPayload : public vn::Object {

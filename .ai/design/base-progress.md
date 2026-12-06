@@ -72,7 +72,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 ### 2.7 The base layer stays dependency-free (`G2`, `G5`)
 
 - What it is: the library links `vn::Global` only, and the header does not include Core, Qt or appfw.
-- Why: a loader or a kernel reports progress without dragging in a framework; appfw's `ProgressHost` supplies the registry, labels and signal on top (`appfw-progress.md` 2.1). The loaders and a product kit are real consumers today: `meshio::MeshLoader` takes a `ProgressRange` on each entry (an assimp IO proxy reports byte-level read progress and a progress handler aborts the parse), and meshstudio's kit takes one on `simplify`, `generateNormals`, `runOperations` and `convert`.
+- Why: a loader or a kernel reports progress without dragging in a framework; appfw's `ProgressHost` supplies the registry, labels and signal on top (`appfw-progress.md` 2.1). The loaders and a product kit are real consumers today: `meshio::MeshLoader` takes a `ProgressRange` on each entry (an assimp IO proxy reports the bytes it reads and observes the stop between slices), and meshstudio's kit takes one on `simplify`, `generateNormals`, `runOperations` and `convert`.
 - Boundary: the only seam toward presentation is `setPositionCallback(std::function<void()>)`; appfw turns that one call into its change signal.
 
 ### 2.8 The hidden root scope exists to mint the first range (`G1`, `G8`)
@@ -186,9 +186,10 @@ A caller that owns a visit does not hand a `ProgressScope` to the next layer: it
 the caller states only how much of its scale the call owns and the callee states where inside its own work it is -
 `G1`/`G4`, and it is why a `ProgressRange` appears in a public signature where a `ProgressScope` would not.
 
-`meshio::MeshLoader` and meshstudio's kit are the reference consumers: `readModelFile()` carves `0.9` for the loader
-and `0.1` for validation plus normal authoring; `MeshLoader` carves `kReadShare` for the byte read (through its
-assimp IO proxy) and the rest for the model build; `runOperations` carves one step per configured operation. An
+`meshio::MeshLoader` and meshstudio's kit are the reference consumers: `readModelFile()` carves `kLoaderShare` (`0.9`)
+for the loader and the rest for validation plus normal authoring; `MeshLoader` carves `kReadShare` for the byte read
+(through its assimp IO proxy) and the rest for the model build; `runOperations` carves one step per configured
+operation. An
 empty range is handed down when nothing observes the run, and every scope built from it is inert - the callee keeps
 one code path (`C3`, `N3`).
 

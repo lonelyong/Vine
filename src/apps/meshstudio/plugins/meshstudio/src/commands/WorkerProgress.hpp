@@ -8,8 +8,6 @@
 #include <vine/async/ThreadPoolScheduler.hpp>
 #include <vine/progress/ProgressRange.hpp>
 
-#include <meshstudio/kit/Operation.hpp>
-
 namespace meshstudio
 {
 

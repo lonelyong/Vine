@@ -341,7 +341,9 @@ the headless `convert` chain - run the same operations.**
   state, so they stay on it (`appfw-command-manager.md` 2.9). Splitting it this way makes the bar actually paint:
   a synchronous load on the application thread would keep the event loop from drawing the bar it is reporting
   into. The read rules are NOT duplicated for the worker: `readModelFile()` is the one implementation, shared with
-  the file payload's opener and with `reload_document`, and the loaded payload only carries its result (`G1`).
+  the file payload's opener and with `reload_document`, and the loaded payload only carries its result (`G1`). The
+  acceptance rule itself (`prepareModelForViewer()`, `ModelRead.hpp`) is enforced at every document door, so no
+  payload can carry a model the viewer cannot draw, whatever produced it (`G1`, `G4`).
   `G4` is why the install gets a band of its own: 100 % means the work is done, so the bar must not report it while
   the scene is still being built on the application thread - before the split a large model's bar reached 100 % and
   then sat there, which reads as a hang.
@@ -606,7 +608,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
-| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `Model`, its display name and its source; the opener creates the `ModelDocument` without touching a file | the worker half of `open_mesh` (2.17); the file's opener is `MeshFilePayload` |
+| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `Model`, its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the worker half of `open_mesh` (2.17); the file's opener is `MeshFilePayload` |
 | `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
 | `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
 | `ModelRenderView::triangleSelectionChanged` | `Signal<ModelRenderView&>` | the triangle selection changed |
