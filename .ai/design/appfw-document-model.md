@@ -119,7 +119,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 ### 3.1.6 F6 Type metadata / panel
 
-- **Behaviour**: `DocumentTypeInfo` (owner / icon / can_create / payload_types / source_schemes) + `gui::DocumentManagerDialog` + the `app_shell` commands: `show_document_types` (a read-only panel), `switch_document` (switch by title or type id, refusing an ambiguity) and `close_document` (close the dispatch target through `close()`, reporting NotApplicable when it is refused).
+- **Behaviour**: `DocumentTypeInfo` (owner / icon / can_create / payload_types / source_schemes) + `gui::DocumentManagerDialog` + the `app_shell` commands: `show_document_types` (a read-only panel), `switch_document` (switch by title or type id, refusing an ambiguity) and `close_document` (close the dispatch target once its own execution has ended, so the gate answers about other work; see `appfw-close-and-quit.md` `F3`).
 - **Constraints** (C6): a type has no enable / disable switch; the owner comes from `Application::registrationOwner()`.
 - **Requirements** (R6): the panel shows "open only / creatable" truthfully and pretends nothing.
 - **Acceptance** (T6): `DocumentManagerDialogTest`.

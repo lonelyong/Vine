@@ -337,7 +337,7 @@ The system in one table - the four questions a command name can answer, and who 
   `isTargetBusy(const Document*)` and `busyCommandName(const Document*)` from them; `Application` wires the first as
   `DocumentManager`'s close gate and composes the refusal from the second, so `close()` of the declared document is
   refused with a sentence that names the work, while another document still closes. A command that closes its own
-  target does so after its frame (`CommandExecutionContext::afterFrame()`); quitting calls `cancelAllAndWait()` before
+  target does so after that execution (`CommandExecutionContext::afterExecution()`); quitting calls `cancelAllAndWait()` before
   destruction. The refusal's journey to the user and the place a quit question may be asked are
   `appfw-close-and-quit.md`.
 - **Constraints** (`C12`).

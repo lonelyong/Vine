@@ -222,7 +222,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | --- | --- | --- | --- |
 | F1 | Document close gate | `close()` asks the gate, then `canClose()`; a refusal changes nothing | landed |
 | F2 | A refusal reaches the initiator | `close()` returns the reason and which half refused; the initiator presents it through `UserIO` | landed |
-| F3 | A command closes its own target after its frame | `close_document` closes instead of refusing itself; the refusal still reaches the user | landed |
+| F3 | A command closes its own target once its execution has ended | `close_document` closes instead of refusing itself; the refusal still reaches the user | landed |
 | F4 | The refusal names the work | the reason names the command that is acting on the document | landed |
 | F5 | A window close can be refused | a product can ask before the last window closes and the process ends | landed |
 | F6 | Quit: request, drain, teardown | pending input released, chains cancelled, bounded wait, warning on overrun | landed |
@@ -251,11 +251,11 @@ interrupted status, or let the work finish and report its own outcome - while a 
 - **Acceptance** (`T2`).
 - **Caveats** (`P2`, `P7`).
 
-### 3.1.3 F3 A command closes its own target after its frame
+### 3.1.3 F3 A command closes its own target once its execution has ended
 
-- **Behaviour**: the context's `afterFrame()` runs a continuation on the application thread once this run's stack
-  entry and run count are gone, so the gate answers about OTHER work and the close succeeds. `close_document` uses it;
-  a refusal is presented by the same continuation through `UserIO`.
+- **Behaviour**: the context's `afterExecution()` runs a step on the application thread once this run's stack entry and
+  run count are gone, so the gate answers about OTHER work and the close succeeds. `close_document` uses it; a refusal
+  is presented by the same step through `UserIO`.
 - **Constraints** (`C5`).
 - **Requirements** (`R3`).
 - **Acceptance** (`T3`).
@@ -337,7 +337,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `afterFrame()` | runs a continuation on the application thread once the run is no longer live | `F3`; dropped when the application is tearing down, run at frame end without an event loop |
+| `afterExecution()` | defers one step to the application thread once the run is no longer live | `F3`; dropped when the application is tearing down, run at frame end without an event loop |
 | `putString()` | presents one line to the user | the only text channel the framework presents through |
 | `hasPendingInput()` | true while a read holds the interaction slot | the slot's own query |
 | `cancelPendingInput()` | releases whatever holds the slot; the read answers "cancelled" | the teardown calls it first |
@@ -383,7 +383,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | --- | --- |
 | R1 | Every close path - the tab's button, a floating window's button, `close_document`, the console - asks the same gate. |
 | R2 | The reason the gate returned reaches the initiator, and the initiator presents it; no close path drops it. |
-| R3 | A command that closes its own target does so after its frame; the close gate is not widened to admit the asker. |
+| R3 | A command that closes its own target does so once its execution has ended; the close gate is not widened to admit the asker. |
 | R4 | A product may refuse a quit request before anything is destroyed; the framework asks nothing on its own. |
 | R5 | A product that waits for or cancels running work does it before it answers the gate, not through an answer type. |
 | R6 | The teardown order is fixed: pending input, chains, plugins, bus, configuration. |
@@ -410,8 +410,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
   else is running at all.
 - How to detect it: run `close_document` on a document with no other task; if the document stays open, some frame is
   closing from inside itself.
-- How to prevent it: close after the frame (`afterFrame()`, `F3`); never widen the gate to admit the asker, because
-  the target is still borrowed while the body runs. The witness is `CloseAndQuitTest.ACommandClosesItsOwnTargetAfterItsFrame`.
+- How to prevent it: close after the execution (`afterExecution()`, `F3`); never widen the gate to admit the asker, because
+  the target is still borrowed while the body runs. The witness is `CloseAndQuitTest.ACommandClosesItsOwnTargetAfterItsExecution`.
 
 ### 6.2 P2 A refusal that looks like nothing happened
 
@@ -524,7 +524,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | --- | --- | --- |
 | T1 | the close gate refuses the running task's document and allows another | `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (close-gate half, `test_gui`) |
 | T2 | a refusal reaches the initiator with its reason, and names the command when known; a nested child's declaration counts for its chain | `CloseAndQuitTest.ADeclaredTargetMakesTheDocumentBusyAndTheLockedOutCommandIsNamed`, `CloseAndQuitTest.ANestedChildsDeclarationCountsForTheWholeChain`, `DocumentCloseTest.AGateRefusalCarriesItsSentence` (`test_appfw`) |
-| T3 | a command closes its own target after its frame | `CloseAndQuitTest.ACommandClosesItsOwnTargetAfterItsFrame` (`test_appfw`) |
+| T3 | a command closes its own target once its execution has ended | `CloseAndQuitTest.ACommandClosesItsOwnTargetAfterItsExecution` (`test_appfw`) |
 | T4 | a window close gate refuses, leaves the window open, and closes once the gate is removed | `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason` (`test_gui`) |
 | T5 | quitting drains within the bound; a chain parked on a read only unblocks when the read is cancelled | `CommandManager_CancelAllAndWaitDrainsChains`, `CommandManager_PendingUserInputBlocksDrainUntilCancelled` (`test_gui`) |
 | T6 | a command still live after the bound is not touched by the framework | planned: a command that ignores its stop token, with the warning asserted |
@@ -556,7 +556,7 @@ the teardown, and the unattended `QuitPolicy`. The residual gaps are behaviours 
 - `DocumentManager::close()` returns `CloseResult` instead of `bool`. It is a deliberate source break: a caller writes
   `.closed()` (and reads `refusal()` / `reason()`); a caller that ignored the result keeps compiling if it discards
   the value explicitly.
-- `afterFrame()`, the window gate, `busyCommandName()` and the quit policy append to public headers; plugin ABI 25u
+- `afterExecution()`, the window gate, `busyCommandName()` and the quit policy append to public headers; plugin ABI 25u
   marks the batch, and every plugin is rebuilt.
 - A host that used `CliSigintWatcher` (private to the CLI leaf) now gets `CliStopWatcher`, which reports the signal
   number and delivers every request so a second one can escalate.
@@ -572,7 +572,8 @@ the teardown, and the unattended `QuitPolicy`. The residual gaps are behaviours 
 - `src/fw/appfw/sdk/vine/appfw/gui/Window.hpp` - the window's `close()` and its close gate.
 - `src/fw/appfw/src/gui/Window.cpp` - the close filter and its `UserIO` presentation.
 - `src/fw/appfw/src/gui/CentralDocumentHost.cpp` - the tab and floating-window close paths.
-- `src/plugins/app_shell/src/commands/CloseDocumentCommand.cpp` - the command that closes its target after its frame.
+- `src/plugins/app_shell/src/commands/CloseDocumentCommand.cpp` - the command that closes its target once its execution
+  has ended.
 - `src/fw/appfw/src/cli/CliStopWatcher.cpp` - the signal watcher: one delivery per request, both signals.
 - `src/fw/appfw/src/cli/CliApplication.cpp` - the stop state machine (`CancelWork` / `WaitForWork` / escalation).
 - `src/fw/appfw/src/cli/CliReplCommand.cpp` - the REPL's `quit` refusal, its `quit!` force and the stop-request hook.

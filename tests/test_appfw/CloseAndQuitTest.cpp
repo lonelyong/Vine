@@ -1,7 +1,7 @@
 // The close/quit rules that live in the framework:
 //   1. the busy predicate reads the DECLARATION a chain was admitted under, not only the document its dispatch resolved;
 //   2. a refusal comes back with the outcome, and a gate's sentence travels with it;
-//   3. a command closes its own target after its frame, because the frame's own chain is what would refuse it.
+//   3. a command closes its own target after its execution, because the execution's own chain is what would refuse it.
 //
 // See .ai/design/appfw-close-and-quit.md F1-F3 and .ai/design/appfw-command-manager.md 2.8.
 
@@ -149,9 +149,9 @@ class UndeclaredProbe : public vn::appfw::Command {
 VN_OBJECT_META_IMPL(UndeclaredProbe, vn::appfw::Command)
 
 /**
- * @brief Closes its own target after the frame: the shape CloseDocumentCommand uses.
+ * @brief Closes its own target once its execution has ended: the shape CloseDocumentCommand uses.
  */
-class AfterFrameProbe : public vn::appfw::Command {
+class AfterExecutionProbe : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
   public:
@@ -159,7 +159,7 @@ class AfterFrameProbe : public vn::appfw::Command {
 
     vn::String name() const override
     {
-        return u8"probe_after_frame";
+        return u8"probe_after_execution";
     }
 
     vn::String group() const override
@@ -178,7 +178,7 @@ class AfterFrameProbe : public vn::appfw::Command {
         auto* documents = app != nullptr ? app->documentManager() : nullptr;
         auto* document  = context != nullptr ? context->target().document : nullptr;
         if (documents != nullptr && document != nullptr) {
-            context->afterFrame([documents, document] {
+            context->afterExecution([documents, document] {
                 s_observation.after_ran    = true;
                 s_observation.after_closed = documents->close(document).closed();
             });
@@ -187,7 +187,7 @@ class AfterFrameProbe : public vn::appfw::Command {
     }
 };
 
-VN_OBJECT_META_IMPL(AfterFrameProbe, vn::appfw::Command)
+VN_OBJECT_META_IMPL(AfterExecutionProbe, vn::appfw::Command)
 
 /**
  * @brief Declares the document and records what the chain answers while it runs as a CHILD.
@@ -267,7 +267,7 @@ class CloseAndQuitTest : public ::testing::Test {
         QStandardPaths::setTestModeEnabled(true);
         DeclaredProbe::s_observation   = {};
         UndeclaredProbe::s_observation = {};
-        AfterFrameProbe::s_observation = {};
+        AfterExecutionProbe::s_observation = {};
         DeclaredChild::s_observation   = {};
 
         static char  arg0[] = "test_appfw";
@@ -330,22 +330,22 @@ TEST_F(CloseAndQuitTest, AnUndeclaredCommandDoesNotMakeItsDispatchTargetBusy)
     EXPECT_TRUE(UndeclaredProbe::s_observation.busy_name.empty());
 }
 
-TEST_F(CloseAndQuitTest, ACommandClosesItsOwnTargetAfterItsFrame)
+TEST_F(CloseAndQuitTest, ACommandClosesItsOwnTargetAfterItsExecution)
 {
     ASSERT_TRUE(documents->registerType(probeType()));
     vn::appfw::Document* document = documents->create(u8"probe");
     ASSERT_NE(document, nullptr);
-    ASSERT_TRUE(manager->registerCommand<AfterFrameProbe>(u8"probe_after_frame"));
+    ASSERT_TRUE(manager->registerCommand<AfterExecutionProbe>(u8"probe_after_execution"));
 
     vn::appfw::CommandTarget target;
     target.document = document;
-    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_after_frame", target).status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(manager->executeCommandAndWait(u8"probe_after_execution", target).status(), vn::appfw::CommandStatus::Success);
 
     // The continuation is posted to the application thread; drive the queue so it runs.
     QCoreApplication::processEvents();
 
-    EXPECT_TRUE(AfterFrameProbe::s_observation.after_ran);
-    EXPECT_TRUE(AfterFrameProbe::s_observation.after_closed) << "with the frame gone, the gate allows the close";
+    EXPECT_TRUE(AfterExecutionProbe::s_observation.after_ran);
+    EXPECT_TRUE(AfterExecutionProbe::s_observation.after_closed) << "with the execution gone, the gate allows the close";
     EXPECT_TRUE(documents->documents().empty());
 }
 

@@ -154,7 +154,7 @@
   `AppConfig::quit_policy`. A REPL parked on its own prompt is released by a wait stop; a command's read is not.
   `vntest_cli_stop_policies` covers wait, escalation and SIGTERM. `DocumentManager::close()` now returns
   `CloseResult{closed, refusal(Gate|Document), reason}`, `Window` has a close gate, `CommandExecutionContext` has
-  `afterFrame()` (plugin ABI 25u) and `CommandManager::busyCommandName()` names the blocking command.
+  `afterExecution()` (plugin ABI 25u) and `CommandManager::busyCommandName()` names the blocking command.
 
 ## Products and plugin deployment (CMake)
 

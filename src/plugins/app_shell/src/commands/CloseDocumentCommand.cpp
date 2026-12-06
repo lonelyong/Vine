@@ -59,7 +59,7 @@ vn::async::Task<vn::appfw::CommandResult> CloseDocumentCommand::execute(vn::appf
     // sees a live chain acting on it and refuses the request. Ask for the close after the frame, when the borrow of
     // the target has ended - by then the gate answers about OTHER work only, and a refusal still reaches the user
     // through the same presentation the tab's close button uses.
-    context->afterFrame([documents, document] { closeAndReport(*documents, *document); });
+    context->afterExecution([documents, document] { closeAndReport(*documents, *document); });
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

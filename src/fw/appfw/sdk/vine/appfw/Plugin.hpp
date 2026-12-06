@@ -166,11 +166,11 @@
  * command that merely runs touches no interaction, and the serialization gate decides what may run beside what. Every
  * `UserIO` implementation answers it; the vtable grew, so every plugin is rebuilt.
  *
- * 25u: a command asks for work after its own frame. `CommandExecutionContext` gained `afterFrame(continuation)`
- * (appended last), which runs the callable on the application thread once this run's stack entry and run count are
- * gone - the one safe place to close the document the command acted on. `DocumentManager::close()` also returns a
- * `CloseResult` (closed + reason), and `Window` gained a close gate; those are source-level changes for a host, not a
- * plugin entry point. The context vtable grew, so every plugin is rebuilt.
+ * 25u: a command asks for work once its own execution has ended. `CommandExecutionContext` gained
+ * `afterExecution(continuation)` (appended last), which runs the callable on the application thread once this run's stack
+ * entry and run count are gone - the one safe place to close the document the command acted on. `DocumentManager::close()`
+ * also returns a `CloseResult` (closed + reason), and `Window` gained a close gate; those are source-level changes for a
+ * host, not a plugin entry point. The context vtable grew, so every plugin is rebuilt.
  *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about

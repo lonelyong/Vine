@@ -2389,7 +2389,7 @@ class CommandManager::Context : public CommandExecutionContext {
         return OperationProgress(progress_host_, portion_);
     }
 
-    void afterFrame(std::function<void()> continuation) override
+    void afterExecution(std::function<void()> continuation) override
     {
         if (continuation && after_frame_ != nullptr) {
             after_frame_->push_back(std::move(continuation));
@@ -2471,7 +2471,7 @@ class CommandManager::Context : public CommandExecutionContext {
     // so the surface's one-shot read cannot outlive it.
     progress::ProgressRange* portion_;
 
-    // Continuations registered through afterFrame(), owned by this frame and run after its run is released. Pushed
+    // Continuations registered through afterExecution(), owned by this frame and run after its run is released. Pushed
     // from the command's own execution (one logical writer), read once at the end of the frame.
     std::vector<std::function<void()>>* after_frame_;
 
@@ -2864,7 +2864,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     // declared earlier would release the run of an entry that may never have happened - a flag carried
     // for an allocation failure the manager does not model anywhere else.
     //
-    // Continuations registered through CommandExecutionContext::afterFrame() run once this run is no longer live.
+    // Continuations registered through CommandExecutionContext::afterExecution() run once this run is no longer live.
     // The vector is declared BEFORE the chain guard, so it is destroyed after it: at that point the stack entry and
     // the run are gone, which is exactly what a close of this execution's own target needs (the close gate asks
     // whether a live chain still targets the document). The call is posted to the application thread; without an

@@ -14,9 +14,9 @@ namespace vn::app_shell
  * - It acts on the target the dispatch resolved (CommandFlags::NeedsDocument), not on "whatever is current at run
  *   time": a command that awaits must not close a document the user has meanwhile switched away from.
  * - The manager decides: `DocumentManager::close()` asks the close gate and then `canClose()`, so a vetoed close
- *   leaves the document, its tab and its window exactly where they are. The close runs AFTER this frame
- *   (`CommandExecutionContext::afterFrame()`), because the command's own chain still declares the document while the
- *   body runs - closing inside it would make the gate refuse the command's own request.
+ *   leaves the document, its tab and its window exactly where they are. The close runs after this execution
+ *   (`CommandExecutionContext::afterExecution()`), because the command's own chain still declares the document while
+ *   the body runs - closing inside it would make the gate refuse the command's own request.
  * - This is the same path as the tab's close button and the floating window's close button: on `closed` the host
  *   removes the tab, destroys the view and closes the floating window (see CentralDocumentHost).
  */

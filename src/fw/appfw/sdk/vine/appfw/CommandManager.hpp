@@ -618,7 +618,7 @@ class VN_APPFW_API CommandManager {
      *   document cannot answer that question itself: a task in progress has not committed a change yet, so a
      *   content-defined `canClose()` sees a clean document and says yes.
      * - It never counts the asking chain as "other": a command that wants to close its own target asks for the close
-     *   after its frame (`CommandExecutionContext::afterFrame()`), when its run is gone.
+     *   after that execution (`CommandExecutionContext::afterExecution()`), when its run is gone.
      * - A process-wide rule (a document-target command waits for the foreground slot, `2.3`) keeps this case rare:
      *   the gate answers for the target document of the chain that IS running.
      *
