@@ -59,9 +59,18 @@ constexpr double kReadShare = 0.7;
 
 /**
  * @brief Bytes one read reports before the next slice, so a parser that asks for the whole file in one call still
- *        moves the bar.
+ *        moves the bar - and still sees a stop request between one slice and the next.
  */
 constexpr std::size_t kReadReportChunk = 256U * 1024U;
+
+/**
+ * @brief Vertices (or faces) one conversion loop copies between two polls of the stop request.
+ *
+ * A channel of a huge mesh - a 38-million-triangle part has a hundred million positions - is the longest stretch of
+ * work a build does, so it is polled between chunks: one predictable branch per 64 Ki items, and a stop lands inside
+ * one channel instead of after the whole mesh.
+ */
+constexpr unsigned int kStopPollMask = 0xFFFFU;
 
 // Both lists carry aiProcess_GenNormals, and it is worth knowing why. A file may describe no normals at all (an OBJ
 // without `vn`), or ones that are worse than none: many STL writers store a zero facet normal and expect the reader to
@@ -110,14 +119,16 @@ constexpr std::size_t kDrainChunk = 64U * 1024U;
 /**
  * @brief Reads a whole stream into memory, the way the stream entry has to.
  *
- * @param in  The stream to read; a failing stream ends the read.
- * @param out Receives the bytes read so far, appended to what is already there.
- * @return true when the stream was read to its end, false when it broke.
+ * @param in         The stream to read; a failing stream ends the read.
+ * @param out        Receives the bytes read so far, appended to what is already there.
+ * @param read_stage The stage whose cancellation ends the drain between chunks, so a stopped read does not continue
+ *                   to the end of a stream nobody is waiting for.
+ * @return true when the stream was read to its end or the caller asked to stop, false when it broke.
  */
-bool drainStream(std::istream& in, std::vector<unsigned char>& out)
+bool drainStream(std::istream& in, std::vector<unsigned char>& out, const vn::progress::ProgressScope& read_stage)
 {
     std::array<char, kDrainChunk> chunk{};
-    while (true) {
+    while (!read_stage.isCancelled()) {
         in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
         const std::streamsize got = in.gcount();
         if (got > 0) {
@@ -131,6 +142,47 @@ bool drainStream(std::istream& in, std::vector<unsigned char>& out)
 }
 
 /**
+ * @brief The stop request one parse observes, shared by the two handlers assimp owns.
+ *
+ * assimp deletes the IO system and the progress handler it is given, so neither can own the answer; this is the object
+ * both borrow, and it asks the caller's scope only until the answer changes. A stop seen once stays seen: an importer
+ * that ignores a short read must not be able to talk the entry out of the cancellation it is about to report.
+ */
+class StopRequest {
+  public:
+    explicit StopRequest(vn::progress::ProgressScope& scope) noexcept
+      : scope_(scope)
+    {}
+
+    /**
+     * @brief Returns whether the caller asked to stop, latching the answer.
+     *
+     * @return true once the scope's cancellation has been seen.
+     */
+    bool requested()
+    {
+        if (!stopped_ && scope_.isCancelled()) {
+            stopped_ = true;
+        }
+        return stopped_;
+    }
+
+    /**
+     * @brief Returns whether a stop was already seen, without asking the scope again.
+     *
+     * @return true once requested() has answered true.
+     */
+    [[nodiscard]] bool stopped() const noexcept
+    {
+        return stopped_;
+    }
+
+  private:
+    vn::progress::ProgressScope& scope_;            // The caller's stage; its cancellation is the caller's token.
+    bool                         stopped_{ false }; // Set once the stop was seen.
+};
+
+/**
  * @brief Wraps one assimp stream so every byte read advances the read stage of the caller's scale.
  *
  * The parser asks for its bytes through here whether it is reading the main file or a sibling one (.mtl, .bin), and
@@ -140,9 +192,10 @@ bool drainStream(std::istream& in, std::vector<unsigned char>& out)
  */
 class CountingIOStream final : public Assimp::IOStream {
   public:
-    CountingIOStream(Assimp::IOStream* inner, vn::progress::ProgressScope& read_stage) noexcept
+    CountingIOStream(Assimp::IOStream* inner, vn::progress::ProgressScope& read_stage, StopRequest& stop) noexcept
       : inner_(inner)
       , read_stage_(read_stage)
+      , stop_(stop)
     {}
 
     ~CountingIOStream() override
@@ -164,6 +217,12 @@ class CountingIOStream final : public Assimp::IOStream {
         const size_t bytes = size * count;
         size_t       total = 0;
         while (total < bytes) {
+            // The one hook every file format runs through: a stop ends the read where it stands, and the parser then
+            // sees a short source and fails. assimp's own progress hook cannot do this - only the importers that choose
+            // to call it do, which is OBJ among the formats this loader accepts.
+            if (stop_.requested()) {
+                break;
+            }
             const size_t slice = std::min(bytes - total, kReadReportChunk);
             const size_t got   = inner_->Read(out + total, 1, slice);
             if (got == 0) {
@@ -200,8 +259,9 @@ class CountingIOStream final : public Assimp::IOStream {
     }
 
   private:
-    Assimp::IOStream*               inner_;      // The real stream; owned, deleted with this wrapper.
-    vn::progress::ProgressScope&    read_stage_; // The stage the byte count reports into.
+    Assimp::IOStream*            inner_;      // The real stream; owned, deleted with this wrapper.
+    vn::progress::ProgressScope& read_stage_; // The stage the byte count reports into.
+    StopRequest&                 stop_;       // The stop request the read observes between slices.
 };
 
 /**
@@ -209,58 +269,49 @@ class CountingIOStream final : public Assimp::IOStream {
  */
 class CountingIOSystem final : public Assimp::DefaultIOSystem {
   public:
-    explicit CountingIOSystem(vn::progress::ProgressScope& read_stage) noexcept
+    CountingIOSystem(vn::progress::ProgressScope& read_stage, StopRequest& stop) noexcept
       : read_stage_(read_stage)
+      , stop_(stop)
     {}
 
     Assimp::IOStream* Open(const char* file, const char* mode = "rb") override
     {
+        if (stop_.requested()) {
+            return nullptr; // a stop already seen must not open another file (an .mtl beside the model)
+        }
         Assimp::IOStream* inner = DefaultIOSystem::Open(file, mode);
         if (inner == nullptr) {
             return nullptr;
         }
-        return new CountingIOStream(inner, read_stage_);
+        return new CountingIOStream(inner, read_stage_, stop_);
     }
 
   private:
     vn::progress::ProgressScope& read_stage_; // The stage every opened stream reports into.
+    StopRequest&                 stop_;       // The stop request the whole file system observes.
 };
 
 /**
  * @brief Aborts assimp's parse when the caller asked it to stop.
  *
- * assimp calls Update() at the start and the end of file parsing and around the post-processing steps, so this is the
- * granularity a cancellation can land on: the parser finishes a step and then stops, rather than being torn out of
- * the middle of one.
+ * Only the importers that choose to call Update() reach this - OBJ reports its parse through it, STL and the other
+ * formats this loader accepts never do - so this is the refinement and not the guarantee: the byte-counting IO proxy
+ * checks the same request between read slices, which is what makes a stop land for every format. Here the granularity
+ * is a parse step: the parser finishes one and then stops, rather than being torn out of the middle of it.
  */
 class CancellationHandler final : public Assimp::ProgressHandler {
   public:
-    explicit CancellationHandler(vn::progress::ProgressScope& scope) noexcept
-      : scope_(scope)
+    explicit CancellationHandler(StopRequest& stop) noexcept
+      : stop_(stop)
     {}
 
     bool Update(float /*percentage*/) override
     {
-        if (scope_.isCancelled()) {
-            cancelled_ = true;
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * @brief Whether the parse was stopped because the caller asked to.
-     *
-     * @return true when Update() returned false for a stop request.
-     */
-    [[nodiscard]] bool cancelled() const noexcept
-    {
-        return cancelled_;
+        return !stop_.requested();
     }
 
   private:
-    vn::progress::ProgressScope& scope_;         // The caller's stage; its cancellation is the caller's token.
-    bool                         cancelled_{ false }; // Set once Update() told assimp to abort.
+    StopRequest& stop_; // The stop request the parse observes between steps.
 };
 
 /**
@@ -312,16 +363,34 @@ class MeshBuilderBase {
     {}
 
     /**
-     * @brief Reports one mesh as built.
+     * @brief Reports one mesh as built, or reports that the caller asked to stop.
      *
      * The build stage's local length is the scene's mesh count, so each mesh advances it by one step; an unobserved
      * load has a null stage and this is a no-op.
+     *
+     * @return false when the caller's stop request was seen: the builder unwinds and build() answers nothing, so no
+     *         half-built model can leave it.
      */
-    void stepMesh()
+    [[nodiscard]] bool stepMesh()
     {
-        if (progress_ != nullptr) {
-            progress_->next(1.0);
+        if (progress_ == nullptr) {
+            return true;
         }
+        if (progress_->isCancelled()) {
+            return false;
+        }
+        progress_->next(1.0);
+        return true;
+    }
+
+    /**
+     * @brief Returns whether the caller asked the build to stop.
+     *
+     * @return true when the range the build was handed is cancelled; false for an unobserved build.
+     */
+    [[nodiscard]] bool stopRequested() const noexcept
+    {
+        return progress_ != nullptr && progress_->isCancelled();
     }
 
     /**
@@ -335,25 +404,31 @@ class MeshBuilderBase {
     }
 
     /**
-     * @brief Appends one assimp mesh's vertex data to @p sink.
+     * @brief Appends one assimp mesh's vertex data to @p sink, stopping when the caller asked to.
      *
      * The ONE place an aiMesh becomes Vine arrays: positions, the authored normals, the authored (or padded) colours,
      * the texture coordinates when the sink wants them, and the triangle corners rebased onto the vertices the sink
-     * already holds.
+     * already holds. Each copying loop polls the stop request every @ref kStopPollMask items, because one channel of a
+     * huge mesh is the longest stretch of work the build does.
      *
      * @param source The assimp mesh to append; a mesh without positions contributes nothing.
      * @param sink   The arrays being filled; its flags decide padding and whether coordinates are kept.
+     * @return false when the caller's stop request was seen, which leaves @p sink holding part of the mesh: the caller
+     *         discards it together with the build it belonged to.
      */
-    static void appendMeshAttributes(const aiMesh& source, MeshSink& sink)
+    [[nodiscard]] bool appendMeshAttributes(const aiMesh& source, MeshSink& sink) const
     {
         if (!source.HasPositions()) {
-            return; // nothing to append: the corners of a mesh without vertices name nothing
+            return true; // nothing to append: the corners of a mesh without vertices name nothing
         }
 
         const auto vertex_base = static_cast<std::uint32_t>(sink.positions.size());
 
         sink.positions.reserve(sink.positions.size() + source.mNumVertices);
         for (unsigned int i = 0; i < source.mNumVertices; ++i) {
+            if ((i & kStopPollMask) == 0U && stopRequested()) {
+                return false;
+            }
             const aiVector3D& v = source.mVertices[i];
             sink.positions.emplace_back(v.x, v.y, v.z);
         }
@@ -361,6 +436,9 @@ class MeshBuilderBase {
         if (source.HasNormals()) {
             sink.normals.reserve(sink.normals.size() + source.mNumVertices);
             for (unsigned int i = 0; i < source.mNumVertices; ++i) {
+                if ((i & kStopPollMask) == 0U && stopRequested()) {
+                    return false;
+                }
                 const aiVector3D& n = source.mNormals[i];
                 sink.normals.emplace_back(n.x, n.y, n.z);
             }
@@ -373,6 +451,9 @@ class MeshBuilderBase {
             sink.any_mesh_has_colors = true;
             sink.colors.reserve(sink.colors.size() + source.mNumVertices);
             for (unsigned int i = 0; i < source.mNumVertices; ++i) {
+                if ((i & kStopPollMask) == 0U && stopRequested()) {
+                    return false;
+                }
                 const aiColor4D& c = source.mColors[0][i];
                 sink.colors.emplace_back(c.r, c.g, c.b, c.a);
             }
@@ -386,6 +467,9 @@ class MeshBuilderBase {
         if (sink.keep_texcoords && source.HasTextureCoords(0)) {
             sink.texcoords.reserve(sink.texcoords.size() + source.mNumVertices);
             for (unsigned int i = 0; i < source.mNumVertices; ++i) {
+                if ((i & kStopPollMask) == 0U && stopRequested()) {
+                    return false;
+                }
                 const aiVector3D& t = source.mTextureCoords[0][i];
                 sink.texcoords.emplace_back(t.x, t.y);
             }
@@ -394,6 +478,9 @@ class MeshBuilderBase {
         if (source.HasFaces()) {
             sink.indices.reserve(sink.indices.size() + static_cast<std::size_t>(source.mNumFaces) * 3u);
             for (unsigned int i = 0; i < source.mNumFaces; ++i) {
+                if ((i & kStopPollMask) == 0U && stopRequested()) {
+                    return false;
+                }
                 const aiFace& face = source.mFaces[i];
                 if (face.mNumIndices == 3) {
                     sink.indices.push_back(face.mIndices[0] + vertex_base);
@@ -402,6 +489,7 @@ class MeshBuilderBase {
                 }
             }
         }
+        return true;
     }
 
     /**
@@ -494,11 +582,14 @@ class MergedMeshBuilder final : private MeshBuilderBase {
     /**
      * @brief Merges the whole scene into one indexed triangle mesh.
      *
-     * @return The merged mesh; its arrays are empty when the scene holds no usable mesh.
+     * @return The merged mesh; its arrays are empty when the scene holds no usable mesh, and null when the caller's
+     *         stop request was seen - a merge that got half way is not a mesh.
      */
     vn::intrusive_ptr<Mesh> build()
     {
-        appendSceneGeometry(*scene().mRootNode);
+        if (!appendSceneGeometry(*scene().mRootNode)) {
+            return {};
+        }
 
         auto mesh = vn::make_intrusive<TriangleMesh>();
         mesh->setPositions(std::move(sink_.positions));
@@ -522,19 +613,27 @@ class MergedMeshBuilder final : private MeshBuilderBase {
      * @brief Appends the geometry of @p node and of its children, in scene order.
      *
      * @param node The node to walk; the transforms are already baked, so no matrix is threaded through.
+     * @return false when the caller's stop request was seen; the caller then discards the partial sink.
      */
-    void appendSceneGeometry(const aiNode& node)
+    [[nodiscard]] bool appendSceneGeometry(const aiNode& node)
     {
         for (unsigned int i = 0; i < node.mNumMeshes; ++i) {
             const unsigned int index = node.mMeshes[i];
             if (index < scene().mNumMeshes) {
-                MeshBuilderBase::appendMeshAttributes(*scene().mMeshes[index], sink_);
-                stepMesh();
+                if (!MeshBuilderBase::appendMeshAttributes(*scene().mMeshes[index], sink_)) {
+                    return false;
+                }
+                if (!stepMesh()) {
+                    return false;
+                }
             }
         }
         for (unsigned int i = 0; i < node.mNumChildren; ++i) {
-            appendSceneGeometry(*node.mChildren[i]);
+            if (!appendSceneGeometry(*node.mChildren[i])) {
+                return false;
+            }
         }
+        return true;
     }
 
     /**
@@ -600,7 +699,8 @@ class ModelBuilder final : private MeshBuilderBase {
     /**
      * @brief Builds the model from the whole scene.
      *
-     * @return The model; it holds a root node and no entries when the scene carries no mesh.
+     * @return The model; it holds a root node and no entries when the scene carries no mesh, and null when the
+     *         caller's stop request was seen - a half-built model is not a model.
      */
     vn::intrusive_ptr<Model> build();
 
@@ -626,14 +726,16 @@ class ModelBuilder final : private MeshBuilderBase {
      * coordinates and vertex colours are kept, because a caller that asked for the structure wants what the file held.
      *
      * @param source The assimp mesh.
-     * @return The mesh.
+     * @return The mesh, or null when the caller's stop request was seen (the whole build is discarded).
      */
     vn::intrusive_ptr<Mesh> makeMesh(const aiMesh& source) const;
 
     /**
      * @brief Builds one entry per assimp mesh, sharing the material each mesh names.
+     *
+     * @return false when the caller's stop request was seen.
      */
-    void collectEntries();
+    [[nodiscard]] bool collectEntries();
 
     /**
      * @brief Appends one assimp node and its children, children first.
@@ -725,7 +827,9 @@ vn::intrusive_ptr<Mesh> ModelBuilder::makeMesh(const aiMesh& source) const
 {
     MeshSink sink;
     sink.keep_texcoords = true; // the structured entry keeps what the file held
-    appendMeshAttributes(source, sink);
+    if (!appendMeshAttributes(source, sink)) {
+        return {}; // the caller's stop: the model this mesh belongs to is discarded, so the partial mesh is too
+    }
 
     auto mesh = vn::make_intrusive<TriangleMesh>();
     mesh->setPositions(std::move(sink.positions));
@@ -744,7 +848,7 @@ vn::intrusive_ptr<Mesh> ModelBuilder::makeMesh(const aiMesh& source) const
     return mesh;
 }
 
-void ModelBuilder::collectEntries()
+bool ModelBuilder::collectEntries()
 {
     std::vector<vn::intrusive_ptr<Material>> materials;
     materials.reserve(scene().mNumMaterials);
@@ -759,18 +863,27 @@ void ModelBuilder::collectEntries()
         Model::Entry        entry;
         if (source != nullptr) {
             entry.mesh = makeMesh(*source);
+            if (entry.mesh == nullptr) {
+                return false; // the caller's stop ended a mesh conversion
+            }
             if (source->mMaterialIndex < materials.size()) {
                 entry.material = materials[source->mMaterialIndex];
             }
         }
         meshes_.push_back(std::move(entry));
-        stepMesh();
+        if (!stepMesh()) {
+            return false;
+        }
     }
+    return true;
 }
 
 void ModelBuilder::growBounds(const vn::models::Mesh& mesh, const vn::math::Mat4d& world)
 {
     for (const vn::math::Vec3f& point : mesh.positions()) {
+        if (stopRequested()) {
+            return; // the walk continues only to see the stop; its answer is already fixed
+        }
         const auto x = static_cast<float>(world.element(0, 0) * point.x + world.element(0, 1) * point.y + world.element(0, 2) * point.z + world.element(0, 3));
         const auto y = static_cast<float>(world.element(1, 0) * point.x + world.element(1, 1) * point.y + world.element(1, 2) * point.z + world.element(1, 3));
         const auto z = static_cast<float>(world.element(2, 0) * point.x + world.element(2, 1) * point.y + world.element(2, 2) * point.z + world.element(2, 3));
@@ -837,9 +950,14 @@ void ModelBuilder::applyScale(std::uint32_t root)
 
 vn::intrusive_ptr<Model> ModelBuilder::build()
 {
-    collectEntries();
+    if (!collectEntries()) {
+        return {};
+    }
 
     const std::uint32_t root = appendNode(*scene().mRootNode, vn::math::Mat4d{});
+    if (stopRequested()) {
+        return {}; // a stop that arrived while the node tree was walked discards the whole build
+    }
 
     // One factor for the whole model, folded into the root's transform: a uniform scale applied there scales the vertices
     // and the offsets between nodes alike, so the parts stay where the source put them.
@@ -926,24 +1044,23 @@ std::string formatHintToken(MeshFormat hint)
  * @details
  * - Both handlers are handed to @p importer, which OWNS them: it deletes our handlers and installs a default in their
  *   place, so they are gone before @p read_stage (the object they borrow) is destroyed.
- * - @p cancelled is set when the parse stopped because the caller asked to stop, which the caller maps to
- *   IoError::Cancelled rather than InvalidData.
+ * - @p stop is the one answer both handlers latch: the caller reads requested() after the call to tell a stop from a
+ *   file the parser could not read.
  *
  * @param importer    The importer that owns the handlers for the call.
  * @param path        The file to read, as the parser spells a path.
  * @param flags       The post-processing rows this entry runs.
  * @param read_stage  The stage the read reports into; its local length is the main file's size.
- * @param cancelled   Out: whether the caller's stop aborted the parse.
+ * @param stop        The stop request the handlers observe and latch.
  * @return The parsed scene, owned by @p importer, or nullptr.
  */
-const aiScene* importFileWithProgress(Assimp::Importer& importer, const char* path, unsigned int flags, vn::progress::ProgressScope& read_stage, bool& cancelled)
+const aiScene* importFileWithProgress(Assimp::Importer& importer, const char* path, unsigned int flags, vn::progress::ProgressScope& read_stage,
+                                      StopRequest& stop)
 {
-    importer.SetIOHandler(new CountingIOSystem(read_stage));
-    auto* const handler = new CancellationHandler(read_stage);
-    importer.SetProgressHandler(handler);
+    importer.SetIOHandler(new CountingIOSystem(read_stage, stop));
+    importer.SetProgressHandler(new CancellationHandler(stop));
 
     const aiScene* const scene = importer.ReadFile(path, flags);
-    cancelled                  = handler->cancelled();
 
     // Resetting both deletes our handlers and installs defaults, so neither outlives the stage it borrows.
     importer.SetIOHandler(nullptr);
@@ -954,22 +1071,24 @@ const aiScene* importFileWithProgress(Assimp::Importer& importer, const char* pa
 /**
  * @brief Parses an in-memory image, observing cancellation.
  *
+ * A memory image has no IO to interrupt, and the importers that do not call the progress hook (every format here but
+ * OBJ) offer no step boundary either - so a stop during this parse lands when it returns, and the entry answers
+ * Cancelled instead of a model the caller no longer wants.
+ *
  * @param importer   The importer that owns the handler for the call.
  * @param bytes      The image; it is read before this returns.
  * @param token      The format hint (an extension without its dot), or empty to let the parser guess.
  * @param flags      The post-processing rows this entry runs.
  * @param scope      The stage whose cancellation is observed.
- * @param cancelled  Out: whether the caller's stop aborted the parse.
+ * @param stop       The stop request the handler observes and latches.
  * @return The parsed scene, owned by @p importer, or nullptr.
  */
 const aiScene* importMemoryWithProgress(Assimp::Importer& importer, std::vector<unsigned char>& bytes, const std::string& token, unsigned int flags,
-                                        vn::progress::ProgressScope& scope, bool& cancelled)
+                                        vn::progress::ProgressScope& scope, StopRequest& stop)
 {
-    auto* const handler = new CancellationHandler(scope);
-    importer.SetProgressHandler(handler);
+    importer.SetProgressHandler(new CancellationHandler(stop));
 
     const aiScene* const scene = importer.ReadFileFromMemory(bytes.data(), bytes.size(), flags, token.empty() ? nullptr : token.c_str());
-    cancelled                  = handler->cancelled();
 
     importer.SetProgressHandler(nullptr);
     return scene;
@@ -1013,7 +1132,9 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(const std::filesy
     const aiScene*              scene     = nullptr;
     {
         vn::progress::ProgressScope read_stage(scope.next(kReadShare), {}, read_length);
-        scene = importFileWithProgress(importer, reinterpret_cast<const char*>(file_path.u8string().data()), kLoadFlags, read_stage, cancelled);
+        StopRequest                 stop(read_stage);
+        scene     = importFileWithProgress(importer, reinterpret_cast<const char*>(file_path.u8string().data()), kLoadFlags, read_stage, stop);
+        cancelled = stop.requested(); // also catches a stop that arrived after the last read (post-processing)
     }
     if (cancelled) {
         return vn::io::IoError::Cancelled;
@@ -1024,6 +1145,9 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(const std::filesy
 
     vn::progress::ProgressScope build_stage(scope.next(1.0 - kReadShare), {}, static_cast<double>(scene->mNumMeshes));
     const auto                  mesh = MergedMeshBuilder(options_, *scene, &build_stage).build();
+    if (mesh == nullptr) {
+        return vn::io::IoError::Cancelled; // a stop seen while building is not cached as a merged mesh
+    }
 
     auto   cached = cachedValue(cache_.get(fingerprint));
     cached.merged = mesh;
@@ -1042,9 +1166,10 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(std::istream& in,
     std::vector<unsigned char> bytes;
     {
         // A stream carries no length to divide, so its read reports as one step when it returns; probing a stream with
-        // tellg/seekg to measure it would poison a non-seekable package source instead of helping it.
+        // tellg/seekg to measure it would poison a non-seekable package source instead of helping it. The drain still
+        // observes the stop between chunks, so a cancelled open does not read a package entry to its end.
         vn::progress::ProgressScope read_stage(scope.next(kReadShare), {}, 1.0);
-        if (!drainStream(in, bytes)) {
+        if (!drainStream(in, bytes, read_stage)) {
             return vn::io::IoError::IoFailure; // a stream that broke is not content to parse
         }
     }
@@ -1074,9 +1199,9 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMergedBytes(std::vector<
 
     // assimp parses memory rather than a stream, which is why the caller had to hand over an image in the first place.
     Assimp::Importer importer;
-    bool             cancelled = false;
-    const aiScene*   scene     = importMemoryWithProgress(importer, bytes, token, kLoadFlags, scope, cancelled);
-    if (cancelled) {
+    StopRequest      stop(scope);
+    const aiScene*   scene = importMemoryWithProgress(importer, bytes, token, kLoadFlags, scope, stop);
+    if (stop.requested()) {
         return vn::io::IoError::Cancelled;
     }
     if (scene == nullptr) {
@@ -1085,6 +1210,9 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMergedBytes(std::vector<
 
     vn::progress::ProgressScope build_stage(scope.next(1.0), {}, static_cast<double>(scene->mNumMeshes));
     const auto                  mesh = MergedMeshBuilder(options_, *scene, &build_stage).build();
+    if (mesh == nullptr) {
+        return vn::io::IoError::Cancelled; // a stop seen while building is not cached as a merged mesh
+    }
 
     auto   cached = cachedValue(cache_.get(fingerprint));
     cached.merged = mesh;
@@ -1129,7 +1257,9 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(const std::filesystem:
     const aiScene*              scene     = nullptr;
     {
         vn::progress::ProgressScope read_stage(scope.next(kReadShare), {}, read_length);
-        scene = importFileWithProgress(importer, reinterpret_cast<const char*>(file_path.u8string().data()), kModelFlags, read_stage, cancelled);
+        StopRequest                 stop(read_stage);
+        scene     = importFileWithProgress(importer, reinterpret_cast<const char*>(file_path.u8string().data()), kModelFlags, read_stage, stop);
+        cancelled = stop.requested(); // also catches a stop that arrived after the last read (post-processing)
     }
     if (cancelled) {
         return vn::io::IoError::Cancelled;
@@ -1139,7 +1269,11 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(const std::filesystem:
     }
 
     vn::progress::ProgressScope build_stage(scope.next(1.0 - kReadShare), {}, static_cast<double>(scene->mNumMeshes));
-    return cacheModel(fingerprint, ModelBuilder(options_, *scene, &build_stage).build());
+    auto                        model = ModelBuilder(options_, *scene, &build_stage).build();
+    if (model == nullptr) {
+        return vn::io::IoError::Cancelled; // a stop seen while building is not cached as a model
+    }
+    return cacheModel(fingerprint, std::move(model));
 }
 
 vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(std::istream& in, MeshFormat hint, vn::progress::ProgressRange portion)
@@ -1152,9 +1286,10 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(std::istream& in, Mesh
     std::vector<unsigned char> bytes;
     {
         // A stream carries no length to divide, so its read reports as one step when it returns; probing a stream with
-        // tellg/seekg to measure it would poison a non-seekable package source instead of helping it.
+        // tellg/seekg to measure it would poison a non-seekable package source instead of helping it. The drain still
+        // observes the stop between chunks, so a cancelled open does not read a package entry to its end.
         vn::progress::ProgressScope read_stage(scope.next(kReadShare), {}, 1.0);
-        if (!drainStream(in, bytes)) {
+        if (!drainStream(in, bytes, read_stage)) {
             return vn::io::IoError::IoFailure; // a stream that broke is not content to parse
         }
     }
@@ -1184,9 +1319,9 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::loadBytes(std::vector<unsig
 
     // assimp parses memory rather than a stream, which is why the caller had to hand over an image in the first place.
     Assimp::Importer importer;
-    bool             cancelled = false;
-    const aiScene*   scene     = importMemoryWithProgress(importer, bytes, token, kModelFlags, scope, cancelled);
-    if (cancelled) {
+    StopRequest      stop(scope);
+    const aiScene*   scene = importMemoryWithProgress(importer, bytes, token, kModelFlags, scope, stop);
+    if (stop.requested()) {
         return vn::io::IoError::Cancelled;
     }
     if (scene == nullptr) {
@@ -1194,7 +1329,11 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::loadBytes(std::vector<unsig
     }
 
     vn::progress::ProgressScope build_stage(scope.next(1.0), {}, static_cast<double>(scene->mNumMeshes));
-    return cacheModel(fingerprint, ModelBuilder(options_, *scene, &build_stage).build());
+    auto                        model = ModelBuilder(options_, *scene, &build_stage).build();
+    if (model == nullptr) {
+        return vn::io::IoError::Cancelled; // a stop seen while building is not cached as a model
+    }
+    return cacheModel(fingerprint, std::move(model));
 }
 
 vn::intrusive_ptr<Model> MeshLoader::cacheModel(const vn::crypto::ByteSequenceFingerprint& fingerprint, vn::intrusive_ptr<Model> model)

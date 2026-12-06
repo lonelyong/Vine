@@ -345,8 +345,10 @@ the headless `convert` chain - run the same operations.**
   `G4` is why the install gets a band of its own: 100 % means the work is done, so the bar must not report it while
   the scene is still being built on the application thread - before the split a large model's bar reached 100 % and
   then sat there, which reads as a hang.
-- **Boundary**: `MeshLoader` now reports byte-level progress through an assimp IO proxy and aborts through a
-  progress handler, so a long read can be stopped and answers `IoError::Cancelled`; a stream entry (a package
+- **Boundary**: `MeshLoader` reports byte-level progress through an assimp IO proxy and stops through the same
+  proxy - a stop ends the read between 256 KiB slices - so a long read can be stopped and answers
+  `IoError::Cancelled`; the build checks the same handle per mesh, so a stop that arrives after the bytes are in is
+  answered too; a stream entry (a package
   entry) still reports its read as one step because a stream carries no length to divide. `export` stays
   synchronous (meshio's exporter has the same shape). `reload_document` takes the
   same shape as this command (`meshstudio-reload.md` F3): the same slow half, the same worker hop and the same
@@ -700,8 +702,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   requested; a run with an empty range is the unchanged algorithm, and a `LongRunning` `simplify` command reports
   into the ambient host and answers `Cancelled` when the user requests it.
 - `R19` `open_mesh` is `LongRunning`, reports its read as real byte progress inside the worker stage (then validation
-  and normals inside the same stage), answers `Cancelled` when the range's cancellation was requested even mid-read,
-  and leaves the open set unchanged on every refusal or cancellation.
+  and normals inside the same stage), answers `Cancelled` when the range's cancellation was requested even mid-read or
+  mid-build, and leaves the open set unchanged on every refusal or cancellation.
 
 ### 5.3 Invariants
 
@@ -723,12 +725,16 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   never broadcasts, so a caller that owns a document announces the summed change once.
 - `N10` The progress fraction is an estimate, not a promise: the bar may jump at a pass boundary, and a mesh the
   grid cannot reduce reports no finer granularity than the passes it actually runs. The read is measurable per byte
-  (the IO proxy counts them), while assimp's PARSE between those reads is not: the `kReadShare` split is stated, not
-  measured, and a format that reads the whole file in one call (binary STL) reports its read as one step.
-- `N11` `MeshLoader` reports progress and cancellation through the range it is handed; assimp calls the abort hook
-  at the start and end of parsing and around post-processing, so a cancel can land mid-read but not in the middle of
-  a single parse step. A stopped read answers `Cancelled` and produces no model - "opened" and "cancelled" never
-  leave a half-open document.
+  (the IO proxy counts them and reports every 256 KiB, so even a format that asks for the whole file in one call -
+  binary STL - moves the bar), while assimp's PARSE between those reads is not: the `kReadShare` split is stated,
+  not measured.
+- `N11` `MeshLoader` reports progress and cancellation through the range it is handed, and the stop is observed on the
+  paths the loader itself runs: the IO proxy checks it before every 256 KiB slice (every file format, whatever the
+  importer does), the stream drain checks it between 64 KiB chunks, and the build checks it per mesh and per 64 Ki
+  items of a channel. assimp's own hook adds a step boundary only for the importers that report through it (OBJ
+  does; STL and the rest do not), and a post-processing pass over an already-read file cannot be interrupted - that
+  is the residual. A stopped read answers `Cancelled`, produces no model and caches nothing - "opened" and
+  "cancelled" never leave a half-open document.
 - `N12` A command's install stage is a band of its scale, not a measurement: its share (what is left after
   `kWorkerStageShare`) is an estimate, and while it runs the application thread is busy, so the bar holds its
   position instead of animating. 100 % still means the picture exists, never merely that the parse finished.
@@ -857,7 +863,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T24 | The navigation preference reaches a document view's manipulator: the picture opens in it, a change reaches a live picture at once, and neither dirties the document | `MeshStudioTest.TheNavigationPreferenceReachesTheViewsManipulator` |
 | T25 | `simplify` reports a monotonic fraction that reaches 1.0 and stops early when the context's token is requested | `MeshOperationsContextTest.SimplifyReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.CancellingSimplifyLeavesTheModelUntouched`, `MeshOperationsContextTest.AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel` |
 | T26 | a chain is one monotonic scale across its steps, and normals observe an empty context | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`; the command half is not automated (the plugin is not loaded by `test_gui`) |
-| T27 | reading a model reports byte-level progress between the endpoints and answers `Cancelled` when stopped | `MeshOperationsTest.LoadingABinaryStlReportsByteLevelProgress`, `MeshOperationsTest.CancellingALoadAnswersCancelledAndReturnsNoModel` (`test_meshstudio`); the command half is not automated for the T26 reason |
+| T27 | reading a model reports byte-level progress between the endpoints and answers `Cancelled` when stopped before the read, during it or during the build | `MeshOperationsTest.LoadingABinaryStlReportsByteLevelProgress`, `MeshOperationsTest.CancellingALoadAnswersCancelledAndReturnsNoModel`, `MeshOperationsTest.CancellingALoadMidReadStopsBeforeTheWholeFileIsRead`, `MeshOperationsTest.CancellingALoadDuringTheBuildAnswersCancelledAndReturnsNoModel` (`test_meshstudio`); the command half is not automated for the T26 reason |
 | T28 | one command's scale reserves its install stage: the worker stage closes at `kWorkerStageShare`, the install stage takes the scale to 1.0, and both are inert when there is no host | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` |
 
 ## 9. Status and Evolution

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <random>
 #include <stop_token>
 #include <string>
@@ -95,6 +96,30 @@ class MeshOperationsTest : public ::testing::Test {
         for (std::uint32_t facet = 0; facet < facets; ++facet) {
             out.write(reinterpret_cast<const char*>(values), sizeof values);
             out.write(reinterpret_cast<const char*>(&attribute), sizeof attribute);
+        }
+        return path;
+    }
+
+    /**
+     * @brief Writes an OBJ of @p objects disconnected one-triangle objects and returns its path.
+     *
+     * One `o` per object makes assimp build one mesh per object, which is what gives the build stage more than one
+     * step: a single-mesh format cannot show a per-mesh build being interrupted.
+     *
+     * @param objects Number of objects (and therefore meshes) to write.
+     * @return The written path.
+     */
+    std::filesystem::path writeMultiObjectObj(const std::uint32_t objects) const
+    {
+        const std::filesystem::path path = root_ / "many.obj";
+        std::ofstream               out(path);
+        for (std::uint32_t object = 0; object < objects; ++object) {
+            const std::uint32_t base = object * 3U + 1U;
+            out << "o part" << object << '\n';
+            out << "v 0 0 " << object << '\n'
+                << "v 1 0 " << object << '\n'
+                << "v 0 1 " << object << '\n';
+            out << "f " << base << ' ' << base + 1U << ' ' << base + 2U << '\n';
         }
         return path;
     }
@@ -953,8 +978,9 @@ class ProgressTrace {
       : indicator_(source_.get_token())
     {
         indicator_.setPositionCallback([this] {
-            positions_.push_back(indicator_.position());
-            if (stop_on_first_) {
+            const double position = indicator_.position();
+            positions_.push_back(position);
+            if (stop_on_first_ || (stop_at_ && position >= *stop_at_)) {
                 source_.request_stop();
             }
         });
@@ -978,6 +1004,12 @@ class ProgressTrace {
         stop_on_first_ = true;
     }
 
+    /// Requests a stop on the first announcement at or past @p position.
+    void stopAt(const double position)
+    {
+        stop_at_ = position;
+    }
+
     /// The run's cancellation source.
     [[nodiscard]] std::stop_source& source() noexcept
     {
@@ -995,6 +1027,7 @@ class ProgressTrace {
     vn::progress::ProgressIndicator indicator_;             // Announces positions; the callback records them.
     std::vector<double>             positions_;             // Positions in announcement order.
     bool                            stop_on_first_{ false }; // Requests a stop on the first announcement.
+    std::optional<double>           stop_at_;               // Requests a stop when this position is reached.
 };
 
 TEST(MeshOperationsContextTest, SimplifyReportsAMonotonicFractionThatReachesOne)
@@ -1122,6 +1155,43 @@ TEST_F(MeshOperationsTest, CancellingALoadAnswersCancelledAndReturnsNoModel)
 
     ProgressTrace          trace;
     trace.source().request_stop();
+    vn::meshio::MeshLoader loader(kit::loadOptions());
+
+    auto loaded = loader.load(input, trace.start());
+    EXPECT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
+}
+
+// A stop requested WHILE the read runs ends the read: the IO proxy checks the same handle between slices, so the
+// loader hears the user on a format (binary STL) whose importer never calls assimp's progress hook. The first
+// announcement is about 6 % of the scale, so the read is abandoned after its first 256 KB slice - a full read would
+// announce a dozen interior positions before the build.
+TEST_F(MeshOperationsTest, CancellingALoadMidReadStopsBeforeTheWholeFileIsRead)
+{
+    const std::filesystem::path input = writeBinaryStl(60'000);
+
+    ProgressTrace trace;
+    trace.stopOnFirstReport();
+    vn::meshio::MeshLoader loader(kit::loadOptions());
+
+    auto loaded = loader.load(input, trace.start());
+    EXPECT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
+
+    const std::vector<double>& positions = trace.positions();
+    ASSERT_FALSE(positions.empty()) << "the stop is requested by the first report";
+    EXPECT_LE(positions.size(), 4U) << "the read stopped after the slice that asked for it, not after every slice";
+}
+
+// A stop that arrives after the bytes are in is still answered: the build checks the same handle between meshes and
+// between a mesh's channels, so a cancel does not wait for a whole scene to be converted. Without the check the build
+// would finish and answer a model the user had already refused.
+TEST_F(MeshOperationsTest, CancellingALoadDuringTheBuildAnswersCancelledAndReturnsNoModel)
+{
+    const std::filesystem::path input = writeMultiObjectObj(8);
+
+    ProgressTrace trace;
+    trace.stopAt(0.75); // past the read's 0.7 share, so the stop lands inside the build
     vn::meshio::MeshLoader loader(kit::loadOptions());
 
     auto loaded = loader.load(input, trace.start());

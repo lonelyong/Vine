@@ -166,6 +166,11 @@ class VN_MESHIO_API MeshLoader {
      * - The read is reported BYTE-level: an assimp IO proxy counts the bytes read against the main file's size.
      *   assimp interleaves reading and parsing, so the split between the two is a stated share (`kReadShare`), not a
      *   measurement.
+     * - Cancellation is observed on the paths this loader runs: the proxy checks @p portion before every read slice
+     *   (every format, whatever the importer does) and the build checks it per mesh, so a stop lands inside a large
+     *   file rather than at its end. assimp's own abort hook only adds a boundary for the importers that report
+     *   through it, and a post-processing pass over an already-read file cannot be interrupted. A stopped read
+     *   answers `IoError::Cancelled`, produces no model and caches nothing.
      *
      * @param file_path The model file path; its extension selects the format.
      * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
@@ -185,7 +190,7 @@ class VN_MESHIO_API MeshLoader {
      * @note The bytes are keyed by content, not by @p hint: the same content parsed under a different hint after a
      *       successful load answers the first result.
      *
-     * @param in      The stream to read; it is read to its end.
+     * @param in      The stream to read; it is read to its end, or until @p portion is cancelled.
      * @param hint    The format to parse as, because a stream carries no file name to infer it from. MeshFormat::Unknown
      *                lets the parser guess from the content, which only works for a format it can recognise without a
      *                name; state it when the source knows it.
@@ -224,7 +229,7 @@ class VN_MESHIO_API MeshLoader {
      * The stream entry of loadMerged(): the stream is drained, the bytes are cached, and the result is one
      * TriangleMesh with the node transforms applied.
      *
-     * @param in      The stream to read; it is read to its end.
+     * @param in      The stream to read; it is read to its end, or until @p portion is cancelled.
      * @param hint    The format to parse as (see the model entry); required for a format the parser cannot guess.
      * @param portion Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The loaded mesh, or the failure class (see the model entry).

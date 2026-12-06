@@ -6,7 +6,9 @@
 - The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **3**: revision 2 was the `OperationContext`
   progress/cancellation seam, revision 3 replaced that context with `vn::progress::ProgressRange` (passed by value,
   consumed by the call; the callee opens its own `ProgressScope`).
-- `meshio::MeshLoader` now reports REAL byte-level read progress and honours cancellation through the same
-  `ProgressRange`: an assimp `IOSystem` proxy counts read bytes against the main file's size and a
-  `ProgressHandler` aborts the parse. A stopped read answers the new `IoError::Cancelled`. Current design:
+- `meshio::MeshLoader` reports REAL byte-level read progress and honours cancellation through the same
+  `ProgressRange`: an assimp `IOSystem` proxy counts read bytes against the main file's size and checks the stop
+  before each 256 KiB slice (assimp's own `ProgressHandler` only fires for importers that call it - OBJ does, STL
+  and the rest do not), and the build checks it per mesh and per 64 Ki items of a channel, answering null rather
+  than a partial model. A stopped read answers the new `IoError::Cancelled` and caches nothing. Current design:
   `../design/meshstudio.md` 2.16 / 2.17.
