@@ -510,9 +510,10 @@ VisualUserIO::Impl::PendingRead VisualUserIO::Impl::pendingRead() const
     return pending;
 }
 
-bool VisualUserIO::isReadingInput() const
+bool VisualUserIO::hasPendingInput() const
 {
-    return d != nullptr && d->pendingRead() != Impl::PendingRead::None;
+    // `d` is created by the constructor and lives as long as this object, so the slot is always askable.
+    return d->pendingRead() != Impl::PendingRead::None;
 }
 
 template <typename TValue>

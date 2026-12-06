@@ -50,7 +50,7 @@ is in the tree, but no command needs a point picked in the view, so the producer
   clicks. Without the GUI half, a second click on an Open button starts a command whose own file read is refused by
   the single slot, which surfaces as a misleading "Command cancelled". The modeless collector does not lock the window
   to preserve that rule.
-  > **Correction (2026-12-06).** The GUI half now asks the SLOT, not the run count: `UserIO::isReadingInput()` (plugin
+  > **Correction (2026-12-06).** The GUI half now asks the SLOT, not the run count: `UserIO::hasPendingInput()` (plugin
   > ABI 24u) answers whether a read is waiting, and `executeCommandFromUi()` refuses only then. The old rule answered a
   > question the serialization gate already answers, so a ribbon switch that declares no document target stayed
   > clickable while it was refused with "A command is running, please wait" - the gate said yes, the entry said no.

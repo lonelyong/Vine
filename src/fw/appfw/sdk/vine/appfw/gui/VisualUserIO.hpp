@@ -74,7 +74,7 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      *
      * @return true while the interaction slot is claimed.
      */
-    bool isReadingInput() const override;
+    bool hasPendingInput() const override;
 
     virtual vn::async::Task<std::optional<String>>        getStringAsync(const String& prompt = {}) override;
     virtual vn::async::Task<std::optional<int>>           getIntAsync(const String& prompt = {}) override;

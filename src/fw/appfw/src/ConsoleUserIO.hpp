@@ -49,7 +49,7 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
      *
      * @return true while the interaction slot is claimed.
      */
-    bool isReadingInput() const override;
+    bool hasPendingInput() const override;
 
     /**
      * @brief True when stdin is a terminal; a pipe or a redirected stream answers false, so a prompting command is refused with a reason instead of waiting for
@@ -157,7 +157,7 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
   private:
     std::shared_ptr<StdinReader> reader_;
     /// Guards the interaction slot and closed_ (the reader's own start flag lives under
-    /// StdinReader::mutex). Mutable because isReadingInput() answers from a const query.
+    /// StdinReader::mutex). Mutable because hasPendingInput() answers from a const query.
     mutable std::mutex state_mutex_;
     /// True while a read waits or unwinds; guarded by state_mutex_.
     bool slot_busy_{ false };

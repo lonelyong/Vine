@@ -161,7 +161,7 @@ bool ConsoleUserIO::isInteractive() const
 #endif
 }
 
-bool ConsoleUserIO::isReadingInput() const
+bool ConsoleUserIO::hasPendingInput() const
 {
     std::lock_guard state_lock(state_mutex_);
     return slot_busy_;

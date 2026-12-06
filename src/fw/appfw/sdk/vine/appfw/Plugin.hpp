@@ -161,7 +161,7 @@
  * overload states in its own documentation that its child is a separate task. The context vtable grew, so every plugin
  * is rebuilt.
  *
- * 24u: the interaction slot says whether it is busy. `UserIO` gained a pure `isReadingInput()` (appended last), so an
+ * 24u: the interaction slot says whether it is busy. `UserIO` gained a pure `hasPendingInput()` (appended last), so an
  * entry point that is about to start a command asks the slot itself instead of comparing "is something running" - a
  * command that merely runs touches no interaction, and the serialization gate decides what may run beside what. Every
  * `UserIO` implementation answers it; the vtable grew, so every plugin is rebuilt.
