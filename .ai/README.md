@@ -840,10 +840,13 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
 - `appfw-progress-stage-band-2026-12-06.md` - the proposal that follows it: a nested `LongRunning` child is either a
   **task** (`executeChild(name, args)`: its own host, its own scale, a row and a badge count) or a **stage of the
   parent** (`executeChild(name, args, portion)`: a `ProgressRange` carved from the parent's scale, no host, continuous
-  bar, the owner's label handed over and restored). Records the vocabulary (operation / step / stage / task), the
-  call-site rule, the interface and ABI 23u, the two rejected hand-over shapes (one shared host with save/restore; a
-  global mode switch), six witnesses, and three open questions (label ownership, `LongRunning` on a band child, an
-  empty band). Converts to `appfw-progress.md` plus an ADR and is deleted when implemented.
+  bar, the owner's label borrowed and returned). The second revision adds the three rules that make it teachable -
+  the child's code is mode-blind (one meaning per name), the message line is borrowed like the share, and "one child
+  at a time" is enforced - and settles the label/`LongRunning`/empty-portion questions. Records the vocabulary
+  (operation / step / stage / task), the interface and ABI 23u, the rejected shapes (one shared host with save and
+  restore; a `scope&`+share call; a separate `executeStage` name; a global switch; a second ambient bar; presenter-side
+  smoothing; `Snapshot::operationId` now), eight witnesses, and the one open item (a stage form of the instance
+  overload). Converts to `appfw-progress.md` plus an ADR and is deleted when implemented.
 
 ## backlog/ — open work
 
