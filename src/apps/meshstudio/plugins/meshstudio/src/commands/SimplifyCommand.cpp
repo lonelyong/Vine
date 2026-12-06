@@ -112,25 +112,14 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     if (context->isCancelled()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled, result.message);
     }
-    if (!result.implemented) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
-    }
-    if (!result.ok) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
-    }
-    if (!result.changed) {
-        // Nothing was reduced, so there is nothing to announce: marking the document dirty would claim an edit
-        // that did not happen.
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
-    }
 
-    // The install stage: the operation changed the model in place (on the worker); announcing it here - on the
-    // application thread, once - is what makes the view rebuild its scene and draw, synchronously, inside this block.
-    vn::progress::ProgressScope installing = installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
-
-    // Counts, dirty flag, view/panel refresh.
-    document->commitChange();
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    // The install stage opens only when there is something to announce: the bar stays below 100 % while the changed
+    // model's broadcast rebuilds the view's scene and draws, so it reaches its end WITH the picture - and a run that
+    // changed nothing announces nothing, leaving the document clean.
+    co_return commitModelEdit(result, [&progress, &root, document] {
+        vn::progress::ProgressScope installing = installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
+        document->commitChange();
+    });
 }
 
 } // namespace meshstudio

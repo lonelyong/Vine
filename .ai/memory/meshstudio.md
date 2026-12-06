@@ -24,3 +24,9 @@
   worker read, the stop/failure mapping and the two-stage scale; `open_mesh` and `reload_document` supply only their
   install callback (create the document vs `adoptSourceModel()`), so the two command bodies cannot drift
   (`meshstudio.md` 2.17).
+- An in-place edit's ANSWER has one home: `commitModelEdit()` (`commands/ModelCommandSupport.hpp`) reads
+  `kit::OperationResult` as the command result (not implemented -> `NotApplicable`, refusal -> `Failed`, `ok` with
+  nothing done -> `Success` carrying the kit's message, changed -> `Success` after ONE announcement); the
+  two-argument overload's announcement is `ModelDocument::commitChange()`. `generate_normals` and `delete_triangles`
+  use it as-is; `simplify` (the install band opens BEFORE the commit) and `merge` (the produced node is selected
+  AFTER the rebuild) pass their own `announce` instead of copying the mapping (`meshstudio.md` 2.5 / T29).

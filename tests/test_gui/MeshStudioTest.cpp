@@ -57,6 +57,7 @@
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
+#include "commands/ModelCommandSupport.hpp"
 #include "commands/ReloadDocumentCommand.hpp"
 #include "commands/WorkerProgress.hpp"
 
@@ -422,6 +423,57 @@ TEST(MeshStudioTest, AContentChangeAnnouncesItselfAndUpdatesTheCounts)
     EXPECT_EQ(document.partCount(), 0u);
     EXPECT_EQ(document.vertexCount(), 0u);
     EXPECT_EQ(document.triangleCount(), 0u);
+}
+
+// 就地编辑的答案只有一个来源：`commitModelEdit()` 把 kit 报的四件事翻成命令状态，并且只在"真的变了"时广播一次。
+// 四个命令（simplify / generate_normals / delete_triangles / merge）共用它，所以这里验的是这条规矩本身，而不是
+// 再对着某一个命令复述一遍。
+TEST(MeshStudioTest, AModelEditAnswersAndAnnouncesFromOnePlace)
+{
+    meshstudio::ModelDocument document(u8"mesh", makeTwoPartModel());
+
+    int  broadcasts = 0; // 文档自己的 changed 信号
+    int  announced  = 0; // 本用例交给 helper 的 announce
+    auto connection = document.changed.connect([&broadcasts](meshstudio::ModelDocument&) { ++broadcasts; });
+    const auto announce = [&announced] { ++announced; };
+
+    meshstudio::kit::OperationResult unimplemented;
+    unimplemented.implemented = false;
+    unimplemented.message     = u8"not built in this build";
+    const auto not_here = meshstudio::commitModelEdit(unimplemented, announce);
+    EXPECT_EQ(not_here.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(not_here.message(), unimplemented.message) << "货没到，原因要原样带回";
+
+    meshstudio::kit::OperationResult refused;
+    refused.ok      = false;
+    refused.message = u8"the mesh is gone";
+    const auto failed = meshstudio::commitModelEdit(refused, announce);
+    EXPECT_EQ(failed.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_EQ(failed.message(), refused.message);
+
+    meshstudio::kit::OperationResult no_change;
+    no_change.ok      = true;
+    no_change.changed = false;
+    no_change.message = u8"already at this ratio";
+    const auto unchanged = meshstudio::commitModelEdit(document, no_change);
+    EXPECT_EQ(unchanged.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(unchanged.message(), no_change.message) << "没变化也把 kit 的话带回给调用者";
+    EXPECT_FALSE(document.isDirty()) << "没变化不是编辑：文档保持干净";
+
+    EXPECT_EQ(announced, 0) << "前三种结果都不宣布";
+    EXPECT_EQ(broadcasts, 0) << "前三种结果都不广播";
+
+    meshstudio::kit::OperationResult changed;
+    changed.ok = true;
+    const auto edited = meshstudio::commitModelEdit(changed, announce);
+    EXPECT_EQ(edited.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(announced, 1) << "一次编辑只宣布一次";
+
+    // 两参那半：宣布就是文档自己的 commitChange()——计数、脏标、广播一次。
+    const auto committed = meshstudio::commitModelEdit(document, changed);
+    EXPECT_EQ(committed.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(broadcasts, 1) << "默认的宣布就是 commitChange()，仍然一次";
+    EXPECT_TRUE(document.isDirty());
 }
 
 TEST(MeshStudioTest, TheInfoPanelFollowsAContentChange)

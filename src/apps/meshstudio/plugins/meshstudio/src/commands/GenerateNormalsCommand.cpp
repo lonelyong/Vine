@@ -62,20 +62,9 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
         options.smooth = mode->as_std_u8str() != u8"flat";
     }
 
-    const kit::OperationResult result = kit::generateNormals(*document->model(), options);
-    if (!result.implemented) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
-    }
-    if (!result.ok) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
-    }
-    if (!result.changed) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
-    }
-
-    // The operation changed the model in place; announce it once (counts, dirty flag, view/panel refresh).
-    document->commitChange();
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    // The operation changes the model in place; its answer and the one announcement (counts, dirty flag, view/panel
+    // refresh) come from the one place that owns them.
+    co_return commitModelEdit(*document, kit::generateNormals(*document->model(), options));
 }
 
 } // namespace meshstudio

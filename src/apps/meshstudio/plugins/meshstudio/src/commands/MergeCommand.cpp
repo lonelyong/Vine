@@ -86,21 +86,15 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
     }
 
     const kit::MergeResult merged = kit::mergeNodes(*document->model(), roots, options);
-    if (!merged.result.implemented) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, merged.result.message);
-    }
-    if (!merged.result.ok) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, merged.result.message);
-    }
-    if (!merged.result.changed) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, merged.result.message);
-    }
 
-    document->commitChange();
-    if (view != nullptr && merged.node < view->nodeCount()) {
-        view->selectNode(merged.node); // show the result the merge produced
-    }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    // The merge's extra step rides on the announcement: the produced node is selected in the scene the broadcast has
+    // just rebuilt.
+    co_return commitModelEdit(merged.result, [view, merged, document] {
+        document->commitChange();
+        if (view != nullptr && merged.node < view->nodeCount()) {
+            view->selectNode(merged.node); // show the result the merge produced
+        }
+    });
 }
 
 } // namespace meshstudio

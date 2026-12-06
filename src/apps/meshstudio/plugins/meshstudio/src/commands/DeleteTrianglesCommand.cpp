@@ -48,20 +48,8 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
     }
 
-    const kit::OperationResult result = kit::deleteTriangles(*document->model(), selected);
-    if (!result.implemented) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
-    }
-    if (!result.ok) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
-    }
-    if (!result.changed) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
-    }
-
     // The view clears its triangle selection in the rebuild this announces: the ordinals renumbered.
-    document->commitChange();
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    co_return commitModelEdit(*document, kit::deleteTriangles(*document->model(), selected));
 }
 
 } // namespace meshstudio

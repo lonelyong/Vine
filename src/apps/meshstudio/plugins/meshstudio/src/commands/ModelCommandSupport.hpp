@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vine/appfw/Command.hpp>
+#include <meshstudio/kit/Operation.hpp>
 
 #include "ModelDocument.hpp"
 
@@ -23,6 +24,61 @@ inline ModelDocument* targetModel(vn::appfw::CommandExecutionContext* context)
 {
     auto* document = context != nullptr ? context->target().document : nullptr;
     return dynamic_cast<ModelDocument*>(document);
+}
+
+/**
+ * @brief Answers an in-place edit's outcome and announces a changed model exactly once.
+ *
+ * @details
+ * - This is the ONE reading of `kit::OperationResult` as a command answer: not implemented is `NotApplicable`,
+ *   a refusal is `Failed`, `ok` with nothing done is `Success` carrying the kit's message, and a changed model is
+ *   `Success` after its one announcement (`meshstudio.md` 2.5). Four commands transform the model in place
+ *   (`simplify`, `generate_normals`, `delete_triangles`, `merge`), so a copy of this mapping in each is a second
+ *   answer waiting to drift (`G1`, `G5`).
+ * - The announcement is the caller's, so a command that has extra work to do WITH the announced model - keep the bar
+ *   below 100 % while the view rebuilds its scene, select the node a merge produced - passes its own @p announce
+ *   instead of copying the mapping.
+ * - A no-op announces NOTHING: `changed == false` means the document stays clean, so marking it dirty would claim an
+ *   edit that did not happen (`meshstudio.md` 2.5).
+ *
+ * @tparam Announce Callable announcing the edit; invoked once, only when the operation changed the model.
+ * @param result   What the kit operation reported.
+ * @param announce How this command announces the change: the announcement IS the commit, so a custom one calls
+ *                 `document.commitChange()` itself (around a progress scope, followed by a selection) and still
+ *                 broadcasts exactly once (`meshstudio.md` C7).
+ * @return The command's answer for @p result.
+ */
+template <typename Announce>
+vn::appfw::CommandResult commitModelEdit(const kit::OperationResult& result, Announce announce)
+{
+    if (!result.implemented) {
+        return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
+    }
+    if (!result.ok) {
+        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
+    }
+    if (!result.changed) {
+        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
+    }
+
+    announce();
+    return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+}
+
+/**
+ * @brief Answers an in-place edit's outcome, announcing a changed model through `ModelDocument::commitChange()`.
+ *
+ * @details
+ * - The document's own verb is the default announcement, so the ordinary command never says how a change is
+ *   announced: `commitChange()` recounts, marks dirty and triggers `changed` once (`meshstudio.md` 2.3).
+ *
+ * @param document The document the operation transformed in place; notified when it changed.
+ * @param result   What the kit operation reported.
+ * @return The command's answer for @p result.
+ */
+inline vn::appfw::CommandResult commitModelEdit(ModelDocument& document, const kit::OperationResult& result)
+{
+    return commitModelEdit(result, [&document] { document.commitChange(); });
 }
 
 } // namespace meshstudio

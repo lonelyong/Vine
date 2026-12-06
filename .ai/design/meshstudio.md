@@ -116,8 +116,11 @@ the headless `convert` chain - run the same operations.**
 ### 2.5 An operation answers success, change and availability separately
 
 - **What**: `kit::OperationResult` carries three facts: `ok` (it ran), `changed` (the model is different) and
-  `implemented` (this build has the algorithm). The commands map them to `Success` + `commitChange()`, `Success`
-  without a change announcement, `NotApplicable` (not implemented here) and `Failed` (a real refusal).
+  `implemented` (this build has the algorithm). ONE function reads them into a command answer -
+  `commitModelEdit()` (`commands/ModelCommandSupport.hpp`) - as `Success` + `commitChange()`, `Success` without a
+  change announcement, `NotApplicable` (not implemented here) and `Failed` (a real refusal). The four in-place
+  commands call it; a command whose announcement is more than the commit (a progress band, a selection on the
+  rebuilt scene) passes its own `announce` instead of copying the mapping.
 - **Why**: `G4` — "nothing to do" is not a failure and not an edit. A model already at the requested ratio, or
   one whose grid cannot remove a triangle without destroying it, answers `ok` with `changed == false`, so the
   document is not marked dirty for an edit that did not happen; `implemented` keeps the "declared but not built"
@@ -891,6 +894,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T26 | a chain is one monotonic scale across its steps, and normals observe an empty context | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`; the command half is not automated (the plugin is not loaded by `test_gui`) |
 | T27 | reading a model reports byte-level progress between the endpoints and answers `Cancelled` when stopped before the read, during it or during the build | `MeshOperationsTest.LoadingABinaryStlReportsByteLevelProgress`, `MeshOperationsTest.CancellingALoadAnswersCancelledAndReturnsNoModel`, `MeshOperationsTest.CancellingALoadMidReadStopsBeforeTheWholeFileIsRead`, `MeshOperationsTest.CancellingALoadDuringTheBuildAnswersCancelledAndReturnsNoModel` (`test_meshstudio`); the command half is not automated for the T26 reason |
 | T28 | one command's scale reserves its install stage: the worker stage closes at `kWorkerStageShare`, the install stage takes the scale to 1.0, and both are inert when there is no host | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` |
+| T29 | an in-place edit's four outcomes answer from one place, and a model that changed is announced exactly once while a no-op is not announced at all | `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
 
 ## 9. Status and Evolution
 
