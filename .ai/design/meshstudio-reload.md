@@ -151,8 +151,9 @@ original.**
 ### 2.7 The read runs on a worker, so the bar reports and Cancel works (G3, G10)
 
 - **What**: `reload_document` declares `CommandFlags::LongRunning`, like `open_mesh`. `execute()` copies the
-  source path on the application thread, hands the READ to `runOnWorker()` (the slow half, with the command's
-  stop token and a stage label naming the file), and installs the model through `adoptSourceModel()` after
+  source path on the application thread, hands the READ to `readAndInstallModelFile()` (`ModelFileStage.hpp`, the
+  command shape it shares with `open_mesh`), which runs `readModelFile()` on a worker with the command's stop and a
+  stage label naming the file, and installs the model through `adoptSourceModel()` after
   `MainThreadDispatcher::resumeOnMainThread()`. The run is ONE scale in two stages: the read reports into the worker
   stage and the install - `adoptSourceModel()`, whose `changed` makes the view rebuild its scene and draw - into the
   install stage, so the bar reaches 100 % with the picture rather than at the end of the parse (`meshstudio.md` 2.17,
@@ -209,7 +210,8 @@ original.**
 ### 3.4 F3 Progress and cancellation
 
 - **Behaviour**: `reload_document` is `LongRunning`, so the manager builds its ambient host. The read runs on a
-  worker through `runOnWorker()`; within the worker stage the loader owns `kLoaderShare` (`0.9`, its own byte-level
+  worker through `readAndInstallModelFile()` (which is `runOnWorker()`); within the worker stage the loader owns
+  `kLoaderShare` (`0.9`, its own byte-level
   read and per-mesh build inside it) and validation plus normal authoring own the rest, and with no fraction reported
   the bar is indeterminate. The install stage then covers `adoptSourceModel()` and the scene rebuild its `changed`
   triggers, so the bar is still below 100 % while the application thread makes the picture. A stop request that the

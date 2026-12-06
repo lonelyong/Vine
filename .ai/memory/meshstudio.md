@@ -20,3 +20,7 @@
   and the rest do not), and the build checks it per mesh and per 64 Ki items of a channel, answering null rather
   than a partial model. A stopped read answers the new `IoError::Cancelled` and caches nothing. Current design:
   `../design/meshstudio.md` 2.16 / 2.17.
+- The open chain's COMMAND half is one function: `readAndInstallModelFile()` (`commands/ModelFileStage.hpp`) runs the
+  worker read, the stop/failure mapping and the two-stage scale; `open_mesh` and `reload_document` supply only their
+  install callback (create the document vs `adoptSourceModel()`), so the two command bodies cannot drift
+  (`meshstudio.md` 2.17).

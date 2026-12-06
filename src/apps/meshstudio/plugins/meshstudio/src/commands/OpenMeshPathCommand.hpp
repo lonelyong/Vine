@@ -22,8 +22,10 @@ namespace meshstudio
  * - It declares no document requirement: opening is what CREATES the target other commands act on.
  * - It is `LongRunning`: the read is the slow half of opening, so it runs on a worker while the bar reports and offers
  *   cancel, and the document itself is created back on the application thread through the `LoadedModelPayload` opener
- *   (meshstudio.md 2.17). The loader observes the stop between read slices and the build between meshes, so a cancel
- *   lands inside a large file rather than at its end.
+ *   (meshstudio.md 2.17). The worker hop and the two-stage scale are `readAndInstallModelFile()`
+ *   (`ModelFileStage.hpp`), the same command shape `reload_document` uses - this command supplies only the install.
+ *   The loader observes the stop between read slices and the build between meshes, so a cancel lands inside a large
+ *   file rather than at its end.
  */
 class OpenMeshPathCommand : public vn::appfw::Command
 {

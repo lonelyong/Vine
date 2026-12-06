@@ -1,19 +1,16 @@
 #include "ReloadDocumentCommand.hpp"
 
-#include <exception>
 #include <filesystem>
 #include <utility>
 
+#include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/appfw/MainThreadDispatcher.hpp>
-#include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/logging/Log.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
+#include "ModelFileStage.hpp"
 #include "ModelRead.hpp"
-#include "WorkerProgress.hpp"
 
 namespace meshstudio
 {
@@ -69,51 +66,16 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     }
 
     // Read first, install second: a failed read must leave the document exactly as it was (`C3`). The read is the
-    // slow half and touches no document - `source()` was already copied into `path` on the application thread - so it
-    // runs on a worker while the bar reports and offers cancel (WorkerProgress.hpp / meshstudio.md 2.17). The loader
-    // reports byte-level progress and can be interrupted, so a stop answers Cancelled mid-parse.
+    // open chain's one command shape (ModelFileStage.hpp), so this command differs from `open_mesh` only in the
+    // install below; `source()` was already copied into `path` on the application thread.
     const std::filesystem::path path(source.address.as_std_u8str());
-    const vn::String            file_name(vn::String::fromLocal8Bit(path.filename().string().c_str()));
-    const vn::String            stage_label = vn::appfw::translate("meshstudio", "Reload") + vn::String(u8" ") + file_name;
-
-    vn::appfw::OperationProgress progress = context->progress();
-
-    // ONE scale, in two stages: the read owns the worker stage and installing the model owns the rest, so a large
-    // model does not park the bar at 100 % while the view rebuilds its scene (WorkerProgress.hpp / meshstudio.md 2.17).
-    vn::progress::ProgressScope root       = beginOperationProgress(progress, stage_label);
-    vn::progress::ProgressRange read_stage = workerStage(root);
-
-    ModelFileRead read;
-    try {
-        read = co_await runOnWorker(progress, std::move(read_stage), stage_label, [path](vn::progress::ProgressRange read_progress) {
-            return readModelFile(path, std::move(read_progress));
+    co_return co_await readAndInstallModelFile(
+        context, path, vn::appfw::translate("meshstudio", "Reload"), [document](ModelFileRead&& read) -> vn::appfw::CommandResult {
+            // `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their scene and
+            // draw a frame synchronously inside this block, so the bar is still moving while the picture is made.
+            document->adoptSourceModel(std::move(read.model));
+            return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
         });
-    }
-    catch (const std::exception& e) {
-        VN_LOGE("reload_document threw on the worker: {}", e.what());
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::String::fromUtf8(e.what()));
-    }
-    catch (...) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
-                                           vn::appfw::translate("meshstudio", "The file could not be read"));
-    }
-
-    // Back on the application thread: installing the model is document state.
-    co_await vn::appfw::MainThreadDispatcher::resumeOnMainThread();
-
-    if (context->isCancelled()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
-    }
-    if (read.model == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read.reason);
-    }
-
-    // The install stage: `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their
-    // scene and draw a frame synchronously inside this block, so the bar is still moving while the picture is made.
-    vn::progress::ProgressScope installing = installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
-
-    document->adoptSourceModel(std::move(read.model));
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
 } // namespace meshstudio

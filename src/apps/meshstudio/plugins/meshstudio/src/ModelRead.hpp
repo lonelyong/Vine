@@ -99,8 +99,9 @@ inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
  * @brief What one model file read produced: the model with the identity a document needs, or why there is none.
  *
  * @details
- * - The file opener (`openMeshFilePayload`) and `open_mesh`/`reload_document` share this one reading rule, so "what a
- *   model file becomes" has a single answer (`meshstudio-reload.md` 2.3).
+ * - The file opener (`openMeshFilePayload`) and the open chain's one command shape (`readAndInstallModelFile`, which
+ *   `open_mesh` and `reload_document` both call) share this one reading rule, so "what a model file becomes" has a
+ *   single answer (`meshstudio-reload.md` 2.3).
  * - `display_name` and `source` are the document's identity, computed by the reader (the file name, and the `file`
  *   scheme with the path) because the reader is what knows the file. A command that reads on a worker therefore needs
  *   no second naming rule when it builds the document back on the application thread.
@@ -164,7 +165,9 @@ inline ModelFileRead readModelFile(const std::filesystem::path& path, vn::progre
     }
     auto model = loaded.take();
 
-    vn::progress::ProgressScope tail(scope.next(1.0 - kLoaderShare), {}, 1.0);
+    // The viewer's own work (validation and normal authoring) is the remaining band; the plain range reports it when it
+    // goes out of scope, so a refusal below still accounts for the phase it entered.
+    vn::progress::ProgressRange tail = scope.next(1.0 - kLoaderShare);
 
     // The stop is honoured before the last phase: authoring normals over a model the caller will discard is work nobody
     // asked for.

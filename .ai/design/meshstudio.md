@@ -329,7 +329,10 @@ the headless `convert` chain - run the same operations.**
   worker (the kit's `loadModel(path, range)` plus the viewer's read rules: the triangle-mesh acceptance and the
   smooth-normal fill), and then resumes on the application thread to create the document. The payload that carries
   the result is `LoadedModelPayload` (`ModelPayload.hpp`): the already-read `Model` plus the identity the read
-  computed (`display_name`, `source`), opened by its own opener. The run is ONE scale with two stages
+  computed (`display_name`, `source`), opened by its own opener. The hop, the stop, the failure sentence and the
+  two-stage scale are ONE function (`readAndInstallModelFile()`, `ModelFileStage.hpp`): `open_mesh` and
+  `reload_document` call it and supply only their install, so the two commands cannot disagree about the slow half
+  (`G1`, `G5`). The run is ONE scale with two stages
   (`WorkerProgress.hpp`): the worker stage owns `kWorkerStageShare` of it - the loader owns its first `0.9`, inside
   which its byte-level read and its per-mesh build report through the very range it was handed, and validation plus
   normal authoring own the last `0.1` - and the install stage owns the rest, closing only when the document is
@@ -352,9 +355,10 @@ the headless `convert` chain - run the same operations.**
   `IoError::Cancelled`; the build checks the same handle per mesh, so a stop that arrives after the bytes are in is
   answered too; a stream entry (a package
   entry) still reports its read as one step because a stream carries no length to divide. `export` stays
-  synchronous (meshio's exporter has the same shape). `reload_document` takes the
-  same shape as this command (`meshstudio-reload.md` F3): the same slow half, the same worker hop and the same
-  two-stage scale, which is one design applied twice rather than a second one. `simplify` shares the split too: its
+  synchronous (meshio's exporter has the same shape). `reload_document` calls the same
+  `readAndInstallModelFile()` (`meshstudio-reload.md` F3), so the two commands cannot disagree about the slow half,
+  the worker hop or the two-stage scale; what differs is the install callback (create a document vs adopt a source
+  model into the one already open). `simplify` shares the split too: its
   algorithm owns the worker stage and `commitChange()` - which rebuilds the view's scene - runs under the install
   stage, so a command that hops never closes its scale before the application-thread half is done.
 
