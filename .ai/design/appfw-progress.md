@@ -97,6 +97,31 @@ notifications.
 - Why: the registry is already the task registry; a list that kept its own rows would be a second truth that drifts on every register/unregister (`G1`), and one presenter-side heuristic for "busy" would drift from the other's (`G5`).
 - Boundary: the list is a presenter, not a manager - its only control is cancel, which requests a stop on that host's source. Nested foreground rows share their chain's stop source, so a row's cancel stops the operation, not one nesting level. The badge is the list's contextual second entry: the presenter exposes the activation and the shell connects it to `show_tasks`, so appfw names no shell command (`G2`).
 
+### 2.8 A nested child is a TASK or a STAGE of its caller (`G1`, `G4`, `G14`)
+
+- What: two `executeChild` shapes, and the difference is the progress surface the child is handed. `executeChild(name, args)`
+  makes the child a **task**: it owns its scale, drives the bar with its own 0-100 % while it runs, and the badge and the
+  task list count it. `executeChild(name, args, portion)` makes it a **stage**: it gets no host at all and reports inside a
+  `ProgressRange` the caller carved from its own scale with `next(share)` (`2.5`'s role table now has this third row:
+  "inside a portion, so it never reaches the registry").
+- Why: a percentage that means "this stage" on one call and "the operation" on the next has two meanings, and a bar that
+  walks forward, jumps back to 0 % for a child and then forward again is unreadable - it is read as a retry. A stage has no
+  host, so "a background chain never touches the bar" and "a stage is not a task" become structural: the registry has
+  nothing to count, promote or cancel for it (`G12`).
+- Why the call and not a flag or a global mode: the caller knows whether the child is part of its own work or a job of its
+  own, and the argument is the declaration - visible where a secondary developer reads it (`G1`, `G4`). A per-command flag
+  would let one command be a stage in one call and a task in another while claiming one identity.
+- Boundary: the child's CODE does not change between the modes - `scope(name, max)`, `setLabel()` and `isObserved()` mean one
+  thing, and `range()` is "the root of this execution's scale" (a stage's root is its portion, already positioned and never
+  reset). A helper that takes the surface (`meshstudio`'s `runOnWorker`) therefore works in both. The mode is visible only
+  where it is DECLARED (the caller's call) and never as a flag the child branches on.
+- Boundary: a stage borrows the message line the way it borrows the share - the framework writes the child's title while it
+  runs and restores the owner's own label when it returns, on every outcome. A stage of a stage still names the host that
+  owns the scale.
+- Boundary: one child at a time (`C11`). The parent awaits its child, and the chain is a stack plus a breadcrumb, so a second
+  live child would be recorded as one nested inside the other; work that runs beside a stage belongs inside it, where it
+  carves its own portions (`base-progress.md` R7).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -110,6 +135,7 @@ notifications.
 | F5 | Cancellation | `ProgressIndicator`'s external cancel token, shared | landed |
 | F6 | Background hosts and the badge | a host outside the foreground stack runs in parallel; the presenter shows `Background N` | landed (no command consumer yet) |
 | F7 | The task list | every live host as a row (title, stage, progress, role, cancel), opened by `show_tasks` and the badge | landed |
+| F8 | A nested child as a task or a stage | `executeChild(name, args)` = own scale; `executeChild(name, args, portion)` = a share of the caller's scale, no host, continuous bar | landed |
 
 ### 3.1.1 F1 The foreground stack
 
@@ -169,6 +195,14 @@ notifications.
 - **Acceptance** (`T6`, `T7`, `T8`).
 - **Caveat** (`N5`).
 
+### 3.1.8 F8 A nested child as a task or a stage
+
+- **Behaviour**: `executeChild(name, args)` runs the child as a separate task - its own host, its own scale, a row and a badge count, and a jump at the stage boundary. `executeChild(name, args, portion)` runs it as a stage of the caller: the caller carves `portion` with `next(share)` from its own scope, the child reports inside it through the same `scope(name, max)` / `setLabel()` calls, and no host is created - so the bar stays one continuous percentage and the registry never lists the stage.
+- **Constraints** (`C11`, `C7`): the child's role, target and cancellation are its chain's; a default-constructed portion means \"unobserved\".
+- **Requirements** (`R8`): the portion is consumed exactly once and never outlives the frame that carved it.
+- **Acceptance** (`T10`).
+- **Caveat** (`N7`): the caller must carve the portion and await the call immediately - a report in between is ordered after the share.
+
 ## 4. Public Interface
 
 ### 4.1 The registry and the execution surface
@@ -176,6 +210,7 @@ notifications.
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `foregroundHost()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the host that drives the bar (`foregroundHost()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots. A command asks its execution, not this query |
+| `CommandExecutionContext::executeChild(name, args)` / `(name, args, portion)` | the child is a TASK / a STAGE of the caller (`2.8`) | a task owns a host and appears in the badge and the list; a stage owns nothing, reports inside `portion` and never reaches the registry |
 | `CommandExecutionContext::progress()` / `OperationProgress` | the progress surface of ONE execution: `range()`, `scope()`, `setLabel()`; inert when the command is not `LongRunning` | the command-facing half of the host. It borrows the manager's host, so it cannot promote the host; a background task reports here and the bar never reads it |
 | `currentView()` / `View` | the foreground chain and every active host from ONE lock acquisition, plus `backgroundCount()` | the one read a presenter that needs the chain AND the background split takes; `foregroundSnapshots()` / `activeSnapshots()` stay as single-list conveniences |
 | `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`; `activeSnapshots()` is the whole-registry view, in registration order |
@@ -219,6 +254,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | C8 | A host is registered by whoever runs the operation; the registry does not decide which command may run or which may run as background (the command gate does). |
 | C9 | A row's cancel requests a stop on its host's shared source; nested foreground hosts share the chain's source, so cancelling one row stops the operation. |
 | C10 | The bar is a delayed indicator (400 ms show / 300 ms hide); the task list is exact. Neither is authoritative for admission. |
+| C11 | One child at a time: a second `executeChild` while one has not returned is refused with `Failed`. A stage child creates no host, so it cannot join the foreground stack, drive the bar or be listed. |
 
 ### 5.2 Requirements (R#)
 
@@ -231,6 +267,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | R5 | After `stop()` returns there is no further output. |
 | R6 | The badge count is `currentView().backgroundCount()` (active minus the foreground chain from the same read); a background host never affects the main bar. |
 | R7 | The task list shows every live host, live only, and its rows come from value snapshots - never from a widget-tree walk or a pointer sampled from the registry. |
+| R8 | A stage's portion is consumed exactly once and is carved from a scope that outlives the child's frame; the child is awaited in that frame. |
 
 ### 5.3 Invariants (N#)
 
@@ -241,6 +278,8 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | N3 | The startup phase shares the same foreground-stack semantics as an ordinary command. |
 | N4 | One foreground slot per process; the stack is depth, not occupancy. |
 | N5 | `position == 0` means "no progress reported yet" (the bar shows busy); the task list and the bar read the same rule from the live position, so a host that starts a new scale is busy again. |
+| N6 | A stage owns no host: it cannot join the foreground stack, appear in the badge or the task list, or be cancelled separately from its operation. |
+| N7 | A stage's portion is a step of its owner's scale, so reporting after the carve and before the await orders that report after the share. |
 
 ## 6. Caveats and Traps
 
@@ -287,6 +326,13 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 - How to detect it: run a non-document `LongRunning` command beside a document `LongRunning` one (the meshstudio `open_mesh` beside `simplify` is the reachable case); the bar jumps or reaches 100 % before the foreground command finished.
 - How to prevent it: report through `CommandExecutionContext::progress()`. The context hands the execution's own host as an inert-capable `OperationProgress`; the manager never gives a command the bar's host, and `foregroundHost()` stays a presentation/embedder query. The background-progress witness in `test_gui` pins it.
 
+### 6.8 A stage that is started as a task (or the reverse)
+
+- How it fails: a parent wants one continuous bar but calls `executeChild(name, args)`, so the child owns its scale and the bar falls back to 0 % for its duration; or a parent wants a separate visible task but passes a portion, so the work happens with no row in the list and nobody can cancel it on its own. Both read as a framework defect while the call site is the one that answered wrong.
+- How to detect it: the bar jumps back at a child boundary while the parent is expected to own the operation; or a background chain's child leaves a task the list never shows.
+- How to prevent it: choose the overload by what the child IS - part of the caller's work (a stage, `portion`) or a job of its own (a task, no portion) - and say so in the command's own documentation.
+- How it also fails: the parent carves the portion, reports something, and then awaits the child - the bar advances past the share and then back. Carve and await in one sequence (`N7`).
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -298,6 +344,8 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | D5 | A per-task popup instead of a dock panel for the task list | No id, no single instance and it floats over the view it must not block; the shell already owns a dock manager (`G6`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D6 | Finished-task history in the list now | No consumer, and it drags the result vocabulary (`CommandResult::data()`) into a progress presenter (`G8`) | `../backlog/appfw-progress.md` |
 | D7 | A command-level background mark | The role is dynamic - the same command takes the slot when it is free - so a static mark lies (`G4`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D8 | One `ProgressHost` handed from parent to child and back | The position belongs to the stage (`G14`); the hand-over needs a save/restore protocol and a parent reporting during the child is a race the type cannot prevent (`G4`, `G10`) | `ADR-2026-12-06-a-nested-child-is-a-task-or-a-stage.md` |
+| D9 | A global "nesting mode" switch or a per-command flag | One percentage with two meanings inside one operation (`G1`) | `ADR-2026-12-06-a-nested-child-is-a-task-or-a-stage.md` |
 
 ## 8. Tests and Acceptance
 
@@ -312,6 +360,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | T7 | `show_tasks` opens the shell's task list and stays usable while a foreground task runs | not automated for the same reason; the requirement that it stays usable is the no-document-target half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (`test_gui`) |
 | T8 | the bar's delay and the list's exactness: a short task never shows the bar but appears in the list | not automated (the list); the bar's delay is `ProgressPresenterTest.ShowsBarForActiveHostAndHidesAfter` |
 | T9 | the bar's message names each foreground host by stage -> title -> ellipsis, and the show delay is owned by the operation (a nested takeover keeps the deadline) | `ProgressPresenterTest.NamesANestedHostByItsTitleUntilItReportsAStage`, `ProgressPresenterTest.ANestedHostDoesNotRestartTheShowDelay` |
+| T10 | a stage child reports into the caller's scale and creates no host; a background chain's stage never touches the bar; a second child is refused; an empty portion runs the child unobserved | `CommandManager_AStageChildReportsIntoItsParentsScale`, `CommandManager_AStageChildOfABackgroundChainNeverTouchesTheBar`, `CommandManager_ASecondChildIsRefusedWhileOneRuns`, `CommandManager_AnEmptyPortionRunsTheChildUnobserved` (`test_gui`) |
 
 ## 9. Status and Evolution
 
@@ -333,7 +382,7 @@ task list's history, the badge-click-to-row jump and elapsed time are `../backlo
 
 `label()` returns by value now; `ConsoleProgressOptions::interval` means the minimum line spacing now.
 
-21u adds `CommandExecutionContext::progress()` (appended after `executeChild(name, args)`), so every `CommandExecutionContext` implementation is rebuilt. A command that reported through `ProgressHost::current()` must report through `context->progress()` instead; the returned `OperationProgress` is inert when the command is not `LongRunning`. `ProgressHost::current()` is renamed `foregroundHost()` (source-only): it names the host that drives the bar, never the execution's own host. 22u renames the admission side: `CommandContext` → `CommandAvailabilityContext` (with its export annotation), `context()` → `admission()`, `documentType()` → `documentTypeId()`; see `appfw-plugin-system.md` 9.3.
+21u adds `CommandExecutionContext::progress()` (appended after `executeChild(name, args)`), so every `CommandExecutionContext` implementation is rebuilt. A command that reported through `ProgressHost::current()` must report through `context->progress()` instead; the returned `OperationProgress` is inert when the command is not `LongRunning`. `ProgressHost::current()` is renamed `foregroundHost()` (source-only): it names the host that drives the bar, never the execution's own host. 22u renames the admission side: `CommandContext` → `CommandAvailabilityContext` (with its export annotation), `context()` → `admission()`, `documentType()` → `documentTypeId()`; see `appfw-plugin-system.md` 9.3. 23u appends `executeChild(name, args, portion)` (`2.8`): a command that nests another one keeps its meaning - the two-argument overload is still a TASK - and a plugin built against 22u is refused.
 
 ## 10. References
 

@@ -338,3 +338,17 @@ stack.
 - **Docs corrected.** The two test commands still said the child "shares the parent's progress host" and that "the parent
   drives the shared bar"; since B1 every `LongRunning` command owns a host and its own scale, and the child drives the
   bar while it runs.
+
+## 11. Landed (2026-12-06) - F6, as the stage band
+
+F6 ("task" = host vs chain) is closed by giving the CALLER the choice, not by grouping hosts. See
+`../decisions/ADR-2026-12-06-a-nested-child-is-a-task-or-a-stage.md` and `../design/appfw-progress.md` 2.8 / F8 / C11.
+
+- `executeChild(name, args)` stays a **task**; the new `executeChild(name, args, portion)` makes the child a **stage** of
+  the caller: no host, reports inside a `ProgressRange` the caller carved, continuous bar, no row and no badge entry.
+- The child's code is mode-blind; a stage borrows the caller's message line and returns it on every outcome.
+- "One child at a time" is enforced (`C11`), and an empty portion means "run unobserved".
+- Plugin ABI **23u**. Witnesses: the four `CommandManager_AStage*` / `_ASecondChild*` / `_AnEmptyPortion*` cases in
+  `test_gui`.
+- `Snapshot::operationId` was NOT added: with a stage owning no host, "one operation, several tasks" has no consumer
+  (`G8`); it is not in the backlog either, because the trigger would be a UI requirement that does not exist.

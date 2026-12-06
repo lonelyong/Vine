@@ -120,6 +120,13 @@ promotion would be queue semantics, and the queue is rejected (`D7`). The role i
 child of a background task stays off it - otherwise the child would drive the bar and effectively promote a task
 the gate kept in the background.
 
+**A nested child is a task or a stage, and the CALLER declares it** (`appfw-progress.md` 2.8).
+`executeChild(name, args)` makes the child a task: it has its own host, so the rules above apply to it exactly as
+to a top-level run of the same command. `executeChild(name, args, portion)` makes it a stage of the caller: no host is
+created, so nothing about the slot, the stack or the badge changes - the child reports inside a share of the caller's
+scale, and "a background chain's stage never touches the bar" follows from having nothing to promote. One child at a
+time per execution, refused otherwise (`C12`).
+
 **A busy refusal is `NotApplicable`, not `Failed`.** Nothing went wrong and the bound item was greyed for the same
 reason; "not available right now" is the honest status (`appfw-command-binding.md` 2.9), and `executeDetached()`
 already reports `NotApplicable` as a hint instead of an error.
@@ -369,7 +376,7 @@ The system in one table - the four questions a command name can answer, and who 
 | # | Constraint |
 | --- | --- |
 | C1 | The top-level entries turn an exception that escapes the command body or the factory into `Failed`; allocation failure is not modelled (§2.2). |
-| C2 | Nesting depth ≤64; the instance overload refuses `nullptr` and a disabled instance. |
+| C2 | Nesting depth ≤64; the instance overload refuses `nullptr` and a disabled instance. One child at a time: a second `executeChild` while one has not returned is refused with `Failed`. |
 | C3 | `NotApplicable` is not a failure; `succeeded()` is still `Success`. |
 | C4 | A chain's `runs` reaches zero only after the stack is popped and the host destroyed; the wait polls. The entry and every release are one RAII object, constructed after the entry. |
 | C5 | History keeps value snapshots only, never a result payload. |

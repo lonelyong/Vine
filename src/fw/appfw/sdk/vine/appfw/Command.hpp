@@ -656,6 +656,9 @@ class VN_APPFW_API CommandExecutionContext {
      * - The value shape of executeChild(const String&): the child is created through the registry, joins this
      *   execution's chain (sharing its cancellation source) and bypasses the serialization gate exactly like the
      *   name overload.
+     * - **The child is a TASK of its own**: it owns its scale, so while it runs it drives the bar with its own
+     *   0-100 %, and the task list and the badge count it. Use executeChild(name, args, portion) when it is a STAGE of
+     *   this execution instead - one bar, continuous, and no row of its own.
      * - `args` goes through the same validator as every other dispatch: tokens are parsed against the child's
      *   declaration and typed values from CommandArguments::fromValues() are checked against it, so a parent passes
      *   what it computed instead of formatting text the child would have to parse again. The child reads the
@@ -664,12 +667,15 @@ class VN_APPFW_API CommandExecutionContext {
      *   CommandStatus::InvalidArguments instead of asking (C7).
      * - The child appears in executing/executed and in the history under its own name, with the canonical record the
      *   validator produced.
+     * - One child at a time: a call while another child of this execution has not returned is refused with `Failed`,
+     *   because the chain is a stack and the bar is a breadcrumb (two live children would be recorded as one inside the
+     *   other). Work that runs concurrently belongs inside ONE child, which carves its own portions.
      *
      * @param name Registered child command name.
      * @param args Arguments of the child; copied before this call returns, so a temporary is safe.
-     * @return The child's execution outcome; Failed when the name is not registered, when the factory fails, or when
-     *         the chain is already maxChainDepth() commands deep. A child's InvalidArguments reaches the parent
-     *         unchanged.
+     * @return The child's execution outcome; Failed when the name is not registered, when the factory fails, when the
+     *         chain is already maxChainDepth() commands deep, or when a child is already running. A child's
+     *         InvalidArguments reaches the parent unchanged.
      * @note Declared after arguments() on purpose: appending a virtual keeps the slot indices of implementations
      *       compiled against an older header.
      */
@@ -692,9 +698,40 @@ class VN_APPFW_API CommandExecutionContext {
      * @note Declared after executeChild(name, args) on purpose: appending a virtual keeps the slot indices of
      *       implementations compiled against an older header. The value borrows the host for the whole execution.
      *
-     * @return This execution's progress surface; inert when the command is not LongRunning.
+     * @return This execution's progress surface; inert when the command is not LongRunning and it is not a stage.
      */
     virtual OperationProgress progress() const;
+
+    /**
+     * @brief Starts a registered child command as a STAGE of this execution's scale.
+     *
+     * @details
+     * - Same registry, chain, target, cancellation, validation, history and refusal results as
+     *   executeChild(name, args); the ONE difference is the progress surface the child receives.
+     * - **The child is a stage of this operation, not a task**: it gets no host of its own, so it never drives the bar
+     *   with its own 0-100 % and never appears in the task list or the badge. It reports inside @p portion - a share of
+     *   THIS execution's scale - so the bar keeps one meaning ("how much of the operation is done") and never jumps
+     *   back at a stage boundary.
+     * - @p portion is what makes the call a stage: carve it from this execution's own scope with `next(share)`, then
+     *   await the call immediately. `root.next(30)` of a 100-unit scale gives the child `30 %` of the operation.
+     * - The child's title (its `description()`, else its name) names the bar while it runs, and this execution's own
+     *   label is restored when it returns - whatever its outcome. A child that opens its own stages renames the bar
+     *   through them.
+     * - A default-constructed (empty) portion is legal and means "this child runs unobserved": an execution without a
+     *   scale still runs its children, so a parent never branches on whether it is observed.
+     * - The child's code does not change between the two modes: it opens stages with `progress().scope(name, max)` and
+     *   reports steps; only the numbers' destination differs (`OperationProgress`).
+     * - Await the returned task in this frame. The portion belongs to this execution's scale, so a task started here
+     *   and awaited after this execution ends would report into a destroyed scope.
+     *
+     * @param name    Registered child command name.
+     * @param args    Arguments of the child; copied before this call returns.
+     * @param portion Share of this execution's scale the child reports into; consumed. Empty runs it unobserved.
+     * @return The child's execution outcome; same refusals as executeChild(name, args).
+     * @note Declared last on purpose: appending a virtual keeps the slot indices of implementations compiled against an
+     *       older header.
+     */
+    virtual vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args, progress::ProgressRange portion) = 0;
 };
 
 /**

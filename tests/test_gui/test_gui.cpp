@@ -111,6 +111,7 @@
 #include <vine/async/AsyncEvent.hpp>
 #include <vine/async/DetachedTask.hpp>
 #include <vine/async/Sleep.hpp>
+#include <vine/async/When.hpp>
 
 #include <algorithm>
 #include <any>
@@ -696,6 +697,177 @@ class NestedProgressCommand : public vn::appfw::Command {
 };
 
 VN_OBJECT_META_IMPL(NestedProgressCommand, vn::appfw::Command)
+
+/**
+ * @brief The child half of the stage-band witnesses: a command that reports into a share of its caller's scale.
+ *
+ * It is deliberately mode-blind, exactly like a real command: it opens a stage with `progress().scope()` and advances it.
+ * Whether those numbers land on its own bar or inside a portion of its parent's is the CALLER's decision, and the
+ * witnesses below assert both from the outside (host count, positions, labels) rather than from a flag.
+ */
+class StageChildCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    static std::atomic<bool> s_observed;
+    static std::atomic<int>  s_hosts_during;
+    static std::atomic<int>  s_foreground_during;
+    static std::atomic<int>  s_bar_position_during; // current host's indicator * 1000, read while the child runs
+    static vn::String        s_label_during;
+    static vn::String        s_title_during;
+
+    static void reset()
+    {
+        s_observed.store(false);
+        s_hosts_during.store(0);
+        s_foreground_during.store(0);
+        s_bar_position_during.store(0);
+        s_label_during = vn::String{};
+        s_title_during = vn::String{};
+    }
+
+    vn::String name() const override
+    {
+        return u8"stage_child";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"stage child";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None; // a stage reports because it was handed a portion, not because of a flag
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        if (!context) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
+        }
+
+        // Suspends before touching anything, so a witness that starts two children at once really has two live bodies.
+        co_await vn::async::sleepFor(std::chrono::milliseconds(10));
+
+        const vn::appfw::OperationProgress progress = context->progress();
+        s_observed.store(progress.isObserved());
+        s_hosts_during.store(static_cast<int>(vn::appfw::ProgressHost::activeHostCount()));
+        s_foreground_during.store(static_cast<int>(vn::appfw::ProgressHost::currentView().foreground.size()));
+
+        vn::progress::ProgressScope scope = progress.scope(u8"stage child", 10);
+        if (const auto snapshot = vn::appfw::ProgressHost::currentSnapshot(); snapshot.has_value()) {
+            s_label_during = snapshot->label;
+            s_title_during = snapshot->title;
+        }
+
+        scope.next(5);
+        if (auto* const owner = vn::appfw::ProgressHost::foregroundHost(); owner != nullptr) {
+            s_bar_position_during.store(static_cast<int>(owner->indicator().position() * 1000.0 + 0.5));
+        }
+        else {
+            // A background chain has no bar owner in this fixture; record the owner host's own indicator instead.
+            s_bar_position_during.store(-1);
+        }
+
+        scope.next(5);
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+std::atomic<bool> StageChildCommand::s_observed{ false };
+std::atomic<int>  StageChildCommand::s_hosts_during{ 0 };
+std::atomic<int>  StageChildCommand::s_foreground_during{ 0 };
+std::atomic<int>  StageChildCommand::s_bar_position_during{ 0 };
+vn::String        StageChildCommand::s_label_during;
+vn::String        StageChildCommand::s_title_during;
+
+VN_OBJECT_META_IMPL(StageChildCommand, vn::appfw::Command)
+
+/**
+ * @brief The parent half: carves a share of its own scale and runs `stage_child` inside it.
+ *
+ * It reports nothing after the hand-over until the child returns, which is the contract the band rests on: the parent is
+ * suspended while the child runs, so one scale has one writer at a time.
+ */
+class StageParentCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    static vn::String                 s_label_after;
+    static std::atomic<int>           s_position_after_child;
+    static vn::appfw::CommandStatus   s_child_status;
+    static std::atomic<bool>          s_done;
+
+    static void reset()
+    {
+        s_label_after = vn::String{};
+        s_position_after_child.store(0);
+        s_child_status = vn::appfw::CommandStatus::Failed;
+        s_done.store(false);
+    }
+
+    vn::String name() const override
+    {
+        return u8"stage_parent";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"stage parent";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        if (!context) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
+        }
+
+        vn::appfw::OperationProgress progress = context->progress();
+        if (!progress.isObserved()) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
+        }
+
+        progress.setLabel(u8"parent");
+        vn::progress::ProgressScope root = progress.scope(u8"parent", 100);
+
+        // 30 of the 100 units go to the child, which reports inside them: no host, no row, no jump.
+        vn::progress::ProgressRange portion = root.next(30);
+        const auto                  child    = co_await context->executeChild(u8"stage_child", vn::appfw::CommandArguments{}, std::move(portion));
+        s_child_status = child.status();
+
+        if (const auto snapshot = vn::appfw::ProgressHost::currentSnapshot(); snapshot.has_value()) {
+            s_label_after = snapshot->label;
+            s_position_after_child.store(static_cast<int>(snapshot->position * 1000.0 + 0.5));
+        }
+
+        root.next(70);
+        s_done.store(true);
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+vn::String              StageParentCommand::s_label_after{};
+std::atomic<int>        StageParentCommand::s_position_after_child{ 0 };
+vn::appfw::CommandStatus StageParentCommand::s_child_status{ vn::appfw::CommandStatus::Failed };
+std::atomic<bool>       StageParentCommand::s_done{ false };
+
+VN_OBJECT_META_IMPL(StageParentCommand, vn::appfw::Command)
 
 // ---- 功能区"命令状态"用例的夹具：两种文档（一个有视图、一个没有）----
 constexpr const char8_t* kRibbonStateTypeWithView = u8"ribbon_state_with_view";
@@ -5928,6 +6100,188 @@ TEST_F(GuiTest, CommandManager_NestedProgressRunsChild)
     cm->unregisterCommand(name);
 }
 
+/**
+ * @brief A parent that starts TWO children at once: the framework must refuse the second, because a chain is a stack.
+ */
+class TwoChildrenCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    static std::atomic<int> s_finished;
+    static std::atomic<int> s_refused;
+    static vn::String       s_refusal;
+
+    vn::String name() const override
+    {
+        return u8"two_children";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<void> runChild(vn::appfw::CommandExecutionContext* context)
+    {
+        const auto result = co_await context->executeChild(u8"stage_child");
+        if (result.succeeded()) {
+            s_finished.fetch_add(1);
+        }
+        else {
+            s_refused.fetch_add(1);
+            s_refusal = result.message();
+        }
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        if (!context) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
+        }
+        co_await vn::async::whenAll(runChild(context), runChild(context));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+std::atomic<int> TwoChildrenCommand::s_finished{ 0 };
+std::atomic<int> TwoChildrenCommand::s_refused{ 0 };
+vn::String       TwoChildrenCommand::s_refusal{};
+
+VN_OBJECT_META_IMPL(TwoChildrenCommand, vn::appfw::Command)
+
+/**
+ * @brief A parent with no scale of its own that still runs a stage child: the empty portion means "unobserved".
+ */
+class UnobservedStageParentCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    static vn::appfw::CommandStatus s_child_status;
+
+    vn::String name() const override
+    {
+        return u8"unobserved_stage_parent";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None; // no host: progress() is inert
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        if (!context) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
+        }
+        const auto child = co_await context->executeChild(u8"stage_child", vn::appfw::CommandArguments{}, vn::progress::ProgressRange{});
+        s_child_status   = child.status();
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+vn::appfw::CommandStatus UnobservedStageParentCommand::s_child_status{ vn::appfw::CommandStatus::Failed };
+
+VN_OBJECT_META_IMPL(UnobservedStageParentCommand, vn::appfw::Command)
+
+// 阶段子命令：不建自己的宿主，上报到父命令切给它的那一段。宿主数不变、主条位置按份额映射、消息是子命令、
+// 返回后消息还回父命令——一条断言把"阶段不是任务"的四件事全钒住。
+TEST_F(GuiTest, CommandManager_AStageChildReportsIntoItsParentsScale)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    cm->unregisterCommand(u8"stage_child");
+    cm->unregisterCommand(u8"stage_parent");
+    ASSERT_TRUE(cm->registerCommand<StageChildCommand>(u8"stage_child"));
+    ASSERT_TRUE(cm->registerCommand<StageParentCommand>(u8"stage_parent"));
+    StageChildCommand::reset();
+    StageParentCommand::reset();
+
+    const auto result = cm->executeCommandAndWait(u8"stage_parent");
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(StageParentCommand::s_child_status, vn::appfw::CommandStatus::Success);
+
+    // 1. 子命令可上报（父把它接在一段 band 上），但只占了一个宿主：注册表里没有新条目。
+    EXPECT_TRUE(StageChildCommand::s_observed.load()) << "a stage reports; it was handed a portion";
+    EXPECT_EQ(StageChildCommand::s_hosts_during.load(), 1) << "the parent is the only host: a stage creates none";
+    EXPECT_EQ(StageChildCommand::s_foreground_during.load(), 1) << "only the parent drives the bar";
+
+    // 2. 进度映射进父命令的刻度：50 % 的 30 % = 15 %，而不是一条自己从 0 开始的新条。
+    EXPECT_EQ(StageChildCommand::s_bar_position_during.load(), 150) << "half of the 30 % band lands at 15 % of the operation";
+
+    // 3. 消息是当前阶段（子命令的 label），返回后还原父命令自己的 label。
+    EXPECT_EQ(StageChildCommand::s_label_during, vn::String(u8"stage child"));
+    EXPECT_EQ(StageParentCommand::s_label_after, vn::String(u8"parent")) << "the borrowed line comes back";
+    EXPECT_EQ(StageParentCommand::s_position_after_child.load(), 300) << "the band ended at 30 % of the operation";
+
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
+    cm->unregisterCommand(u8"stage_parent");
+    cm->unregisterCommand(u8"stage_child");
+}
+
+// 一次只能有一个子命令：链是栈、条是面包屑，两个活的子命令会被记成“一个套在另一个里”。
+TEST_F(GuiTest, CommandManager_ASecondChildIsRefusedWhileOneRuns)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    cm->unregisterCommand(u8"stage_child");
+    cm->unregisterCommand(u8"two_children");
+    ASSERT_TRUE(cm->registerCommand<StageChildCommand>(u8"stage_child"));
+    ASSERT_TRUE(cm->registerCommand<TwoChildrenCommand>(u8"two_children"));
+    TwoChildrenCommand::s_finished.store(0);
+    TwoChildrenCommand::s_refused.store(0);
+    TwoChildrenCommand::s_refusal = vn::String{};
+
+    const auto result = cm->executeCommandAndWait(u8"two_children");
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success) << "the parent itself succeeds";
+    EXPECT_EQ(TwoChildrenCommand::s_finished.load(), 1) << "exactly one child runs";
+    EXPECT_EQ(TwoChildrenCommand::s_refused.load(), 1) << "the second is refused";
+    EXPECT_EQ(TwoChildrenCommand::s_refusal, vn::String(u8"A child command is already running; await it before starting another")) << "and says why";
+
+    cm->unregisterCommand(u8"two_children");
+    cm->unregisterCommand(u8"stage_child");
+}
+
+// 父命令没有刻度时，空 portion 不报错：子命令照跑，只是不被观察。
+TEST_F(GuiTest, CommandManager_AnEmptyPortionRunsTheChildUnobserved)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    cm->unregisterCommand(u8"stage_child");
+    cm->unregisterCommand(u8"unobserved_stage_parent");
+    ASSERT_TRUE(cm->registerCommand<StageChildCommand>(u8"stage_child"));
+    ASSERT_TRUE(cm->registerCommand<UnobservedStageParentCommand>(u8"unobserved_stage_parent"));
+    StageChildCommand::reset();
+    UnobservedStageParentCommand::s_child_status = vn::appfw::CommandStatus::Failed;
+
+    const auto result = cm->executeCommandAndWait(u8"unobserved_stage_parent");
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(UnobservedStageParentCommand::s_child_status, vn::appfw::CommandStatus::Success) << "the child still runs";
+    EXPECT_FALSE(StageChildCommand::s_observed.load()) << "it just has nothing to report into";
+    EXPECT_EQ(StageChildCommand::s_hosts_during.load(), 0) << "and the framework created no host for it";
+
+    cm->unregisterCommand(u8"unobserved_stage_parent");
+    cm->unregisterCommand(u8"stage_child");
+}
+
 // ── CommandManager：执行链、取消与历史 ──────────────────────────────────────
 
 // 可取消命令：睡眠期间响应取消请求。用 None 标志 ⇒ 不挂进度宿主、不触发串联门，
@@ -7660,6 +8014,53 @@ TEST_F(GuiTest, CommandManager_NonDocumentLongRunningRunsAsBackgroundTask)
 
     cm->unregisterCommand(holder_name);
     cm->unregisterCommand(probe_name);
+    EXPECT_TRUE(app->documentManager()->close(document));
+}
+
+// 后台链里的阶段子命令不碰主条：限制它的不是 presenter 的规则，而是“它没有宿主”这个结构。
+TEST_F(GuiTest, CommandManager_AStageChildOfABackgroundChainNeverTouchesTheBar)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    auto* document = createGateDocument(u8"stage_band_doc");
+    ASSERT_NE(document, nullptr);
+
+    const auto holder_name = vn::String(u8"documentSlotHold");
+    cm->unregisterCommand(holder_name);
+    cm->unregisterCommand(u8"stage_child");
+    cm->unregisterCommand(u8"stage_parent");
+    ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(holder_name));
+    ASSERT_TRUE(cm->registerCommand<StageChildCommand>(u8"stage_child"));
+    ASSERT_TRUE(cm->registerCommand<StageParentCommand>(u8"stage_parent"));
+    StageChildCommand::reset();
+    StageParentCommand::reset();
+
+    // 真正占槽的是文档命令链（嵌入者自建的宿主会被 gate 当作启动宿主，拒绝一切顶层命令）。
+    DocumentSlotHoldCommand::s_release.reset();
+    cm->executeDetached(holder_name, vn::appfw::CommandTarget{ document });
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().size() == 1u; }, 2000));
+
+    // stage_parent 不声明文档目标 + LongRunning ⇒ 被 gate 判为后台任务，它的阶段子命令只在它的刻度里报。
+    cm->executeDetached(u8"stage_parent");
+    ASSERT_TRUE(pumpUntil([] { return StageParentCommand::s_done.load(); }, 4000));
+
+    EXPECT_EQ(StageParentCommand::s_child_status, vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(StageChildCommand::s_observed.load()) << "a background stage still reports into its own chain's scale";
+    EXPECT_EQ(StageChildCommand::s_hosts_during.load(), 2) << "the holder plus the background task; the stage adds none";
+    EXPECT_EQ(StageChildCommand::s_foreground_during.load(), 1) << "the background chain never joins the stack";
+    EXPECT_EQ(StageChildCommand::s_title_during, vn::String(u8"holds the slot on a document"))
+        << "the bar still belongs to the holder while a background stage reports";
+    EXPECT_EQ(StageChildCommand::s_label_during, vn::String{}) << "and the holder never set a stage label the child could overwrite";
+
+    DocumentSlotHoldCommand::s_release.set();
+    ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::activeHostCount() == 0u; }, 4000));
+
+    cm->unregisterCommand(u8"stage_parent");
+    cm->unregisterCommand(u8"stage_child");
+    cm->unregisterCommand(holder_name);
     EXPECT_TRUE(app->documentManager()->close(document));
 }
 

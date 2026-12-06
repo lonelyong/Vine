@@ -19,6 +19,7 @@
 VN_APPFW_NS_BEGIN
 
 class Application;
+class ProgressHost;
 
 /**
  * @brief Event arguments fired when a command starts executing.
@@ -1046,8 +1047,26 @@ class VN_APPFW_API CommandManager {
     /// A top-level scope creates a fresh chain, which becomes the current chain and
     /// faces the serialization gate; a nested scope joins the chain the context passes
     /// in, which also skips the gate.
-    vn::async::Task<CommandResult>
-    executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain> chain, ChainScope scope, const CommandTarget& target, CommandArguments args);
+    ///
+    /// `portion` decides whether the execution OWNS its progress scale or reports into a share of an ancestor's: a
+    /// value means it is a STAGE (no host of its own, `progress_owner` supplies the label line), and `std::nullopt`
+    /// means a task - which gets a host when it is LongRunning.
+    ///
+    /// @param command         Command to run; not null.
+    /// @param chain           Parent chain for a nested run, or an empty pointer for a top-level one.
+    /// @param scope           Whether the run starts a chain or joins its parent's.
+    /// @param target          What the dispatch resolved.
+    /// @param args            Arguments of the run.
+    /// @param portion         Share of an ancestor's scale a stage reports into; `std::nullopt` for a task.
+    /// @param progress_owner  Host whose label names a stage; ignored for a task.
+    /// @return A lazy task yielding the execution outcome.
+    vn::async::Task<CommandResult> executeCommandAsyncImpl(Command*                 command,
+                                                          std::shared_ptr<Chain>   chain,
+                                                          ChainScope               scope,
+                                                          const CommandTarget&     target,
+                                                          CommandArguments         args,
+                                                          std::optional<progress::ProgressRange> portion = std::nullopt,
+                                                          ProgressHost*            progress_owner = nullptr);
 
     /**
      * @brief Runs a registered command by name on a task that owns its own copy of the name and the arguments.
@@ -1112,6 +1131,8 @@ class VN_APPFW_API CommandManager {
      * @param scope          Whether the run starts a chain or joins its parent's.
      * @param target         What the dispatch resolved.
      * @param prompt_missing Whether a missing required parameter may be asked for (text entry only).
+     * @param portion        Share of an ancestor's scale a STAGE child reports into; `std::nullopt` for a task.
+     * @param progress_owner Host whose label names a stage; ignored for a task.
      * @return A lazy task yielding the execution outcome.
      */
     vn::async::Task<CommandResult> executeRegisteredCommand(String            name,
@@ -1119,7 +1140,9 @@ class VN_APPFW_API CommandManager {
                                                            std::shared_ptr<Chain> chain,
                                                            ChainScope        scope,
                                                            CommandTarget     target,
-                                                           bool              prompt_missing);
+                                                           bool              prompt_missing,
+                                                           std::optional<progress::ProgressRange> portion = std::nullopt,
+                                                           ProgressHost*     progress_owner = nullptr);
 
     std::unique_ptr<Impl> d;
 };

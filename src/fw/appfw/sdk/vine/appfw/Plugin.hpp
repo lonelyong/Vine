@@ -144,6 +144,23 @@
  * it presents and asks its area for a frame, so a command never names a control and a headless host can answer the
  * same ability. Every plugin that derives `View3D` is rebuilt; the handshake refuses a binary built against 19u.
  *
+ * 21u: every execution reports through its OWN progress surface. `CommandExecutionContext` gained `progress()`
+ * (appended after `executeChild(name, args)`), returning a narrow `OperationProgress` the manager builds from the host
+ * it created for that frame; `ProgressHost`'s `current()` is renamed `foregroundHost()`, because it names the host that
+ * drives the bar and never "the operation's own". The context vtable grew, so every plugin is rebuilt.
+ *
+ * 22u: the admission value and its accessor are named for what they are. `CommandContext` became
+ * `CommandAvailabilityContext` (now exported - it has an out-of-line method), `documentType()` became
+ * `documentTypeId()`, `makeCommandContext()` became `makeCommandAvailabilityContext()`, and
+ * `CommandExecutionContext`'s `context()` became `admission()`, returning the exact value the gate evaluated. A source
+ * break with an unchanged vtable: a plugin compiled against 21u is refused.
+ *
+ * 23u: a nested child is a task or a stage of its parent. `CommandExecutionContext` gained
+ * `executeChild(name, args, portion)` (appended last): the child reports inside a share of the CALLER's scale, so it
+ * owns no progress host, the bar stays continuous and the task list never lists it as a task. The two-argument
+ * overload states in its own documentation that its child is a separate task. The context vtable grew, so every plugin
+ * is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -153,7 +170,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 22u
+#define VN_APPFW_PLUGIN_ABI_VERSION 23u
 
 VN_APPFW_NS_BEGIN
 

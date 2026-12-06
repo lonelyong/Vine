@@ -2182,13 +2182,25 @@ void CommandManager::Impl::setDisabledPreference(const String& name, bool disabl
  */
 class CommandManager::Context : public CommandExecutionContext {
   public:
+    /**
+     * @brief Builds the context of one execution frame.
+     *
+     * @param manager        Owner of the registry and the gate.
+     * @param chain          Chain this frame joined.
+     * @param admission      Facts the gate evaluated.
+     * @param args           Arguments of this execution.
+     * @param progress_host  Host this execution reports into: its own for a task, the ancestor's for a stage.
+     * @param portion        Portion of that host's scale a STAGE reports into; nullptr when this execution owns the
+     *                       whole scale.
+     */
     Context(CommandManager* manager, std::shared_ptr<Chain> chain, const CommandAvailabilityContext& admission,
-            const CommandArguments& args, ProgressHost* progress_host)
+            const CommandArguments& args, ProgressHost* progress_host, progress::ProgressRange* portion)
       : manager_(manager)
       , chain_(std::move(chain))
       , admission_(admission)
       , arguments_(args)
       , progress_host_(progress_host)
+      , portion_(portion)
     {}
 
     Application* application() const override
@@ -2208,6 +2220,11 @@ class CommandManager::Context : public CommandExecutionContext {
 
     vn::async::Task<CommandResult> executeChild(const String& name) override
     {
+        if (const auto refusal = startChild(); refusal.has_value()) {
+            co_return failedResult(*refusal);
+        }
+        ChildGuard child_guard{ &child_running_ };
+
         // Bound the nesting so a command that calls itself can only exhaust the
         // chain's budget, not the process's coroutine frames.
         if (refuseWhenNestedTooDeep(name)) {
@@ -2223,6 +2240,11 @@ class CommandManager::Context : public CommandExecutionContext {
 
     vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args) override
     {
+        if (const auto refusal = startChild(); refusal.has_value()) {
+            co_return failedResult(*refusal);
+        }
+        ChildGuard child_guard{ &child_running_ };
+
         // Arguments do not buy more nesting budget: the same guard as the no-argument overload.
         if (refuseWhenNestedTooDeep(name)) {
             co_return failedResult(String(u8"Command nesting is too deep"));
@@ -2235,8 +2257,32 @@ class CommandManager::Context : public CommandExecutionContext {
         co_return co_await manager_->executeRegisteredCommand(String(name), args, chain_, ChainScope::Nested, admission_.target, /*prompt_missing=*/false);
     }
 
+    vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args, progress::ProgressRange portion) override
+    {
+        if (const auto refusal = startChild(); refusal.has_value()) {
+            co_return failedResult(*refusal);
+        }
+        ChildGuard child_guard{ &child_running_ };
+
+        if (refuseWhenNestedTooDeep(name)) {
+            co_return failedResult(String(u8"Command nesting is too deep"));
+        }
+
+        // The stage shape: the same registration, validation and history as the task overload, and ONE difference -
+        // the child reports inside `portion` of THIS execution's scale instead of owning a host. `progress_host_` is
+        // the host the portion belongs to, which is this frame's own host for a task and the inherited one for a stage,
+        // so a stage of a stage still names the line the presenter draws.
+        co_return co_await manager_->executeRegisteredCommand(String(name), args, chain_, ChainScope::Nested, admission_.target,
+                                                              /*prompt_missing=*/false, std::move(portion), progress_host_);
+    }
+
     vn::async::Task<CommandResult> executeChild(std::unique_ptr<Command> command) override
     {
+        if (const auto refusal = startChild(); refusal.has_value()) {
+            co_return failedResult(*refusal);
+        }
+        ChildGuard child_guard{ &child_running_ };
+
         if (command == nullptr) {
             co_return failedResult(String(u8"Command is null"));
         }
@@ -2284,13 +2330,46 @@ class CommandManager::Context : public CommandExecutionContext {
 
     OperationProgress progress() const override
     {
-        // The host this frame created, which is on the foreground stack only when this run claimed the slot. A
-        // background task answers its own registered host, never the one that drives the bar; the narrow surface is
-        // what a command may use, so it cannot promote the host even by mistake.
-        return OperationProgress(progress_host_);
+        // The host this execution reports into, plus the portion when it is a stage. A background task answers its own
+        // registered host, never the one that drives the bar; a stage answers its ancestor's host and only the share it
+        // was given. The narrow surface is what a command may use, so it cannot promote a host even by mistake.
+        return OperationProgress(progress_host_, portion_);
     }
 
   private:
+    /**
+     * @brief Marks a child as running, or answers why a second one is refused.
+     *
+     * @details
+     * - One child at a time is a FACT of the framework, not a convention: the chain is a stack and the bar is a
+     *   breadcrumb, so two live children would be recorded as one nested inside the other, and two bands carved from
+     *   one scale could interleave their reporting with no order. The parent awaits a child anyway, so refusing costs
+     *   nothing a correct command needs; work that runs beside a child belongs inside that child (it carves its own
+     *   portions) or in a task of its own.
+     *
+     * @return The refusal sentence, or nothing when the child may start (the mark is then set).
+     */
+    std::optional<String> startChild()
+    {
+        if (child_running_) {
+            return String(u8"A child command is already running; await it before starting another");
+        }
+        child_running_ = true;
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Clears the "a child is running" mark when the child returns, whatever the outcome.
+     */
+    struct ChildGuard
+    {
+        bool* running;
+        ~ChildGuard()
+        {
+            *running = false;
+        }
+    };
+
     /**
      * @brief Answers whether the chain has no budget for one more child, logging the refusal.
      *
@@ -2321,9 +2400,19 @@ class CommandManager::Context : public CommandExecutionContext {
     // context and the command's execute() call; the context never owns or modifies them.
     const CommandArguments& arguments_;
 
-    // The progress host of this frame, destroyed after the Context (the frame declares it first); null for a
-    // command that is not LongRunning. Borrowed for the context's whole life.
+    // The progress host this execution reports into, destroyed after the Context (the frame declares it first). It is
+    // this frame's own host for a task, and the inherited ancestor's host for a stage; null when the execution has no
+    // scale to report into at all (a command that is not LongRunning and is not a stage). Borrowed for the context's
+    // whole life.
     ProgressHost* progress_host_;
+
+    // The share of progress_host_'s scale a STAGE reports into; null when this execution owns the whole scale. The
+    // cell lives in the frame that carved it (this context's own frame for a nested stage, the ancestor's for a task),
+    // so the surface's one-shot read cannot outlive it.
+    progress::ProgressRange* portion_;
+
+    // true while a child started by this execution has not returned; see startChild().
+    bool child_running_ = false;
 };
 
 CommandManager::CommandManager(Application* app)
@@ -2510,7 +2599,8 @@ std::optional<CommandManager::RegisteredCommandSnapshot> CommandManager::lookupR
 }
 
 vn::async::Task<CommandResult>
-CommandManager::executeRegisteredCommand(String name, CommandArguments args, std::shared_ptr<Chain> chain, ChainScope scope, CommandTarget target, bool prompt_missing)
+CommandManager::executeRegisteredCommand(String name, CommandArguments args, std::shared_ptr<Chain> chain, ChainScope scope, CommandTarget target, bool prompt_missing,
+                                        std::optional<progress::ProgressRange> portion, ProgressHost* progress_owner)
 {
     const std::optional<RegisteredCommandSnapshot> registered = lookupRegisteredCommand(name);
     if (!registered.has_value()) {
@@ -2649,11 +2739,12 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
         co_return failedResult(String(u8"the command factory produced no instance"));
     }
 
-    co_return co_await executeCommandAsyncImpl(command.get(), std::move(chain), scope, target, std::move(canonical));
+    co_return co_await executeCommandAsyncImpl(command.get(), std::move(chain), scope, target, std::move(canonical), std::move(portion), progress_owner);
 }
 
 vn::async::Task<CommandResult>
-CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain> chain, ChainScope scope, const CommandTarget& target, CommandArguments args)
+CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain> chain, ChainScope scope, const CommandTarget& target, CommandArguments args,
+                                        std::optional<progress::ProgressRange> portion, ProgressHost* progress_owner)
 {
     if (!command) {
         co_return failedResult(String(u8"Command is null"));
@@ -2746,18 +2837,21 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
         }
     } chain_guard{ this, d.get(), chain.get(), command, holds_gate, holds_exclusive };
 
-    // Every LongRunning command - top-level or nested - owns its own progress
-    // host, and the host carries the task's identity (the command's description,
-    // or its name when it has none) separately from the stage label it reports
-    // while it runs. A top-level host is pushed onto the foreground stack unless
-    // admit() made this run a background task, and a nested child inherits its
-    // chain's role: only a foreground chain's child pushes (taking over the bar
-    // until it ends), while a background task and its children stay off the stack.
-    // The host is a coroutine-local: it lives for this command's execution and is
-    // destroyed (popping the stack) when the command completes. All hosts in the
-    // chain bind to the same chain-wide cancellation source.
+    // What this frame reports into, decided once here:
+    // - a STAGE (portion holds a value) owns no host at all: it borrows the ancestor's host for the message line and
+    //   reports inside the portion, so the bar keeps one meaning and the registry never lists it as a task;
+    // - a TASK owns its scale: a LongRunning command gets its own host, which carries the task's identity (the
+    //   command's description, or its name when it has none) separately from the stage label it reports while it
+    //   runs. A top-level host is pushed onto the foreground stack unless admit() made this run a background task, and
+    //   a nested child inherits its chain's role: only a foreground chain's child pushes (taking over the bar until it
+    //   ends), while a background task and its children stay off the stack.
+    // The host is a coroutine-local: it lives for this command's execution and is destroyed (popping the stack) when
+    // the command completes. All hosts in the chain bind to the same chain-wide cancellation source.
+    std::optional<progress::ProgressRange>   stage_portion = std::move(portion);
+    const bool                               is_stage      = stage_portion.has_value();
     std::unique_ptr<vn::appfw::ProgressHost> progress_host;
-    if (testFlag(flags, CommandFlags::LongRunning)) {
+    ProgressHost*                            reporting_host = is_stage ? progress_owner : nullptr;
+    if (!is_stage && testFlag(flags, CommandFlags::LongRunning)) {
         String title = command->description();
         if (title.empty()) {
             title = command->name();
@@ -2766,14 +2860,45 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
         if (!admission.background) {
             progress_host->setForeground(true);
         }
+        reporting_host = progress_host.get();
+    }
+
+    // A stage BORROWS the message line the way it borrows the share: while it runs the bar names it (its description,
+    // else its name), and the owner's own label comes back when this frame ends - on success, failure or cancellation,
+    // which is why it is a guard and not a trailing statement. The owner belongs to an ancestor frame that is suspended
+    // on this one, so it outlives the guard.
+    struct StageLabelGuard {
+        ProgressHost* const owner;
+        String              saved;
+
+        explicit StageLabelGuard(ProgressHost* host)
+          : owner(host)
+          , saved(host != nullptr ? host->label() : String{})
+        {}
+
+        ~StageLabelGuard()
+        {
+            if (owner != nullptr) {
+                owner->setLabel(saved);
+            }
+        }
+    } stage_label{ is_stage ? reporting_host : nullptr };
+
+    if (stage_label.owner != nullptr) {
+        String title = command->description();
+        if (title.empty()) {
+            title = command->name();
+        }
+        stage_label.owner->setLabel(title);
     }
 
     VN_LOGI("Executing command: {}", toUtf8View(command->name()));
 
     // The chain exists from here on (admit() above created it), so the context can hold it. The context also carries
     // the admission value the gate just evaluated, so a command body reading admission() sees exactly those facts; the
-    // progress host is the one this frame created, which keeps a background task off the bar's host.
-    Context context(this, chain, command_context, args, progress_host.get());
+    // progress host is the one this frame reports into, which keeps a background task off the bar's host and gives a
+    // stage only the share it was handed.
+    Context context(this, chain, command_context, args, reporting_host, is_stage ? &*stage_portion : nullptr);
 
     // Undoable commands notify the document to snapshot its state first. The
     // handler is taken under the lock and called outside it: it is user code from
