@@ -122,13 +122,19 @@ struct ModelBounds {
  * - Scaling is DISABLED on purpose: an operation moves or transforms a model's geometry, so it must not
  *   change the coordinates the source stated. `ScaleMode::Auto` (the loader's default, built for robot
  *   packages) would rewrite a model's units as a side effect.
+ * - The content cache is OFF, and that is a correctness rule before it is a cost one: a cache hit answers the very
+ *   object an earlier read answered, and the document MUTATES the model it holds in place (`simplify`,
+ *   `generate_normals`), so a shared loader would hand a later open or reload the edited model under the original
+ *   file's key. Turning it off also skips the content fingerprint, which would otherwise read the whole file a
+ *   second time before the parser runs (`meshstudio.md` 2.18).
  *
- * @return Options with scaling disabled.
+ * @return Options with scaling disabled and no content cache.
  */
 inline vn::meshio::MeshLoader::Options loadOptions()
 {
     vn::meshio::MeshLoader::Options options;
-    options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+    options.scale_mode    = vn::meshio::MeshLoader::ScaleMode::Disabled;
+    options.content_cache = false;
     return options;
 }
 

@@ -32,6 +32,10 @@ VN_MESHIO_NS_BEGIN
  *   supportedExtensions() can never offer something the loader would refuse.
  * - Results are cached by content fingerprint, so loading the same file again reuses what was built before. The
  *   options belong to the INSTANCE, so two scaling policies are two loaders rather than one cache keyed twice.
+ * - A cache hit answers the VERY OBJECT an earlier read answered - it does not copy. The cache is therefore for a
+ *   caller that keeps one loader and treats a loaded model as immutable; a caller that edits what it loads (a
+ *   document that simplifies its own model) turns it off with `Options::content_cache`, which also skips the
+ *   fingerprint and makes the read ONE pass over the file instead of two.
  *
  * @warning
  * - The cache is not thread-safe: one loader instance must not be used from two threads at the same time.
@@ -84,6 +88,19 @@ class VN_MESHIO_API MeshLoader {
         double custom_scale_factor{ 1.0 };
 
         /**
+         * @brief Whether the loader keeps built results in its content-keyed cache.
+         *
+         * @details
+         * - ON (the default): a second read of the same content answers the object the first read built. That object
+         *   belongs to the caller, so a hit hands the same mutable model out again - which is wrong for a caller
+         *   that edits what it loads, because the edit would travel to the next hit under the original file's key.
+         * - OFF: the loader computes no fingerprint and keeps nothing, so every call builds a fresh model and the
+         *   file is read ONCE instead of twice (the fingerprint is a full pass of its own, before the parser runs).
+         *   meshstudio's opener turns it off for exactly that reason (`meshstudio.md` 2.18).
+         */
+        bool content_cache{ true };
+
+        /**
          * @brief Compares two option sets for equality.
          *
          * @param rhs The option set to compare with.
@@ -91,7 +108,8 @@ class VN_MESHIO_API MeshLoader {
          */
         bool operator==(const Options& rhs) const noexcept
         {
-            return scale_mode == rhs.scale_mode && auto_scale_output_unit == rhs.auto_scale_output_unit && custom_scale_factor == rhs.custom_scale_factor;
+            return scale_mode == rhs.scale_mode && auto_scale_output_unit == rhs.auto_scale_output_unit && custom_scale_factor == rhs.custom_scale_factor &&
+                   content_cache == rhs.content_cache;
         }
     };
 
@@ -162,7 +180,8 @@ class VN_MESHIO_API MeshLoader {
      *   and the .mtl beside it), which a memory image cannot do.
      * - The result is cached by CONTENT, so an edited file is parsed again and an unchanged one is not. A cache HIT
      *   reads nothing, so it reports @p portion as complete at once - the bar jumps to that segment's end, which is
-     *   the honest answer for work that did not happen.
+     *   the honest answer for work that did not happen. A loader with `Options::content_cache` off has no hit to
+     *   report: it builds a fresh model per call and reads the file once (`meshstudio.md` 2.18).
      * - The read is reported BYTE-level: an assimp IO proxy counts the bytes read against the main file's size.
      *   assimp interleaves reading and parsing, so the split between the two is a stated share (`kReadShare`), not a
      *   measurement.

@@ -358,6 +358,23 @@ the headless `convert` chain - run the same operations.**
   algorithm owns the worker stage and `commitChange()` - which rebuilds the view's scene - runs under the install
   stage, so a command that hops never closes its scale before the application-thread half is done.
 
+### 2.18 The viewer reads without a content cache, and reads once
+
+- **What**: `kit::loadOptions()` sets `MeshLoader::Options::content_cache` to false, so every open, reload and
+  file-payload read builds a fresh model. A loader with the cache off also skips the content fingerprint, so a file
+  is read once per open instead of twice.
+- **Why**: `G1`, `G4`, `G10`. A cache hit answers the very object an earlier read answered - meshio states it and
+  `ModelLoadTest.KeepsEveryPartAndItsMaterial` pins it - and the document MUTATES the model it holds in place
+  (`simplify` and `generate_normals` rewrite its arrays). A loader kept across opens would therefore hand a later
+  open or reload the edited model under the original file's key, so `reload_document` would silently stop undoing
+  edits; `meshstudio-reload.md` 2.2 already rejects an in-memory pristine copy for the same reason. The second cost
+  is the fingerprint itself: it is a full pass over the file taken before the parser starts, so an open paid two
+  reads and the bar sat at zero through the first one.
+- **Boundary**: meshio keeps the cache ON by default for a caller that keeps one loader and treats a loaded model as
+  immutable (tests, batch tools). The product states its choice in ONE place (`loadOptions()`), so no command or
+  opener picks a policy of its own, and a cache that could hand out a model without aliasing (a parsed-scene cache)
+  would change that one line rather than the chain.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -586,7 +603,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `formatNames` | one name per writable format, from meshio | the `--format` choices |
 | `formatFromName` | name -> `MeshFormat`, `Unknown` when absent | the inverse of `formatName` |
 | `pathText` | path -> `vn::String` in the platform's local encoding | the diagnostic text an operation result carries |
-| `loadOptions` | loader options with scaling disabled | a read never rescales |
+| `loadOptions` | loader options with scaling disabled and the content cache off | a read never rescales, and it answers a model of its own (`2.18`) |
 
 ### 4.2 Commands
 
@@ -740,6 +757,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `N12` A command's install stage is a band of its scale, not a measurement: its share (what is left after
   `kWorkerStageShare`) is an estimate, and while it runs the application thread is busy, so the bar holds its
   position instead of animating. 100 % still means the picture exists, never merely that the parse finished.
+- `N13` A read answers a model of its own: the product's loader keeps no content cache (`2.18`), so two opens of one
+  file are two models and an edit to either cannot reach the other. Object identity is not a handle to the file's
+  content, and a cache hit's aliasing is meshio's contract, not the viewer's.
 
 ## 6. Caveats and Traps
 

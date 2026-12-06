@@ -6,6 +6,10 @@
 - The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **3**: revision 2 was the `OperationContext`
   progress/cancellation seam, revision 3 replaced that context with `vn::progress::ProgressRange` (passed by value,
   consumed by the call; the callee opens its own `ProgressScope`).
+- The product reads UNCACHED: `kit::loadOptions()` sets `MeshLoader::Options::content_cache = false`. A hit answers
+  the same mutable model the document edits in place, so a shared loader would hand a reload the edited model; and
+  with the cache off the content fingerprint is skipped, so an open reads the file once instead of twice
+  (`meshstudio.md` 2.18 / `N13`).
 - The plugin's open chain: `ModelRead.hpp` owns "a file becomes a viewer model" (`readModelFile()` plus the one
   acceptance rule `prepareModelForViewer()`: at least one triangle entry, smooth normals where missing, and the
   `kLoaderShare` 0.9/0.1 split); `MeshFileOpener.hpp` owns the three document doors and re-applies that rule at each,

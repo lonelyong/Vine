@@ -1148,6 +1148,25 @@ TEST_F(MeshOperationsTest, LoadingABinaryStlReportsByteLevelProgress)
     std::cout << '\n';
 }
 
+// The viewer's document mutates the model it holds in place (simplify rewrites its arrays), so the product's read path
+// must not answer an object an earlier read already answered: two reads of one file are two models, and an edit to the
+// first cannot reach the second (meshstudio.md 2.18 / N13).
+TEST_F(MeshOperationsTest, ReadingTheSameFileTwiceAnswersTwoModelsTheEditsCannotShare)
+{
+    const std::filesystem::path input = writeTriangleObj();
+
+    auto first = kit::loadModel(input);
+    ASSERT_TRUE(first.ok());
+    auto model = first.take();
+    ASSERT_NE(model.get(), nullptr);
+    model->setMeshes({}); // the edit a document command performs: it rewrites the document's own arrays
+
+    auto second = kit::loadModel(input);
+    ASSERT_TRUE(second.ok());
+    EXPECT_NE(second.value().get(), model.get()) << "a second read owns a model of its own";
+    ASSERT_FALSE(second.value()->meshes().empty()) << "the first model's edit cannot reach the second";
+}
+
 // A stop requested before the load is answered as Cancelled, not as a broken file and not as a model.
 TEST_F(MeshOperationsTest, CancellingALoadAnswersCancelledAndReturnsNoModel)
 {

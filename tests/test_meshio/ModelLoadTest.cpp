@@ -201,6 +201,26 @@ TEST(ModelLoadTest, KeepsEveryPartAndItsMaterial)
     EXPECT_EQ(again.value().get(), model.get());
 }
 
+TEST(ModelLoadTest, AnUncachedLoaderBuildsAFreshModelEveryRead)
+{
+    const TempDir dir;
+    const auto    obj_path = dir.path() / "parts.obj";
+    writeFile(obj_path, kTwoObjectObj);
+    writeFile(dir.path() / "parts.mtl", kTwoMaterialMtl);
+
+    // The product's reader: the document mutates the model it gets, so a hit must never answer the same object
+    // (`meshstudio.md` 2.18). With the cache off the loader computes no fingerprint either, which is what makes a read
+    // one pass over the file.
+    MeshLoader loader(MeshLoader::Options{ .scale_mode = MeshLoader::ScaleMode::Disabled, .content_cache = false });
+
+    auto first = loader.load(obj_path);
+    ASSERT_TRUE(first);
+    auto second = loader.load(obj_path);
+    ASSERT_TRUE(second);
+    EXPECT_NE(first.value().get(), second.value().get()) << "an uncached read answers a model of its own";
+    EXPECT_EQ(second.value()->meshes().size(), 2u) << "the second read still builds the whole model";
+}
+
 TEST(ModelLoadTest, ReadsPartsFromAStreamButNotTheMaterialLibrary)
 {
     // A stream carries one file, so the material library the OBJ names is out of reach. What the OBJ itself spells out

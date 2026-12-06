@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <optional>
 #include <set>
 #include <span>
@@ -1039,6 +1040,23 @@ std::string formatHintToken(MeshFormat hint)
 }
 
 /**
+ * @brief Whether this process can open @p file_path for reading, without reading a byte.
+ *
+ * @details
+ * - The content fingerprint is the step that turned "the file exists but this process may not read it" into
+ *   IoFailure before the parser ran. A loader with no content cache computes no fingerprint, so this probe keeps that
+ *   answer in the same class instead of letting the parser report the same file as InvalidData.
+ *
+ * @param file_path The file to probe.
+ * @return true when the file opens for reading.
+ */
+bool isReadableFile(const std::filesystem::path& file_path)
+{
+    std::ifstream probe(file_path, std::ios::binary);
+    return static_cast<bool>(probe);
+}
+
+/**
  * @brief Parses a file through the byte-counting IO proxy and the cancellation handler.
  *
  * @details
@@ -1107,19 +1125,26 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(const std::filesy
         return vn::io::IoError::NotFound;
     }
     if (portion.isCancelled()) {
-        return vn::io::IoError::Cancelled; // stopped before the fingerprint could read a byte
+        return vn::io::IoError::Cancelled; // stopped before the file could be opened
     }
 
+    // The content cache is an OPTION: a hit answers the very object the earlier read answered, which is wrong for a
+    // caller that mutates what it loads (see Options::content_cache). With it off the fingerprint is skipped too, so
+    // the file is read once instead of twice.
     vn::crypto::ByteSequenceFingerprint fingerprint;
-    try {
-        fingerprint = vn::crypto::ByteSequenceFingerprint(file_path);
+    if (options_.content_cache) {
+        try {
+            fingerprint = vn::crypto::ByteSequenceFingerprint(file_path);
+        }
+        catch (const std::exception&) {
+            return vn::io::IoError::IoFailure; // a file this process may not read is not geometry either
+        }
+        if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->merged) {
+            return cached.value->merged; // a cache hit reads nothing, so the consumed portion reports its end at once
+        }
     }
-    catch (const std::exception&) {
-        return vn::io::IoError::IoFailure; // a file this process may not read is not geometry either
-    }
-
-    if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->merged) {
-        return cached.value->merged; // a cache hit reads nothing, so the consumed portion reports its end at once
+    else if (!isReadableFile(file_path)) {
+        return vn::io::IoError::IoFailure; // no fingerprint opened the file, so keep "unreadable" an IoFailure
     }
 
     std::error_code       size_ec;
@@ -1149,9 +1174,11 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(const std::filesy
         return vn::io::IoError::Cancelled; // a stop seen while building is not cached as a merged mesh
     }
 
-    auto   cached = cachedValue(cache_.get(fingerprint));
-    cached.merged = mesh;
-    (void)cache_.set(fingerprint, std::move(cached), std::nullopt);
+    if (options_.content_cache) {
+        auto   cached = cachedValue(cache_.get(fingerprint));
+        cached.merged = mesh;
+        (void)cache_.set(fingerprint, std::move(cached), std::nullopt);
+    }
 
     return mesh;
 }
@@ -1187,9 +1214,13 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMergedBytes(std::vector<
     const std::string token = formatHintToken(hint);
 
     // The same content loaded through either entry hashes to the same fingerprint, so it is parsed once and reused.
-    const vn::crypto::ByteSequenceFingerprint fingerprint(std::span<const std::byte>(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size()));
-    if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->merged) {
-        return cached.value->merged; // a cache hit reads nothing, so the consumed portion reports its end at once
+    // A loader with no content cache hashes nothing: its caller mutates what it loads (Options::content_cache).
+    vn::crypto::ByteSequenceFingerprint fingerprint;
+    if (options_.content_cache) {
+        fingerprint = vn::crypto::ByteSequenceFingerprint(std::span<const std::byte>(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size()));
+        if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->merged) {
+            return cached.value->merged; // a cache hit reads nothing, so the consumed portion reports its end at once
+        }
     }
 
     vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
@@ -1214,9 +1245,11 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMergedBytes(std::vector<
         return vn::io::IoError::Cancelled; // a stop seen while building is not cached as a merged mesh
     }
 
-    auto   cached = cachedValue(cache_.get(fingerprint));
-    cached.merged = mesh;
-    (void)cache_.set(fingerprint, std::move(cached), std::nullopt);
+    if (options_.content_cache) {
+        auto   cached = cachedValue(cache_.get(fingerprint));
+        cached.merged = mesh;
+        (void)cache_.set(fingerprint, std::move(cached), std::nullopt);
+    }
 
     return mesh;
 }
@@ -1232,19 +1265,26 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(const std::filesystem:
         return vn::io::IoError::NotFound;
     }
     if (portion.isCancelled()) {
-        return vn::io::IoError::Cancelled; // stopped before the fingerprint could read a byte
+        return vn::io::IoError::Cancelled; // stopped before the file could be opened
     }
 
+    // The content cache is an OPTION: a hit answers the very object the earlier read answered, which is wrong for a
+    // caller that mutates what it loads (see Options::content_cache). With it off the fingerprint is skipped too, so
+    // the file is read once instead of twice.
     vn::crypto::ByteSequenceFingerprint fingerprint;
-    try {
-        fingerprint = vn::crypto::ByteSequenceFingerprint(file_path);
+    if (options_.content_cache) {
+        try {
+            fingerprint = vn::crypto::ByteSequenceFingerprint(file_path);
+        }
+        catch (const std::exception&) {
+            return vn::io::IoError::IoFailure;
+        }
+        if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->model) {
+            return cached.value->model; // a cache hit reads nothing, so the consumed portion reports its end at once
+        }
     }
-    catch (const std::exception&) {
-        return vn::io::IoError::IoFailure;
-    }
-
-    if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->model) {
-        return cached.value->model; // a cache hit reads nothing, so the consumed portion reports its end at once
+    else if (!isReadableFile(file_path)) {
+        return vn::io::IoError::IoFailure; // no fingerprint opened the file, so keep "unreadable" an IoFailure
     }
 
     std::error_code       size_ec;
@@ -1307,9 +1347,13 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::loadBytes(std::vector<unsig
     const std::string token = formatHintToken(hint);
 
     // The same content loaded through either entry hashes to the same fingerprint, so it is parsed once per entry.
-    const vn::crypto::ByteSequenceFingerprint fingerprint(std::span<const std::byte>(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size()));
-    if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->model) {
-        return cached.value->model; // a cache hit reads nothing, so the consumed portion reports its end at once
+    // A loader with no content cache hashes nothing: its caller mutates what it loads (Options::content_cache).
+    vn::crypto::ByteSequenceFingerprint fingerprint;
+    if (options_.content_cache) {
+        fingerprint = vn::crypto::ByteSequenceFingerprint(std::span<const std::byte>(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size()));
+        if (auto cached = cache_.get(fingerprint); cached.ok() && cached.value->model) {
+            return cached.value->model; // a cache hit reads nothing, so the consumed portion reports its end at once
+        }
     }
 
     vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
