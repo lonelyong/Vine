@@ -133,3 +133,11 @@ At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-lim
 - `WorkcellIO` refuses to export an object mounted on an unnamed frame: the XML references the mount frame by name, and
   an empty name would reload the object on the parent's base frame.
   (`WorkcellIOTest.AnUnnamedMountFrameIsRefusedInsteadOfLost`.)
+
+## `Device::setQ` and a fixed joint (2026-12-06)
+
+- A real device chain ends in a 0-dof joint (a flange, a tool plate). `Device::setQ` now skips a joint whose
+  `dofInfos()` is empty: `QState::setup` registers only frames that own values, so writing the 0-dof frame threw
+  `QState::setQ, joint is not registered` and no device carrying a flange could be posed at all.
+- `getQ` already behaved (appending an empty vector is a no-op), so the vector length stays the sum of the dofs.
+- Regression: `WorkcellTest.ADeviceEndingInAFixedJointIsStillPoseable`; found by `RobotStudioTest`'s device-pose case.

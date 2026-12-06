@@ -214,6 +214,12 @@ void Device::setQ(const kinematics::Q& q, kinematics::State& state)
     std::size_t offset = 0;
     for (auto* const joint : joints_) {
         const std::size_t dof = joint->dofInfos().size();
+        if (dof == 0) {
+            // A joint with no dof owns no value in the vector, so there is nothing to write: QState registers only
+            // the frames that carry values, and a fixed joint (a flange, a tool plate) is a frame, not a degree of
+            // freedom. Skipping it is what makes a real chain - which ends in exactly such a joint - poseable.
+            continue;
+        }
         state.qstate(base_frame_.get()).setQ(joint, q.subQ(offset, dof));
         offset += dof;
     }

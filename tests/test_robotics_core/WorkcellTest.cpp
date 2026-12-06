@@ -190,6 +190,41 @@ TEST(WorkcellTest, DeviceGetSetQ)
     EXPECT_THROW(uninitialized.setQ(kinematics::Q{}, state), std::logic_error);
 }
 
+TEST(WorkcellTest, ADeviceEndingInAFixedJointIsStillPoseable)
+{
+    // A real chain ends in a fixed joint (a flange, a tool plate): that frame owns no dof, so it contributes no value
+    // to the joint vector. setQ must not try to write it - QState registers only the frames that carry values - or a
+    // device with a flange could never be posed at all.
+    auto data = makeRobotData();
+
+    auto        flange     = std::make_unique<Link>(u8"flange");
+    Link* const flange_ptr = flange.get();
+    data->links.push_back(std::move(flange));
+
+    auto fixed = std::make_unique<Joint>(FrameType::Fixed);
+    fixed->setName(u8"flange_joint");
+    fixed->setParentLink(data->links[2].get());
+    fixed->setChildLink(flange_ptr);
+    data->joints.push_back(std::move(fixed));
+
+    Workcell cell;
+
+    auto robot = std::make_unique<MotionDevice>(u8"robot");
+    robot->init(std::move(data));
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
+    ASSERT_NE(robot_ptr, nullptr);
+    ASSERT_EQ(robot_ptr->joints().size(), 3u);
+    ASSERT_NE(robot_ptr->kinematics(), nullptr);
+    EXPECT_EQ(robot_ptr->kinematics()->dof(), 2u) << "the fixed joint is not a degree of freedom";
+
+    kinematics::State state;
+    state.setup(cell.worldFrame());
+
+    const kinematics::Q q{ 1.5, -2.0 };
+    robot_ptr->setQ(q, state);
+    EXPECT_EQ(robot_ptr->getQ(state), q);
+}
+
 TEST(WorkcellTest, DeviceDataClone)
 {
     const auto data  = makeRobotData();
