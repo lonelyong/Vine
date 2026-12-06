@@ -305,10 +305,10 @@ the headless `convert` chain - run the same operations.**
 - **What**: `OperationContext` (in `Operation.hpp`, beside `OperationResult`) is the one run-scoped seam between a
   caller that has progress and cancellation and a kit that must not know appfw: a `std::function<void(double)>`
   progress - the operation's completion in [0, 1], monotonic, best-effort - and a `std::stop_token` cancel, polled
-  between work items and never requested by the kit. A `LongRunning` command takes `ProgressHost::current()`, starts
-  its one scale (`beginOperationProgress()`), carves the worker stage and the install stage out of it
-  (`WorkerProgress.hpp`, `2.17`), bridges the fraction and hands `cancelSource().get_token()`; a caller with no host
-  passes an empty context and the algorithm still runs. `Operation::apply(Model&, const OperationContext&)` is the
+  between work items and never requested by the kit. A `LongRunning` command takes the progress surface of its own
+  execution (`CommandExecutionContext::progress()`), starts its one scale (`beginOperationProgress()`), carves the
+  worker stage and the install stage out of it (`WorkerProgress.hpp`, `2.17`), bridges the fraction and hands
+  `context->stopToken()`; a caller with no host gets an inert surface and the algorithm still runs. `Operation::apply(Model&, const OperationContext&)` is the
   overridable and the free functions gain context overloads, the two-argument forms forwarding, so existing callers
   and tests are untouched.
 - **Why**: `G2`, `G5`, `G8` - the kit's boundary is "no `vn::Appfw`, no `vn::Graphics`" (`C8`), so the seam carries

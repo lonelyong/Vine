@@ -40,8 +40,9 @@
   `vn::Exception(INVALID_OPERATION, "only one Application may exist per process")`. Sequential construction after
   the previous instance was destroyed is supported (the test executables do it); the module command queue is kept
   for exactly that case.
-- `Application::isBusy()` reads `ProgressHost::currentSnapshot()`, never the borrowed `current()`: the question is
-  asked by an observer (command admission, on whichever thread) that may outlive the operation it looks at.
+- `Application::isBusy()` reads `ProgressHost::hasForegroundHost()` (the one-bit gate fact), never the borrowed
+  `foregroundHost()` pointer: the question is asked by an observer (command admission, on whichever thread) that
+  may outlive the operation it looks at.
 - `Application::exit()` is safe from any thread; from a worker it is queued, and when no loop is running the request
   is **dropped with a warning** instead of being armed for the loop `run()` is about to start (`loop_running` is
   atomic for exactly that read).
@@ -73,7 +74,9 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **20u** (20u: `gui::View3D` answers `viewer()` + `requestFrame()` instead of
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **21u** (21u: `CommandExecutionContext::progress()` returns the execution's
+  `OperationProgress` surface, so a background task reports into its own host; `ProgressHost::current()` renamed
+  `foregroundHost()`; 20u: `gui::View3D` answers `viewer()` + `requestFrame()` instead of
   `renderControl()`; 19u: `UserIO::readInputAsync` appended, `CommandParameter::require_existing`, `OutputFile` collapsed
   into `File`; 18u: `executeChild` + declared outputs; 17u: console completion; 16u: declared parameters; 15u:
   `PluginInfo::min_framework_version`; 14u: the 3D-area ability; 13u: the view-kind taxonomy removed; 12u:

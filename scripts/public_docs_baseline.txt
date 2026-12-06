@@ -653,9 +653,7 @@ src/fw/appfw/sdk/vine/appfw/gui/RibbonTab.hpp	return|RibbonTab::panelSpacing
 src/fw/appfw/sdk/vine/appfw/gui/RibbonTab.hpp	return|RibbonTab::panelTitleVisible
 src/fw/appfw/sdk/vine/appfw/gui/RibbonTab.hpp	return|RibbonTab::title
 src/fw/appfw/sdk/vine/appfw/gui/StatusBar.hpp	brief|StatusBar::StatusBar
-src/fw/appfw/sdk/vine/appfw/gui/StatusBar.hpp	brief|StatusBar::showMessage
 src/fw/appfw/sdk/vine/appfw/gui/StatusBar.hpp	param|StatusBar::StatusBar/1
-src/fw/appfw/sdk/vine/appfw/gui/StatusBar.hpp	param|StatusBar::showMessage/2
 src/fw/appfw/sdk/vine/appfw/gui/UIElement.hpp	brief|UIElement::impl
 src/fw/appfw/sdk/vine/appfw/gui/UIElement.hpp	brief|UIElement::name
 src/fw/appfw/sdk/vine/appfw/gui/UIElement.hpp	brief|UIElement::setName

@@ -113,8 +113,8 @@ Both halves are read by one `GateState` evaluator (`Impl::gateStateLocked()` / `
 
 **The background role.** A top-level `LongRunning` command admitted while the bar is held runs as a
 background task: the document criterion has already restricted it to no document target, its `ProgressHost` is not
-pushed onto the foreground stack, it does not claim `foreground_busy`, and it is observed through the registry count
-and the task list (`appfw-progress.md` 2.5). When the foreground task ends the background one is NOT promoted:
+pushed onto the foreground stack (the command reaches it through `CommandExecutionContext::progress()`), it does not
+claim `foreground_busy`, and it is observed through the registry count and the task list (`appfw-progress.md` 2.5). When the foreground task ends the background one is NOT promoted:
 promotion would be queue semantics, and the queue is rejected (`D7`). The role is the CHAIN's: a nested
 `LongRunning` child of a foreground chain pushes onto the stack (the slot is per chain root, not per host), while a
 child of a background task stays off it - otherwise the child would drive the bar and effectively promote a task
@@ -148,7 +148,7 @@ that would close it is backlog (`../backlog/appfw-command-manager.md`).
 ### 2.4 Thread safety
 
 - A command's `execute()`, the factory, the snapshot callbacks, the event callbacks and the command's virtual functions all run outside the locks.
-- `ProgressHost::current()` is sampled outside the `mutex`.
+- `ProgressHost::foregroundHost()` is sampled outside the `mutex`.
 - `Signal` itself is a thread-safe snapshot (an immutable table plus an atomic publish); subscribing and firing may run concurrently.
 - The read-modify-write of the disable preference is not atomic (only the UI thread calls it, and `ConfigManager` locks itself), deliberately without a mutex of its own.
 
@@ -209,8 +209,9 @@ The system in one table - the four questions a command name can answer, and who 
   paints and the cancel button cannot be clicked - the progress machinery would exist and stay invisible. It is also
   what makes the document rule meaningful: the worker is the one writer, and every other reader is held off by the
   busy policy.
-- **Boundary**: the framework does not schedule the body. The manager provides the ambient host, the token and the
-  gate; choosing a pool and the hop belongs to the command. The framework cannot detect a body that blocks the
+- **Boundary**: the framework does not schedule the body. The manager provides the host, the token and the gate,
+  and hands the host's reporting surface to the execution as `CommandExecutionContext::progress()`; choosing a pool
+  and the hop belongs to the command. The framework cannot detect a body that blocks the
   application thread; the acceptance test is that the bar advances while the command runs.
 
 ## 3. Features
@@ -357,6 +358,7 @@ The system in one table - the four questions a command name can answer, and who 
 | `flags()` / `name()` / `group()` | metadata | called outside the locks |
 | `requirements()` / `effectiveRequirements()` / `availability(context)` | the declared facts and the answer | the default availability evaluates the effective requirements |
 | `context()` / `target()` / `arguments()` | this execution's facts, target and tokens | immutable / borrowed for the frame |
+| `progress()` / `OperationProgress` | the progress surface of THIS execution: `range()`, `scope()`, `setLabel()` | inert for a non-`LongRunning` command; a background task reports into its own host and the bar never reads it |
 | `executeChild(name)` / `executeChild(unique_ptr<Command>)` | nesting | joins the parent chain |
 | `stopToken()` / `isCancelled()` | cancellation | stopped, never replaced |
 

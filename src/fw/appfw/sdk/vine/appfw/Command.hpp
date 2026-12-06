@@ -15,6 +15,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/HostProfile.hpp>
+#include <vine/appfw/OperationProgress.hpp>
 #include <vine/async/Task.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -80,9 +81,10 @@ enum class CommandFlags : std::uint32_t
     /**
      * @brief May run for a long time; gets a progress host and a place in the task view.
      *
-     * A top-level LongRunning command creates an ambient ProgressHost so the command can report progress through
-     * ProgressScope without wiring any UI, and the run appears in the task list (and in the status bar while it owns
-     * the bar), identified there by description().
+     * A top-level LongRunning command creates an ambient ProgressHost and hands the command its progress surface
+     * through CommandExecutionContext::progress(), so the command can report through ProgressScope without wiring any UI;
+     * the run appears in the task list (and in the status bar while it owns the bar), identified there by
+     * description().
      *
      * The flag makes the run ELIGIBLE for the one foreground slot; admission decides the role:
      * - admitted while nothing else holds the bar: it claims the slot, its host is on the foreground stack and
@@ -554,8 +556,10 @@ class VN_APPFW_API CommandExecutionContext {
      * (sharing its cancellation source, so cancelCurrent() stops parent and
      * child together), and bypasses the serialization gate so it may run
      * inside a LongRunning parent. Every LongRunning command owns its own
-     * ProgressHost, so a child takes over the progress bar for its own duration
-     * and the parent's host is current again afterwards.
+     * ProgressHost, reached through CommandExecutionContext::progress(). A
+     * foreground chain's child pushes onto the bar for its own duration and the
+     * parent's host drives it again afterwards; a background chain's child stays
+     * off the bar with its parent.
      * Use this — not
      * application()->commandManager()->executeCommandAndWait() — to start a nested
      * command: the manager cannot tell a nested call from a new top-level one
@@ -665,6 +669,27 @@ class VN_APPFW_API CommandExecutionContext {
      *       compiled against an older header.
      */
     virtual vn::async::Task<CommandResult> executeChild(const String& name, const CommandArguments& args) = 0;
+
+    /**
+     * @brief Returns the progress-reporting surface of THIS execution.
+     *
+     * @details
+     * - The CommandManager creates one ProgressHost for every LongRunning command and returns it here as the narrow
+     *   surface a command may use (`range()`, `scope()`, `setLabel()`). A command never reads
+     *   ProgressHost::foregroundHost(): that names the host that drives the bar, while this value names the host of
+     *   this execution.
+     * - The surface is inert for a command that is not LongRunning (see OperationProgress), so a command keeps one
+     *   code path and cannot borrow another operation's host.
+     * - The host is on the foreground stack only when this run owns the bar. A background task - a non-document
+     *   LongRunning command admitted while the slot is held - gets a registered host that the bar never reads, so its
+     *   progress reaches the task list and the badge only.
+     *
+     * @note Declared after executeChild(name, args) on purpose: appending a virtual keeps the slot indices of
+     *       implementations compiled against an older header. The value borrows the host for the whole execution.
+     *
+     * @return This execution's progress surface; inert when the command is not LongRunning.
+     */
+    virtual OperationProgress progress() const;
 };
 
 /**

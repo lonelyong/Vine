@@ -3,7 +3,7 @@
 > **Status**: current
 > **Last verified**: 2026-12-05
 > **Scope**: `ProgressHost`'s ownership, its push model, the one foreground slot with its background role, and the presenters that observe it (status bar, headless console, task list) and their contracts.
-> **Sources**: `ProgressHost.hpp`, `gui/ProgressPresenter.hpp`, `ConsoleProgressReporter.hpp`, the app_shell task list (designed), `tests/test_gui`.
+> **Sources**: `ProgressHost.hpp`, `OperationProgress.hpp`, `Command.hpp`, `gui/ProgressPresenter.hpp`, `ConsoleProgressReporter.hpp`, the app_shell task list (designed), `tests/test_gui`.
 > **Backlog**: `../backlog/appfw-progress.md`
 
 ## 1. Overview
@@ -43,7 +43,7 @@ time there may be no foreground host. The host belongs to appfw because it needs
 - **The presentation layer**: `gui::ProgressPresenter`, `ConsoleProgressReporter`.
 
 The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns ranges and scopes by value, so `vn::Progress` is a **PUBLIC** link dependency of appfw.
-`VN_APPFW_PLUGIN_ABI_VERSION` is currently **20u**.
+`VN_APPFW_PLUGIN_ABI_VERSION` is currently **21u**.
 
 ### 2.2 The push model
 
@@ -69,12 +69,13 @@ notifications.
 ### 2.4 A foreground slot is occupancy; the stack is depth (G1, G4)
 
 - What: one top-level operation at a time drives the main bar. A nested `executeChild()` `LongRunning` child of a FOREGROUND chain pushes onto the same stack (depth, breadcrumb, innermost drives); a child of a background task stays off it with its parent, because the role belongs to the chain. A host outside the stack is a **background host** that runs in parallel and only feeds the badge. "One foreground task" means one slot, not one host.
+- What a command reports into is NOT this stack query: the command manager hands each execution its own host as `CommandExecutionContext::progress()` (an `OperationProgress` surface), so the same code reports into its own host whether it owns the bar or runs beside it. `ProgressHost::foregroundHost()` answers only "which host drives the bar?" and is for presenters, tests and embedders.
 - Why: two top-level tasks driving one bar would have to arbitrate ownership and would make the cancel button ambiguous; nesting is the only "many" the single bar can express, and its order is the command chain's own.
 - Boundary: the registry does not enforce the policy. Which command may take the slot, and which may run as background, is the command gate's rule (`appfw-command-manager.md` 2.3); the registry only reports what is.
 
 ### 2.5 A background host is admitted by the gate, never promoted (G3, G8)
 
-- What: a top-level `LongRunning` command that declares no document target and is admitted while the slot is held gets a background host: it is registered, counted and listed, but it is not pushed onto the foreground stack, does not claim `foreground_busy`, and never drives the main bar - its nested `LongRunning` children included. When the foreground task ends the background one stays background.
+- What: a top-level `LongRunning` command that declares no document target and is admitted while the slot is held gets a background host: it is registered, counted and listed, but it is not pushed onto the foreground stack, does not claim `foreground_busy`, and never drives the main bar - its nested `LongRunning` children included. When the foreground task ends the background one stays background. The command reaches that host through `CommandExecutionContext::progress()`, never through `ProgressHost::foregroundHost()`.
 - Why: promoting it would be queue semantics wearing a bar - the newest finish changes what the user is watching, and the ordering is hidden (`D7` of `appfw-command-manager.md`). A background task is visible where it matters (the badge and the task list) and silent where it would lie (the main bar).
 - Boundary: a background task's work must not share the document (`appfw-command-manager.md` 2.3); the registry cannot check that and the declaration is the contract.
 
@@ -165,11 +166,12 @@ notifications.
 
 ## 4. Public Interface
 
-### 4.1 `ProgressHost`
+### 4.1 The registry and the execution surface
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `current()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the operation's own entry point (`current()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots |
+| `foregroundHost()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the host that drives the bar (`foregroundHost()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots. A command asks its execution, not this query |
+| `CommandExecutionContext::progress()` / `OperationProgress` | the progress surface of ONE execution: `range()`, `scope()`, `setLabel()`; inert when the command is not `LongRunning` | the command-facing half of the host. It borrows the manager's host, so it cannot promote the host; a background task reports here and the bar never reads it |
 | `currentView()` / `View` | the foreground chain and every active host from ONE lock acquisition, plus `backgroundCount()` | the one read a presenter that needs the chain AND the background split takes; `foregroundSnapshots()` / `activeSnapshots()` stay as single-list conveniences |
 | `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`; `activeSnapshots()` is the whole-registry view, in registration order |
 | `changed()` | `Signal<>` | no payload |
@@ -274,6 +276,12 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 - How to detect it: start a background task while a foreground one runs; `currentCommand()` names the newer chain while the stack still holds the older.
 - How to prevent it: the bar and the badge read `ProgressHost` only - one `currentView()` supplies the chain (the bar) and `backgroundCount()` (the badge). The two "foreground" words mean different things and only the registry's one is presentation state.
 
+### 6.7 A command asks the bar for its host
+
+- How it fails: a background command reads `ProgressHost::foregroundHost()` to find "its" host, gets the task that owns the bar, and its `range()`/`setLabel()` reset and rename the bar owner's indicator while its own host stays at zero.
+- How to detect it: run a non-document `LongRunning` command beside a document `LongRunning` one (the meshstudio `open_mesh` beside `simplify` is the reachable case); the bar jumps or reaches 100 % before the foreground command finished.
+- How to prevent it: report through `CommandExecutionContext::progress()`. The context hands the execution's own host as an inert-capable `OperationProgress`; the manager never gives a command the bar's host, and `foregroundHost()` stays a presentation/embedder query. The background-progress witness in `test_gui` pins it.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -319,11 +327,15 @@ task list's history, the badge-click-to-row jump and elapsed time are `../backlo
 
 `label()` returns by value now; `ConsoleProgressOptions::interval` means the minimum line spacing now.
 
+21u adds `CommandExecutionContext::progress()` (appended after `executeChild(name, args)`; the plugin ABI is **21u**), so every `CommandExecutionContext` implementation is rebuilt. A command that reported through `ProgressHost::current()` must report through `context->progress()` instead; the returned `OperationProgress` is inert when the command is not `LongRunning`. `ProgressHost::current()` is renamed `foregroundHost()` (source-only): it names the host that drives the bar, never the execution's own host.
+
 ## 10. References
 
 ### 10.1 Code
 
 - `src/fw/appfw/sdk/vine/appfw/ProgressHost.hpp`
+- `src/fw/appfw/sdk/vine/appfw/OperationProgress.hpp`, `src/fw/appfw/src/OperationProgress.cpp`
+- `src/fw/appfw/sdk/vine/appfw/Command.hpp` (`CommandExecutionContext::progress()`)
 - `src/fw/appfw/sdk/vine/appfw/gui/ProgressPresenter.hpp`
 - `src/fw/appfw/sdk/vine/appfw/ConsoleProgressReporter.hpp`
 - `src/base/progress/**`

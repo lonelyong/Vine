@@ -2,7 +2,7 @@
 
 #include <chrono>
 
-#include <vine/appfw/ProgressHost.hpp>
+#include <vine/appfw/OperationProgress.hpp>
 #include <vine/async/Sleep.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
@@ -48,31 +48,19 @@ vn::async::Task<vn::appfw::CommandResult> TestNestedChildCommand::execute(vn::ap
 
     // 子命令是独立宿主（前台栈顶），上报自己的进度；父命令进度冻结在栈中。
     // 每步 50ms，30 步约 1.5s，足够看清子命令顶替父命令驱动整条进度条。
-    if (auto* host = vn::appfw::ProgressHost::current()) {
-        host->setLabel(u8"子:压缩");
-        vn::progress::ProgressScope scope = host->scope(u8"子:压缩", steps);
-        for (int i = 0; i < steps; ++i) {
-            if (context && context->isCancelled()) {
-                vn::appfw::CommandResult cancelled(vn::appfw::CommandStatus::Cancelled);
-                cancelled.setOutput(u8"steps_completed", vn::appfw::CommandValue(completed));
-                co_return cancelled;
-            }
-            scope.next(1);
-            ++completed;
-            co_await vn::async::sleepFor(std::chrono::milliseconds(50));
+    // An unobserved parent leaves an inert surface: the same loop runs and reports nothing.
+    vn::appfw::OperationProgress progress = context != nullptr ? context->progress() : vn::appfw::OperationProgress{};
+    progress.setLabel(u8"子:压缩");
+    vn::progress::ProgressScope scope = progress.scope(u8"子:压缩", steps);
+    for (int i = 0; i < steps; ++i) {
+        if (context && context->isCancelled()) {
+            vn::appfw::CommandResult cancelled(vn::appfw::CommandStatus::Cancelled);
+            cancelled.setOutput(u8"steps_completed", vn::appfw::CommandValue(completed));
+            co_return cancelled;
         }
-    }
-    else {
-        // 无宿主（父命令非 LongRunning）：仅做耗时 + 取消检查。
-        for (int i = 0; i < steps; ++i) {
-            if (context && context->isCancelled()) {
-                vn::appfw::CommandResult cancelled(vn::appfw::CommandStatus::Cancelled);
-                cancelled.setOutput(u8"steps_completed", vn::appfw::CommandValue(completed));
-                co_return cancelled;
-            }
-            ++completed;
-            co_await vn::async::sleepFor(std::chrono::milliseconds(50));
-        }
+        scope.next(1);
+        ++completed;
+        co_await vn::async::sleepFor(std::chrono::milliseconds(50));
     }
 
     vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);

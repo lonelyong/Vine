@@ -1798,9 +1798,9 @@ struct CommandManager::Impl {
     /// Critical sections here are short: no user code (factory, command, event
     /// handler) runs while it is held. It is also never held together with
     /// Chain::mutex, and never with the progress registry lock behind
-    /// ProgressHost::current() (admit samples it before entering, and the progress
-    /// host is built after leaving): the few sites that need both take them one
-    /// after the other, releasing the first before taking the second.
+    /// ProgressHost::foregroundHost() (admit samples it before entering, and the
+    /// progress host is built after leaving): the few sites that need both take them
+    /// one after the other, releasing the first before taking the second.
     mutable std::mutex mutex;
 
     /// Guards registry, aliases and excluded_attempts.
@@ -2182,11 +2182,13 @@ void CommandManager::Impl::setDisabledPreference(const String& name, bool disabl
  */
 class CommandManager::Context : public CommandExecutionContext {
   public:
-    Context(CommandManager* manager, std::shared_ptr<Chain> chain, const CommandTarget& target, const CommandArguments& args)
+    Context(CommandManager* manager, std::shared_ptr<Chain> chain, const CommandTarget& target, const CommandArguments& args,
+            ProgressHost* progress_host)
       : manager_(manager)
       , chain_(std::move(chain))
       , target_(target)
       , arguments_(args)
+      , progress_host_(progress_host)
     {}
 
     Application* application() const override
@@ -2273,6 +2275,14 @@ class CommandManager::Context : public CommandExecutionContext {
         return arguments_;
     }
 
+    OperationProgress progress() const override
+    {
+        // The host this frame created, which is on the foreground stack only when this run claimed the slot. A
+        // background task answers its own registered host, never the one that drives the bar; the narrow surface is
+        // what a command may use, so it cannot promote the host even by mistake.
+        return OperationProgress(progress_host_);
+    }
+
   private:
     /**
      * @brief Answers whether the chain has no budget for one more child, logging the refusal.
@@ -2302,6 +2312,10 @@ class CommandManager::Context : public CommandExecutionContext {
     // Tokens the dispatch carried. Aliases the execution frame's copy, which outlives this
     // context and the command's execute() call; the context never owns or modifies them.
     const CommandArguments& arguments_;
+
+    // The progress host of this frame, destroyed after the Context (the frame declares it first); null for a
+    // command that is not LongRunning. Borrowed for the context's whole life.
+    ProgressHost* progress_host_;
 };
 
 CommandManager::CommandManager(Application* app)
@@ -2748,8 +2762,9 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
 
     VN_LOGI("Executing command: {}", toUtf8View(command->name()));
 
-    // The chain exists from here on (admit() above created it), so the context can hold it.
-    Context context(this, chain, target, args);
+    // The chain exists from here on (admit() above created it), so the context can hold it; the progress host is
+    // the one this frame created, and handing it here is what keeps a background task off the bar's host.
+    Context context(this, chain, target, args, progress_host.get());
 
     // Undoable commands notify the document to snapshot its state first. The
     // handler is taken under the lock and called outside it: it is user code from

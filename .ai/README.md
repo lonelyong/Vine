@@ -821,6 +821,18 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   `TaskCompletionSource` instead of hopping (design 2.10), a hop is a claim its awaiter withdraws, the completion loops hold
   their state, both `whenAny` spellings refuse an empty list, `retry` stops retrying a cancellation, and the registration-failure
   plumbing is deleted with its false premise.
+- `appfw-progress-2026-12-06-review.md` — the progress round, on the bar's host vs the operation's host, the
+  foreground slot and the background role, and the meshstudio consumer. One P0: a `LongRunning` command admitted as
+  a background task takes the foreground host from `ProgressHost::current()`, resets its indicator and overwrites its
+  label while its own host never receives progress (`open_mesh` beside `simplify` is the reachable trigger); landed
+  as `CommandExecutionContext::progress()` returning the narrow `OperationProgress` surface (plugin ABI 21u) plus a
+  background-progress witness. Five P1s: `current()`
+  documented as the operation's own entry point, the `executeChild` bar claim, the cancel wording vs the chain
+  cancellation unit, the snapshot conveniences routed through `currentView()` and sampling a host twice, and "task" =
+  host vs chain (badge counts hosts, the list has no chain identity). Seven P2s: borrowed-pointer views with no
+  consumer, `isActive` naming, `scope()` label-before-reset, the dead `ProgressScope::name`, per-percent row rewrite,
+  the product's mixed `LongRunning` classification, and the two cancel affordances. Records the batch plan
+  (`B1`-`B3`) and the four questions (`Q1`-`Q4`) to settle before fixing.
 
 ## backlog/ — open work
 

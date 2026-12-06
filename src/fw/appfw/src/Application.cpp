@@ -774,8 +774,8 @@ void Application::exit(int code)
 bool Application::isBusy() const
 {
     // Only the foreground operation blocks new commands; background hosts run in parallel and do not make the
-    // application busy. This is the one-bit question: current() is the operation's borrowed entry point, and
-    // currentSnapshot() would copy the title, label and cancel source just to answer presence.
+    // application busy. This is the one-bit question: foregroundHost() names the bar owner, and currentSnapshot()
+    // would copy the title, label and cancel source just to answer presence.
     return vn::appfw::ProgressHost::hasForegroundHost();
 }
 

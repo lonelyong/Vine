@@ -19,23 +19,23 @@ namespace
 
 TEST(ProgressHostTest, NoHostByDefault)
 {
-    EXPECT_EQ(ProgressHost::current(), nullptr);
+    EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
     EXPECT_FALSE(ProgressHost::isActive());
 }
 
 TEST(ProgressHostTest, HostBecomesActiveAndClears)
 {
-    EXPECT_EQ(ProgressHost::current(), nullptr);
+    EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
     {
         // 默认是后台宿主；提升为前台后 current() 才能看到它。
         ProgressHost host;
-        EXPECT_EQ(ProgressHost::current(), nullptr);
+        EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
         host.setForeground(true);
-        EXPECT_EQ(ProgressHost::current(), &host);
+        EXPECT_EQ(ProgressHost::foregroundHost(), &host);
         EXPECT_TRUE(ProgressHost::isActive());
         EXPECT_TRUE(host.isForeground());
     }
-    EXPECT_EQ(ProgressHost::current(), nullptr);
+    EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
     EXPECT_FALSE(ProgressHost::isActive());
 }
 
@@ -288,16 +288,16 @@ TEST(ProgressHostTest, NestedHostDoesNotClobberForeground)
 {
     ProgressHost outer;
     outer.setForeground(true);
-    EXPECT_EQ(ProgressHost::current(), &outer);
+    EXPECT_EQ(ProgressHost::foregroundHost(), &outer);
     {
         // 嵌套/后台宿主不能抢占前台槽位。
         ProgressHost inner;
-        EXPECT_EQ(ProgressHost::current(), &outer);
+        EXPECT_EQ(ProgressHost::foregroundHost(), &outer);
         EXPECT_FALSE(inner.isForeground());
         EXPECT_TRUE(inner.isActive()); // 内部宿主仍可用（有独立 indicator）
     }
     // 后台宿主销毁不会清掉前台宿主。
-    EXPECT_EQ(ProgressHost::current(), &outer);
+    EXPECT_EQ(ProgressHost::foregroundHost(), &outer);
     EXPECT_TRUE(outer.isForeground());
 }
 
@@ -311,7 +311,7 @@ TEST(ProgressHostTest, ConcurrentHostsCoexist)
     EXPECT_TRUE(fg.isForeground());
     EXPECT_FALSE(bg1.isForeground());
     EXPECT_FALSE(bg2.isForeground());
-    EXPECT_EQ(ProgressHost::current(), &fg);
+    EXPECT_EQ(ProgressHost::foregroundHost(), &fg);
     // 只有 fg 进入前台栈；bg1/bg2 是后台宿主。
     EXPECT_EQ(ProgressHost::foregroundStack().size(), 1u);
 
@@ -327,13 +327,13 @@ TEST(ProgressHostTest, ForegroundStackPushRestoresOnDestroy)
 {
     ProgressHost parent;
     parent.setForeground(true);
-    EXPECT_EQ(ProgressHost::current(), &parent);
+    EXPECT_EQ(ProgressHost::foregroundHost(), &parent);
 
     {
         // 子宿主压栈顶替父宿主。
         ProgressHost child;
         child.setForeground(true);
-        EXPECT_EQ(ProgressHost::current(), &child);
+        EXPECT_EQ(ProgressHost::foregroundHost(), &child);
         EXPECT_TRUE(child.isForeground());
         // 父宿主仍在链内（非后台），只是不再是栈顶。
         EXPECT_TRUE(parent.isForeground());
@@ -347,12 +347,12 @@ TEST(ProgressHostTest, ForegroundStackPushRestoresOnDestroy)
     }
 
     // 子宿主析构 → 自动恢复父宿主为栈顶。
-    EXPECT_EQ(ProgressHost::current(), &parent);
+    EXPECT_EQ(ProgressHost::foregroundHost(), &parent);
     EXPECT_TRUE(parent.isForeground());
 
     // 显式降级：从链中移除。
     parent.setForeground(false);
-    EXPECT_EQ(ProgressHost::current(), nullptr);
+    EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
     EXPECT_FALSE(parent.isForeground());
 }
 
@@ -416,7 +416,7 @@ TEST(ProgressHostTest, ChangedFiresWhenTheLastHostIsGone)
 
     // 宿主析构要发通知，否则呈现者永远停在"还在跑"。
     EXPECT_EQ(events, 3);
-    EXPECT_EQ(ProgressHost::current(), nullptr);
+    EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
 }
 
 TEST(ProgressHostTest, ChangedIsCoalescedToPercentSteps)

@@ -135,7 +135,6 @@
 
 #include <QAction>
 #include <QFileDialog>
-#include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QMetaObject>
@@ -621,25 +620,16 @@ class NestedChildCommand : public vn::appfw::Command {
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
     {
-        // 子命令现在是独立宿主（前台栈顶），可上报自己的进度。
-        if (auto* host = vn::appfw::ProgressHost::current()) {
-            host->setLabel(u8"child");
-            vn::progress::ProgressScope scope = host->scope(u8"child", 20);
-            for (int i = 0; i < 20; ++i) {
-                if (context && context->isCancelled()) {
-                    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
-                }
-                scope.next(1);
-                co_await vn::async::sleepFor(std::chrono::milliseconds(10));
+        // 子命令现在是独立宿主（前台栈顶），可上报自己的进度；无宿主时 surface 惰性，循环照跑。
+        vn::appfw::OperationProgress progress = context != nullptr ? context->progress() : vn::appfw::OperationProgress{};
+        progress.setLabel(u8"child");
+        vn::progress::ProgressScope scope = progress.scope(u8"child", 20);
+        for (int i = 0; i < 20; ++i) {
+            if (context && context->isCancelled()) {
+                co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
             }
-        }
-        else {
-            for (int i = 0; i < 20; ++i) {
-                if (context && context->isCancelled()) {
-                    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
-                }
-                co_await vn::async::sleepFor(std::chrono::milliseconds(10));
-            }
+            scope.next(1);
+            co_await vn::async::sleepFor(std::chrono::milliseconds(10));
         }
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
     }
@@ -674,12 +664,15 @@ class NestedProgressCommand : public vn::appfw::Command {
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
     {
-        auto* host = vn::appfw::ProgressHost::current();
-        if (!host || !context) {
+        if (!context) {
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
         }
-        host->setLabel(u8"parent");
-        vn::progress::ProgressScope root = host->scope(u8"parent", 20);
+        vn::appfw::OperationProgress progress = context->progress();
+        if (!progress.isObserved()) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
+        }
+        progress.setLabel(u8"parent");
+        vn::progress::ProgressScope root = progress.scope(u8"parent", 20);
         for (int i = 0; i < 8; ++i) {
             if (root.isCancelled()) {
                 co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
@@ -4959,7 +4952,7 @@ TEST_F(GuiTest, Application_IsBusyReflectsActiveHost)
         host.setForeground(true); // 只有前台宿主才让应用处于忙态
         EXPECT_TRUE(vn::appfw::ProgressHost::isActive());
         EXPECT_TRUE(app->isBusy());
-        EXPECT_TRUE(vn::appfw::ProgressHost::current() == &host);
+        EXPECT_TRUE(vn::appfw::ProgressHost::foregroundHost() == &host);
     }
     EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
     EXPECT_FALSE(app->isBusy());
@@ -6347,7 +6340,7 @@ class BackgroundProbeCommand : public vn::appfw::Command {
         return vn::appfw::CommandFlags::LongRunning;
     }
 
-    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
     {
         // The registry is the only vantage point that can tell "background" from "foreground": this command's own host
         // is not on the foreground stack, so it is one of the hosts that stay after the stack is subtracted.
@@ -6363,7 +6356,32 @@ class BackgroundProbeCommand : public vn::appfw::Command {
             }
         }
         // The host on the bar is the OTHER task's: its title is the holder's description, never this command's.
-        s_foreground_title = foreground.empty() ? vn::String{} : foreground.back().title;
+        s_foreground_title           = foreground.empty() ? vn::String{} : foreground.back().title;
+        s_foreground_position_before = foreground.empty() ? -1.0 : foreground.back().position;
+        s_foreground_label_before    = foreground.empty() ? vn::String{} : foreground.back().label;
+
+        // THE P0 WITNESS: a background task reports into ITS OWN host. If the execution's surface were the bar's
+        // host, this scope would reset and advance the holder's indicator and overwrite its label.
+        if (context != nullptr) {
+            vn::appfw::OperationProgress progress = context->progress();
+            s_has_own_host                        = progress.isObserved();
+            progress.setLabel(u8"background probe stage");
+            vn::progress::ProgressScope scope = progress.scope(u8"background probe stage", 100);
+            for (int i = 0; i < 50; ++i) {
+                scope.next(1);
+            }
+            // Read the background host's own snapshot while the scope is still open (0.5); closing it completes
+            // the scale to 1.0.
+            for (const auto& snapshot : vn::appfw::ProgressHost::activeSnapshots()) {
+                if (snapshot.title == description()) {
+                    s_own_position = snapshot.position;
+                }
+            }
+        }
+
+        const auto foreground_after  = vn::appfw::ProgressHost::foregroundSnapshots();
+        s_foreground_position_after  = foreground_after.empty() ? -1.0 : foreground_after.back().position;
+        s_foreground_label_after     = foreground_after.empty() ? vn::String{} : foreground_after.back().label;
         ++s_runs;
 
         co_await s_release;
@@ -6380,6 +6398,12 @@ class BackgroundProbeCommand : public vn::appfw::Command {
     inline static int                   s_background_hosts{ 0 };
     inline static vn::String            s_foreground_title;
     inline static int                   s_foreground_after_holder{ -1 };
+    inline static bool                  s_has_own_host{ false };
+    inline static double                s_own_position{ -1.0 };
+    inline static double                s_foreground_position_before{ -1.0 };
+    inline static double                s_foreground_position_after{ -1.0 };
+    inline static vn::String            s_foreground_label_before;
+    inline static vn::String            s_foreground_label_after;
 };
 
 VN_OBJECT_META_IMPL(BackgroundProbeCommand, vn::appfw::Command)
@@ -7546,7 +7570,13 @@ TEST_F(GuiTest, CommandManager_NonDocumentLongRunningRunsAsBackgroundTask)
     BackgroundProbeCommand::s_foreground_at_start = 0;
     BackgroundProbeCommand::s_background_hosts    = 0;
     BackgroundProbeCommand::s_foreground_title.clear();
-    BackgroundProbeCommand::s_foreground_after_holder = -1;
+    BackgroundProbeCommand::s_foreground_after_holder    = -1;
+    BackgroundProbeCommand::s_has_own_host                = false;
+    BackgroundProbeCommand::s_own_position                = -1.0;
+    BackgroundProbeCommand::s_foreground_position_before  = -1.0;
+    BackgroundProbeCommand::s_foreground_position_after   = -1.0;
+    BackgroundProbeCommand::s_foreground_label_before.clear();
+    BackgroundProbeCommand::s_foreground_label_after.clear();
 
     cm->executeDetached(holder_name, vn::appfw::CommandTarget{ document });
     ASSERT_TRUE(pumpUntil([] { return vn::appfw::ProgressHost::foregroundSnapshots().size() == 1u; }, 2000));
@@ -7558,6 +7588,12 @@ TEST_F(GuiTest, CommandManager_NonDocumentLongRunningRunsAsBackgroundTask)
     EXPECT_EQ(BackgroundProbeCommand::s_active_at_start, 2);
     EXPECT_EQ(BackgroundProbeCommand::s_foreground_title, vn::String(u8"holds the slot on a document"))
         << "the bar shows the holder's title (its description), not the background task's";
+    EXPECT_TRUE(BackgroundProbeCommand::s_has_own_host) << "a LongRunning background task is given a host";
+    EXPECT_NEAR(BackgroundProbeCommand::s_own_position, 0.5, 1e-9) << "the probe reports into its own host";
+    EXPECT_DOUBLE_EQ(BackgroundProbeCommand::s_foreground_position_before, BackgroundProbeCommand::s_foreground_position_after)
+        << "a background task never moves the bar owner's indicator";
+    EXPECT_EQ(BackgroundProbeCommand::s_foreground_label_before, BackgroundProbeCommand::s_foreground_label_after)
+        << "a background task never renames the bar owner's stage";
 
     // The holder ends first; the background task keeps running and must NOT be promoted onto the freed bar.
     DocumentSlotHoldCommand::s_release.set();

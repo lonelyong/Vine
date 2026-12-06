@@ -43,13 +43,18 @@ VN_APPFW_NS_BEGIN
  * Position updates are thread-safe, so the operation may report progress from a
  * worker thread while the presenter renders on the main thread.
  *
- * Operations report progress by carving scopes out of the root scale. Prefer
- * the scope() helper, which hides the one-shot ProgressRange entirely:
+ * Operations report progress by carving scopes out of the root scale. A command
+ * reports through the progress surface the framework handed it
+ * (CommandExecutionContext::progress()), and prefers the scope() helper, which
+ * hides the one-shot ProgressRange entirely:
  *
- *     if (auto* host = ProgressHost::current()) {
- *         ProgressScope scope = host->scope(u8"Exporting", count);
- *         for (...) { scope.next(1); ... }
- *     }
+ *     OperationProgress progress = context->progress();   // inert when unobserved
+ *     ProgressScope scope = progress.scope(u8"Exporting", count);
+ *     for (...) { scope.next(1); ... }
+ *
+ * foregroundHost() names a DIFFERENT host: the one that drives the main bar.
+ * A background task's host is registered and listed but is not on that stack, so
+ * a background command that asked foregroundHost() would report into the bar owner.
  */
 class VN_APPFW_API ProgressHost {
   public:
@@ -159,19 +164,19 @@ class VN_APPFW_API ProgressHost {
     ProgressHost& operator=(const ProgressHost&) = delete;
 
     /**
-     * @brief Returns the top of the foreground stack, or nullptr when empty.
+     * @brief Returns the host that drives the main progress bar (the top of the foreground stack), or nullptr.
      *
-     * This is the innermost running LongRunning operation - the one whose progress drives the main bar. Safe to
-     * call from any thread.
+     * This is the innermost running foreground operation. Safe to call from any thread.
      *
-     * @note The pointer is BORROWED: it is alive only while its operation runs, which is why this is the
-     *       operation's own entry point ("my host, while I report"). An observer, which outlives the operation
-     *       it draws, takes currentSnapshot() / foregroundSnapshots() instead; a caller that only asks WHETHER the
-     *       bar is held uses hasForegroundHost().
+     * @note The pointer is BORROWED: it is alive only while its operation runs. An observer, which outlives the
+     *       operation it draws, takes currentSnapshot() / foregroundSnapshots() instead; a caller that only asks
+     *       WHETHER the bar is held uses hasForegroundHost().
+     * @note A COMMAND must not use this to find its own host: a background task is not on this stack, so this query
+     *       would name the task that owns the bar. A command reads CommandExecutionContext::progress() instead.
      *
-     * @return The current foreground host, or nullptr.
+     * @return The host that drives the bar, or nullptr when the stack is empty.
      */
-    static ProgressHost* current();
+    static ProgressHost* foregroundHost();
 
     /**
      * @brief Returns whether a host currently owns the main progress bar.
@@ -180,8 +185,8 @@ class VN_APPFW_API ProgressHost {
      * - This is the one-bit question the command gate asks ("is the bar held?"): true while the foreground stack is
      *   non-empty, whoever put the host there - a LongRunning command, a nested child of a foreground task, or an
      *   embedder around a block of work.
-     * - Use it instead of testing current() when no pointer is needed: current() is the operation's own entry point,
-     *   and a caller that only asks whether the bar is held would otherwise borrow a pointer it must not keep.
+     * - Use it instead of testing foregroundHost() when no pointer is needed: that query names the bar owner, and a
+     *   caller that only asks whether the bar is held would otherwise borrow a pointer it must not keep.
      *
      * @return true when the foreground stack is non-empty.
      */
@@ -200,8 +205,8 @@ class VN_APPFW_API ProgressHost {
      * @brief Returns a value snapshot of the foreground host, or nothing when the stack is empty.
      *
      * This is how an OBSERVER reads the foreground state: the copy is taken under the registry lock, so it is
-     * safe while the operation destroys its host on another thread. current() stays the operation's own entry
-     * point (its host is alive exactly while it runs) and the identity a test asserts on.
+     * safe while the operation destroys its host on another thread. foregroundHost() is the borrowed identity a
+     * test asserts on; currentSnapshot() is the value an observer draws.
      *
      * @return The foreground snapshot, or std::nullopt when nothing is on the stack.
      */

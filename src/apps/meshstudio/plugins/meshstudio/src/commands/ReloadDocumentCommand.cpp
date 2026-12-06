@@ -6,7 +6,7 @@
 
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
-#include <vine/appfw/ProgressHost.hpp>
+#include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/logging/Log.hpp>
 
@@ -76,17 +76,17 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     const vn::String            file_name(vn::String::fromLocal8Bit(path.filename().string().c_str()));
     const vn::String            stage_label = vn::appfw::translate("meshstudio", "Reload") + vn::String(u8" ") + file_name;
 
-    vn::appfw::ProgressHost* host   = vn::appfw::ProgressHost::current();
-    const std::stop_token    cancel = context->stopToken();
+    vn::appfw::OperationProgress progress = context->progress();
+    const std::stop_token        cancel   = context->stopToken();
 
     // ONE scale, in two stages: the read owns the worker stage and installing the model owns the rest, so a large
     // model does not park the bar at 100 % while the view rebuilds its scene (WorkerProgress.hpp / meshstudio.md 2.17).
-    vn::progress::ProgressScope root       = beginOperationProgress(host, stage_label);
+    vn::progress::ProgressScope root       = beginOperationProgress(progress, stage_label);
     vn::progress::ProgressRange read_stage = workerStage(root);
 
     ModelFileRead read;
     try {
-        read = co_await runOnWorker(host, std::move(read_stage), stage_label, cancel, [path](const kit::OperationContext& operation_context) {
+        read = co_await runOnWorker(progress, std::move(read_stage), stage_label, cancel, [path](const kit::OperationContext& operation_context) {
             return readModelFile(path, operation_context);
         });
     }
@@ -111,7 +111,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
 
     // The install stage: `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their
     // scene and draw a frame synchronously inside this block, so the bar is still moving while the picture is made.
-    vn::progress::ProgressScope installing = installStage(host, root, vn::appfw::translate("meshstudio", "Building the scene"));
+    vn::progress::ProgressScope installing = installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
 
     document->adoptSourceModel(std::move(read.model));
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);

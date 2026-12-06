@@ -48,7 +48,7 @@ double countedFraction(const StartupProgress& boot)
 TEST(StartupProgressTest, NoSinkByDefault)
 {
     EXPECT_EQ(StartupProgress::current(), nullptr);
-    EXPECT_EQ(ProgressHost::current(), nullptr);
+    EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
 }
 
 TEST(StartupProgressTest, SinkIsForegroundAndProcessWide)
@@ -58,10 +58,10 @@ TEST(StartupProgressTest, SinkIsForegroundAndProcessWide)
         EXPECT_EQ(StartupProgress::current(), &boot);
         // 呈现层（启动框、状态栏）看的是前台宿主，所以启动口必须把自己提升到前台栈上。
         EXPECT_TRUE(ProgressHost::isActive());
-        EXPECT_NE(ProgressHost::current(), nullptr);
+        EXPECT_NE(ProgressHost::foregroundHost(), nullptr);
     }
     EXPECT_EQ(StartupProgress::current(), nullptr);
-    EXPECT_EQ(ProgressHost::current(), nullptr);
+    EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
     EXPECT_FALSE(ProgressHost::isActive());
 }
 
@@ -130,17 +130,17 @@ TEST(StartupProgressTest, AnUncountedStageAfterACountedOneGoesBackToBusy)
 
     boot.stage(u8"正在加载插件", 2);
     boot.setDone(2);
-    ASSERT_NE(ProgressHost::current(), nullptr);
-    EXPECT_NEAR(ProgressHost::current()->indicator().position(), 1.0, 1e-9);
+    ASSERT_NE(ProgressHost::foregroundHost(), nullptr);
+    EXPECT_NEAR(ProgressHost::foregroundHost()->indicator().position(), 1.0, 1e-9);
 
     boot.stage(u8"正在准备主窗口");
-    ASSERT_NE(ProgressHost::current(), nullptr);
-    EXPECT_NEAR(ProgressHost::current()->indicator().position(), 0.0, 1e-9) << "不可计数阶段回到“没有进度”";
+    ASSERT_NE(ProgressHost::foregroundHost(), nullptr);
+    EXPECT_NEAR(ProgressHost::foregroundHost()->indicator().position(), 0.0, 1e-9) << "不可计数阶段回到“没有进度”";
     EXPECT_FALSE(boot.fraction().has_value());
 
     // The end of the boot is still a visible completion, not a silent stop at zero.
     boot.complete();
-    EXPECT_NEAR(ProgressHost::current()->indicator().position(), 1.0, 1e-9);
+    EXPECT_NEAR(ProgressHost::foregroundHost()->indicator().position(), 1.0, 1e-9);
 }
 
 TEST(BootSplashTest, ShowsReportedStageAndKeepsItsIndicatorTurning)

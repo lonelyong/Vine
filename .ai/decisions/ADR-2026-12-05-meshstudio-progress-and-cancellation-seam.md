@@ -74,3 +74,9 @@ designed, and it must not become a second `appfw::ProgressHost`)*.
 - Tests this lands: `tests/test_meshstudio/MeshOperationsTest.cpp` (monotonic progress, early cancellation) and a
   command case in `tests/test_gui`; the ambient bar those exercise is the one `appfw-progress.md` 8 already
   accepts.
+
+## Correction (2026-12-06)
+
+- The command takes `CommandExecutionContext::progress()` (an `OperationProgress` surface), not
+  `ProgressHost::current()`. The surface is inert when the run is unobserved and always names the execution's own
+  host, so a background task reports into its own host while the bar keeps the foreground task. Plugin ABI 21u.

@@ -174,4 +174,11 @@ CommandContext CommandExecutionContext::context() const
     return makeCommandContext(application(), target());
 }
 
+OperationProgress CommandExecutionContext::progress() const
+{
+    // A context that owns no progress host answers an inert surface: the command then runs without observation
+    // instead of borrowing another operation's host. The CommandManager's Context overrides this with its host.
+    return OperationProgress{};
+}
+
 VN_APPFW_NS_END

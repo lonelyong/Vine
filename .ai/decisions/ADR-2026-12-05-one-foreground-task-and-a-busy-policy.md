@@ -108,3 +108,10 @@ decides which commands may run while one runs, what the UI says about it, and ho
 - Tests this lands: gate halves and the background role in `tests/test_appfw`; the busy availability and the
   cross-window item in `tests/test_gui`; `CommandManager::isTargetBusy` and the close gate in `tests/test_appfw`.
 - Trigger evidence: `../backlog/appfw-command-manager.md` and `../backlog/appfw-progress.md`.
+
+## Correction (2026-12-06)
+
+- The boot half is read as `ProgressHost::hasForegroundHost()`, and the bar's host query is now
+  `ProgressHost::foregroundHost()` (renamed from `current()`). A command no longer reads either: it reports through
+  `CommandExecutionContext::progress()`, the execution's own `OperationProgress` surface, so a background task can
+  never write the bar owner's indicator. Plugin ABI 21u.
