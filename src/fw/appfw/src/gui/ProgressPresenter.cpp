@@ -159,12 +159,13 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     layout->addWidget(data->bar);
 
     // A flat "×" with the translated tooltip instead of a text button: it is the same glyph the tab strip and the
-    // config window use for their close affordances, it is language-neutral (the English "Cancel" was the longest
-    // text in the cluster) and it keeps the control a fixed, small width.
+    // config window use for their close affordances, it is language-neutral (the English "Cancel operation" was the
+    // longest text in the cluster) and it keeps the control a fixed, small width. The tooltip and the accessible name
+    // spell the action the way the task list does: it cancels the operation (the whole chain), not one stage.
     data->cancel = new QPushButton(QStringLiteral("×"), root);
     data->cancel->setObjectName(QStringLiteral("progressCancel"));
-    data->cancel->setToolTip(translate("appfw", "Cancel"));
-    data->cancel->setAccessibleName(translate("appfw", "Cancel"));
+    data->cancel->setToolTip(translate("appfw", "Cancel operation"));
+    data->cancel->setAccessibleName(translate("appfw", "Cancel operation"));
     data->cancel->setFlat(true);
     data->cancel->setCursor(Qt::PointingHandCursor);
     data->cancel->setFixedSize(20, 18);
@@ -224,7 +225,7 @@ ProgressPresenter::~ProgressPresenter()
 bool ProgressPresenter::isBusy() const
 {
     // Any active host (foreground or background) keeps the presenter engaged.
-    return vn::appfw::ProgressHost::isActive();
+    return vn::appfw::ProgressHost::hasActiveHosts();
 }
 
 void ProgressPresenter::refresh()

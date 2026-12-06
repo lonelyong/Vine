@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <memory>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -125,6 +126,21 @@ TEST(ProgressIndicatorTest, AStageNeverSpendsAnotherStagesShare)
         second.next(4);
         EXPECT_NEAR(indicator.position(), 1.0, 1e-9);
     }
+}
+
+// An inert scope is inside no stage: its identity is empty and its geometry is zero, never "complete".
+TEST(ProgressIndicatorTest, InertScopeAnswersNoStage)
+{
+    ProgressScope scope;
+
+    EXPECT_FALSE(scope.isActive());
+    EXPECT_FALSE(scope.isCancelled());
+    EXPECT_EQ(scope.name(), std::string());
+    EXPECT_EQ(scope.parent(), nullptr);
+    EXPECT_EQ(scope.indicator(), nullptr);
+    EXPECT_DOUBLE_EQ(scope.localPos(), 0.0);
+    EXPECT_DOUBLE_EQ(scope.localLength(), 0.0);
+    EXPECT_DOUBLE_EQ(scope.globalLength(), 0.0);
 }
 
 TEST(ProgressIndicatorTest, NestedScopesMapOntoTheParentRange)

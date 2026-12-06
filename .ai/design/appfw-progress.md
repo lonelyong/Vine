@@ -59,6 +59,10 @@ The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns r
   can be counted as "background" while it already owns the bar (`G1`, `G10`).
 - The firing thread is the thread that changed the state (possibly a worker): the presentation layer marshals on its own; firing happens outside the lock and never nests
   with the registry lock.
+- `foreground` is a PROJECTION of the same copies as `active`, never a second sample: each host's indicator and label are read once, and the chain is by construction a
+  subset of the registry from one instant (`G10`).
+- A stage transition is ONE visible change: `scope(name, max)` stores the label, resets the scale, then publishes. A synchronous observer that samples from `changed()`
+  therefore never sees the new stage at the previous stage's position (`G3`).
 
 ### 2.3 Where the sources merge
 
@@ -110,7 +114,7 @@ notifications.
 
 - **Behaviour**: `ProgressHost` holds the process-level registry and the foreground stack; `setForeground(true)` promotes, a nested sub-command of a foreground chain pushes, and the destructor
   restores the parent host automatically; a nested sub-command of a background task stays off the stack.
-- **Constraints** (C1): with no foreground host `current()` is nullptr; the startup phase is a foreground host itself.
+- **Constraints** (C1): with no foreground host `foregroundHost()` is nullptr; the startup phase is a foreground host itself.
 - **Requirements** (R1): a constructor builds no foreground host; a process that never runs a startup must have `isBusy()` false (the presenter's `isBusy()` answers "any host is active", the foreground or a background one).
 - **Acceptance** (T1): `ProgressHostTest`'s registry / foreground-stack cases.
 - **Caveat** (N1): the presenter's `isBusy()` = at least one host is active; `Application::isBusy()` = a foreground host exists (the gate's fact). They deliberately differ for a background task.
@@ -177,7 +181,7 @@ notifications.
 | `changed()` | `Signal<>` | no payload |
 | `setForeground(bool)` / `isForeground()` | foreground promotion | nested push / restore |
 | `label()` / `setLabel()` | returns by value / writes | an unchanged value fires nothing |
-| `range()` / `scope(name, max)` | the top-level portion of one run; a non-empty name is also written as the stage label | both reset the scale, so one run starts one of them (`base-progress.md` 6.3); a scope's own `name()` has no consumer, the label is what presenters draw |
+| `range()` / `scope(name, max)` | the top-level portion of one run; a non-empty name is written as the stage label and carried by the scope as the stage's identity | both reset the scale, so one run starts one of them (`base-progress.md` 6.3); a later `setLabel()` moves the label only, while `name()` stays the name the stage was opened with |
 
 The task list needs nothing from the registry that the table above does not name: `currentView().active` is its row set,
 `currentView().foreground` is the role (from the same read), `Snapshot::title` is the row's identity and `Snapshot::label`
@@ -204,7 +208,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 
 | # | Constraint |
 | --- | --- |
-| C1 | With no foreground host `current()` is nullptr; the startup phase is a foreground host itself. |
+| C1 | With no foreground host `foregroundHost()` is nullptr; the startup phase is a foreground host itself. |
 | C2 | `changed()` carries no payload; firing happens outside the lock; the unregister notification is emitted inside the host's destructor. |
 | C3 | A cross-thread notification is posted to the native widget; the presenter dies with the widget. |
 | C4 | A wake-up coming due after `stop()` is a no-op; only one is outstanding at a time. |
@@ -241,9 +245,9 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 
 ### 6.1 A pointer taken from the registry
 
-- How it fails: a presenter samples `current()` and dereferences it later; the operation destroys its host on the thread that ran it, so the pointer dies between the sample
+- How it fails: a presenter samples `foregroundHost()` / `activeHosts()` / `foregroundStack()` and dereferences the pointer later; the operation destroys its host on the thread that ran it, so the pointer dies between the sample
   and the read (`label()` / `indicator()` on freed memory).
-- How to detect it: ASan/TSAN with a LongRunning command finishing while the presenter draws; or a review of every `current()` call outside an operation.
+- How to detect it: ASan/TSAN with a LongRunning command finishing while the presenter draws; or a review of every borrowed-identity call outside an operation.
 - How to prevent it: take `currentSnapshot()` / `foregroundSnapshots()`; they copy under the registry lock, and the copy carries the identity and the cancel source.
 
 ### 6.2 A presenter's timers

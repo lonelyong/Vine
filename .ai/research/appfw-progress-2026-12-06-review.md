@@ -296,3 +296,27 @@ promise "background tasks may nest" is kept.
   notes, the vntest CLI page, the older open proposal and `memory/appfw.md` carry the new names. Verified: build clean;
   `test_gui` / `test_appfw` / `test_meshstudio` / `test_progress` / `test_cli` green; every documentation, style,
   public-surface and include gate green.
+
+## 9. Landed (2026-12-06) - B2, and where its design was corrected
+
+- **F5 one sample per host.** `currentView()` samples every active host once and projects `foreground` from those
+  copies (a linear scan per chain host: a registry holds concurrent operations, not work items);
+  `foregroundSnapshots()` / `activeSnapshots()` take their own single-list lock instead of copying the other list.
+- **F9 stage transition.** `scope(name, max)` stores the label without publishing, consumes the reset, then publishes:
+  a synchronous observer never sees the new stage at the previous stage's position. Witness:
+  `ProgressHostTest.ScopePublishesTheNewStageAtTheResetPosition` (the old order fails it).
+- **F11 row rewrite.** The task list writes a cell only when its text - or the bold flag - changed.
+- **F4 / F13 cancel wording.** One name for the action, "Cancel operation", in the status bar's tooltip/accessible
+  name and in the task row's button. The glyph-vs-text difference stays (space); the vocabulary no longer differs.
+- **F8 naming.** `ProgressHost::isActive()` -> `hasActiveHosts()`, pairing with `hasForegroundHost()`.
+- **Correction to F10 / F7 (reviewed, then reversed).** Removing the consumer-less surface was the wrong fix. `name`,
+  `parent`, `indicator`, `localPos`, `localLength` and `globalLength` are the stage's own vocabulary - a future
+  breadcrumb or per-stage bar reads them - and `activeHosts()` / `foregroundStack()` are the documented borrowed
+  identity views that tests and diagnostics use. All are kept. The real defect was the inert scope's answers:
+  `localPos()` / `localLength()` / `globalLength()` now answer 0 instead of reporting a length (which read as
+  "complete").
+- **Per-stage names.** One call writes both: `ProgressHost::scope(name, max)` stores the host label (what presenters
+  draw) and hands the same name to the scope (the stage's identity; `name()` + `parent()` is a breadcrumb). A later
+  `setLabel()` moves the label only, so the stage's name and the bar's current text are two facts, not two copies.
+- **Verified.** Build clean; `test_gui` / `test_appfw` / `test_meshstudio` / `test_progress` green; documentation,
+  style, public-surface and include gates green.

@@ -195,11 +195,12 @@ class VN_APPFW_API ProgressHost {
     /**
      * @brief Returns whether any host is currently active.
      *
-     * Includes foreground-stack and background hosts.
+     * Includes foreground-stack and background hosts. The name pairs with hasForegroundHost(), which asks the
+     * narrower question (does a host drive the bar).
      *
      * @return true if at least one operation is running.
      */
-    static bool isActive();
+    static bool hasActiveHosts();
 
     /**
      * @brief Returns a value snapshot of the foreground host, or nothing when the stack is empty.
@@ -228,8 +229,7 @@ class VN_APPFW_API ProgressHost {
      *
      * This is the observer's view of every running operation - foreground stack and background hosts together - and it
      * is what a task list draws. The copy is taken under the registry lock, which is what makes the read safe while the
-     * operations register and destroy their hosts on other threads; activeHosts() is the borrowed view that only the
-     * operations themselves (or a test holding the registry still) may use.
+     * operations register and destroy their hosts on other threads.
      *
      * @note Order is registration order, not stack order: a presenter that marks the foreground chain asks
      *       foregroundSnapshots() and matches the ids it reports. A presenter that needs BOTH this list and the
@@ -274,29 +274,29 @@ class VN_APPFW_API ProgressHost {
     static Signal<>& changed();
 
     /**
-     * @brief Returns a snapshot of all active hosts.
+     * @brief Returns the raw pointers of every active host.
      *
-     * Order is unspecified but stable for the duration of the snapshot; hosts
-     * in the foreground stack and background hosts are all included.
+     * @details
+     * - This is the IDENTITY view of the registry, for the operation side, tests and diagnostics: it tells a caller
+     *   whether a host it holds is registered and in which order, without copying it.
+     * - A presenter must NOT use it. The pointers are borrowed and the operation destroys its host on whichever thread
+     *   it ran on, so a pointer kept across a notification is the use-after-free the snapshot API exists to prevent;
+     *   a presenter draws activeSnapshots() / currentView() instead.
      *
-     * @note Borrowed like current(): an observer uses activeHostCount() or
-     *       foregroundSnapshots() instead of dereferencing these pointers later.
-     *
-     * @return All active hosts.
+     * @return The live hosts in registration order, borrowed.
      */
     static std::vector<ProgressHost*> activeHosts();
 
     /**
-     * @brief Returns the foreground stack, outermost first.
+     * @brief Returns the raw pointers of the foreground stack, outermost first.
      *
-     * The stack contains the chain of nested LongRunning commands; hosts in it
-     * are part of one operation, not parallel background work. The UI uses it
-     * to tell in-chain hosts apart from genuine background hosts and to render
-     * a chain breadcrumb.
+     * @details
+     * - The stack is the chain of nested LongRunning commands (depth, not occupancy); its last element is the host the
+     *   main bar draws. This is the identity view of the same fact currentView().foreground reports as values.
+     * - Borrowed like activeHosts(): for the operation side, tests and diagnostics; a presenter renders
+     *   foregroundSnapshots() / currentView().foreground.
      *
-     * @note Borrowed like current(): a presenter renders foregroundSnapshots().
-     *
-     * @return The foreground stack, outermost first.
+     * @return The foreground stack in stack order, borrowed; empty when nothing owns the bar.
      */
     static std::vector<ProgressHost*> foregroundStack();
 
@@ -374,8 +374,12 @@ class VN_APPFW_API ProgressHost {
      *   the operation cannot trip over its move-only semantics. The returned
      *   scope maps its local [0, max] range onto the global scale; nest further
      *   scopes inside it for sub-stages.
-     * - A non-empty name is also written as the host's stage label, because that is the fact every presenter draws.
-     *   Passing it only to the scope would name something no consumer reads.
+     * - The name is written as the host's stage label, because that is the fact every presenter draws, and the same
+     *   name is carried by the returned scope as the stage's identity (for a consumer that walks `name()` + `parent()`).
+     *   The label is stored before the scale is reset, so an observer never sees the new stage at the previous stage's
+     *   position (the reset announcement, and the one that follows, both carry zero).
+     * - An empty name leaves the current label alone, so scope() with no argument cannot erase the stage an
+     *   operation already set.
      * - The call resets the scale: use one top-level scope per run, not one beside a range() call.
      *
      * @param name Stage label; empty leaves the current label alone.
@@ -406,6 +410,19 @@ class VN_APPFW_API ProgressHost {
     String label() const;
 
   private:
+    /**
+     * @brief Stores the stage label without publishing the change; true when the stored value changed.
+     *
+     * @details
+     * - A stage transition must not be observable half-done. `scope()` stores the new label here, consumes the reset
+     *   (whose announcement already reads the new label at zero), and then publishes once; an observer that samples from
+     *   any announcement therefore never sees the new stage at the previous stage's position.
+     *
+     * @param label Stage label to store.
+     * @return true when the stored value changed.
+     */
+    bool storeLabel(const String& label);
+
     /**
      * @brief Builds the value a presenter reads; the caller holds the registry lock.
      *

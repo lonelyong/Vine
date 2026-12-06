@@ -13,7 +13,10 @@ constexpr double kMinLength = 1e-6;
 
 } // namespace
 
-ProgressScope::ProgressScope() = default;
+ProgressScope::ProgressScope()
+  : global_length_(0.0)
+  , local_length_(0.0)
+{}
 
 ProgressScope::ProgressScope(ProgressIndicator* indicator)
   : indicator_(indicator)
@@ -81,7 +84,8 @@ bool ProgressScope::isActive() const
 double ProgressScope::localPos() const
 {
     if (!active_) {
-        return local_length_;
+        // An inert scope is inside no stage: 0 is the honest answer, while local_length_ would read as "complete".
+        return 0.0;
     }
 
     const double global = indicator_->position() - start_;

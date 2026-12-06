@@ -171,8 +171,12 @@ A long-running operation has to answer two questions while it runs: "how far alo
 | `next` | allocates a step and returns the range covering it | the temporary reports when it dies |
 | `complete` | reports the stage remainder and deactivates the scope | also run by the destructor |
 | `isActive` / `isCancelled` | whether the scope reports / the operation should stop | an inert scope answers false / false |
-| `localPos` / `localLength` / `globalLength` | the stage's position and lengths | `localPos` of an inert scope reports its length |
-| `name` / `parent` / `indicator` | the stage label and the borrowed links | no consumer today (`G8`, `../backlog/base-progress.md`) |
+| `localPos` / `localLength` / `globalLength` | the stage's position and lengths | an inert scope answers 0 / 0 / 0: it is inside no stage |
+| `name` / `parent` / `indicator` | the stage's name and the borrowed links | the NAME is the stage's identity (`name()` + `parent()` builds a breadcrumb); the LABEL a presenter draws lives on the host, which writes both from one argument |
+
+These accessors are part of the stage's public vocabulary even where the app does not read them today: a stage's
+identity and its geometry are facts of the stage, and a presenter that draws sub-stages (a nested breadcrumb, a
+per-stage bar) is a consumer the type should already answer.
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -191,7 +195,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 - **R2**: the position callback is installed before reporting starts.
 - **R3**: no code path drops a pending portion silently - destruction, `complete()` and move assignment all report it.
 - **R4**: `complete()` is idempotent on a range and on a scope.
-- **R5**: a scope maps its local `[0, max]` linearly onto its portion, with `max` clamped at `kMinLength`; a step past `max` reports only the remainder, so the stage's contribution never exceeds its `globalLength()`.
+- **R5**: a scope maps its local `[0, max]` linearly onto its portion, with `max` clamped at `kMinLength`; a step past `max` reports only the remainder, so the stage's contribution never exceeds the portion it was given.
 - **R6**: a cancellation is a request; the module never decides to stop for the caller.
 - **R7**: several threads may report through disjoint, pre-allocated ranges or stages; allocation (`start()`, `next()`) stays on one thread, and no two threads share a scope.
 
@@ -233,7 +237,7 @@ A long-running operation has to answer two questions while it runs: "how far alo
 - How to detect it: a stage that reaches the end before reporting anything.
 - How to prevent it: treat "no items" as "no stage" at the call site (as `StartupProgress::stage(name, total)` does with `total > 0.0`).
 
-- How it fails: a caller that reports more units than `max` - a count that grew, a total that was an estimate - would map past the stage's `globalLength()` and spend the next stage's share, so the bar reaches 100 % while that work still runs.
+- How it fails: a caller that reports more units than `max` - a count that grew, a total was an estimate - would map past the stage's portion and spend the next stage's share, so the bar reaches 100 % while that work still runs.
 - How to detect it: a bar that reaches the end before the operation's last stage has started; two stages that share one scale and the first one's steps outnumber its `max`.
 - How to prevent it: nothing to do at the call site - `next()` clamps the step to the remainder, the overrun is inert, and `AStageNeverSpendsAnotherStagesShare` pins it.
 
@@ -290,7 +294,10 @@ All six features are landed, the fourteen cases above pass, and the module is cl
 
 ### 9.2 Known Gaps and Backlog
 
-- The introspection accessors (`name`, `parent`, `indicator`, `localPos`, `localLength`, `globalLength`) and the inert default constructor have no consumer; `localPos()` reports the local length for an inert scope. See `../backlog/base-progress.md` - removal waits for the next deliberate API pass.
+- The stage name is carried by the scope (its identity) while the label a presenter draws is the host's: appfw writes
+  both from one argument, so they cannot drift at creation, and a batch that renames a stage mid-run moves only the
+  label. An inert scope's `localPos()` / `localLength()` / `globalLength()` answer 0 (an inert scope is inside no
+  stage), which is the one implementation fix this surface needed.
 - The restart trap (6.2) is documented, not detected. A debug assertion is the proposed cheap fix.
 - `max <= 0` silently becomes `1e-6` (6.5); whether that should be an assertion is undecided.
 

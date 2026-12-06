@@ -19,6 +19,10 @@ class ProgressRange;
  * - An empty scope is not attached to any indicator and safely performs no reporting.
  * - One scope belongs to one thread: next() mutates its accounting. Several scopes may report into the same
  *   indicator concurrently once each has been carved, which is the shape to use for parallel work.
+ * - A scope carries its stage's NAME: that is the stage's identity, readable through name() and, for a nested stage,
+ *   reachable through parent(). The LABEL a presenter draws is a different fact - the bar's current text, which may
+ *   move while the scope does not outlive the read - and it lives on the host that owns the scope; appfw writes both
+ *   from one argument when it opens a stage (`ProgressHost::scope()`).
  *
  * @warning
  * - The scope holds a BORROWED indicator: it must be destroyed before that indicator, and a range handed out by
@@ -47,8 +51,8 @@ class VN_PROGRESS_API ProgressScope {
      * - An empty range - default-constructed or moved-from - yields an inactive scope that reports nothing.
      *
      * @param range Portion of the global scale to drive; consumed.
-     * @param name Stage label.
-     * @param max Local range length.
+     * @param name  The stage's name; empty when it has none.
+     * @param max   Local range length.
      */
     explicit ProgressScope(ProgressRange&& range, const std::string& name = {}, double max = 1.0);
 
@@ -93,7 +97,7 @@ class VN_PROGRESS_API ProgressScope {
     /**
      * @brief Returns the current position in the local progress range.
      *
-     * @return Local position in [0, localLength()].
+     * @return Local position in [0, localLength()]; an inert scope reports 0, because it has no stage to be inside of.
      */
     double localPos() const;
 
@@ -103,28 +107,33 @@ class VN_PROGRESS_API ProgressScope {
      * The local range always starts at zero, so its length equals its upper
      * bound.
      *
-     * @return The scope's local length.
+     * @return The scope's local length; 0 for an inert scope.
      */
     double localLength() const;
 
     /**
      * @brief Returns the length of the global scale covered by this scope.
      *
-     * @return Global length in [0, 1].
+     * @return Global length in [0, 1]; 0 for an inert scope.
      */
     double globalLength() const;
 
     /**
-     * @brief Returns the scope name.
+     * @brief Returns the stage's name.
      *
-     * @return The scope name.
+     * @details
+     * - The name is the stage's identity, not the text a presenter is showing: the bar's label is state of the
+     *   operation and may move while this name stays fixed (`ProgressScope.hpp` class note).
+     * - A nested stage's name plus parent() is what a breadcrumb ("Import > Decode") is built from.
+     *
+     * @return The stage name; empty when the stage was opened without one.
      */
     const std::string& name() const;
 
     /**
      * @brief Returns the parent scope.
      *
-     * @return The parent scope, or nullptr for the root scope.
+     * @return The parent stage, or nullptr for the root scope.
      */
     const ProgressScope* parent() const;
 

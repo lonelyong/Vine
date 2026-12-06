@@ -1,10 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <thread>
+#include <utility>
 
 #include <vine/appfw/ProgressHost.hpp>
 #include <vine/progress/ProgressRange.hpp>
@@ -20,7 +21,7 @@ namespace
 TEST(ProgressHostTest, NoHostByDefault)
 {
     EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
-    EXPECT_FALSE(ProgressHost::isActive());
+    EXPECT_FALSE(ProgressHost::hasActiveHosts());
 }
 
 TEST(ProgressHostTest, HostBecomesActiveAndClears)
@@ -32,11 +33,11 @@ TEST(ProgressHostTest, HostBecomesActiveAndClears)
         EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
         host.setForeground(true);
         EXPECT_EQ(ProgressHost::foregroundHost(), &host);
-        EXPECT_TRUE(ProgressHost::isActive());
+        EXPECT_TRUE(ProgressHost::hasActiveHosts());
         EXPECT_TRUE(host.isForeground());
     }
     EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
-    EXPECT_FALSE(ProgressHost::isActive());
+    EXPECT_FALSE(ProgressHost::hasActiveHosts());
 }
 
 // 一次取样回答两个问题：谁在前台、旁边还有几个。两个列表来自同一把锁，后台数不会是“两次读之间注册”的产物。
@@ -175,8 +176,8 @@ TEST(ProgressHostTest, ScopeHelperReportsProgress)
     EXPECT_NEAR(host.indicator().position(), 1.0, 1e-9);
 }
 
-// The name a scope is given must be the stage a presenter draws: the scope's own name has no reader, so the helper
-// writes it through the host label instead of leaving the parameter inert (appfw-progress.md 4.1).
+// The name a scope is given must be the stage a presenter draws: base's scope carries no name, so the helper writes it
+// through the host label instead (appfw-progress.md 4.1).
 TEST(ProgressHostTest, ScopeHelperNamesTheStageItStarts)
 {
     ProgressHost host;
@@ -184,6 +185,8 @@ TEST(ProgressHostTest, ScopeHelperNamesTheStageItStarts)
 
     auto scope = host.scope(u8"Exporting", 4);
     EXPECT_EQ(host.label(), u8"Exporting");
+    // 同一次调用写两处：host 的 label 给 presenter 画，scope 的 name 是阶段的身份（name() + parent() 可拼面包屑）。
+    EXPECT_EQ(scope.name(), std::string("Exporting"));
 
     const auto snapshot = ProgressHost::currentSnapshot();
     ASSERT_TRUE(snapshot.has_value());
@@ -200,6 +203,37 @@ TEST(ProgressHostTest, ScopeWithoutANameLeavesTheStageAlone)
 
     auto scope = host.scope(vn::String{}, 4);
     EXPECT_EQ(host.label(), u8"Reading");
+}
+
+// A stage transition is ONE visible change: a synchronous observer that samples from changed() must never see the new
+// stage at the previous stage's position (the label used to be written before the reset).
+TEST(ProgressHostTest, ScopePublishesTheNewStageAtTheResetPosition)
+{
+    ProgressHost host;
+    host.setForeground(true);
+
+    std::vector<std::pair<vn::String, double>> observed;
+    auto connection = ProgressHost::changed().connect([&observed] {
+        const auto snapshot = ProgressHost::currentSnapshot();
+        if (snapshot.has_value()) {
+            observed.emplace_back(snapshot->label, snapshot->position);
+        }
+    });
+
+    {
+        ProgressScope first = host.scope(u8"first", 2);
+        first.next(1);
+    }
+    observed.clear();
+
+    // Starting the second stage from a finished bar must show it at zero, not at the first stage's end.
+    ProgressScope second = host.scope(u8"second", 2);
+    ASSERT_FALSE(observed.empty());
+    for (const auto& [label, position] : observed) {
+        EXPECT_EQ(label, vn::String(u8"second"));
+        EXPECT_DOUBLE_EQ(position, 0.0);
+    }
+    connection.disconnect();
 }
 
 TEST(ProgressHostTest, RangeIsActiveOnceOnly)
@@ -294,7 +328,7 @@ TEST(ProgressHostTest, NestedHostDoesNotClobberForeground)
         ProgressHost inner;
         EXPECT_EQ(ProgressHost::foregroundHost(), &outer);
         EXPECT_FALSE(inner.isForeground());
-        EXPECT_TRUE(inner.isActive()); // 内部宿主仍可用（有独立 indicator）
+        EXPECT_EQ(ProgressHost::activeHostCount(), 2u); // 内部宿主仍注册着（有独立 indicator）
     }
     // 后台宿主销毁不会清掉前台宿主。
     EXPECT_EQ(ProgressHost::foregroundHost(), &outer);
@@ -303,24 +337,26 @@ TEST(ProgressHostTest, NestedHostDoesNotClobberForeground)
 
 TEST(ProgressHostTest, ConcurrentHostsCoexist)
 {
-    ProgressHost fg;
+    ProgressHost fg(std::stop_source{}, u8"fg");
     fg.setForeground(true);
-    ProgressHost bg1;
-    ProgressHost bg2;
+    ProgressHost bg1(std::stop_source{}, u8"bg1");
+    ProgressHost bg2(std::stop_source{}, u8"bg2");
 
     EXPECT_TRUE(fg.isForeground());
     EXPECT_FALSE(bg1.isForeground());
     EXPECT_FALSE(bg2.isForeground());
     EXPECT_EQ(ProgressHost::foregroundHost(), &fg);
     // 只有 fg 进入前台栈；bg1/bg2 是后台宿主。
-    EXPECT_EQ(ProgressHost::foregroundStack().size(), 1u);
+    const ProgressHost::View view = ProgressHost::currentView();
+    EXPECT_EQ(view.foreground.size(), 1u);
+    EXPECT_EQ(view.foreground.front().title, vn::String(u8"fg"));
 
-    // 注册表包含全部活跃宿主（前台栈 + 后台）。
-    const auto hosts = ProgressHost::activeHosts();
-    EXPECT_EQ(hosts.size(), 3u);
-    EXPECT_TRUE(std::find(hosts.begin(), hosts.end(), &fg) != hosts.end());
-    EXPECT_TRUE(std::find(hosts.begin(), hosts.end(), &bg1) != hosts.end());
-    EXPECT_TRUE(std::find(hosts.begin(), hosts.end(), &bg2) != hosts.end());
+    // 注册表包含全部活跃宿主（前台栈 + 后台），前台是其中一员。
+    ASSERT_EQ(view.active.size(), 3u);
+    EXPECT_EQ(view.active[0].title, vn::String(u8"fg"));
+    EXPECT_EQ(view.active[1].title, vn::String(u8"bg1"));
+    EXPECT_EQ(view.active[2].title, vn::String(u8"bg2"));
+    EXPECT_EQ(view.backgroundCount(), 2u);
 }
 
 TEST(ProgressHostTest, ForegroundStackPushRestoresOnDestroy)
@@ -337,13 +373,13 @@ TEST(ProgressHostTest, ForegroundStackPushRestoresOnDestroy)
         EXPECT_TRUE(child.isForeground());
         // 父宿主仍在链内（非后台），只是不再是栈顶。
         EXPECT_TRUE(parent.isForeground());
-        EXPECT_EQ(ProgressHost::foregroundStack().size(), 2u);
+        EXPECT_EQ(ProgressHost::currentView().foreground.size(), 2u);
 
         // 后台宿主不进前台栈。
         ProgressHost bg;
         EXPECT_FALSE(bg.isForeground());
-        EXPECT_EQ(ProgressHost::foregroundStack().size(), 2u);
-        EXPECT_EQ(ProgressHost::activeHosts().size(), 3u);
+        EXPECT_EQ(ProgressHost::currentView().foreground.size(), 2u);
+        EXPECT_EQ(ProgressHost::activeHostCount(), 3u);
     }
 
     // 子宿主析构 → 自动恢复父宿主为栈顶。

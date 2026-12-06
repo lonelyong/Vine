@@ -4950,11 +4950,11 @@ TEST_F(GuiTest, Application_IsBusyReflectsActiveHost)
     {
         vn::appfw::ProgressHost host;
         host.setForeground(true); // 只有前台宿主才让应用处于忙态
-        EXPECT_TRUE(vn::appfw::ProgressHost::isActive());
+        EXPECT_TRUE(vn::appfw::ProgressHost::hasActiveHosts());
         EXPECT_TRUE(app->isBusy());
         EXPECT_TRUE(vn::appfw::ProgressHost::foregroundHost() == &host);
     }
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_FALSE(app->isBusy());
 }
 
@@ -4969,7 +4969,7 @@ TEST_F(GuiTest, CommandManager_LongRunningCreatesAmbientHost)
     cm->unregisterCommand(name);
     ASSERT_TRUE(cm->registerCommand<LongCommand>(name));
 
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
 
     // Task 是惰性的：放到工作线程上跑，主线程轮询观察宿主生命周期。
     auto                     task = cm->executeCommandAsync(name);
@@ -4981,11 +4981,11 @@ TEST_F(GuiTest, CommandManager_LongRunningCreatesAmbientHost)
     });
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (!vn::appfw::ProgressHost::isActive() && std::chrono::steady_clock::now() < deadline) {
+    while (!vn::appfw::ProgressHost::hasActiveHosts() && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     // 长命令运行期间，环境宿主已挂载、应用处于忙态。
-    EXPECT_TRUE(vn::appfw::ProgressHost::isActive());
+    EXPECT_TRUE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_TRUE(app->isBusy());
 
     while (!done.load() && std::chrono::steady_clock::now() < deadline) {
@@ -4994,7 +4994,7 @@ TEST_F(GuiTest, CommandManager_LongRunningCreatesAmbientHost)
     runner.join();
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
     // 链结束后宿主释放、应用恢复空闲。
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_FALSE(app->isBusy());
 
     cm->unregisterCommand(name);
@@ -5829,7 +5829,7 @@ TEST_F(GuiTest, CommandManager_NestedProgressRunsChild)
     ASSERT_TRUE(cm->registerCommand<NestedChildCommand>(u8"nested_child"));
     ASSERT_TRUE(cm->registerCommand<NestedProgressCommand>(name));
 
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
 
     // 父命令为 LongRunning → 前台宿主；内部经 executeChild 运行子命令（绕过串联门）。
     auto                     task = cm->executeCommandAsync(name);
@@ -5841,17 +5841,17 @@ TEST_F(GuiTest, CommandManager_NestedProgressRunsChild)
     });
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (!vn::appfw::ProgressHost::isActive() && std::chrono::steady_clock::now() < deadline) {
+    while (!vn::appfw::ProgressHost::hasActiveHosts() && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     // 父命令运行期间：前台宿主挂载、应用忙。
-    EXPECT_TRUE(vn::appfw::ProgressHost::isActive());
+    EXPECT_TRUE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_TRUE(app->isBusy());
 
     // 方案B：子命令压栈顶替父命令 → 前台栈出现深度 2。
     bool saw_depth2 = false;
     while (std::chrono::steady_clock::now() < deadline) {
-        if (vn::appfw::ProgressHost::foregroundStack().size() >= 2) {
+        if (vn::appfw::ProgressHost::currentView().foreground.size() >= 2) {
             saw_depth2 = true;
             break;
         }
@@ -5868,7 +5868,7 @@ TEST_F(GuiTest, CommandManager_NestedProgressRunsChild)
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Success);
 
     // 链结束后宿主释放。
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_FALSE(app->isBusy());
 
     cm->unregisterCommand(name);
@@ -7019,7 +7019,7 @@ TEST_F(GuiTest, CommandManager_ExclusiveTakesOverRunningChain)
     EXPECT_EQ(victim_result.status(), vn::appfw::CommandStatus::Cancelled);
     EXPECT_EQ(cm->runningCount(), 0);
     EXPECT_EQ(cm->currentCommand(), nullptr);
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_FALSE(app->isBusy());
 
     cm->unregisterCommand(victim_name);
@@ -7409,7 +7409,7 @@ TEST_F(GuiTest, CommandManager_TopLevelCallInsideLongRunningParentIsRefused)
     EXPECT_EQ(TopLevelCallingParentCommand::s_child_message, vn::String(u8"另一个操作正在进行中，请稍候。"));
 
     // 门随父命令结束释放。
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_EQ(cm->runningCount(), 0);
 
     cm->unregisterCommand(parent_name);
@@ -7842,7 +7842,7 @@ TEST_F(GuiTest, CommandManager_RejectsTooDeepNesting)
     EXPECT_EQ(result.message(), vn::String(u8"Command nesting is too deep"));
     EXPECT_EQ(RecursiveCommand::s_entries.load(), vn::appfw::CommandManager::maxChainDepth());
     EXPECT_EQ(cm->runningCount(), 0);
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
 
     cm->unregisterCommand(name);
 }
@@ -8328,7 +8328,7 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
     const auto name = vn::String(u8"documentSlotHold");
     cm->unregisterCommand(name);
     ASSERT_TRUE(cm->registerCommand<DocumentSlotHoldCommand>(name));
-    ASSERT_FALSE(vn::appfw::ProgressHost::isActive());
+    ASSERT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
@@ -8346,7 +8346,7 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
     DocumentSlotHoldCommand::s_release.set();
     holder.join();
     EXPECT_EQ(holder_result.status(), vn::appfw::CommandStatus::Success);
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
 
     // 阶段 2：两个线程同时抢门 ⇒ 恰好一个成功（赢家一直持有门到我们释放）。
     DocumentSlotHoldCommand::s_release.reset();
@@ -8390,7 +8390,7 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
     second.join();
     EXPECT_EQ(successes.load(), 1);
 
-    EXPECT_FALSE(vn::appfw::ProgressHost::isActive());
+    EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_EQ(cm->runningCount(), 0);
     cm->unregisterCommand(name);
     EXPECT_TRUE(app->documentManager()->close(document));

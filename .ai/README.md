@@ -834,7 +834,9 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   the product's mixed `LongRunning` classification, and the two cancel affordances. Records the batch plan
   (`B1`-`B3`) and the four questions (`Q1`-`Q4`) to settle before fixing. The admission side then took accurate names
   (`CommandAvailabilityContext`, `admission()`, `documentTypeId()`; plugin ABI 22u) and now returns the exact value the
-  gate evaluated.
+  gate evaluated. §9 lands the no-ABI batch (F5 single sample, F9 stage transition, F11 row rewrite, F4/F13 cancel
+  wording, F8 `hasActiveHosts()`) and records the correction to F7/F10: the stage's introspection accessors and the
+  borrowed identity views are framework vocabulary and stay; the inert scope's zero answers were the defect.
 
 ## backlog/ — open work
 
@@ -854,7 +856,7 @@ decision is not to do them (the reason goes into an ADR).
 - `appfw-translation.md` — translation open items (runtime switching, the first English catalogue, plugin metadata, the lupdate gate, the deployment rule for the override file).
 - `async.md` — async's next steps (cancellation environment, scope, the go/no-go on frame allocation, a generator of move-only values, a duration parameter that takes any period).
 - `base-crash.md` — crash-report open items (last-crash prompt, terminate, stack guarantees, read-only directories, Linux, the upload trigger).
-- `base-progress.md` — progress open items (consumer-less scope accessors, stale-stage detection, the `max <= 0` policy, a non-throwing callback, the appfw plugin-ABI coupling).
+- `base-progress.md` — progress open items (stale-stage detection, the `max <= 0` policy, a non-throwing callback, the appfw plugin-ABI coupling).
 - `base-runtime.md` — persistent cache backends (file/database) when a consumer appears, real plugin unload, and Windows identity coverage.
 - `base-system.md` — the missing design page for a platform-seam module, the fixed-width value types its SDK predates, and the macOS enumeration gaps.
 - `brep.md` — runtime B-rep open items (OCCT backend verification, booleans and sewing).

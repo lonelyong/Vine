@@ -155,7 +155,7 @@ bool ProgressHost::hasForegroundHost()
     return !value.foreground.empty();
 }
 
-bool ProgressHost::isActive()
+bool ProgressHost::hasActiveHosts()
 {
     Registry&       value = registry();
     std::lock_guard lock(value.mutex);
@@ -174,7 +174,14 @@ std::optional<ProgressHost::Snapshot> ProgressHost::currentSnapshot()
 
 std::vector<ProgressHost::Snapshot> ProgressHost::foregroundSnapshots()
 {
-    return currentView().foreground;
+    Registry&             value = registry();
+    std::lock_guard       lock(value.mutex);
+    std::vector<Snapshot> snapshots;
+    snapshots.reserve(value.foreground.size());
+    for (const ProgressHost* host : value.foreground) {
+        snapshots.push_back(host->snapshotLocked());
+    }
+    return snapshots;
 }
 
 ProgressHost::View ProgressHost::currentView()
@@ -185,13 +192,22 @@ ProgressHost::View ProgressHost::currentView()
     // Both lists from the one critical section: "the chain" and "everything active" belong to the same instant, so the
     // derived background count cannot be off by a host that registered between two calls.
     View view;
-    view.foreground.reserve(value.foreground.size());
-    for (const ProgressHost* host : value.foreground) {
-        view.foreground.push_back(host->snapshotLocked());
-    }
     view.active.reserve(value.active.size());
     for (const ProgressHost* host : value.active) {
         view.active.push_back(host->snapshotLocked());
+    }
+
+    // `foreground` is a projection of the copies above, never a second sample: each host's indicator and label are
+    // read once, and the chain is by construction a subset of the registry from one instant. The scan is linear per
+    // chain host because a registry holds the number of concurrent operations, not the number of work items.
+    view.foreground.reserve(value.foreground.size());
+    for (const ProgressHost* host : value.foreground) {
+        const auto it = std::find_if(view.active.begin(), view.active.end(), [host](const Snapshot& snapshot) {
+            return snapshot.id == host->id_;
+        });
+        if (it != view.active.end()) {
+            view.foreground.push_back(*it);
+        }
     }
     return view;
 }
@@ -205,7 +221,14 @@ std::size_t ProgressHost::activeHostCount()
 
 std::vector<ProgressHost::Snapshot> ProgressHost::activeSnapshots()
 {
-    return currentView().active;
+    Registry&             value = registry();
+    std::lock_guard       lock(value.mutex);
+    std::vector<Snapshot> snapshots;
+    snapshots.reserve(value.active.size());
+    for (const ProgressHost* host : value.active) {
+        snapshots.push_back(host->snapshotLocked());
+    }
+    return snapshots;
 }
 
 std::vector<ProgressHost*> ProgressHost::activeHosts()
@@ -281,30 +304,41 @@ progress::ProgressRange ProgressHost::range()
 
 progress::ProgressScope ProgressHost::scope(const String& name, double max)
 {
-    // The name is the stage a presenter shows, so it goes through the host's label: a scope's own name has no
-    // consumer, and a parameter nothing displays is a parameter that lies (G4). An empty name leaves the label alone,
-    // so scope() with no argument cannot erase the stage an operation already set.
-    if (!name.empty()) {
-        setLabel(name);
+    // The name is the stage a presenter shows, so it goes through the host's label: that is the fact every presenter
+    // draws. The scope carries the same name as the stage's identity, for a consumer that walks stage names
+    // (name() + parent()); the two cannot drift at creation because this one call writes them. An empty name leaves the
+    // label alone, so scope() with no argument cannot erase the stage an operation already set.
+    const bool renamed = !name.empty() && storeLabel(name);
+
+    // Consume the root range here rather than inside the scope's constructor argument, so the reset happens after the
+    // new label is stored and before it is published: every announcement an observer can run from carries the new
+    // stage at the reset position, never at the previous stage's (the reset announces by itself when the bar stood
+    // past zero; the explicit trigger below covers the case where it did not).
+    progress::ProgressRange root = range();
+    if (renamed) {
+        changed().trigger();
     }
 
-    // The root range from range() is consumed by exactly this scope, so the
-    // caller never touches the one-shot ProgressRange directly. The progress
-    // module below appfw is Qt-free and spells its labels as UTF-8 std::string.
-    return progress::ProgressScope(range(), name.as_std_str(), max);
+    // The root range from range() is consumed by exactly this scope, so the caller never touches the one-shot
+    // ProgressRange directly. The progress module below appfw is Qt-free, so the name crosses as UTF-8.
+    return progress::ProgressScope(std::move(root), name.as_std_str(), max);
+}
+
+bool ProgressHost::storeLabel(const String& label)
+{
+    std::lock_guard lock(label_mutex_);
+    if (label_ == label) {
+        return false;
+    }
+    label_ = label;
+    return true;
 }
 
 void ProgressHost::setLabel(const String& label)
 {
-    {
-        std::lock_guard lock(label_mutex_);
-        if (label_ == label) {
-            return;
-        }
-        label_ = label;
+    if (storeLabel(label)) {
+        changed().trigger();
     }
-
-    changed().trigger();
 }
 
 String ProgressHost::label() const

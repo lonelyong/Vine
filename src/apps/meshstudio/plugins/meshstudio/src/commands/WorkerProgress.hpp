@@ -32,9 +32,10 @@ inline constexpr double kWorkerStageShare = 0.8;
  *
  * @details
  * - Called once per run, on the application thread, before the hop: it resets the execution's indicator (through
- *   `OperationProgress::range()`), which is what makes the stages that follow portions of ONE scale instead of two
+ *   `OperationProgress::scope()`), which is what makes the stages that follow portions of ONE scale instead of two
  *   runs of the bar.
- * - A run uses either this or `OperationProgress::scope()`, never both - both reset the indicator.
+ * - The name follows `OperationProgress::scope()`'s rule: it becomes the host's stage label, and the scope itself
+ *   carries no name.
  * - With no host the returned scope is detached and every stage carved from it is inert, so a command keeps one code
  *   path instead of branching around its progress.
  *
@@ -44,10 +45,9 @@ inline constexpr double kWorkerStageShare = 0.8;
  */
 inline vn::progress::ProgressScope beginOperationProgress(vn::appfw::OperationProgress progress, const vn::String& label)
 {
-    // An unobserved execution's range() is empty, so the scope is inert and the command keeps one code path.
-    // range() resets the indicator and hands out the one-shot root handle; the scope takes it over here, so the
-    // move-only ProgressRange never escapes this file.
-    return vn::progress::ProgressScope(progress.range(), label.as_std_str(), 1.0);
+    // An unobserved execution returns the inert scope, so the command keeps one code path: the surface hides the
+    // one-shot ProgressRange exactly as it does for a live host.
+    return progress.scope(label, 1.0);
 }
 
 /**
@@ -71,9 +71,9 @@ inline vn::progress::ProgressRange workerStage(vn::progress::ProgressScope& root
  * @details
  * - The caller keeps the returned scope for the whole application-thread block that follows the worker and lets it
  *   close when that block ends: the bar then reaches 100 % WITH the picture, not before it.
- * - The label is written on the host here as well as on the scope: the block is synchronous and gives the event loop no
- *   turn to repaint, so an observer that samples during it (the console reporter) and a presenter that paints once the
- *   command returns must read the same stage from the same field.
+ * - The label is written on the host here: the block is synchronous and gives the event loop no turn to repaint, so an
+ *   observer that samples during it (the console reporter) and a presenter that paints once the command returns must
+ *   read the same stage from the same field.
  *
  * @param progress This execution's progress surface; inert when it has no host.
  * @param root     The scope beginOperationProgress() returned.
@@ -109,7 +109,7 @@ inline vn::progress::ProgressScope installStage(vn::appfw::OperationProgress pro
  * @tparam Work Callable taking `const kit::OperationContext&` and returning the kit call's result.
  * @param progress    This execution's progress surface; inert when it has no host.
  * @param stage       Portion of the operation's scale this call reports into; inert when there is no host.
- * @param stage_label What the bar says while the call runs; also the scope's name.
+ * @param stage_label What the bar says while the call runs; also the stage's name.
  * @param cancel      The chain's cancellation token, handed to the kit unchanged.
  * @param work        The kit call to run.
  * @return A task completing with the call's result, resumed on the worker that ran it.
@@ -133,7 +133,8 @@ auto runOnWorker(vn::appfw::OperationProgress progress, vn::progress::ProgressRa
         }
 
         // The range carries one portion of the scale; this scope consumes it, so its destructor closes that portion
-        // (or the part still owed on a throw) and nothing else.
+        // (or the part still owed on a throw) and nothing else. The name crosses with it as the stage's identity, while
+        // the label was already written on the host before the hop.
         vn::progress::ProgressScope scope(std::move(stage), stage_label.as_std_str(), 1.0);
         double                      last = 0.0;
         context.progress                 = [&scope, &last](double fraction) {

@@ -138,6 +138,10 @@
         <translation>取消</translation>
     </message>
     <message>
+        <source>Cancel operation</source>
+        <translation>取消操作</translation>
+    </message>
+    <message>
         <source>Chinese</source>
         <translation>中文</translation>
     </message>

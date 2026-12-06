@@ -412,8 +412,8 @@
         <translation>后台</translation>
     </message>
     <message>
-        <source>Cancel</source>
-        <translation>取消</translation>
+        <source>Cancel operation</source>
+        <translation>取消操作</translation>
     </message>
     <message>
         <source>Foreground</source>

@@ -226,7 +226,9 @@ void TaskListPanel::refresh()
         rebuildRows(ordered, foreground.size());
     }
 
-    // Fill the cells. `ordered` and `rows_` now have the same length and order.
+    // Fill the cells. `ordered` and `rows_` now have the same length and order. A percent step re-enters here about
+    // once per percent, so a cell is written only when its text changed: setText re-polishes the item and re-emits its
+    // changes, and a task row mostly reports the same three strings between stage boundaries.
     const std::size_t chain_size = foreground.size();
     for (std::size_t index = 0; index < ordered.size() && index < rows_.size(); ++index) {
         const ProgressHost::Snapshot& snapshot = ordered[index];
@@ -234,13 +236,24 @@ void TaskListPanel::refresh()
         const int                     depth    = index < chain_size ? static_cast<int>(index) : -1;
         const bool                    drives   = depth >= 0 && index + 1 == chain_size;
 
-        row.item->setText(kTaskColumn, taskText(snapshot));
-        row.item->setText(kStageColumn, stageText(snapshot));
-        row.item->setText(kRoleColumn, roleText(depth, drives));
+        const QString task_text = taskText(snapshot);
+        if (row.item->text(kTaskColumn) != task_text) {
+            row.item->setText(kTaskColumn, task_text);
+        }
+        const QString stage_text = stageText(snapshot);
+        if (row.item->text(kStageColumn) != stage_text) {
+            row.item->setText(kStageColumn, stage_text);
+        }
+        const QString role_text = roleText(depth, drives);
+        if (row.item->text(kRoleColumn) != role_text) {
+            row.item->setText(kRoleColumn, role_text);
+        }
 
-        QFont font = row.item->font(kTaskColumn);
-        font.setBold(drives);
-        row.item->setFont(kTaskColumn, font);
+        if (row.item->font(kTaskColumn).bold() != drives) {
+            QFont font = row.item->font(kTaskColumn);
+            font.setBold(drives);
+            row.item->setFont(kTaskColumn, font);
+        }
 
         drawProgress(*row.bar, snapshot);
 
@@ -277,7 +290,7 @@ void TaskListPanel::rebuildRows(const std::vector<ProgressHost::Snapshot>& order
         bar->setMinimumWidth(120);
         tree_->setItemWidget(item, kProgressColumn, bar);
 
-        auto* cancel = new QPushButton(toQString(vn::appfw::translate("app_shell", "Cancel")), tree_);
+        auto* cancel = new QPushButton(toQString(vn::appfw::translate("app_shell", "Cancel operation")), tree_);
         cancel->setFlat(true);
         tree_->setItemWidget(item, kCancelColumn, cancel);
 

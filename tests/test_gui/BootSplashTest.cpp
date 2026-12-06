@@ -57,12 +57,12 @@ TEST(StartupProgressTest, SinkIsForegroundAndProcessWide)
         StartupProgress boot;
         EXPECT_EQ(StartupProgress::current(), &boot);
         // 呈现层（启动框、状态栏）看的是前台宿主，所以启动口必须把自己提升到前台栈上。
-        EXPECT_TRUE(ProgressHost::isActive());
+        EXPECT_TRUE(ProgressHost::hasActiveHosts());
         EXPECT_NE(ProgressHost::foregroundHost(), nullptr);
     }
     EXPECT_EQ(StartupProgress::current(), nullptr);
     EXPECT_EQ(ProgressHost::foregroundHost(), nullptr);
-    EXPECT_FALSE(ProgressHost::isActive());
+    EXPECT_FALSE(ProgressHost::hasActiveHosts());
 }
 
 TEST(StartupProgressTest, IndeterminateStageReportsLabelOnly)
