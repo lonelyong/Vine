@@ -37,10 +37,33 @@ constexpr int kHideDelayMs = 300;
 constexpr int kStageTextWidthPx = 260;
 
 /**
+ * @brief The words for ONE host on the bar's line: its stage, else the task it was created as, else an ellipsis.
+ *
+ * @details
+ * - One rule, applied to every host: the label is what the host is doing now, the title is what the host is (the
+ *   command manager sets it from the command's description), and a host that has neither shows an ellipsis rather
+ *   than an empty gap. The single-host line and every breadcrumb segment therefore name a host the same way.
+ *
+ * @param host Snapshot of one foreground host.
+ * @return The host's words.
+ */
+QString hostText(const vn::appfw::ProgressHost::Snapshot& host)
+{
+    if (!host.label.empty()) {
+        return Convert::toQString(host.label);
+    }
+    if (!host.title.empty()) {
+        return Convert::toQString(host.title);
+    }
+    return QStringLiteral("\u2026");
+}
+
+/**
  * @brief The one line that names what the foreground stack is doing now.
  *
- * A nested chain reads as a breadcrumb ("parent \u25B8 child"); a single host reads as its live stage, falling back to the
- * title it was created with, so a host that never sets a label still names itself.
+ * A nested chain reads as a breadcrumb ("parent \u25B8 child"); a single host reads as its live stage. Every segment
+ * goes through hostText(), so a nested child that reports progress before naming its stage still appears by its title
+ * instead of as a blank segment.
  *
  * @param chain Foreground snapshots, outermost first.
  * @return The stage text; empty when nothing is running.
@@ -51,20 +74,18 @@ QString stageText(const std::vector<vn::appfw::ProgressHost::Snapshot>& chain)
         return {};
     }
 
-    if (chain.size() > 1) {
-        QString text;
-        for (const auto& host : chain) {
-            if (!text.isEmpty()) {
-                text += QStringLiteral(" \u25B8 ");
-            }
-            const QString name = Convert::toQString(host.label);
-            text += name.isEmpty() ? QStringLiteral("\u2026") : name;
-        }
-        return text;
+    if (chain.size() == 1) {
+        return hostText(chain.front());
     }
 
-    const auto& foreground = chain.back();
-    return foreground.label.empty() ? Convert::toQString(foreground.title) : Convert::toQString(foreground.label);
+    QString text;
+    for (const auto& host : chain) {
+        if (!text.isEmpty()) {
+            text += QStringLiteral(" \u25B8 ");
+        }
+        text += hostText(host);
+    }
+    return text;
 }
 
 } // namespace
@@ -91,6 +112,8 @@ struct ProgressPresenter::Impl : public ControlData {
     std::uint64_t    foreground_id = 0;
     /// Cancellation state of that host: standard shared stop state, valid after the host is gone.
     std::stop_source foreground_cancel{};
+    /// Whether the foreground chain had an owner on the previous refresh; the show delay starts on the false->true edge.
+    bool had_foreground = false;
     std::chrono::steady_clock::time_point host_seen_at{};
     std::chrono::steady_clock::time_point hide_at{};
     bool                                  bar_visible  = false;
@@ -240,18 +263,25 @@ void ProgressPresenter::refresh()
     const vn::appfw::ProgressHost::View view     = vn::appfw::ProgressHost::currentView();
     const std::vector<vn::appfw::ProgressHost::Snapshot>& chain = view.foreground;
 
-    // The owner of the bar, and since when it has been showing: a NEW owner starts with no progress reported and gets
-    // its own show delay. The identity, not a pointer, is what survives the operation destroying its host on another
-    // thread; a nested child taking over keeps the bar visible, so nesting does not make it blink.
-    const std::uint64_t foreground_id = chain.empty() ? 0 : chain.back().id;
+    // The owner of the bar, and since when the OPERATION has been showing. The identity, not a pointer, is what
+    // survives the operation destroying its host on another thread; a nested child taking over keeps the bar visible,
+    // so nesting does not make it blink.
+    const bool          has_foreground = !chain.empty();
+    const std::uint64_t foreground_id  = has_foreground ? chain.back().id : 0;
+
+    // The show delay belongs to the foreground CHAIN, not to whichever host drives it right now: it starts when a
+    // chain appears and keeps running while a nested child takes over. Restarting it per host would let a chain of
+    // stages each shorter than 400 ms run without the bar ever appearing.
+    if (has_foreground && !data->had_foreground) {
+        data->host_seen_at = now;
+    }
+    data->had_foreground = has_foreground;
+
     if (foreground_id != data->foreground_id) {
         data->foreground_id     = foreground_id;
-        data->foreground_cancel = chain.empty() ? std::stop_source{} : chain.back().cancelSource;
-        if (chain.empty()) {
+        data->foreground_cancel = has_foreground ? chain.back().cancelSource : std::stop_source{};
+        if (!has_foreground) {
             data->bar_visible = false;
-        }
-        else if (!data->bar_visible) {
-            data->host_seen_at = now;
         }
     }
 

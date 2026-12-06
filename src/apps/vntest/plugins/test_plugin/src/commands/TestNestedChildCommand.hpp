@@ -9,8 +9,9 @@ namespace vn::test_plugin
 /**
  * @brief Simulates a long-running child command, run nested via executeChild().
  *
- * It shares the parent chain's cancellation token and progress host and does
- * not report its own progress (the parent drives the shared bar).
+ * It joins the parent's chain - so it shares the chain's cancellation token - and owns its own progress host: while it
+ * runs it sits on top of the foreground stack and drives the bar with its own scale, while the parent's position stays
+ * frozen underneath.
  */
 class TestNestedChildCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;

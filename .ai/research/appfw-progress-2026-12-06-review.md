@@ -320,3 +320,21 @@ promise "background tasks may nest" is kept.
   `setLabel()` moves the label only, so the stage's name and the bar's current text are two facts, not two copies.
 - **Verified.** Build clean; `test_gui` / `test_appfw` / `test_meshstudio` / `test_progress` green; documentation,
   style, public-surface and include gates green.
+
+## 10. Follow-up (2026-12-06) - the bar's message on a nested chain
+
+The question "why does a nested `LongRunning` child not update the message" exposed two defects around one behaviour
+that was already right: a child host carries its command description as `title`, and the presenter draws the top of the
+stack.
+
+- **One naming rule.** The presenter fell back to `title` only when the chain held ONE host; a breadcrumb segment used
+  the label alone and showed an ellipsis otherwise. Every segment now goes through `hostText()`: label -> title ->
+  ellipsis, so a child that reports before naming its stage still appears by what it is.
+- **The show delay belongs to the operation.** It restarted whenever the bar's owner changed, so a chain of stages each
+  shorter than 400 ms could run without the bar ever appearing. The clock now starts when a foreground chain appears and
+  survives a nested takeover.
+- **Witnesses.** `ProgressPresenterTest.NamesANestedHostByItsTitleUntilItReportsAStage` and
+  `ProgressPresenterTest.ANestedHostDoesNotRestartTheShowDelay`.
+- **Docs corrected.** The two test commands still said the child "shares the parent's progress host" and that "the parent
+  drives the shared bar"; since B1 every `LongRunning` command owns a host and its own scale, and the child drives the
+  bar while it runs.

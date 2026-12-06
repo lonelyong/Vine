@@ -5106,6 +5106,60 @@ TEST(ProgressPresenterTest, PutsTheStageAfterTheBar)
     EXPECT_LE(label->width(), 260) << "消息超过上限就省略";
 }
 
+// 链里的每个 host 都按同一条规则命名：先 label（当前阶段），再 title（它是什么），都没有才是省略号。
+// 它保证一个只上报进度、还没命名阶段的嵌套子命令不会在面包屑里留一个“…”空洞。
+TEST(ProgressPresenterTest, NamesANestedHostByItsTitleUntilItReportsAStage)
+{
+    guifw::ProgressPresenter presenter;
+    auto*                    root = presenter.impl<QWidget>();
+
+    vn::appfw::ProgressHost parent(std::stop_source{}, u8"Exporting");
+    parent.setForeground(true);
+    parent.setLabel(u8"Reading");
+
+    {
+        vn::appfw::ProgressHost child(std::stop_source{}, u8"Decoding");
+        child.setForeground(true); // takes the bar, reports nothing yet
+
+        pumpEventsFor(500); // past the show delay
+        auto* label = root->findChild<QLabel*>(QStringLiteral("progressLabel"));
+        ASSERT_NE(label, nullptr);
+        EXPECT_EQ(label->text(), QStringLiteral("Reading \u25B8 Decoding")) << "label -> title, one rule per host";
+
+        child.setLabel(u8"Decoding 3/7");
+        pumpEventsFor(50);
+        EXPECT_EQ(label->text(), QStringLiteral("Reading \u25B8 Decoding 3/7")) << "the stage replaces the title";
+    }
+
+    // 子命令退出：栈顶回到父命令，消息回到它自己的阶段。
+    pumpEventsFor(50);
+    auto* label = root->findChild<QLabel*>(QStringLiteral("progressLabel"));
+    ASSERT_NE(label, nullptr);
+    EXPECT_EQ(label->text(), QStringLiteral("Reading"));
+}
+
+// 显示延迟属于“一条操作”，不属于当前驱动它的那个 host：嵌套子命令顶替栈顶时不得把 400 ms 重新计时，
+// 否则一串各自不到 400 ms 的阶段会让条永远不出现。
+TEST(ProgressPresenterTest, ANestedHostDoesNotRestartTheShowDelay)
+{
+    guifw::ProgressPresenter presenter;
+    auto*                    root = presenter.impl<QWidget>();
+    auto*                    bar  = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    ASSERT_NE(bar, nullptr);
+
+    vn::appfw::ProgressHost parent(std::stop_source{}, u8"Parent");
+    parent.setForeground(true);
+    pumpEventsFor(250); // still inside the 400 ms window
+    EXPECT_FALSE(bar->isVisible()) << "the operation is still inside its show delay";
+
+    {
+        vn::appfw::ProgressHost child(std::stop_source{}, u8"Child");
+        child.setForeground(true); // new top, same operation
+        pumpEventsFor(250);        // ~500 ms since the operation appeared
+        EXPECT_TRUE(bar->isVisible()) << "the operation's clock kept running across the handover";
+    }
+}
+
 // 结束或换任务时条要复位：根控件在隐藏延迟里还可见，下一次开始若停在 100% 就是上一次的残留。
 TEST(ProgressPresenterTest, ClearsTheBarWhenTheForegroundOperationChanges)
 {
