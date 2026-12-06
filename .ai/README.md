@@ -837,6 +837,13 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   gate evaluated. §9 lands the no-ABI batch (F5 single sample, F9 stage transition, F11 row rewrite, F4/F13 cancel
   wording, F8 `hasActiveHosts()`) and records the correction to F7/F10: the stage's introspection accessors and the
   borrowed identity views are framework vocabulary and stay; the inert scope's zero answers were the defect.
+- `appfw-progress-stage-band-2026-12-06.md` - the proposal that follows it: a nested `LongRunning` child is either a
+  **task** (`executeChild(name, args)`: its own host, its own scale, a row and a badge count) or a **stage of the
+  parent** (`executeChild(name, args, portion)`: a `ProgressRange` carved from the parent's scale, no host, continuous
+  bar, the owner's label handed over and restored). Records the vocabulary (operation / step / stage / task), the
+  call-site rule, the interface and ABI 23u, the two rejected hand-over shapes (one shared host with save/restore; a
+  global mode switch), six witnesses, and three open questions (label ownership, `LongRunning` on a band child, an
+  empty band). Converts to `appfw-progress.md` plus an ADR and is deleted when implemented.
 
 ## backlog/ — open work
 
