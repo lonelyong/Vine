@@ -100,9 +100,11 @@ inline QString jointKindText(const vn::robotics::kinematics::Frame& joint)
  * - TWO HOOKS, TWO REASONS: `rebuild()` for "what the panel lists may differ" (another document, or its content
  *   changed) and `onViewStateChanged()` for "the view's state moved" (selection, pose). A structure panel rebuilds its
  *   rows only for the first, because a rebuild would collapse the rows a user opened (`P6`).
- * - A DERIVED PANEL NEVER DELETES WIDGETS FROM `onViewStateChanged()`: that hook can run inside a slider's own signal
- *   (`F7` commits a pose on release), and tearing down the emitting widget there is the one Qt trap this base exists to
- *   keep out of reach. `rebuild()` is only reached from document events.
+ * - A DERIVED PANEL NEVER DELETES WIDGETS FROM `onViewStateChanged()`: that hook can run inside a slider's own signal,
+ *   and tearing down the emitting widget there is the one Qt trap this base exists to keep out of reach. `rebuild()`
+ *   IS REACHED FROM A SLIDER'S SIGNAL TOO: a scene's joint write commits content (2.7), so the document announces
+ *   `changed` from inside `sliderReleased`. A panel that can be triggered that way keeps its rows and rewrites their
+ *   values while its subject is unchanged, which is the rule `F7` states.
  *
  * Like the other plugin-private classes, it is header-only: a case can include a panel and drive the same code the
  * plugin docks, without loading the plugin's shared module.
@@ -168,8 +170,9 @@ class PanelBase : public vn::appfw::gui::Control {
      * @brief Rebuilds what the panel shows from the current document and its view.
      *
      * @details
-     * - Reached on a new document, on a content change, and once from `follow()`. It may replace its own widgets: it is
-     *   never called from inside one of them.
+     * - Reached on a new document, on a content change, and once from `follow()`. It may replace its own widgets, but
+     *   it CAN run inside a widget's signal: a scene's joint write commits content from inside a slider's release, so
+     *   a panel in that position keeps the rows whose subject is unchanged and only rewrites their values.
      */
     virtual void rebuild() = 0;
 

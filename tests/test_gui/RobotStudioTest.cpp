@@ -56,7 +56,7 @@
 #include <robotstudio/kit/SceneEdit.hpp>
 
 #include "DeviceDocument.hpp"
-#include "JointPanel.hpp"
+#include "TeachingPanel.hpp"
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
 #include "MaterialListPanel.hpp"
@@ -721,7 +721,7 @@ TEST(RobotStudioTest, ThePropertiesPanelReadsTheDocumentAndTheSelection)
     EXPECT_EQ(QStringLiteral("2"), panel.valueText("Objects")) << "the document block stays";
 }
 
-TEST(RobotStudioTest, TheJointPanelPosesADeviceWithoutDirtyingIt)
+TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -753,28 +753,24 @@ TEST(RobotStudioTest, TheJointPanelPosesADeviceWithoutDirtyingIt)
     ASSERT_NE(nullptr, view);
     view->activate();
 
-    robotstudio::JointPanel panel;
-    panel.follow(documents, window);
-
     auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(document->device());
     ASSERT_NE(nullptr, motion);
     const std::size_t dof = motion->lowerBounds().size();
     ASSERT_GT(dof, 0u);
-    ASSERT_EQ(1, panel.deviceCount());
-    ASSERT_EQ(static_cast<int>(dof), panel.sliderCount()) << "one slider per degree of freedom";
 
-    // The sliders start where the state is, within the slider's own resolution.
-    const double resolution = (motion->upperBounds()[0] - motion->lowerBounds()[0]) / 10000.0;
-    EXPECT_NEAR(0.0, panel.sliderValue(0), resolution + 1.0e-9);
+    // A device document has no teaching surface (3.8); the write is stated here as the document family's contract:
+    // `.vdevpkg` stores the definition and no joint values, so a pose is view state and the document stays clean.
+    vn::robotics::kinematics::Q q = motion->lowerBounds();
+    for (std::size_t joint = 0; joint < q.size(); ++joint) {
+        q[joint] = motion->lowerBounds()[joint] + 0.37 * (motion->upperBounds()[joint] - motion->lowerBounds()[joint]);
+    }
+    const auto posed_result = document->applyJointValues(*motion, q);
+    ASSERT_TRUE(posed_result.ok) << posed_result.reason.as_std_str();
+    ASSERT_TRUE(posed_result.changed);
 
-    const double target = motion->lowerBounds()[0] + 0.37 * (motion->upperBounds()[0] - motion->lowerBounds()[0]);
-    panel.setJointValue(0, target);
-
-    EXPECT_NEAR(target, panel.sliderValue(0), resolution + 1.0e-9);
     const vn::robotics::kinematics::Q posed = motion->getQ(document->state());
     ASSERT_EQ(dof, posed.size());
     EXPECT_NE(0.0, posed[0]) << "the bounds are +-2*pi, so a real move cannot land on the current value";
-    EXPECT_DOUBLE_EQ(panel.sliderValue(0), posed[0]);
     EXPECT_FALSE(document->isDirty()) << "`.vdevpkg` stores the definition: a pose is view state (2.7)";
 
     // The view re-posed the nodes it already had: every link node still IS its link's pose in the base frame.
@@ -808,7 +804,37 @@ TEST(RobotStudioTest, TheJointPanelPosesADeviceWithoutDirtyingIt)
     EXPECT_GT(checked, 0u);
 }
 
-TEST(RobotStudioTest, TheJointPanelDirtiesASceneBecauseItsPackageStoresThePose)
+TEST(RobotStudioTest, TheTeachingPanelTeachesOnlyAScene)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerRobotOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto* document = openFixtureDevice(documents, "robotstudio-teaching-device.vdevpkg");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+
+    EXPECT_EQ(0, panel.deviceCount()) << "a device definition stores no joint values, so building one never jogs it";
+    EXPECT_EQ(0, panel.sliderCount());
+    EXPECT_EQ(QStringLiteral("Teaching poses a scene, and a device definition stores no joint values"), panel.messageText());
+}
+
+TEST(RobotStudioTest, TheTeachingPanelDirtiesASceneBecauseItsPackageStoresThePose)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -842,7 +868,7 @@ TEST(RobotStudioTest, TheJointPanelDirtiesASceneBecauseItsPackageStoresThePose)
     ASSERT_NE(nullptr, view);
     view->activate();
 
-    robotstudio::JointPanel panel;
+    robotstudio::TeachingPanel panel;
     panel.follow(documents, window);
     ASSERT_EQ(1, panel.deviceCount());
 
@@ -1240,7 +1266,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
     info.reparentTo(robotstudio::robotText(child_name));
 }
 
-TEST(RobotStudioTest, TheJointPanelFollowsANewJointAndAnUnboundedJointIsPoseable)
+TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -1250,10 +1276,29 @@ TEST(RobotStudioTest, TheJointPanelFollowsANewJointAndAnUnboundedJointIsPoseable
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
     ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-panel.vdevpkg");
+
+    // A robot whose only moving joint states no limits: the model's (0, 0) pair means unbounded, and a slider still
+    // needs a range, so the panel gives it the range its TYPE is taught in.
+    auto built = robotstudio::kit::createDevice(vn::String(u8"teach"));
+    ASSERT_NE(nullptr, built);
+    robotstudio::kit::LinkSpec spec;
+    spec.name   = vn::String(u8"arm");
+    spec.parent = vn::String(u8"base");
+    spec.joint  = robotstudio::kit::LinkJoint::Revolute;
+    spec.offset = vn::math::Vec3d(0.0, 0.0, 100.0);
+    robotstudio::kit::DefinitionEdit edit = robotstudio::kit::addLink(*built, spec);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    ASSERT_NO_THROW(built->init(std::move(edit.definition)));
+
+    auto  cell = std::make_shared<vn::robotics::workcell::Workcell>();
+    cell->setName(vn::String(u8"cell"));
+    auto* device = cell->addObject(std::move(built));
+    ASSERT_NE(nullptr, device);
+
+    auto* document = openSceneDocument(documents, cell, vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -1261,61 +1306,38 @@ TEST(RobotStudioTest, TheJointPanelFollowsANewJointAndAnUnboundedJointIsPoseable
     ASSERT_NE(nullptr, view);
     view->activate();
 
-    robotstudio::JointPanel panel;
+    robotstudio::TeachingPanel panel;
     panel.follow(documents, window);
-    const int before = panel.sliderCount();
-    ASSERT_GT(before, 0);
 
+    auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(device);
+    ASSERT_NE(nullptr, motion);
+    ASSERT_EQ(1u, motion->lowerBounds().size()) << "a (0, 0) limit pair still is one degree of freedom";
+    ASSERT_EQ(1, panel.sliderCount()) << "one slider per degree of freedom";
+    EXPECT_EQ(QString(), panel.messageText()) << "a scene with a motion device shows sliders, not a sentence";
+    EXPECT_EQ(QStringLiteral("teach"), panel.deviceLabel(0));
+
+    panel.setJointValue(0, 0.5);
+    const vn::robotics::kinematics::Q posed = motion->getQ(document->state());
+    ASSERT_EQ(1u, posed.size());
+    EXPECT_NEAR(0.5, posed[0], 1.0e-3) << "an unbounded joint must be poseable (the slider quantizes its range)";
+    EXPECT_TRUE(document->isDirty()) << "a workcell package stores joint values";
+
+    // A device that leaves the scene takes its rows with it: the panel follows the device SET, not only their pose.
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    registerDefinitionCommands(*commands);
+    registerSceneCommands(*commands);
 
     vn::appfw::CommandTarget target;
     target.document = document;
     target.view     = view;
-
-    const auto added = commands->executeCommandAndWait(
-      vn::String(u8"add_link"),
-      vn::appfw::CommandArguments::fromValues(
-        { { vn::String(u8"name"), vn::appfw::CommandValue(vn::String(u8"appended")) },
-          { vn::String(u8"joint"), vn::appfw::CommandValue(u8"revolute") },
-          { vn::String(u8"axis"), vn::appfw::CommandValue(u8"x") },
-          { vn::String(u8"offset"), vn::appfw::CommandValue(vn::math::Point3d(0.0, 0.0, 100.0)) } }),
+    const auto removed = commands->executeCommandAndWait(
+      vn::String(u8"remove_object"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"object"), vn::appfw::CommandValue(vn::String(u8"teach")) } }),
       target);
-    ASSERT_EQ(vn::appfw::CommandStatus::Success, added.status()) << added.message().as_std_str();
-    EXPECT_EQ(before + 1, panel.sliderCount())
-      << "a definition edit that adds a degree of freedom must grow the panel, not only the device";
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, removed.status()) << removed.message().as_std_str();
 
-    auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(document->device());
-    ASSERT_NE(nullptr, motion);
-
-    // The new joint is unbounded (the model's 0/0 sentinel); the panel still gives it the type's editor range.
-    panel.setJointValue(before, 0.5);
-    const vn::robotics::kinematics::Q posed = motion->getQ(document->state());
-    ASSERT_EQ(static_cast<std::size_t>(before + 1), posed.size());
-    EXPECT_NEAR(0.5, posed[static_cast<std::size_t>(before)], 1.0e-3)
-      << "an unbounded joint must be poseable (the slider quantizes its range)";
-
-    const auto limited = commands->executeCommandAndWait(
-      vn::String(u8"set_joint"),
-      vn::appfw::CommandArguments::fromValues(
-        { { vn::String(u8"joint"), vn::appfw::CommandValue(vn::String(u8"joint_appended")) },
-          { vn::String(u8"axis"), vn::appfw::CommandValue(vn::math::Point3d(0.0, 1.0, 0.0)) },
-          { vn::String(u8"lower"), vn::appfw::CommandValue(-1.0) },
-          { vn::String(u8"upper"), vn::appfw::CommandValue(1.0) } }),
-      target);
-    ASSERT_EQ(vn::appfw::CommandStatus::Success, limited.status()) << limited.message().as_std_str();
-
-    const auto spec = robotstudio::kit::jointSpec(*document->device()->joints().back());
-    EXPECT_NEAR(1.0, spec.axis.y, 1.0e-12);
-    EXPECT_DOUBLE_EQ(-1.0, spec.lower);
-    EXPECT_DOUBLE_EQ(1.0, spec.upper);
-    EXPECT_EQ(before + 1, panel.sliderCount());
-
-    panel.setJointValue(before, 5.0); // the model's upper limit is 1
-    const vn::robotics::kinematics::Q clamped = motion->getQ(document->state());
-    EXPECT_NEAR(1.0, clamped[static_cast<std::size_t>(before)], 1.0e-9)
-      << "a bounded joint clamps the panel's value to its stated range";
+    EXPECT_EQ(0, panel.sliderCount());
+    EXPECT_EQ(QStringLiteral("No motion device in this scene"), panel.messageText());
 }
 
 TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)

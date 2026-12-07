@@ -78,7 +78,7 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
     void installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
-     * @brief Docks the structure, properties, joint, link-list, link-information and material-list panels, each
+     * @brief Docks the structure, properties, teaching, link-list, link-information and material-list panels, each
      *        following the current document by itself.
      *
      * @param app    The host application.

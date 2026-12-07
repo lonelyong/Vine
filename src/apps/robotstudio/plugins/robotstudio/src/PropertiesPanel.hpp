@@ -34,10 +34,10 @@ namespace robotstudio
  * - TWO BLOCKS, ONE SOURCE PER QUESTION: the document block (type, title, object/device/rigid/frame counts) is counted
  *   from the document's `SceneSource`; the selection block is `kit::deviceSummary` for a device and the rigid body's
  *   own vectors for a part. No fact is remembered by the panel, so an edit shows up on the next refresh (`G1`).
- * - READ-ONLY IN THIS ROUND: nothing here writes; posing is the joint panel's and editing is the backlog (`RS1`).
+ * - READ-ONLY IN THIS ROUND: nothing here writes; posing is the teaching panel's and editing is the backlog (`RS1`).
  * - THE ROWS ARE FIXED AND ONLY THEIR TEXT CHANGES: a row that carries no fact is hidden, never deleted. That is what
- *   lets this panel answer a pose change (`poseChanged` fires inside the joint panel's slider signal) without tearing
- *   down a widget from inside another widget's handler (see `PanelBase`).
+ *   lets this panel answer a scene's joint write, which is announced from inside the teaching panel's slider signal
+ *   (a scene's pose is content, 2.7), without tearing down a widget from inside another widget's handler (`PanelBase`).
  * - A device's own facts (kind, model, metadata, counts, joint ranges) are the same numbers any other surface would
  *   need, so the panel asks `robotstudio::kit` for them instead of walking links again (`G1`).
  */

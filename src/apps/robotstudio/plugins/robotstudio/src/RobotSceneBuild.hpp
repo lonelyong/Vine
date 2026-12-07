@@ -81,7 +81,7 @@ struct RobotSceneBuild {
  *
  * @details
  * - A JOINT CHANGE MOVES NODES, IT DOES NOT REPLACE THEM: the geometry, the address tables and the node objects stay
- *   where they are, and only the transforms the document answers are written again. That is what makes a joint panel's
+ *   where they are, and only the transforms the document answers are written again. That is what makes a teaching panel's
  *   release a re-pose instead of a rebuild (`G10`).
  * - A POSE HAS ONE SPELLING, `Frame::frameInFrame(frame, reference, state)`: `buildRobotScene` poses through this
  *   function at the end of its walk, so the pose a document is first drawn at and a later one cannot disagree (`G1`).

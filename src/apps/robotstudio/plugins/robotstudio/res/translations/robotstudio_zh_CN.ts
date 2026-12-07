@@ -320,10 +320,6 @@
         <translation>其他</translation>
     </message>
     <message>
-        <source>No motion device in this document</source>
-        <translation>此文档中没有运动设备</translation>
-    </message>
-    <message>
         <source>Structure</source>
         <translation>结构</translation>
     </message>
@@ -334,6 +330,10 @@
     <message>
         <source>Untitled robot</source>
         <translation>未命名机器人</translation>
+    </message>
+    <message>
+        <source>Teaching</source>
+        <translation>示教</translation>
     </message>
     <message>
         <source>Link List</source>
@@ -722,6 +722,14 @@
     <message>
         <source>Select a link to re-parent</source>
         <translation>请选择要重挂父级的连杆</translation>
+    </message>
+    <message>
+        <source>Teaching poses a scene, and a device definition stores no joint values</source>
+        <translation>示教作用于场景，设备定义不保存关节值</translation>
+    </message>
+    <message>
+        <source>No motion device in this scene</source>
+        <translation>此场景中没有运动设备</translation>
     </message>
 </context>
 </TS>

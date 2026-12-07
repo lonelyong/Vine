@@ -18,7 +18,6 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceDocument.hpp"
-#include "JointPanel.hpp"
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
 #include "MaterialListPanel.hpp"
@@ -30,6 +29,7 @@
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
 #include "SceneDocument.hpp"
+#include "TeachingPanel.hpp"
 
 namespace robotstudio
 {
@@ -41,7 +41,7 @@ namespace
 /// (`apps-product-template.md` 2.11). They are also the key a saved layout addresses.
 constexpr const char8_t* kSceneObjectTreePanelId = u8"robotstudio.dock.structure";
 constexpr const char8_t* kPropertiesPanelId      = u8"robotstudio.dock.properties";
-constexpr const char8_t* kJointsPanelId          = u8"robotstudio.dock.joints";
+constexpr const char8_t* kTeachingPanelId        = u8"robotstudio.dock.teaching";
 constexpr const char8_t* kLinkListPanelId        = u8"robotstudio.dock.links";
 constexpr const char8_t* kLinkInfoPanelId        = u8"robotstudio.dock.link_info";
 constexpr const char8_t* kMaterialListPanelId    = u8"robotstudio.dock.materials";
@@ -217,8 +217,8 @@ void RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::appfw::gu
                                  vn::appfw::translate(u8"robotstudio", u8"Structure"));
     installPanel<PropertiesPanel>(*docks, *documents, window, kPropertiesPanelId,
                                   vn::appfw::translate(u8"robotstudio", u8"Properties"));
-    installPanel<JointPanel>(*docks, *documents, window, kJointsPanelId,
-                             vn::appfw::translate(u8"robotstudio", u8"Joints"));
+    installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
+                                vn::appfw::translate(u8"robotstudio", u8"Teaching"));
     // The builder's two surfaces: the chain it grows and the facts of the link it names. They read the same document
     // and the same view selection as the other panels, so a link picked in the picture moves all three. The titles are
     // the reference tool's own words for these two surfaces: a link list, and one link's information.

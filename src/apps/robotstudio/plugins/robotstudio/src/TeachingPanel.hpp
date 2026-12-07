@@ -33,31 +33,35 @@ namespace robotstudio
 {
 
 /**
- * @brief `robotstudio.dock.joints`: one slider per degree of freedom, and one write per gesture (3.8).
+ * @brief `robotstudio.dock.teaching`: the scene's teaching surface, one slider per degree of freedom and one write per
+ * gesture (3.8).
  *
  * @details
+ * - A SCENE IS THE ONLY DOCUMENT THIS PANEL TEACHES: a scene's package stores joint values (2.7), so a slider writes
+ *   content the document can save; a `.vdevpkg` stores a definition and no joint values, so building a device never
+ *   jogs it. A device document therefore states that reason instead of showing rows, because a dock the user opens
+ *   always says what it is for (`G4`).
  * - THE PANEL WRITES THE STATE AND NOTHING ELSE: a slider's release calls `RobotDocument::applyJointValues`, which is
- *   where "a scene's joints are content, a device's joints are view state" is decided (2.11). The panel never touches
- *   the document's flag, signal or save policy.
+ *   where "the joint values a scene stores are its content" is decided (2.11). The panel never touches the document's
+ *   flag, signal or save policy.
  * - ONE WRITE PER GESTURE: `valueChanged` only moves the number beside the slider while the handle is down; the
  *   release writes the whole device's Q once. Keyboard and wheel steps write immediately (there is no release), and
  *   both paths write the same thing, so the document never sees a half-dragged configuration.
- * - RE-SYNCING IS NOT A REBUILD: when the document's motion devices AND their joint objects are the ones already
- *   shown, a refresh only moves the sliders to the state's values. A pose change arrives inside a slider's own signal
- *   (`sliderReleased` -> `commitChange()`), and replacing the emitting widget there is the trap this rule keeps out.
- *   A definition edit keeps the device pointer and replaces its joints, so the joint objects are part of the test.
+ * - RE-SYNCING IS NOT A REBUILD: the scene's own write announces `changed` from inside `sliderReleased`, so a refresh
+ *   that finds the same device objects only moves the sliders to the state's values. Replacing the emitting widget
+ *   there is the trap this rule keeps out (`C17`, `P8`).
  * - AN UNBOUNDED JOINT GETS ITS TYPE'S RANGE: the model's (0, 0) limit pair means unbounded, which a slider cannot
  *   express as a range. The editor therefore uses the reference builder's rule - the range the joint type is taught
  *   in (2π rad, or 10000 mm) - and writes the value back to a model that accepts any value on an unbounded joint.
  */
-class JointPanel final : public PanelBase {
+class TeachingPanel final : public PanelBase {
   public:
     /**
      * @brief Builds the panel.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
-    explicit JointPanel(QWidget* parent = nullptr)
+    explicit TeachingPanel(QWidget* parent = nullptr)
       : PanelBase(new QWidget(parent))
     {
         auto*  root   = new QVBoxLayout(impl<QWidget>());
@@ -88,6 +92,12 @@ class JointPanel final : public PanelBase {
     int sliderCount() const
     {
         return static_cast<int>(sliders_.size());
+    }
+
+    /// The sentence shown instead of the rows; empty while the panel shows sliders.
+    QString messageText() const
+    {
+        return message_->isHidden() ? QString() : message_->text();
     }
 
     /// The name of one device's group label.
@@ -150,13 +160,10 @@ class JointPanel final : public PanelBase {
     /// The slider resolution: enough for a joint range without pretending to be an editor.
     static constexpr int kSteps = 10000;
 
-    /// One device's caption and the joints its rows were built for.
+    /// One device's caption and the device its rows were built for.
     struct Group {
-        QLabel*                                      label{ nullptr };
-        const vn::robotics::workcell::MotionDevice*  device{ nullptr };
-        /// The joints this group's sliders were built for, in `Device::joints()` order. A definition edit
-        /// replaces these objects, so a new pointer list is exactly "the rows must be rebuilt".
-        std::vector<const vn::robotics::workcell::Joint*> joints;
+        QLabel*                                     label{ nullptr };
+        const vn::robotics::workcell::MotionDevice* device{ nullptr };
     };
 
     /// One degree of freedom's row.
@@ -192,24 +199,23 @@ class JointPanel final : public PanelBase {
         return devices;
     }
 
-    /// The joints of one motion device, in the order its Q vector follows.
-    static std::vector<const vn::robotics::workcell::Joint*> jointsOf(const vn::robotics::workcell::MotionDevice& device)
-    {
-        std::vector<const vn::robotics::workcell::Joint*> joints;
-        for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
-            joints.push_back(joint);
-        }
-        return joints;
-    }
-
-    /// Whether the devices AND their joints on screen are exactly the ones a refresh found.
+    /**
+     * @brief Whether the devices on screen are exactly the ones a refresh found.
+     *
+     * @details
+     * - A scene's edits replace neither its objects nor a device's joints (2.19), so the identity of the devices is
+     *   the whole answer: the same devices mean the rows may stay, whatever their content became.
+     *
+     * @param devices The devices a rebuild would show.
+     * @return true when the rows already show them.
+     */
     [[nodiscard]] bool showsDevices(const std::vector<const vn::robotics::workcell::MotionDevice*>& devices) const
     {
         if (devices.size() != groups_.size()) {
             return false;
         }
         for (std::size_t index = 0; index < devices.size(); ++index) {
-            if (groups_[index].device != devices[index] || groups_[index].joints != jointsOf(*devices[index])) {
+            if (groups_[index].device != devices[index]) {
                 return false;
             }
         }
@@ -245,7 +251,7 @@ class JointPanel final : public PanelBase {
             font.setBold(true);
             label->setFont(font);
             rows_->addWidget(label);
-            groups_.push_back(Group{ .label = label, .device = device, .joints = jointsOf(*device) });
+            groups_.push_back(Group{ .label = label, .device = device });
 
             const vn::robotics::kinematics::Q& lower = device->lowerBounds();
             const vn::robotics::kinematics::Q& upper = device->upperBounds();
@@ -462,25 +468,39 @@ class JointPanel final : public PanelBase {
     bool                  updating_{ false };
 };
 
-inline void JointPanel::rebuild()
+inline void TeachingPanel::rebuild()
 {
     RobotDocument* document = this->document();
-    SceneSource    source;
-    if (document != nullptr) {
+    // Teaching poses a scene: its package stores the joint values a slider writes, and a device definition stores none
+    // (2.7). A device document states why it has no rows instead of offering sliders whose values could not be saved.
+    const bool is_scene = document != nullptr && document->workcell() != nullptr;
+
+    SceneSource source;
+    if (is_scene) {
         source = document->sceneSource();
     }
     const std::vector<const vn::robotics::workcell::MotionDevice*> devices = motionDevicesOf(source);
 
-    // A pose change arrives with the same devices and must not replace the slider that is emitting; only a new device
-    // set rebuilds the rows.
+    // The scene's own write announces `changed` from inside a slider's `sliderReleased`; the same devices must not
+    // replace the slider that is emitting, so only a different device set rebuilds the rows (`C17`, `P8`).
     if (!showsDevices(devices)) {
         clearRows();
         buildRows(devices);
     }
 
+    if (document == nullptr) {
+        message_->setText(robotText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
+        message_->show();
+        return;
+    }
+    if (!is_scene) {
+        message_->setText(robotText(vn::appfw::translate(
+          u8"robotstudio", u8"Teaching poses a scene, and a device definition stores no joint values")));
+        message_->show();
+        return;
+    }
     if (groups_.empty()) {
-        message_->setText(robotText(document == nullptr ? vn::appfw::translate(u8"robotstudio", u8"— (no current document)")
-                                                       : vn::appfw::translate(u8"robotstudio", u8"No motion device in this document")));
+        message_->setText(robotText(vn::appfw::translate(u8"robotstudio", u8"No motion device in this scene")));
         message_->show();
         return;
     }
