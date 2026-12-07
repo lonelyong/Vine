@@ -131,7 +131,7 @@ flowchart LR
 
 ### 2.11 The teaching panel poses a scene, and one save rule follows (G3, G6, G10)
 
-- **What**: `RoboticsDocument::applyJointValues(device, q)` is the ONE pose write; the two documents decide what it means for their format: a scene commits one content change (its package stores joint values, 2.7), a standalone device fires `poseChanged` and stays clean. THE TEACHING PANEL IS A SCENE SURFACE: a `.vdevpkg` stores a definition and no joint values, so building a device never jogs it, and a device document states that reason instead of offering sliders (`3.8`). The panel writes at the END of a gesture - a slider release, or a keyboard/wheel step, which has no release - and never per drag tick. A scene's write is content, so the view rebuilds; the panel's own `changed` refresh keeps the rows whose devices are unchanged and only rewrites their values (`C17`, `P8`). `SceneRenderView` answers the other arm, `poseChanged`, with `reposeScene(build, state)`: the build records every node whose pose comes from the state, so the refresh rewrites those transforms and draws one frame, with no geometry, no rebuild and no selection loss.
+- **What**: `RoboticsDocument::applyJointValues(device, q)` is the ONE pose write; the two documents decide what it means for their format: a scene commits one content change (its package stores joint values, 2.7), a standalone device fires `poseChanged` and stays clean. THE TEACHING PANEL IS A SCENE SURFACE: a `.vdevpkg` stores a definition and no joint values, so building a device never jogs it, and a device document states that reason instead of offering sliders (`3.8`). The panel writes at the END of a gesture - a drag on release, an entry when its field is finished, a keyboard burst once, a step button once - and never per drag tick or per scroll (`2.30`). A scene's write is content, so the view rebuilds; the panel's own `changed` refresh keeps the rows whose devices are unchanged and only rewrites their values (`C17`, `P8`). `SceneRenderView` answers the other arm, `poseChanged`, with `reposeScene(build, state)`: the build records every node whose pose comes from the state, so the refresh rewrites those transforms and draws one frame, with no geometry, no rebuild and no selection loss.
 - **Why**: a robot tool that cannot pose a joint is a viewer, and the teaching panel is the surface that proves the state plumbing works before IK arrives. What each format stores is what decides the cost and the save rule, stated once in 2.7 rather than twice in the panel (`G3`, `G6`): a scene's per-gesture cost is one committed edit and one rebuild, not one per mouse move (`G10`).
 - **Boundary**: no per-slider command and no slider-owned undo; a future `set_joint_values` command uses the same kit helper when a script consumer exists (`RS8`). A panel never writes the state directly - it asks the document, which is what keeps the dirty rule out of the panel. The device arm (`DeviceDocument::applyJointValues` -> `poseChanged` -> the view's re-pose) stays the document family's answer to what a joint write would mean for a `.vdevpkg`, covered by the document's own test; no product surface writes one, because teaching belongs to the scene.
 
@@ -174,9 +174,9 @@ flowchart LR
 
 ### 2.18 A link edit follows the reference builder's rules (G4, G10, G11)
 
-- **What**: `removeLink` refuses the base link and a link that still has child links; `renameLink` refuses an empty or taken name and leaves the joint names alone (a frame name is independent of its link); `setJoint` edits one joint's axis, limits and fixed transform (offset in millimetres, rotation in degrees, extrinsic XYZ), refuses a zero axis and refuses a joint with more than one degree of freedom, because one axis/limit pair cannot state several (`JointSpec`). The joint's **type** is not editable: the reference builder shows that combo disabled.
+- **What**: `removeLink` refuses the base link and a link that still has child links; `renameLink` refuses an empty or taken name and leaves the joint names alone (a frame name is independent of its link); `setJoint` edits one joint's axis, limits and fixed transform (offset in millimetres, rotation in degrees, extrinsic XYZ), refuses a zero axis and refuses a joint with more than one degree of freedom, because one axis/limit pair cannot state several (`JointSpec`). A LIMIT PAIR STATED BACKWARDS IS STORED ORDERED: `[-10, 10]` and `[10, -10]` are one interval, and since `lower >= upper` is the model's unbounded sentinel (`DofInfo::isBounded`), storing the second as given would silently turn a stated travel range into none (`C31`, `D11`). The joint's **type** is not editable: the reference builder shows that combo disabled.
 - **Why**: these are the rules the reference builder enforces, and they are what keeps a definition a single connected chain with unique link names (`G4`). Stating them in the kit means neither a command nor a future panel can invent a different answer (`G1`, `G6`).
-- **Boundary**: the kit refuses; the command shows the sentence; a multi-degree-of-freedom joint stays read-only in the form rather than being rewritten by a spec that cannot describe it (`G10`).
+- **Boundary**: the kit refuses; the command shows the sentence; a multi-degree-of-freedom joint stays read-only in the form rather than being rewritten by a spec that cannot describe it (`G10`). The form writes back only a field group the user changed, so an untouched limit keeps the definition's exact value instead of the value its field rounds to (`2.31`).
 
 ### 2.19 A scene edit is a kit composition; a structure edit rebuilds the state (G1, G10, G11)
 
@@ -275,6 +275,61 @@ flowchart LR
 - **The state is asked of its owner**: `LinkInfoPanel` reads the current joint value from `RoboticsDocument::state()`,
   not by walking a `SceneSource` to reach the same state (`G1`).
 
+### 2.29 A joint value is stated in one unit, on two surfaces (G1, G4, G6, G10)
+
+- **What**: `JointUnits.hpp` is the product's one unit vocabulary: `UnitSpec` (`scale`, `suffix`, `decimals`) with
+  `toDisplay()` / `toModel()` / `text()`, and `jointUnits(DofType)` answering degrees for a revolute degree of freedom and
+  millimetres for a prismatic one. Every surface that states a joint value reads it: the teaching row's limits and its
+  number, the Joint page's `Limits` and `Current value` rows, and `LinkEditForm`'s limit fields (its placement fields stay
+  millimetres and degrees, because a placement is geometric whatever the joint moves about). `JointSlider` states ONE
+  degree of freedom on TWO surfaces - a ten-thousand-step slider a hand moves, and a number field carrying the unit's
+  suffix and three decimals that an exact, scripted or measured value is typed into - plus a `−`/`+` step of one display
+  unit.
+- **Why**: the window used to state one joint twice (`[-3.14, 3.14]` in the teaching row and the Joint page, `-180 / 180`
+  in the form directly below it), and the teaching number showed three decimals its slider could not reach with no way to
+  enter an exact value: a 20 m slide's step is two millimetres (`G10`). One helper means the next unit changes one
+  function and no surface scales a number itself (`G1`, `G6`), and the exact entry lives where it belongs - a field -
+  while the slider stays the coarse surface (`G8`: no units picker yet, `D10`).
+- **Boundary**: `UnitSpec` is display only - the model keeps radians and millimetres, so `applyJointValues`, `JointSpec`
+  and every kit call are unchanged. The test seam `setJointValue()` takes the MODEL's value, because it stands for the
+  state a user produces, not for the text a field shows.
+
+### 2.30 A numeric control edits only a gesture aimed at it, and one gesture is one write (G10, G11)
+
+- **What**: `WheelGuard` swallows a wheel event over a numeric control - always for a slider, and for a spin box that does
+  not hold the focus - and each panel installs it once on every such control, so scrolling a dock never changes a pose or
+  a limit draft. `JointSlider` writes at the end of a gesture: a drag on `sliderReleased`, an entry when its field is
+  finished (`setKeyboardTracking(false)`), a step click once, and a keyboard step through a short single-shot timer, so a
+  held arrow key writes once per burst. A write the document refuses is reported through `PanelBase::report()` - the one
+  user-I/O path a panel's refusals already use - and the rows re-sync to the state.
+- **Why**: a scroll through the teaching dock used to pose the robot, and one through the link form changed a limit a
+  later Apply wrote; a key repeat wrote once per repeat, and every write is one content change and one full scene
+  rebuild (`G10`, `2.7`). A refused write was logged and left the row standing for a value the document did not hold
+  (`G11`).
+- **Boundary**: the row fires a value and the panel decides what a write means (`commitDevice()` asks the document,
+  2.11); a definition edit still travels as a command (`C8`). The timer belongs to the row because the widget is what
+  knows a gesture ended; the panel never parses events.
+
+### 2.31 A refresh states its subject, and its reason decides what it may rewrite (G3, G5, G11)
+
+- **What**: `LinkInfoPanel` resolves a `Subject` - device pointer, link name, editability - on every refresh and compares
+  it with the one on screen. A DIFFERENT SUBJECT fills the form (`setLink`); A CONTENT CHANGE moves the baseline under the
+  drafts (`LinkEditForm::rebase`, which keeps every field the user changed and overwrites the ones still holding the old
+  baseline); A VIEW-STATE CHANGE rewrites facts only. `LinkEditForm` writes back only the field group the user changed, so
+  an untouched limit keeps the definition's exact value rather than its field's rounding, and a limit pair stated
+  backwards is ordered by the kit (`2.18`). The teaching panel reads each row's range from the joint it is walking
+  (`joint->dofInfos()`, `isBounded()`) instead of a second bounds list, scrolls its rows because a workcell may hold
+  several devices, says "no motion device" and "no movable joint" as two different facts, and offers no Joint page for a
+  link that hangs on no joint.
+- **Why**: a pose signal used to reseed the whole form, so a name or a pose the user had typed was lost when another
+  surface committed an edit (`G3`, `G5`); an Apply rewrote every component from the fields' rounding, and an inverted
+  interval silently became "unbounded". Reading bounds from a second list made the panel's Q order and the kinematics'
+  order two answers to one question, and a device whose joints are all fixed was reported as no device at all (`G1`,
+  `G11`).
+- **Boundary**: the subject is a RESOLUTION, not state - it holds the device, the link's name and the editability, never a
+  document or a widget pointer kept across a change (`2.10`, `C17`). The form still holds no model (`C8`), and a
+  "keep the draft" rebase never turns a refusal into an accepted edit: a refused commit reseeds.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -287,13 +342,13 @@ flowchart LR
 | F4 | Scene source and the shared view | One `SceneRenderView` registered for both type ids; pose walk, geometry, picking, highlight and framing | landed |
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
-| F7 | Teaching panel | One slider per DoF of the current scene's motion devices, rebuilt when the device set changes, with the type's editor range for an unbounded joint; a release dirties the scene once, and a device document states why it has no rows | landed |
+| F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
 | F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.view` with the Document and Link groups, and an Open page with both open commands | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
 | F12 | Link list panel | One device's chain as rows - the base link at the root, each joint as the edge to the link it carries, and the visual/collision counts - plus the chain readout; a row click selects the link; the row's context menu dispatches Add link and Remove link | landed |
-| F13 | Link information panel | The selected link's identity, its rigid-body counts and materials, and the parent joint's type, axis, limits and current value, in General / Geometry / Joint / Visual tabs; its edit form states a new link name, the link's parent and the joint's axis, limits and pose, its Visual tab states which library entry one visual draws with, and the buttons dispatch `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` | landed |
+| F13 | Link information panel | The selected link's identity, its rigid-body counts and materials, and the parent joint's type, axis, limits and current value in the joint's own unit, in General / Geometry / Joint / Visual tabs (a link that hangs on no joint offers no Joint page); its edit form states a new link name, the link's parent and the joint's axis, limits and pose, keeps a draft across a content change, and its Visual tab states which library entry one visual draws with; the buttons dispatch `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` | landed |
 | F14 | Device definition edit | `kit::deviceKinds()` builds a definition's first shape (one base link, the row's kind); `kit::addLink` + the `add_link` command append a link and its joint; a definition edit always installs one complete new definition | landed |
 | F15 | Link-level edit surface | `rename_link`, `remove_link` and `set_joint` edit a complete new definition through the kit's rules; the installed definition carries the surviving joints' pose by name, and the two builder panels state the edit as a command instead of mutating the model | landed |
 | F16 | Scene object edit surface | The structure tree's context menu dispatches `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`; the kit's scene compositions answer `EditResult`, a structure edit rebuilds the state and keeps the surviving devices' pose, and a refused or no-op edit changes nothing | landed |
@@ -355,11 +410,11 @@ flowchart LR
 
 ### 3.8 F7 Teaching panel
 
-- **Behaviour**: dock id `robotstudio.dock.teaching`. A scene answers one group per motion device and one slider per degree of freedom, bounded by `lowerBounds()` / `upperBounds()` and initialised from `device->getQ(state)`; a device document answers the sentence that teaching poses a scene and a device definition stores no joint values, and no rows. The end of a gesture writes the device's whole `Q` through `RoboticsDocument::applyJointValues`; a keyboard or wheel step writes at once, because it has no release. A refresh that finds the same devices re-syncs the slider positions instead of replacing the rows - a scene's write is announced as `changed` from inside `sliderReleased` - so a write cannot delete the widget whose signal is still running (`C17`, `P8`).
-- **Constraints**: `C9`, `C10`, `C13`, `C17`.
+- **Behaviour**: dock id `robotstudio.dock.teaching`. A scene answers one group per motion device that states a degree of freedom and one `JointSlider` per degree of freedom, bounded by that joint's own `dofInfos()` (`isBounded()`; an unbounded joint gets the range its type is taught in) and initialised from `device->getQ(state)`; the rows scroll, because a workcell may hold several devices. A row states the joint's caption, its two limits and its value in the joint's unit (degrees or millimetres, `2.29`), with a slider, an exact number field and a `−`/`+` step. The end of a gesture - a release, a finished entry, one button click, one keyboard burst - writes the device's whole `Q` through `RoboticsDocument::applyJointValues` (`2.30`); a refused write is reported and the rows re-sync. A device document answers the sentence that teaching poses a scene and a device definition stores no joint values, a scene with no motion device says so, and a scene whose devices state only fixed joints says THAT (`2.31`). A refresh that finds the same devices re-syncs the rows instead of replacing them - a scene's write is announced as `changed` from inside a row's commit - so a write cannot delete the widget whose signal is still running (`C17`, `P8`).
+- **Constraints**: `C9`, `C10`, `C13`, `C17`, `C28`, `C29`.
 - **Requirements**: `R8`.
-- **Acceptance**: `T10`.
-- **Caveats**: `N2`, `N3`, `P8`.
+- **Acceptance**: `T10`, `T35`, `T36`.
+- **Caveats**: `N2`, `N3`, `P8`, `P13`.
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
@@ -402,11 +457,11 @@ flowchart LR
 
 ### 3.14 F13 Link information panel
 
-- **Behaviour**: dock id `robotstudio.dock.link_info`, title "Link Information". Three tabs of fixed rows whose text changes and whose empty rows hide: General (name, device, base frame, parent link, parent joint, virtual), Geometry (visual / collision counts, referenced material names) and Joint (the parent joint's name, type, axis, limits and current value from the document's state). Below them an edit form states the link's name and the joint's axis, limits and pose; its buttons dispatch `rename_link` / `set_joint` with those values, and a refusal restores what the definition holds (`2.17`, `2.18`).
-- **Constraints**: `C8`, `C13`, `C17`.
-- **Requirements**: `R13`.
-- **Acceptance**: `T15`.
-- **Caveats**: `N4`, `P8`.
+- **Behaviour**: dock id `robotstudio.dock.link_info`, title "Link Information". Three tabs of fixed rows whose text changes and whose empty rows hide: General (name, device, base frame, parent link, parent joint, virtual), Geometry (visual / collision counts, referenced material names) and Joint (the parent joint's name, type, axis, limits and current value from the document's state, the limits and the value in the joint's own unit; the page is hidden for a link that hangs on no joint). Below them an edit form states the link's name and the joint's axis, limits and pose; its buttons dispatch `rename_link` / `set_joint` with those values, and a refusal restores what the definition holds (`2.17`, `2.18`). A refresh caused by a pose or a selection restates the facts only, a content change moves the form's baseline and keeps a field the user changed, and only a different link fills the form again (`2.31`).
+- **Constraints**: `C8`, `C13`, `C17`, `C28`, `C30`, `C31`.
+- **Requirements**: `R13`, `R24`.
+- **Acceptance**: `T15`, `T37`, `T38`.
+- **Caveats**: `N4`, `P8`, `P14`.
 
 ### 3.15 F14 Device definition edit
 
@@ -599,6 +654,10 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the package the kit's save list names - never the read-only loose form (2.7). |
 | C26 | Every product panel is docked and then collapsed at start, and the Robot tab carries one toggle per panel built by `DockPanelToggles`; a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
 | C27 | A robotics document owns its format rules: the identity, the `State`, `writeSource()`, `saveFormat()` and `reload()` are stated once in `RoboticsDocument` or in the one type that owns the format; a command, panel or script never branches on a document type. `kRoboticsDocumentTypeIds` is the one type list the all-types surfaces read (2.27). |
+| C28 | A joint value is converted and formatted by `JointUnits.hpp` only: a revolute degree of freedom is stated in degrees, a prismatic one in millimetres, and no surface scales or suffixes a number itself (2.29). |
+| C29 | A numeric control edits only on a gesture aimed at it: a wheel over a slider, or over a spin box that does not hold the focus, never changes it, and one gesture is one write - a drag on release, an entry when its field is finished, one keyboard burst (2.30). |
+| C30 | A refresh caused by a view-state signal rewrites facts only. Only a content change moves an edit form's baseline (keeping a field the user changed) and only a different subject fills it again (2.31). |
+| C31 | A stated joint limit pair is stored ordered, because `lower >= upper` is the model's unbounded sentinel: `(0, 0)` is the only spelling of an unbounded joint, so an inverted pair can never silently become "unbounded" (2.18). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -610,7 +669,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | R5 | The view draws both documents and shows a device's links posed by the current joint state. |
 | R6 | A pick selects the object whose visual was hit and no overlay steals the hit; `frame_selection` frames it. |
 | R7 | The structure and properties panels follow `currentChanged` and the document's `changed`, and show the selected row. |
-| R8 | The teaching panel writes a scene's state; a release dirties the scene once, and a device document shows why it has no joint values to write. |
+| R8 | The teaching panel writes a scene's state; each row states the joint's own range in the product's unit, an entry reaches a value the slider's step cannot, one gesture is one content change, a refused write is reported and the rows follow the document, and a device document - or a scene with no movable joint - shows its own sentence (2.29, 2.30, 2.31). |
 | R9 | Every command is reachable from its declared surface, and each command that needs a document or a view answers `NotApplicable` without one. |
 | R10 | The headless suite exercises the kit with no `vn::Appfw` on its link line. |
 | R11 | A failed read or save reaches the command's message with the kit's reason. |
@@ -626,6 +685,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | R21 | Both documents answer `saveExtensions()` with the kit's package list, write through `saveAs()` in one call to the kit, keep the source and dirty flag on a refused write, and the Document group binds `save_document` / `save_document_as` / `reload_document` under the command policy (2.7, `F22`). |
 | R22 | The Panels group names every docked panel with its title, its checkbox answers `isOnScreen()`, and a click hides, restores or unpins that panel - including a panel the user closed with its own X (2.26, `F23`). |
 | R23 | Opening and reloading are type-free at the command layer: `open_device` and `open_scene` share one read/install recipe and keep only their words and their payload construction, and `reload_document` adopts a device's or a workcell's source through `RoboticsDocument::reload()` and answers `NotApplicable` when there is no source or the target is not a robotics document (2.27). |
+| R24 | The link information panel states one joint in one unit in its facts and its form, keeps a draft across a content change, writes back only what the user changed, and offers no Joint page for a link that hangs on no joint (2.29, 2.31). |
 
 ### 5.3 Invariants
 
@@ -646,6 +706,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | N13 | A new document has no source: saving it must choose one, and a close before that keeps no content (2.24, `C10`). |
 | N14 | `save_document_as` asks through the command layer's `UserIO` read, not a declared parameter, because the filter and the suggested name are per document type; a host that cannot ask answers `Cancelled` and writes nothing (`appfw-document-model.md` `N10`, `RS8`). |
 | N15 | A hidden panel still follows the document: every panel subscribes in `follow()` at install time, so opening one shows the current document and no re-subscription happens on restore (2.26). |
+| N16 | A row's exact entry is the value a write sends: `JointSlider::value()` is the model's number whether it came from a slider position or from a field, so a typed 123.456 mm reaches the document as 123.456 and no field is quantized by the slider's step (2.29). |
 
 ## 6. Caveats and Traps
 
@@ -721,6 +782,18 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **How to detect it**: a non-colour entry shows no swatch, Apply is disabled for its row, and `set_material_color` answers the kit's "not a colour material" sentence.
 - **How to prevent it**: `kit::setMaterialColor` refuses every type but `ColorMaterial`, and the panel disables the verb for such a row instead of guessing a mapping (`G4`).
 
+### 6.13 P13 A dock whose scroll edits a value
+
+- **How it fails**: the pointer sits over a teaching row or a limit field while the user scrolls the dock; Qt's own handler applies the wheel to the widget under the pointer, so the scroll poses the robot (and commits, because a scene's q is content) or changes a limit a later Apply writes - an edit nobody asked for.
+- **How to detect it**: scroll a dock with the pointer over a slider; the number moves and the document turns dirty with no click.
+- **How to prevent it**: `WheelGuard` is installed on every numeric control of a panel: a slider never takes the wheel, and a spin box keeps it only while it holds the focus (`2.30`, `C29`).
+
+### 6.14 P14 A refresh that throws away a draft
+
+- **How it fails**: the user types a link name or a joint pose, and a signal that has nothing to do with the form - another panel's commit, a pose change, a selection moving elsewhere and back - reseeds the fields, so the typed text disappears with no message.
+- **How to detect it**: type a name, trigger an Apply in the material panel or pose the device from a script, and watch the name field.
+- **How to prevent it**: `LinkInfoPanel::refresh()` states its reason: a view-state refresh rewrites facts only, a content change rebases the baseline and keeps a changed field, and only a different subject fills the form (`2.31`, `C30`).
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -734,6 +807,10 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | D7 | Device-definition editing in the first round | `DeviceData` is immutable after `init()` and no draft/builder exists; building one is its own capability with its own consumer (`G8`) | backlog `RS1` |
 | D8 | Undo in the first round | A workcell snapshot cost has not been measured, and the formats give a re-read alternative; choosing now would be an assertion (`G10`) | backlog `RS3` |
 | D9 | A rigid-object role (part / fixture / attachment) carried only by the product | The model does not have the field; a product-side table would be a second classification that the IO does not round-trip (`G1`, `G13`) | backlog `RS6` |
+| D10 | A units picker per panel, as the reference tool has (degrees / radians, millimetres / metres) | No consumer has asked for one; a product default (degrees, millimetres) stated once in `jointUnits()` removes the two-unit defect, and a picker becomes a change to that one function when it is asked for (`G8`) | backlog `RS14` |
+| D11 | Refusing a limit pair stated backwards instead of ordering it | `[10, -10]` is the same interval read backwards; a refusal costs a round trip and would put a second "what is a valid interval" rule beside the model's sentinel (`G1`, `G4`) | `2.18`, `C31` |
+| D12 | Writing on every slider tick, as the reference tool does | A scene's q is content (2.7), so a tick would be a save-worthy edit and a whole scene rebuild per pixel; one gesture is one write (`G10`) | `2.30`, `C29` |
+| D13 | A device picker instead of showing every motion device | Teaching several devices side by side is the product's rule, and the rows now scroll; a picker hides what the user is not looking at (`G8`) | backlog `RS15` |
 
 ## 8. Tests and Acceptance
 
@@ -773,6 +850,10 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T32 | The chain walk answers the base first with no carrier, then each link with the joint that carries it and the index of the link that joint hangs from; a branch renders each subtree before its next sibling; a link no joint carries answers null from `carrierJoint` | headless kit suite `TheChainNamesEachLinkWithTheJointThatCarriesIt`, `AChainShowsEachLinkSubtreeBeforeItsNextSibling` |
 | T33 | A docked panel is not floating and a second panel on a side is a tab; closing hides a panel and keeps its side; restoring both rebuilds the group; a toggle follows its panel both ways | `GuiTest.DockPanel*`, `GuiTest.DockPanelToggles_FollowThePanelTheyToggle` (`appfw-dock-panels.md` 8) |
 | T34 | Both open verbs read their file on a worker, open through the payload registry and select the document; `reload_document` adopts each type's source, clears dirty, keeps the same document, and answers `NotApplicable` without a source or for a foreign document | GUI suite `OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt`, `OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt`, `ReloadingADocumentAdoptsItsSourceForBothTypes`, `ReloadingADocumentWithoutASourceIsNotApplicable` |
+| T35 | A teaching row states a revolute joint in degrees and still writes the model's value, an entry reaches a value the slider's step cannot, a wheel over a row changes nothing, and a held arrow key writes once | GUI suite `TheTeachingPanelStatesARevoluteJointInDegrees`, `AValueTypedIntoATeachingRowIsWrittenExactly`, `ScrollingOverATeachingRowDoesNotPoseTheScene`, `ATeachingKeyBurstWritesTheSceneOnce` |
+| T36 | A scene whose motion device states no degree of freedom says there is no movable joint, and has no row | GUI suite `ASceneWithOnlyFixedJointsSaysThereIsNoMovableJoint` |
+| T37 | The link facts and the form state one joint in one unit; an interval stated backwards is stored ordered and stays bounded; an untouched component keeps the definition's exact value; a link with no joint offers no Joint page | GUI suite `TheLinkFactsAndTheLinkFormStateOneJointInOneUnit`, `TheBaseLinkShowsNoBlankJointPage`; headless kit suite `AnInvertedLimitPairIsTheSameIntervalStatedBackwards` |
+| T38 | A typed link name survives another surface's content edit while the fact row still states the definition | GUI suite `TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges` |
 
 ## 9. Status and Evolution
 
@@ -885,6 +966,19 @@ follow/resolve/run plumbing. The link information panel reads the joint value fr
 of walking a scene source for it. No behaviour changed: the same 35 GUI cases and the kit suite stay green, and the
 kit ABI stays `3u` (plugin-private headers only).
 
+Batch 20 is landed: the two panels' input layers (`2.29`, `2.30`, `2.31`). `JointUnits.hpp` is the product's one unit
+vocabulary - a revolute degree of freedom in degrees, a prismatic one in millimetres - and a teaching row became
+`JointSlider`: the joint's caption, its limits and its value in that unit, a coarse slider beside an EXACT number
+field and a `−`/`+` step, so a value the step cannot reach is typed rather than dragged. `WheelGuard` stops a scroll
+from editing a control it passes over, and a write happens once per gesture - a finished entry, a release, one
+keyboard burst - instead of once per key repeat. `LinkInfoPanel` resolves its subject (device, link, editability) on
+every refresh and states its reason: a view-state refresh rewrites facts only, a content change moves the baseline and
+keeps a draft, and only a different link fills the form again; Apply writes back only the fields the user changed, and
+the kit orders a limit pair stated backwards. The teaching panel reads each row's range from the joint it walks
+(`isBounded()`), scrolls its rows, separates "no motion device" from "no movable joint", and offers no Joint page for
+a link that hangs on no joint. The kit ABI stays `3u`: `setJoint` changed what it STORES for an inverted pair, not the
+struct it carries (`9.3`).
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -899,6 +993,11 @@ kit ABI stays `3u` (plugin-private headers only).
 | `RS8` | A batch/script front end over the same commands | a scripting or automation consumer exists |
 | `RS9` | A save prompt in front of the close | a user asks to keep a dirty edit, or closes a dirty document and expects a question (today `canClose()` refuses a dirty document that has a source, and the refusal is the whole answer: no surface offers to save first) |
 | `RS10` | The scanner kind and its builder (`2.23`) | a user needs to build a scanner definition instead of opening one |
+| `RS11` | Branched device definitions | A second end / multi-chain kinematics: `MotionDevice` builds one `SerialKinematics` from the base to the first end, and a teaching row now reads its own joint's bounds, but a definition with two ends still has no kinematics that poses it; decide multi-chain support or a builder refusal (`add_link` accepts any parent link today) (`2.31`) | a definition needs two ends - a dual-arm cell, a gantry with two carried axes |
+| `RS12` | Velocity and acceleration limits | `DofInfo` carries `velocity_limit` / `acceleration_limit` and no surface states them: `JointSpec` plus `set_joint`, the form's fields and the Joint page's rows, all through the same install path (`2.16`, `2.18`) | a consumer - a motion planner, a cycle-time tool - needs the values, or a user needs to state them inside a package |
+| `RS13` | A pose preview for a standalone device | The `poseChanged` arm exists (`2.11`) and no surface writes it: a preview control on the device document - the Joint page's value becoming a stateable field is the smallest consumer - would let a definition be posed while it is built | a user asks to move a joint while building a definition |
+| `RS14` | A units picker (radians, metres) | The rejected `D10`: a product or per-panel choice that changes `jointUnits()` and nothing else, because no surface states a scale of its own (`2.29`) | a user works in radians or metres and asks for it |
+| `RS15` | A device picker or filter in the teaching dock | The rejected `D13`: a combo that focuses one device of the scene; the rows scroll today, so the dock stays usable until a workcell's device count makes the list hard to read (`3.8`) | a user asks to focus one device among many |
 
 ### 9.3 Compatibility and Migration
 
@@ -921,6 +1020,10 @@ kit ABI stays `3u` (plugin-private headers only).
   workcell, so the word no longer names two things.
 - Batch 19 splits plugin-private widgets and helpers into their own headers (`LinkEditForm.hpp`, `FactRow.hpp`,
   `ProductText.hpp`); no SDK type, command name or dock id changes, so the kit ABI stays `3u`.
+- Batch 20 changes no SDK layout, signature or enum width: `setJoint` now stores an inverted limit pair ordered (the
+  struct has always carried two `double`s), and `JointUnits.hpp` / `JointSlider.hpp` / `WheelGuard.hpp` are
+  plugin-private. The kit ABI stays `3u`. A caller that relied on `setJoint` storing `[10, -10]` verbatim would now read
+  `[-10, 10]`; the model already treated the first as "unbounded", so no working definition changes meaning.
 
 ## 10. References
 
@@ -933,7 +1036,7 @@ kit ABI stays `3u` (plugin-private headers only).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceKinds.hpp` — `DeviceKindInfo`, `deviceKinds()`, `findDeviceKind()`, `kBaseLinkName`: the closed kind table a new device states its kind from (2.23).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceEdit.hpp` — `LinkSpec`, `addLink`, `DefinitionEdit`: the builder's one edit (2.16).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/Chain.hpp` — `ChainLink`, `deviceChain()`, `carrierJoint()`: the chain as the builder's surfaces show it, walked once (2.25).
-- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `FactRow.hpp`, `ProductText.hpp`, `SceneObjectTreePanel.hpp`, `SceneObjectInfoPanel.hpp`, `TeachingPanel.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `LinkEditForm.hpp`, `MaterialListPanel.hpp` — the six docks, their one subscription and selection rule, and the one fact row they are built from (2.10, 2.17, 2.28).
+- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `FactRow.hpp`, `ProductText.hpp`, `JointUnits.hpp`, `SceneObjectTreePanel.hpp`, `SceneObjectInfoPanel.hpp`, `TeachingPanel.hpp`, `JointSlider.hpp`, `WheelGuard.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `LinkEditForm.hpp`, `MaterialListPanel.hpp` — the six docks, their one subscription and selection rule, the one fact row they are built from, the one unit vocabulary a joint value is stated in and the one wheel rule their numeric controls share (2.10, 2.17, 2.28, 2.29, 2.30).
 - `src/apps/meshstudio/`, `src/apps/common`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake` — the composition contract this product follows.
 
 ### 10.2 Documents and ADRs

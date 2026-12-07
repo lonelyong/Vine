@@ -37,6 +37,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "FactRow.hpp"
+#include "JointUnits.hpp"
 #include "LinkEditForm.hpp"
 #include "PanelBase.hpp"
 #include "SceneRenderView.hpp"
@@ -61,6 +62,11 @@ namespace robotstudio
  *   values, so the definition is still written by one command path and never by a widget (`C8`, `2.17`, `2.21`).
  * - ONLY A DEFINITION IS EDITABLE: a scene document shows a device it does not own, so the forms are disabled there;
  *   editing a scene's device is the device editor's job, exactly as the reference separates the two applications.
+ * - A REFRESH HAS TWO REASONS AND ONE FORM: `rebuild()` (the document's content changed) restates the facts and moves
+ *   the form's baseline, so a draft survives an edit another panel commits; `onViewStateChanged()` (the selection or the
+ *   pose moved) restates what moved and never touches the form's fields. The SUBJECT - device, link name, editable - is
+ *   resolved on every call and compared, so a different link fills the form while the same link with a new pose does
+ *   not (`2.31`, `G3`, `G11`).
  * - A REFRESH REWRITES TEXT, NOT THE FORM: every label row is created once and `refresh()` hides the ones without a
  *   fact; the visual table keeps its rows while the same link with the same visual count is shown, so a pose change
  *   only rewrites cells and a pose signal can never tear down the widget that emitted it (`C17`, `P8`).
@@ -137,6 +143,9 @@ class LinkInfoPanel final : public PanelBase {
         edit_->on_apply_joint  = [this]() { commitJoint(); };
         root->addWidget(edit_);
 
+        tabs_       = tabs;
+        joint_page_ = joint;
+
         refresh();
     }
 
@@ -182,6 +191,51 @@ class LinkInfoPanel final : public PanelBase {
     void applyJointEdit()
     {
         commitJoint();
+    }
+
+    /// Whether the Joint page is offered for the shown link (a link that hangs on no joint has none).
+    bool jointPageVisible() const
+    {
+        return tabs_->isTabVisible(tabs_->indexOf(joint_page_));
+    }
+
+    /// The name the form currently holds; a draft the user has not committed counts.
+    QString nameField() const
+    {
+        return edit_->nameText();
+    }
+
+    /**
+     * @brief Puts a name into the form without committing it (a case drives the draft a user types).
+     *
+     * @param name The name to show in the field.
+     */
+    void putNameText(const QString& name)
+    {
+        edit_->setNameText(name);
+    }
+
+    /**
+     * @brief Puts the joint's limits into the form without committing them; `applyJointEdit()` commits.
+     *
+     * @param lower The lower limit, in the joint's own display unit (degrees or millimetres).
+     * @param upper The upper limit, in the joint's own display unit.
+     */
+    void putJointLimits(double lower, double upper)
+    {
+        edit_->setLimits(lower, upper);
+    }
+
+    /**
+     * @brief Puts the joint's axis into the form without committing it; `applyJointEdit()` commits.
+     *
+     * @param x The axis' x component.
+     * @param y The axis' y component.
+     * @param z The axis' z component.
+     */
+    void putJointAxis(double x, double y, double z)
+    {
+        edit_->setAxis(x, y, z);
     }
 
     /**
@@ -270,15 +324,51 @@ class LinkInfoPanel final : public PanelBase {
   protected:
     void rebuild() override
     {
-        refresh();
+        refresh(Refresh::Content);
     }
 
     void onViewStateChanged() override
     {
-        refresh(); // only label text and visibility change, so this is safe from inside a slider's signal
+        // A pose or a selection moved. The facts and the Value row follow, and the form keeps the draft it holds: only a
+        // different subject - another link picked - fills it again (`2.31`).
+        refresh(Refresh::ViewState);
     }
 
   private:
+    /// Why the panel is refreshing: the document moved, or only the view's state did.
+    enum class Refresh {
+        /// The document's content changed (this panel's edit, another panel's, or a reload).
+        Content,
+        /// The selection or the pose moved; the facts follow, the form's fields do not.
+        ViewState,
+    };
+
+    /// What this panel shows: the device, the link and whether the document may install an edit.
+    struct Subject {
+        /// The device the link belongs to.
+        const vn::robotics::workcell::Device* device{ nullptr };
+        /// The link's name, which a definition install preserves (`2.16`).
+        vn::String link_name;
+        /// The link's index in the device's list; a resolution detail, not part of the identity.
+        std::uint32_t link_index{ kNoLink };
+        /// Whether this document IS the definition (a scene's device is shown, never edited).
+        bool editable{ false };
+        /// Whether there is anything to show at all.
+        bool shown{ false };
+
+        /**
+         * @brief Whether two resolutions name the same link of the same device.
+         *
+         * @param other The resolution to compare with.
+         * @return true when the form would state the same subject.
+         */
+        [[nodiscard]] bool operator==(const Subject& other) const
+        {
+            return shown == other.shown && device == other.device && link_name == other.link_name &&
+                   editable == other.editable;
+        }
+    };
+
     /// Every row this panel can show; the tab each belongs to is fixed in the constructor.
     enum class Field : std::size_t
     {
@@ -325,8 +415,19 @@ class LinkInfoPanel final : public PanelBase {
      *
      * @details
      * - It never replaces a widget, so both hooks call it (`C17`).
+     *
+     * @param kind   Whether the document's content moved or only the view's state.
+     * @param reseed true to fill the form from the definition even when the subject did not change - the answer after
+     *               an edit this panel just stated, whose install may have normalized what the fields hold.
      */
-    void refresh();
+    void refresh(Refresh kind = Refresh::Content, bool reseed = false);
+
+    /**
+     * @brief The device, link and editability this panel would show right now.
+     *
+     * @return The resolved subject; `shown` is false when there is nothing to show.
+     */
+    [[nodiscard]] Subject resolveSubject();
 
     /// Commits the name field as `rename_link`; a refusal puts the shown name back.
     void commitName();
@@ -460,28 +561,27 @@ class LinkInfoPanel final : public PanelBase {
     }
 
     /**
-     * @brief One joint's limits as `[lo, hi]` pairs, or "unbounded" per degree of freedom.
+     * @brief One joint's limits as `[lo, hi]` pairs in the joint's own unit, or "unbounded" per degree of freedom.
      *
      * @param joint The joint.
      * @return The text; empty when the joint has no degree of freedom.
      */
     static QString limitsText(const vn::robotics::workcell::Joint& joint)
     {
-        const QLocale locale;
-        QStringList   parts;
+        QStringList parts;
         for (const vn::robotics::kinematics::DofInfo& dof : joint.dofInfos()) {
             if (!dof.isBounded()) {
                 parts << productText(vn::appfw::translate(u8"robotstudio", u8"unbounded"));
                 continue;
             }
-            parts << QStringLiteral("[%1, %2]")
-                       .arg(locale.toString(dof.lower, 'g', 4), locale.toString(dof.upper, 'g', 4));
+            const UnitSpec units = jointUnits(dof.type);
+            parts << QStringLiteral("[%1, %2]").arg(units.text(dof.lower), units.text(dof.upper));
         }
         return parts.join(QStringLiteral(" · "));
     }
 
     /**
-     * @brief One joint's values in a scene state.
+     * @brief One joint's values in a scene state, in the joint's own unit.
      *
      * @param joint The joint.
      * @param state The state that poses the device; may be null.
@@ -493,20 +593,26 @@ class LinkInfoPanel final : public PanelBase {
             return {};
         }
         const vn::robotics::kinematics::Q q = state->qstate(&joint).getQ(&joint);
-        const QLocale                   locale;
         QStringList                     parts;
         for (std::size_t index = 0; index < q.size(); ++index) {
-            parts << locale.toString(q[index], 'g', 6);
+            const vn::robotics::kinematics::DofType type =
+              index < joint.dofInfos().size() ? joint.dofInfos()[index].type : vn::robotics::kinematics::DofType::RevoluteJoint;
+            parts << jointUnits(type).text(q[index]);
         }
         return parts.join(QStringLiteral(" · "));
     }
 
   private:
     LinkEditForm*                                                     edit_{ nullptr };
+    QTabWidget*                                                       tabs_{ nullptr };
+    QWidget*                                                          joint_page_{ nullptr };
     QTreeWidget*                                                      visuals_{ nullptr };
     QComboBox*                                                        material_choice_{ nullptr };
     QPushButton*                                                      assign_{ nullptr };
     std::array<FactRow, static_cast<std::size_t>(Field::Count)> fields_{};
+
+    /// The subject the facts and the form currently state; a resolution that differs fills the form again (`2.31`).
+    Subject subject_;
 
     /// The device and link the visual rows were built for: identity is by pointer and name, because a definition
     /// install replaces the links while the device object and the names survive.
@@ -519,44 +625,65 @@ class LinkInfoPanel final : public PanelBase {
     bool                                  visual_editable_{ false };
 };
 
-inline void LinkInfoPanel::refresh()
+inline LinkInfoPanel::Subject LinkInfoPanel::resolveSubject()
 {
-    hideAll();
+    Subject subject;
 
     RoboticsDocument* document = this->document();
     if (document == nullptr) {
-        edit_->clear();
-        clearVisuals();
-        setField(Field::Name, productText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
-        return;
+        return subject;
     }
-
     const vn::robotics::workcell::Device* device = builderDevice();
     if (device == nullptr) {
-        edit_->clear();
-        clearVisuals();
-        setField(Field::Name, productText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)")));
-        return;
+        return subject;
     }
-
     const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
     const std::uint32_t index = builderLink(*device);
     if (index == kNoLink || index >= links.size() || links[index] == nullptr) {
+        return subject;
+    }
+
+    subject.device     = device;
+    subject.link_name  = links[index]->name();
+    subject.link_index = index;
+    subject.editable   = document->definitionDevice() == device;
+    subject.shown      = true;
+    return subject;
+}
+
+inline void LinkInfoPanel::refresh(Refresh kind, bool reseed)
+{
+    hideAll();
+
+    RoboticsDocument* document        = this->document();
+    const Subject     subject         = resolveSubject();
+    const bool        subject_changed = !(subject == subject_);
+    subject_                          = subject;
+
+    if (!subject.shown) {
         edit_->clear();
         clearVisuals();
-        setField(Field::Name, productText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)")));
+        tabs_->setTabVisible(tabs_->indexOf(joint_page_), false);
+        const vn::String sentence = document == nullptr
+                                      ? vn::appfw::translate(u8"robotstudio", u8"— (no current document)")
+                                      : vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)");
+        setField(Field::Name, sentence);
         return;
     }
 
-    const vn::robotics::workcell::Link* const link = links[index];
-    const bool definition_document = document->definitionDevice() == device;
+    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = subject.device->links();
+    const vn::robotics::workcell::Link* const                     link  = links[subject.link_index];
+    const vn::robotics::workcell::Joint* parent_joint                  = kit::carrierJoint(*subject.device, *link);
+
+    // The Joint page states a joint; the base link hangs on none, so its page is hidden rather than left blank (2.31).
+    tabs_->setTabVisible(tabs_->indexOf(joint_page_), parent_joint != nullptr);
+
     setField(Field::Name, link->name());
-    setField(Field::Device, device->name());
+    setField(Field::Device, subject.device->name());
     if (link->baseFrame() != nullptr && !link->baseFrame()->name().empty()) {
         setField(Field::BaseFrame, link->baseFrame()->name());
     }
 
-    const vn::robotics::workcell::Joint* parent_joint = kit::carrierJoint(*device, *link);
     if (parent_joint != nullptr) {
         if (parent_joint->parentLink() != nullptr) {
             setField(Field::ParentLink, parent_joint->parentLink()->name());
@@ -598,8 +725,15 @@ inline void LinkInfoPanel::refresh()
         }
     }
 
-    edit_->setLink(*link, parent_joint, definition_document, *device);
-    refreshVisuals(*device, *link, definition_document);
+    // A different link fills the form; the same link keeps the draft a view-state refresh must not touch, and a content
+    // refresh moves the baseline under it (`2.31`). `reseed` forces the definition's answer after this panel's own edit.
+    if (subject_changed || reseed) {
+        edit_->setLink(*link, parent_joint, subject.editable, *subject.device);
+    }
+    else if (kind == Refresh::Content) {
+        edit_->rebase(*link, parent_joint, subject.editable, *subject.device);
+    }
+    refreshVisuals(*subject.device, *link, subject.editable);
 }
 
 inline void LinkInfoPanel::commitName()
@@ -617,7 +751,7 @@ inline void LinkInfoPanel::commitName()
         return;
     }
     if (edit_->nameText().isEmpty()) {
-        refresh(); // an empty name is not a rename; put the shown one back
+        refresh(Refresh::Content, true); // an empty name is not a rename; put the shown one back
         return;
     }
 
@@ -627,7 +761,7 @@ inline void LinkInfoPanel::commitName()
       { { vn::String(u8"link"), vn::appfw::CommandValue(link->name()) },
         { vn::String(u8"name"), vn::appfw::CommandValue(new_name) } });
     if (!runEdit(u8"rename_link", arguments)) {
-        refresh(); // the definition still holds the old name, so the field must show it
+        refresh(Refresh::Content, true); // the definition still holds the old name, so the field must show it
     }
 }
 
@@ -645,7 +779,7 @@ inline void LinkInfoPanel::commitParent()
 
     const vn::String new_parent = commandText(edit_->parentChoice());
     if (new_parent.empty()) {
-        refresh(); // nothing chosen is not a re-parent; put the shown parent back
+        refresh(Refresh::Content, true); // nothing chosen is not a re-parent; put the shown parent back
         return;
     }
 
@@ -653,7 +787,7 @@ inline void LinkInfoPanel::commitParent()
       { { vn::String(u8"link"), vn::appfw::CommandValue(links[index]->name()) },
         { vn::String(u8"parent"), vn::appfw::CommandValue(new_parent) } });
     if (!runEdit(u8"set_link_parent", arguments)) {
-        refresh(); // the definition still hangs from the old parent
+        refresh(Refresh::Content, true); // the definition still hangs from the old parent
     }
 }
 
@@ -661,7 +795,8 @@ inline void LinkInfoPanel::commitJoint()
 {
     if (!edit_->jointChanged()) {
         return;
-    }    const vn::robotics::workcell::Joint* const joint = edit_->joint();
+    }
+    const vn::robotics::workcell::Joint* const joint = edit_->joint();
     if (joint == nullptr) {
         return;
     }
@@ -671,28 +806,32 @@ inline void LinkInfoPanel::commitJoint()
         return vn::math::Point3d(value.x, value.y, value.z);
     };
 
-    const auto apply = [this](const vn::appfw::CommandArguments& arguments) {
-        if (!runEdit(u8"set_joint", arguments)) {
-            refresh(); // the definition still holds the old values
-        }
-    };
-
     if (joint->dofInfos().empty()) {
         // A fixed joint has no axis and no limits; stating one would be refused.
-        apply(vn::appfw::CommandArguments::fromValues(
-          { { vn::String(u8"joint"), vn::appfw::CommandValue(joint->name()) },
-            { vn::String(u8"offset"), vn::appfw::CommandValue(point(spec.offset)) },
-            { vn::String(u8"rotation"), vn::appfw::CommandValue(point(spec.rotation)) } }));
+        if (!runEdit(u8"set_joint",
+                     vn::appfw::CommandArguments::fromValues(
+                       { { vn::String(u8"joint"), vn::appfw::CommandValue(joint->name()) },
+                         { vn::String(u8"offset"), vn::appfw::CommandValue(point(spec.offset)) },
+                         { vn::String(u8"rotation"), vn::appfw::CommandValue(point(spec.rotation)) } }))) {
+            refresh(Refresh::Content, true); // the definition still holds the old values
+            return;
+        }
+    }
+    else if (!runEdit(u8"set_joint",
+                      vn::appfw::CommandArguments::fromValues(
+                        { { vn::String(u8"joint"), vn::appfw::CommandValue(joint->name()) },
+                          { vn::String(u8"axis"), vn::appfw::CommandValue(point(spec.axis)) },
+                          { vn::String(u8"offset"), vn::appfw::CommandValue(point(spec.offset)) },
+                          { vn::String(u8"rotation"), vn::appfw::CommandValue(point(spec.rotation)) },
+                          { vn::String(u8"lower"), vn::appfw::CommandValue(spec.lower) },
+                          { vn::String(u8"upper"), vn::appfw::CommandValue(spec.upper) } }))) {
+        refresh(Refresh::Content, true); // the definition still holds the old values
         return;
     }
 
-    apply(vn::appfw::CommandArguments::fromValues(
-      { { vn::String(u8"joint"), vn::appfw::CommandValue(joint->name()) },
-        { vn::String(u8"axis"), vn::appfw::CommandValue(point(spec.axis)) },
-        { vn::String(u8"offset"), vn::appfw::CommandValue(point(spec.offset)) },
-        { vn::String(u8"rotation"), vn::appfw::CommandValue(point(spec.rotation)) },
-        { vn::String(u8"lower"), vn::appfw::CommandValue(spec.lower) },
-        { vn::String(u8"upper"), vn::appfw::CommandValue(spec.upper) } }));
+    // The install answered the kit's own normalization (a unit axis, limits in order): the form states the definition,
+    // not the draft that was just spent.
+    refresh(Refresh::Content, true);
 }
 
 inline void LinkInfoPanel::refreshVisuals(const vn::robotics::workcell::Device& device,

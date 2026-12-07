@@ -17,7 +17,16 @@
 #include <utility>
 #include <vector>
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QKeyEvent>
+#include <QPoint>
+#include <QPointF>
+#include <QSlider>
 #include <QString>
+#include <QThread>
+#include <QWheelEvent>
 
 #include <vine/Color.hpp>
 #include <vine/Colorf.hpp>
@@ -185,6 +194,35 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithMountedPart()
     part->body().visuals().push_back(part_visual);
     const auto part_added = robotstudio::kit::addRigidObject(*cell, std::move(part), mounted != nullptr ? mounted->baseFrame() : nullptr);
     EXPECT_TRUE(part_added.ok) << part_added.reason.as_std_str();
+    return cell;
+}
+
+/// A scene holding one motion device: the `manipulator` kind with the given links appended, under one workcell.
+std::shared_ptr<vn::robotics::workcell::Workcell> cellWithRobot(const char8_t*                      name,
+                                                                const std::vector<robotstudio::kit::LinkSpec>& links)
+{
+    const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    EXPECT_NE(nullptr, kind) << "the catalogue carries a manipulator";
+    if (kind == nullptr) {
+        return std::make_shared<vn::robotics::workcell::Workcell>();
+    }
+    std::unique_ptr<vn::robotics::workcell::Device> device = kind->create(vn::String(name));
+    EXPECT_NE(nullptr, device.get());
+    if (device == nullptr) {
+        return std::make_shared<vn::robotics::workcell::Workcell>();
+    }
+    for (const robotstudio::kit::LinkSpec& spec : links) {
+        robotstudio::kit::DefinitionEdit edit = robotstudio::kit::addLink(*device, spec);
+        EXPECT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+        if (edit.definition == nullptr) {
+            break;
+        }
+        device->init(std::move(edit.definition));
+    }
+
+    auto cell = std::make_shared<vn::robotics::workcell::Workcell>();
+    cell->setName(vn::String(u8"cell"));
+    cell->addObject(std::move(device));
     return cell;
 }
 
@@ -1303,7 +1341,8 @@ TEST(RobotStudioTest, TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLi
     EXPECT_EQ(QStringLiteral("Joint · revolute"), info.valueText("Type"));
     EXPECT_EQ(QStringLiteral("(0, 1, 0)"), info.valueText("Axis"));
     EXPECT_EQ(QStringLiteral("unbounded"), info.valueText("Limits"));
-    EXPECT_EQ(QStringLiteral("0"), info.valueText("Current value"));
+    EXPECT_EQ(QStringLiteral("0.000 °"), info.valueText("Current value"))
+      << "the Joint page states a revolute joint in degrees, the unit the form below it uses";
     EXPECT_EQ(1u, view->selectedLink());
 }
 
@@ -1654,6 +1693,375 @@ TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
 
     EXPECT_EQ(0, panel.sliderCount());
     EXPECT_EQ(QStringLiteral("No motion device in this scene"), panel.messageText());
+}
+
+TEST(RobotStudioTest, TheTeachingPanelStatesARevoluteJointInDegrees)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    // One revolute joint that states no limits: the row is taught over +-360 degrees.
+    robotstudio::kit::LinkSpec arm;
+    arm.name   = vn::String(u8"arm");
+    arm.parent = vn::String(u8"base");
+    arm.joint  = robotstudio::kit::LinkJoint::Revolute;
+    arm.offset = vn::math::Vec3d(0.0, 0.0, 100.0);
+    auto cell  = cellWithRobot(u8"teach", { arm });
+
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(1, panel.sliderCount());
+
+    EXPECT_EQ(QStringLiteral("0.000 °"), panel.sliderText(0))
+      << "a revolute joint is stated in degrees, the unit the link form uses (2.29)";
+
+    panel.setJointValue(0, 3.14159265358979323846 / 2.0);
+    EXPECT_EQ(QStringLiteral("90.000 °"), panel.sliderText(0)) << "half pi is ninety degrees, not 1.571";
+
+    const auto* motion =
+      dynamic_cast<const vn::robotics::workcell::MotionDevice*>(cell->findObject(vn::String(u8"teach")));
+    ASSERT_NE(nullptr, motion);
+    EXPECT_NEAR(3.14159265358979323846 / 2.0, motion->getQ(document->state())[0], 1.0e-12)
+      << "the row still writes the model's unit";
+}
+
+TEST(RobotStudioTest, AValueTypedIntoATeachingRowIsWrittenExactly)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    // A 20 m slide: the slider's ten thousand steps are two millimetres apart, so only an entry reaches 123.456 mm.
+    robotstudio::kit::LinkSpec slide;
+    slide.name   = vn::String(u8"slide");
+    slide.parent = vn::String(u8"base");
+    slide.joint  = robotstudio::kit::LinkJoint::Prismatic;
+    slide.axis   = vn::math::Vec3d(0.0, 0.0, 1.0);
+    slide.lower  = -10000.0;
+    slide.upper  = 10000.0;
+    auto cell    = cellWithRobot(u8"axis", { slide });
+
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(1, panel.sliderCount());
+    EXPECT_EQ(QStringLiteral("0.000 mm"), panel.sliderText(0)) << "a prismatic joint is stated in millimetres";
+
+    panel.setJointValue(0, 123.456);
+    EXPECT_EQ(QStringLiteral("123.456 mm"), panel.sliderText(0));
+
+    const auto* motion =
+      dynamic_cast<const vn::robotics::workcell::MotionDevice*>(cell->findObject(vn::String(u8"axis")));
+    ASSERT_NE(nullptr, motion);
+    EXPECT_NEAR(123.456, motion->getQ(document->state())[0], 1.0e-9)
+      << "an entry is not quantized to the slider's step (2.29)";
+}
+
+TEST(RobotStudioTest, ScrollingOverATeachingRowDoesNotPoseTheScene)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::kit::LinkSpec arm;
+    arm.name   = vn::String(u8"arm");
+    arm.parent = vn::String(u8"base");
+    arm.joint  = robotstudio::kit::LinkJoint::Revolute;
+    auto cell  = cellWithRobot(u8"teach", { arm });
+
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(1, panel.sliderCount());
+
+    QSlider* slider = panel.sliderWidget(0);
+    ASSERT_NE(nullptr, slider);
+    const double before = panel.sliderValue(0);
+
+    QWheelEvent wheel(QPointF(10.0, 10.0), QPointF(10.0, 10.0), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                      Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(slider, &wheel);
+
+    EXPECT_EQ(before, panel.sliderValue(0)) << "a wheel over a row is a scroll meant for the dock (2.30)";
+    EXPECT_FALSE(document->isDirty()) << "no scroll may pose a scene";
+}
+
+TEST(RobotStudioTest, ASceneWithOnlyFixedJointsSaysThereIsNoMovableJoint)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    // A fresh definition is one base link with no joint: a motion device with nothing to teach.
+    auto cell = cellWithRobot(u8"fixture", {});
+
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    EXPECT_EQ(0, panel.deviceCount()) << "a device with no degree of freedom has no row";
+    EXPECT_EQ(0, panel.sliderCount());
+    EXPECT_EQ(QStringLiteral("No movable joint in this scene"), panel.messageText())
+      << "a device exists; what it lacks is a movable joint (2.31)";
+}
+
+TEST(RobotStudioTest, ATeachingKeyBurstWritesTheSceneOnce)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::kit::LinkSpec arm;
+    arm.name   = vn::String(u8"arm");
+    arm.parent = vn::String(u8"base");
+    arm.joint  = robotstudio::kit::LinkJoint::Revolute;
+    auto cell  = cellWithRobot(u8"teach", { arm });
+
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(1, panel.sliderCount());
+
+    int writes = 0;
+    [[maybe_unused]] const vn::Connection counted =
+      document->changed.connect([&writes](vn::appfw::ContentDocument&) { ++writes; });
+
+    QSlider* slider = panel.sliderWidget(0);
+    ASSERT_NE(nullptr, slider);
+    for (int press = 0; press < 5; ++press) {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+        QCoreApplication::sendEvent(slider, &key);
+    }
+    EXPECT_EQ(0, writes) << "a key step has no release, so the row coalesces its burst instead of writing per repeat";
+
+    QElapsedTimer clock;
+    clock.start();
+    while (writes == 0 && clock.elapsed() < 2000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
+    }
+    EXPECT_EQ(1, writes) << "one gesture is one content change (2.30)";
+}
+
+TEST(RobotStudioTest, TheBaseLinkShowsNoBlankJointPage)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-page.vdevpkg");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::LinkInfoPanel info;
+    info.follow(documents, window);
+
+    auto* device = document->device();
+    ASSERT_GT(device->links().size(), 2u);
+
+    view->selectObject(device);
+    EXPECT_FALSE(info.jointPageVisible()) << "the base link hangs on no joint, so its page has no fact (2.31)";
+
+    view->selectLink(device, 2);
+    EXPECT_TRUE(info.jointPageVisible()) << "a link that hangs on a joint keeps the page";
+}
+
+TEST(RobotStudioTest, TheLinkFactsAndTheLinkFormStateOneJointInOneUnit)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-units.vdevpkg");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerDefinitionCommands(*commands);
+
+    robotstudio::LinkInfoPanel info;
+    info.follow(documents, window);
+
+    auto* device = document->device();
+    auto  links   = device->links();
+    std::uint32_t index = robotstudio::kNoLink;
+    for (std::uint32_t candidate = 0; candidate < links.size(); ++candidate) {
+        const auto* carrier = robotstudio::kit::carrierJoint(*device, *links[candidate]);
+        if (carrier != nullptr && carrier->dofInfos().size() == 1 &&
+            carrier->dofInfos().front().type == vn::robotics::kinematics::DofType::RevoluteJoint) {
+            index = candidate;
+            break;
+        }
+    }
+    ASSERT_NE(robotstudio::kNoLink, index) << "the fixture has a revolute joint to state";
+    view->selectLink(device, index);
+
+    // A limit typed in the form is in degrees, and an interval stated backwards is the same interval.
+    info.putJointLimits(33.0, -33.0);
+    info.applyJointEdit();
+
+    EXPECT_EQ(QStringLiteral("[-33.000 °, 33.000 °]"), info.valueText("Limits"))
+      << "the Joint page and the form below it state one joint in one unit (2.29, 2.31)";
+    EXPECT_TRUE(document->isDirty());
+
+    links = device->links();
+    ASSERT_GT(links.size(), index);
+    const vn::robotics::workcell::Joint* joint = robotstudio::kit::carrierJoint(*device, *links[index]);
+    ASSERT_NE(nullptr, joint);
+    ASSERT_EQ(1u, joint->dofInfos().size());
+    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+    EXPECT_TRUE(joint->dofInfos().front().isBounded()) << "a stated interval never becomes 'unbounded'";
+    EXPECT_NEAR(-33.0 * kDegToRad, joint->dofInfos().front().lower, 1.0e-12);
+    EXPECT_NEAR(33.0 * kDegToRad, joint->dofInfos().front().upper, 1.0e-12);
+}
+
+TEST(RobotStudioTest, TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-draft.vdevpkg");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerMaterialCommands(*commands);
+
+    robotstudio::LinkInfoPanel info;
+    info.follow(documents, window);
+
+    auto* device = document->device();
+    ASSERT_GT(device->links().size(), 2u);
+    view->selectLink(device, 2);
+    ASSERT_EQ(robotstudio::productText(device->links()[2]->name()), info.valueText("Name"));
+
+    info.putNameText(QStringLiteral("typed_but_not_committed"));
+
+    // Another surface commits a definition edit - the library grows - while the draft is still in the field.
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    target.view     = view;
+    const auto grown = commands->executeCommandAndWait(
+      vn::String(u8"add_material"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"name"), vn::appfw::CommandValue(u8"draft_paint") } }), target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, grown.status()) << grown.message().as_std_str();
+
+    EXPECT_EQ(QStringLiteral("typed_but_not_committed"), info.nameField())
+      << "a content change moves the baseline; it does not throw away a draft (2.31)";
+    EXPECT_EQ(robotstudio::productText(device->links()[2]->name()), info.valueText("Name"))
+      << "the fact row still states what the definition holds";
 }
 
 TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)

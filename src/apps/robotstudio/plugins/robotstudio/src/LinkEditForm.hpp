@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -25,7 +27,9 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
+#include "JointUnits.hpp"
 #include "ProductText.hpp"
+#include "WheelGuard.hpp"
 
 namespace robotstudio
 {
@@ -78,14 +82,16 @@ class LinkEditForm final : public QWidget {
         parent_row->addWidget(apply_parent_);
         addRow(grid, row, vn::appfw::translate(u8"robotstudio", u8"Parent link"), parent_row);
 
-        addTriple(grid, row, vn::appfw::translate(u8"robotstudio", u8"Axis"), axis_, QString(), -1.0e6, 1.0e6, 6);
+        addTriple(grid, row, vn::appfw::translate(u8"robotstudio", u8"Axis"), axis_, QString(), -1.0e6, 1.0e6,
+                  kAxisDecimals);
 
         lower_ = new QDoubleSpinBox(this);
         upper_ = new QDoubleSpinBox(this);
         for (QDoubleSpinBox* box : { lower_, upper_ }) {
             box->setRange(-1.0e9, 1.0e9);
-            box->setDecimals(6);
+            box->setDecimals(3);
             box->setMinimumWidth(110);
+            guard_.install(box);
         }
         auto* limits_row = new QHBoxLayout();
         limits_row->addWidget(lower_);
@@ -133,7 +139,7 @@ class LinkEditForm final : public QWidget {
     std::function<void()> on_apply_joint;
 
     /**
-     * @brief Fills the form from one link and the joint that carries it.
+     * @brief Fills the form from one link and the joint that carries it, dropping whatever the fields held.
      *
      * @param link     The link the builder surfaces name.
      * @param joint    The joint that carries it; null for the base link.
@@ -143,69 +149,30 @@ class LinkEditForm final : public QWidget {
     void setLink(const vn::robotics::workcell::Link& link, const vn::robotics::workcell::Joint* joint, bool editable,
                  const vn::robotics::workcell::Device& device)
     {
-        initial_name_ = productText(link.name());
-        {
-            const QSignalBlocker blocker(name_edit_);
-            name_edit_->setText(initial_name_);
-        }
+        applyBaseline(link, joint, editable, device, false);
+    }
 
-        // The combo lists every link and lets the kit refuse the impossible ones (this link, a descendant): a second
-        // "what may be a parent" rule in the panel would be the answer the kit already owns (`G1`).
-        initial_parent_ =
-          productText(joint != nullptr && joint->parentLink() != nullptr ? joint->parentLink()->name() : vn::String());
-        parent_editable_ = editable && joint != nullptr;
-        {
-            const QSignalBlocker blocker(parent_choice_);
-            parent_choice_->clear();
-            for (const vn::raw_ptr<vn::robotics::workcell::Link> candidate : device.links()) {
-                if (candidate != nullptr) {
-                    parent_choice_->addItem(productText(candidate->name()));
-                }
-            }
-            parent_choice_->setCurrentIndex(parent_choice_->findText(initial_parent_));
-        }
-        parent_choice_->setEnabled(parent_editable_);
-        apply_parent_->setEnabled(parent_editable_);
-
-        joint_          = joint;
-        initial_        = joint != nullptr ? robotstudio::kit::jointSpec(*joint) : robotstudio::kit::JointSpec{};
-        const std::size_t dof = joint != nullptr ? joint->dofInfos().size() : 0;
-        joint_editable_ = editable && joint != nullptr && dof <= 1;
-        revolute_       = dof == 1 && joint->dofInfos().front().type == vn::robotics::kinematics::DofType::RevoluteJoint;
-        name_edit_->setEnabled(editable);
-        rename_->setEnabled(editable);
-
-        const bool movable = dof == 1;
-        for (QDoubleSpinBox* box : axis_) {
-            box->setEnabled(movable);
-        }
-        lower_->setEnabled(movable);
-        upper_->setEnabled(movable);
-        for (QDoubleSpinBox* box : position_) {
-            box->setEnabled(joint_editable_);
-        }
-        for (QDoubleSpinBox* box : rotation_) {
-            box->setEnabled(joint_editable_);
-        }
-        apply_->setEnabled(joint_editable_);
-        setEnabled(true);
-
-        const QString suffix = revolute_ ? QStringLiteral(" °") : QStringLiteral(" mm");
-        lower_->setSuffix(suffix);
-        upper_->setSuffix(suffix);
-        const double scale = revolute_ ? 180.0 / 3.14159265358979323846 : 1.0;
-
-        axis_[0]->setValue(initial_.axis.x);
-        axis_[1]->setValue(initial_.axis.y);
-        axis_[2]->setValue(initial_.axis.z);
-        lower_->setValue(initial_.lower * scale);
-        upper_->setValue(initial_.upper * scale);
-        position_[0]->setValue(initial_.offset.x);
-        position_[1]->setValue(initial_.offset.y);
-        position_[2]->setValue(initial_.offset.z);
-        rotation_[0]->setValue(initial_.rotation.x);
-        rotation_[1]->setValue(initial_.rotation.y);
-        rotation_[2]->setValue(initial_.rotation.z);
+    /**
+     * @brief Brings the form to a new baseline without discarding what the user typed.
+     *
+     * @details
+     * - A DEFINITION CHANGE IS NOT A REASON TO LOSE A DRAFT: another surface may commit an edit while this form holds a
+     *   half-typed name or pose - the material panel's Apply, a reload, a link added elsewhere. A field that still holds
+     *   the value the form filled it with follows the definition; a field the user changed is left alone, and the
+     *   comparison baseline moves to the definition, so the next `nameChanged()` / `jointChanged()` is still honest
+     *   (`G3`, `G11`).
+     * - A CHANGED SHAPE IS NOT A DRAFT: only a joint with the same degree-of-freedom count and type keeps a typed
+     *   limit, because a limit typed in degrees does not mean the same thing in another unit.
+     *
+     * @param link     The link the builder surfaces name.
+     * @param joint    The joint that carries it; null for the base link.
+     * @param editable Whether this document IS the definition.
+     * @param device   The device the link belongs to.
+     */
+    void rebase(const vn::robotics::workcell::Link& link, const vn::robotics::workcell::Joint* joint, bool editable,
+                const vn::robotics::workcell::Device& device)
+    {
+        applyBaseline(link, joint, editable, device, true);
     }
 
     /**
@@ -223,11 +190,11 @@ class LinkEditForm final : public QWidget {
     void clear()
     {
         initial_name_.clear();
-        joint_          = nullptr;
-        joint_editable_ = false;
-        revolute_       = false;
+        joint_           = nullptr;
+        joint_editable_  = false;
         parent_editable_ = false;
         initial_parent_.clear();
+        limits_unit_ = jointUnits(vn::robotics::kinematics::DofType::RevoluteJoint);
         {
             const QSignalBlocker blocker(parent_choice_);
             parent_choice_->clear();
@@ -271,6 +238,32 @@ class LinkEditForm final : public QWidget {
         parent_choice_->setCurrentIndex(parent_choice_->findText(name));
     }
 
+    /**
+     * @brief Puts the joint's limits into the fields without committing them (a case drives what a user types).
+     *
+     * @param lower The lower limit, in the joint's own display unit.
+     * @param upper The upper limit, in the joint's own display unit.
+     */
+    void setLimits(double lower, double upper)
+    {
+        lower_->setValue(lower);
+        upper_->setValue(upper);
+    }
+
+    /**
+     * @brief Puts the joint's axis into the fields without committing it (a case drives what a user types).
+     *
+     * @param x The axis' x component.
+     * @param y The axis' y component.
+     * @param z The axis' z component.
+     */
+    void setAxis(double x, double y, double z)
+    {
+        axis_[0]->setValue(x);
+        axis_[1]->setValue(y);
+        axis_[2]->setValue(z);
+    }
+
     /// Whether the parent combo differs from the parent the form was filled with.
     [[nodiscard]] bool parentChanged() const
     {
@@ -283,20 +276,11 @@ class LinkEditForm final : public QWidget {
         return parent_editable_;
     }
 
-    /// Whether the joint fields differ from the state the form was filled with.
+    /// Whether any joint field differs from the state the form was filled with.
     [[nodiscard]] bool jointChanged() const
     {
-        if (!joint_editable_ || joint_ == nullptr) {
-            return false;
-        }
-        // The tolerances are the precision the fields SHOW: the axis has six decimals, the limits six of their unit,
-        // and the position/rotation three (millimetres / degrees). A field that was only rounded for display must not
-        // turn an untouched Apply into a definition edit.
-        const robotstudio::kit::JointSpec value = jointValue();
-        const double                     scale = revolute_ ? 3.14159265358979323846 / 180.0 : 1.0;
-        return !value.axis.isEqual(initial_.axis, 1.0e-6) || std::abs(value.lower - initial_.lower) > (1.0e-6 * scale) ||
-               std::abs(value.upper - initial_.upper) > (1.0e-6 * scale) || !value.offset.isEqual(initial_.offset, 1.0e-3) ||
-               !value.rotation.isEqual(initial_.rotation, 1.0e-3);
+        return joint_editable_ && joint_ != nullptr &&
+               (axisChanged() || limitsChanged() || offsetChanged() || rotationChanged());
     }
 
     /// The joint the form currently edits, or null.
@@ -305,18 +289,37 @@ class LinkEditForm final : public QWidget {
         return joint_;
     }
 
-    /// The joint fields as a complete spec, with the limits converted back into the model's unit.
+    /**
+     * @brief The joint fields as a complete spec, with the limits converted back into the model's unit.
+     *
+     * @details
+     * - ONLY A CHANGED FIELD IS REWRITTEN: an untouched field contributes the definition's exact value, so editing the
+     *   axis cannot degrade a limit that the field only shows rounded (`G10`, `2.31`). A field group is all or nothing,
+     *   because a vector's three fields are one value.
+     *
+     * @return The spec the command states.
+     */
     [[nodiscard]] robotstudio::kit::JointSpec jointValue() const
     {
         robotstudio::kit::JointSpec spec = initial_;
-        spec.axis                        = { axis_[0]->value(), axis_[1]->value(), axis_[2]->value() };
-        if (joint_ != nullptr && !joint_->dofInfos().empty()) {
-            const double scale = revolute_ ? 3.14159265358979323846 / 180.0 : 1.0;
-            spec.lower         = lower_->value() * scale;
-            spec.upper         = upper_->value() * scale;
+        if (joint_ == nullptr) {
+            return spec;
         }
-        spec.offset   = { position_[0]->value(), position_[1]->value(), position_[2]->value() };
-        spec.rotation = { rotation_[0]->value(), rotation_[1]->value(), rotation_[2]->value() };
+        if (axisChanged()) {
+            spec.axis = { axis_[0]->value(), axis_[1]->value(), axis_[2]->value() };
+        }
+        if (lowerChanged()) {
+            spec.lower = limits_unit_.toModel(lower_->value());
+        }
+        if (upperChanged()) {
+            spec.upper = limits_unit_.toModel(upper_->value());
+        }
+        if (offsetChanged()) {
+            spec.offset = { position_[0]->value(), position_[1]->value(), position_[2]->value() };
+        }
+        if (rotationChanged()) {
+            spec.rotation = { rotation_[0]->value(), rotation_[1]->value(), rotation_[2]->value() };
+        }
         return spec;
     }
 
@@ -358,9 +361,198 @@ class LinkEditForm final : public QWidget {
             boxes[index]->setDecimals(decimals);
             boxes[index]->setSuffix(suffix);
             boxes[index]->setMinimumWidth(90);
+            guard_.install(boxes[index]);
             fields->addWidget(boxes[index]);
         }
         addRow(grid, row, caption, fields);
+    }
+
+  private:
+    /// The precision the axis fields show, and the tolerance that decides whether one was edited.
+    static constexpr int    kAxisDecimals = 6;
+    static constexpr double kAxisTolerance = 1.0e-6;
+    /// The tolerance of a limit field, in the display unit.
+    static constexpr double kLimitTolerance = 1.0e-3;
+    /// The tolerance of a position (millimetres) or rotation (degrees) field.
+    static constexpr double kPoseTolerance = 1.0e-3;
+
+    /**
+     * @brief Fills the form from one link and the joint that carries it.
+     *
+     * @details
+     * - EVERY FIELD IS ENABLED FROM THE SUBJECT, NEVER FROM ITS OWN HISTORY: a joint with no degree of freedom states a
+     *   pose only, a multi-degree-of-freedom joint states nothing (one axis/limit pair cannot describe it, `G4`), and a
+     *   scene's device states nothing at all.
+     * - `keep_edits` is the difference between "show another link" and "the definition changed under this form": only
+     *   the second keeps what the user typed (`rebase()`).
+     *
+     * @param link       The link the builder surfaces name.
+     * @param joint      The joint that carries it; null for the base link.
+     * @param editable   Whether this document IS the definition.
+     * @param device     The device whose links are the parent choices.
+     * @param keep_edits true to leave a field the user changed alone.
+     */
+    void applyBaseline(const vn::robotics::workcell::Link& link, const vn::robotics::workcell::Joint* joint,
+                       bool editable, const vn::robotics::workcell::Device& device, bool keep_edits)
+    {
+        const std::size_t dof = joint != nullptr ? joint->dofInfos().size() : 0;
+        const bool        revolute =
+          dof == 1 && joint->dofInfos().front().type == vn::robotics::kinematics::DofType::RevoluteJoint;
+        const UnitSpec unit = jointUnits(revolute ? vn::robotics::kinematics::DofType::RevoluteJoint
+                                                  : vn::robotics::kinematics::DofType::PrismaticJoint);
+        const bool same_unit = std::abs(unit.scale - limits_unit_.scale) < 1.0e-12;
+
+        // What the fields hold now against the baseline they were filled from: a field that still matches is the
+        // definition's, so it follows the definition; a field the user changed is theirs.
+        const bool         keep_name   = keep_edits && name_edit_->text().trimmed() != initial_name_;
+        const bool         keep_parent = keep_edits && parent_editable_ && parent_choice_->currentText() != initial_parent_;
+        const double       old_axis[3]     = { initial_.axis.x, initial_.axis.y, initial_.axis.z };
+        const double       old_offset[3]   = { initial_.offset.x, initial_.offset.y, initial_.offset.z };
+        const double       old_rotation[3] = { initial_.rotation.x, initial_.rotation.y, initial_.rotation.z };
+        std::array<bool, 3> keep_axis{};
+        std::array<bool, 3> keep_offset{};
+        std::array<bool, 3> keep_rotation{};
+        bool                keep_lower = false;
+        bool                keep_upper = false;
+        if (keep_edits) {
+            for (int index = 0; index < 3; ++index) {
+                keep_axis[index]     = std::abs(axis_[index]->value() - old_axis[index]) > kAxisTolerance;
+                keep_offset[index]   = std::abs(position_[index]->value() - old_offset[index]) > kPoseTolerance;
+                keep_rotation[index] = std::abs(rotation_[index]->value() - old_rotation[index]) > kPoseTolerance;
+            }
+            keep_lower = same_unit && std::abs(lower_->value() - limits_unit_.toDisplay(initial_.lower)) > kLimitTolerance;
+            keep_upper = same_unit && std::abs(upper_->value() - limits_unit_.toDisplay(initial_.upper)) > kLimitTolerance;
+        }
+
+        initial_name_ = productText(link.name());
+        if (!keep_name) {
+            const QSignalBlocker blocker(name_edit_);
+            name_edit_->setText(initial_name_);
+        }
+
+        // The combo lists every link and lets the kit refuse the impossible ones (this link, a descendant): a second
+        // "what may be a parent" rule in the panel would be the answer the kit already owns (`G1`).
+        const QString chosen_parent = keep_parent ? parent_choice_->currentText() : QString();
+        initial_parent_ =
+          productText(joint != nullptr && joint->parentLink() != nullptr ? joint->parentLink()->name() : vn::String());
+        parent_editable_ = editable && joint != nullptr;
+        {
+            const QSignalBlocker blocker(parent_choice_);
+            parent_choice_->clear();
+            for (const vn::raw_ptr<vn::robotics::workcell::Link> candidate : device.links()) {
+                if (candidate != nullptr) {
+                    parent_choice_->addItem(productText(candidate->name()));
+                }
+            }
+            parent_choice_->setCurrentIndex(
+              parent_choice_->findText(keep_parent && !chosen_parent.isEmpty() ? chosen_parent : initial_parent_));
+        }
+        parent_choice_->setEnabled(parent_editable_);
+        apply_parent_->setEnabled(parent_editable_);
+
+        joint_          = joint;
+        initial_        = joint != nullptr ? robotstudio::kit::jointSpec(*joint) : robotstudio::kit::JointSpec{};
+        limits_unit_    = unit;
+        joint_editable_ = editable && joint != nullptr && dof <= 1;
+        name_edit_->setEnabled(editable);
+        rename_->setEnabled(editable);
+
+        const bool movable = dof == 1;
+        for (QDoubleSpinBox* box : axis_) {
+            box->setEnabled(movable);
+        }
+        lower_->setEnabled(movable);
+        upper_->setEnabled(movable);
+        for (QDoubleSpinBox* box : position_) {
+            box->setEnabled(joint_editable_);
+        }
+        for (QDoubleSpinBox* box : rotation_) {
+            box->setEnabled(joint_editable_);
+        }
+        apply_->setEnabled(joint_editable_);
+        setEnabled(true);
+
+        // The limit fields follow the joint type's unit; the pose fields are always millimetres and degrees, because a
+        // placement is geometric whatever the joint turns or slides about.
+        lower_->setDecimals(unit.decimals);
+        upper_->setDecimals(unit.decimals);
+        lower_->setSuffix(unit.suffix);
+        upper_->setSuffix(unit.suffix);
+
+        const double new_axis[3]     = { initial_.axis.x, initial_.axis.y, initial_.axis.z };
+        const double new_offset[3]   = { initial_.offset.x, initial_.offset.y, initial_.offset.z };
+        const double new_rotation[3] = { initial_.rotation.x, initial_.rotation.y, initial_.rotation.z };
+        for (int index = 0; index < 3; ++index) {
+            if (!keep_axis[index]) {
+                axis_[index]->setValue(new_axis[index]);
+            }
+            if (!keep_offset[index]) {
+                position_[index]->setValue(new_offset[index]);
+            }
+            if (!keep_rotation[index]) {
+                rotation_[index]->setValue(new_rotation[index]);
+            }
+        }
+        if (!keep_lower) {
+            lower_->setValue(unit.toDisplay(initial_.lower));
+        }
+        if (!keep_upper) {
+            upper_->setValue(unit.toDisplay(initial_.upper));
+        }
+    }
+
+    /// Whether the axis field group differs from the definition's.
+    [[nodiscard]] bool axisChanged() const
+    {
+        const double baseline[3] = { initial_.axis.x, initial_.axis.y, initial_.axis.z };
+        for (int index = 0; index < 3; ++index) {
+            if (std::abs(axis_[index]->value() - baseline[index]) > kAxisTolerance) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether the lower limit field differs from the definition's.
+    [[nodiscard]] bool lowerChanged() const
+    {
+        return std::abs(lower_->value() - limits_unit_.toDisplay(initial_.lower)) > kLimitTolerance;
+    }
+
+    /// Whether the upper limit field differs from the definition's.
+    [[nodiscard]] bool upperChanged() const
+    {
+        return std::abs(upper_->value() - limits_unit_.toDisplay(initial_.upper)) > kLimitTolerance;
+    }
+
+    /// Whether a limit field differs from the definition's.
+    [[nodiscard]] bool limitsChanged() const
+    {
+        return lowerChanged() || upperChanged();
+    }
+
+    /// Whether the placement field group differs from the definition's.
+    [[nodiscard]] bool offsetChanged() const
+    {
+        const double baseline[3] = { initial_.offset.x, initial_.offset.y, initial_.offset.z };
+        for (int index = 0; index < 3; ++index) {
+            if (std::abs(position_[index]->value() - baseline[index]) > kPoseTolerance) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether the rotation field group differs from the definition's.
+    [[nodiscard]] bool rotationChanged() const
+    {
+        const double baseline[3] = { initial_.rotation.x, initial_.rotation.y, initial_.rotation.z };
+        for (int index = 0; index < 3; ++index) {
+            if (std::abs(rotation_[index]->value() - baseline[index]) > kPoseTolerance) {
+                return true;
+            }
+        }
+        return false;
     }
 
   private:
@@ -378,10 +570,13 @@ class LinkEditForm final : public QWidget {
     QString                               initial_name_;
     QString                               initial_parent_;
     robotstudio::kit::JointSpec           initial_;
+    /// The unit the limit fields are stated in; follows the joint's type.
+    UnitSpec                              limits_unit_;
     const vn::robotics::workcell::Joint* joint_{ nullptr };
     bool                                  joint_editable_{ false };
     bool                                  parent_editable_{ false };
-    bool                                  revolute_{ false };
+    /// Swallows the wheel over every numeric field: a scroll through the dock never edits a definition draft.
+    WheelGuard                            guard_;
 };
 
 } // namespace robotstudio

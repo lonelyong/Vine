@@ -200,12 +200,32 @@ class PanelBase : public vn::appfw::gui::Control {
         }
         const vn::appfw::CommandResult result =
           commands->executeCommandAndWait(command, arguments, vn::appfw::gui::resolveCommandTarget(window_));
-        if (!result.succeeded() && app != nullptr) {
-            if (vn::appfw::UserIO* io = app->userIO(); io != nullptr) {
-                io->putString(result.message());
-            }
+        if (!result.succeeded()) {
+            report(result.message());
         }
         return result.succeeded();
+    }
+
+    /**
+     * @brief Shows one sentence to the user through the application's user I/O.
+     *
+     * @details
+     * - THE ONE PLACE A PANEL SAYS WHY: a command's refusal and a kit result are already user-shaped prose (2.13), so a
+     *   panel that reported its own refusal anywhere else - a dialog, a log line - would be a second answer to "how
+     *   does a failure reach the user" (`G1`, `G6`). A host with no user I/O (a test, a headless run) has no surface to
+     *   show it on, which is not an error.
+     *
+     * @param sentence The text to show, already user-shaped and owned by the caller.
+     */
+    void report(const vn::String& sentence)
+    {
+        auto* app = vn::appfw::Application::current();
+        if (app == nullptr) {
+            return;
+        }
+        if (vn::appfw::UserIO* io = app->userIO(); io != nullptr) {
+            io->putString(sentence);
+        }
     }
 
     /**

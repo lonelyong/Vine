@@ -535,9 +535,12 @@ DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::
         if (!(spec.axis.length() > 0.0)) {
             return refuse(vn::String(u8"a movable joint needs a non-zero axis"));
         }
+        // An interval stated backwards is the SAME interval: the pair is ordered here, because the model reads
+        // `lower >= upper` as "unbounded" (`DofInfo::isBounded`), and storing an inverted pair would silently turn the
+        // travel range the user stated into none. Ordering it is the one rule, so no surface has to pre-sort the fields.
         dofs.front().axis  = spec.axis.normalized();
-        dofs.front().lower = spec.lower;
-        dofs.front().upper = spec.upper;
+        dofs.front().lower = std::min(spec.lower, spec.upper);
+        dofs.front().upper = std::max(spec.lower, spec.upper);
     }
 
     const vn::math::Isometry3d current_pose = joint->fixedTransform();

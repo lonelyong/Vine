@@ -497,6 +497,34 @@ TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)
     EXPECT_FALSE(refused.reason.empty());
 }
 
+TEST(RobotStudioKitTest, AnInvertedLimitPairIsTheSameIntervalStatedBackwards)
+{
+    auto device = newRobot(vn::String(u8"robot"));
+    auto first  = robotstudio::kit::addLink(
+      *device, { .name  = vn::String(u8"a"),
+                  .parent = vn::String(u8"base"),
+                  .joint  = robotstudio::kit::LinkJoint::Revolute,
+                  .axis   = vn::math::Vec3d(0.0, 1.0, 0.0),
+                  .lower  = -1.0,
+                  .upper  = 1.0 });
+    ASSERT_NE(nullptr, first.definition.get()) << first.reason.as_std_str();
+    device->init(std::move(first.definition));
+
+    robotstudio::kit::JointSpec spec = robotstudio::kit::jointSpec(*device->joints().front());
+    spec.lower                       = 0.5;
+    spec.upper                       = -0.5;
+
+    auto edit = robotstudio::kit::setJoint(*device, vn::String(u8"joint_a"), spec);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.changed);
+    device->init(std::move(edit.definition));
+
+    const vn::robotics::kinematics::DofInfo& dof = device->joints().front()->dofInfos().front();
+    EXPECT_DOUBLE_EQ(-0.5, dof.lower);
+    EXPECT_DOUBLE_EQ(0.5, dof.upper);
+    EXPECT_TRUE(dof.isBounded()) << "a stated interval must never become the (0, 0) 'unbounded' sentinel";
+}
+
 TEST(RobotStudioKitTest, AJointWithTwoDegreesOfFreedomCannotBeStatedByOneSpec)
 {
     auto data = std::make_unique<vn::robotics::workcell::DeviceData>();

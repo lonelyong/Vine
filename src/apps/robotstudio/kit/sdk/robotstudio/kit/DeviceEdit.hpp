@@ -102,6 +102,8 @@ struct ROBOTSTUDIO_KIT_API DefinitionEdit {
  * - `axis` is in the joint's own frame and is normalized by the edit; a zero vector is refused for a movable joint.
  * - `lower` / `upper` are in the variable's own unit (radians for a revolute joint, millimetres for a prismatic one).
  *   `lower >= upper` is the model's sentinel for an unbounded joint, so an untouched pair stays (0, 0) and is unbounded.
+ *   An INVERTED pair (`lower > upper`) is the same interval read backwards and the edit stores it ordered, so (0, 0) is
+ *   the only spelling of "unbounded".
  * - `offset` and `rotation` are the joint's fixed transform in its parent link's base frame: `offset` in millimetres, and
  *   `rotation` in degrees as extrinsic XYZ (the UI's X / Y / Z rotation fields, applied X first).
  * - A fixed joint has no degree of freedom: its axis and limits are ignored, its pose is still editable.
@@ -161,6 +163,8 @@ ROBOTSTUDIO_KIT_API JointSpec jointSpec(const vn::robotics::workcell::Joint& joi
  *   applying them to every degree of freedom would silently rewrite a planar joint (`G4`).
  * - Re-writing the values a joint already has answers `changed == false`; it is not a refusal, and the caller must not
  *   install the definition.
+ * - A limit pair stated backwards is ordered, not refused: `[10, -10]` is the interval `[-10, 10]`, and the model reads
+ *   `lower >= upper` as unbounded, so storing it as given would drop the range the user stated (2.28).
  *
  * @param device     The device whose definition is edited; borrowed and never modified.
  * @param joint_name The joint to edit; must exist in the definition.

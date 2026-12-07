@@ -772,12 +772,20 @@
         <translation>请选择要重挂父级的连杆</translation>
     </message>
     <message>
+        <source>Posing the scene was refused: </source>
+        <translation>场景摆姿被拒绝：</translation>
+    </message>
+    <message>
         <source>Teaching poses a scene, and a device definition stores no joint values</source>
         <translation>示教作用于场景，设备定义不保存关节值</translation>
     </message>
     <message>
         <source>No motion device in this scene</source>
         <translation>此场景中没有运动设备</translation>
+    </message>
+    <message>
+        <source>No movable joint in this scene</source>
+        <translation>此场景中没有可动关节</translation>
     </message>
     <message>
         <source>Create a new, empty scene</source>
