@@ -1,0 +1,14 @@
+<RCC>
+    <!-- The product's ribbon and Backstage icons, under a product-owned prefix so they cannot collide with app_shell's
+         /icons or another product's. One file per command, drawn in the repository's one icon palette
+         (scripts/check_icons.py states it). -->
+    <qresource prefix="/robotstudio/icons">
+        <file alias="new.svg">icons/new.svg</file>
+        <file alias="open.svg">icons/open.svg</file>
+        <file alias="device.svg">icons/device.svg</file>
+        <file alias="workcell.svg">icons/workcell.svg</file>
+        <file alias="reload.svg">icons/reload.svg</file>
+        <file alias="add_link.svg">icons/add_link.svg</file>
+        <file alias="remove_link.svg">icons/remove_link.svg</file>
+    </qresource>
+</RCC>

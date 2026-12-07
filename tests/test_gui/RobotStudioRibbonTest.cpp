@@ -1,0 +1,167 @@
+// The product's ribbon and Backstage contributions: the Robot tab sits beside the shell's View tab and names the
+// commands the plugin registers, and every entry it builds carries the product's own icon. A command icon is the
+// same kind of thing as the button's label - it says what the command DOES - so a row of blank buttons is a
+// regression this file pins. The palette every icon is drawn in is `scripts/check_icons.py`'s rule, not this
+// file's.
+//
+// The installers are ordinary functions, not plugin metadata, so the cases call the same code the plugin's load()
+// calls.
+
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <span>
+#include <vector>
+
+#include <QIcon>
+#include <QToolButton>
+#include <QWidget>
+
+#include <vine/String.hpp>
+#include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/DockPanelToggles.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/RibbonAction.hpp>
+#include <vine/appfw/gui/RibbonBar.hpp>
+#include <vine/appfw/gui/RibbonGroup.hpp>
+#include <vine/appfw/gui/RibbonTab.hpp>
+#include <robotstudio/kit/DeviceKinds.hpp>
+
+#include "RobotStudioBackstage.hpp"
+#include "RobotStudioRibbon.hpp"
+
+namespace guifw = vn::appfw::gui;
+
+namespace
+{
+
+/// The command buttons a group built, in the order the widget tree holds them.
+QList<QToolButton*> buttonsOf(guifw::RibbonGroup& group)
+{
+    return group.impl<QWidget>()->findChildren<QToolButton*>();
+}
+
+/// The tab the product adds, built the way the plugin builds it at load time.
+guifw::RibbonTab* installRobotTab(guifw::MainWindow& window)
+{
+    auto* bar = window.ribbonBar();
+    auto* view_tab = new guifw::RibbonTab();
+    view_tab->setId(u8"vine.tab.view");
+    view_tab->setRole(guifw::RibbonTabRole::View);
+    view_tab->setTitle(u8"View");
+    bar->addTab(view_tab);
+
+    // No panels: this file is about the commands, and a panel toggle names a dock rather than a command.
+    static_cast<void>(robotstudio::installRobotStudioRibbon(window, vn::appfw::CommandPolicy{},
+                                                            std::span<guifw::DockPanel* const>{}));
+    return bar->findTab(u8"robotstudio.tab.robot");
+}
+
+} // namespace
+
+TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* tab = installRobotTab(*wnd);
+    ASSERT_NE(tab, nullptr);
+    EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
+    EXPECT_EQ(tab->title(), vn::String(u8"Robot"));
+    ASSERT_EQ(tab->numGroups(), 2)
+      << "Document and Link; the Panels group needs a dock to name, and creation is not a ribbon action";
+
+    int buttons = 0;
+    for (int group = 0; group < tab->numGroups(); ++group) {
+        for (QToolButton* button : buttonsOf(*tab->groupAt(group))) {
+            ++buttons;
+            EXPECT_FALSE(button->icon().isNull())
+              << "the button '" << button->text().toStdString() << "' states no icon (3.20)";
+        }
+    }
+    EXPECT_EQ(buttons, 3) << "Reload, Add link and Remove link";
+}
+
+TEST(RobotStudioRibbonTest, CreatesAndSavesNothingOnTheRibbon)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* tab = installRobotTab(*wnd);
+    ASSERT_NE(tab, nullptr);
+
+    // Creating a document and writing one to a file are file-like decisions, so they live in the Backstage where
+    // opening one does (3.20). The tab is the editing surface of a document that is already open.
+    EXPECT_EQ(tab->findGroup(u8"robotstudio.new"), nullptr) << "New is a Backstage page";
+    for (int group = 0; group < tab->numGroups(); ++group) {
+        for (QToolButton* button : buttonsOf(*tab->groupAt(group))) {
+            const std::string text = button->text().toStdString();
+            EXPECT_NE(text, vn::appfw::translate("robotstudio", "Save").as_std_str());
+            EXPECT_NE(text, vn::appfw::translate("robotstudio", "Save as…").as_std_str());
+            EXPECT_NE(text, vn::appfw::translate("robotstudio", "New").as_std_str());
+        }
+    }
+}
+
+TEST(RobotStudioRibbonTest, TheTwoLinkButtonsDoNotShareOneIcon)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* tab = installRobotTab(*wnd);
+    ASSERT_NE(tab, nullptr);
+
+    auto* link_group = tab->findGroup(u8"robotstudio.link");
+    ASSERT_NE(link_group, nullptr);
+    const QList<QToolButton*> buttons = buttonsOf(*link_group);
+    ASSERT_EQ(buttons.size(), 2);
+
+    ASSERT_FALSE(buttons[0]->icon().isNull());
+    ASSERT_FALSE(buttons[1]->icon().isNull());
+    // Two commands state two different meanings: one file behind both would make "add" and "remove" one picture,
+    // which is the copy-paste this case exists for.
+    EXPECT_NE(buttons[0]->icon().pixmap(24).toImage(), buttons[1]->icon().pixmap(24).toImage());
+}
+
+TEST(RobotStudioBackstageTest, EveryEntryOnTheNewPageCarriesAnIcon)
+{
+    auto  wnd       = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    const auto pages = robotstudio::installRobotStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
+    ASSERT_NE(pages.new_page, nullptr);
+    ASSERT_NE(pages.open, nullptr);
+    EXPECT_EQ(pages.new_page->role(), guifw::BackstagePageRole::New);
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::New), pages.new_page.get());
+    EXPECT_EQ(pages.new_page->provider(), vn::String(u8"robotstudio"));
+
+    // One entry per buildable kind, then the empty scene - the same catalogue-driven shape the command declares.
+    const auto& kinds = robotstudio::kit::deviceKinds();
+    ASSERT_EQ(pages.new_items.size(), kinds.size() + 1) << "one entry per catalogue row, plus the scene";
+
+    for (const auto& item : pages.new_items) {
+        ASSERT_NE(item, nullptr);
+        EXPECT_FALSE(item->icon().isNull()) << "the entry '" << item->text().as_std_str() << "' states no icon (3.20)";
+    }
+    for (std::size_t index = 0; index < kinds.size(); ++index) {
+        EXPECT_EQ(pages.new_items[index]->command(), vn::String(u8"create_device"));
+        EXPECT_FALSE(pages.new_items[index]->text().empty()) << "a catalogue row the surface has no words for";
+    }
+    EXPECT_EQ(pages.new_items.back()->command(), vn::String(u8"create_scene"));
+}
+
+TEST(RobotStudioBackstageTest, EveryEntryOnTheOpenPageCarriesAnIcon)
+{
+    auto  wnd       = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    const auto pages = robotstudio::installRobotStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
+    ASSERT_NE(pages.open, nullptr);
+    ASSERT_NE(pages.device_item, nullptr);
+    ASSERT_NE(pages.scene_item, nullptr);
+
+    EXPECT_FALSE(pages.open->icon().isNull()) << "the page states an icon like the entries it holds";
+    ASSERT_FALSE(pages.device_item->icon().isNull());
+    ASSERT_FALSE(pages.scene_item->icon().isNull());
+    // A device and a workcell are two different things to open, so the entries are not one picture twice.
+    EXPECT_NE(pages.device_item->icon().value().pixmap(24).toImage(),
+              pages.scene_item->icon().value().pixmap(24).toImage());
+}

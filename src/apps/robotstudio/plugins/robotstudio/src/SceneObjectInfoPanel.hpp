@@ -200,31 +200,6 @@ class SceneObjectInfoPanel final : public PanelBase {
     }
 
     /**
-     * @brief The kind of one device, as the UI names it.
-     *
-     * @param kind The device kind the model states.
-     * @return The translated label.
-     */
-    static QString deviceKindText(vn::robotics::workcell::DeviceKind kind)
-    {
-        switch (kind) {
-            case vn::robotics::workcell::DeviceKind::Manipulator:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Manipulator"));
-            case vn::robotics::workcell::DeviceKind::ExternalAxis:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"External axis"));
-            case vn::robotics::workcell::DeviceKind::Positioner:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Positioner"));
-            case vn::robotics::workcell::DeviceKind::Scanner:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Scanner"));
-            case vn::robotics::workcell::DeviceKind::Tool:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Tool"));
-            case vn::robotics::workcell::DeviceKind::Other:
-            default:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Other"));
-        }
-    }
-
-    /**
      * @brief One device's joint ranges as `[lo, hi]` pairs.
      *
      * @param lower The lower bounds.

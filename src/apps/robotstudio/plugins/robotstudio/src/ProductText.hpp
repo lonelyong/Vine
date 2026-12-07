@@ -9,6 +9,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
+#include <vine/robotics/workcell/Device.hpp>
 
 namespace robotstudio
 {
@@ -67,6 +68,38 @@ inline QString jointKindText(const vn::robotics::kinematics::Frame& joint)
         case vn::robotics::kinematics::FrameType::Fixed:
         default:
             return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · fixed"));
+    }
+}
+
+/**
+ * @brief The kind of one device, as the product names it.
+ *
+ * @details
+ * - ONE SPELLING PER KIND: the Backstage New page's entries and the properties panel's `Kind` row read this switch,
+ *   so a kind cannot be "External axis" on one surface and "External Axis" on the other (`G1`, `G6`). The kit
+ *   carries no UI text (it links neither Appfw nor Qt), so the words live on this side.
+ * - It is the WORD for a kind, not a list of what can be built: which kinds a New entry offers is `kit::deviceKinds()`,
+ *   and a kind that list does not carry gets no entry regardless of the label here (`2.23`).
+ *
+ * @param kind The device kind the model states.
+ * @return The translated label; "Other" for a kind this product has no word for.
+ */
+inline QString deviceKindText(vn::robotics::workcell::DeviceKind kind)
+{
+    switch (kind) {
+        case vn::robotics::workcell::DeviceKind::Manipulator:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Manipulator"));
+        case vn::robotics::workcell::DeviceKind::ExternalAxis:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"External axis"));
+        case vn::robotics::workcell::DeviceKind::Positioner:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Positioner"));
+        case vn::robotics::workcell::DeviceKind::Scanner:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Scanner"));
+        case vn::robotics::workcell::DeviceKind::Tool:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Tool"));
+        case vn::robotics::workcell::DeviceKind::Other:
+        default:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Other"));
     }
 }
 

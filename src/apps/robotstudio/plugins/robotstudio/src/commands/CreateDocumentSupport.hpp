@@ -45,30 +45,6 @@ inline vn::appfw::CommandParameterSet deviceCreationParameters()
 }
 
 /**
- * @brief The New-entry title of one device kind.
- *
- * @details
- * - THE KIT CARRIES NO UI TEXT (it links neither Appfw nor Qt), so the surface owns the words; the switch keeps each
- *   one a literal `lupdate` extracts, and `EveryDeviceKindHasATitle` fails when a catalogue row is not covered here.
- *
- * @param id A catalogue id (`kit::deviceKinds()`).
- * @return The translated title, or empty for an id the product has no words for.
- */
-inline vn::String deviceKindTitle(const vn::String& id)
-{
-    if (id == vn::String(u8"manipulator")) {
-        return vn::appfw::translate(u8"robotstudio", u8"New Manipulator");
-    }
-    if (id == vn::String(u8"external_axis")) {
-        return vn::appfw::translate(u8"robotstudio", u8"New External Axis");
-    }
-    if (id == vn::String(u8"positioner")) {
-        return vn::appfw::translate(u8"robotstudio", u8"New Positioner");
-    }
-    return {};
-}
-
-/**
  * @brief The document title a new device of one kind starts with.
  *
  * @param id A catalogue id (`kit::deviceKinds()`).

@@ -119,6 +119,8 @@ void RobotStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
         removeRobotStudioBackstage(*window, backstage_);
     }
     else {
+        backstage_.new_page.reset();
+        backstage_.new_items.clear();
         backstage_.open.reset();
         backstage_.device_item.reset();
         backstage_.scene_item.reset();

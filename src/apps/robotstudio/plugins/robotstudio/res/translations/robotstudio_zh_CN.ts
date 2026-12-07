@@ -20,18 +20,6 @@
         <translation>要创建的设备类型</translation>
     </message>
     <message>
-        <source>New Manipulator</source>
-        <translation>新建机械臂</translation>
-    </message>
-    <message>
-        <source>New External Axis</source>
-        <translation>新建外轴</translation>
-    </message>
-    <message>
-        <source>New Positioner</source>
-        <translation>新建变位机</translation>
-    </message>
-    <message>
         <source>Untitled manipulator</source>
         <translation>未命名机械臂</translation>
     </message>
@@ -182,18 +170,6 @@
     <message>
         <source>New</source>
         <translation>新建</translation>
-    </message>
-    <message>
-        <source>New Scene</source>
-        <translation>新建场景</translation>
-    </message>
-    <message>
-        <source>Save</source>
-        <translation>保存</translation>
-    </message>
-    <message>
-        <source>Save as…</source>
-        <translation>另存为…</translation>
     </message>
     <message>
         <source>Reload</source>

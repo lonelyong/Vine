@@ -90,6 +90,12 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp
             # Its icons, addressed by resource path (see AUTORCC above).
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/res/res.qrc
+            # The robotstudio ribbon and Backstage installers are ordinary functions the plugin's load() calls, so
+            # the cases drive the very code that runs in the product - and its icons, likewise addressed by
+            # resource path (the qrc is named distinctly so its generated source cannot collide with meshstudio's).
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotStudioRibbon.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotStudioBackstage.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/res/robotstudio.qrc
             # The product's `frame_selection` command: it reads the selection from the view and moves the camera,
             # and the structure-panel cases run it through a REAL command manager, so its metadata lives here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/FrameSelectionCommand.cpp

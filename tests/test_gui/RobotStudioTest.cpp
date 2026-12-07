@@ -1061,15 +1061,15 @@ TEST(RobotStudioTest, EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered)
     const std::span<const robotstudio::kit::DeviceKindInfo> kinds = robotstudio::kit::deviceKinds();
     ASSERT_FALSE(kinds.empty());
     for (const robotstudio::kit::DeviceKindInfo& row : kinds) {
-        EXPECT_FALSE(robotstudio::detail::deviceKindTitle(row.id).empty())
-          << "the New menu has no words for " << row.id.as_std_str();
+        EXPECT_FALSE(robotstudio::deviceKindText(row.kind).isEmpty())
+          << "the New page has no word for " << row.id.as_std_str();
         EXPECT_FALSE(robotstudio::detail::deviceUntitledName(row.id).empty())
           << "a new document of this kind has no starting title";
     }
 
-    // The kit carries no UI text, so the switch is the other half of a catalogue row; a row the surface cannot name
-    // is a defect the New menu would silently drop.
-    EXPECT_TRUE(robotstudio::detail::deviceKindTitle(vn::String(u8"scanner")).empty())
+    // The kit carries no UI text, so the word switch is the other half of a catalogue row. What is OFFERED is the
+    // catalogue itself: a kind it does not carry has no entry, whatever the word for it would be.
+    EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"scanner")))
       << "a kind the product cannot build is not offered";
 }
 

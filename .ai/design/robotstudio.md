@@ -269,7 +269,7 @@ flowchart LR
 - **Boundary**: the helper owns the ROW, not the vocabulary: each panel keeps its own `Field` enum and `captionOf()`
   switch, because those are the facts that panel reports on. A widget with its own contract gets its own header:
   `LinkEditForm` moved out of `LinkInfoPanel.hpp` into `LinkEditForm.hpp`, so each header states one class (`G12`),
-  and the string spellings (`productText`, `commandText`, `jointKindText`) moved out of `PanelBase` into
+  and the string spellings (`productText`, `commandText`, `jointKindText`, and later `deviceKindText`) moved out of `PanelBase` into
   `ProductText.hpp`, so the panel base is the follow/resolve/run plumbing and nothing else. The form gets no new
   base class: it needs none (`G8`).
 - **The state is asked of its owner**: `LinkInfoPanel` reads the current joint value from `RoboticsDocument::state()`,
@@ -330,6 +330,21 @@ flowchart LR
   document or a widget pointer kept across a change (`2.10`, `C17`). The form still holds no model (`C8`), and a
   "keep the draft" rebase never turns a refusal into an accepted edit: a refused commit reseeds.
 
+### 2.32 The ribbon edits an open document; the Backstage decides which one exists (G1, G12)
+
+- **What**: the Robot tab states what can be done to a document that is ALREADY open - `Document` (reload from its
+  source) and `Link` (append a link, remove one) - plus the `Panels` group that names every dock (`2.26`). Creating a
+  document (`create_device` with the kind its entry names, `create_scene`) and opening one (`open_device`,
+  `open_scene`) are Backstage pages, ordered by their ROLE (`New` before `Open`), not by an index.
+- **Why**: New and Open answer WHICH document exists and where it lives, and Save writes it out; the tab's verbs
+  answer what happens INSIDE one. On one surface a click's subject is ambiguous - does this button act on the open
+  document, or replace it - and the file surface is what says so. The roles also order the pages without the product
+  stating a position, so a second product's page lands beside it by rule (`G1`, `G12`).
+- **Boundary**: every entry is a command binding and carries no logic (`C8`); a page or group whose entries the
+  policy hides is not added (`2.8`). Saving has no button on either surface yet: `save_document` /
+  `save_document_as` stay registered and reachable from the palette, and where a write belongs on the Backstage is
+  `RS17` rather than a placement invented here.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -343,7 +358,7 @@ flowchart LR
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.view` with the Document and Link groups, and an Open page with both open commands | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.view` with the Document and Link groups, a Backstage New page (one entry per device kind, then the workcell) and an Open page, each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
@@ -357,7 +372,7 @@ flowchart LR
 | F19 | Link re-parenting | The link information form's parent row lists the device's links and dispatches `set_link_parent`, which re-points the carrying joint under the chosen parent through the kit's base-link and cycle rules; the subtree moves with the joint's placement | landed |
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
-| F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; the Robot tab's Document group binds the shell's `save_document` / `save_document_as` / `reload_document` | landed |
+| F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are registered and reachable from the palette, and the Robot tab's Document group binds `reload_document` (a write has no button yet, `RS17`) | landed |
 | F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the Robot tab's Panels group toggles each one and follows a close by the panel itself | landed |
 
 ### 3.2 F1 One executable and the standard boot
@@ -418,7 +433,7 @@ flowchart LR
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
-- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.view` with groups `Document` (`reload_document`) and `Link` (`add_link`); a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it. Every button and entry binds a name and carries no logic.
+- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.view` with groups `Document` (`reload_document`) and `Link` (`add_link`, `remove_link`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
 - **Constraints**: `C8`, `C14`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T11`.
@@ -513,7 +528,7 @@ flowchart LR
 
 ### 3.21 F20 Device kinds and creation
 
-- **Behaviour**: `kit::deviceKinds()` returns one row per buildable kind (id, `DeviceKind`, factory) and `findDeviceKind(id)` looks one up; the `device` type registers those ids as its `kind` creation choice (default `manipulator`) and its factory builds the row's definition, titled `Untitled manipulator` / `Untitled external axis` / `Untitled positioner`. `create_device` declares the same choice and creates + selects the document; the Robot tab's New menu binds one entry per row with its kind fixed.
+- **Behaviour**: `kit::deviceKinds()` returns one row per buildable kind (id, `DeviceKind`, factory) and `findDeviceKind(id)` looks one up; the `device` type registers those ids as its `kind` creation choice (default `manipulator`) and its factory builds the row's definition, titled `Untitled manipulator` / `Untitled external axis` / `Untitled positioner`. `create_device` declares the same choice and creates + selects the document; the Backstage New page binds one entry per row with its kind fixed (`2.32`).
 - **Constraints**: `C9`, `C15`, `C23`.
 - **Requirements**: `R19`.
 - **Acceptance**: `T28`.
@@ -521,7 +536,7 @@ flowchart LR
 
 ### 3.22 F21 New scene
 
-- **Behaviour**: the `scene` type registers a create factory that builds a `Workcell` named `Untitled scene` and a `WorkcellDocument` with no source; `create_scene` creates + selects it, and the New menu offers it after the device kinds.
+- **Behaviour**: the `scene` type registers a create factory that builds a `Workcell` named `Untitled scene` and a `WorkcellDocument` with no source; `create_scene` creates + selects it, and the Backstage New page offers it after the device kinds (`2.32`).
 - **Constraints**: `C15`, `C24`.
 - **Requirements**: `R20`.
 - **Acceptance**: `T29`.
@@ -532,8 +547,9 @@ flowchart LR
 - **Behaviour**: `DeviceDocument::saveAs()` writes with `kit::saveDeviceFile` and `WorkcellDocument::saveAs()` with
   `kit::saveWorkcellFile`; each records the source only when the kit accepted the write, and each `save()` is
   `saveAs(source())`, so there is one write path per document. `saveExtensions()` answers the package form the kit's
-  two save lists name. The Robot tab's Document group binds `save_document` (write back), `save_document_as` (ask for a
-  file with the document's own filter and suggestion) and `reload_document`, all three gated by the command policy.
+  two save lists name. The Robot tab's Document group binds `reload_document`, gated by the command policy;
+  `save_document` and `save_document_as` stay registered and reachable from the palette but have no button, because a
+  write is a file decision and the Backstage is that surface (`2.32`, `RS17`).
 - **Constraints**: `C25`.
 - **Requirements**: `R21`.
 - **Acceptance**: `T30`, `T31`.
@@ -609,7 +625,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `PanelBase::runEdit` | a builder panel's one commit path: dispatch a named edit command with the values its fields state; the panel never mutates a definition | plugin-private (`PanelBase.hpp`) |
 | `LinkEditForm` | the link name, parent link and joint fields of the information panel; it states values and dispatches, it owns no model | plugin-private (`LinkEditForm.hpp`) |
 | `FactRow` | one read-only caption/value row: create it, show it with a fact (or hide it when the fact is empty), find it by its English caption | plugin-private (`FactRow.hpp`) |
-| `productText` / `commandText` / `jointKindText` | the product's two Qt/`vn::String` spellings and the one joint-kind label | plugin-private (`ProductText.hpp`) |
+| `productText` / `commandText` / `jointKindText` / `deviceKindText` | the product's two Qt/`vn::String` spellings and its two label switches - the joint-kind label and the device-kind word the New page and the properties panel share | plugin-private (`ProductText.hpp`) |
 
 ### 4.3 Build contract
 
@@ -813,6 +829,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | D13 | A device picker instead of showing every motion device | Teaching several devices side by side is the product's rule, and the rows now scroll; a picker hides what the user is not looking at (`G8`) | backlog `RS15` |
 | D14 | A joint row between two links in the link list (the shape the list had) | A joint row names one link twice - the joint and the link it carries - and turns a two-level chain into a three-level walk; the joint IS the edge between two links, and its type, axis, limits and value belong to the information panel (`G1`, `G12`) | `3.13` |
 | D15 | Asking the joint's axis and offset in the create form | Creation would state a placement before the link exists, and `set_joint` already states both facts with the rest of the joint (`3.14`), so the form would be a second answer to where a joint sits - the defect `2.29` removed from the panels (`G1`, `G8`) | `3.15` |
+| D16 | New, Save and Save as ribbon buttons (the shape this product shipped) | A creation or write button beside the edits mixes the document's lifetime with its content: a click no longer says whether it acts on the open document or replaces it, and the file surface already has a home ordered by role (`2.32`, `G1`, `G12`) | `2.32`, `RS17` |
 
 ## 8. Tests and Acceptance
 
@@ -856,6 +873,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T36 | A scene whose motion device states no degree of freedom says there is no movable joint, and has no row | GUI suite `ASceneWithOnlyFixedJointsSaysThereIsNoMovableJoint` |
 | T37 | The link facts and the form state one joint in one unit; an interval stated backwards is stored ordered and stays bounded; an untouched component keeps the definition's exact value; a link with no joint offers no Joint page | GUI suite `TheLinkFactsAndTheLinkFormStateOneJointInOneUnit`, `TheBaseLinkShowsNoBlankJointPage`; headless kit suite `AnInvertedLimitPairIsTheSameIntervalStatedBackwards` |
 | T38 | A typed link name survives another surface's content edit while the fact row still states the definition | GUI suite `TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges` |
+| T39 | Every button on the Robot tab and every entry on the Backstage New and Open pages carries the product's own icon; the two link actions are two different pictures; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheRobotTabCarriesAnIcon`, `CreatesAndSavesNothingOnTheRibbon`, `TheTwoLinkButtonsDoNotShareOneIcon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon` |
 
 ## 9. Status and Evolution
 
@@ -989,6 +1007,14 @@ facts, which is what `D15` rejected. The command's declared parameter set is the
 and `offset` are gone, and a script that stated them states them with a `set_joint` after the create. No kit type,
 signature or enum width moved, so the ABI stays `3u`.
 
+Batch 22 is landed: the file surface and the product's icons (`2.32`, `3.9`). New left the ribbon for a Backstage
+page of its own (role `New`, one entry per catalogue kind, then the workcell), and the Robot tab is now only what an
+open document can be told - reload it, add or remove a link, bring a panel back; `save_document` and
+`save_document_as` left the ribbon with no button, so a write waits for its placement (`RS17`). The product gained
+its own icon set (`res/robotstudio.qrc`, `/robotstudio/icons`), one picture per command, and the GUI suite pins that
+every ribbon button and every Backstage entry carries one and that the two link actions differ; `save.svg` and
+`save_as.svg` were deleted with their last consumer. The kit ABI stays `3u`.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1009,6 +1035,7 @@ signature or enum width moved, so the ABI stays `3u`.
 | `RS14` | A units picker (radians, metres) | The rejected `D10`: a product or per-panel choice that changes `jointUnits()` and nothing else, because no surface states a scale of its own (`2.29`) | a user works in radians or metres and asks for it |
 | `RS15` | A device picker or filter in the teaching dock | The rejected `D13`: a combo that focuses one device of the scene; the rows scroll today, so the dock stays usable until a workcell's device count makes the list hard to read (`3.8`) | a user asks to focus one device among many |
 | `RS16` | Link roles (camera / projector) on a link | The subject of the link list's kind column (`3.13`): a role the model carries and `DeviceIO` round-trips, then the column and the information panel's facts state it. The model has no such field today - `ScannerData` carries cameras and projectors as its own objects (`RS10`) - so the column states an ordinary link until it exists | a definition carries a camera or a projector link, or `RS10` lands and its builder states them |
+| `RS17` | A Save button on the Backstage | The rejected `D16`: `save_document` / `save_document_as` are registered and the Backstage is the product's file surface (`2.32`), so what is missing is a placement (a page of its own, or an entry beside Open) and the sentence a dirty document needs first (`RS9`) | a user asks where Save is, or Ctrl+S has no visible counterpart |
 
 ### 9.3 Compatibility and Migration
 
