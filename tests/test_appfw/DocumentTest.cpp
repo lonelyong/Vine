@@ -208,7 +208,9 @@ vn::appfw::DocumentTypeRegistration testTypeRegistration(bool dirty, int* destro
     registration.type_id      = type_id;
     registration.display_name = u8"测试文档";
     const vn::String id       = type_id;
-    registration.create       = [dirty, destroyed, id] { return new TestDocument(id, dirty, destroyed); };
+    registration.create       = [dirty, destroyed, id](const vn::appfw::CommandArguments&) {
+        return new TestDocument(id, dirty, destroyed);
+    };
     return registration;
 }
 
@@ -254,7 +256,9 @@ bool registerNamedType(vn::appfw::DocumentManager& manager, const vn::String& ty
 {
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = type_id;
-    registration.create  = [type_id, title] { return new NamedDocument(type_id, title); };
+    registration.create  = [type_id, title](const vn::appfw::CommandArguments&) {
+        return new NamedDocument(type_id, title);
+    };
     return manager.registerType(registration);
 }
 
@@ -297,7 +301,7 @@ TEST(DocumentTest, AnUnknownTypeOrAMismatchedFactoryCreatesNothing)
     // 工厂与注册不符：注册在 kType 名下，却返回一个报别的类型的文档 ⇒ 拒（否则注册表与文档各说一套）。
     vn::appfw::DocumentTypeRegistration mismatched;
     mismatched.type_id = kType;
-    mismatched.create  = [] { return new TestDocument(u8"other", false, nullptr); };
+    mismatched.create  = [](const vn::appfw::CommandArguments&) { return new TestDocument(u8"other", false, nullptr); };
     ASSERT_TRUE(manager.registerType(mismatched));
     EXPECT_EQ(manager.create(kType), nullptr);
     EXPECT_TRUE(manager.documents().empty());
@@ -311,7 +315,7 @@ TEST(DocumentTest, ATypeIdCannotBeClaimedTwice)
     vn::appfw::DocumentTypeRegistration second;
     second.type_id      = kType;
     second.display_name = u8"二";
-    second.create       = [] { return new TestDocument(kType, false, nullptr); };
+    second.create       = [](const vn::appfw::CommandArguments&) { return new TestDocument(kType, false, nullptr); };
     EXPECT_FALSE(manager.registerType(second));
 
     const std::vector<vn::appfw::DocumentTypeInfo> types = manager.types();
@@ -319,7 +323,7 @@ TEST(DocumentTest, ATypeIdCannotBeClaimedTwice)
     EXPECT_EQ(types[0].display_name, u8"测试文档") << "拒绝重名时不能把原来那一个换掉";
 
     vn::appfw::DocumentTypeRegistration unnamed;
-    unnamed.create = [] { return new TestDocument(kType, false, nullptr); };
+    unnamed.create = [](const vn::appfw::CommandArguments&) { return new TestDocument(kType, false, nullptr); };
     EXPECT_FALSE(manager.registerType(unnamed)) << "空 id 拒绝";
 }
 
@@ -419,7 +423,7 @@ TEST(DocumentTest, ATypeThatAllowsClosingWhileDirtyIsClosed)
     vn::appfw::DocumentManager          manager;
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = kType;
-    registration.create  = [] { return new AlwaysCloseableDocument(kType, true, nullptr); };
+    registration.create  = [](const vn::appfw::CommandArguments&) { return new AlwaysCloseableDocument(kType, true, nullptr); };
     ASSERT_TRUE(manager.registerType(registration));
 
     vn::appfw::Document* document = manager.create(kType);
@@ -509,7 +513,7 @@ TEST(DocumentTest, RegisteringATypeRecordsWhatAManagerPanelNeeds)
     registration.display_name = u8"测试文档";
     registration.description  = u8"给面板看的一行";
     registration.icon         = u8"<svg/>";
-    registration.create       = [] { return new TestDocument(kType, false, nullptr); };
+    registration.create       = [](const vn::appfw::CommandArguments&) { return new TestDocument(kType, false, nullptr); };
     ASSERT_TRUE(manager.registerType(registration));
 
     // 打开器带来的是"这个类型能从什么造出来"——这也是面板要显示的东西（谁注册的、吃什么载荷、产什么来源方案）。
@@ -878,4 +882,142 @@ TEST(DocumentTest, TheFrameworkDoesNotCopyAPayload)
     ASSERT_NE(manager.open(&counted), nullptr);
     EXPECT_EQ(s_payload_copies, 0) << "框架不拷载荷（要留就由类型或调用方自己拷）";
     EXPECT_EQ(value_seen, 5) << "打开器看到的是同一个对象";
+}
+
+// ⑥ 创建的选择：类型可以声明"新建一个我，能告诉我什么"，create() 用同一套命令参数词汇校验这些值，
+//    工厂只会在合规的值下被调用。—— 一个动作一个说法，不是每个入口自己再写一遍"什么算合法"。
+TEST(DocumentTest, ATypeDeclaresWhatANewOneMayBeTold)
+{
+    vn::appfw::DocumentManager manager;
+
+    vn::String seen_kind;
+    vn::String seen_name;
+    int        made = 0;
+
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kType;
+    registration.creation.parameters.push_back(vn::appfw::CommandParameter{
+      .name          = u8"kind",
+      .kind          = vn::appfw::CommandParameterKind::Choice,
+      .default_value = vn::appfw::CommandValue(u8"round"),
+      .description   = u8"shape",
+      .choices       = { u8"round", u8"square" },
+    });
+    registration.creation.parameters.push_back(vn::appfw::CommandParameter{
+      .name        = u8"name",
+      .kind        = vn::appfw::CommandParameterKind::String,
+      .required    = true,
+      .description = u8"the document's name",
+    });
+    registration.create = [&seen_kind, &seen_name, &made](const vn::appfw::CommandArguments& values) -> vn::appfw::Document* {
+        ++made;
+        seen_kind = values.value<vn::String>(u8"kind").value_or(vn::String());
+        seen_name = values.value<vn::String>(u8"name").value_or(vn::String());
+        return new TestDocument(kType, false, nullptr);
+    };
+    ASSERT_TRUE(manager.registerType(registration));
+
+    // 声明本身是可读的：列出类型的地方（New 界面、脚本帮助）不必再猜一遍。
+    const std::vector<vn::appfw::DocumentTypeInfo> types = manager.types();
+    ASSERT_EQ(types.size(), 1u);
+    ASSERT_EQ(types[0].creation.parameters.size(), 2u);
+    EXPECT_EQ(types[0].creation.parameters[0].name, vn::String(u8"kind"));
+    EXPECT_EQ(types[0].creation.parameters[0].choices.size(), 2u);
+
+    // 说出来的值生效，没说的用默认值：工厂看到的是规范形式。
+    const vn::appfw::CreationResult created = manager.create(vn::appfw::DocumentCreation{
+      kType,
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"name"), vn::appfw::CommandValue(u8"crate") } }) });
+    ASSERT_NE(created.document, nullptr) << created.reason.as_std_str();
+    EXPECT_TRUE(created.reason.empty());
+    EXPECT_EQ(seen_kind, vn::String(u8"round"));
+    EXPECT_EQ(seen_name, vn::String(u8"crate"));
+    EXPECT_EQ(made, 1);
+    EXPECT_EQ(manager.current(), nullptr) << "创建与选中仍是两件事";
+}
+
+TEST(DocumentTest, CreationValuesThatDoNotFitAreRefusedWithASentence)
+{
+    vn::appfw::DocumentManager manager;
+
+    int made = 0;
+
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kType;
+    registration.creation.parameters.push_back(vn::appfw::CommandParameter{
+      .name          = u8"kind",
+      .kind          = vn::appfw::CommandParameterKind::Choice,
+      .default_value = vn::appfw::CommandValue(u8"round"),
+      .description   = u8"shape",
+      .choices       = { u8"round", u8"square" },
+    });
+    registration.create = [&made](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+        ++made;
+        return new TestDocument(kType, false, nullptr);
+    };
+    ASSERT_TRUE(manager.registerType(registration));
+
+    // 未声明的名字：说的比类型知道的更多。
+    const vn::appfw::CreationResult unknown = manager.create(vn::appfw::DocumentCreation{
+      kType, vn::appfw::CommandArguments::fromValues({ { vn::String(u8"colour"), vn::appfw::CommandValue(u8"red") } }) });
+    EXPECT_EQ(unknown.document, nullptr);
+    EXPECT_NE(unknown.reason.find(vn::String(u8"unknown parameter --colour")), vn::String::npos)
+      << unknown.reason.as_std_str();
+
+    // 不是声明的选择之一。
+    const vn::appfw::CreationResult bad_choice = manager.create(vn::appfw::DocumentCreation{
+      kType, vn::appfw::CommandArguments::fromValues({ { vn::String(u8"kind"), vn::appfw::CommandValue(u8"triangle") } }) });
+    EXPECT_EQ(bad_choice.document, nullptr);
+    EXPECT_NE(bad_choice.reason.find(vn::String(u8"expects choice")), vn::String::npos)
+      << bad_choice.reason.as_std_str();
+
+    // 必填缺席：默认值不替调用方猜。
+    vn::appfw::DocumentTypeRegistration with_required;
+    with_required.type_id = u8"needs_a_name";
+    with_required.creation.parameters.push_back(vn::appfw::CommandParameter{
+      .name        = u8"name",
+      .kind        = vn::appfw::CommandParameterKind::String,
+      .required    = true,
+      .description = u8"the document's name",
+    });
+    with_required.create = [](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+        return new TestDocument(u8"needs_a_name", false, nullptr);
+    };
+    ASSERT_TRUE(manager.registerType(with_required));
+
+    const vn::appfw::CreationResult missing = manager.create(vn::appfw::DocumentCreation{ u8"needs_a_name", {} });
+    EXPECT_EQ(missing.document, nullptr);
+    EXPECT_NE(missing.reason.find(vn::String(u8"missing required parameter --name")), vn::String::npos)
+      << missing.reason.as_std_str();
+
+    // 没有任何一次拒绝调用过工厂。
+    EXPECT_EQ(made, 0);
+    EXPECT_TRUE(manager.documents().empty());
+}
+
+TEST(DocumentTest, TheNoValueCreateFormRefusesARequiredCreation)
+{
+    vn::appfw::DocumentManager manager;
+
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = u8"needs_a_name";
+    registration.creation.parameters.push_back(vn::appfw::CommandParameter{
+      .name        = u8"name",
+      .kind        = vn::appfw::CommandParameterKind::String,
+      .required    = true,
+      .description = u8"the document's name",
+    });
+    registration.create = [](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+        return new TestDocument(u8"needs_a_name", false, nullptr);
+    };
+    ASSERT_TRUE(manager.registerType(registration));
+
+    EXPECT_EQ(manager.create(u8"needs_a_name"), nullptr)
+      << "create(type) 只说默认值：必填项无法凭空出现，所以它拒绝，日志写明原因";
+    EXPECT_TRUE(manager.documents().empty());
+
+    // 没有声明选择，也没有声明必填的类型，走同一个入口照旧能建。
+    vn::appfw::DocumentManager plain;
+    ASSERT_TRUE(registerTestType(plain, false, nullptr));
+    ASSERT_NE(plain.create(kType), nullptr);
 }

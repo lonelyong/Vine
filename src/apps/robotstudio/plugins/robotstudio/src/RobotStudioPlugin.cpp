@@ -21,10 +21,9 @@
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
 #include "MaterialListPanel.hpp"
-#include "RobotOpeners.hpp"
-#include "RobotPayloads.hpp"
 #include "PropertiesPanel.hpp"
 #include "RobotRenderView.hpp"
+#include "RobotDocumentTypes.hpp"
 #include "SceneObjectTreePanel.hpp"
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
@@ -124,49 +123,11 @@ void RobotStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
         return;
     }
 
-    vn::appfw::DocumentTypeRegistration device_registration;
-    device_registration.type_id      = DeviceDocument::kTypeId;
-    device_registration.display_name = vn::appfw::translate("robotstudio", "Device");
-    device_registration.description  = vn::appfw::translate("robotstudio", "One robot device definition");
-    // A NEW device definition starts here: the shell's own `open_document` asks this factory for an empty robot (one
-    // base link), and the product's link edit grows it. The shell command is the surface, so the product adds no
-    // second "new document" command.
-    device_registration.create = []() -> vn::appfw::Document* {
-        std::unique_ptr<vn::robotics::workcell::Device> device =
-          robotstudio::kit::createDevice(vn::appfw::translate("robotstudio", "Untitled robot"));
-        if (device == nullptr) {
-            return nullptr;
-        }
-        return new DeviceDocument(vn::appfw::translate("robotstudio", "Untitled robot"), {},
-                                  std::shared_ptr<vn::robotics::workcell::Device>(std::move(device)));
-    };
-    documents->registerType(device_registration);
-
-    vn::appfw::DocumentTypeRegistration scene_registration;
-    scene_registration.type_id      = SceneDocument::kTypeId;
-    scene_registration.display_name = vn::appfw::translate("robotstudio", "Scene");
-    scene_registration.description  = vn::appfw::translate("robotstudio", "One workcell of devices and rigid objects");
-    documents->registerType(scene_registration);
-
-    documents->registerOpener<DeviceFilePayload>({
-      .type_id       = vn::String(DeviceDocument::kTypeId),
-      .open          = [](const DeviceFilePayload& payload) -> vn::appfw::Document* { return openDeviceFilePayload(payload); },
-      .source_scheme = u8"file",
-    });
-    documents->registerOpener<LoadedDevicePayload>({
-      .type_id = vn::String(DeviceDocument::kTypeId),
-      .open    = [](const LoadedDevicePayload& payload) -> vn::appfw::Document* { return openLoadedDevicePayload(payload); },
-    });
-
-    documents->registerOpener<WorkcellFilePayload>({
-      .type_id       = vn::String(SceneDocument::kTypeId),
-      .open          = [](const WorkcellFilePayload& payload) -> vn::appfw::Document* { return openWorkcellFilePayload(payload); },
-      .source_scheme = u8"file",
-    });
-    documents->registerOpener<LoadedWorkcellPayload>({
-      .type_id = vn::String(SceneDocument::kTypeId),
-      .open    = [](const LoadedWorkcellPayload& payload) -> vn::appfw::Document* { return openLoadedWorkcellPayload(payload); },
-    });
+    // The two document types and their openers are one surface: a type states what a new one may be told and how it
+    // is made, and its openers say what it can be built FROM. Both live in RobotDocumentTypes so a suite installs
+    // exactly what load() installs.
+    installRobotStudioDocumentTypes(*documents);
+    installRobotStudioOpeners(*documents);
 }
 
 void RobotStudioPlugin::registerView(vn::appfw::Application& app)

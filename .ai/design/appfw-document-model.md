@@ -1,7 +1,7 @@
 # appfw's document model
 
 > **Status**: current
-> **Last verified**: 2026-12-01
+> **Last verified**: 2026-12-07
 > **Scope**: document identity and lifetime, opening and saving, type metadata, the view layer and the central client area.
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `DocumentView.hpp`, `tests/test_appfw` / `tests/test_gui`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -47,7 +47,7 @@ The framework defines only "a document" (identity + lifetime) and the registrati
 
 | Layer | Content |
 | --- | --- |
-| core SDK (no Qt) | `Document` + `DocumentManager` (type registration, `create`/`open`/`close`/`current`, three events) |
+| core SDK (no Qt) | `Document` + `DocumentManager` (type registration with its creation declaration, `create`/`open`/`close`/`current`, three events) |
 | gui SDK | `DocumentView` + `DocumentViewRegistry` + `CentralDocumentHost` |
 | the concrete app (a shell plugin) | decides single vs multiple documents, whether to use the default host, how the areas are laid out |
 | a plugin (a document type) | registers a typeId + a view factory and decides how it is displayed |
@@ -78,6 +78,23 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   has no save yet may keep accepting the close. `adoptContent()` is protected because "content now equals its
   source" is a fact only the type can establish.
 
+### 2.5 A type declares what a new one may be told (G1, G4, G6)
+
+- **What**: a type states its creation choice in `DocumentTypeRegistration::creation`, in the command-parameter
+  vocabulary: a `Choice` with its `choices`, an optional value with a `default_value`, a `required` one. Its factory
+  receives the CHECKED values, and only those (`create(const CommandArguments&)`). `DocumentManager::create(DocumentCreation)`
+  looks the type up, checks the values against that declaration with the framework's ONE typed-argument rule
+  (`checkArguments`, the same rule command dispatch uses), fills defaults, and calls the factory. `create(type_id)`
+  is the "defaults" form. `DocumentTypeInfo::creation` exposes the declaration to whatever lists a type.
+- **Why**: two entries make a document - the shell's `open_document` and a product's New surface - and a type that
+  could not state its choice forced every product to either hardcode one kind or duplicate the create path. The
+  declaration lives with the type, so the shell never learns a product's vocabulary (`G1`), the factory cannot see
+  a value the type did not declare (`G4`), and a command's form, a script and a click pass the same check (`G6`).
+- **Boundary**: a type that declares nothing receives an empty set and a type whose creation declares a required
+  parameter cannot be created by `create(type_id)`; creation still does not touch `current` (`C1`). The declaration
+  is a vocabulary, not a UI: which entries a New surface shows is that surface's decision (see
+  `apps-product-template.md` 2.12).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -102,10 +119,15 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 ### 3.1.2 F2 Type registration
 
-- **Behaviour**: `registerType(type_id, display_name, factory)`; one type per id.
-- **Constraints** (C2): a duplicate is refused; an empty id or an empty factory is refused.
-- **Requirements** (R2): a factory whose document reports a `typeId()` that differs from the registration ⇒ nullptr plus a warning.
-- **Acceptance** (T2): the registration / duplicate-registration cases in `DocumentTest`.
+- **Behaviour**: `registerType(type_id, display_name, factory, creation)`; one type per id. `creation` is the
+  parameter set a new document of the type may be told (empty: nothing to choose).
+- **Constraints** (C2): a duplicate is refused; an empty id or an empty factory is refused. A creation value the
+  declaration does not state, a value of the wrong kind and a missing required value are refused by `create()` with
+  the sentence (`C9`).
+- **Requirements** (R2): a factory whose document reports a `typeId()` that differs from the registration ⇒ nullptr
+  plus a warning. The factory receives the canonical values (defaults filled), never the caller's raw set (R9).
+- **Acceptance** (T2): the registration / duplicate-registration cases in `DocumentTest`, plus
+  `ATypeDeclaresWhatANewOneMayBeTold` and `CreationValuesThatDoNotFitAreRefusedWithASentence`.
 - **Caveat** (N2): registration must happen in the plugin's `load()`; the manager exists before plugins load.
 
 ### 3.1.3 F3 Opening
@@ -166,7 +188,8 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | --- | --- | --- |
 | `Document` | `typeId/title/isDirty/canClose` + `source()` / `save()` | pure data + lifetime |
 | `ContentDocument` | `changed` + final `isDirty()` + `commitChange` / `adoptContent` / `markClean` | an editable type's base; save and close stay the type's |
-| `DocumentManager::registerType` | one type per id | a duplicate / empty id / empty factory is refused |
+| `DocumentManager::registerType` | one type per id, with its creation declaration | a duplicate / empty id / empty factory is refused |
+| `DocumentManager::create(DocumentCreation)` | create through the type's declaration; the values are checked and defaults filled | `CreationResult {document, reason}`; does not touch `current` |
 | `DocumentManager::create/open/close/current` | the set and the current document | the events are in §5 |
 | `DocumentManager::findByTitleOrTypeId` | look up the open set by title (first) or type id | returns every match; an empty text or no match gives an empty result |
 | `DocumentManager::registerOpener<Payload>` | register by payload type | `DocumentOpenerRegistration` |
@@ -196,6 +219,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | C6 | A type has no enable / disable switch; the owner comes from `registrationOwner()`. |
 | C7 | A document never enters the docking tree of DockingPanes: its place is either a central-area tab or its own floating window. |
 | C8 | A content document commits once per edit (`commitChange`), adopts only content equal to its source (`adoptContent`) and clears dirty after a save without announcing (`markClean`). |
+| C9 | A document type's creation values are checked against its OWN declaration; the factory is only called with the canonical form, and a refusal names the parameter. |
 
 ### 5.2 Requirements (R#)
 
@@ -209,6 +233,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | R6 | The panel shows creatable / open-only truthfully. |
 | R7 | The tab selection and `current` are decided by `DocumentManager` alone: both sides are only requests, and it selects the other back (no two truths). |
 | R8 | A content type that derives facts from its content overrides `commitChange()`, recomputes them, then calls the base; `isDirty()` is not overridden. |
+| R9 | A declaration and its values are one grammar: `checkArguments()` is the one check a typed command call and a document creation share. |
 
 ### 5.3 Invariants (N#)
 

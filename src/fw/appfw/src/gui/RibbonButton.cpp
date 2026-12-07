@@ -119,7 +119,12 @@ RibbonButton::RibbonButton()
 
 RibbonButton::~RibbonButton()
 {
-    // d is deleted by UIElement
+    // The button owns the drop-down items it was handed (clearDropDownItems() returns one to its caller by clearing
+    // the entry first). Each item owns its own Impl; the QAction belongs to the menu, which Qt destroys with the
+    // button, so deleting the wrapper here closes a lifetime the widget opened.
+    for (const Impl::Entry& entry : dptr()->entries) {
+        delete entry.item;
+    }
 }
 
 void RibbonButton::setText(const String& t)

@@ -46,7 +46,7 @@ void DemoPlugin::registerDocumentType(vn::appfw::Application& app)
     registration.description  = u8"演示场景：渲染示例的集合（只读，没有来源）";
     // 有 create 工厂：这份文档不需要载荷 —— 谁来开都可以 `documents->create("demo")`（`open_demo` 与
     // 启动参数 `--open demo` 走的就是这一条）。
-    registration.create       = []() -> vn::appfw::Document* { return new DemoDocument(); };
+    registration.create       = [](const vn::appfw::CommandArguments&) -> vn::appfw::Document* { return new DemoDocument(); };
     documents->registerType(registration);
 }
 

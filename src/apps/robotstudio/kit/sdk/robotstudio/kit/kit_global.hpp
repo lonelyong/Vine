@@ -18,9 +18,11 @@
  * @details
  * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct's layout (`DeviceRead`,
  *   `WorkcellRead`, `SaveResult`, `EditResult`, `DeviceSummary`, `SceneSummary`, `LinkSpec`, `DefinitionEdit`,
- *   `JointSpec`) or an enum's width. Adding a function does not bump it: an old consumer never calls one it does not
- *   know; adding a field to a struct it already passes or returns does.
+ *   `JointSpec`, `DeviceKindInfo`) or an enum's width. Adding a function does not bump it: an old consumer never
+ *   calls one it does not know; adding a field to a struct it already passes or returns does.
+ * - 3u replaced `createDevice(name)` with the kind catalogue (`DeviceKindInfo`, `deviceKinds()`, `findDeviceKind()`):
+ *   a definition's kind is a creation-time fact, so the one function that built a manipulator could not state it.
  * - The package's `RobotStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number states
  *   the binary contract a plugin and its host share.
  */
-#define ROBOTSTUDIO_KIT_ABI_VERSION 2u
+#define ROBOTSTUDIO_KIT_ABI_VERSION 3u

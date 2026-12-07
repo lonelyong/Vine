@@ -19,6 +19,10 @@ struct RibbonAction::Impl : public UIElementData {
     void*     user = nullptr;
     EventArgs triggeredArgs;
 
+    /// The values this entry sends when it is one call; `has_arguments` tells "none stated" from "an empty set".
+    CommandArguments arguments;
+    bool             has_arguments = false;
+
     /// Keeps the action in step with the command setCommand() names (enabled/tooltip/checked).
     detail::CommandBinding binding;
 };
@@ -40,8 +44,14 @@ RibbonAction::RibbonAction()
         .connect([](RibbonAction& self, EventArgs&) {
             // Resolve at dispatch and carry it: a ribbon control belongs to one window, so the window that is current
             // here is the one whose view the command acts on (single window today; the initiator's own window once
-            // there are several). A command that declares parameters is asked for them through the generated form.
-            executeCommandFromUi(self.command());
+            // there are several). An entry that states its values sends them; one that does not asks for them through
+            // the generated form.
+            if (self.hasArguments()) {
+                executeCommandFromUi(self.command(), self.arguments());
+            }
+            else {
+                executeCommandFromUi(self.command());
+            }
 
             // A checkable action toggles ITSELF when it is triggered. The entry is a view of the command's state, so
             // the answer is re-read here: a refused click (the gate, the interaction slot) cannot leave a menu entry
@@ -184,11 +194,30 @@ void* RibbonAction::data() const
 void RibbonAction::setCommand(const String& command)
 {
     dptr()->binding.setCommand(command);
+    dptr()->arguments     = {};
+    dptr()->has_arguments = false;
+}
+
+void RibbonAction::setCommand(const String& command, CommandArguments arguments)
+{
+    dptr()->binding.setCommand(command);
+    dptr()->arguments     = std::move(arguments);
+    dptr()->has_arguments = true;
 }
 
 String RibbonAction::command() const
 {
     return dptr()->binding.command();
+}
+
+bool RibbonAction::hasArguments() const
+{
+    return dptr()->has_arguments;
+}
+
+const CommandArguments& RibbonAction::arguments() const
+{
+    return dptr()->arguments;
 }
 
 void RibbonAction::setCheckedProvider(std::function<bool()> provider)

@@ -120,21 +120,6 @@ struct ROBOTSTUDIO_KIT_API JointSpec {
 };
 
 /**
- * @brief Creates a new, empty robot definition: one base link, no joints.
- *
- * @details
- * - The device is a `MotionDevice` of kind `Manipulator`, named `name`, with metadata `name` and a base link named
- *   `base`. A definition without joints has no chain end, so the device is valid but has no end frame until
- *   `addLink()` grows the first joint.
- * - A definition that is not a robot (a scanner, a positioner with its own axes) needs its own factory; this one names
- *   the only kind the product builds today (`G8`).
- *
- * @param name The device name; also the metadata name. May be empty, in which case the display name is the caller's.
- * @return The new device; never null.
- */
-ROBOTSTUDIO_KIT_API std::unique_ptr<vn::robotics::workcell::Device> createDevice(const vn::String& name);
-
-/**
  * @brief Appends one link, and the joint that carries it, to a device definition.
  *
  * @details

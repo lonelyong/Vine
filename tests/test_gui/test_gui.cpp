@@ -951,7 +951,7 @@ vn::appfw::Document* createGateDocument(const char8_t* type_id)
     auto* documents = GuiEnv::app->documentManager();
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = type_id;
-    registration.create  = [type_id] { return new RibbonStateDocument(type_id); };
+    registration.create  = [type_id](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(type_id); };
     documents->registerType(registration);
     return documents->create(type_id);
 }
@@ -1645,12 +1645,12 @@ TEST_F(GuiTest, RibbonItemsFollowTheResolvedTarget)
     // 共享的管理器不会注销文档类型：重复登记返回 false 不是错误，用例只要求"这个 id 可用"。
     vn::appfw::DocumentTypeRegistration with_view;
     with_view.type_id = kRibbonStateTypeWithView;
-    with_view.create  = [] { return new RibbonStateDocument(kRibbonStateTypeWithView); };
+    with_view.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeWithView); };
     documents->registerType(with_view);
 
     vn::appfw::DocumentTypeRegistration blind;
     blind.type_id = kRibbonStateTypeBlind;
-    blind.create  = [] { return new RibbonStateDocument(kRibbonStateTypeBlind); };
+    blind.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeBlind); };
     documents->registerType(blind);
 
     views->registerView(kRibbonStateTypeWithView, [](vn::appfw::Document& document) { return new RibbonProbeView(document); });
@@ -1879,7 +1879,7 @@ TEST_F(GuiTest, CurrentDocumentChangeReasksTheDynamicAvailability)
 
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = kRibbonStateTypeBlind;
-    registration.create  = [] { return new RibbonStateDocument(kRibbonStateTypeBlind); };
+    registration.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeBlind); };
     documents->registerType(registration); // 重复登记不是错误：共享的管理器不注销类型
 
     const vn::String name(u8"dynamic_availability");
@@ -12975,7 +12975,7 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     creatable.type_id      = u8"panel_type";
     creatable.display_name = u8"面板类型";
     creatable.description  = u8"面板上的一行说明";
-    creatable.create       = [] { return new PanelDocument(false); };
+    creatable.create       = [](const vn::appfw::CommandArguments&) { return new PanelDocument(false); };
     ASSERT_TRUE(documents.registerType(creatable));
 
     vn::appfw::DocumentTypeRegistration open_only;

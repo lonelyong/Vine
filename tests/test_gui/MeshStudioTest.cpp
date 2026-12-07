@@ -511,7 +511,7 @@ TEST(MeshStudioTest, TheInfoPanelSaysSoWhenTheCurrentDocumentIsNotAModel)
 
     vn::appfw::DocumentTypeRegistration other;
     other.type_id = u8"other";
-    other.create  = [] { return new OtherDocument(); };
+    other.create  = [](const vn::appfw::CommandArguments&) { return new OtherDocument(); };
     ASSERT_TRUE(documents.registerType(other));
 
     meshstudio::ModelInfoPanel panel;

@@ -62,7 +62,7 @@ vn::appfw::DocumentTypeRegistration probeType()
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id      = u8"probe";
     registration.display_name = u8"probe";
-    registration.create       = [] { return new ProbeDocument(); };
+    registration.create       = [](const vn::appfw::CommandArguments&) { return new ProbeDocument(); };
     return registration;
 }
 
@@ -507,7 +507,7 @@ TEST(DocumentCloseTest, ADocumentVetoCarriesNoFrameworkSentence)
     };
     vn::appfw::DocumentTypeRegistration veto;
     veto.type_id = u8"veto";
-    veto.create  = [] { return new VetoDocument(); };
+    veto.create  = [](const vn::appfw::CommandArguments&) { return new VetoDocument(); };
     ASSERT_TRUE(manager.registerType(veto));
     vn::appfw::Document* vetoed = manager.create(u8"veto");
     ASSERT_NE(vetoed, nullptr);

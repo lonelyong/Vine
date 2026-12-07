@@ -28,16 +28,20 @@ namespace robotstudio
  * - The document surface (two types, four openers) is registered in every host; the view needs `Widgets` AND
  *   `Render`, the ribbon tab and the Backstage page need `Widgets`, and the window the load resolved is handed to
  *   the installers.
- * - The two document types are `device` (one device definition) and `scene` (one workcell). The device type has a
- *   create factory, so the shell's `open_document` builds a new robot from `kit::createDevice`; the scene type is
- *   opened from a payload.
+ * - The two document types are `device` (one device definition) and `scene` (one workcell). BOTH have a create
+ *   factory: a new device states its kind (`kit::deviceKinds()`, `2.23`), a new scene starts empty (`2.24`). A scene
+ *   is also opened from a payload; a device from its file or a loaded measurement.
  * - One view serves both types: `RobotRenderView` is registered for both ids, because both documents answer the same
  *   `SceneSource` (`.ai/design/robotstudio.md` 2.4, F4). Six dock panels follow the current document and its view on
  *   their own (F5-F7, F12-F13, F17): each subscribes to the document manager, so the host only creates and docks them.
+ * - THE TWO DOCUMENT TYPES ARE DIFFERENT THINGS: `device` is one device DEFINITION, the thing a scene is later
+ *   assembled from, and `scene` is one workcell of instances (`2.2`). Both have a create factory: a new device
+ *   states its kind from `kit::deviceKinds()`, and a new scene starts as an empty workcell (`2.23`, `2.24`).
  * - The builder panels state edits as commands (the link list's context actions, the link information form, the
  *   structure tree's scene menu, the material list's form); no panel mutates a definition, a workcell or a document's
  *   flags (`C8`).
- * - The command set is the product's vocabulary: `open_device` / `open_scene` / `reload_document`, the builder's
+ * - The command set is the product's vocabulary: `open_device` / `open_scene` / `reload_document`, the creation
+ *   verbs `create_device` / `create_scene`, the builder's
  *   `add_link` / `rename_link` / `remove_link` / `set_link_parent` / `set_joint`, the material library's `add_material` /
  *   `set_material_color` / `remove_material` / `assign_visual_material`, and the scene's `add_rigid_object` /
  *   `rename_object` / `mount_object` / `remove_object`. Each is registered by its own `VN_DECLARE_COMMAND`, so the

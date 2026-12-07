@@ -11,6 +11,7 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/Type.hpp>
+#include <vine/appfw/Command.hpp>
 #include <vine/raw_ptr.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -177,8 +178,22 @@ struct DocumentTypeRegistration {
     /// Inline SVG, the same form VN_DECLARE_PLUGIN takes (may be empty).
     String icon;
 
-    /// Creates a document with NO source (a "new document"); may be null for a type that can only be opened.
-    std::function<Document*()> create;
+    /**
+     * @brief What a new document of this type may be told; empty means "nothing to choose".
+     *
+     * @details
+     * - The values a create factory receives are checked against THIS declaration by `create()`, so a type states
+     *   its creation choice once, and every entry that makes one (the shell's `open_document`, a product's New
+     *   surface, a script) is validated by the same rule (`G1`, `G4`).
+     * - It is the command-parameter vocabulary: a choice is a `Choice` with its `choices`, a value with a default is
+     *   an optional parameter that carries one, and a required one must be supplied. A type with no creation choice
+     *   leaves it empty.
+     */
+    CommandParameterSet creation;
+
+    /// Creates a document with NO source (a "new document"), told the validated creation values; may be null for a
+    /// type that can only be opened.
+    std::function<Document*(const CommandArguments&)> create;
 };
 
 /**
@@ -205,6 +220,39 @@ struct DocumentTypeInfo {
     std::vector<String> payload_types;
     /// Source schemes this type's openers produce (see DocumentSource::scheme); empty for a type with no openers.
     std::vector<String> source_schemes;
+    /// What a new document of this type may be told (empty: nothing to choose); see DocumentTypeRegistration::creation.
+    CommandParameterSet creation;
+};
+
+/**
+ * @brief One request to make a new document: the type, and the values its declared creation asks for.
+ *
+ * @details
+ * - The values are checked against the type's `DocumentTypeRegistration::creation` by `create()`, so a caller states
+ *   what the user chose and does not repeat the "what is allowed" rule.
+ * - An empty `values` is the "no choice stated" case: the type's defaults apply, and a type whose creation declares a
+ *   required parameter refuses the request instead of inventing a value.
+ */
+struct VN_APPFW_API DocumentCreation {
+    /// Id of a registered type.
+    String type_id;
+    /// Values for the type's declared creation set; a name the declaration does not carry is refused.
+    CommandArguments values;
+};
+
+/**
+ * @brief One creation attempt's answer: the document, or the sentence saying why none was made.
+ *
+ * @details
+ * - `document` is borrowed: the manager owns it, exactly like `create()`'s return value.
+ * - Both members are empty/null when a handler of `opened` closed the new document again before `create()`
+ *   returned - the framework made one, and the application decided not to keep it.
+ */
+struct VN_APPFW_API CreationResult {
+    /// The new document (owned by the manager), or null when nothing was created.
+    Document* document{ nullptr };
+    /// Why nothing was created; empty on success.
+    String reason;
 };
 
 /**
@@ -404,17 +452,36 @@ class VN_APPFW_API DocumentManager {
 
   public:
     /**
-     * @brief Creates a document of the given type and adds it to the open set.
+     * @brief Creates a document of the given type, told what its declared creation asks for.
      *
      * DOES NOT TOUCH current(): creating and selecting are two decisions, and a host that wants the new document
-     * selected says so with setCurrent(). The `opened` event fires after the document is in documents(), so a handler
-     * that wants to show it can.
+     * selected says so with setCurrent(). The `opened` event fires after the document is in documents(), so a
+     * handler that wants to show it can.
+     *
+     * THE VALUES ARE CHECKED HERE, against the type's declared creation set: an undeclared name, a value of the wrong
+     * kind and a missing required parameter are refused with a sentence, and the factory is only called with the
+     * canonical values (defaults filled). A type whose creation declares nothing receives an empty set.
+     *
+     * @param creation The type and the values a caller states.
+     * @return The new document and an empty reason, or a null document and the sentence that refused it.
+     */
+    CreationResult create(const DocumentCreation& creation);
+
+    /**
+     * @brief Creates a document of the given type with no creation values.
+     *
+     * DOES NOT TOUCH current(): creating and selecting are two decisions, and a host that wants the new document
+     * selected says so with setCurrent(). The `opened` event fires after the document is in documents(), so a
+     * handler that wants to show it can.
+     *
+     * THE TYPE'S DEFAULTS APPLY: this is `create(DocumentCreation{type_id, {}})` for a type whose creation needs no
+     * choice. A type whose creation declares a required parameter cannot be created this way and answers null.
      *
      * @param type_id Id of a registered type that has a create factory (a type that can only be opened reports
      *                can_create == false and cannot be built this way).
      * @return The new document (owned by this manager), or nullptr when the id is not registered, the type has no
-     *         create factory, the factory failed, or the instance it returned does not report the type it was
-     *         registered as.
+     *         create factory, the factory failed, the instance it returned does not report the type it was
+     *         registered as, or a handler of `opened` closed it again before this call returned.
      */
     Document* create(const String& type_id);
 

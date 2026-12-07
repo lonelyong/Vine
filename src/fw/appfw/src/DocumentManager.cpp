@@ -41,14 +41,15 @@ void fireEvent(Event<DocumentManager, DocumentEventArgs>& event, DocumentManager
 }
 
 /**
- * @brief One registered type: what to show for it, who registered it and how to make one.
+ * @brief One registered type: what to show for it, who registered it, what a new one may be told and how to make one.
  */
 struct DocumentType {
-    String                     display_name;
-    String                     description;
-    String                     icon;
-    String                     owner;
-    std::function<Document*()> create; // May be empty: a type that can only be opened.
+    String                                           display_name;
+    String                                           description;
+    String                                           icon;
+    String                                           owner;
+    CommandParameterSet                              creation; // What a new one may be told; empty for no choice.
+    std::function<Document*(const CommandArguments&)> create;  // May be empty: a type that can only be opened.
 };
 
 /**
@@ -171,7 +172,9 @@ bool DocumentManager::registerType(const DocumentTypeRegistration& registration)
     // panel can say which plugin contributed this type.
     const String owner = d->app != nullptr ? d->app->registrationOwner() : String();
 
-    d->types.emplace(registration.type_id, DocumentType{ registration.display_name, registration.description, registration.icon, owner, registration.create });
+    d->types.emplace(registration.type_id,
+                     DocumentType{ registration.display_name, registration.description, registration.icon, owner,
+                                   registration.creation, registration.create });
     return true;
 }
 
@@ -217,6 +220,7 @@ std::vector<DocumentTypeInfo> DocumentManager::types() const
         info.icon         = type.icon;
         info.owner        = type.owner;
         info.can_create   = (type.create != nullptr);
+        info.creation     = type.creation;
 
         // What the type can be built FROM: filled from the openers, so a panel answers "can anything open this?"
         // without the framework knowing a single payload type. The name is the payload's own (its metadata), not a
@@ -331,33 +335,58 @@ Document* DocumentManager::open(raw_ptr<const Object> payload)
     return nullptr;
 }
 
-Document* DocumentManager::create(const String& type_id)
+CreationResult DocumentManager::create(const DocumentCreation& creation)
 {
-    const auto type = d->types.find(type_id);
+    CreationResult result;
+
+    const auto type = d->types.find(creation.type_id);
     if (type == d->types.end()) {
-        VN_LOGW("no document type is registered as '{}'", toUtf8View(type_id));
-        return nullptr;
+        result.reason = String(u8"no document type is registered as '") + creation.type_id + u8"'";
+        VN_LOGW("{}", toUtf8View(result.reason));
+        return result;
     }
     if (!type->second.create) {
         // Legitimate: a type that can only be opened (it has no "empty" state to start from).
-        VN_LOGW("document type '{}' has no create factory; it can only be opened", toUtf8View(type_id));
-        return nullptr;
+        result.reason = String(u8"document type '") + creation.type_id + u8"' can only be opened, not created";
+        VN_LOGW("{}", toUtf8View(result.reason));
+        return result;
     }
 
-    Document* document = d->adopt(std::unique_ptr<Document>(type->second.create()), type_id, u8"the factory");
+    // The type's declaration is the contract; the factory never sees a value it did not declare (G1, G4).
+    const CheckedArguments checked = checkArguments(type->second.creation, creation.values);
+    if (!checked.ok) {
+        result.reason = String(u8"document type '") + creation.type_id + u8"' refused its creation values: " + checked.problem;
+        return result;
+    }
+
+    Document* document = d->adopt(std::unique_ptr<Document>(type->second.create(checked.canonical)),
+                                  creation.type_id, u8"the factory");
     if (document == nullptr) {
-        return nullptr;
+        result.reason = String(u8"the factory of '") + creation.type_id + u8"' produced no document of that type";
+        return result;
     }
 
     DocumentEventArgs args(document);
     fireEvent(opened, *this, args);
 
-    // Same reason as in openPayload(): a handler is free to close the document it was just told about, and then this
-    // pointer is not a document any more.
+    // A handler is free to close the document it was just told about, and then this pointer is not a document any more.
+    // Nothing was refused there: the application made one and decided not to keep it, so the answer says so by being
+    // empty rather than by inventing a reason.
     if (d->find(document) == d->documents.end()) {
-        return nullptr;
+        return result;
     }
-    return document;
+    result.document = document;
+    return result;
+}
+
+Document* DocumentManager::create(const String& type_id)
+{
+    CreationResult created = create(DocumentCreation{ type_id, CommandArguments() });
+    if (created.document == nullptr && !created.reason.empty()) {
+        // The convenience form has no reason channel; the log is where a caller of this overload can read it.
+        VN_LOGW("{}", toUtf8View(created.reason));
+    }
+    return created.document;
 }
 
 std::vector<Document*> DocumentManager::documents() const

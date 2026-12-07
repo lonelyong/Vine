@@ -22,9 +22,6 @@ namespace robotstudio::kit
 namespace
 {
 
-/// The base link's name in a device this kit creates.
-constexpr const char8_t* kBaseLinkName = u8"base";
-
 /**
  * @brief Answers a refused edit with its sentence.
  *
@@ -150,18 +147,6 @@ bool isUnitColor(const vn::Colorf& color)
 }
 
 } // namespace
-
-std::unique_ptr<vn::robotics::workcell::Device> createDevice(const vn::String& name)
-{
-    auto definition    = std::make_unique<vn::robotics::workcell::DeviceData>();
-    definition->kind   = vn::robotics::workcell::DeviceKind::Manipulator;
-    definition->metadata.name = name;
-    definition->links.push_back(std::make_unique<vn::robotics::workcell::Link>(vn::String(kBaseLinkName)));
-
-    auto device = std::make_unique<vn::robotics::workcell::MotionDevice>(name);
-    device->init(std::move(definition));
-    return device;
-}
 
 DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkSpec& spec)
 {

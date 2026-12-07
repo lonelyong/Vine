@@ -22,6 +22,7 @@
 #include <vine/robotics/workcell/Visual.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
+#include <robotstudio/kit/DeviceKinds.hpp>
 #include <robotstudio/kit/Load.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 #include <robotstudio/kit/Summaries.hpp>
@@ -37,6 +38,14 @@ vn::String testPathText(const std::filesystem::path& path)
 std::filesystem::path tempFile(const char* name)
 {
     return std::filesystem::temp_directory_path() / name;
+}
+
+/// A new manipulator from the kit's catalogue: the definition shape every edit case starts from.
+std::unique_ptr<vn::robotics::workcell::Device> newRobot(const vn::String& name)
+{
+    const robotstudio::kit::DeviceKindInfo* manipulator =
+      robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    return manipulator != nullptr ? manipulator->create(name) : nullptr;
 }
 
 /**
@@ -229,7 +238,7 @@ TEST(RobotStudioKitTest, RemovingAnUnknownObjectIsANoOpWithAReason)
 
 TEST(RobotStudioKitTest, ANewDeviceStartsWithOneBaseLink)
 {
-    const auto device = robotstudio::kit::createDevice(vn::String(u8"fresh"));
+    const auto device = newRobot(vn::String(u8"fresh"));
     ASSERT_NE(nullptr, device.get());
     EXPECT_TRUE(device->isValid());
     EXPECT_TRUE(vn::String(u8"fresh") == device->name());
@@ -242,9 +251,40 @@ TEST(RobotStudioKitTest, ANewDeviceStartsWithOneBaseLink)
     EXPECT_EQ(0u, device->getNumEnds()) << "a definition without joints has no chain, and so no end frame";
 }
 
+TEST(RobotStudioKitTest, EveryBuildableKindIsOneCatalogueRow)
+{
+    const std::span<const robotstudio::kit::DeviceKindInfo> kinds = robotstudio::kit::deviceKinds();
+    ASSERT_EQ(3u, kinds.size()) << "the reference builder's three buildable motion kinds";
+
+    for (std::size_t index = 0; index < kinds.size(); ++index) {
+        const robotstudio::kit::DeviceKindInfo& row = kinds[index];
+        EXPECT_FALSE(row.id.empty());
+        EXPECT_NE(nullptr, row.create);
+        EXPECT_EQ(&row, robotstudio::kit::findDeviceKind(row.id)) << "the row is what its id names";
+
+        for (std::size_t other = index + 1; other < kinds.size(); ++other) {
+            EXPECT_FALSE(row.id == kinds[other].id) << "two rows answer one id";
+            EXPECT_NE(row.kind, kinds[other].kind) << "two rows answer one kind";
+        }
+
+        const auto device = row.create(vn::String(u8"fresh"));
+        ASSERT_NE(nullptr, device.get()) << row.id.as_std_str();
+        EXPECT_EQ(row.kind, device->deviceKind()) << "the row's kind is what the definition stores";
+        ASSERT_EQ(1u, device->links().size());
+        EXPECT_EQ(vn::String(robotstudio::kit::kBaseLinkName), device->links().front()->name());
+        EXPECT_TRUE(device->joints().empty());
+    }
+
+    // A kind the product has no factory for is absent rather than refused later: a choice that cannot be built is
+    // never offered (2.23).
+    EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"scanner")));
+    EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"tool")));
+    EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"manipulator ")));
+}
+
 TEST(RobotStudioKitTest, ALinkIsAppendedWithTheJointThatCarriesIt)
 {
-    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto device = newRobot(vn::String(u8"robot"));
 
     robotstudio::kit::LinkSpec spec{ .name  = vn::String(u8"shoulder"),
                                      .parent = vn::String(u8"base"),
@@ -290,7 +330,7 @@ TEST(RobotStudioKitTest, ALinkIsAppendedWithTheJointThatCarriesIt)
 
 TEST(RobotStudioKitTest, ARefusedLinkEditAnswersAndChangesNothing)
 {
-    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto device = newRobot(vn::String(u8"robot"));
     auto first  = robotstudio::kit::addLink(*device, { .name = vn::String(u8"a"), .parent = vn::String(u8"base") });
     ASSERT_NE(nullptr, first.definition.get()) << first.reason.as_std_str();
     device->init(std::move(first.definition));
@@ -325,7 +365,7 @@ TEST(RobotStudioKitTest, ARefusedLinkEditAnswersAndChangesNothing)
 
 TEST(RobotStudioKitTest, RenamingALinkKeepsItsJointAndRefusesATakenName)
 {
-    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto device = newRobot(vn::String(u8"robot"));
     auto first  = robotstudio::kit::addLink(*device, { .name = vn::String(u8"a"), .parent = vn::String(u8"base") });
     ASSERT_NE(nullptr, first.definition.get()) << first.reason.as_std_str();
     device->init(std::move(first.definition));
@@ -355,7 +395,7 @@ TEST(RobotStudioKitTest, RenamingALinkKeepsItsJointAndRefusesATakenName)
 
 TEST(RobotStudioKitTest, RemovingALinkTakesItsJointAndRefusesTheBaseAndAParent)
 {
-    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto device = newRobot(vn::String(u8"robot"));
     auto a      = robotstudio::kit::addLink(*device, { .name = vn::String(u8"a"), .parent = vn::String(u8"base") });
     ASSERT_NE(nullptr, a.definition.get()) << a.reason.as_std_str();
     device->init(std::move(a.definition));
@@ -384,7 +424,7 @@ TEST(RobotStudioKitTest, RemovingALinkTakesItsJointAndRefusesTheBaseAndAParent)
 
 TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)
 {
-    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto device = newRobot(vn::String(u8"robot"));
     auto first  = robotstudio::kit::addLink(
       *device, { .name  = vn::String(u8"a"),
                   .parent = vn::String(u8"base"),

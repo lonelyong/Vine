@@ -825,20 +825,13 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
 
     // 2. Resolve what the invocation provides.
     if (typed_input) {
-        for (const auto& [name, value] : values) {
-            const CommandParameter* parameter = findByName(name);
-            if (parameter == nullptr) {
-                return reject(String(u8"unknown parameter --") + name);
-            }
-            if (isProvided(name)) {
-                return reject(String(u8"duplicate parameter --") + name);
-            }
-            CommandValue converted;
-            if (!convertTypedValue(value, *parameter, converted)) {
-                return reject(String(u8"parameter --") + name + u8" expects " + parameterTypeLabel(*parameter));
-            }
-            provided.push_back({ parameter, converted });
+        // One conformance rule with document creation: a typed call is checked by the function both entry points share.
+        const CheckedArguments checked = checkArguments(set, input);
+        if (!checked.ok) {
+            return reject(checked.problem);
         }
+        result.canonical = checked.canonical;
+        return result;
     }
     else {
         std::vector<const CommandParameter*> positional;
@@ -1256,6 +1249,96 @@ void reportToUser(Application& app, const String& message)
 }
 
 } // namespace
+
+CheckedArguments checkArguments(const CommandParameterSet& declaration, const CommandArguments& input)
+{
+    CheckedArguments result;
+
+    struct Entry
+    {
+        const CommandParameter* parameter;
+        CommandValue             value;
+    };
+    std::vector<Entry> provided;
+    const auto         isProvided = [&provided](const String& name) {
+        return std::ranges::any_of(provided, [&name](const Entry& entry) { return entry.parameter->name == name; });
+    };
+
+    // Every supplied value must name a declared parameter once and fit its kind.
+    for (const auto& [name, value] : input.values()) {
+        const CommandParameter* parameter = nullptr;
+        for (const CommandParameter& candidate : declaration.parameters) {
+            if (candidate.name == name) {
+                parameter = &candidate;
+                break;
+            }
+        }
+        if (parameter == nullptr) {
+            result.problem = String(u8"unknown parameter --") + name;
+            return result;
+        }
+        if (isProvided(name)) {
+            result.problem = String(u8"duplicate parameter --") + name;
+            return result;
+        }
+        CommandValue converted;
+        if (!convertTypedValue(value, *parameter, converted)) {
+            result.problem = String(u8"parameter --") + name + u8" expects " + parameterTypeLabel(*parameter);
+            return result;
+        }
+        provided.push_back({ parameter, converted });
+    }
+
+    // Fill defaults, then report whatever required parameter is still missing.
+    std::vector<String> missing;
+    for (const CommandParameter& parameter : declaration.parameters) {
+        if (isProvided(parameter.name)) {
+            continue;
+        }
+        if (parameter.required) {
+            missing.push_back(parameter.name);
+            continue;
+        }
+        if (parameter.default_value.has_value()) {
+            CommandValue converted;
+            if (convertTypedValue(*parameter.default_value, parameter, converted)) {
+                provided.push_back({ &parameter, converted });
+            }
+        }
+    }
+    if (!missing.empty()) {
+        String problem = missing.size() == 1 ? String(u8"missing required parameter ") : String(u8"missing required parameters ");
+        for (std::size_t index = 0; index < missing.size(); ++index) {
+            if (index != 0) {
+                problem += u8", ";
+            }
+            problem += String(u8"--") + missing[index];
+        }
+        result.problem = std::move(problem);
+        return result;
+    }
+
+    // The canonical form follows the declaration order and carries both spellings: the `--name value` tokens a text
+    // entry would have written and the typed values, so a command body reading either one sees the same call.
+    std::vector<String>                          canonical_tokens;
+    std::vector<std::pair<String, CommandValue>> canonical_values;
+    if (!declaration.is_default && !declaration.name.empty()) {
+        canonical_tokens.push_back(declaration.name);
+    }
+    for (const CommandParameter& parameter : declaration.parameters) {
+        for (const Entry& entry : provided) {
+            if (entry.parameter == &parameter) {
+                canonical_tokens.push_back(String(u8"--") + parameter.name);
+                canonical_tokens.push_back(entry.value.toString());
+                canonical_values.emplace_back(parameter.name, entry.value);
+                break;
+            }
+        }
+    }
+    result.canonical = CommandArguments(std::move(canonical_tokens), std::move(canonical_values), declaration.name);
+    result.ok        = true;
+    return result;
+}
 
 String commandUsageText(const String& command_name, std::span<const CommandParameterSet> sets)
 {

@@ -16,8 +16,40 @@
         <translation>设备包或散装设备文件</translation>
     </message>
     <message>
+        <source>Device kind to create</source>
+        <translation>要创建的设备类型</translation>
+    </message>
+    <message>
+        <source>New Manipulator</source>
+        <translation>新建机械臂</translation>
+    </message>
+    <message>
+        <source>New External Axis</source>
+        <translation>新建外轴</translation>
+    </message>
+    <message>
+        <source>New Positioner</source>
+        <translation>新建变位机</translation>
+    </message>
+    <message>
+        <source>Untitled manipulator</source>
+        <translation>未命名机械臂</translation>
+    </message>
+    <message>
+        <source>Untitled external axis</source>
+        <translation>未命名外轴</translation>
+    </message>
+    <message>
+        <source>Untitled positioner</source>
+        <translation>未命名变位机</translation>
+    </message>
+    <message>
         <source>The application is not ready</source>
         <translation>应用尚未就绪</translation>
+    </message>
+    <message>
+        <source>The new document could not be made current</source>
+        <translation>新文档无法切换为当前文档</translation>
     </message>
     <message>
         <source>open_device needs an input path</source>
@@ -104,6 +136,10 @@
         <translation>文档</translation>
     </message>
     <message>
+        <source>Create a new device definition of one kind</source>
+        <translation>新建一个指定类型的设备定义</translation>
+    </message>
+    <message>
         <source>Reload the current document from its source</source>
         <translation>从来源重新加载当前文档</translation>
     </message>
@@ -146,6 +182,18 @@
     <message>
         <source>One workcell of devices and rigid objects</source>
         <translation>由设备与刚体组成的一个工作单元</translation>
+    </message>
+    <message>
+        <source>Untitled scene</source>
+        <translation>未命名场景</translation>
+    </message>
+    <message>
+        <source>New</source>
+        <translation>新建</translation>
+    </message>
+    <message>
+        <source>New Scene</source>
+        <translation>新建场景</translation>
     </message>
     <message>
         <source>Reload</source>
@@ -326,10 +374,6 @@
     <message>
         <source>Properties</source>
         <translation>属性</translation>
-    </message>
-    <message>
-        <source>Untitled robot</source>
-        <translation>未命名机器人</translation>
     </message>
     <message>
         <source>Teaching</source>
@@ -730,6 +774,10 @@
     <message>
         <source>No motion device in this scene</source>
         <translation>此场景中没有运动设备</translation>
+    </message>
+    <message>
+        <source>Create a new, empty scene</source>
+        <translation>新建一个空场景</translation>
     </message>
 </context>
 </TS>

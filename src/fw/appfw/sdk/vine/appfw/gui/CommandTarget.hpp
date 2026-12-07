@@ -109,4 +109,21 @@ inline DocumentView* targetView(const vn::appfw::CommandTarget& target)
  */
 VN_APPFW_API void executeCommandFromUi(const String& command);
 
+/**
+ * @brief Runs a command from a command-bearing control with the values the control already states.
+ *
+ * @details
+ * - This is the entry for a surface that IS one call: a menu entry meaning "new positioner", "export as STL". The
+ *   values it carries are dispatched unchanged, and the one validator decides whether they fit the declaration -
+ *   the same check a form's values and a script's values pass (`G4`, `G6`).
+ * - The checks a form-asking entry performs are shared with it: an empty name does nothing, a busy interaction slot
+ *   refuses the click visibly, and the Backstage leaves before the command runs.
+ * - It differs from `executeCommandFromUi(name)` in one thing only: no form is opened, because the entry has
+ *   nothing left to ask.
+ *
+ * @param command Command or alias name the control names; an empty name does nothing.
+ * @param values  The values the surface states for this entry.
+ */
+VN_APPFW_API void executeCommandFromUi(const String& command, const CommandArguments& values);
+
 VN_APPFWGUI_NS_END

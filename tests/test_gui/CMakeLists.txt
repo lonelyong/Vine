@@ -55,6 +55,12 @@ target_sources(${TEST_NAME}
             # The documents' source<->path helpers: save() and the openers share them, so the two documents the
             # cases build link the same implementation the plugin does instead of carrying a copy.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotDocumentSupport.cpp
+            # The two document types and their openers: the cases install the SAME surface the plugin's load()
+            # registers (a second copy of the factories would let the two drift).
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotDocumentTypes.cpp
+            # The creation verbs: a New entry binds them, and the cases run them through a REAL command manager.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/CreateDeviceCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/CreateSceneCommand.cpp
             # `add_link`: the builder case runs it through a REAL command manager (definition edit, state reset and
             # one announcement are pinned there), so the command's own metadata lives here as well.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddLinkCommand.cpp

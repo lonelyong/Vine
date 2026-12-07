@@ -235,7 +235,7 @@ src/apps/<id>/
 | Contribution | Key | Registered with | Present in | Released by |
 | --- | --- | --- | --- | --- |
 | Command | command name (also the CLI token) | `VN_DECLARE_COMMAND`; the plugin context flushes the module's queue | every host | process lifetime |
-| Document type | type id (`model`) | `DocumentManager::registerType` | every host | process lifetime |
+| Document type | type id (`model`), with its creation declaration | `DocumentManager::registerType` | every host | process lifetime |
 | Opener | payload type, then priority | `DocumentManager::registerOpener<T>` | every host | process lifetime |
 | View | document type id | `DocumentViewRegistry::registerView` | a GUI host that declares `Render` | process lifetime |
 | Dock panel | panel id (`<product>.dock.<name>`) | `DockPanelManager::createDockPanel` / `addDockPanel` on the window (a duplicate id, a missing window or an area that is not one side is refused) | `Widgets` | `removeDockPanel` (a closing panel may veto), otherwise the window |
@@ -257,6 +257,23 @@ src/apps/<id>/
   does not undo a registration. A product that needs a different frame, a second command system or a different document
   model is asking for a framework change, not extending the template.
 
+### 2.12 A product's vocabulary is a catalogue, and its surface reads it (G1, G9)
+
+- **What**: when one concept has several buildable variants (device kinds, export formats, template families), the
+  product keeps ONE table of rows - identity, the model value, how one is built - in its library, and every surface
+  (a New menu, a command's choice list, the document factory) reads that table. The library is headless, so the UI
+  text is the surface's: one switch turns each row's identity into a translated title, and a test fails when a row has
+  no words.
+- **Why**: the alternative is the same list written three times - in the factory, in the menu and in the command's
+  choices - and the three drift the first time a variant is added (`G1`). A new variant then costs one row and no
+  surface edit (`G9`).
+- **Boundary**: the catalogue is a CLOSED set: a variant the product cannot build is absent rather than offered and
+  refused later. The type's creation declaration (`appfw-document-model.md` 2.5) and the catalogue are the same list
+  seen from the two sides - what may be asked for, and what can be answered.
+- **New entries are one call**: a menu entry binds its command together with the values it always states
+  (`RibbonAction::setCommand(name, arguments)`), so "New Positioner" opens no form; the same command still opens its
+  declared form from the palette, checked by the same validator.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -274,6 +291,7 @@ src/apps/<id>/
 | F9 | Capability guards | document surface in every host; view/panels/ribbon/Backstage under `Widgets` / `Render` | landed |
 | F10 | Conformance checklist | one list a new product is reviewed against; each rule names the gate or test that proves it | landed |
 | F11 | Extension points | registrations keyed by command name, type id, panel id, tab id and page role/provider, in the load order of 2.11 | landed |
+| F12 | Product catalogue and New entries | one table of buildable variants the library owns; the New surface and the creation declaration read it, and a new variant is one row | landed |
 
 ### 3.2 F1 Product declaration
 
@@ -379,6 +397,16 @@ src/apps/<id>/
 - **Constraints**: `C5`, `C6`, `C7`, `C13`, `C14`.
 - **Requirements**: `R5`.
 - **Acceptance**: `T7`, `T8`, `T9`, `T13`.
+
+### 3.12 F12 Product catalogue and New entries
+
+- **Behaviour**: the library exposes a closed table of buildable variants (RobotStudio: `kit::deviceKinds()`), each row
+  carrying an id, the model value and a factory; the document type's creation declaration and the New entries are
+  built from it, and the surface supplies the translated titles. A variant the product cannot build is absent from the
+  table, so it is not offered and not accepted.
+- **Constraints**: `C2`, `C6` (a hidden command contributes no entry).
+- **Requirements**: `R5`.
+- **Acceptance**: `T14`.
 
 ## 4. Public Interface
 
@@ -569,6 +597,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
 | T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |
 | T13 | The product's contributions are registrations with product-prefixed ids: the Edit tab `meshstudio.tab.mesh`, the provider `meshstudio`, the dock ids `meshstudio.dock.*` | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*`, the panel ids in `MeshStudioPlugin.cpp` |
+| T14 | A product catalogue is one table: every row builds the model value it states, ids and kinds are unique, an unbuildable variant is absent, and the surface has a word for every row | `RobotStudioKitTest.EveryBuildableKindIsOneCatalogueRow`, `RobotStudioTest.EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` |
 
 ## 9. Status and Evolution
 

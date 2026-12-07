@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -52,6 +53,7 @@
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <vine/windowing/InputEvent.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
+#include <robotstudio/kit/DeviceKinds.hpp>
 #include <robotstudio/kit/Load.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
@@ -80,6 +82,11 @@
 #include "commands/SetLinkParentCommand.hpp"
 #include "commands/SetMaterialColorCommand.hpp"
 
+#include "RobotDocumentTypes.hpp"
+#include "commands/CreateDeviceCommand.hpp"
+#include "commands/CreateDocumentSupport.hpp"
+#include "commands/CreateSceneCommand.hpp"
+
 namespace
 {
 
@@ -105,45 +112,26 @@ class OtherDocument final : public vn::appfw::Document {
     }
 };
 
-/// The two type ids, as the plugin registers them (the opener needs a registered type). The device type also gets the
-/// create factory the plugin installs, so a case can exercise "a new definition starts as one base link".
+/// Registers the product's two document types, each with the creation factory the plugin installs: the same function
+/// the plugin's `load()` calls, so "a new definition starts as one base link" and "a kind is a creation choice" are
+/// pinned against the code that runs, not against a copy of it.
 bool registerRobotTypes(vn::appfw::DocumentManager& documents)
 {
-    vn::appfw::DocumentTypeRegistration device;
-    device.type_id      = kDeviceType;
-    device.display_name = vn::String(u8"Device");
-    device.create       = []() -> vn::appfw::Document* {
-        std::unique_ptr<vn::robotics::workcell::Device> definition =
-          robotstudio::kit::createDevice(vn::String(u8"Untitled robot"));
-        if (definition == nullptr) {
-            return nullptr;
-        }
-        return new robotstudio::DeviceDocument(vn::String(u8"Untitled robot"), {},
-                                               std::shared_ptr<vn::robotics::workcell::Device>(std::move(definition)));
-    };
-
-    vn::appfw::DocumentTypeRegistration scene;
-    scene.type_id      = kSceneType;
-    scene.display_name = vn::String(u8"Scene");
-
-    return documents.registerType(device) && documents.registerType(scene);
+    robotstudio::installRobotStudioDocumentTypes(documents);
+    return documents.isTypeRegistered(vn::String(kDeviceType)) &&
+           documents.isTypeRegistered(vn::String(kSceneType));
 }
 
-/// The two loaded-payload openers: the same header-only functions the plugin registers.
+/// The openers that build a document from a payload: the same function the plugin's `load()` calls.
 bool registerRobotOpeners(vn::appfw::DocumentManager& documents)
 {
-    return documents.registerOpener<robotstudio::LoadedDevicePayload>({
-             .type_id = kDeviceType,
-             .open = [](const robotstudio::LoadedDevicePayload& payload) -> vn::appfw::Document* {
-                 return robotstudio::openLoadedDevicePayload(payload);
-             },
-           }) &&
-           documents.registerOpener<robotstudio::LoadedWorkcellPayload>({
-             .type_id = kSceneType,
-             .open = [](const robotstudio::LoadedWorkcellPayload& payload) -> vn::appfw::Document* {
-                 return robotstudio::openLoadedWorkcellPayload(payload);
-             },
-           });
+    robotstudio::installRobotStudioOpeners(documents);
+    for (const vn::appfw::DocumentTypeInfo& type : documents.types()) {
+        if (type.type_id == vn::String(kDeviceType) && !type.payload_types.empty()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// One rigid object with one box visual, at the world frame.
@@ -224,6 +212,13 @@ void registerMaterialCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::SetMaterialColorCommand>(vn::String(u8"set_material_color"));
     (void)commands.registerCommand<robotstudio::RemoveMaterialCommand>(vn::String(u8"remove_material"));
     (void)commands.registerCommand<robotstudio::AssignVisualMaterialCommand>(vn::String(u8"assign_visual_material"));
+}
+
+/// Registers the two creation verbs: a New entry binds them through the same manager a script uses.
+void registerCreationCommands(vn::appfw::CommandManager& commands)
+{
+    (void)commands.registerCommand<robotstudio::CreateDeviceCommand>(vn::String(u8"create_device"));
+    (void)commands.registerCommand<robotstudio::CreateSceneCommand>(vn::String(u8"create_scene"));
 }
 
 /// Opens the committed IRB fixture as a device document (the asset is a package with a `.vdev` name).
@@ -719,6 +714,97 @@ TEST(RobotStudioTest, ThePropertiesPanelReadsTheDocumentAndTheSelection)
     view->clearSelection();
     EXPECT_FALSE(panel.fieldVisible("Name"));
     EXPECT_EQ(QStringLiteral("2"), panel.valueText("Objects")) << "the document block stays";
+}
+
+TEST(RobotStudioTest, CreatingADeviceStatesItsKind)
+{
+    // A document belongs to the application's manager (the command creates into it), so this case uses that one and
+    // leaves it empty: the type registration is idempotent, the documents are not.
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+    ASSERT_TRUE(registerRobotTypes(*documents));
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerCreationCommands(*commands);
+
+    vn::appfw::CommandTarget target; // creating needs no document and no view: it makes one
+    const auto created = commands->executeCommandAndWait(
+      vn::String(u8"create_device"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"kind"), vn::appfw::CommandValue(vn::String(u8"positioner")) } }),
+      target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, created.status()) << created.message().as_std_str();
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents->current());
+    ASSERT_NE(nullptr, document) << "creating selects the document it made";
+    EXPECT_EQ(1u, documents->documents().size());
+    EXPECT_EQ(QStringLiteral("Untitled positioner"), robotstudio::robotText(document->title()));
+    EXPECT_FALSE(document->source().valid()) << "a new document has no source to save back to";
+    EXPECT_FALSE(document->isDirty());
+
+    const auto* device = document->device();
+    ASSERT_NE(nullptr, device);
+    EXPECT_EQ(vn::robotics::workcell::DeviceKind::Positioner, device->deviceKind())
+      << "the kind is what the definition IS, not a later edit";
+    ASSERT_EQ(1u, device->links().size());
+    EXPECT_EQ(QStringLiteral("base"), robotstudio::robotText(device->links().front()->name()));
+    EXPECT_TRUE(device->joints().empty());
+
+    // A kind the product cannot build is not a choice: the declared set refuses it before the command runs.
+    const auto refused = commands->executeCommandAndWait(
+      vn::String(u8"create_device"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"kind"), vn::appfw::CommandValue(vn::String(u8"scanner")) } }),
+      target);
+    EXPECT_EQ(vn::appfw::CommandStatus::InvalidArguments, refused.status());
+    EXPECT_EQ(1u, documents->documents().size()) << "a refused choice creates nothing";
+}
+
+TEST(RobotStudioTest, CreatingASceneStartsAnEmptyWorkcell)
+{
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+    ASSERT_TRUE(registerRobotTypes(*documents));
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerCreationCommands(*commands);
+
+    vn::appfw::CommandTarget target;
+    const auto created = commands->executeCommandAndWait(vn::String(u8"create_scene"), {}, target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, created.status()) << created.message().as_std_str();
+
+    auto* document = dynamic_cast<robotstudio::SceneDocument*>(documents->current());
+    ASSERT_NE(nullptr, document) << "a scene is the other document type, and it is selected";
+    ASSERT_NE(nullptr, document->workcell());
+    EXPECT_TRUE(document->workcell()->objects().empty()) << "a new scene starts empty and grows through its edits";
+    EXPECT_EQ(QStringLiteral("Untitled scene"), robotstudio::robotText(document->title()));
+    EXPECT_FALSE(document->source().valid());
+    EXPECT_FALSE(document->isDirty());
+}
+
+TEST(RobotStudioTest, EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered)
+{
+    const std::span<const robotstudio::kit::DeviceKindInfo> kinds = robotstudio::kit::deviceKinds();
+    ASSERT_FALSE(kinds.empty());
+    for (const robotstudio::kit::DeviceKindInfo& row : kinds) {
+        EXPECT_FALSE(robotstudio::detail::deviceKindTitle(row.id).empty())
+          << "the New menu has no words for " << row.id.as_std_str();
+        EXPECT_FALSE(robotstudio::detail::deviceUntitledName(row.id).empty())
+          << "a new document of this kind has no starting title";
+    }
+
+    // The kit carries no UI text, so the switch is the other half of a catalogue row; a row the surface cannot name
+    // is a defect the New menu would silently drop.
+    EXPECT_TRUE(robotstudio::detail::deviceKindTitle(vn::String(u8"scanner")).empty())
+      << "a kind the product cannot build is not offered";
 }
 
 TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
@@ -1282,8 +1368,10 @@ TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
 
     // A robot whose only moving joint states no limits: the model's (0, 0) pair means unbounded, and a slider still
     // needs a range, so the panel gives it the range its TYPE is taught in.
-    auto built = robotstudio::kit::createDevice(vn::String(u8"teach"));
-    ASSERT_NE(nullptr, built);
+    const robotstudio::kit::DeviceKindInfo* manipulator = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    ASSERT_NE(nullptr, manipulator);
+    auto built = manipulator->create(vn::String(u8"teach"));
+    ASSERT_NE(nullptr, built.get());
     robotstudio::kit::LinkSpec spec;
     spec.name   = vn::String(u8"arm");
     spec.parent = vn::String(u8"base");

@@ -261,7 +261,7 @@ bool installTestDocument(fw::Application& app, bool has_source, bool save_succee
 {
     fw::DocumentTypeRegistration registration;
     registration.type_id = u8"test_document";
-    registration.create  = [has_source, save_succeeds, dirty, &save_calls] {
+    registration.create  = [has_source, save_succeeds, dirty, &save_calls](const vn::appfw::CommandArguments&) {
         return new TestDocument(has_source, save_succeeds, dirty, &save_calls);
     };
     if (!app.documentManager()->registerType(registration)) {

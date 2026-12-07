@@ -2,6 +2,8 @@
 
 #include <functional>
 
+#include <vine/appfw/CommandArguments.hpp>
+
 #include "Icon.hpp"
 #include "UIElement.hpp"
 
@@ -114,6 +116,34 @@ class VN_APPFW_API RibbonAction : public UIElement {
      * @brief Gets the configured command name.
      */
     String command() const;
+
+    /**
+     * @brief Binds a command together with the values this entry always states.
+     *
+     * @details
+     * - A menu entry that IS one call - "New Positioner", "Export as STL" - states its values here instead of asking
+     *   for them: the entry stays a view of the command (enabled state, tooltip) and carries the arguments one click
+     *   sends (`G4`: what the entry does is on its face, not behind a form).
+     * - The values are dispatched unchanged; the one dispatch validator decides whether they fit the declaration, so
+     *   an entry cannot send a call a script could not send (`G6`).
+     * - Binding a command by name alone (`setCommand(name)`) clears any arguments, because the entry then asks.
+     *
+     * @param command   Registered command (or alias) name, or empty for "not a command action".
+     * @param arguments The values this entry sends.
+     */
+    void setCommand(const String& command, CommandArguments arguments);
+    /**
+     * @brief Whether the entry carries the values it sends (`setCommand(name, arguments)`).
+     *
+     * @return true when the entry dispatches with fixed arguments instead of asking for them.
+     */
+    bool hasArguments() const;
+    /**
+     * @brief Gets the values the entry sends.
+     *
+     * @return The fixed arguments; empty when the entry asks for them instead.
+     */
+    const CommandArguments& arguments() const;
 
     /**
      * @brief Lets the caller answer the toggle state of a command action.

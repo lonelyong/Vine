@@ -941,6 +941,44 @@ struct CommandParameterSet
 };
 
 /**
+ * @brief One typed argument set checked against one declaration: the canonical values, or what refused them.
+ *
+ * @details
+ * - A TYPED call carries values, not a command line: unknown and duplicate names are refused, every value is
+ *   converted to its parameter's kind, defaults are filled, and a required parameter that is still missing is named
+ *   (`G1`, `G4`).
+ * - Command dispatch and document-type creation both ask checkArguments(): a document's creation values and a
+ *   command's arguments are one grammar, so the two entry points cannot answer "what fits this declaration"
+ *   differently (`G6`).
+ * - The token grammar of a text entry stays in the dispatch path; this checks VALUES only.
+ */
+struct VN_APPFW_API CheckedArguments
+{
+    /// Whether the call fits the declaration.
+    bool ok{ false };
+    /// The values with defaults filled, in declaration order; valid when ok.
+    CommandArguments canonical;
+    /// What refused the call; empty when ok.
+    String problem;
+};
+
+/**
+ * @brief Checks one typed argument set against one declared parameter set.
+ *
+ * @details
+ * - The declared parameter set is the contract: a name it does not declare cannot be supplied, a value that does
+ *   not fit its kind is refused, and a required parameter without a value is the one failure a caller cannot avoid
+ *   by convention.
+ * - A default is filled here, so the consumer of the canonical values (a command body, a document factory) never
+ *   repeats the "what to use when it is absent" rule.
+ *
+ * @param declaration The set the values must fit.
+ * @param input       The typed values a caller states; tokens are ignored (a typed call has none).
+ * @return The canonical values with defaults, or the sentence that refused the call.
+ */
+VN_APPFW_API CheckedArguments checkArguments(const CommandParameterSet& declaration, const CommandArguments& input);
+
+/**
  * @brief Generates the usage text of a command from its declaration.
  *
  * @details
