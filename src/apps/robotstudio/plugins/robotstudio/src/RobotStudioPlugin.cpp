@@ -2,13 +2,16 @@
 
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
+#include <vine/appfw/gui/DockPanelToggles.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -57,19 +60,25 @@ constexpr const char8_t* kMaterialListPanelId    = u8"robotstudio.dock.materials
  * @param window    The window the panel resolves its view through.
  * @param id        The panel's identity.
  * @param title     The pane title.
+ * @return The docked panel, or nullptr when the manager refused it.
  */
 template <typename Panel>
-void installPanel(vn::appfw::gui::DockPanelManager& docks, vn::appfw::DocumentManager& documents,
-                  vn::appfw::gui::MainWindow& window, const char8_t* id, const vn::String& title)
+vn::appfw::gui::DockPanel* installPanel(vn::appfw::gui::DockPanelManager& docks,
+                                        vn::appfw::DocumentManager& documents, vn::appfw::gui::MainWindow& window,
+                                        const char8_t* id, const vn::String& title)
 {
     auto* panel = new Panel();
-    if (docks.createDockPanel(id, title, panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
+    vn::appfw::gui::DockPanel* docked =
+      docks.createDockPanel(id, title, panel, vn::appfw::gui::DockAreas::Right);
+    if (docked == nullptr) {
         delete panel;
         VN_LOGW("robotstudio: the '{}' panel was not installed (its id is taken, or the window has no dock area)",
                 title.as_std_str());
-        return;
+        return nullptr;
     }
+
     panel->follow(documents, window);
+    return docked;
 }
 
 } // namespace
@@ -77,6 +86,8 @@ void installPanel(vn::appfw::gui::DockPanelManager& docks, vn::appfw::DocumentMa
 VN_OBJECT_META_IMPL(RobotStudioPlugin, vn::appfw::Plugin)
 
 RobotStudioPlugin::RobotStudioPlugin() = default;
+
+RobotStudioPlugin::~RobotStudioPlugin() = default;
 
 vn::async::Task<void> RobotStudioPlugin::load(vn::appfw::PluginLoadContext* context)
 {
@@ -157,40 +168,54 @@ void RobotStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn:
 {
     // The panels read the document and the view the ribbon's commands act on, so they are installed beside the tab:
     // every surface here binds a name or reads state, none of them owns content (2.12).
-    installPanels(app, window);
-    installRobotStudioRibbon(window, app.commandPolicy());
-    backstage_ = installRobotStudioBackstage(window, app.commandPolicy());
+    const std::vector<vn::appfw::gui::DockPanel*> panels = installPanels(app, window);
+    panel_toggles_ = installRobotStudioRibbon(window, app.commandPolicy(), panels);
+    backstage_     = installRobotStudioBackstage(window, app.commandPolicy());
 }
 
-void RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+std::vector<vn::appfw::gui::DockPanel*> RobotStudioPlugin::installPanels(vn::appfw::Application& app,
+                                                                         vn::appfw::gui::MainWindow& window)
 {
+    std::vector<vn::appfw::gui::DockPanel*> panels;
+
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
         VN_LOGW("robotstudio: the main window has no dock panel manager; the panels are not installed");
-        return;
+        return panels;
     }
     auto* documents = app.documentManager();
     if (documents == nullptr) {
-        return;
+        return panels;
     }
 
-    installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
-                                 vn::appfw::translate(u8"robotstudio", u8"Structure"));
-    installPanel<PropertiesPanel>(*docks, *documents, window, kPropertiesPanelId,
-                                  vn::appfw::translate(u8"robotstudio", u8"Properties"));
-    installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
-                                vn::appfw::translate(u8"robotstudio", u8"Teaching"));
+    panels.push_back(installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
+                                                        vn::appfw::translate(u8"robotstudio", u8"Structure")));
+    panels.push_back(installPanel<PropertiesPanel>(*docks, *documents, window, kPropertiesPanelId,
+                                                   vn::appfw::translate(u8"robotstudio", u8"Properties")));
+    panels.push_back(installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
+                                                 vn::appfw::translate(u8"robotstudio", u8"Teaching")));
     // The builder's two surfaces: the chain it grows and the facts of the link it names. They read the same document
     // and the same view selection as the other panels, so a link picked in the picture moves all three. The titles are
     // the reference tool's own words for these two surfaces: a link list, and one link's information.
-    installPanel<LinkListPanel>(*docks, *documents, window, kLinkListPanelId,
-                                vn::appfw::translate(u8"robotstudio", u8"Link List"));
-    installPanel<LinkInfoPanel>(*docks, *documents, window, kLinkInfoPanelId,
-                                vn::appfw::translate(u8"robotstudio", u8"Link Information"));
+    panels.push_back(installPanel<LinkListPanel>(*docks, *documents, window, kLinkListPanelId,
+                                                 vn::appfw::translate(u8"robotstudio", u8"Link List")));
+    panels.push_back(installPanel<LinkInfoPanel>(*docks, *documents, window, kLinkInfoPanelId,
+                                                 vn::appfw::translate(u8"robotstudio", u8"Link Information")));
     // The material library the builder edits: a device's named materials, their colours and how many link visuals use
     // each. It is a definition surface, so it is read-only for a scene instance (2.20).
-    installPanel<MaterialListPanel>(*docks, *documents, window, kMaterialListPanelId,
-                                    vn::appfw::translate(u8"robotstudio", u8"Materials"));
+    panels.push_back(installPanel<MaterialListPanel>(*docks, *documents, window, kMaterialListPanelId,
+                                                     vn::appfw::translate(u8"robotstudio", u8"Materials")));
+
+    // EVERY PANEL STARTS HIDDEN, and they are hidden together: a panel's subject is the current document, so with none
+    // open it has nothing to show (2.26). Docking first and hiding afterwards keeps the one tab group the side holds -
+    // hiding each panel as it arrived would build a splitter per panel and remove it again.
+    for (vn::appfw::gui::DockPanel* panel : panels) {
+        if (panel != nullptr) {
+            panel->collapse();
+        }
+    }
+
+    return panels;
 }
 
 } // namespace robotstudio

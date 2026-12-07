@@ -1,6 +1,7 @@
 # Robot Studio — the device and workcell product
 
-> **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RobotDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; batch 10 landed: the joint dock becomes the teaching panel - `robotstudio.dock.teaching`, a scene-only surface that states why a device document has no rows; batch 11 landed: device kinds and creation - `kit::deviceKinds()` as the closed kind table, `create_device` / `create_scene`, the New menu and a create factory for the scene type; batch 12 landed: saving - one write path per document, `saveExtensions()` stating the package, and the shell's `save_document_as` in the Document group; batch 13 landed: one chain walk (`kit::deviceChain` / `carrierJoint`) shared by both chain surfaces, and the framework's one answer to "which document host belongs to this window"; the remaining definition edits and undo are backlog)
+> **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RobotDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; batch 10 landed: the joint dock becomes the teaching panel - `robotstudio.dock.teaching`, a scene-only surface that states why a device document has no rows; batch 11 landed: device kinds and creation - `kit::deviceKinds()` as the closed kind table, `create_device` / `create_scene`, the New menu and a create factory for the scene type; batch 12 landed: saving - one write path per document, `saveExtensions()` stating the package, and the shell's `save_document_as` in the Document group; batch 13 landed: one chain walk (`kit::deviceChain` / `carrierJoint`) shared by both chain surfaces, and the framework's one answer to "which document host belongs to this window"; batch 14 landed: the framework docks a panel where it belongs, closing one
+hides it, and the Robot tab's Panels group brings it back; the remaining definition edits and undo are backlog)
 > **Last verified**: 2026-12-07
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -220,6 +221,12 @@ flowchart LR
 - **The model answers its own base link**: `Device::baseLink()` already existed and had no consumer, while both panels re-derived it by scanning joints for "a link no joint carries". The walk asks the model, so the definition of *base* is stated once (`G1`); a second scan is exactly how a device with a second root would have surfaced as a wrong row instead of a refusal by `Device::init()`.
 - **Boundary**: the walk answers structure, not presentation - it carries indices and pointers, no strings and no widget: each surface still decides its columns (counts, kind text, check boxes). It borrows the device, so a definition edit is followed by reading the chain again; a surface that needs one carrier does not build the whole chain (`carrierJoint`).
 
+### 2.26 A panel's subject is the document, so the window opens with them hidden (G4, G7, G14)
+
+- **What**: every product panel is docked and then collapsed at start (`installPanels()`), and the Robot tab carries a `Panels` group built with `DockPanelToggles` (`appfw-dock-panels.md` 2.6) - one checked toggle per panel, checked while the panel is on screen. Closing a panel with its X hides it too, and the toggle follows, so a panel is never lost.
+- **Why**: the panels are surfaces OF a document (2.10). With none open each of them shows the same sentence as the others ("no current document"), which is six empty docks taking the picture's width - the one thing a start has no document for. The start state is therefore the hidden one, and the way back is asked for by name (`G7`: the window does not guess which panel the user wants next).
+- **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule). The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -248,6 +255,7 @@ flowchart LR
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
 | F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; the Robot tab's Document group binds the shell's `save_document` / `save_document_as` / `reload_document` | landed |
+| F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the Robot tab's Panels group toggles each one and follows a close by the panel itself | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -428,6 +436,18 @@ flowchart LR
 - **Acceptance**: `T30`, `T31`.
 - **Caveats**: `N14`.
 
+### 3.24 F23 Panels start hidden, with a way back
+
+- **Behaviour**: `installPanels()` docks the six panels on the right and then collapses them all, so the window opens with
+the picture alone; `installRobotStudioRibbon()` adds a `Panels` group to the Robot tab whose toggles are built by
+`appfw::gui::DockPanelToggles` - one large checkable button per panel, labelled with the panel's title, checked while
+the panel is on screen. A click hides an on-screen panel, restores a hidden one into the right side's tab group, and
+unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
+- **Constraints**: `C26`.
+- **Requirements**: `R22`.
+- **Acceptance**: `T33`.
+- **Caveats**: `N15`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -527,6 +547,7 @@ flowchart LR
 | C23 | A device kind is a creation-time fact: it is chosen from `kit::deviceKinds()` and never edited afterwards; a kind the catalogue does not carry is not offered and not accepted (2.23). |
 | C24 | A new scene is an empty, named workcell with no source; creating it asks for nothing, because a scene grows through its own edits (2.24). |
 | C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the package the kit's save list names - never the read-only loose form (2.7). |
+| C26 | Every product panel is docked and then collapsed at start, and the Robot tab carries one toggle per panel built by `DockPanelToggles`; a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -552,6 +573,7 @@ flowchart LR
 | R19 | `create_device` states one kind the catalogue carries, creates that definition through the `device` type's creation declaration, selects the document, and answers the refusal sentence for a kind the catalogue does not carry (2.23, `F20`). |
 | R20 | `create_scene` creates an empty scene through the `scene` type's factory and selects it (2.24, `F21`). |
 | R21 | Both documents answer `saveExtensions()` with the kit's package list, write through `saveAs()` in one call to the kit, keep the source and dirty flag on a refused write, and the Document group binds `save_document` / `save_document_as` / `reload_document` under the command policy (2.7, `F22`). |
+| R22 | The Panels group names every docked panel with its title, its checkbox answers `isOnScreen()`, and a click hides, restores or unpins that panel - including a panel the user closed with its own X (2.26, `F23`). |
 
 ### 5.3 Invariants
 
@@ -571,6 +593,7 @@ flowchart LR
 | N12 | The kit carries no UI text: a catalogue row's id is resolved to a title by the surface's switch, and `EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` fails when a row has none (2.23). |
 | N13 | A new document has no source: saving it must choose one, and a close before that keeps no content (2.24, `C10`). |
 | N14 | `save_document_as` asks through the command layer's `UserIO` read, not a declared parameter, because the filter and the suggested name are per document type; a host that cannot ask answers `Cancelled` and writes nothing (`appfw-document-model.md` `N10`, `RS8`). |
+| N15 | A hidden panel still follows the document: every panel subscribes in `follow()` at install time, so opening one shows the current document and no re-subscription happens on restore (2.26). |
 
 ## 6. Caveats and Traps
 
@@ -696,6 +719,7 @@ flowchart LR
 | T30 | Both documents state the package as their only save format; a save-as to a loose form is refused and records nothing; a save-as to a package writes it, records it and clears dirty; `save()` then writes back to that file | GUI suite `ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource` |
 | T31 | The kit's two save lists name exactly the package form, so the writer and a save-as picker read one answer | headless kit suite `TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm` |
 | T32 | The chain walk answers the base first with no carrier, then each link with the joint that carries it and the index of the link that joint hangs from; a branch renders each subtree before its next sibling; a link no joint carries answers null from `carrierJoint` | headless kit suite `TheChainNamesEachLinkWithTheJointThatCarriesIt`, `AChainShowsEachLinkSubtreeBeforeItsNextSibling` |
+| T33 | A docked panel is not floating and a second panel on a side is a tab; closing hides a panel and keeps its side; restoring both rebuilds the group; a toggle follows its panel both ways | `GuiTest.DockPanel*`, `GuiTest.DockPanelToggles_FollowThePanelTheyToggle` (`appfw-dock-panels.md` 8) |
 
 ## 9. Status and Evolution
 
@@ -778,6 +802,15 @@ what the walk starts from. The framework gained the one answer to "which documen
 (`MainWindow::centralDocumentHost()`), so `gui::resolveCommandTarget()`, this product's panels and MeshStudio's structure
 panel stop walking the docking layout themselves; a panel then asks the host the question it actually has
 (`findView(document)`), not "the view on screen now".
+
+Batch 14 is landed: the window opens with its panels hidden, and they can come back (`2.26`, `F23`). The framework
+stopped creating a pane floating and docking it afterwards - the layout library's tab group adopts only a pane's client
+widget, so the container (a tool window) stayed outside the dock tree and a window of docked panels started as a stack
+of floating boxes; `addDockPanel()` now decides the position and the neighbour before the pane exists. On top of that
+one rule, closing a panel HIDES it (`collapse()`, keeping identity, content and side) and `restore()` docks it back into
+its side's tab group, `isOnScreen()` / `dockArea()` / `visibilityChanged` state the pane's visibility, and
+`DockPanelToggles` is the one toggle-per-panel surface (`appfw-dock-panels.md`). This product docks its six panels and
+collapses them all, and the Robot tab's Panels group is the way back.
 
 ### 9.2 Known Gaps and Backlog
 

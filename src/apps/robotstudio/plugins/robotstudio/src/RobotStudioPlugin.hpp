@@ -1,5 +1,8 @@
 #pragma once
 
+#include <memory>
+#include <vector>
+
 #include <vine/appfw/Plugin.hpp>
 
 #include "RobotStudioBackstage.hpp"
@@ -14,6 +17,8 @@ class Application;
 namespace vn::appfw::gui
 {
 
+class DockPanel;
+class DockPanelToggles;
 class MainWindow;
 
 } // namespace vn::appfw::gui
@@ -53,6 +58,11 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
   public:
     RobotStudioPlugin();
 
+    /**
+     * @brief Releases the ribbon's panel toggles (defined beside their definition, so the header stays light).
+     */
+    ~RobotStudioPlugin() override;
+
   public:
     vn::async::Task<void> load(vn::appfw::PluginLoadContext* context) override;
 
@@ -83,15 +93,23 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
 
     /**
      * @brief Docks the structure, properties, teaching, link-list, link-information and material-list panels, each
-     *        following the current document by itself.
+     *        following the current document by itself, and starts every one of them hidden.
+     *
+     * @details A panel's subject is the current document: with none open it has nothing to show, so the window opens
+     * with the picture alone and the ribbon's Panels group brings a panel back when it is asked for (`2.26`).
      *
      * @param app    The host application.
      * @param window The current main window.
+     * @return The panels that were docked, in ribbon order; borrowed, owned by the window's dock manager.
      */
-    void installPanels(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+    std::vector<vn::appfw::gui::DockPanel*> installPanels(vn::appfw::Application& app,
+                                                          vn::appfw::gui::MainWindow& window);
 
   private:
     RobotStudioBackstage backstage_;
+
+    /// The ribbon toggles that bring the hidden panels back; they follow the panes, so they are kept for the window.
+    std::unique_ptr<vn::appfw::gui::DockPanelToggles> panel_toggles_;
 };
 
 } // namespace robotstudio

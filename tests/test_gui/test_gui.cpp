@@ -74,6 +74,7 @@
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
+#include <vine/appfw/gui/DockPanelToggles.hpp>
 #include <vine/appfw/gui/DocumentManagerDialog.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
@@ -82,6 +83,7 @@
 #include <vine/appfw/gui/View3D.hpp>
 #include <vine/appfw/gui/Window.hpp>
 
+#include <DockingPaneContainer.h>
 #include <DockingPaneGeometry.h>
 #include <DockingPaneTheme.h>
 #include <vine/appfw/ConsoleProgressReporter.hpp>
@@ -4629,6 +4631,93 @@ TEST_F(GuiTest, DockPanel_CollapseRestore)
     QCoreApplication::processEvents();
     EXPECT_FALSE(p->isCollapsed());
     EXPECT_EQ(p->dockArea(), guifw::DockAreas::Left); // 恢复到原区域
+}
+
+// 同侧的第二块面板加入第一块所在的页签组：一块侧面，不切第二刀。
+TEST_F(GuiTest, DockPanel_ASecondPanelOnASideJoinsTheTabGroup)
+{
+    EXPECT_TRUE(panelBottom->isTabbed()) << "同侧两块共用一个页签组";
+    EXPECT_TRUE(panelBottom2->isTabbed()) << "同侧的第二块是页签，不是又一层分割";
+    EXPECT_FALSE(panelBottom2->isFloating()) << "停靠的面板不是浮动窗口";
+    EXPECT_FALSE(panelBottom2->isCollapsed());
+    EXPECT_TRUE(panelBottom2->isOnScreen());
+}
+
+// 关闭是隐藏：面板保留身份、内容和侧别，restore 把它放回同侧的页签组。
+TEST_F(GuiTest, DockPanel_ClosingHidesItAndRestoreRejoinsTheGroup)
+{
+    panelBottom->collapse();
+    panelBottom2->collapse();
+    EXPECT_TRUE(panelBottom->isCollapsed());
+    EXPECT_TRUE(panelBottom2->isCollapsed());
+    EXPECT_FALSE(panelBottom->isOnScreen());
+
+    // 第一块回来时同侧已经没有别的面板：它独占那一侧。
+    panelBottom->restore();
+    EXPECT_FALSE(panelBottom->isCollapsed());
+    EXPECT_FALSE(panelBottom->isTabbed());
+
+    // 第二块回来时第一块就在原侧：它重新成为页签，而不是再加一层分割。
+    panelBottom2->restore();
+    EXPECT_TRUE(panelBottom2->isTabbed()) << "恢复的面板回到同侧的页签组";
+    EXPECT_EQ(panelBottom2->dockArea(), guifw::DockAreas::Bottom);
+    EXPECT_TRUE(panelBottom2->isOnScreen());
+}
+
+// 关闭按钮走的是同一条隐藏路径（面板自己处理，库不再关闭它）。
+TEST_F(GuiTest, DockPanel_TheCloseButtonHidesThePanel)
+{
+    auto* pane = panelRight->impl<DockingPaneContainer>();
+    ASSERT_NE(pane, nullptr);
+
+    EXPECT_FALSE(pane->invokeCloseCallback()) << "面板已经处理了关闭，库不再自己关";
+    EXPECT_TRUE(panelRight->isCollapsed());
+    EXPECT_EQ(panelRight->dockArea(), guifw::DockAreas::Right) << "侧别记着，才能恢复";
+
+    panelRight->restore();
+    EXPECT_FALSE(panelRight->isCollapsed());
+}
+
+// 可见性变化在面板改变自己时广播出去（View 切换靠它跟随，不轮询）。
+TEST_F(GuiTest, DockPanel_VisibilityChangedFollowsThePanel)
+{
+    int fired = 0;
+    auto connection = panelLeft->visibilityChanged.connect(
+      [&fired](guifw::DockPanel&, vn::EventArgs&) { ++fired; });
+
+    panelLeft->collapse();
+    panelLeft->restore();
+    panelLeft->pin();
+    panelLeft->unpin();
+
+    EXPECT_EQ(fired, 4);
+}
+
+// 面板切换：勾选=在屏，点一下=隐藏，再点一下=回到原位。
+TEST_F(GuiTest, DockPanelToggles_FollowThePanelTheyToggle)
+{
+    guifw::RibbonGroup group;
+    group.setId(u8"test.panels");
+
+    std::vector<guifw::DockPanel*> panels{ panelRight, nullptr };
+    guifw::DockPanelToggles         toggles(group, panels);
+
+    ASSERT_EQ(toggles.buttons().size(), 1u) << "nullptr 不占一个按钮";
+    auto* button = toggles.buttons()[0];
+    EXPECT_TRUE(button->isChecked());
+
+    vn::EventArgs args;
+    button->clicked.trigger(*button, args);
+    EXPECT_TRUE(panelRight->isCollapsed());
+    EXPECT_FALSE(button->isChecked());
+
+    button->clicked.trigger(*button, args);
+    EXPECT_FALSE(panelRight->isCollapsed());
+    EXPECT_TRUE(button->isChecked());
+
+    // 面板自己关掉时，按钮跟着取消勾选（订阅，不轮询）。
+    panelRight->collapse();
+    EXPECT_FALSE(button->isChecked());
 }
 
 TEST_F(GuiTest, DockPanel_PinUnpin)

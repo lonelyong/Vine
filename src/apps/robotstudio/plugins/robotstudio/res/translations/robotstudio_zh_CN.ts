@@ -208,6 +208,10 @@
         <translation>重新加载</translation>
     </message>
     <message>
+        <source>Panels</source>
+        <translation>面板</translation>
+    </message>
+    <message>
         <source>Robot</source>
         <translation>机器人</translation>
     </message>

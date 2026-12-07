@@ -344,6 +344,23 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   registration.
 - The managed set is derived from the live panes' `userData`: a pane destroyed with the window takes its entry with it
   (nothing to unregister); `removeDockPanel()` clears the association before deleting a wrapper whose pane stays alive.
+- A pane is created WHERE IT DOCKS (`createPane(pos, neighbour)`), never floated and docked afterwards: the library's
+  tab group adopts only the pane's CLIENT widget, so a floated container stays a top-level tool window for good (a
+  window of docked panels started as a stack of floating boxes). A docked pane is `show()`n after docking - a splitter
+  that is already laid out does not show a child that was never shown - and a tab child never is (6.2 of the design
+  doc).
+- One placement rule (`dockNeighbourFor`, `DockPlacement.hpp`): the neighbour is the first pane remembered on that side,
+  expressed as the TAB GROUP that holds it. Both `addDockPanel()` and `DockPanel::restore()` read it, so restoring a
+  side's panels rebuilds its group instead of stacking splits.
+- CLOSING A PANEL HIDES IT: the close callback asks `onClosing()` (a veto leaves everything), then `collapse()` and
+  refuses the library's close. TRAP: a tab group invokes that same callback on its way out, so `collapse()` sets
+  `Impl::collapsing` - without it, collapsing a tab member recurses until the stack overflows.
+- Visibility vocabulary: `isOnScreen()` (docked/tabbed/floating; NOT `Control::isVisible()`, whose answer for a tab
+  child is the hidden container), `dockArea()` answers the remembered side for a hidden/pinned pane, and
+  `visibilityChanged` fires from collapse/restore/pin/unpin/float/close. `DockPanelToggles` is one checked button per
+  panel; it keeps a `vn::Connection` per panel, so the object must outlive its buttons.
+- A START STATE IS THE INSTALLER'S STATEMENT: dock every panel first, then collapse the ones that start hidden, or the
+  side carries one splitter per panel on the way in.
 
 ## Commands
 

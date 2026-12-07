@@ -474,7 +474,6 @@ src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	return|Control::size
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	return|Control::tooltip
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	return|Control::width
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	brief|DockPanel::DockPanel
-src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	brief|DockPanel::dockArea
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	brief|DockPanel::features
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	brief|DockPanel::isCollapsed
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	brief|DockPanel::isFloating
@@ -486,7 +485,6 @@ src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	brief|DockPanel::title
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	param|DockPanel::setFeatures/1
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	param|DockPanel::setTitle/1
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	return|DockPanel::content
-src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	return|DockPanel::dockArea
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	return|DockPanel::features
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	return|DockPanel::id
 src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp	return|DockPanel::isCollapsed

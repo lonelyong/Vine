@@ -1,10 +1,13 @@
 #include "RobotStudioRibbon.hpp"
 
 #include <memory>
+#include <span>
 
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandItems.hpp>
+#include <vine/appfw/gui/DockPanel.hpp>
+#include <vine/appfw/gui/DockPanelToggles.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
@@ -82,11 +85,13 @@ vn::appfw::gui::RibbonGroup* buildNewGroup(const vn::appfw::CommandPolicy& polic
 
 } // namespace
 
-void installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy)
+std::unique_ptr<vn::appfw::gui::DockPanelToggles>
+installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy,
+                         std::span<vn::appfw::gui::DockPanel* const> panels)
 {
     auto* bar = window.ribbonBar();
     if (bar == nullptr) {
-        return;
+        return nullptr;
     }
 
     auto* document_group = vn::appfw::gui::buildCommandGroup(
@@ -111,6 +116,17 @@ void installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appf
         },
         policy);
 
+    // THE PANELS GROUP IS THE WAY BACK FROM HIDDEN: every product panel starts collapsed (2.26), so the one surface that
+    // shows a panel has to name every panel the product docks.
+    std::unique_ptr<vn::appfw::gui::DockPanelToggles> toggles;
+    vn::appfw::gui::RibbonGroup*                     panels_group = nullptr;
+    if (!panels.empty()) {
+        panels_group = new vn::appfw::gui::RibbonGroup();
+        panels_group->setId(u8"robotstudio.panels");
+        panels_group->setTitle(vn::appfw::translate("robotstudio", "Panels"));
+        toggles = std::make_unique<vn::appfw::gui::DockPanelToggles>(*panels_group, panels);
+    }
+
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();
     tab->setId(u8"robotstudio.tab.robot");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
@@ -124,11 +140,16 @@ void installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appf
     if (link_group != nullptr) {
         tab->addGroup(link_group);
     }
+    if (panels_group != nullptr) {
+        tab->addGroup(panels_group);
+    }
     if (tab->numGroups() == 0) {
-        return;
+        return nullptr;
     }
 
     bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.view"));
+
+    return toggles;
 }
 
 } // namespace robotstudio

@@ -7,6 +7,7 @@
 
 #include "ControlData.hpp"
 #include "Convert.hpp"
+#include "DockPlacement.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -27,85 +28,15 @@ struct DPC : DockingPaneContainer {
 
 using itype = DockingPaneContainer;
 
-namespace
-{
-
-/// Key under which a pane remembers the area it should dock back to.
-constexpr const char* kAreaProperty = "_vn_dockarea";
-
-/**
- * @brief Maps a dock area to the position DockingPanes expects.
- *
- * @param area     Remembered area.
- * @param fallback Position to use when the area is not one of the four sides.
- * @return The matching dock position.
- */
-DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneManager::DockPosition fallback)
-{
-    switch (area) {
-    case DockAreas::Top: return DockingPaneManager::dockTop;
-    case DockAreas::Bottom: return DockingPaneManager::dockBottom;
-    case DockAreas::Left: return DockingPaneManager::dockLeft;
-    case DockAreas::Right: return DockingPaneManager::dockRight;
-    default: return fallback;
-    }
-}
-
-/**
- * @brief Reads the area a pane remembers as its dock home.
- *
- * @param container Pane container to query.
- * @return The remembered area, or DockAreas::None when none was recorded.
- */
-DockAreas rememberedDockArea(DockingPaneContainer* container)
-{
-    const QVariant area = container->property(kAreaProperty);
-    if (!area.isValid()) {
-        return DockAreas::None;
-    }
-    return static_cast<DockAreas>(area.toInt());
-}
-
-/**
- * @brief Records where the pane currently sits, so docking it back later returns it there.
- *
- * The library never refreshes the remembered area, and a pane can be moved to
- * another side by dragging it, so this has to run while the pane is still docked:
- * at that moment dockPositionOf() is the only truth, and after detaching it is gone.
- *
- * @param container Pane container to update.
- */
-void rememberDockArea(DockingPaneContainer* container)
-{
-    if (container == nullptr) {
-        return;
-    }
-
-    auto* mgr = container->dockingManager();
-    if (mgr == nullptr) {
-        return;
-    }
-
-    DockAreas area = DockAreas::None;
-    switch (mgr->dockPositionOf(container)) {
-    case DockingPaneManager::dockLeft: area = DockAreas::Left; break;
-    case DockingPaneManager::dockRight: area = DockAreas::Right; break;
-    case DockingPaneManager::dockTop: area = DockAreas::Top; break;
-    case DockingPaneManager::dockBottom: area = DockAreas::Bottom; break;
-    default: return; // not docked (floating/hidden): keep what is already recorded
-    }
-
-    container->setProperty(kAreaProperty, static_cast<int>(area));
-}
-
-} // namespace
-
 struct DockPanel::Impl : public ControlData {
     DockFeatures features = DockFeatures::None;
     String       title;
     String       id;
     UIElement*   content  = nullptr;
     bool         attached = false; ///< Set by attach(); the id can no longer change after this.
+    /// True while collapse() is taking the pane out: the tab group asks the close callback on that path too.
+    bool      collapsing = false;
+    EventArgs visibility_args;
 };
 
 DockPanel::DockPanel()
@@ -223,10 +154,28 @@ void DockPanel::attach(UIObject* container)
     if (!dptr()->id.empty())
         DPC::setContainerId(dpc, Convert::toQString(dptr()->id));
 
-    // Install close callback via lambda — captures 'this' directly, no trampoline needed
+    // Install close callback via lambda — captures 'this' directly, no trampoline needed.
+    //
+    // CLOSING A PANEL HIDES IT. The library's own close would hide the pane as well, but it would take the pane out of
+    // every bookkeeping table the window asks (a tab child is removed from its group), and no surface could tell the
+    // difference between "closed" and "collapsed". The panel answers first - a subclass may still veto - and then
+    // collapses itself, so the pane keeps its identity, its content and its side. The library's close is refused
+    // (false) because it has already happened.
     dpc->setCloseCallback([](DockingPaneContainer* c) -> bool {
         auto* panel = static_cast<DockPanel*>(c->userData());
-        return panel ? panel->onClosing() : true;
+        if (panel == nullptr) {
+            return true;
+        }
+        // A tab group asks this same callback while collapse() takes its member out. The panel has already decided, so
+        // the group must be allowed to drop the tab - refusing here would leave the pane in a group nobody shows.
+        if (panel->dptr()->collapsing) {
+            return true;
+        }
+        if (!panel->onClosing()) {
+            return false;
+        }
+        panel->collapse();
+        return false;
     });
 }
 
@@ -254,6 +203,26 @@ bool DockPanel::isTabbed() const
     return c && c->state() == DockingPaneBase::Tabbed;
 }
 
+bool DockPanel::isOnScreen() const
+{
+    auto* c = impl<itype>();
+    if (c == nullptr) {
+        return false;
+    }
+
+    switch (c->state()) {
+    case DockingPaneBase::Docked:
+    case DockingPaneBase::Tabbed:
+    case DockingPaneBase::Floating: return true;
+    default: return false;
+    }
+}
+
+void DockPanel::announceVisibility()
+{
+    visibilityChanged.trigger(*this, dptr()->visibility_args);
+}
+
 DockAreas DockPanel::dockArea() const
 {
     auto* c = impl<itype>();
@@ -278,13 +247,13 @@ DockAreas DockPanel::dockArea() const
             }
         }
         // Fall back to the remembered area if the position cannot be derived.
-        auto var = c->property("_vn_dockarea");
-        if (var.isValid())
-            return static_cast<DockAreas>(var.toInt());
-        return DockAreas::None;
+        return rememberedDockArea(c);
     }
     case DockingPaneBase::Floating: return DockAreas::None;
-    default: return DockAreas::None;
+    // A collapsed or auto-hidden pane occupies no side, but it still HAS one: restore() docks it back there, so the
+    // answer names where it will return instead of None (which would only say "not on screen", a fact isOnScreen()
+    // already carries).
+    default: return rememberedDockArea(c);
     }
 }
 
@@ -313,11 +282,15 @@ void DockPanel::setFloating(bool floating)
         if (!mgr)
             return;
 
-        // Dock back to the frame, using the remembered dock area.
-        auto pos = dockPositionFor(rememberedDockArea(c), DockingPaneManager::dockRight);
-
-        mgr->dockPane(c, pos, nullptr);
+        // Dock back to the frame, using the remembered dock area, and rejoin the tab group that side holds now.
+        const DockAreas area = rememberedDockArea(c);
+        DockingPaneBase* neighbour = dockNeighbourFor(*mgr, area, c);
+        mgr->dockPane(c, neighbour != nullptr ? DockingPaneManager::dockTab
+                                              : dockPositionFor(area, DockingPaneManager::dockRight),
+                      neighbour);
     }
+
+    announceVisibility();
 }
 
 void DockPanel::pin()
@@ -336,6 +309,8 @@ void DockPanel::pin()
         if (auto* mgr = c->dockingManager())
             mgr->hidePane(c);
     }
+
+    announceVisibility();
 }
 
 void DockPanel::unpin()
@@ -348,6 +323,8 @@ void DockPanel::unpin()
         if (auto* mgr = c->dockingManager())
             mgr->unpinPane(c);
     }
+
+    announceVisibility();
 }
 
 void DockPanel::collapse()
@@ -356,17 +333,24 @@ void DockPanel::collapse()
     if (!c)
         return;
 
-    if (c->state() == DockingPaneBase::Docked || c->state() == DockingPaneBase::Tabbed) {
-        if (auto* mgr = c->dockingManager()) {
-            // Remember where it was, so restore() brings it back to that side.
-            rememberDockArea(c);
-
-            mgr->closePane(c);
-            // closePane() detaches a docked pane but only hides floating
-            // panes; make sure a collapsed pane is invisible until restore().
-            c->hide();
-        }
+    if (c->state() == DockingPaneBase::Hidden) {
+        return;
     }
+
+    if (auto* mgr = c->dockingManager()) {
+        // Remember the side while the pane is still in the dock tree, so restore() docks it back there.
+        // closePane() then takes it out: a docked pane is detached, a floating one hidden, a pinned one loses its
+        // strip button, and a tab child is removed from its group (which asks the close callback on the way - the flag
+        // is what lets that one through without collapsing twice).
+        rememberDockArea(c);
+        dptr()->collapsing = true;
+        mgr->closePane(c);
+        dptr()->collapsing = false;
+        // closePane() only hides a floating pane; make sure a collapsed pane is invisible until restore().
+        c->hide();
+    }
+
+    announceVisibility();
 }
 
 void DockPanel::restore()
@@ -382,12 +366,22 @@ void DockPanel::restore()
     if (!mgr)
         return;
 
-    // Dock back to the remembered area instead of floating the pane at an
-    // arbitrary position (the library's showPane(Hidden) would float it).
-    auto pos = dockPositionFor(rememberedDockArea(c), DockingPaneManager::dockLeft);
+    // Dock back to the remembered side instead of floating the pane at an arbitrary position (the library's
+    // showPane(Hidden) would do exactly that), and rejoin the tab group that side holds now - the same one rule
+    // addDockPanel() uses, so a window restored panel by panel rebuilds the group it started with instead of a stack of
+    // narrow splits.
+    const DockAreas area = rememberedDockArea(c);
+    DockingPaneBase* neighbour = dockNeighbourFor(*mgr, area, c);
+    mgr->dockPane(c, neighbour != nullptr ? DockingPaneManager::dockTab
+                                          : dockPositionFor(area, DockingPaneManager::dockLeft),
+                  neighbour);
 
-    mgr->dockPane(c, pos, nullptr);
-    c->show();
+    // A tab child lives in its group's stack: showing its container would pop the container out as a top-level window.
+    if (c->state() != DockingPaneBase::Tabbed) {
+        c->show();
+    }
+
+    announceVisibility();
 }
 
 VN_APPFWGUI_NS_END

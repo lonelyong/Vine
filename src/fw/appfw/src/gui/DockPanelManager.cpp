@@ -16,6 +16,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "Convert.hpp"
+#include "DockPlacement.hpp"
 
 
 VN_APPFWGUI_NS_BEGIN
@@ -166,6 +167,15 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
     auto* mgr = d->dockingMgr.get();
 
     auto* dp = panel->impl<DockingPaneContainer>();
+
+    // WHERE THE PANEL GOES IS DECIDED BEFORE THE PANE EXISTS. A pane created floating and docked afterwards keeps its
+    // top-level window for good: the docking library's tab group only adopts the CLIENT widget, so the container - the
+    // floating window - is never taken into the layout, and a window full of docked panels starts as a stack of small
+    // tool windows over it. One decision, made once: a side, and the pane that side's group already holds.
+    DockingPaneBase* neighbour = dockNeighbourFor(*mgr, area, dp);
+    const DockingPaneManager::DockPosition pos =
+      neighbour != nullptr ? DockingPaneManager::dockTab : dockPositionFor(area, DockingPaneManager::dockRight);
+
     if (!dp) {
         // Keep the caller-set id; only generate a random one when unset to
         // guarantee uniqueness.
@@ -182,7 +192,7 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         QString qtitle       = QString::fromUtf8(title.data(), static_cast<int>(title.size()));
         // Qt Debug asserts on addWidget(nullptr), so pass a temporary placeholder
         QWidget* placeholder = new QWidget();
-        auto*    newPane     = mgr->createPane(panelId, qtitle, placeholder, QSize(200, 200), DockingPaneManager::dockFloat, nullptr);
+        auto*    newPane     = mgr->createPane(panelId, qtitle, placeholder, QSize(200, 200), pos, neighbour);
         panel->attach(reinterpret_cast<UIObject*>(newPane));
         // Tag for later lookup via DockPanelManager::panels()
         auto* dpc = qobject_cast<DockingPaneContainer*>(newPane);
@@ -203,49 +213,21 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         }
         dp = dpc;
     }
+    else {
+        mgr->dockPane(dp, pos, neighbour);
+    }
     if (!dp)
         return false;
 
-    DockingPaneManager::DockPosition pos;
-    DockingPaneBase*                 neighbor = nullptr;
-
-    // Convert DockAreas → DockingPaneManager::DockPosition
-    if (testFlag(area, DockAreas::Right))
-        pos = DockingPaneManager::dockRight;
-    else if (testFlag(area, DockAreas::Top))
-        pos = DockingPaneManager::dockTop;
-    else if (testFlag(area, DockAreas::Bottom))
-        pos = DockingPaneManager::dockBottom;
-    else
-        pos = DockingPaneManager::dockLeft;
-
-    // Find a tab neighbour in the same area, so a second panel joins the first instead of splitting the side.
-    for (int i = 0; i < mgr->paneCount(); ++i) {
-        auto* other = mgr->pane(i);
-        if (other == dp)
-            continue;
-        auto* oc = qobject_cast<DockingPaneContainer*>(other);
-        if (!oc)
-            continue;
-        auto st = oc->state();
-        if (st == DockingPaneBase::Docked || st == DockingPaneBase::Tabbed) {
-            // Check if this panel is in the same target area via stored property
-            auto areaVar = oc->property("_vn_dockarea");
-            if (areaVar.isValid() && areaVar.toInt() == static_cast<int>(area)) {
-                neighbor = other; // first match = tab neighbour
-                break;
-            }
-        }
+    // A pane that was never shown stays hidden when its splitter is already laid out, and createPane() only shows a
+    // floating one. A tab child is the exception: it lives in its group's stack, and showing its container would pop
+    // the container out as a top-level window.
+    if (dp->state() != DockingPaneBase::Tabbed) {
+        static_cast<QWidget*>(dp)->show();
     }
 
-    if (neighbor)
-        pos = DockingPaneManager::dockTab;
-
-    mgr->dockPane(dp, pos, neighbor);
-
-    // Remember which area this panel belongs to
-    if (auto* dpc = qobject_cast<DockingPaneContainer*>(dp))
-        dpc->setProperty("_vn_dockarea", static_cast<int>(area));
+    // Remember which side this panel belongs to, so a hidden one docks back there instead of falling back to a guess.
+    rememberDockArea(static_cast<DockingPaneContainer*>(dp));
 
     return true;
 }
