@@ -404,20 +404,12 @@
         <translation>新连杆的名称</translation>
     </message>
     <message>
-        <source>Parent link; empty uses the selected link, else the last link</source>
-        <translation>父连杆；留空时使用选中的连杆，否则使用最后一个连杆</translation>
+        <source>Parent link; empty uses the selected link, else the base link</source>
+        <translation>父连杆；留空时使用选中的连杆，否则使用基座连杆</translation>
     </message>
     <message>
         <source>Joint kind the new link hangs on</source>
         <translation>新连杆所连接的关节类型</translation>
-    </message>
-    <message>
-        <source>Motion axis of a revolute or prismatic joint</source>
-        <translation>转动或移动关节的运动轴</translation>
-    </message>
-    <message>
-        <source>Joint placement in the parent link&apos;s base frame</source>
-        <translation>关节在父连杆基坐标系中的位置</translation>
     </message>
     <message>
         <source>The current document is not a device definition</source>

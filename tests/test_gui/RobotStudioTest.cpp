@@ -1309,11 +1309,11 @@ TEST(RobotStudioTest, TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLi
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
     ASSERT_TRUE(commands.registerCommand<robotstudio::AddLinkCommand>(vn::String(u8"add_link")));
 
+    // Creation states the three identity facts - a name, a parent link and the joint kind - and nothing about the
+    // joint's placement: an empty parent is the base link's (3.15).
     const auto args = vn::appfw::CommandArguments::fromValues({
         { vn::String(u8"name"), vn::appfw::CommandValue(u8"shoulder") },
         { vn::String(u8"joint"), vn::appfw::CommandValue(u8"revolute") },
-        { vn::String(u8"axis"), vn::appfw::CommandValue(u8"y") },
-        { vn::String(u8"offset"), vn::appfw::CommandValue(vn::math::Point3d(0.0, 0.0, 200.0)) },
     });
 
     vn::appfw::CommandTarget target;
@@ -1328,18 +1328,19 @@ TEST(RobotStudioTest, TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLi
     EXPECT_TRUE(document->canClose())
       << "a dirty document with NO source has nothing a save would keep, so closing it cannot lose written work (C10)";
 
-    // base link, the joint that carries the new link, then the link itself.
-    ASSERT_EQ(3, list.rowCount());
+    // One row per link: the joint that carries the new link is the edge between the two rows, not a row of its own.
+    ASSERT_EQ(2, list.rowCount());
     EXPECT_EQ(QStringLiteral("base"), list.rowText(0));
-    EXPECT_EQ(QStringLiteral("joint_shoulder"), list.rowText(1));
-    EXPECT_EQ(QStringLiteral("shoulder"), list.rowText(2));
-    EXPECT_EQ(2, list.selectedRow()) << "the command selects the link it just created";
+    EXPECT_EQ(QStringLiteral("shoulder"), list.rowText(1));
+    EXPECT_EQ(QStringLiteral("Link"), list.rowKind(1)) << "the kind column states what the link IS, not the joint type";
+    EXPECT_EQ(1, list.selectedRow()) << "the command selects the link it just created";
 
     EXPECT_EQ(QStringLiteral("shoulder"), info.valueText("Name"));
     EXPECT_EQ(QStringLiteral("base"), info.valueText("Parent link"));
     EXPECT_EQ(QStringLiteral("joint_shoulder"), info.valueText("Parent joint"));
     EXPECT_EQ(QStringLiteral("Joint · revolute"), info.valueText("Type"));
-    EXPECT_EQ(QStringLiteral("(0, 1, 0)"), info.valueText("Axis"));
+    EXPECT_EQ(QStringLiteral("(0, 0, 1)"), info.valueText("Axis"))
+      << "creation states identity only; the axis, limits and pose are the Joint page's facts (3.15)";
     EXPECT_EQ(QStringLiteral("unbounded"), info.valueText("Limits"));
     EXPECT_EQ(QStringLiteral("0.000 °"), info.valueText("Current value"))
       << "the Joint page states a revolute joint in degrees, the unit the form below it uses";
@@ -1386,7 +1387,8 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
     auto*                     device = document->device();
     const auto                links  = device->links();
     ASSERT_GT(links.size(), 2u);
-    ASSERT_EQ(static_cast<int>(links.size() + device->joints().size()), list.rowCount());
+    ASSERT_EQ(static_cast<int>(links.size()), list.rowCount())
+      << "one row per link; the carrier joint is the nesting edge, not a row (3.13)";
 
     // A picked link: the list marks its link row, and the info panel answers for that link.
     view->selectLink(device, 2);

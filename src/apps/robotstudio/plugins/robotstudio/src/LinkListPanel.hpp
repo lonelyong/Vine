@@ -19,7 +19,6 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/raw_ptr.hpp>
 #include <vine/robotics/workcell/Device.hpp>
-#include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <robotstudio/kit/Chain.hpp>
 #include <robotstudio/kit/Summaries.hpp>
@@ -35,8 +34,15 @@ namespace robotstudio
  *
  * @details
  * - THE CHAIN, NOT THE SCENE: the structure panel shows the document's object tree; this panel shows one device's
- *   definition - the base link at the root, each joint as the edge to the link it carries, and the visual/collision
- *   counts of every link. That is the view a device builder needs while `add_link` grows the chain (`2.17`).
+ *   definition - one row per link, the base link at the root and every other link under the link that carries it,
+ *   with its kind and its visual/collision counts. That is the view a device builder needs while `add_link` grows the
+ *   chain (`2.17`, `3.13`).
+ * - THE JOINT IS THE EDGE, NOT A ROW: the joint that carries a link nests that link under its parent link and states
+ *   nothing else here - its type, axis, limits and value are the information panel's facts (`3.14`). A row of its own
+ *   would name one link twice (the joint and the link it carries) and put the connection where the list shows links.
+ * - THE KIND COLUMN STATES WHAT THE LINK IS: a definition built today carries ordinary links, so every row states
+ *   `Link`; a definition that carries a camera or a projector states that there, which is the column's subject
+ *   (`RS16`).
  * - WHICH DEVICE is `PanelBase::builderDevice()`: a device document's own definition, or the device the picture
  *   selected in a scene. Nothing is cached; the next event re-asks.
  * - WHICH LINK is `PanelBase::builderLink()`: the picked link, else the base link. A row click writes that selection
@@ -106,7 +112,7 @@ class LinkListPanel final : public PanelBase {
         return item != nullptr ? item->text(0) : QString();
     }
 
-    /// The row's kind column ("Link", or the joint's type).
+    /// The row's kind column: what the link IS (an ordinary link today; a camera or a projector once one exists).
     QString rowKind(int row) const
     {
         const QTreeWidgetItem* item = itemAt(row);
@@ -126,7 +132,7 @@ class LinkListPanel final : public PanelBase {
         return chain_label_->text();
     }
 
-    /// The view's selection is this row's link; a link row is preferred over the joint row that also names it.
+    /// The row the view's selection names, or -1 when no row is marked.
     int selectedRow() const
     {
         for (std::size_t index = 0; index < rows_.size(); ++index) {
@@ -152,11 +158,10 @@ class LinkListPanel final : public PanelBase {
     }
 
   private:
-    /// One row: the link it names and whether the row IS that link (a joint row names its child link).
+    /// One row: the link it names.
     struct RowInfo {
         QTreeWidgetItem* item{ nullptr };
         std::uint32_t    link{ 0 };
-        bool             is_link{ false };
     };
 
     /**
@@ -168,11 +173,10 @@ class LinkListPanel final : public PanelBase {
      * @param visuals     The visual count column.
      * @param collisions  The collision count column.
      * @param link        The link the row names.
-     * @param is_link     Whether this row IS that link.
      * @return The new row's item.
      */
     QTreeWidgetItem* addRow(QTreeWidgetItem* parent, const QString& name, const QString& kind, const QString& visuals,
-                            const QString& collisions, std::uint32_t link, bool is_link);
+                            const QString& collisions, std::uint32_t link);
 
     /// Moves the selection marker to the link the builder surfaces name.
     void syncSelection();
@@ -225,7 +229,8 @@ inline void LinkListPanel::rebuild()
     }
 
     // The chain is the kit's walk, the same one the scene tree shows (2.25): the base link first, then each link's
-    // subtree. A link row hangs under the joint that carries it, and that joint row under the parent link's row.
+    // subtree. A link hangs under its parent link's row, and the joint that carries it IS that edge rather than a row
+    // of its own (3.13); `ChainLink::joint` stays the kit's answer for a surface that names it (3.14).
     const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
     std::vector<QTreeWidgetItem*> link_rows(links.size(), nullptr);
     for (const kit::ChainLink& node : kit::deviceChain(*device)) {
@@ -236,15 +241,11 @@ inline void LinkListPanel::rebuild()
         QTreeWidgetItem* const parent_row = node.parent_index.has_value() && *node.parent_index < link_rows.size()
                                               ? link_rows[*node.parent_index]
                                               : nullptr;
-        QTreeWidgetItem* const joint_row =
-          node.joint != nullptr ? addRow(parent_row, productText(node.joint->name()), jointKindText(*node.joint),
-                                         QString(), QString(), node.link_index, false)
-                                : nullptr;
         link_rows[node.link_index] =
-          addRow(joint_row != nullptr ? joint_row : parent_row, productText(link.name()),
+          addRow(parent_row, productText(link.name()),
                  productText(vn::appfw::translate(u8"robotstudio", u8"Link")),
                  QString::number(static_cast<qulonglong>(link.body().visuals().size())),
-                 QString::number(static_cast<qulonglong>(link.body().collisions().size())), node.link_index, true);
+                 QString::number(static_cast<qulonglong>(link.body().collisions().size())), node.link_index);
     }
 
     const kit::DeviceSummary summary = kit::deviceSummary(*device);
@@ -262,8 +263,7 @@ inline void LinkListPanel::rebuild()
 }
 
 inline QTreeWidgetItem* LinkListPanel::addRow(QTreeWidgetItem* parent, const QString& name, const QString& kind,
-                                                   const QString& visuals, const QString& collisions, std::uint32_t link,
-                                                   bool is_link)
+                                                   const QString& visuals, const QString& collisions, std::uint32_t link)
 {
     auto* item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);
     item->setText(0, name);
@@ -272,7 +272,7 @@ inline QTreeWidgetItem* LinkListPanel::addRow(QTreeWidgetItem* parent, const QSt
     item->setText(3, collisions);
 
     const int row = static_cast<int>(rows_.size());
-    rows_.push_back(RowInfo{ .item = item, .link = link, .is_link = is_link });
+    rows_.push_back(RowInfo{ .item = item, .link = link });
     item->setData(0, Qt::UserRole, row);
     return item;
 }
@@ -292,15 +292,9 @@ inline void LinkListPanel::syncSelection()
 
     QTreeWidgetItem* chosen = nullptr;
     for (const RowInfo& row : rows_) {
-        if (row.link != link) {
-            continue;
-        }
-        if (row.is_link) {
+        if (row.link == link) {
             chosen = row.item;
             break;
-        }
-        if (chosen == nullptr) {
-            chosen = row.item; // the joint row that carries this link; a link row would win
         }
     }
     if (chosen != nullptr) {
@@ -347,7 +341,8 @@ inline void LinkListPanel::showContextMenu(const QPoint& pos)
 
     QAction* const chosen = menu.exec(tree_->viewport()->mapToGlobal(pos));
     if (chosen == add) {
-        // The declared form collects the name/joint/axis/offset; the parent falls back to the selection this click set.
+        // The declared form collects the name, the parent link and the joint kind; an empty parent falls back to the
+        // selection this click set, so adding under the clicked link is one Enter away (3.15).
         runCommandFromUi(u8"add_link");
     }
     else if (chosen == remove) {

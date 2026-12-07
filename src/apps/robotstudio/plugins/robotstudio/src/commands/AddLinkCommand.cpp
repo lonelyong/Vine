@@ -9,7 +9,6 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/math/Point3.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
@@ -34,18 +33,6 @@ robotstudio::kit::LinkJoint jointFrom(const vn::String& choice)
         return robotstudio::kit::LinkJoint::Prismatic;
     }
     return robotstudio::kit::LinkJoint::Fixed;
-}
-
-/// The axis a `axis` choice names; the default is the model's own Z.
-vn::math::Vec3d axisFrom(const vn::String& choice)
-{
-    if (choice == vn::String(u8"x")) {
-        return { 1.0, 0.0, 0.0 };
-    }
-    if (choice == vn::String(u8"y")) {
-        return { 0.0, 1.0, 0.0 };
-    }
-    return { 0.0, 0.0, 1.0 };
 }
 
 } // namespace
@@ -87,11 +74,14 @@ std::vector<vn::appfw::CommandParameterSet> AddLinkCommand::parameterSets() cons
     name.required    = true;
     name.description = vn::appfw::translate("robotstudio", "Name of the new link");
 
+    // Three facts, and only creation-time ones: what the link is called, which link carries it, and how that
+    // connection moves. The joint's axis, limits and pose belong to `set_joint` (the Joint page and its form), so a
+    // builder does not have to place a link before it exists (3.15, G1).
     CommandParameter parent;
     parent.name        = u8"parent";
     parent.kind        = CommandParameterKind::String;
     parent.description = vn::appfw::translate(
-      "robotstudio", "Parent link; empty uses the selected link, else the last link");
+      "robotstudio", "Parent link; empty uses the selected link, else the base link");
 
     CommandParameter joint;
     joint.name          = u8"joint";
@@ -100,21 +90,7 @@ std::vector<vn::appfw::CommandParameterSet> AddLinkCommand::parameterSets() cons
     joint.description   = vn::appfw::translate("robotstudio", "Joint kind the new link hangs on");
     joint.choices       = { vn::String(u8"fixed"), vn::String(u8"revolute"), vn::String(u8"prismatic") };
 
-    CommandParameter axis;
-    axis.name          = u8"axis";
-    axis.kind          = CommandParameterKind::Choice;
-    axis.default_value = CommandValue(u8"z");
-    axis.description   = vn::appfw::translate("robotstudio", "Motion axis of a revolute or prismatic joint");
-    axis.choices       = { vn::String(u8"x"), vn::String(u8"y"), vn::String(u8"z") };
-
-    CommandParameter offset;
-    offset.name          = u8"offset";
-    offset.kind          = CommandParameterKind::Point3d;
-    offset.default_value = CommandValue(vn::math::Point3d{});
-    offset.description   = vn::appfw::translate(
-      "robotstudio", "Joint placement in the parent link's base frame");
-
-    set.parameters = { name, parent, joint, axis, offset };
+    set.parameters = { name, parent, joint };
     return { set };
 }
 
@@ -143,26 +119,22 @@ vn::async::Task<vn::appfw::CommandResult> AddLinkCommand::execute(vn::appfw::Com
         spec.parent = *parent;
     }
     else {
+        // The picture's selection names the parent when it has one; otherwise the base link does, because a chain is
+        // grown from its root and "the last link" is an order rather than a structure. A definition with no links has
+        // no base link and no parent at all: the new link becomes its base link (`kit::addLink`).
         auto* view = dynamic_cast<SceneRenderView*>(context->target().view);
         const auto links = device->links();
         if (view != nullptr && view->selectedObject() == device && view->selectedLink() != kNoLink
             && view->selectedLink() < links.size() && links[view->selectedLink()] != nullptr) {
             spec.parent = links[view->selectedLink()]->name();
         }
-        else if (!links.empty() && links.back() != nullptr) {
-            spec.parent = links.back()->name();
+        else if (const auto base = device->baseLink(); base != nullptr) {
+            spec.parent = base->name();
         }
     }
 
     if (const std::optional<vn::String> joint = context->arguments().value<vn::String>(u8"joint"); joint.has_value()) {
         spec.joint = jointFrom(*joint);
-    }
-    if (const std::optional<vn::String> axis = context->arguments().value<vn::String>(u8"axis"); axis.has_value()) {
-        spec.axis = axisFrom(*axis);
-    }
-    if (const std::optional<vn::math::Point3d> offset = context->arguments().value<vn::math::Point3d>(u8"offset");
-        offset.has_value()) {
-        spec.offset = { offset->x, offset->y, offset->z };
     }
 
     const vn::appfw::CommandResult installed =
