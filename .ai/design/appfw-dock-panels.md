@@ -17,7 +17,7 @@
 
 A panel is a place in the window, but the wrapper behaved like a window that could be thrown away.
 
-- **A docked panel was created floating first.** `addDockPanel()` asked the docking library for a `dockFloat` pane and
+- **A docked panel was created floating first.** `addPanel()` asked the docking library for a `dockFloat` pane and
   docked it afterwards. The library's tab group adopts only the pane's CLIENT widget, so the pane container - a
   top-level tool window - was never taken into the layout: a window with six panels started as six small floating
   boxes over the picture, and stayed that way.
@@ -45,13 +45,13 @@ A panel is a place in the window, but the wrapper behaved like a window that cou
 ### 1.4 Conclusion in one sentence
 
 **A dock panel is a place: it is created at its side, it joins that side's tab group, closing it collapses it and keeps
-everything it owns, and `restore()` - driven by a toggle that follows the pane - puts it back where it was.**
+everything it owns, and `expand()` - driven by a toggle that follows the pane - puts it back where it was.**
 
 ## 2. Design Points
 
 ### 2.1 A pane is created where it docks, never floated first (G1, G7, G10)
 
-- What: `addDockPanel()` decides the position (the side, or `dockTab` when that side already has a pane) and the
+- What: `addPanel()` decides the position (the side, or `dockTab` when that side already has a pane) and the
   neighbour BEFORE the pane exists, then asks the library for a pane at that position. A pane that arrives already
   attached is docked, not recreated.
 - Why: the float-then-dock round trip left a real top-level window per panel (see 1.1). The library's tab container
@@ -59,15 +59,16 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
   the process. One decision, made once, is also what a reader expects: nothing is ever floating unless someone floats
   it.
 - Boundary: the manager still decides nothing about a panel's STATE after registration; `DockPanel` owns collapse,
-  pin, float and restore.
+  pin, float and expand.
 
 ### 2.2 A side holds one tab group (G1, G6)
 
-- What: `slotFor()` answers where a pane goes on a side as one `DockSlot` - the position AND the neighbour, because
+- What: `dockPlacementFor()` answers where a pane goes on a side as one `DockPlacement` - the position AND the
+  neighbour, because
   the library takes both and they are not independent (a tab position without a neighbour is ignored, a neighbour with
   a side docks beside it instead of tabbing into it). The neighbour is the first pane that is on that side IN THE LIVE
   TREE, expressed as the tab GROUP that holds it when it is one. `dockIntoGroup()` is that slot plus the dock call and
-  the show, and the add path, `restore()` and `setFloating(false)` all use it.
+  the show, and the add path, `expand()` and `setFloating(false)` all use it.
 - Why: it is the library's own requirement - a tab neighbour that is a group member would build a second group and drop
   the original tabs - and it is the rule the add path and the restore path have to share, or the two would disagree the
   moment one learns a case the other does not.
@@ -79,7 +80,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 - What: the close button runs `DockPanel::onClosing()` (a subclass may still veto) and then `collapse()`: the pane is
   taken out of the dock tree, remembers its side and is hidden. The wrapper, its id and its content survive.
-  `DockPanelManager::removeDockPanel()` remains the one path that destroys a panel, and it asks the same question once,
+  `DockPanelManager::removePanel()` remains the one path that destroys a panel, and it asks the same question once,
   whatever the panel's state.
 - Why: an editor's X means "I do not want to look at this now", not "delete my panel". Destroys would also have to
   rebuild a pane (and re-subscribe the document) every time, whereas hiding costs a state change.
@@ -88,20 +89,20 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 ### 2.4 A hidden panel returns to its side's group, not to a new split (G3, G6)
 
-- What: `restore()` docks a hidden pane through `dockIntoGroup()` for its remembered side - as a tab of that side's
+- What: `expand()` docks a hidden pane through `dockIntoGroup()` for its remembered side - as a tab of that side's
   group, or on its own when the side is empty - which also shows it, skipping a tab child (whose container must stay
   hidden: showing it would pop a top-level window).
 - Why: restoring six panels one by one must rebuild the tab group they started in. Docking each back "to the right"
   would stack six narrow splits, which is a different window than the one the user closed.
-- Boundary: `restore()` is a no-op unless the pane is hidden, and it never changes the remembered side.
+- Boundary: `expand()` is a no-op unless the pane is hidden, and it never changes the remembered side.
 
 ### 2.5 Presence is one value the window can ask for and follow (G1, G4, G11)
 
 - What: `DockPanel::state()` answers the panel's presence once (`Detached`, `Collapsed`, `Docked`, `Tabbed`,
   `Floating`, `Pinned`), and `isDocked()` / `isTabbed()` / `isCollapsed()` / `isPinned()` / `isFloating()` are its
   cases - one line each over the same value. `isOnScreen()` is the derived question: docked, tabbed or floating, while
-  a pinned pane is represented by its strip button. `visibilityChanged` fires from every transition the wrapper
-  performs: collapse, restore, pin, unpin, float, and the close button. `dockArea()` reads the live dock tree while the
+  a pinned pane is represented by its strip button. `onScreenChanged` fires from every transition the wrapper
+  performs: collapse, expand, pin, unpin, float, and the close button. `dockArea()` reads the live dock tree while the
   pane is in it, and the recorded home side while it is not.
 - Why: the library's five states used to be reachable only through four inch-deep booleans, with no spelled answer for
   "docked", so a reader had to hold the library's enum in their head and a missing query had nowhere to go. One value,
@@ -114,8 +115,8 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 ### 2.6 The way back is a toggle, and it follows the pane (G7, G12)
 
 - What: `DockPanelToggles` adds one checkable button per panel to a ribbon group: checked = `isOnScreen()`, a click is
-  `DockPanel::toggleVisibility()` (collapse when showing, restore when collapsed, unpin when auto-hidden); the button
-  subscribes to `visibilityChanged`, so a panel closed by its own X unchecks itself.
+  `DockPanel::toggleOnScreen()` (collapse when showing, expand when collapsed, unpin when auto-hidden); the button
+  subscribes to `onScreenChanged`, so a panel closed by its own X unchecks itself.
 - Why: hiding without a way back is a trap, and a toggle that is only set at build time is a stale checkbox - the two
   halves of "close hides" belong in one object so a product adds panels and gets the round trip. The three answers are
   the PANEL's rule, not the ribbon's: a menu item or a shortcut that shows a panel calls the same function, so the
@@ -127,7 +128,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 - What: the handler installed on the pane answers a REQUEST. Every framework command that drives a library path which
   may consult it - `collapse()`, and `setFloating(true)` (the library's `floatPane()` closes a tab member first) -
-  removes the handler for its duration (`CloseRequestMuted`) and puts it back afterwards.
+  removes the handler for its duration (`MutedCloseRequest`) and puts it back afterwards.
 - Why: the library asks the handler on two paths, and only one is the user pressing X. The other is a tab group letting
   a member go, which our own commands also travel: collapsing a tab member asked it to close, and dragging one out into
   a window asked it too - then collapsed the panel and announced "hidden" before the pane floated. A product with a
@@ -143,7 +144,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
   (`attach()`), and a content replaced afterwards reaches the PAGE the window shows: a tab member's page is swapped
   through its group (`DockingPaneTabbedContainer::replaceClientWidget()`), not by repointing the container the window
   does not display.
-- Why: both used to disagree with the pane. `features` was write-only - set before `addDockPanel()` it never reached the
+- Why: both used to disagree with the pane. `features` was write-only - set before `addPanel()` it never reached the
   pane - so a panel declared `DockFeatures::None` still drew an X; and `setContent()` on a tab member put the new widget
   into the container while the tab stayed on the old page, which was then deleted. One answer per fact (`G1`).
 - Boundary: `DockFeatures::All` (closable) is the default, the same default the pane has, so a panel that says nothing
@@ -158,19 +159,19 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | Create at the place | `addDockPanel()` docks the new pane at its side, or as a tab of that side's group | landed |
+| F1 | Create at the place | `addPanel()` docks the new pane at its side, or as a tab of that side's group | landed |
 | F2 | Join the group | the neighbour is the group container; a second panel on a side is a tab | landed |
 | F3 | Close hides | the X collapses the panel after `onClosing()`; the wrapper, id and content survive | landed |
-| F4 | Restore in place | `restore()` docks a hidden pane into its side's group and shows it | landed |
-| F5 | Presence vocabulary | `state()` and its `isX()` cases, `dockArea()` from the live tree, `visibilityChanged` | landed |
-| F6 | Panel toggles | `DockPanelToggles`: checked = on screen, click = `toggleVisibility()` | landed |
+| F4 | Expand in place | `expand()` docks a hidden pane into its side's group and shows it | landed |
+| F5 | Presence vocabulary | `state()` and its `isX()` cases, `dockArea()` from the live tree, `onScreenChanged` | landed |
+| F6 | Panel toggles | `DockPanelToggles`: checked = on screen, click = `toggleOnScreen()` | landed |
 | F7 | Start hidden | a product's installer collapses what it docked; nothing in the framework decides it | landed |
 | F8 | Commands never ask to close | `collapse()`, `setFloating()`, `pin()` mute the close request handler | landed |
 | F9 | State reaches the pane | features applied at registration; a tab member's content swapped through its group | landed |
 
 ### 3.2 F1 Create at the place
 
-- **Behaviour**: `createDockPanel()` / `addDockPanel()` compute the position before the pane exists and pass it to the
+- **Behaviour**: `createPanel()` and `addPanel()` compute the position before the pane exists and pass it to the
   library; a pane that is already attached is docked with the same rule.
 - **Constraints**: `C1`, `C2`.
 - **Requirements**: `R1`.
@@ -195,9 +196,9 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - **Acceptance**: `T3`.
 - **Caveats**: `P3`.
 
-### 3.5 F4 Restore in place
+### 3.5 F4 Expand in place
 
-- **Behaviour**: `restore()` docks a hidden pane as a tab of its side's group (or alone), shows it unless it is a tab
+- **Behaviour**: `expand()` docks a hidden pane as a tab of its side's group (or alone), shows it unless it is a tab
   child, and announces the change.
 - **Constraints**: `C5`.
 - **Requirements**: `R4`.
@@ -207,7 +208,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 ### 3.6 F5 Presence vocabulary
 
 - **Behaviour**: `state()` names the panel's presence; `isOnScreen()` and the `isX()` queries answer cases of it;
-  `visibilityChanged` fires on every transition the wrapper performs; `dockArea()` reads the live tree while the pane is
+  `onScreenChanged` fires on every transition the wrapper performs; `dockArea()` reads the live tree while the pane is
   docked or tabbed, and the home side while it is collapsed or pinned.
 - **Constraints**: `C6`.
 - **Requirements**: `R5`.
@@ -217,7 +218,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 ### 3.7 F6 Panel toggles
 
 - **Behaviour**: one checkable, large ribbon button per panel, labelled with the panel's title; a click calls
-  `DockPanel::toggleVisibility()`; the button is unchecked when the pane leaves the screen by any path the wrapper
+  `DockPanel::toggleOnScreen()`; the button is unchecked when the pane leaves the screen by any path the wrapper
   announces, and that subscription is the only writer of the check state.
 - **Constraints**: `C7`.
 - **Requirements**: `R6`.
@@ -237,7 +238,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 - **Behaviour**: `collapse()` and `setFloating(true)` remove the pane's close request handler while they drive the
   library, and reinstall it afterwards; `pin()`/`unpin()` reach no path that asks it. Only the close button (and
-  `removeDockPanel()`, deliberately) reaches `onClosing()`.
+  `removePanel()`, deliberately) reaches `onClosing()`.
 - **Constraints**: `C4`.
 - **Requirements**: `R3`, `R8`.
 - **Acceptance**: `T7`, `T9`.
@@ -260,13 +261,14 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 | `DockPanel::isOnScreen()` | docked, tabbed or floating | the pane fact, not `Control::isVisible()` |
 | `DockPanel::dockArea()` | the side occupied, or the side a collapsed / auto-hidden pane returns to; `None` before the first dock, and for a floating pane | live tree first, recorded home side second |
 | `DockPanel::collapse()` | hides and gives the space back; keeps identity, content and side | what the close button does; never asks `onClosing()` |
-| `DockPanel::restore()` | docks a hidden pane back into its side's group and shows it | no-op unless hidden |
-| `DockPanel::toggleVisibility()` | collapse / restore / unpin, the one rule a surface toggling the panel follows | the three answers live on the panel, not on the ribbon |
+| `DockPanel::expand()` | docks a hidden pane back into its side's group and shows it | no-op unless hidden; the counterpart of `collapse()` |
+| `DockPanel::toggleOnScreen()` | collapse / expand / unpin, the one rule a surface toggling the panel follows | the three answers live on the panel, not on the ribbon |
 | `DockPanel::setTitle()` / `setName()` | one label: the pane's title and `UIElement::name()` | either spelling sets both |
-| `DockPanel::visibilityChanged` | `Event<DockPanel, EventArgs>` | fires on collapse, restore, pin, unpin, float, close |
-| `DockPanel::onClosing()` | `true` lets a close request hide the panel, `false` vetoes it | protected; asked by the close button and by `removeDockPanel()`, never by a command |
-| `DockPanelManager::addDockPanel()` | docks at the side, or as a tab of that side's group | unchanged signature and refusals; the content becomes the pane's client directly |
-| `DockPanelManager::removeDockPanel()` | asks `onClosing()` once, then closes and destroys | the one path that destroys a panel |
+| `DockPanel::onScreenChanged` | `Event<DockPanel, EventArgs>` | fires on collapse, expand, pin, unpin, float, close |
+| `DockPanel::onClosing()` | `true` lets a close request hide the panel, `false` vetoes it | protected; asked by the close button and by `removePanel()`, never by a command |
+| `DockPanelManager::createPanel()` | creates and docks a panel with an explicit id, or a generated one for an empty id | the one factory; the content becomes the pane's client directly |
+| `DockPanelManager::addPanel()` | docks at the side, or as a tab of that side's group | registers a panel the caller built; a refusal leaves it the caller's |
+| `DockPanelManager::removePanel()` | asks `onClosing()` once, then closes and destroys | the one path that destroys a panel |
 | `DockPanelToggles(group, panels)` | adds one checked toggle per panel and keeps the subscriptions | the caller keeps it alive; a panel outlives its toggle |
 
 ## 5. Constraints, Requirements and Invariants
@@ -274,18 +276,18 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 ### 5.1 Constraints (C#)
 
 - `C1` A pane is created at the position it will occupy; it is never floated on the way in.
-- `C2` A side's placement is one decision (`slotFor()` -> `DockSlot`) consumed by one function (`dockIntoGroup`), read
-  by the add path, `restore()` and `setFloating(false)`; the neighbour rule inside it (`tabNeighbourFor`) reads the live
-  dock tree.
+- `C2` A side's placement is one decision (`dockPlacementFor()` -> `DockPlacement`) consumed by one function
+  (`dockIntoGroup`), read by the add path, `expand()` and `setFloating(false)`; the neighbour rule inside it
+  (`tabNeighbourFor`) reads the live dock tree.
 - `C3` The neighbour handed to the library for a tab is the GROUP container, never one of its members.
 - `C4` A close request is answered only through the handler the library calls; a framework command removes that handler
   for its duration and never asks `onClosing()` itself.
-- `C5` `restore()` shows a pane only when it is not a tab child.
+- `C5` `expand()` shows a pane only when it is not a tab child (as `dockIntoGroup()` does for every path that places).
 - `C6` `state()` is the panel's presence; the `isX()` queries are its cases, and only the wrapper's own transitions
   announce a change.
 - `C7` A toggle's label is the panel's title; the toggle object is destroyed no earlier than its buttons.
 - `C8` A start state is stated by the installer that docks the panel, not by the manager.
-- `C9` `removeDockPanel()` asks `onClosing()` once, whatever the panel's state, before it closes the pane.
+- `C9` `removePanel()` asks `onClosing()` once, whatever the panel's state, before it closes the pane.
 - `C10` The public SDK headers name no docking-library type: the close-request hook is declared by name in
   `DockPanel.hpp` and defined in `DockPanelRequest.hpp`, which is private to the implementation.
 
@@ -298,12 +300,12 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - `R5` `dockArea()` never answers `None` for a panel that was docked and is now hidden.
 - `R6` A panel hidden by any wrapper transition unchecks its toggle without a poll.
 - `R7` A product that starts its panels hidden still creates them docked first.
-- `R8` `removeDockPanel()` asks the panel once, docked and tabbed alike, and a veto leaves the pane exactly as it was.
+- `R8` `removePanel()` asks the panel once, docked and tabbed alike, and a veto leaves the pane exactly as it was.
 - `R9` A panel declared `DockFeatures::None` has no close button, and `content()` names only what the pane shows.
 
 ### 5.3 Invariants (N#)
 
-- `N1` The manager never destroys a panel because of a close; only `removeDockPanel()` destroys one.
+- `N1` The manager never destroys a panel because of a close; only `removePanel()` destroys one.
 - `N2` A panel's id, content and remembered side survive every state change.
 - `N3` A pane that is a tab child is never shown through its container.
 
@@ -314,7 +316,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - **How it fails**: a pane created at a side is invisible when the splitter that receives it is already laid out -
   `createPane()` shows only a floating pane, and `QSplitter` does not show a child that was never shown. The panel
   exists, is docked, and nobody can see it.
-- **How to detect it**: after `addDockPanel()`, ask the pane widget for `isVisible()`.
+- **How to detect it**: after `addPanel()`, ask the pane widget for `isVisible()`.
 - **How to prevent it**: the manager shows a docked pane right after docking it (and never a tab child); a panel that
   is meant to start hidden is collapsed explicitly afterwards (`F7`).
 
@@ -325,7 +327,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
   stack, so the picture appears twice.
 - **How to detect it**: `xwininfo -root -tree` while a tab is active lists a small tool window; `isOnScreen()` may still
   say true.
-- **How to prevent it**: `restore()` and `addDockPanel()` show only a pane whose state is not `Tabbed`.
+- **How to prevent it**: `expand()` and `addPanel()` show only a pane whose state is not `Tabbed`.
 
 ### 6.3 P3 A framework command that reaches the library's close path
 
@@ -335,24 +337,24 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
   "hidden", and then floats the pane anyway.
 - **How to detect it**: give a panel an `onClosing()` that counts, then drag a tab out and collapse a tab member. Both
   used to count one request.
-- **How to prevent it**: `CloseRequestMuted` removes the handler around every such command (2.7). A flag on one known
+- **How to prevent it**: `MutedCloseRequest` removes the handler around every such command (2.7). A flag on one known
   re-entry cannot cover the second path, let alone the next one the library grows.
 
 ### 6.4 P4 Following a pane with a subscription
 
 - **How it fails**: a slot that captures a button survives the button if the panel outlives it; the next
-  `visibilityChanged` writes into a destroyed widget.
+  `onScreenChanged` writes into a destroyed widget.
 - **How to detect it**: destroy the ribbon before the panels and toggle a panel.
 - **How to prevent it**: keep the toggles object for the window's lifetime (a plugin member); its destructor cancels
   the subscriptions, which is the safe direction in either teardown order. The other order is not supported: a panel
-  destroyed while its toggle exists (`removeDockPanel()`) leaves the button naming a dead panel, and the header says so.
+  destroyed while its toggle exists (`removePanel()`) leaves the button naming a dead panel, and the header says so.
 
 ### 6.5 P5 A toggle that is only set when it is built
 
 - **How it fails**: a panel hidden by its own close button leaves the checkbox checked, so the next click hides
   nothing and the surface disagrees with the window.
 - **How to detect it**: close a panel with its X and look at the ribbon.
-- **How to prevent it**: subscribe to `visibilityChanged` instead of setting the state once (`DockPanelToggles` does).
+- **How to prevent it**: subscribe to `onScreenChanged` instead of setting the state once (`DockPanelToggles` does).
 
 ### 6.6 P6 A tab member's content lives in the group's stack
 
@@ -372,7 +374,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 | D2 | Destroy the panel on close and rebuild it when asked for | loses the content and every subscription, and makes a cheap state change into a construction; a hidden pane is a place the window already owns (`G8`, `G14`) | — |
 | D3 | Let the library's own close run and ask the pane afterwards | the close is not announced, so no surface can follow it without polling, and a tab member's container is left in a group nobody shows (`G11`) | — |
 | D4 | Auto-hide (pin) panels at startup instead of collapsing them | pinning keeps a strip button per panel on the edge and hands the picture a column of buttons; the product asked for hidden panels with a toggle, and the toggle vocabulary is the one a View page already has (`G8`) | — |
-| D5 | Keep `dockArea()` answering `None` for hidden panes | the side is what `restore()` acts on, so a caller could not say where a closed panel will return; `isOnScreen()` already answers "not on screen" (`G4`) | — |
+| D5 | Keep `dockArea()` answering `None` for hidden panes | the side is what `expand()` acts on, so a caller could not say where a closed panel will return; `isOnScreen()` already answers "not on screen" (`G4`) | — |
 | D6 | Let the library's close run and announce on the next event-loop turn (the shape the reference tool uses) | the announce would be asynchronous on exactly one path, so a caller could not read the panel's state right after a close, and a toggle would ask a pane that is still `Tabbed`; muting the request handler keeps one synchronous model (`G3`, `G4`) | — |
 | D7 | Keep the remembered side in a Qt property on the pane (`_vn_dockarea`) | the side is a fact of the PANEL, not of the widget: a string key on a foreign object is a second owner nothing enforces, and the neighbour rule no longer needs it at all - the live tree answers (`G1`, `G14`) | — |
 
@@ -380,14 +382,14 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 | # | Criterion | Test case / command |
 |---|---|---|
-| T1 | A docked panel is not floating, and is on screen | `GuiTest.DockPanel_ASecondPanelOnASideJoinsTheTabGroup`, `GuiTest.DockPanel_CollapseRestore` |
-| T2 | Two panels on one side are tabs; hiding both and restoring them rebuilds the group | `GuiTest.DockPanel_ClosingHidesItAndRestoreRejoinsTheGroup` |
+| T1 | A docked panel is not floating, and is on screen | `GuiTest.DockPanel_ASecondPanelOnASideJoinsTheTabGroup`, `GuiTest.DockPanel_CollapseExpand` |
+| T2 | Two panels on one side are tabs; hiding both and expanding them rebuilds the group | `GuiTest.DockPanel_ClosingHidesItAndExpandRejoinsTheGroup` |
 | T3 | The close button hides the panel and keeps its side | `GuiTest.DockPanel_TheCloseButtonHidesThePanel` |
-| T4 | Every wrapper transition announces itself | `GuiTest.DockPanel_VisibilityChangedFollowsThePanel` |
+| T4 | Every wrapper transition announces itself | `GuiTest.DockPanel_OnScreenChangedFollowsThePanel` |
 | T5 | A toggle follows its panel both ways, including a close by the panel itself | `GuiTest.DockPanelToggles_FollowThePanelTheyToggle` |
 | T6 | The product docks its panels and starts them hidden; the Panels group offers each one | `ctest -R robotstudio_product_layout` plus the GUI suite (the install path is a plugin `load()`; its panels are the six ids `robotstudio.dock.*`) |
 | T7 | A framework command never asks to close: a tab member floated and collapsed asks `onClosing()` zero times | `GuiTest.DockPanel_AFrameworkCommandIsNotACloseRequest` |
-| T8 | One panel has one name, and the toggle rule answers all three presences | `GuiTest.DockPanel_TitleIsThePanelsOneName`, `GuiTest.DockPanel_ToggleVisibilityIsThePanelsOwnRule` |
+| T8 | One panel has one name, and the toggle rule answers all three presences | `GuiTest.DockPanel_TitleIsThePanelsOneName`, `GuiTest.DockPanel_ToggleOnScreenIsThePanelsOwnRule` |
 | T9 | Removal asks `onClosing()` once for a docked panel, and a veto keeps it | `DockPanelLifetimeTest.RemoveAsksToCloseWhateverTheState` |
 | T10 | Features set before registration reach the pane, and a panel that states none has no close button | `GuiTest.DockPanel_FeaturesReachThePane` |
 | T11 | A tab member's content swap lands on its tab page | `GuiTest.DockPanel_ContentCanBeReplacedAfterRegistration` |
@@ -397,33 +399,51 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 ### 9.1 Current status
 
 Landed 2026-12-07: panes are created at their place, a side's second panel joins its tab group, closing collapses a
-panel and keeps it, `restore()` rejoins the group, `isOnScreen()` / `dockArea()` / `visibilityChanged` state the pane's
+panel and keeps it, `expand()` rejoins the group, `isOnScreen()` / `dockArea()` / `onScreenChanged` state the pane's
 visibility, and `DockPanelToggles` is the surface that follows it. RobotStudio docks its six panels and starts them
 hidden (`robotstudio.md` 2.26).
 
 The review batch that followed gave the panel one presence value (`state()`), moved the home side from a Qt property on
 the pane into the panel itself, made the neighbour rule read the live tree, reduced placement to one recipe
-(`dockIntoGroup`), moved the toggle rule onto the panel (`toggleVisibility()`), and split "a close request" from "a
+(`dockIntoGroup`), moved the toggle rule onto the panel (`toggleOnScreen()`), and split "a close request" from "a
 framework command" - which removed the re-entry flag and the spurious prompt on floating a tab. Its second half gave the
 panel the same answer the pane has for features (applied at registration, `All` by default) and for content (a tab
 member's page is swapped through its group), and took the docking library's type out of the public header.
+
+The vocabulary batch renamed the public verbs so one concept keeps one word: `DockPanel::restore()` became `expand()`
+(the counterword of `collapse()`; "restore" is layout persistence's word in every docking library, and the vendored one
+already has `saveLayout()`/`applyLayout()`), and the toggle family joined `isOnScreen()` as `toggleOnScreen()` /
+`onScreenChanged` / `announceOnScreen()`. `DockPanelManager` dropped the `Dock` its own name already carries
+(`addPanel()` / `createPanel()` / `removePanel()`), the two unconsumed `create...` overloads went (they made the first
+string mean title where the surviving one means id), and `DockPlacement` states its boundary and names its predicate
+`isOneDockSide()`. The placement decision is a value (`DockPlacement`, `dockPlacementFor()`) rather than a "slot":
+that word already names a command's foreground lane in this namespace, and a signal receiver in Qt's vocabulary.
 
 ### 9.2 Known gaps and backlog
 
 - No layout persistence: a window's arrangement is not saved or restored (`saveLayout()` / `applyLayout()` are unused).
 - Only RobotStudio offers toggles; MeshStudio's panels are always on screen and are not closable, so they need
   nothing yet.
-- `removeDockPanel()` destroys a panel while it is shown; a product that removes a visible panel should collapse first
+- `removePanel()` destroys a panel while it is shown; a product that removes a visible panel should collapse first
   if it wants the layout left tidy.
 
 ### 9.3 Compatibility and migration
 
-- Additive on the public SDK: `DockPanel::state()` and `DockPanelState`, `isDocked()`, `toggleVisibility()`, the
+- Vocabulary (2026-12-07, public SDK, source AND binary): `DockPanel::restore()` -> `expand()`,
+  `DockPanel::toggleVisibility()` -> `toggleOnScreen()`, `DockPanel::visibilityChanged` -> `onScreenChanged`,
+  `DockPanelManager::addDockPanel()` -> `addPanel()`, `createDockPanel()` -> `createPanel()`,
+  `removeDockPanel()` -> `removePanel()`. Every in-tree consumer (app shell, mesh|robot studio, test_gui) is migrated;
+  no compatibility shim is kept, because the SDK has no released consumer (a shim would be a second answer to the same
+  question - `G1`).
+- `DockPanelManager::createPanel()` is now the ONLY factory: the `(title, content, area)` and `(title, area)` overloads
+  are gone. They had no consumer and made the first string mean a title in one and an id in the other. Migration is
+  `createPanel(String(), title, content, area)` for a generated id, or `new DockPanel()` + `addPanel()`.
+- Additive on the public SDK: `DockPanel::state()` and `DockPanelState`, `isDocked()`, `toggleOnScreen()`, the
   `setName()` override, and the documented answers of `isOnScreen()` / `dockArea()`. No signature changed, so no
   consumer edit is required.
 - `DockPanel::onClosing()` keeps its meaning (a veto); what "allowed" means for the close button is a collapse, not a
   destroy. A caller that expected the pane to be gone relied on behaviour no shipped surface used.
-- `DockPanelManager::removeDockPanel()` now asks `onClosing()` for every state. Before, the library's close asked it
+- `DockPanelManager::removePanel()` now asks `onClosing()` for every state. Before, the library's close asked it
   only for a tab member, so a docked panel was destroyed without being asked - the documented contract was not what the
   code did. No product overrides `onClosing()` yet, so nothing changes for a shipped surface.
 - `DockFeatures` is now what it says: the panel default is `All` (closable), which is what the pane already did, so a

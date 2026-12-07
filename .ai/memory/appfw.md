@@ -334,31 +334,32 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 ## Dock panels
 
-- `DockPanelManager` (on `MainWindow`) IS the registry of live panels: `createDockPanel` / `addDockPanel`,
-  `findById` / `findByTitle`, `panels()`, `removeDockPanel` (a closing panel may veto via `onClosing()`), and the
-  window owns them until removed. The panel `id` is the lookup and layout key; `addDockPanel` refuses a duplicate, a
+- `DockPanelManager` (on `MainWindow`) IS the registry of live panels: `createPanel` (the one factory) /
+  `addPanel`, `findById` / `findByTitle`, `panels()`, `removePanel` (a closing panel may veto via `onClosing()`), and
+  the window owns them until removed. The panel `id` is the lookup and layout key; `addPanel` refuses a duplicate, a
   missing `setWindow()`, and an area that is not exactly one side, and returns bool. There is no document-type → panel
   declaration: the panel follows the current document itself.
 - A `DockPanel` wrapper is detached (constructed with no impl), so `attach()` installs the `UIElement` destroyed hook
   through `attachImpl()`: the wrapper self-destructs with its pane when the window goes away. `setId` is fixed after
   registration.
 - The managed set is derived from the live panes' `userData`: a pane destroyed with the window takes its entry with it
-  (nothing to unregister); `removeDockPanel()` clears the association before deleting a wrapper whose pane stays alive.
+  (nothing to unregister); `removePanel()` clears the association before deleting a wrapper whose pane stays alive.
 - A pane is created WHERE IT DOCKS (`createPane(pos, neighbour)`), never floated and docked afterwards: the library's
   tab group adopts only the pane's CLIENT widget, so a floated container stays a top-level tool window for good (a
   window of docked panels started as a stack of floating boxes). A docked pane is `show()`n after docking - a splitter
   that is already laid out does not show a child that was never shown - and a tab child never is (6.2 of the design
   doc).
-- One placement decision (`slotFor()` -> `DockSlot` in `DockPlacement.hpp`): position AND neighbour together, because the
-  library takes both and a wrong pairing docks beside a neighbour instead of tabbing into it. A side's slot is the tab
-  group that side already holds (or the side itself, `dockRight` when the value is not one side).
-  The neighbour (`tabNeighbourFor`, file-local) is the first pane that is on that side IN THE LIVE TREE
-  (`dockPositionOf`), expressed as the TAB GROUP that holds it. `dockIntoGroup()` is the slot plus `dockPane()` plus
-  `revealPane()`, and `addDockPanel()` (before the pane exists - `createPane()` takes the slot), `DockPanel::restore()`
-  and `setFloating(false)` all use it, so restoring a side's panels rebuilds its group instead of stacking splits. A
-  pane's home side lives on the panel (`Impl::home_area`), not in a Qt property on the pane, and `liveSide()` is the one
-  "side the live tree says" answer behind `dockArea()` and `rememberSide()`. `tabGroupHolding()` is the one "which group
-  holds this member" answer (neighbour rule and the content swap both read it).
+- One placement decision (`dockPlacementFor()` -> `DockPlacement` in `DockPlacement.hpp`): position AND neighbour
+  together, because the library takes both and a wrong pairing docks beside a neighbour instead of tabbing into it. A
+  placement names the tab group that side already holds (or the side itself, `dockRight` when the value is not one
+  side). The neighbour (`tabNeighbourFor`, file-local) is the first pane that is on that side IN THE LIVE TREE
+  (`dockPositionOf`), expressed as the TAB GROUP that holds it. `dockIntoGroup()` is the placement plus `dockPane()`
+  plus `revealPane()`, and `addPanel()` (before the pane exists - `createPane()` takes the placement),
+  `DockPanel::expand()` and `setFloating(false)` all use it, so expanding a side's panels rebuilds its group instead of
+  stacking splits. A pane's home side lives on the panel (`Impl::home_area`), not in a Qt property on the pane, and
+  `liveSide()` is the one "side the live tree says" answer behind `dockArea()` and `rememberSide()`.
+  `tabGroupHolding()` is the one "which group holds this member" answer (neighbour rule and the content swap both read
+  it).
 - CLOSING A PANEL HIDES IT: the hook installed on the pane (`DockPanel::CloseRequest::answer`, defined in the private
   `src/gui/DockPanelRequest.hpp`) asks `onClosing()` (a veto leaves everything), then `collapse()` and refuses the
   library's close. The library asks that hook on TWO paths - the title button and a tab group letting a member go - and
@@ -373,13 +374,13 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - THE PUBLIC HEADER NAMES NO DOCKING-LIBRARY TYPE: its headers are not installed, so `DockPanel.hpp` declares the
   nested `CloseRequest` / `MutedCloseRequest` by name only, the definitions live in the private `DockPanelRequest.hpp`,
   and `attach()` takes `UIObject*` (the pane downcast stays in the .cpp).
-- `removeDockPanel()` asks `onClosing()` itself, once, for EVERY state: the library's close asks only for a tab member,
+- `removePanel()` asks `onClosing()` itself, once, for EVERY state: the library's close asks only for a tab member,
   so a docked panel used to be destroyed without being asked.
 - Presence is one value: `state()` (`Detached`/`Collapsed`/`Docked`/`Tabbed`/`Floating`/`Pinned`), with `isDocked()` /
   `isTabbed()` / `isCollapsed()` / `isPinned()` / `isFloating()` as its cases and `isOnScreen()` the derived question
   (docked/tabbed/floating; NOT `Control::isVisible()`, whose answer for a tab child is the hidden container).
-  `dockArea()` reads the live tree while the pane is in it and the home side while it is not; `visibilityChanged` fires
-  from collapse/restore/pin/unpin/float/close. `toggleVisibility()` is the three-state rule (collapse / restore /
+  `dockArea()` reads the live tree while the pane is in it and the home side while it is not; `onScreenChanged` fires
+  from collapse/expand/pin/unpin/float/close. `toggleOnScreen()` is the three-state rule (collapse / expand /
   unpin), and `DockPanelToggles` is only the ribbon over it, keeping one `vn::Connection` per panel and owning the
   check state through it - the object must outlive its buttons, and a panel must outlive its toggle.
 - A START STATE IS THE INSTALLER'S STATEMENT: dock every panel first, then collapse the ones that start hidden, or the

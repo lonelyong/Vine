@@ -64,7 +64,7 @@ QWidget* clientFor(DockPanel* panel)
         if (auto* widget = qobject_cast<QWidget*>(content->impl())) {
             return widget;
         }
-        VN_LOGW("DockPanelManager::addDockPanel(): the content has no QWidget implementation; the panel starts empty");
+        VN_LOGW("DockPanelManager: the content has no QWidget implementation; the panel starts empty");
     }
 
     return new QWidget();
@@ -129,7 +129,7 @@ raw_ptr<UIElement> DockPanelManager::root() const
     return d->rootElement.get();
 }
 
-DockPanel* DockPanelManager::createDockPanel(const String& id, const String& title, UIElement* content, DockAreas area)
+DockPanel* DockPanelManager::createPanel(const String& id, const String& title, UIElement* content, DockAreas area)
 {
     auto* panel = new DockPanel();
     if (!id.empty())
@@ -139,24 +139,14 @@ DockPanel* DockPanelManager::createDockPanel(const String& id, const String& tit
     if (content != nullptr)
         panel->setContent(content);
 
-    if (!addDockPanel(panel, area)) {
+    if (!addPanel(panel, area)) {
         delete panel; // refused, so ownership never moved
         return nullptr;
     }
     return panel;
 }
 
-DockPanel* DockPanelManager::createDockPanel(const String& title, UIElement* content, DockAreas area)
-{
-    return createDockPanel(String(), title, content, area);
-}
-
-DockPanel* DockPanelManager::createDockPanel(const String& title, DockAreas area)
-{
-    return createDockPanel(String(), title, nullptr, area);
-}
-
-bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
+bool DockPanelManager::addPanel(DockPanel* panel, DockAreas area)
 {
     if (panel == nullptr)
         return false;
@@ -164,17 +154,17 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
     // The library owns "is there a window": asking it is the one answer. A cached flag could keep saying yes after the
     // window went away, or disagree with a manager that never had one.
     if (d->dockingMgr->mainWindow() == nullptr) {
-        VN_LOGW("DockPanelManager::addDockPanel(): setWindow() has not been called; the panel is not registered");
+        VN_LOGW("DockPanelManager::addPanel(): setWindow() has not been called; the panel is not registered");
         return false;
     }
 
-    if (!isSingleDockSide(area)) {
-        VN_LOGW("DockPanelManager::addDockPanel(): the area must be exactly one side; the panel is not registered");
+    if (!isOneDockSide(area)) {
+        VN_LOGW("DockPanelManager::addPanel(): the area must be exactly one side; the panel is not registered");
         return false;
     }
 
     if (!panel->id().empty() && findById(panel->id()) != nullptr) {
-        VN_LOGW("DockPanelManager::addDockPanel(): the id is already registered; the panel is not registered");
+        VN_LOGW("DockPanelManager::addPanel(): the id is already registered; the panel is not registered");
         return false;
     }
 
@@ -189,8 +179,9 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         // WHERE THE PANEL GOES IS DECIDED BEFORE THE PANE EXISTS. A pane created floating and docked afterwards keeps its
         // top-level window for good: the docking library's tab group only adopts the CLIENT widget, so the container - the
         // floating window - is never taken into the layout, and a window full of docked panels starts as a stack of small
-        // tool windows over it. One decision, made once: `slotFor()` names the side and the group that side holds.
-        const DockSlot slot = slotFor(*manager, area, nullptr);
+        // tool windows over it. One decision, made once: `dockPlacementFor()` names the side and the group that side
+        // holds.
+        const DockPlacement placement = dockPlacementFor(*manager, area, nullptr);
 
         // The id is claimed here. An empty one is generated, and random, so it cannot collide with another panel's.
         if (panel->id().empty()) {
@@ -198,7 +189,7 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         }
 
         auto* created = manager->createPane(Convert::toQString(panel->id()), Convert::toQString(panel->title()),
-                                            clientFor(panel), QSize(200, 200), slot.position, slot.neighbour);
+                                            clientFor(panel), QSize(200, 200), placement.position, placement.neighbour);
         pane          = qobject_cast<DockingPaneContainer*>(created);
         if (pane == nullptr) {
             return false;
@@ -216,7 +207,7 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
     return true;
 }
 
-void DockPanelManager::removeDockPanel(DockPanel* panel)
+void DockPanelManager::removePanel(DockPanel* panel)
 {
     if (!panel)
         return;
@@ -245,7 +236,7 @@ void DockPanelManager::removeDockPanel(DockPanel* panel)
     // A close that did not hide the pane cannot be completed: keep the panel whole rather than disposing of a pane the
     // window still shows.
     if (dpc->state() != DockingPaneBase::Hidden) {
-        VN_LOGW("DockPanelManager::removeDockPanel(): the pane was not hidden by the close; the panel is kept");
+        VN_LOGW("DockPanelManager::removePanel(): the pane was not hidden by the close; the panel is kept");
         return;
     }
 

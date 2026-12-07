@@ -19,8 +19,8 @@ class UIElement;
 /**
  * @brief Manages the lifecycle and organization of DockPanel instances.
  *
- * Owns an internal DockingPaneManager and provides factory methods to create dock panels; every panel it accepts is
- * managed (and owned) until removeDockPanel(), or until the window dies.
+ * Owns an internal DockingPaneManager and provides a factory to create dock panels; every panel it accepts is
+ * managed (and owned) until removePanel(), or until the window dies.
  */
 class VN_APPFW_API DockPanelManager final {
 
@@ -32,7 +32,7 @@ class VN_APPFW_API DockPanelManager final {
      * @brief Sets the window the panes dock into; every add and remove needs it.
      *
      * @details
-     * - `MainWindow` calls it once in its constructor. Without it, `addDockPanel()` refuses: a pane created on a
+     * - `MainWindow` calls it once in its constructor. Without it, `addPanel()` refuses: a pane created on a
      *   manager with no window would never be shown.
      * - A window element whose `impl()` is not a `QWidget` is refused with a warning.
      *
@@ -50,48 +50,27 @@ class VN_APPFW_API DockPanelManager final {
     raw_ptr<UIElement> root() const;
 
     /**
-     * @brief Creates and docks a panel with an explicit identity.
+     * @brief Creates and docks a panel: the one factory.
      *
      * @details
      * - The id is claimed here: a duplicate among the managed panels, or a malformed area, is refused and the new
-     *   wrapper is deleted before returning nullptr.
-     * - Ownership: the manager owns the returned panel until `removeDockPanel()`; the caller never deletes it.
+     *   wrapper is deleted before returning nullptr. An empty id receives a generated one, so every managed panel has
+     *   an identity even when its caller does not address it later.
+     * - Ownership: the manager owns the returned panel until `removePanel()`; the caller never deletes it.
      *
-     * @param id      Panel identity, non-empty and unique among the managed panels.
+     * @param id      Panel identity, unique among the managed panels; empty asks for a generated one.
      * @param title   Pane title.
      * @param content Content element, or nullptr for an empty panel.
      * @param area    Exactly one side; `None` and a multi-side value are refused.
      * @return The managed panel, or nullptr when the id, the area or the window precondition is refused.
      */
-    DockPanel* createDockPanel(const String& id, const String& title, UIElement* content, DockAreas area);
-
-    /**
-     * @brief Creates and docks a panel with a generated identity.
-     *
-     * @details An anonymous panel is fine for a test or a transient surface; use the id overload when the panel is
-     * looked up later. Ownership and the area rule are those of the id overload.
-     *
-     * @param title   Pane title.
-     * @param content Content element, or nullptr for an empty panel.
-     * @param area    Exactly one side.
-     * @return The managed panel, or nullptr when refused.
-     */
-    DockPanel* createDockPanel(const String& title, UIElement* content, DockAreas area);
-
-    /**
-     * @brief Creates and docks an empty panel with a generated identity.
-     *
-     * @param title Pane title.
-     * @param area  Exactly one side.
-     * @return The managed panel, or nullptr when refused.
-     */
-    DockPanel* createDockPanel(const String& title, DockAreas area);
+    DockPanel* createPanel(const String& id, const String& title, UIElement* content, DockAreas area);
 
     /**
      * @brief Registers a panel the caller built, and docks it.
      *
      * @details
-     * - Ownership moves to the manager on success: it deletes the wrapper on `removeDockPanel()` and keeps it for the
+     * - Ownership moves to the manager on success: it deletes the wrapper on `removePanel()` and keeps it for the
      *   window's lifetime otherwise. A caller must not delete it afterwards.
      * - Refused (false, the panel stays the caller's) when no window was set, the area is not exactly one side, or
      *   another managed panel already carries that id.
@@ -101,7 +80,7 @@ class VN_APPFW_API DockPanelManager final {
      * @param area  Exactly one side.
      * @return true when this call took the panel into the managed set.
      */
-    bool addDockPanel(DockPanel* panel, DockAreas area);
+    bool addPanel(DockPanel* panel, DockAreas area);
 
     /**
      * @brief Removes a dock panel and deletes its wrapper.
@@ -117,7 +96,7 @@ class VN_APPFW_API DockPanelManager final {
      *
      * @param panel Panel to remove; nullptr is ignored.
      */
-    void removeDockPanel(DockPanel* panel);
+    void removePanel(DockPanel* panel);
 
     /** Find a DockPanel by its unique id; nullptr when no managed panel carries it. */
     DockPanel* findById(const String& id) const;
@@ -141,7 +120,7 @@ class VN_APPFW_API DockPanelManager final {
      *
      * @note The set is derived, not kept: it is the docking library's live panes associated with their wrappers. A pane
      *       destroyed with its window takes its entry with it - the wrapper destroys itself in that same moment - so
-     *       that path has no unregister call to make. removeDockPanel() is the path for a pane that stays alive: it
+     *       that path has no unregister call to make. removePanel() is the path for a pane that stays alive: it
      *       clears the association before deleting the wrapper. Deleting a managed wrapper directly is not an
      *       alternative - the wrapper owns its container, so its destructor takes the pane with it.
      */

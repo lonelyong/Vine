@@ -10,6 +10,22 @@ class DockingPaneTabbedContainer;
 VN_APPFWGUI_NS_BEGIN
 
 /**
+ * @file DockPlacement.hpp
+ * @brief The docking library's vocabulary read in one place: it translates a `DockAreas` side into the library's
+ *   position, answers which group a pane belongs with, and puts a pane back into the tree.
+ *
+ * @details
+ * - Functions, not a type, because the module owns nothing: every answer is derived from the live `DockingPaneManager`
+ *   passed in, and no caller asks two questions in a row. A class would only re-carry that borrowed reference and add
+ *   a lifetime to explain. The day layout persistence arrives, the SAVED document is what becomes a type - it owns
+ *   state - and it consumes these functions.
+ * - A free name has no receiver to say what it is about, so each one carries its subject (`dock*`, `tab*`, `pane`):
+ *   `dockAreaFor` / `dockPlacementFor` translate or decide, `tabGroupHolding` asks, `revealPane` / `dockIntoGroup`
+ *   command. Nothing here is named `slot` - in this namespace that word already names a command's foreground lane,
+ *   and in a GUI toolkit it names a signal receiver.
+ */
+
+/**
  * @brief Maps the docking library's position back onto the side it names.
  *
  * @details
@@ -32,7 +48,7 @@ DockAreas dockAreaFor(DockingPaneManager::DockPosition position);
  * @param area Value to test.
  * @return true when @p area is one of `Left`, `Top`, `Right` or `Bottom`.
  */
-bool isSingleDockSide(DockAreas area);
+bool isOneDockSide(DockAreas area);
 
 /**
  * @brief Answers the tab group that holds a pane.
@@ -54,9 +70,11 @@ DockingPaneTabbedContainer* tabGroupHolding(DockingPaneManager& manager, Docking
  * @details
  * - One decision, not two. The library takes a position AND a neighbour, and they are not independent: a tab position
  *   without a neighbour is ignored, and a neighbour paired with a side docks BESIDE it instead of tabbing into it.
- *   `slotFor()` answers both, so no caller can pair them wrongly.
+ *   `dockPlacementFor()` answers both, so no caller can pair them wrongly.
+ * - Not a "slot": in this namespace that word already names the foreground execution slot a command claims, and in a
+ *   GUI toolkit it names a signal receiver. A placement is what this value is.
  */
-struct DockSlot
+struct DockPlacement
 {
     DockingPaneManager::DockPosition position = DockingPaneManager::dockRight; ///< Side to open, or `dockTab` when a neighbour is named.
     DockingPaneBase*                 neighbour = nullptr; ///< Group or pane to tab into; nullptr opens the side itself.
@@ -70,7 +88,7 @@ struct DockSlot
  *   group that holds it: the library only accepts a group as a tab neighbour, and a member would build a second group
  *   and drop the original tabs. Nothing is remembered, so a pane the user dragged to another side is found where it
  *   IS.
- * - `DockPanelManager::addDockPanel()` asks BEFORE the pane exists, because `createPane()` takes the answer, and
+ * - `DockPanelManager::addPanel()` asks BEFORE the pane exists, because `createPane()` takes the answer, and
  *   `dockIntoGroup()` asks when a pane returns to the tree. Both get the same rule, so a window rebuilt panel by
  *   panel rebuilds the groups it started with.
  * - A side with nothing on it - or a value that is not one side - answers a side slot with no neighbour, the position
@@ -81,7 +99,7 @@ struct DockSlot
  * @param exclude Pane to leave out of the search (the one being placed), or nullptr.
  * @return The position and neighbour to place with.
  */
-DockSlot slotFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude);
+DockPlacement dockPlacementFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude);
 
 /**
  * @brief Shows a pane that was created or placed in the dock tree.
@@ -100,9 +118,9 @@ void revealPane(DockingPaneContainer* pane);
  * @brief Places a pane on its side - the group that side holds, or alone - and shows it.
  *
  * @details
- * - THE ONE RETURN RECIPE. `DockPanel::restore()` and `DockPanel::setFloating(false)` both mean "this pane belongs
- *   on its side again" and have to answer with the same rule; a caller that paired `slotFor()` with `dockPane()`
- *   itself would be a second copy that can drift.
+ * - THE ONE RETURN RECIPE. `DockPanel::expand()` and `DockPanel::setFloating(false)` both mean "this pane belongs
+ *   on its side again" and have to answer with the same rule; a caller that paired `dockPlacementFor()` with
+ *   `dockPane()` itself would be a second copy that can drift.
  *
  * @param manager Docking manager to dock into.
  * @param pane    Pane to place; it must not be in the dock tree (a collapsed or floating pane).

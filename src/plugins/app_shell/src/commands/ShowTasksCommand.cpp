@@ -27,11 +27,11 @@ vn::async::Task<vn::appfw::CommandResult> ShowTasksCommand::execute(vn::appfw::C
     // The dock id is the panel's identity: a second invocation restores the one that exists rather than creating a
     // duplicate (DockPanelManager refuses a duplicate id, and a refused dock is not what the user asked for).
     if (auto* existing = docks->findById(u8"vine.dock.tasks"); existing != nullptr) {
-        existing->restore();
+        existing->expand();
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
     }
 
-    auto* dock = docks->createDockPanel(u8"vine.dock.tasks", vn::appfw::translate("app_shell", "Tasks"), nullptr,
+    auto* dock = docks->createPanel(u8"vine.dock.tasks", vn::appfw::translate("app_shell", "Tasks"), nullptr,
                                         vn::appfw::gui::DockAreas::Bottom);
     if (dock == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,

@@ -184,7 +184,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Requirements** (R6): the panel shows "open only / creatable" truthfully and pretends nothing.
 - **Acceptance** (T6): `DocumentManagerDialogTest`.
 - **Caveat** (N6): a dock panel is a live instance the plugin registers with the window's `DockPanelManager`
-  (`createDockPanel` / `addDockPanel`, keyed by its id); there is no document-type → panel declaration, so the panel
+  (`createPanel` / `addPanel`, keyed by its id); there is no document-type → panel declaration, so the panel
   follows the current document itself.
 
 ### 3.1.7 F7 Content document

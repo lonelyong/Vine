@@ -115,20 +115,20 @@ DockAreas dockAreaFor(DockingPaneManager::DockPosition position)
     }
 }
 
-bool isSingleDockSide(DockAreas area)
+bool isOneDockSide(DockAreas area)
 {
     // A position that is not a side is what the mapping answers for None and for a multi-side value, so the check and
     // the translation cannot disagree about which values name a side.
     return dockPositionFor(area, DockingPaneManager::dockFloat) != DockingPaneManager::dockFloat;
 }
 
-DockSlot slotFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude)
+DockPlacement dockPlacementFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude)
 {
-    DockSlot slot;
-    slot.neighbour = tabNeighbourFor(manager, area, exclude);
-    slot.position  = slot.neighbour != nullptr ? DockingPaneManager::dockTab
-                                               : dockPositionFor(area, DockingPaneManager::dockRight);
-    return slot;
+    DockPlacement placement;
+    placement.neighbour = tabNeighbourFor(manager, area, exclude);
+    placement.position  = placement.neighbour != nullptr ? DockingPaneManager::dockTab
+                                                         : dockPositionFor(area, DockingPaneManager::dockRight);
+    return placement;
 }
 
 void revealPane(DockingPaneContainer* pane)
@@ -146,8 +146,8 @@ void dockIntoGroup(DockingPaneManager& manager, DockingPaneContainer* pane, Dock
         return;
     }
 
-    const DockSlot slot = slotFor(manager, area, pane);
-    manager.dockPane(pane, slot.position, slot.neighbour);
+    const DockPlacement placement = dockPlacementFor(manager, area, pane);
+    manager.dockPane(pane, placement.position, placement.neighbour);
     revealPane(pane);
 }
 

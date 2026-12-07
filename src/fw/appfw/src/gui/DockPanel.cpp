@@ -42,7 +42,7 @@ struct DockPanel::Impl : public ControlData {
     String       id;
     UIElement*   content  = nullptr;
     bool         attached = false; ///< Set by attach(); the id can no longer change after this.
-    /// The side the pane was on when it left the dock tree, and where restore() docks it back. It belongs to the
+    /// The side the pane was on when it left the dock tree, and where expand() docks it back. It belongs to the
     /// panel, not to the widget: it describes the panel and outlives every state change.
     DockAreas home_area = DockAreas::None;
 };
@@ -155,7 +155,7 @@ void DockPanel::setContent(UIElement* c)
 
     auto* pane = impl<Pane>();
     if (pane == nullptr) {
-        dptr()->content = c; // registered later: addDockPanel() hands it to the pane
+        dptr()->content = c; // registered later: addPanel() hands it to the pane
         return;
     }
 
@@ -282,10 +282,10 @@ bool DockPanel::isOnScreen() const
     }
 }
 
-void DockPanel::announceVisibility()
+void DockPanel::announceOnScreen()
 {
     EventArgs args;
-    visibilityChanged.trigger(*this, args);
+    onScreenChanged.trigger(*this, args);
 }
 
 DockAreas DockPanel::liveSide() const
@@ -318,7 +318,7 @@ DockAreas DockPanel::dockArea() const
         return live != DockAreas::None ? live : dptr()->home_area;
     }
     default:
-        // Collapsed (or pinned): it occupies no side, but it still HAS one - restore() docks it back there, so the
+        // Collapsed (or pinned): it occupies no side, but it still HAS one - expand() docks it back there, so the
         // answer names where it will return instead of None, a fact isOnScreen() already carries.
         return dptr()->home_area;
     }
@@ -365,7 +365,7 @@ void DockPanel::setFloating(bool floating)
         }
     }
 
-    announceVisibility();
+    announceOnScreen();
 }
 
 void DockPanel::pin()
@@ -382,7 +382,7 @@ void DockPanel::pin()
         return;
     }
 
-    // Keep the side for later: dockArea() answers from it while the pane is pinned, and restore() needs it.
+    // Keep the side for later: dockArea() answers from it while the pane is pinned, and expand() needs it.
     rememberSide();
 
     // Real auto-hide: pull the pane out of the dock tree and create the strip button (same path as the title-bar pin
@@ -391,7 +391,7 @@ void DockPanel::pin()
         manager->hidePane(pane);
     }
 
-    announceVisibility();
+    announceOnScreen();
 }
 
 void DockPanel::unpin()
@@ -407,7 +407,7 @@ void DockPanel::unpin()
         }
     }
 
-    announceVisibility();
+    announceOnScreen();
 }
 
 void DockPanel::collapse()
@@ -422,7 +422,7 @@ void DockPanel::collapse()
     }
 
     if (auto* manager = pane->dockingManager()) {
-        // Remember the side while the pane is still in the dock tree, so restore() docks it back there.
+        // Remember the side while the pane is still in the dock tree, so expand() docks it back there.
         rememberSide();
 
         // closePane() takes the pane out of the tree: a docked pane is detached from its splitter, a floating one
@@ -439,10 +439,10 @@ void DockPanel::collapse()
         pane->hide();
     }
 
-    announceVisibility();
+    announceOnScreen();
 }
 
-void DockPanel::restore()
+void DockPanel::expand()
 {
     auto* pane = impl<Pane>();
     if (pane == nullptr || pane->state() != DockingPaneBase::Hidden) {
@@ -455,14 +455,14 @@ void DockPanel::restore()
     }
 
     // Dock back to the side it came from, rejoining the tab group that side holds now: the same rule and the same
-    // function addDockPanel() uses, so a window restored panel by panel rebuilds the group it started with instead of
+    // function addPanel() uses, so a window rebuilt panel by panel rebuilds the group it started with instead of
     // a stack of narrow splits. (The library's showPane(Hidden) would float the pane at an arbitrary position.)
     dockIntoGroup(*manager, pane, dptr()->home_area);
 
-    announceVisibility();
+    announceOnScreen();
 }
 
-void DockPanel::toggleVisibility()
+void DockPanel::toggleOnScreen()
 {
     if (isPinned()) {
         unpin();
@@ -471,7 +471,7 @@ void DockPanel::toggleVisibility()
         collapse();
     }
     else {
-        restore();
+        expand();
     }
 }
 

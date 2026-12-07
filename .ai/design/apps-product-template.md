@@ -238,7 +238,7 @@ src/apps/<id>/
 | Document type | type id (`model`), with its creation declaration | `DocumentManager::registerType` | every host | process lifetime |
 | Opener | payload type, then priority | `DocumentManager::registerOpener<T>` | every host | process lifetime |
 | View | document type id | `DocumentViewRegistry::registerView` | a GUI host that declares `Render` | process lifetime |
-| Dock panel | panel id (`<product>.dock.<name>`) | `DockPanelManager::createDockPanel` / `addDockPanel` on the window (a duplicate id, a missing window or an area that is not one side is refused) | `Widgets` | `removeDockPanel` (a closing panel may veto), otherwise the window |
+| Dock panel | panel id (`<product>.dock.<name>`) | `DockPanelManager::createPanel` / `addPanel` on the window (a duplicate id, a missing window or an area that is not one side is refused) | `Widgets` | `removePanel` (a closing panel may veto), otherwise the window |
 | Ribbon tab | tab id (`<product>.tab.<name>`) | `RibbonBar` placement by id and role | `Widgets` | process lifetime |
 | Backstage page | role + provider id (`<product>`) | `Backstage::addPage` / `addItem` | `Widgets` | `removePages(provider)` at unload |
 | Settings | item key | `ConfigRegistry::addItem` | every host | `removeItemsForPlugin(owner)` |

@@ -1152,31 +1152,31 @@ class GuiTest : public ::testing::Test {
         panelLeft->setTitle(u8"Project");
         panelLeft->setId(u8"dock_project");
         panelLeft->setFeatures(guifw::DockFeatures::None);
-        mgr->addDockPanel(panelLeft, guifw::DockAreas::Left);
+        mgr->addPanel(panelLeft, guifw::DockAreas::Left);
 
         panelRight = new guifw::DockPanel();
         panelRight->setTitle(u8"Properties");
         panelRight->setId(u8"dock_properties");
         panelRight->setFeatures(guifw::DockFeatures::Closable);
-        mgr->addDockPanel(panelRight, guifw::DockAreas::Right);
+        mgr->addPanel(panelRight, guifw::DockAreas::Right);
 
         panelBottom = new guifw::DockPanel();
         panelBottom->setTitle(u8"Output");
         panelBottom->setId(u8"dock_output");
         panelBottom->setFeatures(guifw::DockFeatures::Closable);
-        mgr->addDockPanel(panelBottom, guifw::DockAreas::Bottom);
+        mgr->addPanel(panelBottom, guifw::DockAreas::Bottom);
 
         panelTop = new guifw::DockPanel();
         panelTop->setTitle(u8"Toolbox");
         panelTop->setId(u8"dock_toolbox");
         panelTop->setFeatures(guifw::DockFeatures::All);
-        mgr->addDockPanel(panelTop, guifw::DockAreas::Top);
+        mgr->addPanel(panelTop, guifw::DockAreas::Top);
 
         panelBottom2 = new guifw::DockPanel();
         panelBottom2->setTitle(u8"Log");
         panelBottom2->setId(u8"dock_log");
         panelBottom2->setFeatures(guifw::DockFeatures::None);
-        mgr->addDockPanel(panelBottom2, guifw::DockAreas::Bottom);
+        mgr->addPanel(panelBottom2, guifw::DockAreas::Bottom);
 
         QCoreApplication::processEvents();
     }
@@ -4594,7 +4594,7 @@ TEST(DockPanelLifetimeTest, TheWrapperDiesWithItsPane)
 
         auto* panel = new CountingDockPanel();
         panel->setId(u8"test.dock.counting");
-        ASSERT_TRUE(mgr->addDockPanel(panel, guifw::DockAreas::Left));
+        ASSERT_TRUE(mgr->addPanel(panel, guifw::DockAreas::Left));
         EXPECT_EQ(mgr->findById(u8"test.dock.counting"), panel);
     }
     EXPECT_EQ(CountingDockPanel::destroyed, 1);
@@ -4612,10 +4612,10 @@ TEST(DockPanelLifetimeTest, RemoveAsksToCloseWhateverTheState)
 
     auto* panel = new VetoingDockPanel();
     panel->setId(u8"test.dock.remove.veto");
-    ASSERT_TRUE(mgr->addDockPanel(panel, guifw::DockAreas::Left));
+    ASSERT_TRUE(mgr->addPanel(panel, guifw::DockAreas::Left));
     ASSERT_TRUE(panel->isDocked()) << "独占侧面的面板是停靠状态，不是页签";
 
-    mgr->removeDockPanel(panel);
+    mgr->removePanel(panel);
 
     EXPECT_EQ(panel->close_requests, 1) << "停靠中的面板也要被问";
     EXPECT_EQ(mgr->count(), 1);
@@ -4630,11 +4630,11 @@ TEST_F(GuiTest, DockPanel_DuplicateIdIsRefused)
 
     auto* first = new guifw::DockPanel();
     first->setId(u8"test.dock.first");
-    ASSERT_TRUE(mgr->addDockPanel(first, guifw::DockAreas::Left));
+    ASSERT_TRUE(mgr->addPanel(first, guifw::DockAreas::Left));
 
     auto* second = new guifw::DockPanel();
     second->setId(u8"test.dock.first");
-    EXPECT_FALSE(mgr->addDockPanel(second, guifw::DockAreas::Right)) << "one identity, one panel";
+    EXPECT_FALSE(mgr->addPanel(second, guifw::DockAreas::Right)) << "one identity, one panel";
     delete second; // refused: ownership never moved
 
     // The id is fixed at registration: a later change is refused instead of splitting the identity from the lookup key.
@@ -4648,10 +4648,10 @@ TEST_F(GuiTest, DockPanel_IsRefusedWithoutAWindow)
     guifw::DockPanelManager standalone;
 
     auto* panel = new guifw::DockPanel();
-    EXPECT_FALSE(standalone.addDockPanel(panel, guifw::DockAreas::Left));
+    EXPECT_FALSE(standalone.addPanel(panel, guifw::DockAreas::Left));
     delete panel;
 
-    EXPECT_EQ(standalone.createDockPanel(u8"test.dock.nowhere", u8"Nowhere", nullptr, guifw::DockAreas::Left), nullptr);
+    EXPECT_EQ(standalone.createPanel(u8"test.dock.nowhere", u8"Nowhere", nullptr, guifw::DockAreas::Left), nullptr);
 }
 
 TEST_F(GuiTest, DockPanel_AreaMustBeExactlyOneSide)
@@ -4660,17 +4660,17 @@ TEST_F(GuiTest, DockPanel_AreaMustBeExactlyOneSide)
     ASSERT_NE(mgr, nullptr);
 
     auto* none = new guifw::DockPanel();
-    EXPECT_FALSE(mgr->addDockPanel(none, guifw::DockAreas::None));
+    EXPECT_FALSE(mgr->addPanel(none, guifw::DockAreas::None));
     delete none;
 
     auto* multi = new guifw::DockPanel();
-    EXPECT_FALSE(mgr->addDockPanel(multi, guifw::DockAreas::Left | guifw::DockAreas::Right));
+    EXPECT_FALSE(mgr->addPanel(multi, guifw::DockAreas::Left | guifw::DockAreas::Right));
     delete multi;
 
-    EXPECT_EQ(mgr->createDockPanel(u8"test.dock.none", u8"None", nullptr, guifw::DockAreas::None), nullptr);
+    EXPECT_EQ(mgr->createPanel(u8"test.dock.none", u8"None", nullptr, guifw::DockAreas::None), nullptr);
 }
 
-TEST_F(GuiTest, DockPanel_CollapseRestore)
+TEST_F(GuiTest, DockPanel_CollapseExpand)
 {
     auto* p = panelLeft;
     EXPECT_FALSE(p->isCollapsed());
@@ -4682,7 +4682,7 @@ TEST_F(GuiTest, DockPanel_CollapseRestore)
     QCoreApplication::processEvents();
     EXPECT_TRUE(p->isCollapsed());
 
-    p->restore();
+    p->expand();
     QCoreApplication::processEvents();
     EXPECT_FALSE(p->isCollapsed());
     EXPECT_EQ(p->dockArea(), guifw::DockAreas::Left); // 恢复到原区域
@@ -4699,7 +4699,7 @@ TEST_F(GuiTest, DockPanel_ASecondPanelOnASideJoinsTheTabGroup)
 }
 
 // 关闭是隐藏：面板保留身份、内容和侧别，restore 把它放回同侧的页签组。
-TEST_F(GuiTest, DockPanel_ClosingHidesItAndRestoreRejoinsTheGroup)
+TEST_F(GuiTest, DockPanel_ClosingHidesItAndExpandRejoinsTheGroup)
 {
     panelBottom->collapse();
     panelBottom2->collapse();
@@ -4708,12 +4708,12 @@ TEST_F(GuiTest, DockPanel_ClosingHidesItAndRestoreRejoinsTheGroup)
     EXPECT_FALSE(panelBottom->isOnScreen());
 
     // 第一块回来时同侧已经没有别的面板：它独占那一侧。
-    panelBottom->restore();
+    panelBottom->expand();
     EXPECT_FALSE(panelBottom->isCollapsed());
     EXPECT_FALSE(panelBottom->isTabbed());
 
     // 第二块回来时第一块就在原侧：它重新成为页签，而不是再加一层分割。
-    panelBottom2->restore();
+    panelBottom2->expand();
     EXPECT_TRUE(panelBottom2->isTabbed()) << "恢复的面板回到同侧的页签组";
     EXPECT_EQ(panelBottom2->dockArea(), guifw::DockAreas::Bottom);
     EXPECT_TRUE(panelBottom2->isOnScreen());
@@ -4729,19 +4729,19 @@ TEST_F(GuiTest, DockPanel_TheCloseButtonHidesThePanel)
     EXPECT_TRUE(panelRight->isCollapsed());
     EXPECT_EQ(panelRight->dockArea(), guifw::DockAreas::Right) << "侧别记着，才能恢复";
 
-    panelRight->restore();
+    panelRight->expand();
     EXPECT_FALSE(panelRight->isCollapsed());
 }
 
 // 可见性变化在面板改变自己时广播出去（View 切换靠它跟随，不轮询）。
-TEST_F(GuiTest, DockPanel_VisibilityChangedFollowsThePanel)
+TEST_F(GuiTest, DockPanel_OnScreenChangedFollowsThePanel)
 {
     int fired = 0;
-    auto connection = panelLeft->visibilityChanged.connect(
+    auto connection = panelLeft->onScreenChanged.connect(
       [&fired](guifw::DockPanel&, vn::EventArgs&) { ++fired; });
 
     panelLeft->collapse();
-    panelLeft->restore();
+    panelLeft->expand();
     panelLeft->pin();
     panelLeft->unpin();
 
@@ -4783,12 +4783,12 @@ TEST_F(GuiTest, DockPanel_AFrameworkCommandIsNotACloseRequest)
     auto* first = new CountingClosePanel();
     first->setId(u8"test.dock.request.first");
     first->setTitle(u8"First");
-    ASSERT_TRUE(mgr->addDockPanel(first, guifw::DockAreas::Bottom));
+    ASSERT_TRUE(mgr->addPanel(first, guifw::DockAreas::Bottom));
 
     auto* second = new CountingClosePanel();
     second->setId(u8"test.dock.request.second");
     second->setTitle(u8"Second");
-    ASSERT_TRUE(mgr->addDockPanel(second, guifw::DockAreas::Bottom));
+    ASSERT_TRUE(mgr->addPanel(second, guifw::DockAreas::Bottom));
     ASSERT_TRUE(second->isTabbed()) << "同侧第二块加入第一块的页签组";
 
     // 把页签拖出成浮窗：库只能通过页签组的关闭路径做到，但那不是一次关闭请求。
@@ -4801,7 +4801,7 @@ TEST_F(GuiTest, DockPanel_AFrameworkCommandIsNotACloseRequest)
     EXPECT_TRUE(second->isCollapsed());
     EXPECT_EQ(second->close_requests, 0) << "折叠是命令，不是请求";
 
-    second->restore();
+    second->expand();
     ASSERT_TRUE(second->isTabbed());
 
     // 面板自己的关闭按钮才是请求，且只问一次。
@@ -4813,18 +4813,18 @@ TEST_F(GuiTest, DockPanel_AFrameworkCommandIsNotACloseRequest)
 }
 
 // 切换规则属于面板：三种存在各有唯一答案，菜单项/快捷键/复选框调的是同一个函数。
-TEST_F(GuiTest, DockPanel_ToggleVisibilityIsThePanelsOwnRule)
+TEST_F(GuiTest, DockPanel_ToggleOnScreenIsThePanelsOwnRule)
 {
     auto* p = panelLeft;
     EXPECT_EQ(p->state(), guifw::DockPanelState::Docked);
     EXPECT_TRUE(p->isDocked());
     ASSERT_TRUE(p->isOnScreen());
 
-    p->toggleVisibility();
+    p->toggleOnScreen();
     EXPECT_EQ(p->state(), guifw::DockPanelState::Collapsed);
     EXPECT_TRUE(p->isCollapsed());
 
-    p->toggleVisibility();
+    p->toggleOnScreen();
     EXPECT_EQ(p->state(), guifw::DockPanelState::Docked);
     EXPECT_EQ(p->dockArea(), guifw::DockAreas::Left);
 
@@ -4832,7 +4832,7 @@ TEST_F(GuiTest, DockPanel_ToggleVisibilityIsThePanelsOwnRule)
     QCoreApplication::processEvents();
     ASSERT_EQ(p->state(), guifw::DockPanelState::Pinned);
 
-    p->toggleVisibility();
+    p->toggleOnScreen();
     EXPECT_FALSE(p->isPinned());
     EXPECT_TRUE(p->isOnScreen());
 }
@@ -4872,7 +4872,7 @@ TEST_F(GuiTest, DockPanel_FeaturesReachThePane)
     }
 
     // A panel that states nothing keeps the pane's own default: closable.
-    auto* fresh = wnd->dockPanelManager()->createDockPanel(u8"test.dock.features", u8"Fresh", nullptr, guifw::DockAreas::Left);
+    auto* fresh = wnd->dockPanelManager()->createPanel(u8"test.dock.features", u8"Fresh", nullptr, guifw::DockAreas::Left);
     ASSERT_NE(fresh, nullptr);
     EXPECT_EQ(fresh->features(), guifw::DockFeatures::All) << "默认与窗格一致";
     EXPECT_TRUE(fresh->impl<DockingPaneContainer>()->isClosable());
@@ -4884,7 +4884,7 @@ TEST_F(GuiTest, DockPanel_ContentCanBeReplacedAfterRegistration)
     auto* mgr = wnd->dockPanelManager();
 
     // 底部已有面板，所以新建的这块是页签成员——也正是 setContent() 的难例。
-    auto* dock = mgr->createDockPanel(u8"test.dock.late", u8"Late", nullptr, guifw::DockAreas::Bottom);
+    auto* dock = mgr->createPanel(u8"test.dock.late", u8"Late", nullptr, guifw::DockAreas::Bottom);
     ASSERT_NE(dock, nullptr);
     ASSERT_TRUE(dock->isTabbed());
 
@@ -4989,7 +4989,7 @@ TEST_F(GuiTest, DockPanelManager_RemoveDockPanel)
     auto* mgr = wnd->dockPanelManager();
     ASSERT_EQ(mgr->count(), 5);
     // 关掉一个可关闭面板：包装对象与容器一起销毁，管理器里不留残余。
-    mgr->removeDockPanel(panelBottom);
+    mgr->removePanel(panelBottom);
     QCoreApplication::processEvents();
     EXPECT_EQ(mgr->count(), 4);
     EXPECT_EQ(mgr->findById(u8"dock_output"), nullptr);

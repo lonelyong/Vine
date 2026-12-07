@@ -69,7 +69,7 @@ vn::appfw::gui::DockPanel* installPanel(vn::appfw::gui::DockPanelManager& docks,
 {
     auto* panel = new Panel();
     vn::appfw::gui::DockPanel* docked =
-      docks.createDockPanel(id, title, panel, vn::appfw::gui::DockAreas::Right);
+      docks.createPanel(id, title, panel, vn::appfw::gui::DockAreas::Right);
     if (docked == nullptr) {
         delete panel;
         VN_LOGW("robotstudio: the '{}' panel was not installed (its id is taken, or the window has no dock area)",

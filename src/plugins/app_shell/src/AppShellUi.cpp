@@ -253,7 +253,7 @@ raw_ptr<vn::appfw::gui::ConsolePanel> installAppShellConsole(vn::appfw::gui::Mai
     // THE ID IS CLAIMED BY THE CALL THAT REGISTERS THE PANEL: `DockPanel::setId` refuses a different value after
     // registration, so the id overload is the one spelling of "this dock is dock_console". No content yet - a refused
     // dock costs nothing.
-    auto* console_dock = manager->createDockPanel(u8"dock_console", vn::appfw::translate("app_shell", "Console"), nullptr, vn::appfw::gui::DockAreas::Bottom);
+    auto* console_dock = manager->createPanel(u8"dock_console", vn::appfw::translate("app_shell", "Console"), nullptr, vn::appfw::gui::DockAreas::Bottom);
     if (console_dock == nullptr) {
         VN_LOGW("app_shell: the console dock was refused (the id is taken, or the bottom area is invalid)");
         return nullptr;

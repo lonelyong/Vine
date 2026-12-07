@@ -469,7 +469,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `geometryFromShape` | one `models::Shape` -> one `graphics::Geometry` | `src/viz/graphics/sdk/vine/graphics/Geometry.hpp` |
 | `sceneFromModel` | the model-to-scene walk whose leaf table is the shape RobotSceneBuild copies for workcells | `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp` |
 | `DocumentViewRegistry` | one view factory per document type id | `appfw-render-view.md` |
-| `DockPanelManager` | the panel registry: `createDockPanel` with a product-prefixed id | `appfw-app-hosts.md` |
+| `DockPanelManager` | the panel registry: `createPanel` with a product-prefixed id | `appfw-app-hosts.md` |
 
 ### 4.2 The product's own surface (planned)
 
@@ -806,9 +806,9 @@ panel stop walking the docking layout themselves; a panel then asks the host the
 Batch 14 is landed: the window opens with its panels hidden, and they can come back (`2.26`, `F23`). The framework
 stopped creating a pane floating and docking it afterwards - the layout library's tab group adopts only a pane's client
 widget, so the container (a tool window) stayed outside the dock tree and a window of docked panels started as a stack
-of floating boxes; `addDockPanel()` now decides the position and the neighbour before the pane exists. On top of that
-one rule, closing a panel HIDES it (`collapse()`, keeping identity, content and side) and `restore()` docks it back into
-its side's tab group, `isOnScreen()` / `dockArea()` / `visibilityChanged` state the pane's visibility, and
+of floating boxes; `addPanel()` now decides the position and the neighbour before the pane exists. On top of that
+one rule, closing a panel HIDES it (`collapse()`, keeping identity, content and side) and `expand()` docks it back into
+its side's tab group, `isOnScreen()` / `dockArea()` / `onScreenChanged` state the pane's visibility, and
 `DockPanelToggles` is the one toggle-per-panel surface (`appfw-dock-panels.md`). This product docks its six panels and
 collapses them all, and the Robot tab's Panels group is the way back.
 

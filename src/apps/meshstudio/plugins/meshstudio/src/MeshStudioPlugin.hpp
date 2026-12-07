@@ -40,7 +40,7 @@ namespace meshstudio
  * 随参考后端一起退役），服务不了的那一次 attach 仍**以理由失败**（`RenderControl` 进 `Failed` 并给出
  * `failureReason()`），不是把异常丢进事件循环。
  *
- * 面板和其它贡献一样是注册：load() 把面板交给窗口的 DockPanelManager（createDockPanel，id = meshstudio.dock.*），
+ * 面板和其它贡献一样是注册：load() 把面板交给窗口的 DockPanelManager（createPanel，id = meshstudio.dock.*），
  * 管理器拥有它并按 id 查找；何时创建由产品自己决定（能力守卫之后），不是缺一张注册表。
  */
 class MeshStudioPlugin : public vn::appfw::Plugin {

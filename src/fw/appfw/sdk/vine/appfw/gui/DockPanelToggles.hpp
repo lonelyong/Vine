@@ -21,10 +21,10 @@ class RibbonGroup;
  * - THIS IS THE SURFACE A HIDDEN PANEL NEEDS. Closing a panel hides it (`DockPanel::onClosing()`), so a window that
  *   starts with its panels hidden - or lets the user close one - owes the user a way back. The toggle is that way.
  * - The rule is the PANEL's, not this object's: checked means the panel is on screen, and a click is
- *   `DockPanel::toggleVisibility()` - collapse when showing, restore when collapsed, unpin when auto-hidden. A menu
+ *   `DockPanel::toggleOnScreen()` - collapse when showing, expand when collapsed, unpin when auto-hidden. A menu
  *   item or a shortcut that shows a panel calls the same function, so the three answers cannot be stated twice.
  * - The buttons follow the panes both ways: a panel hidden by its own close button unchecks its toggle, because the
- *   object subscribes to `DockPanel::visibilityChanged` instead of polling, and that subscription is the one owner of
+ *   object subscribes to `DockPanel::onScreenChanged` instead of polling, and that subscription is the one owner of
  *   the check state.
  * - The group and its buttons belong to the ribbon (and so to the window); this object only adds them and keeps the
  *   subscriptions. It must outlive them, which is the window's lifetime for a plugin that keeps it as a member, or the
@@ -33,7 +33,7 @@ class RibbonGroup;
  * @note The panel's title is the button's label: a panel that renames itself after this call does not rename its button.
  *
  * @warning The panels must outlive this object, and one must not be destroyed while its toggle exists
- *   (`DockPanelManager::removeDockPanel()` on a panel offered here leaves the button naming a dead panel). Remove the
+ *   (`DockPanelManager::removePanel()` on a panel offered here leaves the button naming a dead panel). Remove the
  *   panel only after the group - and with it the button - is gone.
  */
 class VN_APPFW_API DockPanelToggles final {
@@ -71,7 +71,7 @@ class VN_APPFW_API DockPanelToggles final {
 
   private:
     std::vector<RibbonButton*> buttons_;
-    std::vector<Connection>    visibility_;
+    std::vector<Connection>    on_screen_;
 };
 
 VN_APPFWGUI_NS_END
