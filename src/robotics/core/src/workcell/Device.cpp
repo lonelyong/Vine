@@ -22,6 +22,19 @@ const DeviceMetadata& Device::metadata() const
     return owned_data_ ? owned_data_->metadata : s_empty;
 }
 
+const DeviceData::AdditionalParameters& Device::additionalParameters() const
+{
+    static const DeviceData::AdditionalParameters s_empty;
+    return owned_data_ ? owned_data_->additional_parameters : s_empty;
+}
+
+void Device::setAdditionalParameters(const DeviceData::AdditionalParameters& parameters)
+{
+    if (DeviceData* const data = editableData()) {
+        data->additional_parameters = parameters;
+    }
+}
+
 void Device::init(std::unique_ptr<DeviceData> data)
 {
     initDevice(std::move(data));
@@ -230,6 +243,7 @@ void DeviceData::copyBaseFrom(const DeviceData& other)
     metadata  = other.metadata;
     kind      = other.kind;
     materials = other.materials;
+    additional_parameters = other.additional_parameters;
 
     // Deep-copy the links and build the old -> new map.
     std::unordered_map<const Link*, Link*> link_map;

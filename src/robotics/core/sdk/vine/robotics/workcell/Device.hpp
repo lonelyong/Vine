@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -107,12 +108,17 @@ struct VN_ROBOTICS_CORE_API DeviceMaterial {
  * per build()). Owns links and joints with unique ownership.
  */
 struct VN_ROBOTICS_CORE_API DeviceData {
+    /// Flat string key/value pairs a definition carries beyond its geometry (misc / attachment data).
+    using AdditionalParameters = std::map<vn::String, vn::String>;
+
     DeviceMetadata metadata;
     DeviceKind     kind{ DeviceKind::Other };
     /// Named material library; visuals reference these by name.
     std::vector<DeviceMaterial>         materials;
     std::vector<std::unique_ptr<Link>>  links;
     std::vector<std::unique_ptr<Joint>> joints;
+    /// Misc / attachment data a tool or a customer stores with the device; it is not geometry and never affects posing.
+    AdditionalParameters additional_parameters;
 
     DeviceData()                                 = default;
     // Sole ownership, not copyable; the virtual destructor destroys a derived definition data through the base.
@@ -131,6 +137,29 @@ struct VN_ROBOTICS_CORE_API DeviceData {
      * @return A new definition data object of the same type.
      */
     virtual std::unique_ptr<DeviceData> clone() const;
+
+    /**
+     * @brief Moves every common field of another definition into this one.
+     *
+     * @details
+     * - The wrap path every device kind needs (`MotionDevice::asMotionData`, `Scanner::asScannerData`) turns a plain
+     *   `DeviceData` into its own derived definition; that transfer is ONE list of fields, stated here, so a field added
+     *   to `DeviceData` reaches every kind without each wrap path being edited - and without one of them silently
+     *   dropping the material library or the misc parameters (`G1`, `G5`).
+     * - Nothing is copied: the links and joints keep their pointer identity, so a wrap does not invalidate a caller's
+     *   raw pointer into the definition.
+     *
+     * @param other The definition to move from; it is left empty.
+     */
+    void takeBaseFrom(DeviceData&& other) noexcept
+    {
+        metadata              = std::move(other.metadata);
+        kind                  = other.kind;
+        materials             = std::move(other.materials);
+        links                 = std::move(other.links);
+        joints                = std::move(other.joints);
+        additional_parameters = std::move(other.additional_parameters);
+    }
 
   protected:
     /**
@@ -241,6 +270,31 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      * @return The metadata, empty when the device is not initialized.
      */
     const DeviceMetadata& metadata() const;
+
+    /**
+     * @brief Returns the flat key/value parameters the definition carries.
+     *
+     * @details
+     * - Misc / attachment data a tool or a customer stores with a device without it becoming geometry: a projection
+     *   radius, a customer code, a vendor field. Posing, drawing and collision never read it (`G13`).
+     * - The map belongs to the definition (`DeviceData`), so it clones with the device and travels with its file; a
+     *   device that is not initialized answers an empty map.
+     *
+     * @return The parameters.
+     */
+    const DeviceData::AdditionalParameters& additionalParameters() const;
+
+    /**
+     * @brief Replaces the flat key/value parameters.
+     *
+     * @details
+     * - Only the misc keys change: links, joints, materials and the frame tree are untouched, so no re-init is needed
+     *   and every pose the device answers stays the same.
+     * - The values live in the definition data, which is what `additionalParameters()` reads back (`G14`).
+     *
+     * @param parameters The new parameters; an empty map removes them.
+     */
+    void setAdditionalParameters(const DeviceData::AdditionalParameters& parameters);
 
     /**
      * @brief Checks whether the device is fully configured and usable.
@@ -410,6 +464,23 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
     void setDeviceKind(DeviceKind kind)
     {
         device_kind_ = kind;
+    }
+
+    /**
+     * @brief Returns the definition data for a content edit.
+     *
+     * @details
+     * - The DEVICE OWNS the data, so editing a field through the pointer it owns does not cast away the constness of a
+     *   const object; this accessor states that intent once instead of at each edit site. `data()` stays the read path,
+     *   and a caller that only reads uses it (`G4`).
+     * - The structure of the definition is not editable this way: a link, a joint or a part is added or removed by
+     *   building new data and calling `init()`, because the device's views and frame tree derive from it.
+     *
+     * @return The definition data, or null when the device is not initialized.
+     */
+    [[nodiscard]] DeviceData* editableData() const
+    {
+        return owned_data_.get();
     }
 
   private:

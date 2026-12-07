@@ -8,6 +8,7 @@
 #include <vine/robotics/io/XmlIOBase.hpp>
 #include <vine/robotics/io/robot_io_global.hpp>
 #include <vine/robotics/workcell/Device.hpp>
+#include <vine/robotics/workcell/Scanner.hpp>
 
 namespace tinyxml2
 {
@@ -171,6 +172,86 @@ class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
      * @param xe_device The element to fill.
      */
     void exportDeviceInternal(ExportContext& ctx, const workcell::Device& dev, tinyxml2::XMLElement* xe_device);
+
+    /**
+     * @brief Parses a scanner's parts and its measurement volume.
+     *
+     * @details
+     * - Reads every `<camera>` and `<projector>`, then the one `<measurement_parameters>`. An element written before
+     *   resolution and clip planes moved out of the intrinsics element is read in that old home, and the earlier
+     *   spelling `focus_x`/`focus_y` is read as `focal_x`/`focal_y`.
+     *
+     * @param ctx Parse context.
+     * @param data Receives the parts and the measurement volume.
+     * @param xe_device The `<device>` element.
+     */
+    void parseScanner(ParseContext& ctx, workcell::ScannerData& data, const tinyxml2::XMLElement* xe_device);
+
+    /**
+     * @brief Parses one `<camera>` or `<projector>` element.
+     *
+     * @param ctx Parse context.
+     * @param device Receives the frame name, resolution, clip planes and both intrinsics.
+     * @param xe The part element.
+     */
+    void parseOpticalDevice(ParseContext& ctx, workcell::Scanner::PinholeDevice& device, const tinyxml2::XMLElement* xe);
+
+    /**
+     * @brief Parses one `<design>` or `<calibrated>` intrinsics element.
+     *
+     * @param intrinsics Receives the pinhole intrinsics.
+     * @param xe The intrinsics element.
+     */
+    void parseOpticalIntrinsics(workcell::Scanner::PinholeIntrinsics& intrinsics, const tinyxml2::XMLElement* xe);
+
+    /**
+     * @brief Parses one view-plane element into the measurement volume.
+     *
+     * @param ctx Parse context.
+     * @param plane Receives the rectangle and its distance.
+     * @param xe_owner The `<measurement_parameters>` element.
+     * @param tag The plane element name (`near_plane`, `best_plane`, `far_plane`).
+     */
+    void parseViewPlane(ParseContext& ctx, workcell::Scanner::MeasurementParameters::ViewPlane& plane,
+                        const tinyxml2::XMLElement* xe_owner, const char* tag);
+
+    /**
+     * @brief Writes a scanner's parts and its measurement volume.
+     *
+     * @param ctx Export context.
+     * @param scanner The scanner.
+     * @param xe_device The `<device>` element to fill.
+     */
+    void exportScanner(ExportContext& ctx, const workcell::Scanner& scanner, tinyxml2::XMLElement* xe_device);
+
+    /**
+     * @brief Writes one `<camera>` or `<projector>` element.
+     *
+     * @param ctx Export context.
+     * @param device The part.
+     * @param xe The element to fill.
+     */
+    void exportOpticalDevice(ExportContext& ctx, const workcell::Scanner::PinholeDevice& device, tinyxml2::XMLElement* xe);
+
+    /**
+     * @brief Writes one `<design>` or `<calibrated>` intrinsics element.
+     *
+     * @param intrinsics The pinhole intrinsics.
+     * @param xe The part element to add the child to.
+     * @param tag The child element name (`design`, `calibrated`).
+     */
+    void exportOpticalIntrinsics(const workcell::Scanner::PinholeIntrinsics& intrinsics, tinyxml2::XMLElement* xe, const char* tag);
+
+    /**
+     * @brief Writes one view-plane element of the measurement volume.
+     *
+     * @param ctx Export context.
+     * @param plane The rectangle and its distance.
+     * @param xe_owner The `<measurement_parameters>` element to add the child to.
+     * @param tag The plane element name.
+     */
+    void exportViewPlane(ExportContext& ctx, const workcell::Scanner::MeasurementParameters::ViewPlane& plane, tinyxml2::XMLElement* xe_owner,
+                         const char* tag);
 };
 
 VN_ROBOTICS_IO_NS_END

@@ -20,16 +20,6 @@ kinematics::Frame* findFrameByName(const SceneObject& object, const String& name
 
 } // namespace
 
-math::Isometry3d Scanner::Camera::designTransform() const
-{
-    return frame ? frame->fixedTransform() : math::Isometry3d{};
-}
-
-math::Isometry3d Scanner::Projector::designTransform() const
-{
-    return frame ? frame->fixedTransform() : math::Isometry3d{};
-}
-
 Scanner::Scanner()
 {
     setDeviceKind(DeviceKind::Scanner);
@@ -57,6 +47,8 @@ std::unique_ptr<DeviceData> ScannerData::clone() const
         p->frame = nullptr;
         out->projectors.push_back(std::move(p));
     }
+    out->measurement_parameters              = measurement_parameters;
+    out->measurement_parameters.origin_frame = nullptr; // rebound by name when the clone is built
     return out;
 }
 
@@ -68,9 +60,7 @@ std::unique_ptr<ScannerData> Scanner::asScannerData(std::unique_ptr<DeviceData> 
     if (!sdata) {
         sdata = std::make_unique<ScannerData>();
         if (raw) {
-            sdata->metadata = std::move(raw->metadata);
-            sdata->links    = std::move(raw->links);
-            sdata->joints   = std::move(raw->joints);
+            sdata->takeBaseFrom(std::move(*raw));
             delete raw;
         }
     }
@@ -111,6 +101,44 @@ void Scanner::initScanner(std::unique_ptr<ScannerData> data)
         if (!proj->frame_name.empty()) {
             proj->frame = findFrameByName(*this, proj->frame_name);
         }
+    }
+    bindMeasurementOrigin();
+}
+
+ScannerData* Scanner::scannerData() const
+{
+    // `initScanner` installed a ScannerData, so the down-cast is the identity; it is checked, because an uninitialized
+    // scanner has no data at all and a future subclass could hand in something else.
+    return dynamic_cast<ScannerData*>(editableData());
+}
+
+const Scanner::MeasurementParameters& Scanner::measurementParameters() const
+{
+    static const MeasurementParameters kEmpty;
+    const auto* const                  sdata = scannerData();
+    return sdata != nullptr ? sdata->measurement_parameters : kEmpty;
+}
+
+void Scanner::setMeasurementParameters(const MeasurementParameters& parameters)
+{
+    auto* const sdata = scannerData();
+    if (sdata == nullptr) {
+        return;
+    }
+    sdata->measurement_parameters = parameters;
+    bindMeasurementOrigin();
+}
+
+void Scanner::bindMeasurementOrigin()
+{
+    auto* const sdata = scannerData();
+    if (sdata == nullptr) {
+        return;
+    }
+    MeasurementParameters& params = sdata->measurement_parameters;
+    params.origin_frame           = nullptr;
+    if (!params.origin_frame_name.empty()) {
+        params.origin_frame = findFrameByName(*this, params.origin_frame_name);
     }
 }
 

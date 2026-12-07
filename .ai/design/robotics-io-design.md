@@ -17,7 +17,7 @@ material libraries, packages inside packages), so the format is the in-house `<d
 ### 1.2 Goals
 
 - `RoboticsIO` as its own module: `XmlIOBase` / `DeviceIO` / `WorkcellIO`.
-- XML covers devices, workcells, materials, shapes, joints/DoF, and a scanner's cameras / projectors.
+- XML covers devices, workcells, materials, shapes, joints/DoF, the device-level misc parameters, and a scanner's optical parts (cameras, projectors) with its one measurement volume.
 - A location is `vn::io::Vfs + a virtual path`; a package is `.vdevpkg` / `.vwspkg` (zip).
 - A mesh is a native bin plus an XML description; a shared mesh is de-duplicated.
 
@@ -69,10 +69,12 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 | --- | --- |
 | `DeviceMetadata` | `<metadata>` (with create/modified time, length_unit, iksolver) |
 | `DeviceData.materials` | a named material library under `<material name>` |
+| `DeviceData.additional_parameters` | `<additional_parameters>` with one `<string name=".." value=".."/>` per entry; an empty map writes no element |
 | `DeviceData.links` | `<link>`（visual + collision） |
 | `Joint` / `DofInfo` | `<joint>` + several `<dof>` |
 | `DeviceKind` | `<device kind>` (Scanner → Scanner, everything else → MotionDevice) |
-| `Scanner::Camera/Projector` | `<camera>` / `<projector>` |
+| `Scanner::Camera` / `Scanner::Projector` | `<camera>` / `<projector>` with `frame`, `width`, `height`, `near`, `far`, and the children `<design>` / `<calibrated>` carrying `focal_x`, `focal_y`, `center_x`, `center_y` |
+| `Scanner::MeasurementParameters` | `<measurement_parameters origin>` with `<near_plane>` / `<best_plane>` / `<far_plane>`, each carrying `width`, `height`, `distance` |
 | `SceneObject` / `RigidObject` | `<obj type>` |
 | `Workcell::name` | `<workcell name>` |
 
@@ -235,6 +237,7 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 | N2 | a location is `Vfs + a virtual path`, not a bare path. |
 | N3 | a device definition is written once; instance differences live in `<obj>` attributes. |
 | N4 | a load failure throws `runtime_error`; a non-fatal problem goes into `msgs`. |
+| N5 | a scanner element written before the part tree still loads: resolution and clip planes are read from the intrinsics element when the part element does not state them, and `focus_x`/`focus_y` are read as the focal lengths. An old projector's field-of-view and depth numbers are not read - they described the measurement volume that `<measurement_parameters>` now carries, and the old block has none. |
 
 ## 6. Caveats and Traps
 
@@ -284,6 +287,8 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 | T5 | shared-mesh de-duplication | same |
 | T6 | BRep not implemented | reported as unsupported |
 | T7 | the triangle-tree cache: a package with a cache round-trips with the tree; no tree writes no cache; a truncated, malformed, wrong-count or non-permutation order is ignored | `PkgIOTest`, `DeviceIOTest.ADamagedTreeCacheIsIgnoredAndAValidOneIsRestored` |
+| T8 | a scanner's parts and measurement volume round-trip; an element written before the part tree still loads | `PkgIOTest.WorkcellPkgRoundTrip`, `WorkcellIOTest.AScannerWrittenBeforeThePartTreeStillLoads` |
+| T9 | a device's misc parameters travel with its definition through a clone, a loose file and a package | `WorkcellTest.AdditionalParametersBelongToTheDefinition`, `WorkcellIOTest.LoadXmlFromFolder`, `PkgIOTest.WorkcellPkgRoundTrip` |
 
 ## 9. Status and Evolution
 

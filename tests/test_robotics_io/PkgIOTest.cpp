@@ -171,13 +171,24 @@ std::unique_ptr<Scanner> makeScanner()
     joint->setDofInfos({ DofInfo{} });
     data->joints.push_back(std::move(joint));
 
-    auto cam                     = std::make_unique<Scanner::Camera>();
-    cam->frame_name              = u8"joint1";
-    cam->design_intrinsics.width = 640.0;
+    auto cam                        = std::make_unique<Scanner::Camera>();
+    cam->frame_name                 = u8"joint1";
+    cam->width                      = 640;
+    cam->height                     = 480;
+    cam->design_intrinsics.focal_x  = 400.0;
+    cam->design_intrinsics.focal_y  = 400.0;
+    cam->design_intrinsics.center_x = 320.0;
+    cam->design_intrinsics.center_y = 240.0;
     data->cameras.push_back(std::move(cam));
+
+    data->measurement_parameters.origin_frame_name   = u8"joint1";
+    data->measurement_parameters.best_plane.width    = 100.0;
+    data->measurement_parameters.best_plane.height   = 80.0;
+    data->measurement_parameters.best_plane.distance = 500.0;
 
     auto scanner = std::make_unique<Scanner>();
     scanner->init(std::move(data));
+    scanner->setAdditionalParameters({ { u8"scan_volume", u8"large" } });
     return scanner;
 }
 
@@ -410,7 +421,14 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
 
     auto* const c = dynamic_cast<Scanner*>(loaded->findObject(u8"cam"));
     ASSERT_NE(c, nullptr);
-    EXPECT_EQ(c->cameras().size(), 1u);
+    ASSERT_EQ(c->cameras().size(), 1u);
+    // A part carries its own resolution and intrinsics, and the measurement volume travels with the definition.
+    EXPECT_EQ(c->cameras()[0]->width, 640);
+    EXPECT_DOUBLE_EQ(c->cameras()[0]->design_intrinsics.focal_x, 400.0);
+    ASSERT_NE(c->measurementParameters().origin_frame, nullptr);
+    EXPECT_EQ(c->measurementParameters().origin_frame->name(), u8"joint1");
+    EXPECT_DOUBLE_EQ(c->measurementParameters().best_plane.distance, 500.0);
+    EXPECT_EQ(c->additionalParameters().at(u8"scan_volume"), u8"large");
 
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);

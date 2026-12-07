@@ -244,6 +244,36 @@ TEST(WorkcellTest, DeviceDataClone)
     EXPECT_EQ(robot.getNumEnds(), 1u);
 }
 
+TEST(WorkcellTest, AdditionalParametersBelongToTheDefinition)
+{
+    auto data = makeRobotData();
+    data->additional_parameters[u8"projection_radius"] = u8"120";
+    data->additional_parameters[u8"customer"]          = u8"ACME";
+
+    // The map is part of the definition, so a clone carries it.
+    const auto clone = data->clone();
+    ASSERT_NE(clone, nullptr);
+    EXPECT_EQ(clone->additional_parameters.at(u8"customer"), u8"ACME");
+    EXPECT_EQ(clone->additional_parameters.size(), 2u);
+
+    MotionDevice robot(u8"robot");
+    robot.init(std::move(data));
+    EXPECT_EQ(robot.additionalParameters().at(u8"projection_radius"), u8"120");
+
+    // Replacing the map touches no geometry: the device stays valid and keeps its ends.
+    robot.setAdditionalParameters({ { u8"only", u8"one" } });
+    ASSERT_EQ(robot.additionalParameters().size(), 1u);
+    EXPECT_EQ(robot.additionalParameters().at(u8"only"), u8"one");
+    EXPECT_TRUE(robot.isValid());
+    EXPECT_EQ(robot.getNumEnds(), 1u);
+
+    // An empty map is a valid answer, and an uninitialized device answers an empty map too.
+    robot.setAdditionalParameters({});
+    EXPECT_TRUE(robot.additionalParameters().empty());
+    const MotionDevice empty(u8"empty");
+    EXPECT_TRUE(empty.additionalParameters().empty());
+}
+
 TEST(WorkcellTest, ReparentAndRename)
 {
     Workcell cell;
@@ -458,7 +488,7 @@ TEST(WorkcellTest, JointDofInfosFromType)
     EXPECT_EQ(fixed.dofInfos().size(), 0u);
 }
 
-TEST(WorkcellTest, ScannerCamerasAndFrameBinding)
+TEST(WorkcellTest, ScannerPartsBindToFramesAndTheMeasurementVolumeIsOne)
 {
     auto data            = std::make_unique<ScannerData>();
     data->metadata.name  = u8"scanner_model";
@@ -467,16 +497,28 @@ TEST(WorkcellTest, ScannerCamerasAndFrameBinding)
     auto base_link = std::make_unique<Link>(u8"base_link");
     data->links.push_back(std::move(base_link));
 
-    auto cam                      = std::make_unique<Scanner::Camera>();
-    cam->frame_name               = u8"camera0";
-    cam->design_intrinsics.width  = 1920.0;
-    cam->design_intrinsics.height = 1080.0;
-    data->cameras.push_back(std::move(cam));
+    auto camera                            = std::make_unique<Scanner::Camera>();
+    camera->frame_name                     = u8"camera0";
+    camera->width                          = 1920;
+    camera->height                         = 1080;
+    camera->near_plane                     = 10.0;
+    camera->far_plane                      = 2000.0;
+    camera->calibrated_intrinsics.focal_x  = 1400.0;
+    camera->calibrated_intrinsics.focal_y  = 1400.0;
+    camera->calibrated_intrinsics.center_x = 960.0;
+    camera->calibrated_intrinsics.center_y = 540.0;
+    data->cameras.push_back(std::move(camera));
 
-    auto proj                 = std::make_unique<Scanner::Projector>();
-    proj->frame_name          = u8"projector0";
-    proj->design_params.fov_w = 1.2;
-    data->projectors.push_back(std::move(proj));
+    auto projector        = std::make_unique<Scanner::Projector>();
+    projector->frame_name = u8"projector0";
+    projector->width      = 912;
+    projector->height     = 1140;
+    data->projectors.push_back(std::move(projector));
+
+    data->measurement_parameters.origin_frame_name   = u8"camera0";
+    data->measurement_parameters.best_plane.width    = 100.0;
+    data->measurement_parameters.best_plane.height   = 80.0;
+    data->measurement_parameters.best_plane.distance = 500.0;
 
     Scanner scanner(u8"scanner");
     scanner.baseFrame()->setName(u8"camera0");
@@ -500,9 +542,27 @@ TEST(WorkcellTest, ScannerCamerasAndFrameBinding)
     EXPECT_EQ(scanner.cameras()[0]->frame, scanner.baseFrame());
     EXPECT_EQ(scanner.projectors()[0]->frame, nullptr);
 
-    // The camera design pose is the bound frame's fixed transform (identity
-    // by default).
+    // The design pose is the bound frame's own fixed transform (identity by default).
     expectNear(scanner.cameras()[0]->designTransform(), Isometry3d{});
+
+    // A field of view is derived from the intrinsics and the resolution, never stored beside them.
+    const double expected_fov = 2.0 * std::atan(1920.0 / (2.0 * 1400.0));
+    EXPECT_NEAR(scanner.cameras()[0]->fovH(), expected_fov, 1.0e-12);
+    EXPECT_NEAR(scanner.measurementParameters().best_plane.fovH(), 2.0 * std::atan(100.0 / (2.0 * 500.0)), 1.0e-12);
+
+    // The measurement volume is the definition's one value and its origin binds like a part's frame.
+    EXPECT_EQ(scanner.measurementParameters().origin_frame, scanner.baseFrame());
+
+    // Replacing the volume writes the definition data and binds a name-only value against this device's frames.
+    Scanner::MeasurementParameters replaced;
+    replaced.origin_frame_name   = u8"projector0"; // names no frame of this device
+    replaced.near_plane.distance = 100.0;
+    scanner.setMeasurementParameters(replaced);
+    EXPECT_EQ(scanner.measurementParameters().origin_frame, nullptr);
+    EXPECT_DOUBLE_EQ(scanner.measurementParameters().near_plane.distance, 100.0);
+    replaced.origin_frame_name = u8"camera0";
+    scanner.setMeasurementParameters(replaced);
+    EXPECT_EQ(scanner.measurementParameters().origin_frame, scanner.baseFrame());
 
     // Cloning preserves cameras but clears the frame binding.
     auto* const cloned_scanner_data = dynamic_cast<ScannerData*>(cloned.get());
@@ -510,6 +570,9 @@ TEST(WorkcellTest, ScannerCamerasAndFrameBinding)
     ASSERT_EQ(cloned_scanner_data->cameras.size(), 1u);
     EXPECT_EQ(cloned_scanner_data->cameras[0]->frame, nullptr);
     EXPECT_EQ(cloned_scanner_data->cameras[0]->frame_name, u8"camera0");
+    EXPECT_EQ(cloned_scanner_data->measurement_parameters.origin_frame, nullptr);
+    EXPECT_EQ(cloned_scanner_data->measurement_parameters.origin_frame_name, u8"camera0");
+    EXPECT_DOUBLE_EQ(cloned_scanner_data->measurement_parameters.best_plane.distance, 500.0);
 }
 
 TEST(FrameTest, FrameInWorldAndFrameInFrame)

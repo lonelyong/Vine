@@ -104,6 +104,20 @@ void setAttrDouble(tinyxml2::XMLElement* xe, const char* name, double value)
 }
 
 /**
+ * @brief Reads an int attribute.
+ *
+ * @param xe The element.
+ * @param name The attribute name.
+ * @param out Receives the value.
+ * @return true when the attribute parsed.
+ */
+bool getAttrInt(const tinyxml2::XMLElement* xe, const char* name, int& out)
+{
+    const char* const value = xe->Attribute(name);
+    return value != nullptr && tinyxml2::XMLUtil::ToInt(value, &out);
+}
+
+/**
  * @brief Returns an attribute value as a String.
  *
  * @param xe The element.
@@ -186,6 +200,18 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     ctx.options.len_unit_scaling = static_cast<double>(workcell::LengthUnit::Millimeter) / file_value;
     meta.length_unit             = workcell::LengthUnit::Millimeter;
 
+    // ---- additional (misc) parameters ----
+    workcell::DeviceData::AdditionalParameters additional_parameters;
+    if (const auto* xe_params = xe_device->FirstChildElement("additional_parameters")) {
+        for (const auto* xe_string = xe_params->FirstChildElement("string"); xe_string != nullptr;
+             xe_string           = xe_string->NextSiblingElement("string")) {
+            const String parameter_name = attr(xe_string, "name");
+            if (!parameter_name.empty()) {
+                additional_parameters[parameter_name] = attr(xe_string, "value");
+            }
+        }
+    }
+
     // ---- materials (named library, visual references resolve against it) ----
     std::vector<workcell::DeviceMaterial> materials;
     if (auto* const xe_materials = xe_device->FirstChildElement("materials")) {
@@ -226,45 +252,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     std::unique_ptr<workcell::DeviceData> data;
     if (kind == workcell::DeviceKind::Scanner) {
         auto sdata = std::make_unique<workcell::ScannerData>();
-        for (auto* xe_cam = xe_device->FirstChildElement("camera"); xe_cam; xe_cam = xe_cam->NextSiblingElement("camera")) {
-            auto cam        = std::make_unique<workcell::Scanner::Camera>();
-            cam->frame_name = attr(xe_cam, "frame");
-            for (const char* tag : { "design", "calibrated" }) {
-                if (const auto* xe_intr = xe_cam->FirstChildElement(tag)) {
-                    auto& intr = std::string(tag) == "design" ? cam->design_intrinsics : cam->calibrated_intrinsics;
-                    getAttrDouble(xe_intr, "width", intr.width);
-                    getAttrDouble(xe_intr, "height", intr.height);
-                    getAttrDouble(xe_intr, "center_x", intr.center_x);
-                    getAttrDouble(xe_intr, "center_y", intr.center_y);
-                    getAttrDouble(xe_intr, "focus_x", intr.focus_x);
-                    getAttrDouble(xe_intr, "focus_y", intr.focus_y);
-                    getAttrDouble(xe_intr, "near", intr.near_);
-                    getAttrDouble(xe_intr, "far", intr.far_);
-                    intr.near_ *= ctx.options.len_unit_scaling;
-                    intr.far_ *= ctx.options.len_unit_scaling;
-                }
-            }
-            sdata->cameras.push_back(std::move(cam));
-        }
-        for (auto* xe_proj = xe_device->FirstChildElement("projector"); xe_proj; xe_proj = xe_proj->NextSiblingElement("projector")) {
-            auto proj        = std::make_unique<workcell::Scanner::Projector>();
-            proj->frame_name = attr(xe_proj, "frame");
-            for (const char* tag : { "design", "calibrated" }) {
-                if (const auto* xe_params = xe_proj->FirstChildElement(tag)) {
-                    auto& params = std::string(tag) == "design" ? proj->design_params : proj->calibrated_params;
-                    getAttrDouble(xe_params, "fov_w", params.fov_w);
-                    getAttrDouble(xe_params, "fov_h", params.fov_h);
-                    getAttrDouble(xe_params, "min_dof", params.min_dof);
-                    getAttrDouble(xe_params, "max_dof", params.max_dof);
-                    getAttrDouble(xe_params, "measure_dist", params.measure_dist);
-                    getAttrDouble(xe_params, "crop_value", params.crop_value);
-                    params.min_dof *= ctx.options.len_unit_scaling;
-                    params.max_dof *= ctx.options.len_unit_scaling;
-                    params.measure_dist *= ctx.options.len_unit_scaling;
-                }
-            }
-            sdata->projectors.push_back(std::move(proj));
-        }
+        parseScanner(ctx, *sdata, xe_device);
         data = std::move(sdata);
         dev  = std::make_unique<workcell::Scanner>();
     }
@@ -277,6 +265,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
 
     data->metadata  = std::move(meta);
     data->materials = std::move(materials);
+    data->additional_parameters = std::move(additional_parameters);
     data->links     = std::move(links);
     data->joints    = std::move(joints);
 
@@ -361,6 +350,19 @@ void DeviceIO::exportDeviceInternal(ExportContext& ctx, const workcell::Device& 
 {
     exportDeviceMetadata(ctx, dev.metadata(), xe_device);
 
+    // Misc / attachment data: device-level and kind-independent, so it is written for every device; an empty map writes
+    // no element, which keeps an untouched file byte-for-byte what it was.
+    if (const auto& parameters = dev.additionalParameters(); !parameters.empty()) {
+        auto* const xe_params = xe_device->GetDocument()->NewElement("additional_parameters");
+        for (const auto& [parameter_name, parameter_value] : parameters) {
+            auto* const xe_string = xe_device->GetDocument()->NewElement("string");
+            xe_string->SetAttribute("name", toCStr(parameter_name));
+            xe_string->SetAttribute("value", toCStr(parameter_value));
+            xe_params->LinkEndChild(xe_string);
+        }
+        xe_device->LinkEndChild(xe_params);
+    }
+
     // Named material library; visuals reference these by name.
     if (const auto* const data = dev.data()) {
         if (!data->materials.empty()) {
@@ -390,48 +392,163 @@ void DeviceIO::exportDeviceInternal(ExportContext& ctx, const workcell::Device& 
         exportJoint(ctx, *joint, xe_device);
     }
 
-    const auto* const scanner = dynamic_cast<const workcell::Scanner*>(&dev);
-    if (scanner == nullptr) {
+    if (const auto* const scanner = dynamic_cast<const workcell::Scanner*>(&dev)) {
+        exportScanner(ctx, *scanner, xe_device);
+    }
+}
+
+void DeviceIO::parseScanner(ParseContext& ctx, workcell::ScannerData& data, const tinyxml2::XMLElement* xe_device)
+{
+    for (const auto* xe_cam = xe_device->FirstChildElement("camera"); xe_cam != nullptr;
+         xe_cam           = xe_cam->NextSiblingElement("camera")) {
+        auto cam = std::make_unique<workcell::Scanner::Camera>();
+        parseOpticalDevice(ctx, *cam, xe_cam);
+        data.cameras.push_back(std::move(cam));
+    }
+    for (const auto* xe_projector = xe_device->FirstChildElement("projector"); xe_projector != nullptr;
+         xe_projector           = xe_projector->NextSiblingElement("projector")) {
+        auto projector = std::make_unique<workcell::Scanner::Projector>();
+        parseOpticalDevice(ctx, *projector, xe_projector);
+        data.projectors.push_back(std::move(projector));
+    }
+
+    const auto* const xe_params = xe_device->FirstChildElement("measurement_parameters");
+    if (xe_params == nullptr) {
         return;
     }
-    for (const auto* const cam : scanner->cameras()) {
-        auto xe_cam = xe_device->GetDocument()->NewElement("camera");
-        if (cam) {
-            xe_cam->SetAttribute("frame", toCStr(cam->frame ? cam->frame->name() : cam->frame_name));
-            for (const char* tag : { "design", "calibrated" }) {
-                const auto& intr    = std::string(tag) == "design" ? cam->design_intrinsics : cam->calibrated_intrinsics;
-                auto        xe_intr = xe_device->GetDocument()->NewElement(tag);
-                setAttrDouble(xe_intr, "width", intr.width);
-                setAttrDouble(xe_intr, "height", intr.height);
-                setAttrDouble(xe_intr, "center_x", intr.center_x);
-                setAttrDouble(xe_intr, "center_y", intr.center_y);
-                setAttrDouble(xe_intr, "focus_x", intr.focus_x);
-                setAttrDouble(xe_intr, "focus_y", intr.focus_y);
-                setAttrDouble(xe_intr, "near", intr.near_ * ctx.options.len_unit_scaling);
-                setAttrDouble(xe_intr, "far", intr.far_ * ctx.options.len_unit_scaling);
-                xe_cam->LinkEndChild(xe_intr);
-            }
+    workcell::Scanner::MeasurementParameters& params = data.measurement_parameters;
+    params.origin_frame_name                         = attr(xe_params, "origin");
+    parseViewPlane(ctx, params.near_plane, xe_params, "near_plane");
+    parseViewPlane(ctx, params.best_plane, xe_params, "best_plane");
+    if (xe_params->FirstChildElement("best_plane") == nullptr) {
+        // The reference tool's older tag names the same plane; a file written with it still loads.
+        parseViewPlane(ctx, params.best_plane, xe_params, "standard_plane");
+    }
+    parseViewPlane(ctx, params.far_plane, xe_params, "far_plane");
+}
+
+void DeviceIO::parseOpticalDevice(ParseContext& ctx, workcell::Scanner::PinholeDevice& device, const tinyxml2::XMLElement* xe)
+{
+    device.frame_name                = attr(xe, "frame");
+    const auto* const xe_design      = xe->FirstChildElement("design");
+    const auto* const xe_calibrated  = xe->FirstChildElement("calibrated");
+    if (xe_design != nullptr) {
+        parseOpticalIntrinsics(device.design_intrinsics, xe_design);
+    }
+    if (xe_calibrated != nullptr) {
+        parseOpticalIntrinsics(device.calibrated_intrinsics, xe_calibrated);
+    }
+
+    // Resolution and clip planes belong to the PART. A file written before they moved out of the intrinsics element
+    // keeps them there, so they are read from `<design>` (then `<calibrated>`) when the part does not state them: one
+    // meaning, two homes, and the part element wins.
+    const auto* const legacy = xe_design != nullptr ? xe_design : xe_calibrated;
+    const auto        read_int = [&](const char* name, int& out) {
+        int value = 0;
+        if (getAttrInt(xe, name, value) || (legacy != nullptr && getAttrInt(legacy, name, value))) {
+            out = value;
         }
+    };
+    const auto read_length = [&](const char* name, double& out) {
+        if (getAttrDouble(xe, name, out) || (legacy != nullptr && getAttrDouble(legacy, name, out))) {
+            out *= ctx.options.len_unit_scaling;
+        }
+    };
+    read_int("width", device.width);
+    read_int("height", device.height);
+    read_length("near", device.near_plane);
+    read_length("far", device.far_plane);
+}
+
+void DeviceIO::parseOpticalIntrinsics(workcell::Scanner::PinholeIntrinsics& intrinsics, const tinyxml2::XMLElement* xe)
+{
+    // The current spelling; `focus_x`/`focus_y` is what the earlier scanner block called the same two numbers.
+    if (!getAttrDouble(xe, "focal_x", intrinsics.focal_x)) {
+        getAttrDouble(xe, "focus_x", intrinsics.focal_x);
+    }
+    if (!getAttrDouble(xe, "focal_y", intrinsics.focal_y)) {
+        getAttrDouble(xe, "focus_y", intrinsics.focal_y);
+    }
+    getAttrDouble(xe, "center_x", intrinsics.center_x);
+    getAttrDouble(xe, "center_y", intrinsics.center_y);
+}
+
+void DeviceIO::parseViewPlane(ParseContext& ctx, workcell::Scanner::MeasurementParameters::ViewPlane& plane,
+                              const tinyxml2::XMLElement* xe_owner, const char* tag)
+{
+    const auto* const xe = xe_owner->FirstChildElement(tag);
+    if (xe == nullptr) {
+        return;
+    }
+    if (getAttrDouble(xe, "width", plane.width)) {
+        plane.width *= ctx.options.len_unit_scaling;
+    }
+    if (getAttrDouble(xe, "height", plane.height)) {
+        plane.height *= ctx.options.len_unit_scaling;
+    }
+    if (getAttrDouble(xe, "distance", plane.distance)) {
+        plane.distance *= ctx.options.len_unit_scaling;
+    }
+}
+
+void DeviceIO::exportScanner(ExportContext& ctx, const workcell::Scanner& scanner, tinyxml2::XMLElement* xe_device)
+{
+    for (const auto* const cam : scanner.cameras()) {
+        auto* const xe_cam = xe_device->GetDocument()->NewElement("camera");
+        exportOpticalDevice(ctx, *cam, xe_cam);
         xe_device->LinkEndChild(xe_cam);
     }
-    for (const auto* const proj : scanner->projectors()) {
-        auto xe_proj = xe_device->GetDocument()->NewElement("projector");
-        if (proj) {
-            xe_proj->SetAttribute("frame", toCStr(proj->frame ? proj->frame->name() : proj->frame_name));
-            for (const char* tag : { "design", "calibrated" }) {
-                const auto& params    = std::string(tag) == "design" ? proj->design_params : proj->calibrated_params;
-                auto        xe_params = xe_device->GetDocument()->NewElement(tag);
-                setAttrDouble(xe_params, "fov_w", params.fov_w);
-                setAttrDouble(xe_params, "fov_h", params.fov_h);
-                setAttrDouble(xe_params, "min_dof", params.min_dof * ctx.options.len_unit_scaling);
-                setAttrDouble(xe_params, "max_dof", params.max_dof * ctx.options.len_unit_scaling);
-                setAttrDouble(xe_params, "measure_dist", params.measure_dist * ctx.options.len_unit_scaling);
-                setAttrDouble(xe_params, "crop_value", params.crop_value);
-                xe_proj->LinkEndChild(xe_params);
-            }
-        }
-        xe_device->LinkEndChild(xe_proj);
+    for (const auto* const projector : scanner.projectors()) {
+        auto* const xe_projector = xe_device->GetDocument()->NewElement("projector");
+        exportOpticalDevice(ctx, *projector, xe_projector);
+        xe_device->LinkEndChild(xe_projector);
     }
+
+    const workcell::Scanner::MeasurementParameters& params    = scanner.measurementParameters();
+    auto* const                                     xe_params = xe_device->GetDocument()->NewElement("measurement_parameters");
+    // The bound frame answers the live name (a frame may have been renamed after loading); the parsed name is the
+    // fallback for a definition that was never built into a device.
+    if (params.origin_frame != nullptr) {
+        xe_params->SetAttribute("origin", toCStr(params.origin_frame->name()));
+    }
+    else if (!params.origin_frame_name.empty()) {
+        xe_params->SetAttribute("origin", toCStr(params.origin_frame_name));
+    }
+    exportViewPlane(ctx, params.near_plane, xe_params, "near_plane");
+    exportViewPlane(ctx, params.best_plane, xe_params, "best_plane");
+    exportViewPlane(ctx, params.far_plane, xe_params, "far_plane");
+    xe_device->LinkEndChild(xe_params);
+}
+
+void DeviceIO::exportOpticalDevice(ExportContext& ctx, const workcell::Scanner::PinholeDevice& device, tinyxml2::XMLElement* xe)
+{
+    xe->SetAttribute("frame", toCStr(device.frame != nullptr ? device.frame->name() : device.frame_name));
+    xe->SetAttribute("width", device.width);
+    xe->SetAttribute("height", device.height);
+    setAttrDouble(xe, "near", device.near_plane * ctx.options.len_unit_scaling);
+    setAttrDouble(xe, "far", device.far_plane * ctx.options.len_unit_scaling);
+    exportOpticalIntrinsics(device.design_intrinsics, xe, "design");
+    exportOpticalIntrinsics(device.calibrated_intrinsics, xe, "calibrated");
+}
+
+void DeviceIO::exportOpticalIntrinsics(const workcell::Scanner::PinholeIntrinsics& intrinsics, tinyxml2::XMLElement* xe, const char* tag)
+{
+    auto* const xe_intrinsics = xe->GetDocument()->NewElement(tag);
+    setAttrDouble(xe_intrinsics, "focal_x", intrinsics.focal_x);
+    setAttrDouble(xe_intrinsics, "focal_y", intrinsics.focal_y);
+    setAttrDouble(xe_intrinsics, "center_x", intrinsics.center_x);
+    setAttrDouble(xe_intrinsics, "center_y", intrinsics.center_y);
+    xe->LinkEndChild(xe_intrinsics);
+}
+
+void DeviceIO::exportViewPlane(ExportContext& ctx, const workcell::Scanner::MeasurementParameters::ViewPlane& plane,
+                               tinyxml2::XMLElement* xe_owner, const char* tag)
+{
+    auto* const xe = xe_owner->GetDocument()->NewElement(tag);
+    setAttrDouble(xe, "width", plane.width * ctx.options.len_unit_scaling);
+    setAttrDouble(xe, "height", plane.height * ctx.options.len_unit_scaling);
+    setAttrDouble(xe, "distance", plane.distance * ctx.options.len_unit_scaling);
+    xe_owner->LinkEndChild(xe);
 }
 
 VN_ROBOTICS_IO_NS_END

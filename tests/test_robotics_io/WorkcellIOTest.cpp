@@ -73,6 +73,10 @@ void writeText(const std::filesystem::path& path, const std::string& text)
  */
 const char* const kRobotVdev = R"(<device name="UR" kind="Manipulator" version="1.0">
   <metadata name="UR" length_unit="mm"/>
+  <additional_parameters>
+    <string name="customer" value="ACME"/>
+    <string name="projection_radius" value="120"/>
+  </additional_parameters>
   <link name="base_link"/>
   <link name="link1"/>
   <link name="link2"/>
@@ -88,7 +92,7 @@ const char* const kRobotVdev = R"(<device name="UR" kind="Manipulator" version="
 )";
 
 /**
- * @brief A scanner with one revolute joint and one camera in the .vdev format.
+ * @brief A scanner with one revolute joint, one camera and one measurement volume in the .vdev format.
  */
 const char* const kScannerVdev = R"(<device name="CamRig" kind="Scanner" version="1.0">
   <metadata name="CamRig" length_unit="mm"/>
@@ -98,8 +102,27 @@ const char* const kScannerVdev = R"(<device name="CamRig" kind="Scanner" version
     <origin xyz="0 0 0" quat="0 0 0 1"/>
     <dof type="revolute" axis="0 0 1" xyz="0 0 0" quat="0 0 0 1" lower="-3.14" upper="3.14" velocity="1.5" acceleration="2"/>
   </joint>
-  <camera frame="joint1">
-    <design width="640" height="480" center_x="320" center_y="240" focus_x="400" focus_y="400" near="1" far="1000"/>
+  <camera frame="joint1" width="640" height="480" near="10" far="1000">
+    <design focal_x="400" focal_y="400" center_x="320" center_y="240"/>
+    <calibrated focal_x="410" focal_y="410" center_x="318" center_y="242"/>
+  </camera>
+  <measurement_parameters origin="joint1">
+    <near_plane width="50" height="40" distance="200"/>
+    <best_plane width="100" height="80" distance="500"/>
+    <far_plane width="200" height="160" distance="900"/>
+  </measurement_parameters>
+</device>
+)";
+
+/**
+ * @brief The same scanner in the format this tree wrote before the part tree: resolution and clip planes inside the
+ *        intrinsics element, `focus_x`/`focus_y` for the focal lengths and no measurement volume.
+ */
+const char* const kLegacyScannerVdev = R"(<device name="OldRig" kind="Scanner" version="1.0">
+  <metadata name="OldRig" length_unit="mm"/>
+  <link name="base_link"/>
+  <camera frame="base_link">
+    <design width="1280" height="720" center_x="640" center_y="360" focus_x="900" focus_y="900" near="5" far="500"/>
   </camera>
 </device>
 )";
@@ -220,6 +243,10 @@ TEST(WorkcellIOTest, LoadXmlFromFolder)
     ASSERT_NE(r, nullptr);
     EXPECT_TRUE(r->isValid());
     EXPECT_EQ(r->joints().size(), 2u);
+    // The device-level misc parameters travel with the definition, for every device kind.
+    ASSERT_EQ(r->additionalParameters().size(), 2u);
+    EXPECT_EQ(r->additionalParameters().at(u8"customer"), u8"ACME");
+    EXPECT_EQ(r->additionalParameters().at(u8"projection_radius"), u8"120");
     // The home pose from the <obj home> attribute round-trips.
     EXPECT_EQ(r->homeQ().size(), 2u);
     EXPECT_DOUBLE_EQ(r->homeQ()[0], 0.1);
@@ -227,8 +254,15 @@ TEST(WorkcellIOTest, LoadXmlFromFolder)
 
     auto* const c = dynamic_cast<Scanner*>(loaded->findObject(u8"cam"));
     ASSERT_NE(c, nullptr);
-    EXPECT_EQ(c->cameras().size(), 1u);
-    EXPECT_DOUBLE_EQ(c->cameras()[0]->design_intrinsics.width, 640.0);
+    ASSERT_EQ(c->cameras().size(), 1u);
+    EXPECT_EQ(c->cameras()[0]->width, 640);
+    EXPECT_DOUBLE_EQ(c->cameras()[0]->design_intrinsics.focal_x, 400.0);
+    EXPECT_DOUBLE_EQ(c->cameras()[0]->calibrated_intrinsics.focal_x, 410.0);
+    // The measurement volume is the scanner's, and its origin is bound to the frame its name resolves to (here the
+    // joint the camera is mounted on, not the object's base frame).
+    ASSERT_NE(c->measurementParameters().origin_frame, nullptr);
+    EXPECT_EQ(c->measurementParameters().origin_frame->name(), u8"joint1");
+    EXPECT_DOUBLE_EQ(c->measurementParameters().best_plane.distance, 500.0);
 
     auto* const t = loaded->findObject(u8"table");
     ASSERT_NE(t, nullptr);
@@ -238,6 +272,40 @@ TEST(WorkcellIOTest, LoadXmlFromFolder)
     EXPECT_EQ(r->parentObject(), nullptr);
     EXPECT_EQ(c->parentObject(), static_cast<SceneObject*>(r));
     EXPECT_EQ(r->childObjects().size(), 1u);
+}
+
+TEST(WorkcellIOTest, AScannerWrittenBeforeThePartTreeStillLoads)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "old.vdev";
+    writeText(file, kLegacyScannerVdev);
+
+    DeviceIO io;
+    auto     loaded = io.loadXml(file);
+    ASSERT_NE(loaded, nullptr);
+
+    auto* const scanner = dynamic_cast<Scanner*>(loaded.get());
+    ASSERT_NE(scanner, nullptr);
+    ASSERT_EQ(scanner->cameras().size(), 1u);
+
+    // Resolution and clip planes moved from the intrinsics element to the part, and `focus_x`/`focus_y` are the
+    // earlier names of `focal_x`/`focal_y`; the old home and the old name are still read, so an older file keeps its
+    // numbers instead of losing them silently.
+    const Scanner::Camera* const camera = scanner->cameras()[0];
+    EXPECT_EQ(camera->width, 1280);
+    EXPECT_EQ(camera->height, 720);
+    EXPECT_DOUBLE_EQ(camera->near_plane, 5.0);
+    EXPECT_DOUBLE_EQ(camera->far_plane, 500.0);
+    EXPECT_DOUBLE_EQ(camera->design_intrinsics.focal_x, 900.0);
+    EXPECT_DOUBLE_EQ(camera->design_intrinsics.focal_y, 900.0);
+    EXPECT_DOUBLE_EQ(camera->design_intrinsics.center_x, 640.0);
+
+    // The old block carried no calibration, and the field of view still answers from the design intrinsics.
+    EXPECT_NEAR(camera->fovH(), 2.0 * std::atan(1280.0 / (2.0 * 900.0)), 1.0e-12);
+
+    // The old block carried no measurement volume: the scanner answers an empty one rather than inventing planes.
+    EXPECT_DOUBLE_EQ(scanner->measurementParameters().near_plane.distance, 0.0);
+    EXPECT_DOUBLE_EQ(scanner->measurementParameters().best_plane.distance, 0.0);
 }
 
 TEST(WorkcellIOTest, ParentFrameToDeviceEnd)

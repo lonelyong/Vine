@@ -25,9 +25,7 @@ std::unique_ptr<MotionDeviceData> MotionDevice::asMotionData(std::unique_ptr<Dev
     if (!motion_data) {
         motion_data = std::make_unique<MotionDeviceData>();
         if (raw) {
-            motion_data->metadata = std::move(raw->metadata);
-            motion_data->links    = std::move(raw->links);
-            motion_data->joints   = std::move(raw->joints);
+            motion_data->takeBaseFrom(std::move(*raw));
             delete raw;
         }
     }
