@@ -4545,6 +4545,30 @@ struct CountingDockPanel : guifw::DockPanel {
     }
 };
 
+/// Counts the close requests it is asked, so "a command is not a request" can be asserted.
+struct CountingClosePanel : guifw::DockPanel {
+    int close_requests = 0;
+
+  protected:
+    bool onClosing() override
+    {
+        ++close_requests;
+        return true;
+    }
+};
+
+/// Refuses every close request, so a removal can be shown to leave the panel whole.
+struct VetoingDockPanel : guifw::DockPanel {
+    int close_requests = 0;
+
+  protected:
+    bool onClosing() override
+    {
+        ++close_requests;
+        return false;
+    }
+};
+
 } // namespace
 
 // A DockPanel is a detached wrapper (constructed with no native impl), so its lifetime hook has to be installed when the
@@ -4566,6 +4590,29 @@ TEST(DockPanelLifetimeTest, TheWrapperDiesWithItsPane)
         EXPECT_EQ(mgr->findById(u8"test.dock.counting"), panel);
     }
     EXPECT_EQ(CountingDockPanel::destroyed, 1);
+}
+
+// 删除面板要先问面板自己，而且不论它在什么状态：库自己的关闭只在页签路径上问，停靠中的面板曾经绕过了 onClosing()。
+TEST(DockPanelLifetimeTest, RemoveAsksToCloseWhateverTheState)
+{
+    auto window = std::make_unique<guifw::MainWindow>();
+    window->show();
+    QCoreApplication::processEvents();
+
+    auto* mgr = window->dockPanelManager();
+    ASSERT_NE(mgr, nullptr);
+
+    auto* panel = new VetoingDockPanel();
+    panel->setId(u8"test.dock.remove.veto");
+    ASSERT_TRUE(mgr->addDockPanel(panel, guifw::DockAreas::Left));
+    ASSERT_TRUE(panel->isDocked()) << "独占侧面的面板是停靠状态，不是页签";
+
+    mgr->removeDockPanel(panel);
+
+    EXPECT_EQ(panel->close_requests, 1) << "停靠中的面板也要被问";
+    EXPECT_EQ(mgr->count(), 1);
+    EXPECT_EQ(mgr->findById(u8"test.dock.remove.veto"), panel);
+    EXPECT_TRUE(panel->isDocked()) << "否决之后面板与窗格原样保留";
 }
 
 TEST_F(GuiTest, DockPanel_DuplicateIdIsRefused)
@@ -4718,6 +4765,81 @@ TEST_F(GuiTest, DockPanelToggles_FollowThePanelTheyToggle)
     // 面板自己关掉时，按钮跟着取消勾选（订阅，不轮询）。
     panelRight->collapse();
     EXPECT_FALSE(button->isChecked());
+}
+
+// 命令不是请求：浮动页签、折叠都不得触发 onClosing()，只有面板自己的关闭按钮才算一次请求。
+TEST_F(GuiTest, DockPanel_AFrameworkCommandIsNotACloseRequest)
+{
+    auto* mgr = wnd->dockPanelManager();
+
+    auto* first = new CountingClosePanel();
+    first->setId(u8"test.dock.request.first");
+    first->setTitle(u8"First");
+    ASSERT_TRUE(mgr->addDockPanel(first, guifw::DockAreas::Bottom));
+
+    auto* second = new CountingClosePanel();
+    second->setId(u8"test.dock.request.second");
+    second->setTitle(u8"Second");
+    ASSERT_TRUE(mgr->addDockPanel(second, guifw::DockAreas::Bottom));
+    ASSERT_TRUE(second->isTabbed()) << "同侧第二块加入第一块的页签组";
+
+    // 把页签拖出成浮窗：库只能通过页签组的关闭路径做到，但那不是一次关闭请求。
+    second->setFloating(true);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(second->isFloating());
+    EXPECT_EQ(second->close_requests, 0) << "浮动页签不得弹保存提示";
+
+    second->collapse();
+    EXPECT_TRUE(second->isCollapsed());
+    EXPECT_EQ(second->close_requests, 0) << "折叠是命令，不是请求";
+
+    second->restore();
+    ASSERT_TRUE(second->isTabbed());
+
+    // 面板自己的关闭按钮才是请求，且只问一次。
+    auto* pane = second->impl<DockingPaneContainer>();
+    ASSERT_NE(pane, nullptr);
+    EXPECT_FALSE(pane->invokeCloseCallback()) << "面板已经处理了关闭，库不再自己关";
+    EXPECT_EQ(second->close_requests, 1);
+    EXPECT_TRUE(second->isCollapsed());
+}
+
+// 切换规则属于面板：三种存在各有唯一答案，菜单项/快捷键/复选框调的是同一个函数。
+TEST_F(GuiTest, DockPanel_ToggleVisibilityIsThePanelsOwnRule)
+{
+    auto* p = panelLeft;
+    EXPECT_EQ(p->state(), guifw::DockPanelState::Docked);
+    EXPECT_TRUE(p->isDocked());
+    ASSERT_TRUE(p->isOnScreen());
+
+    p->toggleVisibility();
+    EXPECT_EQ(p->state(), guifw::DockPanelState::Collapsed);
+    EXPECT_TRUE(p->isCollapsed());
+
+    p->toggleVisibility();
+    EXPECT_EQ(p->state(), guifw::DockPanelState::Docked);
+    EXPECT_EQ(p->dockArea(), guifw::DockAreas::Left);
+
+    p->pin();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(p->state(), guifw::DockPanelState::Pinned);
+
+    p->toggleVisibility();
+    EXPECT_FALSE(p->isPinned());
+    EXPECT_TRUE(p->isOnScreen());
+}
+
+// 一个面板只有一个名字：title() 与继承来的 name() 说的是同一件事。
+TEST_F(GuiTest, DockPanel_TitleIsThePanelsOneName)
+{
+    auto* panel = new guifw::DockPanel();
+    panel->setTitle(u8"One name");
+    EXPECT_TRUE(panel->name() == u8"One name");
+
+    panel->setName(u8"Still one");
+    EXPECT_TRUE(panel->title() == u8"Still one");
+    EXPECT_TRUE(panel->name() == u8"Still one");
+    delete panel;
 }
 
 TEST_F(GuiTest, DockPanel_PinUnpin)

@@ -83,3 +83,15 @@ Framework side (`src/fw/appfw`):
   object to rely on, and the host already forces xcb).
 - Left in the library: the hit order of tab children depends on list order (`updateFloatingPane`), and `DockFeatures`
   lacks the Floatable / Movable feature bits (see section 3 of `third_party/DockingPanes/BUGS.md`).
+
+## Later correction (2026-12-07)
+
+The two framework-side rows above were superseded by the dock-panel review batch, and the corrected facts live in
+`../design/appfw-dock-panels.md` 2.2 / 2.7:
+
+- **Area of record**: the remembered side is no longer a Qt property (`_vn_dockarea`) read back through
+  `rememberedDockArea()`; it is `DockPanel::Impl::home_area`, a field of the panel, and the neighbour rule reads the
+  live tree instead of any remembered copy. The two-source-of-truth root cause is closed at the owner, not at the write.
+- **Veto detection**: `removeDockPanel()` no longer infers a veto from `state() != Hidden` - it asks `onClosing()`
+  itself, once, for every state, and removes the close request handler while it closes the pane. The ownership steps
+  (`setUserData(nullptr)`, `setOwnsImpl(false)`, `deletePane()`, `delete panel`) are unchanged.

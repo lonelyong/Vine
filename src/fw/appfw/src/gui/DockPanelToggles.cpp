@@ -5,32 +5,6 @@
 
 VN_APPFWGUI_NS_BEGIN
 
-namespace
-{
-
-/**
- * @brief Applies one click of a panel toggle.
- *
- * @details Three states need three answers: a collapsed panel comes back, an auto-hidden one is unpinned (its strip
- * button already exists), and a panel on screen goes away.
- *
- * @param panel Panel the clicked toggle names.
- */
-void applyPanelToggle(DockPanel& panel)
-{
-    if (panel.isPinned()) {
-        panel.unpin();
-    }
-    else if (panel.isOnScreen()) {
-        panel.collapse();
-    }
-    else {
-        panel.restore();
-    }
-}
-
-} // namespace
-
 DockPanelToggles::DockPanelToggles(RibbonGroup& group, std::span<DockPanel* const> panels)
 {
     buttons_.reserve(panels.size());
@@ -47,16 +21,13 @@ DockPanelToggles::DockPanelToggles(RibbonGroup& group, std::span<DockPanel* cons
         button->setCheckable(true);
         button->setChecked(panel->isOnScreen());
 
-        // The button owns this subscription: it is the button's own event, and the button dies with the ribbon.
-        button->clicked
-          .connect([panel, button](RibbonButton&, EventArgs&) {
-              applyPanelToggle(*panel);
-              button->setChecked(panel->isOnScreen());
-          })
-          .detach();
+        // The panel owns the three-state rule (`toggleVisibility()`); this object owns only the surface. The click
+        // subscription lives in the button's own signal, so it cannot outlive the button.
+        button->clicked.connect([panel](RibbonButton&, EventArgs&) { panel->toggleVisibility(); }).detach();
 
-        // The panel announces what it does on its own - the close button hides it - so a toggle never shows a state the
-        // window no longer has.
+        // The check state has ONE owner: the panel announces every transition it makes - including its own close
+        // button - and this subscription mirrors it. Setting it here as well would be a second answer that can
+        // disagree with the window.
         visibility_.push_back(panel->visibilityChanged.connect(
           [panel, button](DockPanel&, EventArgs&) { button->setChecked(panel->isOnScreen()); }));
 

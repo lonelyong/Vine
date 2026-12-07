@@ -34,26 +34,6 @@ class DockRootWidget final : public UIElement {
     {}
 };
 
-/**
- * @brief Counts the sides named by a DockAreas value.
- *
- * @param area Area flags.
- * @return 0 for `None`, 1 for exactly one side, more than 1 for a multi-side value.
- */
-int dockSideCount(DockAreas area)
-{
-    int count = 0;
-    if (testFlag(area, DockAreas::Left))
-        ++count;
-    if (testFlag(area, DockAreas::Top))
-        ++count;
-    if (testFlag(area, DockAreas::Right))
-        ++count;
-    if (testFlag(area, DockAreas::Bottom))
-        ++count;
-    return count;
-}
-
 } // namespace
 
 struct DockPanelManager::Impl {
@@ -154,7 +134,7 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         return false;
     }
 
-    if (dockSideCount(area) != 1) {
+    if (!isSingleDockSide(area)) {
         VN_LOGW("DockPanelManager::addDockPanel(): the area must be exactly one side; the panel is not registered");
         return false;
     }
@@ -164,60 +144,51 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         return false;
     }
 
-    auto* mgr = d->dockingMgr.get();
+    auto* manager = d->dockingMgr.get();
 
     auto* dp = panel->impl<DockingPaneContainer>();
 
-    // WHERE THE PANEL GOES IS DECIDED BEFORE THE PANE EXISTS. A pane created floating and docked afterwards keeps its
-    // top-level window for good: the docking library's tab group only adopts the CLIENT widget, so the container - the
-    // floating window - is never taken into the layout, and a window full of docked panels starts as a stack of small
-    // tool windows over it. One decision, made once: a side, and the pane that side's group already holds.
-    DockingPaneBase* neighbour = dockNeighbourFor(*mgr, area, dp);
-    const DockingPaneManager::DockPosition pos =
-      neighbour != nullptr ? DockingPaneManager::dockTab : dockPositionFor(area, DockingPaneManager::dockRight);
-
     if (!dp) {
-        // Keep the caller-set id; only generate a random one when unset to
-        // guarantee uniqueness.
-        QString panelId;
+        // WHERE THE PANEL GOES IS DECIDED BEFORE THE PANE EXISTS. A pane created floating and docked afterwards keeps its
+        // top-level window for good: the docking library's tab group only adopts the CLIENT widget, so the container - the
+        // floating window - is never taken into the layout, and a window full of docked panels starts as a stack of small
+        // tool windows over it. One decision, made once: a side, and the pane that side's group already holds.
+        DockingPaneBase* neighbour = dockNeighbourFor(*manager, area, nullptr);
+        const DockingPaneManager::DockPosition pos =
+          neighbour != nullptr ? DockingPaneManager::dockTab : dockPositionFor(area, DockingPaneManager::dockRight);
+
+        // The id is claimed here. An empty one is generated, and random, so it cannot collide with another panel's.
         if (panel->id().empty()) {
-            panelId = QUuid::createUuid().toString();
-            auto q8 = panelId.toUtf8();
-            panel->setId(String(reinterpret_cast<const String::value_type*>(q8.constData()), q8.size()));
+            panel->setId(Convert::fromQString(QUuid::createUuid().toString()));
         }
-        else {
-            panelId = QString::fromUtf8(panel->id().data(), static_cast<int>(panel->id().size()));
-        }
-        auto    title        = panel->title();
-        QString qtitle       = QString::fromUtf8(title.data(), static_cast<int>(title.size()));
-        // Qt Debug asserts on addWidget(nullptr), so pass a temporary placeholder
-        QWidget* placeholder = new QWidget();
-        auto*    newPane     = mgr->createPane(panelId, qtitle, placeholder, QSize(200, 200), pos, neighbour);
-        panel->attach(reinterpret_cast<UIObject*>(newPane));
-        // Tag for later lookup via DockPanelManager::panels()
-        auto* dpc = qobject_cast<DockingPaneContainer*>(newPane);
-        if (dpc) {
-            dpc->setUserData(static_cast<void*>(panel));
-            // Replace placeholder with actual content if set
-            if (auto* content = panel->content()) {
-                auto* w = static_cast<QWidget*>(content->impl());
-                if (w) {
-                    w->setParent(nullptr);
-                    dpc->setClientWidget(w);
-                    // The temporary placeholder widget was removed from the
-                    // pane layout by setClientWidget(); drop it so we do not
-                    // leak one QWidget per dock panel.
-                    placeholder->deleteLater();
-                }
+
+        // WHAT THE PANE SHOWS IS DECIDED HERE TOO: a content element with a QWidget implementation is handed over as the
+        // pane's client directly, so a panel that starts with content costs no placeholder that is created and dropped
+        // again. Only a panel with none needs the widget the library requires, and that placeholder stays the client
+        // until setContent() replaces it.
+        QWidget* client = nullptr;
+        if (auto* content = panel->content()) {
+            client = qobject_cast<QWidget*>(content->impl());
+            if (client == nullptr) {
+                VN_LOGW("DockPanelManager::addDockPanel(): the content has no QWidget implementation; the panel starts empty");
             }
         }
-        dp = dpc;
+        if (client == nullptr) {
+            client = new QWidget();
+        }
+
+        auto* created = manager->createPane(Convert::toQString(panel->id()), Convert::toQString(panel->title()), client,
+                                            QSize(200, 200), pos, neighbour);
+        dp            = qobject_cast<DockingPaneContainer*>(created);
+        if (!dp) {
+            return false;
+        }
+        panel->attach(dp);
     }
     else {
-        mgr->dockPane(dp, pos, neighbour);
+        // A pane that already exists is placed by the same rule as a returning one.
+        dockIntoGroup(*manager, dp, area);
     }
-    if (!dp)
-        return false;
 
     // A pane that was never shown stays hidden when its splitter is already laid out, and createPane() only shows a
     // floating one. A tab child is the exception: it lives in its group's stack, and showing its container would pop
@@ -226,8 +197,8 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
         static_cast<QWidget*>(dp)->show();
     }
 
-    // Remember which side this panel belongs to, so a hidden one docks back there instead of falling back to a guess.
-    rememberDockArea(static_cast<DockingPaneContainer*>(dp));
+    // Remember which side this panel belongs to, so a collapsed one docks back there instead of falling back to a guess.
+    panel->rememberSide();
 
     return true;
 }
@@ -238,56 +209,56 @@ void DockPanelManager::removeDockPanel(DockPanel* panel)
         return;
 
     auto* dpc = panel->impl<DockingPaneContainer>();
-    if (dpc) {
-        d->dockingMgr->closePane(dpc);
-
-        // If the close actually went through, the pane is now hidden and
-        // no longer referenced by any tabbed container, so the library may
-        // dispose of it: deletePane() schedules that. Ownership has to move with
-        // it - the wrapper must stop deleting the same container, otherwise
-        // UIElement::~UIElement() and the queued delete both free it.
-        //
-        // If the close was vetoed (onClosing() returned false), the pane is
-        // still alive and visible: keep the wrapper (and the pane) untouched so
-        // nothing dangles.
-        if (dpc->state() != DockingPaneBase::Hidden)
-            return;
-
-        // The pane's close callback dereferences userData() as a DockPanel, and
-        // closing a tab or a flyout runs it again: it must not outlive the
-        // wrapper.
-        dpc->setUserData(nullptr);
-        panel->setOwnsImpl(false);
-
-        d->dockingMgr->deletePane(dpc);
+    if (dpc == nullptr) {
+        delete panel; // never registered: a wrapper with no pane
+        return;
     }
+
+    // THE ONE QUESTION, ASKED ONCE. `onClosing()` answers "may this panel leave the user's view?", and the library's
+    // close only asks it on the tab path - so a docked panel used to be destroyed without being asked, which is the
+    // opposite of what this function promises. The manager asks here, for every state, and then closes with the handler
+    // removed so nothing below turns the removal into a collapse.
+    if (!panel->onClosing()) {
+        return; // vetoed: the panel and its pane stay exactly as they were
+    }
+    dpc->setCloseCallback(nullptr);
+
+    d->dockingMgr->closePane(dpc);
+
+    // A close that did not hide the pane cannot be completed: put the handler back and keep the panel whole rather than
+    // disposing of a pane the window still shows.
+    if (dpc->state() != DockingPaneBase::Hidden) {
+        dpc->setCloseCallback(&DockPanel::handleCloseRequest);
+        VN_LOGW("DockPanelManager::removeDockPanel(): the pane was not hidden by the close; the panel is kept");
+        return;
+    }
+
+    // The pane is hidden and no tab group references it, so the library may dispose of it: deletePane() schedules that.
+    // Ownership has to move with it - the wrapper must stop deleting the same container, otherwise
+    // UIElement::~UIElement() and the queued delete both free it.
+    dpc->setUserData(nullptr);
+    panel->setOwnsImpl(false);
+    d->dockingMgr->deletePane(dpc);
+
     delete panel;
 }
 
 DockPanel* DockPanelManager::findById(const String& id) const
 {
-    for (int i = 0; i < d->dockingMgr->paneCount(); ++i) {
-        auto* pane = d->dockingMgr->pane(i);
-        auto* dpc  = qobject_cast<DockingPaneContainer*>(pane);
-        if (!dpc)
-            continue;
-        auto* wrapper = static_cast<DockPanel*>(dpc->userData());
-        if (wrapper && wrapper->id() == id)
-            return wrapper;
+    for (DockPanel* panel : panels()) {
+        if (panel->id() == id) {
+            return panel;
+        }
     }
     return nullptr;
 }
 
 DockPanel* DockPanelManager::findByTitle(const String& title) const
 {
-    for (int i = 0; i < d->dockingMgr->paneCount(); ++i) {
-        auto* pane = d->dockingMgr->pane(i);
-        auto* dpc  = qobject_cast<DockingPaneContainer*>(pane);
-        if (!dpc)
-            continue;
-        auto* wrapper = static_cast<DockPanel*>(dpc->userData());
-        if (wrapper && wrapper->title() == title)
-            return wrapper;
+    for (DockPanel* panel : panels()) {
+        if (panel->title() == title) {
+            return panel;
+        }
     }
     return nullptr;
 }

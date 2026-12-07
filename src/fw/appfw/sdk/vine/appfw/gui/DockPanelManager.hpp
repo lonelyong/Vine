@@ -106,10 +106,14 @@ class VN_APPFW_API DockPanelManager final {
     /**
      * @brief Removes a dock panel and deletes its wrapper.
      *
-     * The pane is closed first, so DockPanel::onClosing() may veto: when it does,
-     * nothing is removed and the panel stays valid. Otherwise the library takes over
-     * the container (and the content inside it), the wrapper is deleted, and every
-     * pointer returned earlier by panels()/findById()/findByTitle() is invalid.
+     * @details
+     * - THIS IS THE ONE PATH THAT DESTROYS A PANEL: closing one hides it (`DockPanel::collapse()`), removing one
+     *   destroys it.
+     * - `DockPanel::onClosing()` is asked first, once, whatever the panel's state; a veto leaves the panel and its pane
+     *   exactly as they were. The manager asks rather than relying on the library's close, which asks that hook only for
+     *   a tab member.
+     * - Otherwise the pane is closed, the library takes over the container (and the content inside it), the wrapper is
+     *   deleted, and every pointer returned earlier by panels()/findById()/findByTitle() is invalid.
      *
      * @param panel Panel to remove; nullptr is ignored.
      */

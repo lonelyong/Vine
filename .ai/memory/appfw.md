@@ -349,16 +349,26 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   window of docked panels started as a stack of floating boxes). A docked pane is `show()`n after docking - a splitter
   that is already laid out does not show a child that was never shown - and a tab child never is (6.2 of the design
   doc).
-- One placement rule (`dockNeighbourFor`, `DockPlacement.hpp`): the neighbour is the first pane remembered on that side,
-  expressed as the TAB GROUP that holds it. Both `addDockPanel()` and `DockPanel::restore()` read it, so restoring a
-  side's panels rebuilds its group instead of stacking splits.
-- CLOSING A PANEL HIDES IT: the close callback asks `onClosing()` (a veto leaves everything), then `collapse()` and
-  refuses the library's close. TRAP: a tab group invokes that same callback on its way out, so `collapse()` sets
-  `Impl::collapsing` - without it, collapsing a tab member recurses until the stack overflows.
-- Visibility vocabulary: `isOnScreen()` (docked/tabbed/floating; NOT `Control::isVisible()`, whose answer for a tab
-  child is the hidden container), `dockArea()` answers the remembered side for a hidden/pinned pane, and
-  `visibilityChanged` fires from collapse/restore/pin/unpin/float/close. `DockPanelToggles` is one checked button per
-  panel; it keeps a `vn::Connection` per panel, so the object must outlive its buttons.
+- One placement rule (`dockIntoGroup` in `DockPlacement.hpp`): join the tab group that side already holds, or dock alone
+  on it.
+  The neighbour (`dockNeighbourFor`) is the first pane that is on that side IN THE LIVE TREE (`dockPositionOf`),
+  expressed as the TAB GROUP that holds it. `addDockPanel()`, `DockPanel::restore()` and `setFloating(false)` all use
+  it, so restoring a side's panels rebuilds its group instead of stacking splits. A pane's home side lives on the
+  panel (`Impl::home_area`), not in a Qt property on the pane.
+- CLOSING A PANEL HIDES IT: the close handler installed on the pane asks `onClosing()` (a veto leaves everything), then
+  `collapse()` and refuses the library's close. The library asks that handler on TWO paths - the title button and a tab
+  group letting a member go - and our own commands travel the second one, so `collapse()` and `setFloating(true)`
+  remove the handler for their duration (`CloseRequestMuted`). That is the rule; the old `Impl::collapsing` flag only
+  covered the collapse path and let floating a tab raise a close prompt.
+- `removeDockPanel()` asks `onClosing()` itself, once, for EVERY state: the library's close asks only for a tab member,
+  so a docked panel used to be destroyed without being asked.
+- Presence is one value: `state()` (`Detached`/`Collapsed`/`Docked`/`Tabbed`/`Floating`/`Pinned`), with `isDocked()` /
+  `isTabbed()` / `isCollapsed()` / `isPinned()` / `isFloating()` as its cases and `isOnScreen()` the derived question
+  (docked/tabbed/floating; NOT `Control::isVisible()`, whose answer for a tab child is the hidden container).
+  `dockArea()` reads the live tree while the pane is in it and the home side while it is not; `visibilityChanged` fires
+  from collapse/restore/pin/unpin/float/close. `toggleVisibility()` is the three-state rule (collapse / restore /
+  unpin), and `DockPanelToggles` is only the ribbon over it, keeping one `vn::Connection` per panel and owning the
+  check state through it - the object must outlive its buttons, and a panel must outlive its toggle.
 - A START STATE IS THE INSTALLER'S STATEMENT: dock every panel first, then collapse the ones that start hidden, or the
   side carries one splitter per panel on the way in.
 

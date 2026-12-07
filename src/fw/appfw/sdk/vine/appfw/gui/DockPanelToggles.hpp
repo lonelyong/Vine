@@ -19,16 +19,22 @@ class RibbonGroup;
  *
  * @details
  * - THIS IS THE SURFACE A HIDDEN PANEL NEEDS. Closing a panel hides it (`DockPanel::onClosing()`), so a window that
- *   starts with its panels hidden - or lets the user close one - owes the user a way back. The toggle is that way, and
- *   it is one rule: checked means the panel is on screen, a click collapses it, and a click on an unchecked one restores
- *   it (or unpins it, for a panel collapsed to an edge strip).
+ *   starts with its panels hidden - or lets the user close one - owes the user a way back. The toggle is that way.
+ * - The rule is the PANEL's, not this object's: checked means the panel is on screen, and a click is
+ *   `DockPanel::toggleVisibility()` - collapse when showing, restore when collapsed, unpin when auto-hidden. A menu
+ *   item or a shortcut that shows a panel calls the same function, so the three answers cannot be stated twice.
  * - The buttons follow the panes both ways: a panel hidden by its own close button unchecks its toggle, because the
- *   object subscribes to `DockPanel::visibilityChanged` instead of polling.
+ *   object subscribes to `DockPanel::visibilityChanged` instead of polling, and that subscription is the one owner of
+ *   the check state.
  * - The group and its buttons belong to the ribbon (and so to the window); this object only adds them and keeps the
  *   subscriptions. It must outlive them, which is the window's lifetime for a plugin that keeps it as a member, or the
  *   product's ribbon state otherwise.
  *
  * @note The panel's title is the button's label: a panel that renames itself after this call does not rename its button.
+ *
+ * @warning The panels must outlive this object, and one must not be destroyed while its toggle exists
+ *   (`DockPanelManager::removeDockPanel()` on a panel offered here leaves the button naming a dead panel). Remove the
+ *   panel only after the group - and with it the button - is gone.
  */
 class VN_APPFW_API DockPanelToggles final {
 

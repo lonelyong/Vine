@@ -8,49 +8,54 @@
 VN_APPFWGUI_NS_BEGIN
 
 /**
- * @brief Pane property that remembers the side a pane docks back to.
+ * @brief Maps a side onto the docking library's position.
  *
- * @details A pane out of the dock tree (hidden, floating, auto-hidden) cannot be asked where it belongs:
- * `DockPanelManager::dockPositionOf()` answers nothing for it, so the side is recorded while the pane is still docked,
- * under this one key.
- */
-inline constexpr const char* kDockAreaProperty = "_vn_dockarea";
-
-/**
- * @brief Maps a remembered side onto the docking library's position.
+ * @details
+ * - The two vocabularies are not the same: `DockAreas` names a side of the window and is what a host states, while
+ *   `DockingPaneManager::DockPosition` also names floating and tab groups, which are not sides. This is the one
+ *   direction a side is translated into the library's spelling.
  *
- * @param area     Remembered side.
- * @param fallback Position used when the value is not one of the four sides.
- * @return The matching dock position.
+ * @param area     Side to translate.
+ * @param fallback Position answered when the value is not one side (`None` or several).
+ * @return The matching dock position, or @p fallback.
  */
 DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneManager::DockPosition fallback);
 
 /**
- * @brief Reads the side a pane remembers as its home.
+ * @brief Maps the docking library's position back onto the side it names.
  *
- * @param pane Pane to query; a pane that was never docked has none.
- * @return The remembered side, or DockAreas::None.
+ * @details
+ * - The inverse of `dockPositionFor()`, used wherever the library's answer has to be read as a side: the side a pane
+ *   occupies now, and the side it is remembered on.
+ * - Anything that is not a side - floating, a tab group, or a position the library could not resolve - answers `None`.
+ *
+ * @param position Position to translate.
+ * @return The side, or `DockAreas::None`.
  */
-DockAreas rememberedDockArea(DockingPaneContainer* pane);
+DockAreas dockAreaFor(DockingPaneManager::DockPosition position);
 
 /**
- * @brief Records the side a docked pane sits on, so docking it back later returns it there.
+ * @brief Reports whether a `DockAreas` value names exactly one side.
  *
- * @details The library never refreshes the remembered side and a pane can be dragged to another side, so this has to
- * run while the pane is still docked: at that moment `dockPositionOf()` is the only truth, and after detaching it is
- * gone. A pane that is already floating or hidden keeps the value it had.
+ * @details
+ * - A panel is placed on one side; `None` and a multi-side value have no placement, so a host that passes one is
+ *   answered "refused" rather than given a guess.
  *
- * @param pane Pane to record.
+ * @param area Value to test.
+ * @return true when @p area is one of `Left`, `Top`, `Right` or `Bottom`.
  */
-void rememberDockArea(DockingPaneContainer* pane);
+bool isSingleDockSide(DockAreas area);
 
 /**
- * @brief Answers the pane a new or returning panel joins on one side.
+ * @brief Answers the pane a panel joins on one side: the tab group that side already holds.
  *
- * @details One rule for both paths that put a panel on a side (`addDockPanel()` and `DockPanel::restore()`): the
- * first other pane remembered on that side that is still in the dock tree, expressed as the TAB GROUP that holds it
- * when it is one — the library only accepts a group as a tab neighbour, and handing it a member would build a second
- * group and drop the original tabs.
+ * @details
+ * - One rule for both paths that put a panel on a side (`DockPanelManager::addDockPanel()` and
+ *   `DockPanel::restore()`): the first pane that is in the dock tree on that side, expressed as the TAB GROUP that
+ *   holds it - the library only accepts a group as a tab neighbour, and handing it a member would build a second group
+ *   and drop the original tabs.
+ * - "On that side" is read from the LIVE tree (`dockPositionOf()`), which resolves a tab child through its group: no
+ *   remembered copy can disagree with it, and a pane the user dragged to another side is found where it is.
  *
  * @param manager Docking manager to search.
  * @param area    Side whose group the panel joins.
@@ -58,5 +63,20 @@ void rememberDockArea(DockingPaneContainer* pane);
  * @return The neighbour to dock as a tab with, or nullptr when nothing is docked on that side yet.
  */
 DockingPaneBase* dockNeighbourFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude);
+
+/**
+ * @brief Docks a pane into the tab group its side holds, or alone on that side when it holds none.
+ *
+ * @details
+ * - THE ONE PLACEMENT RECIPE. `DockPanel::restore()` and `DockPanel::setFloating(false)` both mean "this pane
+ *   belongs on its side again", and both have to answer the same question with the same rule; a caller that rebuilt it
+ *   from `dockNeighbourFor()` and `dockPositionFor()` would be a second copy of this function that can drift.
+ * - A pane whose side is `None` docks on the right, the same default a newly added panel receives.
+ *
+ * @param manager Docking manager to dock into.
+ * @param pane    Pane to place; it must not be in the dock tree (a hidden or floating pane).
+ * @param area    Side it belongs on.
+ */
+void dockIntoGroup(DockingPaneManager& manager, DockingPaneContainer* pane, DockAreas area);
 
 VN_APPFWGUI_NS_END

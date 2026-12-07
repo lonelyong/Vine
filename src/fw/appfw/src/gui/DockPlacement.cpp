@@ -44,45 +44,28 @@ DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneMana
     }
 }
 
-DockAreas rememberedDockArea(DockingPaneContainer* pane)
+DockAreas dockAreaFor(DockingPaneManager::DockPosition position)
 {
-    if (pane == nullptr) {
-        return DockAreas::None;
+    switch (position) {
+    case DockingPaneManager::dockTop: return DockAreas::Top;
+    case DockingPaneManager::dockBottom: return DockAreas::Bottom;
+    case DockingPaneManager::dockLeft: return DockAreas::Left;
+    case DockingPaneManager::dockRight: return DockAreas::Right;
+    default: return DockAreas::None;
     }
-
-    const QVariant area = pane->property(kDockAreaProperty);
-    if (!area.isValid()) {
-        return DockAreas::None;
-    }
-    return static_cast<DockAreas>(area.toInt());
 }
 
-void rememberDockArea(DockingPaneContainer* pane)
+bool isSingleDockSide(DockAreas area)
 {
-    if (pane == nullptr) {
-        return;
-    }
-
-    auto* manager = pane->dockingManager();
-    if (manager == nullptr) {
-        return;
-    }
-
-    DockAreas area = DockAreas::None;
-    switch (manager->dockPositionOf(pane)) {
-    case DockingPaneManager::dockLeft: area = DockAreas::Left; break;
-    case DockingPaneManager::dockRight: area = DockAreas::Right; break;
-    case DockingPaneManager::dockTop: area = DockAreas::Top; break;
-    case DockingPaneManager::dockBottom: area = DockAreas::Bottom; break;
-    default: return; // not docked (floating/hidden): keep what is already recorded
-    }
-
-    pane->setProperty(kDockAreaProperty, static_cast<int>(area));
+    // A position that is not a side is what the mapping answers for None and for a multi-side value, so the check and
+    // the translation cannot disagree about which values name a side.
+    return dockPositionFor(area, DockingPaneManager::dockFloat) != DockingPaneManager::dockFloat;
 }
 
 DockingPaneBase* dockNeighbourFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude)
 {
-    if (area == DockAreas::None) {
+    const DockingPaneManager::DockPosition side = dockPositionFor(area, DockingPaneManager::dockFloat);
+    if (side == DockingPaneManager::dockFloat) {
         return nullptr;
     }
 
@@ -101,7 +84,11 @@ DockingPaneBase* dockNeighbourFor(DockingPaneManager& manager, DockAreas area, D
         if (state != DockingPaneBase::Docked && state != DockingPaneBase::Tabbed) {
             continue;
         }
-        if (rememberedDockArea(container) != area) {
+
+        // The live tree is the answer: a pane that is in it knows its side, and the library resolves a tab child
+        // through its group. Nothing is remembered, so nothing can be stale, and a pane the user dragged to another
+        // side is found where it IS.
+        if (manager.dockPositionOf(container) != side) {
             continue;
         }
 
@@ -109,6 +96,19 @@ DockingPaneBase* dockNeighbourFor(DockingPaneManager& manager, DockAreas area, D
     }
 
     return nullptr;
+}
+
+void dockIntoGroup(DockingPaneManager& manager, DockingPaneContainer* pane, DockAreas area)
+{
+    if (pane == nullptr) {
+        return;
+    }
+
+    DockingPaneBase* neighbour = dockNeighbourFor(manager, area, pane);
+    manager.dockPane(pane,
+                     neighbour != nullptr ? DockingPaneManager::dockTab
+                                          : dockPositionFor(area, DockingPaneManager::dockRight),
+                     neighbour);
 }
 
 VN_APPFWGUI_NS_END
