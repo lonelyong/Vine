@@ -299,11 +299,12 @@ inline RobotSceneBuild buildRobotScene(const SceneSource& source)
                   .frame     = link->baseFrame(),
                   .reference = object->baseFrame(),
                 });
-                const auto count = detail::addVisuals(*link_node, link->body(), device, object_index,
-                                                      static_cast<std::uint32_t>(link_index), build, material_cache);
-                if (count != 0) {
-                    group->addChild(link_node);
-                }
+                (void)detail::addVisuals(*link_node, link->body(), device, object_index,
+                                         static_cast<std::uint32_t>(link_index), build, material_cache);
+                // ALWAYS attach the node: `posables` already names it, and a link whose visuals cannot be converted
+                // (or a brand-new link with no geometry yet) must keep the node alive for `reposeRobotScene`. Dropping
+                // it here would leave a raw pointer to a freed node in the build (G10, G11).
+                group->addChild(link_node);
             }
             continue;
         }

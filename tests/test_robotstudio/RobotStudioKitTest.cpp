@@ -3,10 +3,25 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <string>
+#include <utility>
 
+#include <vine/Color.hpp>
+#include <vine/Colorf.hpp>
 #include <vine/String.hpp>
+#include <vine/intrusive_ptr.hpp>
+#include <vine/math/Vector3.hpp>
+#include <vine/models/ColorMaterial.hpp>
+#include <vine/models/PhongMaterial.hpp>
+#include <vine/robotics/kinematics/Frame.hpp>
+#include <vine/robotics/kinematics/State.hpp>
+#include <vine/robotics/workcell/Joint.hpp>
+#include <vine/robotics/workcell/Link.hpp>
+#include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
+#include <vine/robotics/workcell/Visual.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
+#include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/Load.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 #include <robotstudio/kit/Summaries.hpp>
@@ -22,6 +37,77 @@ vn::String testPathText(const std::filesystem::path& path)
 std::filesystem::path tempFile(const char* name)
 {
     return std::filesystem::temp_directory_path() / name;
+}
+
+/**
+ * @brief A device with one used colour material (`red`) and one unused entry (`spare`).
+ *
+ * The visual references the entry both by name and by pointer, the shape a loaded definition has, so the rebinding rule
+ * is exercised the way a package exercises it.
+ */
+std::unique_ptr<vn::robotics::workcell::MotionDevice> deviceWithMaterials()
+{
+    auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
+
+    auto red = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
+    red->setName(vn::String(u8"red"));
+    data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"red"), red });
+
+    auto spare = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
+    spare->setName(vn::String(u8"spare"));
+    data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"spare"), spare });
+
+    auto base = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base"));
+    vn::robotics::workcell::Visual visual;
+    visual.setMaterial(red);
+    visual.setMaterialName(vn::String(u8"red"));
+    base->body().visuals().push_back(visual);
+    data->links.push_back(std::move(base));
+
+    auto device = std::make_unique<vn::robotics::workcell::MotionDevice>(vn::String(u8"material_device"));
+    device->init(std::move(data));
+    return device;
+}
+
+/// A three-link chain (`base` -> `arm` -> `wrist`), each link carried by one fixed joint.
+std::unique_ptr<vn::robotics::workcell::MotionDevice> deviceWithChain()
+{
+    auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
+
+    auto base  = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base"));
+    auto arm   = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"arm"));
+    auto wrist = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"wrist"));
+
+    auto arm_joint = std::make_unique<vn::robotics::workcell::Joint>(vn::robotics::kinematics::FrameType::Fixed);
+    arm_joint->setName(vn::String(u8"joint_arm"));
+    arm_joint->setParentLink(base.get());
+    arm_joint->setChildLink(arm.get());
+
+    auto wrist_joint = std::make_unique<vn::robotics::workcell::Joint>(vn::robotics::kinematics::FrameType::Fixed);
+    wrist_joint->setName(vn::String(u8"joint_wrist"));
+    wrist_joint->setParentLink(arm.get());
+    wrist_joint->setChildLink(wrist.get());
+
+    data->links.push_back(std::move(base));
+    data->links.push_back(std::move(arm));
+    data->links.push_back(std::move(wrist));
+    data->joints.push_back(std::move(arm_joint));
+    data->joints.push_back(std::move(wrist_joint));
+
+    auto device = std::make_unique<vn::robotics::workcell::MotionDevice>(vn::String(u8"chain"));
+    device->init(std::move(data));
+    return device;
+}
+
+/// The joint that carries one link of a definition.
+const vn::robotics::workcell::Joint* carrierOf(const vn::robotics::workcell::DeviceData& data, const vn::String& link_name)
+{
+    for (const auto& joint : data.joints) {
+        if (joint != nullptr && joint->childLink() != nullptr && joint->childLink()->name() == link_name) {
+            return joint.get();
+        }
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -140,3 +226,574 @@ TEST(RobotStudioKitTest, RemovingAnUnknownObjectIsANoOpWithAReason)
     EXPECT_FALSE(removed.changed);
     EXPECT_FALSE(removed.reason.empty());
 }
+
+TEST(RobotStudioKitTest, ANewDeviceStartsWithOneBaseLink)
+{
+    const auto device = robotstudio::kit::createDevice(vn::String(u8"fresh"));
+    ASSERT_NE(nullptr, device.get());
+    EXPECT_TRUE(device->isValid());
+    EXPECT_TRUE(vn::String(u8"fresh") == device->name());
+    EXPECT_TRUE(vn::String(u8"fresh") == device->metadata().name);
+    EXPECT_EQ(vn::robotics::workcell::DeviceKind::Manipulator, device->deviceKind());
+
+    ASSERT_EQ(1u, device->links().size());
+    EXPECT_TRUE(vn::String(u8"base") == device->links().front()->name());
+    EXPECT_TRUE(device->joints().empty());
+    EXPECT_EQ(0u, device->getNumEnds()) << "a definition without joints has no chain, and so no end frame";
+}
+
+TEST(RobotStudioKitTest, ALinkIsAppendedWithTheJointThatCarriesIt)
+{
+    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+
+    robotstudio::kit::LinkSpec spec{ .name  = vn::String(u8"shoulder"),
+                                     .parent = vn::String(u8"base"),
+                                     .joint  = robotstudio::kit::LinkJoint::Revolute,
+                                     .axis   = vn::math::Vec3d(0.0, 1.0, 0.0),
+                                     .offset = vn::math::Vec3d(0.0, 0.0, 100.0),
+                                     .lower  = -1.0,
+                                     .upper  = 1.0 };
+    auto edit = robotstudio::kit::addLink(*device, spec);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.reason.empty());
+    EXPECT_EQ(1u, device->links().size()) << "the edit produces a new definition; the live one is untouched";
+
+    device->init(std::move(edit.definition));
+    ASSERT_EQ(2u, device->links().size());
+    ASSERT_EQ(1u, device->joints().size());
+    EXPECT_TRUE(vn::String(u8"shoulder") == device->links().back()->name());
+
+    const auto* joint = device->joints().front();
+    ASSERT_NE(nullptr, joint);
+    EXPECT_TRUE(vn::String(u8"joint_shoulder") == joint->name());
+    EXPECT_EQ(vn::robotics::kinematics::FrameType::RevoluteJoint, joint->frameType());
+    ASSERT_EQ(1u, joint->dofInfos().size());
+    EXPECT_DOUBLE_EQ(1.0, joint->dofInfos()[0].axis.y);
+    EXPECT_DOUBLE_EQ(-1.0, joint->dofInfos()[0].lower);
+    EXPECT_DOUBLE_EQ(1.0, joint->dofInfos()[0].upper);
+    EXPECT_EQ(device->links().front(), joint->parentLink());
+    EXPECT_EQ(device->links().back(), joint->childLink());
+
+    vn::robotics::kinematics::State state;
+    state.setup(device->baseFrame());
+    const auto pose = vn::robotics::kinematics::Frame::frameInFrame(joint, device->baseFrame(), state);
+    EXPECT_NEAR(0.0, pose.translation.x, 1.0e-12);
+    EXPECT_NEAR(0.0, pose.translation.y, 1.0e-12);
+    EXPECT_NEAR(100.0, pose.translation.z, 1.0e-12) << "the offset places the joint in the parent link's base frame";
+
+    const auto* motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(device.get());
+    ASSERT_NE(nullptr, motion);
+    ASSERT_EQ(1u, motion->lowerBounds().size());
+    EXPECT_DOUBLE_EQ(-1.0, motion->lowerBounds()[0]);
+    EXPECT_DOUBLE_EQ(1.0, motion->upperBounds()[0]);
+}
+
+TEST(RobotStudioKitTest, ARefusedLinkEditAnswersAndChangesNothing)
+{
+    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto first  = robotstudio::kit::addLink(*device, { .name = vn::String(u8"a"), .parent = vn::String(u8"base") });
+    ASSERT_NE(nullptr, first.definition.get()) << first.reason.as_std_str();
+    device->init(std::move(first.definition));
+
+    const auto duplicate = robotstudio::kit::addLink(*device, { .name = vn::String(u8"a"), .parent = vn::String(u8"base") });
+    EXPECT_EQ(nullptr, duplicate.definition.get());
+    EXPECT_FALSE(duplicate.reason.empty());
+
+    const auto unknown = robotstudio::kit::addLink(*device, { .name = vn::String(u8"b"), .parent = vn::String(u8"nope") });
+    EXPECT_EQ(nullptr, unknown.definition.get());
+
+    const auto same_joint = robotstudio::kit::addLink(
+      *device, { .name = vn::String(u8"b"), .parent = vn::String(u8"base"), .joint_name = vn::String(u8"joint_a") });
+    EXPECT_EQ(nullptr, same_joint.definition.get());
+
+    const auto unnamed = robotstudio::kit::addLink(*device, { .name = {}, .parent = vn::String(u8"base") });
+    EXPECT_EQ(nullptr, unnamed.definition.get());
+
+    const auto second_base = robotstudio::kit::addLink(*device, { .name = vn::String(u8"b") });
+    EXPECT_EQ(nullptr, second_base.definition.get()) << "a definition with links has exactly one base link";
+
+    const auto axisless = robotstudio::kit::addLink(
+      *device, { .name  = vn::String(u8"b"),
+                 .parent = vn::String(u8"base"),
+                 .joint  = robotstudio::kit::LinkJoint::Prismatic,
+                 .axis   = {} });
+    EXPECT_EQ(nullptr, axisless.definition.get());
+
+    EXPECT_EQ(2u, device->links().size()) << "no refusal touched the live definition";
+    EXPECT_EQ(1u, device->joints().size());
+}
+
+TEST(RobotStudioKitTest, RenamingALinkKeepsItsJointAndRefusesATakenName)
+{
+    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto first  = robotstudio::kit::addLink(*device, { .name = vn::String(u8"a"), .parent = vn::String(u8"base") });
+    ASSERT_NE(nullptr, first.definition.get()) << first.reason.as_std_str();
+    device->init(std::move(first.definition));
+
+    auto edit = robotstudio::kit::renameLink(*device, vn::String(u8"a"), vn::String(u8"upper"));
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.changed);
+    device->init(std::move(edit.definition));
+
+    ASSERT_EQ(2u, device->links().size());
+    EXPECT_TRUE(vn::String(u8"upper") == device->links().back()->name());
+    ASSERT_EQ(1u, device->joints().size());
+    EXPECT_TRUE(vn::String(u8"joint_a") == device->joints().front()->name())
+      << "a frame keeps the name it was created with; it does not follow the link's rename";
+
+    const auto same = robotstudio::kit::renameLink(*device, vn::String(u8"upper"), vn::String(u8"upper"));
+    EXPECT_NE(nullptr, same.definition.get());
+    EXPECT_FALSE(same.changed) << "stating the current name is not an edit";
+
+    const auto taken = robotstudio::kit::renameLink(*device, vn::String(u8"upper"), vn::String(u8"base"));
+    EXPECT_EQ(nullptr, taken.definition.get());
+    EXPECT_FALSE(taken.reason.empty());
+
+    const auto unknown = robotstudio::kit::renameLink(*device, vn::String(u8"nope"), vn::String(u8"x"));
+    EXPECT_EQ(nullptr, unknown.definition.get());
+}
+
+TEST(RobotStudioKitTest, RemovingALinkTakesItsJointAndRefusesTheBaseAndAParent)
+{
+    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto a      = robotstudio::kit::addLink(*device, { .name = vn::String(u8"a"), .parent = vn::String(u8"base") });
+    ASSERT_NE(nullptr, a.definition.get()) << a.reason.as_std_str();
+    device->init(std::move(a.definition));
+    auto b = robotstudio::kit::addLink(*device, { .name = vn::String(u8"b"), .parent = vn::String(u8"a") });
+    ASSERT_NE(nullptr, b.definition.get()) << b.reason.as_std_str();
+    device->init(std::move(b.definition));
+
+    const auto parent = robotstudio::kit::removeLink(*device, vn::String(u8"a"));
+    EXPECT_EQ(nullptr, parent.definition.get()) << "a link with children is refused until they are removed";
+    EXPECT_FALSE(parent.reason.empty());
+
+    const auto base = robotstudio::kit::removeLink(*device, vn::String(u8"base"));
+    EXPECT_EQ(nullptr, base.definition.get());
+    EXPECT_FALSE(base.reason.empty());
+
+    auto leaf = robotstudio::kit::removeLink(*device, vn::String(u8"b"));
+    ASSERT_NE(nullptr, leaf.definition.get()) << leaf.reason.as_std_str();
+    EXPECT_TRUE(leaf.changed);
+    device->init(std::move(leaf.definition));
+
+    ASSERT_EQ(2u, device->links().size());
+    ASSERT_EQ(1u, device->joints().size()) << "the joint that carried the removed link left with it";
+    EXPECT_TRUE(vn::String(u8"a") == device->links().back()->name());
+    EXPECT_TRUE(vn::String(u8"joint_a") == device->joints().front()->name());
+}
+
+TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)
+{
+    auto device = robotstudio::kit::createDevice(vn::String(u8"robot"));
+    auto first  = robotstudio::kit::addLink(
+      *device, { .name  = vn::String(u8"a"),
+                  .parent = vn::String(u8"base"),
+                  .joint  = robotstudio::kit::LinkJoint::Revolute,
+                  .axis   = vn::math::Vec3d(0.0, 1.0, 0.0),
+                  .offset = vn::math::Vec3d(0.0, 0.0, 100.0),
+                  .lower  = -1.0,
+                  .upper  = 1.0 });
+    ASSERT_NE(nullptr, first.definition.get()) << first.reason.as_std_str();
+    device->init(std::move(first.definition));
+
+    const auto* joint = device->joints().front();
+    ASSERT_NE(nullptr, joint);
+    const robotstudio::kit::JointSpec before = robotstudio::kit::jointSpec(*joint);
+    EXPECT_DOUBLE_EQ(0.0, before.axis.x);
+    EXPECT_DOUBLE_EQ(1.0, before.axis.y);
+    EXPECT_DOUBLE_EQ(-1.0, before.lower);
+    EXPECT_DOUBLE_EQ(1.0, before.upper);
+    EXPECT_DOUBLE_EQ(100.0, before.offset.z);
+    EXPECT_NEAR(0.0, before.rotation.x, 1.0e-12);
+
+    robotstudio::kit::JointSpec spec = before;
+    spec.axis                        = { 0.0, 0.0, 1.0 };
+    spec.lower                       = -2.0;
+    spec.upper                       = 2.0;
+    spec.offset                      = { 1.0, 2.0, 3.0 };
+    spec.rotation                    = { 10.0, 20.0, 30.0 };
+
+    auto edit = robotstudio::kit::setJoint(*device, vn::String(u8"joint_a"), spec);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.changed);
+    device->init(std::move(edit.definition));
+
+    const auto* edited  = device->joints().front();
+    const auto  written = robotstudio::kit::jointSpec(*edited);
+    EXPECT_NEAR(1.0, written.axis.z, 1.0e-12);
+    EXPECT_DOUBLE_EQ(-2.0, written.lower);
+    EXPECT_DOUBLE_EQ(2.0, written.upper);
+    EXPECT_NEAR(1.0, written.offset.x, 1.0e-9);
+    EXPECT_NEAR(2.0, written.offset.y, 1.0e-9);
+    EXPECT_NEAR(3.0, written.offset.z, 1.0e-9);
+    EXPECT_NEAR(10.0, written.rotation.x, 1.0e-9);
+    EXPECT_NEAR(20.0, written.rotation.y, 1.0e-9);
+    EXPECT_NEAR(30.0, written.rotation.z, 1.0e-9);
+    EXPECT_EQ(vn::robotics::kinematics::FrameType::RevoluteJoint, edited->frameType())
+      << "the joint's type is not part of the edit";
+
+    const auto same = robotstudio::kit::setJoint(*device, vn::String(u8"joint_a"), written);
+    EXPECT_NE(nullptr, same.definition.get());
+    EXPECT_FALSE(same.changed) << "re-writing the values a joint already has is not an edit";
+
+    robotstudio::kit::JointSpec axisless = written;
+    axisless.axis                        = {};
+    const auto refused = robotstudio::kit::setJoint(*device, vn::String(u8"joint_a"), axisless);
+    EXPECT_EQ(nullptr, refused.definition.get());
+    EXPECT_FALSE(refused.reason.empty());
+}
+
+TEST(RobotStudioKitTest, AJointWithTwoDegreesOfFreedomCannotBeStatedByOneSpec)
+{
+    auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
+    auto base = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base"));
+    auto tip  = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"tip"));
+    auto* base_raw = base.get();
+    auto* tip_raw  = tip.get();
+
+    auto joint = std::make_unique<vn::robotics::workcell::Joint>(vn::robotics::kinematics::FrameType::PlanarJoint);
+    joint->setName(vn::String(u8"planar"));
+    joint->setParentLink(base_raw);
+    joint->setChildLink(tip_raw);
+    vn::robotics::kinematics::DofInfo dof;
+    dof.axis = vn::math::Vec3d(1.0, 0.0, 0.0);
+    joint->setDofInfos({ dof, dof });
+
+    data->links.push_back(std::move(base));
+    data->links.push_back(std::move(tip));
+    data->joints.push_back(std::move(joint));
+
+    vn::robotics::workcell::MotionDevice device(vn::String(u8"planar_device"));
+    device.init(std::move(data));
+
+    const auto edit = robotstudio::kit::setJoint(device, vn::String(u8"planar"), robotstudio::kit::jointSpec(*device.joints().front()));
+    EXPECT_EQ(nullptr, edit.definition.get());
+    EXPECT_FALSE(edit.reason.empty());
+}
+
+TEST(RobotStudioKitTest, MountingReadsTheWorldFrameAndDetectsANoOpAndACycle)
+{
+    vn::robotics::workcell::Workcell cell;
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"))).ok);
+    auto* table = cell.findObject(vn::String(u8"table"));
+    ASSERT_NE(nullptr, table);
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part")),
+                                                  table->baseFrame())
+                  .ok);
+    auto* part = cell.findObject(vn::String(u8"part"));
+    ASSERT_NE(nullptr, part);
+
+    // The parent is already the table's frame: nothing changed, and the caller must not dirty a document for it.
+    const auto same = robotstudio::kit::mountObject(cell, *part, table->baseFrame());
+    EXPECT_TRUE(same.ok);
+    EXPECT_FALSE(same.changed);
+
+    // A null frame means the world, exactly as `addObject` reads it; a null passed through to the workcell would be
+    // refused because `changeObjectParent` requires a frame of this workcell.
+    const auto to_world = robotstudio::kit::mountObject(cell, *part, nullptr);
+    EXPECT_TRUE(to_world.ok);
+    EXPECT_TRUE(to_world.changed);
+    EXPECT_EQ(nullptr, part->parentObject());
+
+    const auto again = robotstudio::kit::mountObject(cell, *part, nullptr);
+    EXPECT_TRUE(again.ok);
+    EXPECT_FALSE(again.changed);
+
+    // A cycle is refused: once the table hangs on the part, the part cannot hang on the table.
+    ASSERT_TRUE(robotstudio::kit::mountObject(cell, *table, part->baseFrame()).ok);
+    const auto cycle = robotstudio::kit::mountObject(cell, *part, table->baseFrame());
+    EXPECT_FALSE(cycle.ok);
+    EXPECT_FALSE(cycle.changed);
+    EXPECT_FALSE(cycle.reason.empty());
+}
+
+TEST(RobotStudioKitTest, ReadingAMeshFileNamesTheObjectOrAnswersWhyNot)
+{
+    const std::filesystem::path path = tempFile("robotstudio-read-object.stl");
+    {
+        std::ofstream file(path);
+        file << "solid t\n"
+                "facet normal 0 0 1\n"
+                "  outer loop\n"
+                "    vertex 0 0 0\n"
+                "    vertex 1 0 0\n"
+                "    vertex 0 1 0\n"
+                "  endloop\n"
+                "endfacet\n"
+                "endsolid t\n";
+    }
+
+    auto named = robotstudio::kit::readRigidObject(path, vn::String(u8"bracket"));
+    ASSERT_NE(nullptr, named.object.get()) << named.reason.as_std_str();
+    EXPECT_TRUE(vn::String(u8"bracket") == named.object->name());
+    EXPECT_TRUE(named.object->workcell() == nullptr) << "a read does not install; the caller's edit does";
+
+    auto stemmed = robotstudio::kit::readRigidObject(path, {});
+    ASSERT_NE(nullptr, stemmed.object.get()) << stemmed.reason.as_std_str();
+    EXPECT_TRUE(vn::String(u8"robotstudio-read-object") == stemmed.object->name());
+
+    const auto missing = robotstudio::kit::readRigidObject(std::filesystem::temp_directory_path() / "robotstudio-missing-mesh.stl",
+                                                           vn::String(u8"part"));
+    EXPECT_EQ(nullptr, missing.object.get());
+    EXPECT_FALSE(missing.reason.empty());
+
+    std::filesystem::remove(path);
+}
+
+TEST(RobotStudioKitTest, AUsedMaterialIsNotRemovedAndAnUnusedOneIs)
+{
+    auto device = deviceWithMaterials();
+    ASSERT_NE(nullptr, device.get());
+    ASSERT_EQ(2u, device->materials().size());
+    EXPECT_EQ(1u, robotstudio::kit::materialUseCount(*device, vn::String(u8"red")));
+    EXPECT_EQ(0u, robotstudio::kit::materialUseCount(*device, vn::String(u8"spare")));
+    EXPECT_EQ(0u, robotstudio::kit::materialUseCount(*device, vn::String(u8"nothing")));
+
+    const auto used = robotstudio::kit::removeMaterial(*device, vn::String(u8"red"));
+    EXPECT_EQ(nullptr, used.definition.get());
+    EXPECT_FALSE(used.reason.empty());
+    EXPECT_NE(std::string::npos, used.reason.as_std_str().find("base")) << "the sentence names the using link";
+
+    const auto unknown = robotstudio::kit::removeMaterial(*device, vn::String(u8"nothing"));
+    EXPECT_EQ(nullptr, unknown.definition.get());
+    EXPECT_FALSE(unknown.reason.empty());
+
+    const auto removed = robotstudio::kit::removeMaterial(*device, vn::String(u8"spare"));
+    ASSERT_NE(nullptr, removed.definition.get()) << removed.reason.as_std_str();
+    EXPECT_TRUE(removed.changed);
+    EXPECT_EQ(1u, removed.definition->materials.size());
+    EXPECT_EQ(2u, device->materials().size()) << "the live definition is untouched";
+}
+
+TEST(RobotStudioKitTest, AMaterialIsAddedWithItsNameColourAndUniqueName)
+{
+    auto device = deviceWithMaterials();
+    ASSERT_NE(nullptr, device.get());
+
+    robotstudio::kit::MaterialSpec spec;
+    spec.name  = vn::String(u8"blue");
+    spec.color = vn::Colorf(0.0f, 0.0f, 1.0f, 1.0f);
+    const auto added = robotstudio::kit::addMaterial(*device, spec);
+    ASSERT_NE(nullptr, added.definition.get()) << added.reason.as_std_str();
+    EXPECT_TRUE(added.changed);
+    ASSERT_EQ(3u, added.definition->materials.size());
+    const auto* const color = dynamic_cast<const vn::models::ColorMaterial*>(added.definition->materials.back().material.get());
+    ASSERT_NE(nullptr, color);
+    EXPECT_EQ(0.0f, color->color().r);
+    EXPECT_EQ(0.0f, color->color().g);
+    EXPECT_EQ(1.0f, color->color().b);
+    EXPECT_TRUE(vn::String(u8"blue") == color->name());
+    EXPECT_EQ(2u, device->materials().size()) << "the live definition is untouched";
+
+    // Each call edits the LIVE definition, so the duplicate check is against the library the device already has.
+    robotstudio::kit::MaterialSpec taken = spec;
+    taken.name                           = vn::String(u8"red");
+    const auto duplicate                 = robotstudio::kit::addMaterial(*device, taken);
+    EXPECT_EQ(nullptr, duplicate.definition.get());
+    EXPECT_FALSE(duplicate.reason.empty());
+
+    robotstudio::kit::MaterialSpec unnamed;
+    unnamed.color = vn::Colorf(0.0f, 0.0f, 0.0f, 1.0f);
+    EXPECT_EQ(nullptr, robotstudio::kit::addMaterial(*device, unnamed).definition.get());
+
+    robotstudio::kit::MaterialSpec out_of_range;
+    out_of_range.name  = vn::String(u8"hdr");
+    out_of_range.color = vn::Colorf(1.5f, 0.0f, 0.0f, 1.0f);
+    EXPECT_EQ(nullptr, robotstudio::kit::addMaterial(*device, out_of_range).definition.get());
+}
+
+TEST(RobotStudioKitTest, RecolouringReplacesTheSharedMaterialAndRebindsItsVisuals)
+{
+    auto device = deviceWithMaterials();
+    ASSERT_NE(nullptr, device.get());
+
+    const vn::Colorf blue(0.0f, 0.0f, 1.0f, 1.0f);
+    const auto     recoloured = robotstudio::kit::setMaterialColor(*device, vn::String(u8"red"), blue);
+    ASSERT_NE(nullptr, recoloured.definition.get()) << recoloured.reason.as_std_str();
+    EXPECT_TRUE(recoloured.changed);
+
+    ASSERT_FALSE(recoloured.definition->materials.empty());
+    const auto* const entry = dynamic_cast<const vn::models::ColorMaterial*>(recoloured.definition->materials.front().material.get());
+    ASSERT_NE(nullptr, entry);
+    EXPECT_EQ(blue.r, entry->color().r);
+    EXPECT_EQ(blue.b, entry->color().b);
+
+    // The visual follows the replacement: it draws with the new object and keeps the name that identifies the entry.
+    ASSERT_FALSE(recoloured.definition->links.empty());
+    const auto& visual = recoloured.definition->links.front()->body().visuals().front();
+    EXPECT_EQ(entry, visual.material().get());
+    EXPECT_TRUE(vn::String(u8"red") == visual.materialName());
+
+    // The live definition's material was shared with its visual, so a colour written through the shared object would
+    // have changed both; it did not.
+    const auto* const live = dynamic_cast<const vn::models::ColorMaterial*>(device->materials().front().material.get());
+    ASSERT_NE(nullptr, live);
+    EXPECT_EQ(1.0f, live->color().r) << "the live material must not be mutated by an edit";
+
+    const auto same = robotstudio::kit::setMaterialColor(*device, vn::String(u8"red"), vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
+    ASSERT_NE(nullptr, same.definition.get());
+    EXPECT_FALSE(same.changed);
+
+    // The panel's fields are 8-bit, so re-stating the quantized value of a float colour is not an edit either; otherwise
+    // opening a row and pressing Apply would dirty the document for a colour the user did not change.
+    const vn::Colorf quantized = vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f).toColor().toLinear();
+    const auto     same_bytes  = robotstudio::kit::setMaterialColor(*device, vn::String(u8"spare"), quantized);
+    ASSERT_NE(nullptr, same_bytes.definition.get()) << same_bytes.reason.as_std_str();
+    EXPECT_FALSE(same_bytes.changed);
+
+    EXPECT_EQ(nullptr, robotstudio::kit::setMaterialColor(*device, vn::String(u8"nothing"), blue).definition.get());
+    EXPECT_EQ(nullptr, robotstudio::kit::setMaterialColor(*device, vn::String(u8"red"), vn::Colorf(-1.0f, 0.0f, 0.0f, 1.0f)).definition.get());
+}
+
+TEST(RobotStudioKitTest, RecolouringAMaterialThatIsNotAColourMaterialIsRefused)
+{
+    auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
+    auto phong = vn::make_intrusive<vn::models::PhongMaterial>();
+    phong->setName(vn::String(u8"shiny"));
+    data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"shiny"), phong });
+    data->links.push_back(std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base")));
+
+    vn::robotics::workcell::MotionDevice device(vn::String(u8"phong_device"));
+    device.init(std::move(data));
+
+    const auto edit = robotstudio::kit::setMaterialColor(device, vn::String(u8"shiny"), vn::Colorf(0.0f, 1.0f, 0.0f, 1.0f));
+    EXPECT_EQ(nullptr, edit.definition.get());
+    EXPECT_FALSE(edit.reason.empty());
+}
+
+TEST(RobotStudioKitTest, AVisualMaterialAssignmentRebindsOnlyThatVisual)
+{
+    auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
+
+    auto red = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
+    red->setName(vn::String(u8"red"));
+    data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"red"), red });
+    auto spare = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
+    spare->setName(vn::String(u8"spare"));
+    data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"spare"), spare });
+
+    auto base = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base"));
+    vn::robotics::workcell::Visual first;
+    first.setMaterial(red);
+    first.setMaterialName(vn::String(u8"red"));
+    vn::robotics::workcell::Visual second;
+    second.setMaterial(spare);
+    second.setMaterialName(vn::String(u8"spare"));
+    base->body().visuals().push_back(first);
+    base->body().visuals().push_back(second);
+    data->links.push_back(std::move(base));
+
+    vn::robotics::workcell::MotionDevice device(vn::String(u8"two_visuals"));
+    device.init(std::move(data));
+
+    const auto edited = robotstudio::kit::assignVisualMaterial(device, vn::String(u8"base"), 0, vn::String(u8"spare"));
+    ASSERT_NE(nullptr, edited.definition.get()) << edited.reason.as_std_str();
+    EXPECT_TRUE(edited.changed);
+
+    ASSERT_FALSE(edited.definition->links.empty());
+    const auto& visuals = edited.definition->links.front()->body().visuals();
+    ASSERT_EQ(2u, visuals.size());
+    EXPECT_TRUE(vn::String(u8"spare") == visuals[0].materialName());
+    EXPECT_EQ(spare.get(), visuals[0].material().get()) << "the visual resolves the entry it names";
+    EXPECT_TRUE(vn::String(u8"spare") == visuals[1].materialName()) << "the other visual is not touched";
+    EXPECT_EQ(spare.get(), visuals[1].material().get());
+
+    ASSERT_FALSE(device.links().empty());
+    const auto& live = device.links().front()->body().visuals().front();
+    EXPECT_TRUE(vn::String(u8"red") == live.materialName()) << "the live definition is untouched";
+    EXPECT_EQ(red.get(), live.material().get());
+}
+
+TEST(RobotStudioKitTest, AVisualMaterialAssignmentIsANoOpOrARefusal)
+{
+    auto device = deviceWithMaterials();
+    ASSERT_NE(nullptr, device.get());
+
+    // The fixture's single visual already names and resolves `red`, so re-stating it is not an edit.
+    const auto same = robotstudio::kit::assignVisualMaterial(*device, vn::String(u8"base"), 0, vn::String(u8"red"));
+    ASSERT_NE(nullptr, same.definition.get()) << same.reason.as_std_str();
+    EXPECT_FALSE(same.changed);
+
+    EXPECT_EQ(nullptr, robotstudio::kit::assignVisualMaterial(*device, vn::String(u8"base"), 1, vn::String(u8"red")).definition.get())
+      << "the link has one visual";
+    EXPECT_EQ(nullptr, robotstudio::kit::assignVisualMaterial(*device, vn::String(u8"arm"), 0, vn::String(u8"red")).definition.get())
+      << "no link by that name";
+    EXPECT_EQ(nullptr, robotstudio::kit::assignVisualMaterial(*device, vn::String(u8"base"), 0, vn::String(u8"nothing")).definition.get())
+      << "no material by that name";
+    EXPECT_EQ(nullptr, robotstudio::kit::assignVisualMaterial(*device, vn::String(u8"base"), 0, vn::String()).definition.get())
+      << "an empty name names nothing";
+}
+
+TEST(RobotStudioKitTest, AReparentedLinkHangsFromItsNewParentAndKeepsItsCarrierJoint)
+{
+    auto device = deviceWithChain();
+    ASSERT_NE(nullptr, device.get());
+
+    const auto moved = robotstudio::kit::setLinkParent(*device, vn::String(u8"wrist"), vn::String(u8"base"));
+    ASSERT_NE(nullptr, moved.definition.get()) << moved.reason.as_std_str();
+    EXPECT_TRUE(moved.changed);
+
+    // The same joint now hangs from `base`: the link moved, its carrier and the link's own facts did not change.
+    const vn::robotics::workcell::Joint* const carrier = carrierOf(*moved.definition, vn::String(u8"wrist"));
+    ASSERT_NE(nullptr, carrier);
+    EXPECT_TRUE(vn::String(u8"joint_wrist") == carrier->name());
+    ASSERT_NE(nullptr, carrier->parentLink());
+    EXPECT_TRUE(vn::String(u8"base") == carrier->parentLink()->name());
+
+    // The live definition still hangs the wrist from the arm.
+    const vn::robotics::workcell::Joint* const live = carrierOf(*device->data(), vn::String(u8"wrist"));
+    ASSERT_NE(nullptr, live);
+    ASSERT_NE(nullptr, live->parentLink());
+    EXPECT_TRUE(vn::String(u8"arm") == live->parentLink()->name());
+}
+
+TEST(RobotStudioKitTest, ReparentingRefusesTheBaseLinkACycleAndANonOp)
+{
+    auto device = deviceWithChain();
+    ASSERT_NE(nullptr, device.get());
+
+    const auto same = robotstudio::kit::setLinkParent(*device, vn::String(u8"wrist"), vn::String(u8"arm"));
+    ASSERT_NE(nullptr, same.definition.get()) << same.reason.as_std_str();
+    EXPECT_FALSE(same.changed) << "the joint already hangs from that parent";
+
+    const auto base = robotstudio::kit::setLinkParent(*device, vn::String(u8"base"), vn::String(u8"arm"));
+    EXPECT_EQ(nullptr, base.definition.get()) << "the base link has no carrying joint";
+
+    const auto cycle = robotstudio::kit::setLinkParent(*device, vn::String(u8"arm"), vn::String(u8"wrist"));
+    EXPECT_EQ(nullptr, cycle.definition.get()) << "a descendant cannot become the parent";
+    EXPECT_NE(std::string::npos, cycle.reason.as_std_str().find("cycle")) << "the sentence names the reason";
+
+    EXPECT_EQ(nullptr, robotstudio::kit::setLinkParent(*device, vn::String(u8"arm"), vn::String(u8"arm")).definition.get())
+      << "a link cannot hang from itself";
+    EXPECT_EQ(nullptr, robotstudio::kit::setLinkParent(*device, vn::String(u8"nothing"), vn::String(u8"base")).definition.get());
+    EXPECT_EQ(nullptr, robotstudio::kit::setLinkParent(*device, vn::String(u8"arm"), vn::String(u8"nothing")).definition.get());
+    EXPECT_EQ(nullptr, robotstudio::kit::setLinkParent(*device, vn::String(u8"arm"), vn::String()).definition.get())
+      << "an empty parent names nothing";
+}
+
+TEST(RobotStudioKitTest, AVisualThatNamesAMaterialWithoutResolvingItIsRepaired)
+{
+    // A definition built by hand may carry only the name a package round-trips; binding it to the entry is a real edit,
+    // because the renderer draws from the object and the next save would still name the same entry.
+    auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
+    auto grey = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
+    grey->setName(vn::String(u8"grey"));
+    data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"grey"), grey });
+
+    auto base = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base"));
+    vn::robotics::workcell::Visual unnamed_object;
+    unnamed_object.setMaterialName(vn::String(u8"grey"));
+    base->body().visuals().push_back(unnamed_object);
+    data->links.push_back(std::move(base));
+
+    vn::robotics::workcell::MotionDevice device(vn::String(u8"name_only"));
+    device.init(std::move(data));
+
+    const auto repaired = robotstudio::kit::assignVisualMaterial(device, vn::String(u8"base"), 0, vn::String(u8"grey"));
+    ASSERT_NE(nullptr, repaired.definition.get()) << repaired.reason.as_std_str();
+    EXPECT_TRUE(repaired.changed) << "a name without its object is not the settled binding";
+    const auto& visual = repaired.definition->links.front()->body().visuals().front();
+    EXPECT_TRUE(vn::String(u8"grey") == visual.materialName());
+    EXPECT_EQ(grey.get(), visual.material().get());
+}
+

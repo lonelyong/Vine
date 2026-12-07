@@ -1,5 +1,8 @@
 #include "RobotStudioPlugin.hpp"
 
+#include <memory>
+#include <utility>
+
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
@@ -11,14 +14,19 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/logging/Log.hpp>
+#include <vine/robotics/workcell/Device.hpp>
+#include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceDocument.hpp"
-#include "RobotJointPanel.hpp"
+#include "JointPanel.hpp"
+#include "LinkInfoPanel.hpp"
+#include "LinkListPanel.hpp"
+#include "MaterialListPanel.hpp"
 #include "RobotOpeners.hpp"
 #include "RobotPayloads.hpp"
-#include "RobotPropertiesPanel.hpp"
+#include "PropertiesPanel.hpp"
 #include "RobotRenderView.hpp"
-#include "RobotStructurePanel.hpp"
+#include "SceneObjectTreePanel.hpp"
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
 #include "SceneDocument.hpp"
@@ -31,16 +39,19 @@ namespace
 
 /// Dock-panel identities carry the product id for the reason the ribbon tab does: two products cannot land in one slot
 /// (`apps-product-template.md` 2.11). They are also the key a saved layout addresses.
-constexpr const char8_t* kStructurePanelId  = u8"robotstudio.dock.structure";
-constexpr const char8_t* kPropertiesPanelId = u8"robotstudio.dock.properties";
-constexpr const char8_t* kJointsPanelId     = u8"robotstudio.dock.joints";
+constexpr const char8_t* kSceneObjectTreePanelId = u8"robotstudio.dock.structure";
+constexpr const char8_t* kPropertiesPanelId      = u8"robotstudio.dock.properties";
+constexpr const char8_t* kJointsPanelId          = u8"robotstudio.dock.joints";
+constexpr const char8_t* kLinkListPanelId        = u8"robotstudio.dock.links";
+constexpr const char8_t* kLinkInfoPanelId        = u8"robotstudio.dock.link_info";
+constexpr const char8_t* kMaterialListPanelId    = u8"robotstudio.dock.materials";
 
 /**
  * @brief Docks one panel and starts it following the current document.
  *
  * @details
  * - The manager owns the panel once it is docked; a refusal leaves it unowned, so it is deleted here.
- * - A panel that was docked subscribes itself (`RobotPanel::follow`), so there is no callback for the host to keep.
+ * - A panel that was docked subscribes itself (`PanelBase::follow`), so there is no callback for the host to keep.
  *
  * @param docks     The window's dock manager.
  * @param documents The document manager the panel follows.
@@ -117,6 +128,18 @@ void RobotStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     device_registration.type_id      = DeviceDocument::kTypeId;
     device_registration.display_name = vn::appfw::translate("robotstudio", "Device");
     device_registration.description  = vn::appfw::translate("robotstudio", "One robot device definition");
+    // A NEW device definition starts here: the shell's own `open_document` asks this factory for an empty robot (one
+    // base link), and the product's link edit grows it. The shell command is the surface, so the product adds no
+    // second "new document" command.
+    device_registration.create = []() -> vn::appfw::Document* {
+        std::unique_ptr<vn::robotics::workcell::Device> device =
+          robotstudio::kit::createDevice(vn::appfw::translate("robotstudio", "Untitled robot"));
+        if (device == nullptr) {
+            return nullptr;
+        }
+        return new DeviceDocument(vn::appfw::translate("robotstudio", "Untitled robot"), {},
+                                  std::shared_ptr<vn::robotics::workcell::Device>(std::move(device)));
+    };
     documents->registerType(device_registration);
 
     vn::appfw::DocumentTypeRegistration scene_registration;
@@ -190,12 +213,23 @@ void RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::appfw::gu
         return;
     }
 
-    installPanel<RobotStructurePanel>(*docks, *documents, window, kStructurePanelId,
-                                      vn::appfw::translate(u8"robotstudio", u8"Structure"));
-    installPanel<RobotPropertiesPanel>(*docks, *documents, window, kPropertiesPanelId,
-                                       vn::appfw::translate(u8"robotstudio", u8"Properties"));
-    installPanel<RobotJointPanel>(*docks, *documents, window, kJointsPanelId,
-                                  vn::appfw::translate(u8"robotstudio", u8"Joints"));
+    installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
+                                 vn::appfw::translate(u8"robotstudio", u8"Structure"));
+    installPanel<PropertiesPanel>(*docks, *documents, window, kPropertiesPanelId,
+                                  vn::appfw::translate(u8"robotstudio", u8"Properties"));
+    installPanel<JointPanel>(*docks, *documents, window, kJointsPanelId,
+                             vn::appfw::translate(u8"robotstudio", u8"Joints"));
+    // The builder's two surfaces: the chain it grows and the facts of the link it names. They read the same document
+    // and the same view selection as the other panels, so a link picked in the picture moves all three. The titles are
+    // the reference tool's own words for these two surfaces: a link list, and one link's information.
+    installPanel<LinkListPanel>(*docks, *documents, window, kLinkListPanelId,
+                                vn::appfw::translate(u8"robotstudio", u8"Link List"));
+    installPanel<LinkInfoPanel>(*docks, *documents, window, kLinkInfoPanelId,
+                                vn::appfw::translate(u8"robotstudio", u8"Link Information"));
+    // The material library the builder edits: a device's named materials, their colours and how many link visuals use
+    // each. It is a definition surface, so it is read-only for a scene instance (2.20).
+    installPanel<MaterialListPanel>(*docks, *documents, window, kMaterialListPanelId,
+                                    vn::appfw::translate(u8"robotstudio", u8"Materials"));
 }
 
 } // namespace robotstudio

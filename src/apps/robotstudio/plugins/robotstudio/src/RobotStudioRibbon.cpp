@@ -27,12 +27,26 @@ void installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appf
         },
         policy);
 
+    // The builder's own actions: binding a name opens the declared parameter form or acts on the selection, so the
+    // ribbon carries no field and no edit logic of its own (C8).
+    auto* link_group = vn::appfw::gui::buildCommandGroup(
+        u8"robotstudio.link",
+        vn::appfw::translate("robotstudio", "Link"),
+        {
+            { vn::appfw::translate("robotstudio", "Add link"), u8"", u8"add_link" },
+            { vn::appfw::translate("robotstudio", "Remove link"), u8"", u8"remove_link" },
+        },
+        policy);
+
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();
     tab->setId(u8"robotstudio.tab.robot");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
     tab->setTitle(vn::appfw::translate("robotstudio", "Robot"));
     if (document_group != nullptr) {
         tab->addGroup(document_group);
+    }
+    if (link_group != nullptr) {
+        tab->addGroup(link_group);
     }
     if (tab->numGroups() == 0) {
         return;

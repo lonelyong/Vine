@@ -1,7 +1,9 @@
 #pragma once
 
+#include <exception>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include <vine/String.hpp>
 #include <vine/logging/Log.hpp>
@@ -60,16 +62,6 @@ class SceneDocument final : public RobotDocument {
     }
 
     /**
-     * @brief A scene document closes freely: there is no save prompt yet.
-     *
-     * @return true.
-     */
-    bool canClose() const override
-    {
-        return true;
-    }
-
-    /**
      * @brief Writes the workcell back through the recorded source.
      *
      * @return true when the package was written; false when there is no source or the write failed.
@@ -94,7 +86,7 @@ class SceneDocument final : public RobotDocument {
      *
      * @return The workcell; null for an empty document.
      */
-    [[nodiscard]] vn::raw_ptr<vn::robotics::workcell::Workcell> workcell() const
+    [[nodiscard]] vn::raw_ptr<vn::robotics::workcell::Workcell> workcell() const override
     {
         return workcell_.get();
     }
@@ -171,6 +163,92 @@ class SceneDocument final : public RobotDocument {
             }
         }
         return { false, false, vn::String(u8"the device is not part of this workcell") };
+    }
+
+    /**
+     * @brief Applies one kit scene edit that does not change the frame tree, and commits one content change.
+     *
+     * @details
+     * - A rename changes a name, not a joint, so the state still fits the tree and is left alone; a structure edit
+     *   (which can add or remove joint frames) uses `applyStructureEdit` instead.
+     * - The edit itself is the kit's; this class only decides what its result means for the document: a refusal or a
+     *   no-op changes nothing, a change commits once.
+     *
+     * @param edit The kit call, invoked with this document's workcell; it mutates the workcell and answers what it did.
+     * @return The kit's answer, unchanged.
+     */
+    template <typename Edit>
+    [[nodiscard]] kit::EditResult applyContentEdit(Edit&& edit)
+    {
+        if (workcell_ == nullptr) {
+            return { false, false, vn::String(u8"the document has no workcell") };
+        }
+
+        kit::EditResult result = edit(*workcell_);
+        if (result.ok && result.changed) {
+            commitChange();
+        }
+        return result;
+    }
+
+    /**
+     * @brief Applies one structure edit to the workcell, keeps what a surviving device was posed at, and commits one
+     *        content change.
+     *
+     * @details
+     * - A structure edit (add, remove, mount) can add or remove joint frames, and the state is keyed by joint frame. It
+     *   is rebuilt on the world frame after the workcell accepted the edit: a stale key would answer a later joint at a
+     *   reused address with the removed joint's offset (`P10`).
+     * - The rebuild zero-fills every joint, so every motion device that was in the scene before the edit gets its q back
+     *   by NAME. The edit does not rename anything, and a name is the identity a removed and re-added object cannot
+     *   share.
+     * - The edit itself is the kit's; this class only decides what its result means for the document: a refusal or a
+     *   no-op changes nothing, a change commits once.
+     *
+     * @param edit The kit call, invoked with this document's workcell; it mutates the workcell and answers what it did.
+     * @return The kit's answer, unchanged.
+     */
+    template <typename Edit>
+    [[nodiscard]] kit::EditResult applyStructureEdit(Edit&& edit)
+    {
+        if (workcell_ == nullptr) {
+            return { false, false, vn::String(u8"the document has no workcell") };
+        }
+
+        struct PosedDevice {
+            vn::String                  name;
+            vn::robotics::kinematics::Q q;
+        };
+        std::vector<PosedDevice> posed;
+        for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : workcell_->objects()) {
+            if (auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(object); motion != nullptr) {
+                posed.push_back(PosedDevice{ .name = motion->name(), .q = motion->getQ(state_) });
+            }
+        }
+
+        kit::EditResult result = edit(*workcell_);
+        if (!result.ok || !result.changed) {
+            return result;
+        }
+
+        state_ = {};
+        state_.setup(workcell_->worldFrame());
+        for (const PosedDevice& device : posed) {
+            auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(workcell_->findObject(device.name));
+            if (motion == nullptr || motion->kinematics() == nullptr) {
+                continue; // the object was removed, or it is not a poseable device
+            }
+            try {
+                motion->setQ(device.q, state_);
+            }
+            catch (const std::exception&) {
+                // The same definition answers the same size, so this cannot happen; a device left at zero is still
+                // drawable, and failing the whole edit after the workcell changed would report the wrong thing.
+            }
+        }
+
+        commitChange();
+        return result;
     }
 
     /**

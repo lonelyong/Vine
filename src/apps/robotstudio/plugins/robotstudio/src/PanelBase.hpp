@@ -1,15 +1,29 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+#include <QByteArray>
+#include <QString>
 #include <QWidget>
 
 #include <vine/Signal.hpp>
 #include <vine/String.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/robotics/kinematics/Frame.hpp>
+#include <vine/robotics/workcell/Device.hpp>
 
 #include "RobotDocument.hpp"
 #include "RobotRenderView.hpp"
@@ -34,6 +48,47 @@ inline QString robotText(const vn::String& text)
 }
 
 /**
+ * @brief The command-argument spelling of a Qt string.
+ *
+ * @details
+ * - A form holds what the user typed as a `QString` and a command takes a `vn::String`; this is the ONE conversion
+ *   between them, so two forms cannot encode the same text differently (`G6`).
+ *
+ * @param text The text a field holds.
+ * @return The same text, as the UTF-8 string a command argument carries.
+ */
+inline vn::String commandText(const QString& text)
+{
+    const QByteArray bytes = text.toUtf8();
+    return vn::String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+}
+
+/**
+ * @brief The kind column of one joint: its motion type, not its name.
+ *
+ * @details
+ * - One spelling for every surface that names a joint kind (the structure tree, the link info panel): two copies of
+ *   this mapping would answer the same question differently the moment a frame type is added (`G1`).
+ *
+ * @param joint The joint to name.
+ * @return The translated joint type.
+ */
+inline QString jointKindText(const vn::robotics::kinematics::Frame& joint)
+{
+    switch (joint.frameType()) {
+        case vn::robotics::kinematics::FrameType::RevoluteJoint:
+            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · revolute"));
+        case vn::robotics::kinematics::FrameType::PrismaticJoint:
+            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · prismatic"));
+        case vn::robotics::kinematics::FrameType::PlanarJoint:
+            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · planar"));
+        case vn::robotics::kinematics::FrameType::Fixed:
+        default:
+            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · fixed"));
+    }
+}
+
+/**
  * @brief The plumbing the robot panels share: follow the current document and its view, then ask.
  *
  * @details
@@ -52,14 +107,14 @@ inline QString robotText(const vn::String& text)
  * Like the other plugin-private classes, it is header-only: a case can include a panel and drive the same code the
  * plugin docks, without loading the plugin's shared module.
  */
-class RobotPanel : public vn::appfw::gui::Control {
+class PanelBase : public vn::appfw::gui::Control {
   public:
     /**
      * @brief Wraps one panel's native widget.
      *
      * @param native The widget this panel fills; the base takes ownership of it.
      */
-    explicit RobotPanel(QWidget* native)
+    explicit PanelBase(QWidget* native)
       : Control(native)
     {}
 
@@ -148,6 +203,98 @@ class RobotPanel : public vn::appfw::gui::Control {
     [[nodiscard]] RobotRenderView* view()
     {
         return resolveView();
+    }
+
+    /**
+     * @brief The device whose definition the builder's surfaces show.
+     *
+     * @details
+     * - A device document always answers its own device, whether or not anything is selected: it IS one definition.
+     * - A scene document answers the selected object when that object is a device, so the chain surfaces follow the
+     *   picture's selection and show nothing while a part (or nothing) is picked.
+     *
+     * @return The device, or null when the document has none to show.
+     */
+    [[nodiscard]] const vn::robotics::workcell::Device* builderDevice()
+    {
+        if (document_ == nullptr) {
+            return nullptr;
+        }
+        if (const vn::raw_ptr<const vn::robotics::workcell::Device> definition = document_->definitionDevice();
+            definition != nullptr) {
+            return definition;
+        }
+        const RobotRenderView* found = resolveView();
+        return found != nullptr ? dynamic_cast<const vn::robotics::workcell::Device*>(found->selectedObject()) : nullptr;
+    }
+
+    /**
+     * @brief Runs one edit command synchronously with the values a panel's fields carry.
+     *
+     * @details
+     * - A builder panel states a definition edit; it never mutates the model itself (`C8`). The values travel as the
+     *   command's arguments, so the command layer remains the ONE write path a script and a click share, and the
+     *   panel's fields are only an input surface (`G1`, `G6`).
+     * - The call is synchronous because the panel has to put its fields back when the edit is refused, and a rename
+     *   whose field keeps a rejected spelling would advertise a name the definition does not have.
+     * - A refusal is reported through the application's user I/O, exactly like a detached command; the caller only
+     *   needs to know whether to refresh.
+     *
+     * @param command   Registered command name.
+     * @param arguments The values the panel's fields state.
+     * @return true when the edit was applied or stated no change; false when it was refused.
+     */
+    [[nodiscard]] bool runEdit(const vn::String& command, const vn::appfw::CommandArguments& arguments)
+    {
+        auto* app = vn::appfw::Application::current();
+        auto* commands = app != nullptr ? app->commandManager() : nullptr;
+        if (commands == nullptr) {
+            return false;
+        }
+        const vn::appfw::CommandResult result =
+          commands->executeCommandAndWait(command, arguments, vn::appfw::gui::resolveCommandTarget(window_));
+        if (!result.succeeded() && app != nullptr) {
+            if (vn::appfw::UserIO* io = app->userIO(); io != nullptr) {
+                io->putString(result.message());
+            }
+        }
+        return result.succeeded();
+    }
+
+    /**
+     * @brief Opens the declared parameter form of a command (the GUI's interactive entry).
+     *
+     * @param command Registered command name.
+     */
+    void runCommandFromUi(const vn::String& command)
+    {
+        vn::appfw::gui::executeCommandFromUi(command);
+    }
+
+    /**
+     * @brief The link of @p device the builder's surfaces name.
+     *
+     * @details
+     * - A picked link is the answer; a picked DEVICE (no link) names its base link, which is what the info panel shows
+     *   and what a builder's list marks. A device document with no selection still names its base link, because its
+     *   definition is the document; a scene with another object picked names nothing.
+     *
+     * @param device The device the answer is about.
+     * @return The index into `Device::links()`, or `kNoLink`.
+     */
+    [[nodiscard]] std::uint32_t builderLink(const vn::robotics::workcell::Device& device)
+    {
+        const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+        const std::uint32_t none = links.empty() ? kNoLink : 0u;
+
+        const RobotRenderView* found = resolveView();
+        if (found != nullptr && found->selectedObject() != nullptr) {
+            if (found->selectedObject() != &device) {
+                return kNoLink;
+            }
+            return found->selectedLink() != kNoLink ? found->selectedLink() : none;
+        }
+        return document_ != nullptr && document_->definitionDevice() == &device ? none : kNoLink;
     }
 
   private:

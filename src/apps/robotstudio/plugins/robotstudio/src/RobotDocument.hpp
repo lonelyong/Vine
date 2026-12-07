@@ -10,6 +10,7 @@
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
+#include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
 namespace robotstudio
@@ -59,6 +60,36 @@ class RobotDocument : public vn::appfw::ContentDocument {
     [[nodiscard]] virtual SceneSource sceneSource() const = 0;
 
     /**
+     * @brief The device whose DEFINITION this document is, when it is one.
+     *
+     * @details
+     * - A device document shows one definition; a scene document shows instances and owns no definition. The builder's
+     *   surfaces (a chain list, a link's facts) ask this instead of testing the document class, so "which definition
+     *   does this document edit" is answered in one place (`G1`, `G7`).
+     *
+     * @return The device; null for a document that is not a single definition.
+     */
+    [[nodiscard]] virtual vn::raw_ptr<const vn::robotics::workcell::Device> definitionDevice() const
+    {
+        return nullptr;
+    }
+
+    /**
+     * @brief The workcell this document's CONTENT is, when its content is one.
+     *
+     * @details
+     * - The question is the scene counterpart of `definitionDevice()`: a scene document IS one workcell, while a device
+     *   document is one definition that owns no workcell. A surface that adds, removes or mounts objects asks this
+     *   instead of testing the document class, so "what does a scene edit act on" is answered in one place (`G1`).
+     *
+     * @return The workcell; null when the document is not a scene.
+     */
+    [[nodiscard]] virtual vn::raw_ptr<vn::robotics::workcell::Workcell> workcell() const
+    {
+        return nullptr;
+    }
+
+    /**
      * @brief Poses one motion device of this document, and announces what this document's FORMAT makes of the write.
      *
      * @details
@@ -80,6 +111,24 @@ class RobotDocument : public vn::appfw::ContentDocument {
 
     /// Fired when the drawn pose changed but the content did not: a subscriber re-poses, it does not rebuild.
     vn::Signal<RobotDocument&> poseChanged;
+
+  public:
+    /**
+     * @brief Whether this document may close now.
+     *
+     * @details
+     * - The rule is `C10`'s and lives here once for both document types: a dirty document is refused only when it has
+     *   a source a save could write. A new definition with no source has nothing a save would keep, so refusing it
+     *   would trap the user in a document that cannot be written (`G3`); a dirty opened document is refused until the
+     *   user saves, so a close cannot discard work silently.
+     * - Asking the user is the application's job (backlog `RS9`); this answer only states whether closing is safe.
+     *
+     * @return true when the document is clean or has no source; false for a dirty document with a source.
+     */
+    bool canClose() const override
+    {
+        return !isDirty() || !source().valid();
+    }
 
   protected:
     RobotDocument() = default;

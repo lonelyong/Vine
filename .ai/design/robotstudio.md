@@ -1,7 +1,7 @@
 # Robot Studio — the device and workcell product
 
-> **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RobotDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; device-definition editing and undo are backlog)
-> **Last verified**: 2026-12-06
+> **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RobotDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; the remaining definition edits, teaching and undo are backlog)
+> **Last verified**: 2026-12-07
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
 > **Backlog**: `../backlog/robotstudio.md`
@@ -25,13 +25,13 @@ What is missing is the product: `src/apps/robotstudio/` is an empty root. MeshSt
 - Two document types: `device` — one `Device` definition, opened from `.vdevpkg` / `.vdev`; `scene` — one `Workcell`, opened from `.vwspkg` / `.vcell`.
 - Both documents open, edit in memory, announce one change, save back to the source they were opened from, and state truthfully what a save writes.
 - One 3D view for both documents that draws the actual link geometry, picks an object and frames it.
-- A structure panel, a properties panel and a joint panel; a Robot ribbon tab; an Open Backstage page; every surface binds a command name.
+- A structure panel, a properties panel, a joint panel, a link list, a link's information panel and a material list; the builder surfaces rename/remove/append/re-parent a link and edit a joint through commands, the link information panel binds a library material to one of a link's visuals, the structure tree adds, renames, mounts and removes scene objects through commands, and the material list adds/recolours/removes a device's named materials; a Robot ribbon tab; an Open Backstage page; every surface binds a command name.
 - A headless library that holds the business (read/save rules, scene edits, summaries) with no `vn::Appfw` and no `vn::Graphics` on its link line.
 
 ### 1.3 Non-goals
 
 - No second executable, REPL or console front end in this round (`D2`); scripting/batch is a separate decision with its own consumer.
-- No device-definition editing in the first round: `DeviceData` is immutable once `Device::init()` takes ownership, and a definition draft/builder is backlog (`RS1`).
+- No device-definition editing beyond the link-level surface: `DeviceData` is immutable once `Device::init()` takes ownership, so an edit produces a complete new definition. Rename, remove, append, re-parent, one joint's axis/limits/pose, the material library and a visual's material binding are landed (`F14`, `F15`, `F17`, `F18`, `F19`); editing a visual's shape or a collision, the device metadata and multi-DoF joints are backlog (`RS1`).
 - No undo in the first round (`D8`); no gizmo drag, multi-selection, IK-by-dragging or collision query UI (backlog `RS2`–`RS5`).
 - No path planning, trajectory or controller I/O: the core module does not carry trajectories yet, and `proximity` is an interface layer without an FCL backend (`G8`).
 - No rigid-object *role* (part / fixture / attachment): the Vine model has no such field today, so no panel or filter invents one (backlog `RS6`).
@@ -94,8 +94,9 @@ flowchart LR
 
 - **What**: `robotstudio::Kit` (`kit/sdk/robotstudio/kit/`, implementation in `kit/src/`) holds:
   - reading and saving rules with a reason (`DeviceRead`, `WorkcellRead`, `readDeviceFile`, `readWorkcellFile`, `saveDeviceFile`, `saveWorkcellFile`) and the supported-extension lists the file parameters use;
-  - scene-edit compositions: `addDevice`, `addRigidObject`, `removeObject`, `renameObject`, `mountObject`, `setObjectPose`, `applyHome`, `applyQ`, each answering an `EditResult {ok, changed, reason}`;
-  - read-only summaries the panels display (`deviceSummary`, `sceneSummary`, `objectFacts`).
+  - scene-edit compositions: `addRigidObject`, `addRigidObjectFromFile`, `removeObject`, `renameObject`, `mountObject`, `applyHome`, `applyQ`, each answering an `EditResult {ok, changed, reason}`;
+  - definition edits: `createDevice`, `addLink`, `renameLink`, `removeLink`, `setJoint`, and the read side `jointSpec`; each edit answers a complete `DefinitionEdit {definition, changed, reason}` and never mutates the live definition (`2.16`, `2.18`);
+  - read-only summaries the panels display (`deviceSummary`, `sceneSummary`).
   It links `vn::RoboticsCore`, `vn::RoboticsIO`, `vn::Models`, `vn::MeshIO` and `vn::Progress`, and no `vn::Appfw` or `vn::Graphics`; it is the product's one published package (`find_package(RobotStudio)` gives `robotstudio::Kit`, with `ROBOTSTUDIO_KIT_ABI_VERSION` in its global header). The two document headers stay plugin-private.
 - **Why**: a content plugin is a `MODULE` that no other image can link (template 2.4), so an algorithm inside it would exist only through plugin registration and no suite could drive it without a window. A product library is one image, one ABI and a headless test seam.
 - **Boundary**: the kit holds no document, no widget, no view and no registration; "which document is current" is the plugin's question. The kit does not enter `VineTargets` — it is a product package, not a framework module (template `C4`).
@@ -121,9 +122,9 @@ flowchart LR
 
 ### 2.10 Panels follow the current document; they own no state (G5, G11)
 
-- **What**: three dock panels, ids `robotstudio.dock.structure`, `robotstudio.dock.properties`, `robotstudio.dock.joints`, built on one plugin-private base `RobotPanel`. The base owns the subscription shape: `DocumentManager::currentChanged`, the current document's `changed` and `poseChanged`, and the current view's `selectionChanged`. It resolves "the view that shows this document" through the central host on every event (`CentralDocumentHost::currentView()`, matched by document identity) and calls one of two hooks: `rebuild()` (another document, or new content - the panel may replace its widgets) and `onViewStateChanged()` (selection or pose moved - text and markers only).
-- **Why**: a panel that cached a document copy or a snapshot of the tree would answer from a second truth (`G1`), and a panel that looked the document up on every paint would be an implicit refresh. One subscription shape shared by three panels keeps the panels honest and keeps the "which view shows this document" rule in one place (`G5`, `G11`).
-- **Boundary**: the properties panel is read-only in this round; the structure panel toggles visibility (view state) and selects a row; the joint panel writes the state (2.11) and nothing else. No panel keeps a document pointer across a `currentChanged`, and none deletes widgets from a view-state hook (`C17`, `P8`).
+- **What**: six dock panels, ids `robotstudio.dock.structure`, `robotstudio.dock.properties`, `robotstudio.dock.joints`, `robotstudio.dock.links`, `robotstudio.dock.link_info` and `robotstudio.dock.materials`, built on one plugin-private base `PanelBase`. The base owns the subscription shape: `DocumentManager::currentChanged`, the current document's `changed` and `poseChanged`, and the current view's `selectionChanged`. It resolves "the view that shows this document" through the central host on every event (`CentralDocumentHost::currentView()`, matched by document identity) and calls one of two hooks: `rebuild()` (another document, or new content - the panel may replace its widgets) and `onViewStateChanged()` (selection or pose moved - text and markers only).
+- **Why**: a panel that cached a document copy or a snapshot of the tree would answer from a second truth (`G1`), and a panel that looked the document up on every paint would be an implicit refresh. One subscription shape shared by five panels keeps the panels honest and keeps the "which view shows this document" rule in one place (`G5`, `G11`).
+- **Boundary**: the properties panel is read-only in this round; the structure panel toggles visibility (view state) and selects a row; the joint panel writes the state (2.11) and nothing else; the material panel states library edits (2.20) and the link information panel's Visual tab states one visual's material binding (2.21); both are read-only for a scene instance. No panel keeps a document pointer across a `currentChanged`, and none deletes widgets from a view-state hook (`C17`, `P8`).
 
 ### 2.11 The joint panel writes the state the view reads, and follows one save rule (G3, G6, G10)
 
@@ -133,7 +134,7 @@ flowchart LR
 
 ### 2.12 Commands are the vocabulary; surfaces bind names (G4, G12)
 
-- **What**: first-round commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), `add_rigid_object` (file parameter; scene only), `remove_object`, `rename_object` and `mount_object` (scene only; text/choice parameters), and `frame_selection` (a view command). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved.
+- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the builder's edits `add_link`, `rename_link`, `remove_link` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color` and `remove_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved, and a new document is the shell's `open_document` asking the `device` type's create factory.
 - **Why**: a command name is the identity a ribbon button, a Backstage item and a future script all read; a product-owned "save" would be a second policy over `Document::save()` (`G1`).
 - **Boundary**: no per-command dialog; the declared parameter set is the only form (template 2.11, `appfw-command-arguments.md`). A command that needs a selection declares `needs_view` and answers `NotApplicable` in a host without one.
 
@@ -155,6 +156,49 @@ flowchart LR
 - **Why**: template 2.10 — a target named `robotstudio` would be shadowed by the executable's basename, so `ninja robotstudio` would build the application and leave the plugin stale; the prefix makes the two spellings distinct by construction. The owner leads the real target name and the package's lower-case spelling is the namespace (`ADR-2026-12-04-a-package-names-its-own-targets.md`).
 - **Boundary**: the product id `robotstudio` stays the plugin domain, the data folder and the crash/log name; the package name `RobotStudio` is what a third-party plugin's CMakeLists writes.
 
+### 2.16 A definition edit builds a new definition and installs it (G1, G3, G10, G11)
+
+- **What**: every definition edit (`addLink`, `renameLink`, `removeLink`, `setLinkParent`, `setJoint`, the material verbs and `assignVisualMaterial`) deep-clones the current `DeviceData` through one private draft, validates its own rules and returns a complete `DefinitionEdit { definition, changed, reason }`; `DeviceDocument::installDefinition(data)` is the ONE place that hands it to `Device::init()`, sets the state up again at the base frame and calls `commitChange()` once. A refusal returns before anything is installed; an edit that states what is already there answers `changed == false` and installs nothing.
+- **Why**: `DeviceData` is immutable once `init()` owns it (2.3), and `initDevice()` validates the whole graph before it commits; producing the new definition first is what keeps a half-edited device from ever existing and keeps user-caused failures out of `init()`'s exceptions (`N7`). One install path is also what makes "what the view shows" and "what a save writes" the same fact (2.7).
+- **Pose**: the state was set up on the OLD joint frames, so the install sets it up again at the base frame and carries the pose of every joint that still exists **by name**, clamped to that joint's new limits; a newly added joint starts at zero. Renaming a link, changing a limit or moving a joint therefore does not throw the picture back to zero - the reference builder's "an edit survives a rebuild" rule (`G3`, `G10`).
+- **Boundary**: the kit never mutates the live definition and never announces; the document owns install, the pose restore and the single broadcast (`C9`). Re-wiring a link's parent is not a leaf append and is still backlog (`RS1`).
+
+### 2.17 The builder's surfaces read a device and a link; commands are the only writer (G1, G4, G12)
+
+- **What**: the panels are named after what they show (`SceneObjectTreePanel`, `PropertiesPanel`, `JointPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`), and the builder surfaces ask one resolver on `PanelBase`: `builderDevice()` (a device document's own definition, else the picture's selected device) and `builderLink(device)` (the picked link, else the base link). A row click is forwarded as a view selection. The link list carries the reference builder's context actions (Add link, Remove link), and the link information panel carries its own editable fields (link name; parent link; joint axis, limits and pose) plus its Visual tab's material binding (2.21).
+- **Why**: the reference tool names its device-builder panels `VLinkListPanel` / `VLinkInfoPanel` and speaks of devices, links and joints; a `Robot*Panel` prefix names the product on every class instead of naming the subject (`G12`), and the mechanical suite shows the cost - two products' private headers must not share a file name. One selection rule shared by the list, the picture and the information panel is what keeps them naming the same link (`G1`).
+- **Boundary**: a panel **states** an edit; it never performs one. The context action and the forms dispatch `add_link` / `remove_link` / `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` with the values on screen (`PanelBase::runEdit`), so the command layer stays the one write path a script and a click share. The structure panel's scene menu does the same with `add_rigid_object` / `rename_object` / `mount_object` / `remove_object` (2.19). No panel keeps a document or device pointer of its own; `builderDevice()` / `builderLink()` are the only path.
+
+### 2.18 A link edit follows the reference builder's rules (G4, G10, G11)
+
+- **What**: `removeLink` refuses the base link and a link that still has child links; `renameLink` refuses an empty or taken name and leaves the joint names alone (a frame name is independent of its link); `setJoint` edits one joint's axis, limits and fixed transform (offset in millimetres, rotation in degrees, extrinsic XYZ), refuses a zero axis and refuses a joint with more than one degree of freedom, because one axis/limit pair cannot state several (`JointSpec`). The joint's **type** is not editable: the reference builder shows that combo disabled.
+- **Why**: these are the rules the reference builder enforces, and they are what keeps a definition a single connected chain with unique link names (`G4`). Stating them in the kit means neither a command nor a future panel can invent a different answer (`G1`, `G6`).
+- **Boundary**: the kit refuses; the command shows the sentence; a multi-degree-of-freedom joint stays read-only in the form rather than being rewritten by a spec that cannot describe it (`G10`).
+
+### 2.19 A scene edit is a kit composition; a structure edit rebuilds the state (G1, G10, G11)
+
+- **What**: the scene verbs are the kit's - `addRigidObject`, `addRigidObjectFromFile`, `removeObject`, `renameObject`, `mountObject`, plus `readRigidObject` (the read separated so a command can run it on a worker) - and each answers `EditResult`. `SceneDocument` has the two document-side entries: `applyContentEdit` (a rename: commit once when the workcell changed) and `applyStructureEdit` (add, remove, mount: capture every motion device's q, run the edit, set the state up again on the world frame, restore each surviving device's q by name, then commit once).
+- **Why**: a scene's `State` maps joint frames to offsets, so removing a device leaves keys naming freed frames; a later joint at a reused address would read the removed joint's offset (`P10`). Rebuilding is the only answer that stays true however the tree changed, and restoring the pose by name is the scene counterpart of 2.16's install rule (`G1`, `G11`).
+- **Boundary**: a rename changes no joint, so it does not rebuild the state - rebuilding would also lose the pose, because the restore key is the name the rename just changed. The workcell's own rules (unique names, no cycle) stay `Workcell`'s; the kit adds `changed` and the sentence (`C12`).
+
+### 2.20 A material edit copies the shared material and rebinds its visuals (G1, G10, G11)
+
+- **What**: `kit::addMaterial` / `removeMaterial` / `setMaterialColor` edit the device's named library through the same `Draft` as every other definition edit, and `kit::materialUseCount` answers how many link visuals reference an entry. Removing an entry a visual references is refused (the sentence names the link); recolouring copies the `ColorMaterial` into a new object and rebinds every visual that referenced the old one; `MaterialListPanel` lists the library, the usage count, a colour swatch and the Add / Apply colour / Remove verbs.
+- **Why**: `DeviceData::clone()` copies the material `intrusive_ptr`, so the cloned definition and the live one SHARE each material object. Mutating it in place would change the live device with no commit and leave the two definitions aliasing one value. Copying the object and rebinding the references keeps "the installed definition is the whole truth" true for a material too (`P11`, `G10`). One usage predicate serves both the refusal and the panel's count, so they cannot disagree (`G1`). The no-op comparison is at the 8-bit precision the form states: the panel quantizes a float package colour into its fields, and applying them unchanged must not dirty the document.
+- **Boundary**: assignment - which material a link's visual draws - is not this edit: it changes a visual, not the library, so it is `assignVisualMaterial` (2.21) and the two edits stay apart (`G1`). A non-colour material is read-only in the form, because one RGBA value cannot state a Phong or PBR surface (`P12`). Material edits act on a device document; a scene instance has no definition to install, so the panel shows the selected device's library read-only.
+
+### 2.21 A visual assignment writes both halves a visual states (G1, G4)
+
+- **What**: `kit::assignVisualMaterial(device, link_name, visual_index, material_name)` binds ONE visual of one link to a library entry: it writes `Visual::materialName()` and `Visual::material()` from the entry, refuses an unknown link, an index outside the link's list, an empty name and an entry that carries no material object, and answers `changed == false` only when the visual already names AND resolves to that entry. `LinkInfoPanel`'s Visual tab lists the shown link's visuals (index, shape, material), offers the library in a combo, and dispatches `assign_visual_material` for the selected row.
+- **Why**: a package round-trips the NAME and a draw uses the OBJECT, so an edit that wrote one half would leave the installed definition disagreeing with itself - the next save or rebuild would surface the other half (`G1`, `G4`). Per visual, not per link: the reference builder assigns per visual, and a definition whose visuals share a material is a property of that definition, not a rule the edit may assume (`G8`). The no-op rule is "both halves settled", because a visual that names the entry but resolved nothing is exactly the partially built definition this edit exists to repair.
+- **Boundary**: the library is not edited here (2.20), and the visual's shape and transform are not edited at all - the Vine model exposes no edit surface for them today, so the tab does not invent one (`G8`, `G13`). Only a device document may assign; a scene instance shows the visual table read-only, the same rule as the material list.
+
+### 2.22 A re-parented link moves with its carrier joint (G1, G4, G10)
+
+- **What**: `kit::setLinkParent(device, link_name, parent_name)` re-points the joint that carries the link at another parent link. It refuses the base link (no carrier), an unknown link or parent, an empty name, and a parent that is the link itself or one of its descendants (a cycle), and answers `changed == false` for the parent the joint already names. The link information form's parent row offers the device's links and dispatches `set_link_parent`; it is disabled for the base link.
+- **Why**: a link's parent IS the parent side of its carrier joint, and the definition has no second place that names it, so re-pointing that one reference is the whole edit (`G1`); the joint object, its name, axis and limits survive. The placement numbers are read in the PARENT LINK's frame (`JointSpec`), so the subtree moves with the joint - keeping a world pose would need a pose the definition does not carry (`G4`, `N11`). The cycle rule must live in the kit: `Device::init()` refuses a cyclic graph with an exception, which is the validation of last resort, not the sentence an edit owes (`G10`).
+- **Boundary**: the combo lists every link and lets the kit refuse the impossible ones, so "what may be a parent" has one answer; the joint's placement is not recomposed and the link's geometry, name and children are untouched.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -167,11 +211,19 @@ flowchart LR
 | F4 | Scene source and the shared view | One `RobotRenderView` registered for both type ids; pose walk, geometry, picking, highlight and framing | landed |
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
-| F7 | Joint panel | One slider per DoF of the current document's motion devices; scene edits dirty, device poses do not | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, a Robot tab after `vine.tab.view`, and an Open page with both open commands | landed (the edit commands are `RS1`–`RS2`) |
+| F7 | Joint panel | One slider per DoF of the current document's motion devices, rebuilt when a definition edit changes the joint objects, with the type's editor range for an unbounded joint; scene edits dirty, device poses do not | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.view` with the Document and Link groups, and an Open page with both open commands | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries; headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
+| F12 | Link list panel | One device's chain as rows - the base link at the root, each joint as the edge to the link it carries, and the visual/collision counts - plus the chain readout; a row click selects the link; the row's context menu dispatches Add link and Remove link | landed |
+| F13 | Link information panel | The selected link's identity, its rigid-body counts and materials, and the parent joint's type, axis, limits and current value, in General / Geometry / Joint / Visual tabs; its edit form states a new link name, the link's parent and the joint's axis, limits and pose, its Visual tab states which library entry one visual draws with, and the buttons dispatch `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` | landed |
+| F14 | Device definition edit | `kit::createDevice` starts a definition at one base link; `kit::addLink` + the `add_link` command append a link and its joint; the `device` type's create factory is what the shell's `open_document` builds a new robot from | landed |
+| F15 | Link-level edit surface | `rename_link`, `remove_link` and `set_joint` edit a complete new definition through the kit's rules; the installed definition carries the surviving joints' pose by name, and the two builder panels state the edit as a command instead of mutating the model | landed |
+| F16 | Scene object edit surface | The structure tree's context menu dispatches `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`; the kit's scene compositions answer `EditResult`, a structure edit rebuilds the state and keeps the surviving devices' pose, and a refused or no-op edit changes nothing | landed |
+| F17 | Material list panel | The builder device's named materials as rows - name, colour swatch, count of link visuals that use each - plus a form that adds a colour material, recolours the selected one and removes an unused one through the kit's rules; a scene shows the selected device's library read-only | landed |
+| F18 | Visual material assignment | The link information panel's Visual tab lists the shown link's visuals and dispatches `assign_visual_material`, which writes the library entry's name and object into one visual through the kit's rules; a scene shows the same table read-only | landed |
+| F19 | Link re-parenting | The link information form's parent row lists the device's links and dispatches `set_link_parent`, which re-points the carrying joint under the chosen parent through the kit's base-link and cycle rules; the subtree moves with the joint's placement | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -231,7 +283,7 @@ flowchart LR
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
-- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.view` with groups `Document` (`reload_document`), `Scene` (`add_rigid_object`, `remove_object`, `rename_object`, `mount_object`) and `View` (`frame_selection`); a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Every button and entry binds a name and carries no logic.
+- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.view` with groups `Document` (`reload_document`) and `Link` (`add_link`); a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it. Every button and entry binds a name and carries no logic.
 - **Constraints**: `C8`, `C14`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T11`.
@@ -247,7 +299,7 @@ flowchart LR
 
 ### 3.11 F10 Test seams
 
-- **Behaviour**: a new headless suite links `robotstudio::Kit` and no `vn::Appfw` (the link line is the boundary's proof); the GUI suite includes the plugin's header-only documents, scene walk, view and three panels and compiles its payload sources - the same openers `load()` registers - so it drives them; an installed-layout CTest (`robotstudio_product_layout`) pins the executable name, the plugin under `plugins/vine/robotstudio`, the shared shell root and the product package's `RobotStudioConfig.cmake`. There is no console suite because there is no console front end.
+- **Behaviour**: a new headless suite links `robotstudio::Kit` and no `vn::Appfw` (the link line is the boundary's proof); the GUI suite includes the plugin's header-only documents, scene walk, view and five panels and compiles its payload sources - the same openers `load()` registers - so it drives them; an installed-layout CTest (`robotstudio_product_layout`) pins the executable name, the plugin under `plugins/vine/robotstudio`, the shared shell root and the product package's `RobotStudioConfig.cmake`. There is no console suite because there is no console front end.
 - **Constraints**: `C16`.
 - **Requirements**: `R12`.
 - **Acceptance**: `T12`.
@@ -259,6 +311,70 @@ flowchart LR
 - **Constraints**: `C1`–`C16`.
 - **Requirements**: `R12`.
 - **Acceptance**: `T12`.
+
+### 3.13 F12 Link list panel
+
+- **Behaviour**: dock id `robotstudio.dock.links`, title "Link List". The chain of `builderDevice()` as a tree: the base link at the root, each joint as the edge to the link it carries, and one row per link with its visual and collision counts; a readout under the tree states the link / joint / degree-of-freedom counts from `kit::deviceSummary`. A row click selects that link in the view (`View::selectLink`), and a view selection moves the marker without replacing the rows. A row's context menu dispatches `add_link` (through the declared form) and `remove_link` (with the row's link), so the list is the builder surface the reference tool has (`2.18`).
+- **Constraints**: `C8`, `C13`, `C17`.
+- **Requirements**: `R13`.
+- **Acceptance**: `T15`.
+- **Caveats**: `P6`.
+
+### 3.14 F13 Link information panel
+
+- **Behaviour**: dock id `robotstudio.dock.link_info`, title "Link Information". Three tabs of fixed rows whose text changes and whose empty rows hide: General (name, device, base frame, parent link, parent joint, virtual), Geometry (visual / collision counts, referenced material names) and Joint (the parent joint's name, type, axis, limits and current value from the document's state). Below them an edit form states the link's name and the joint's axis, limits and pose; its buttons dispatch `rename_link` / `set_joint` with those values, and a refusal restores what the definition holds (`2.17`, `2.18`).
+- **Constraints**: `C8`, `C13`, `C17`.
+- **Requirements**: `R13`.
+- **Acceptance**: `T15`.
+- **Caveats**: `N4`, `P8`.
+
+### 3.15 F14 Device definition edit
+
+- **Behaviour**: `kit::createDevice(name)` builds a `MotionDevice` of kind `Manipulator` with metadata `name` and one base link named `base`; `kit::addLink(device, LinkSpec)` clones the definition, validates the name / parent / joint rules and returns a complete `DefinitionEdit`; the `add_link` command reads `name`, `parent`, `joint`, `axis` and `offset`, installs the definition through `DeviceDocument::installDefinition()` and selects the new link. A refusal returns the kit's sentence and changes nothing.
+- **Constraints**: `C8`, `C9`, `C18`.
+- **Requirements**: `R13`.
+- **Acceptance**: `T13`, `T14`, `T15`.
+- **Caveats**: `N7`, `N8`.
+
+### 3.16 F15 Link-level edit surface
+
+- **Behaviour**: `kit::renameLink`, `kit::removeLink` and `kit::setJoint` answer a complete `DefinitionEdit`; `kit::jointSpec` reads the joint's editable state (axis, limits, offset, extrinsic-XYZ rotation). The commands `rename_link` / `remove_link` / `set_joint` install the result and announce one change; the link list's context menu dispatches Add link and Remove link, and the link information form states a name and a joint's axis/limits/pose. A refused edit answers the kit's sentence and leaves the definition untouched; an edit stating the current values installs nothing. The install carries the surviving joints' pose by name, clamped to their new limits.
+- **Constraints**: `C8`, `C9`, `C18`.
+- **Requirements**: `R13`, `R14`.
+- **Acceptance**: `T16`, `T17`, `T18`.
+- **Caveats**: `N8`, `P9`.
+
+### 3.17 F16 Scene object edit surface
+
+- **Behaviour**: the structure panel's context menu on an object row dispatches `rename_object…`, `mount_object…`, `remove_object`, and `add_rigid_object…` for the document; each command names its object by the `object` argument or the picture's selection, and `parent` names the mount target (empty is the world frame). The kit reads a mesh through `readRigidObject` (optionally on a worker), installs it with `addRigidObject`, renames and removes with `Workcell`'s rules, and mounts through `changeObjectParent`'s cycle check; `SceneDocument::applyStructureEdit` rebuilds the state and keeps every surviving device's pose by name, committing once.
+- **Constraints**: `C8`, `C9`, `C12`, `C19`.
+- **Requirements**: `R15`.
+- **Acceptance**: `T19`, `T20`, `T21`.
+- **Caveats**: `P6`, `P10`.
+
+### 3.18 F17 Material list panel
+
+- **Behaviour**: the panel lists `builderDevice()->materials()` - the device document's own definition, or the picture's selected device in a scene - with each entry's name, a colour swatch and the number of link visuals that reference it (`kit::materialUseCount`). Add dispatches `add_material` with a name and four 0..255 channels; Apply colour dispatches `set_material_color` for the selected entry; Remove dispatches `remove_material`. A used entry is refused with the link named, a taken name is refused, and a non-colour material shows no swatch and cannot be recoloured. A device document is editable; a scene instance is read-only.
+- **Constraints**: `C8`, `C9`, `C18`, `C20`.
+- **Requirements**: `R16`.
+- **Acceptance**: `T22`, `T23`.
+- **Caveats**: `P11`, `P12`.
+
+### 3.19 F18 Link visual material assignment
+
+- **Behaviour**: the link information panel's Visual tab lists `builderLink()`'s visuals with their index, shape name and the library entry each draws with; the combo offers `builderDevice()->materials()`; Apply material dispatches `assign_visual_material` for the selected row. The kit writes that one visual's name and object from the entry, refuses an unknown link / index / entry and an empty name, and answers a visual that already names and resolves the entry as unchanged. A scene instance shows the same table read-only.
+- **Constraints**: `C8`, `C9`, `C18`, `C21`.
+- **Requirements**: `R17`.
+- **Acceptance**: `T24`, `T25`.
+- **Caveats**: `P11`.
+
+### 3.20 F19 Link re-parenting
+
+- **Behaviour**: the link information form's parent row lists the device's links with the shown link's current parent selected, and Apply parent dispatches `set_link_parent` for the shown link. The kit re-points the carrying joint at the new parent, refuses the base link, an unknown name and a cycle, and answers the current parent as unchanged. A refused re-parent puts the shown parent back into the combo and leaves the definition as it was.
+- **Constraints**: `C8`, `C9`, `C22`.
+- **Requirements**: `R18`.
+- **Acceptance**: `T26`, `T27`.
+- **Caveats**: `N11`.
 
 ## 4. Public Interface
 
@@ -287,9 +403,19 @@ flowchart LR
 
 | Interface | Contract | Notes |
 |---|---|---|
-| `robotstudio::Kit` | the product library: read/save, scene edits, summaries | planned; not in the tree yet <!-- drift-ok --> |
-| `readDeviceFile` / `readWorkcellFile` | path + `ProgressRange` -> owning read result with a reason | planned <!-- drift-ok --> |
-| `EditResult` | `ok`, `changed`, `reason` for one kit composition | planned <!-- drift-ok --> |
+| `robotstudio::Kit` | the product library: read/save, definition edits, scene edits, summaries | `kit/sdk/robotstudio/kit/`, package `RobotStudio` |
+| `readDeviceFile` / `readWorkcellFile` | path + `ProgressRange` -> owning read result with a reason | `robotstudio/kit/Load.hpp` |
+| `EditResult` | `ok`, `changed`, `reason` for one kit composition | `robotstudio/kit/SceneEdit.hpp` |
+| `readRigidObject` / `RigidObjectRead` | a mesh file -> one `RigidObject` with exactly one visual, named by the argument or the file's stem, owned by nobody until `addRigidObject` installs it | `robotstudio/kit/SceneEdit.hpp` |
+| `addRigidObject` / `removeObject` / `renameObject` / `mountObject` | the scene compositions over `Workcell`; each answers `EditResult`, a null mount frame is the world, and a no-op answers `changed == false` | `robotstudio/kit/SceneEdit.hpp` |
+| `applyContentEdit` / `applyStructureEdit` | a scene edit's two document entries: commit one change, or rebuild the state on the world frame and restore the surviving devices' q by name before committing | plugin-private (`SceneDocument.hpp`) |
+| `RobotDocument::workcell` | the workcell a document's content IS (null for a device definition); the scene counterpart of `definitionDevice()` | plugin-private (`RobotDocument.hpp`) |
+| `SceneEditSupport` | the one "which object does an argument name" and "which frame does `parent` name" resolution, plus the kit-result mapping the four scene commands share | plugin-private (`commands/SceneEditSupport.hpp`) |
+| `MaterialSpec` / `addMaterial` / `removeMaterial` / `setMaterialColor` | the material library's edits: a named colour entry, a removal refused while a visual uses it, and a recolour that replaces the shared object and rebinds its visuals | `robotstudio/kit/DeviceEdit.hpp` |
+| `materialUseCount` | how many link visuals reference a library entry (by pointer or by name) - the one usage predicate the removal rule and the panel share | `robotstudio/kit/DeviceEdit.hpp` |
+| `assignVisualMaterial` | binds one visual of one link to a library entry, writing the name a package round-trips and the object a draw uses; refuses an unknown link / index / entry and answers unchanged only when both halves already name it | `robotstudio/kit/DeviceEdit.hpp` |
+| `setLinkParent` | re-points the joint that carries a link at another parent link, keeping the joint object and its placement; refuses the base link, an unknown name and a cycle, and answers the current parent as unchanged | `robotstudio/kit/DeviceEdit.hpp` |
+| `MaterialListPanel` | the library list with its add / recolour / remove form and usage counts; read-only for a scene instance | plugin-private (`MaterialListPanel.hpp`) |
 | `DeviceDocument` | type `device`; one `Device` + `State` + `changed` + `save` | plugin-private (`DeviceDocument.hpp`) |
 | `SceneDocument` | type `scene`; one `Workcell` + `State` + `changed` + `save` | plugin-private (`SceneDocument.hpp`) |
 | `SceneSource` | root frame + borrowed objects + `State`, what the view reads | plugin-private (`RobotDocument.hpp`) |
@@ -297,8 +423,13 @@ flowchart LR
 | `RobotSceneBuild` | `SceneSource` -> node tree + object/leaf address tables + the posed nodes (`buildRobotScene`) | plugin-private (`RobotSceneBuild.hpp`) |
 | `reposeRobotScene` | re-applies the recorded poses from one state: the whole cost of a joint change | plugin-private (`RobotSceneBuild.hpp`) |
 | `RobotRenderView` | the one view, registered for both type ids; `objectBounds` answers the box it would frame | plugin-private (`RobotRenderView.hpp`) |
-| `RobotPanel` | follow the current document and its view; `rebuild()` vs `onViewStateChanged()` | plugin-private (`RobotPanel.hpp`) |
-| `RobotStructurePanel` / `RobotPropertiesPanel` / `RobotJointPanel` | the three docks (`robotstudio.dock.structure` / `.properties` / `.joints`) | plugin-private (`Robot*Panel.hpp`) |
+| `PanelBase` | follow the current document and its view; `rebuild()` vs `onViewStateChanged()` | plugin-private (`PanelBase.hpp`) |
+| `SceneObjectTreePanel` / `PropertiesPanel` / `JointPanel` / `LinkListPanel` / `LinkInfoPanel` / `MaterialListPanel` | the six docks (`robotstudio.dock.structure` / `.properties` / `.joints` / `.links` / `.link_info` / `.materials`) | plugin-private (`SceneObjectTreePanel.hpp`, ...) |
+| `LinkInfoPanel`'s Visual tab | the shown link's visuals (index, shape, material) and the combo that assigns one library entry; read-only for a scene instance | plugin-private (`LinkInfoPanel.hpp`) |
+| `createDevice` / `addLink` / `renameLink` / `removeLink` / `setJoint` / `DefinitionEdit` | the definition edits: a new robot (one base link), an appended link, a rename, a removal with its base/child rules, and a joint's axis/limits/pose; each answer is a complete definition plus `changed` or the sentence that refused it, and the live definition is untouched | `robotstudio/kit/DeviceEdit.hpp` |
+| `JointSpec` / `jointSpec` | one joint's editable state (axis, limits, offset, extrinsic-XYZ rotation) and its read side | `robotstudio/kit/DeviceEdit.hpp` |
+| `PanelBase::runEdit` | a builder panel's one commit path: dispatch a named edit command with the values its fields state; the panel never mutates a definition | plugin-private (`PanelBase.hpp`) |
+| `LinkEditForm` | the link name, parent link and joint fields of the information panel; it states values and dispatches, it owns no model | plugin-private (`LinkInfoPanel.hpp`) |
 
 ### 4.3 Build contract
 
@@ -323,9 +454,9 @@ flowchart LR
 | C5 | The document surface (type, then openers, then commands) is registered before any widget contribution, and the window the load resolved is passed to each installer. |
 | C6 | The view is registered only when the host reports `Widgets` and `Render`; panels, ribbon and Backstage need `Widgets`. |
 | C7 | A scene node is built only by `RobotSceneBuild`; no other unit maps a robotics type to a graphics type. |
-| C8 | A panel, ribbon button or Backstage item binds a command name or calls a kit summary; it carries no edit logic of its own. |
+| C8 | A panel, ribbon button or Backstage item binds a command name or calls a kit summary. A builder panel may state the values its fields carry and dispatch the edit command with them (`PanelBase::runEdit`), but it never mutates a definition or a document itself. |
 | C9 | One in-place edit announces one content change; a command or a panel never calls `commitChange()` twice for one act. |
-| C10 | `canClose()` refuses exactly a dirty document that has a valid source; undo is absent and is stated as absent. |
+| C10 | `canClose()` refuses exactly a dirty document that has a valid source (`RobotDocument::canClose`); a dirty document with no source closes, because nothing a save would keep can be lost; undo is absent and is stated as absent. |
 | C11 | `save()` writes only through the source the opener recorded and the format that source names; a failed save keeps the document dirty. |
 | C12 | Scene edits are kit compositions over `Workcell`; a command or panel never re-implements a name check, a cycle check or a mount rule. |
 | C13 | Selection is view state (an object pointer plus an optional link/visual pair); it is never stored on a document, never saved and never dirties. |
@@ -333,13 +464,17 @@ flowchart LR
 | C15 | The view and the builder own no document and no robotics object; every pointer they keep is borrowed for as long as the current document lives, and a rebuild drops all of them. |
 | C16 | A test links `robotstudio::Kit` or compiles the plugin sources; it never re-implements a kit rule and never asserts a copy of a build constant. |
 | C17 | A panel refreshes from the document and the view and keeps no snapshot; a refresh caused by a view-state signal (`selectionChanged`, `poseChanged`) updates text and markers only and never replaces its own widgets. |
-
+| C18 | A definition edit produces a complete new `DeviceData` through the kit and installs it through `DeviceDocument::installDefinition()`; no panel and no command mutates the live definition (2.16). |
+| C19 | A scene structure edit rebuilds the document's state on the world frame and restores every surviving device's q by name before its one `commitChange()`; a scene edit that changes no frame tree (a rename) commits without rebuilding (2.19). |
+| C20 | A material edit replaces the library's material object and rebinds every visual that referenced it; no edit mutates a material object the live definition shares (2.20). |
+| C21 | A visual material assignment writes both `Visual::materialName()` and `Visual::material()` from the library entry and answers unchanged only when both already name it; it never edits the library and never changes another visual (2.21). |
+| C22 | A re-parented link keeps its carrier joint: the edit re-points that joint's parent and does not recompose its placement, so the subtree moves with the numbers read in the new parent's frame (2.22). |
 ### 5.2 Requirements
 
 | # | Requirement |
 |---|---|
 | R1 | `RobotStudio` boots with the splash, reports `Widgets` and `Render`, and logs under the product id. |
-| R2 | Both type ids are registered and listed with a display name; neither declares a `create` factory (only a payload opens one). |
+| R2 | Both type ids are registered and listed with a display name; the `device` type declares the create factory (`kit::createDevice`), the `scene` type is opened from a payload only. |
 | R3 | Opening a package, editing it and saving it produces a file that loads back to the same object names, frame poses and joint values. |
 | R4 | `reload_document` reads the recorded source, replaces the content in the same document, clears dirty and broadcasts once; a failed read leaves the document untouched. |
 | R5 | The view draws both documents and shows a device's links posed by the current joint state. |
@@ -350,6 +485,12 @@ flowchart LR
 | R10 | The headless suite exercises the kit with no `vn::Appfw` on its link line. |
 | R11 | A failed read or save reaches the command's message with the kit's reason. |
 | R12 | The installed layout matches the build contract of 4.3, and the GUI suite drives both documents. |
+| R13 | A new device definition starts as one base link; `add_link` appends a link named once, a refused edit answers its reason and changes nothing, and the builder panels name the new link (2.17). |
+| R14 | `rename_link`, `remove_link` and `set_joint` answer the kit's sentence and change nothing when refused; an applied edit dirties the document once, the surviving joints keep their pose, and the two builder surfaces show the result (2.18). |
+| R15 | `add_rigid_object`, `rename_object`, `mount_object` and `remove_object` change a scene through the kit, commit once when they change it, refuse a taken name / a cyclic mount / an unreadable mesh with the kit's reason, and leave the surviving devices posed (2.19, `F16`). |
+| R16 | `add_material`, `set_material_color` and `remove_material` change a device's library through the kit, commit once when they change it, refuse a taken name / a used entry / a non-colour material, and a recolour reaches every visual that referenced the entry (2.20, `F17`). |
+| R17 | `assign_visual_material` binds one visual of one link to a library entry through the kit, commits once when it changes the definition, refuses an unknown link / index / entry and an empty name, and leaves the library and every other visual as they were (2.21, `F18`). |
+| R18 | `set_link_parent` re-parents a link through the kit, commits once when it changes the definition, refuses the base link, an unknown link / parent and a cycle, and leaves the carrying joint, the link's geometry and its children as they were (2.22, `F19`). |
 
 ### 5.3 Invariants
 
@@ -362,6 +503,10 @@ flowchart LR
 | N5 | `Workcell` is the only owner of scene objects; no document, panel or view holds a second owning pointer. |
 | N6 | A `State` is keyed by the frame tree it was set up on; a document uses its own state for every pose query and never mixes two trees. |
 | N7 | The kit answers values and reasons; it never throws for a user-caused failure and never logs in place of answering. |
+| N8 | Installing a definition re-poses the document's state at the base frame; a joint that still exists (matched by NAME) keeps its value, clamped to its new limits, and a joint the edit added starts at zero (2.16). |
+| N9 | A scene's `State` is built on the document's world frame and keys only joint frames the workcell currently owns; a structure edit rebuilds it before the change is announced (2.19). |
+| N10 | A material object in a library is shared by every visual that references it; an edit replaces the object instead of mutating it, and the installed definition is the only one that names the replacement (2.20). |
+| N11 | A joint's fixed transform is expressed in its parent link's base frame; re-parenting does not restate it, so the same numbers describe a different world pose after the move (2.22). |
 
 ## 6. Caveats and Traps
 
@@ -411,7 +556,31 @@ flowchart LR
 
 - **How it fails**: the joint panel commits on `sliderReleased`; a scene's write announces `changed`; the panel's `changed` handler replaces the slider rows, and the widget whose handler is still running is deleted - Qt aborts, or the gesture corrupts the next event.
 - **How to detect it**: drag a scene joint and release; a crash inside `QSlider`, or rows that vanish mid-gesture, is this trap. A debug build shows the rows being deleted while the release handler is on the stack.
-- **How to prevent it**: the panel tells "the same devices, new values" (re-sync the slider positions) from "a different device set" (rebuild the rows), and `onViewStateChanged()` never touches the widget set (`C17`). The same rule is why the properties panel only ever changes label text.
+- **How to prevent it**: the panel tells "the same devices, new values" (re-sync the slider positions) from "a different device set" (rebuild the rows), and `onViewStateChanged()` never touches the widget set (`C17`). The same rule is why the properties panel only ever changes label text. The "same devices" test compares the JOINT objects too, because a definition edit keeps the device pointer and replaces its joints; the slider's value is read through its offset in that joint list.
+
+### 6.9 P9 A joint with more than one degree of freedom
+
+- **How it fails**: `LinkSpec` appends joints with one degree of freedom, but a loaded definition may carry a joint with several (a planar joint). The link information form would have to state several axes and limit pairs; one `JointSpec` cannot, and applying it would rewrite every degree of freedom the same way.
+- **How to detect it**: the form's axis/limit/pose fields stay disabled for such a joint, and `set_joint` answers the kit's "more than one degree of freedom" sentence.
+- **How to prevent it**: keep the joint read-only in the form and extend `JointSpec` (a list of per-degree-of-freedom entries) only when a consumer needs to edit such a joint (`RS1`).
+
+### 6.10 P10 A state keyed by a joint frame that no longer exists
+
+- **How it fails**: the scene state maps every joint frame to its offset in the flat `Q`. Removing a device frees its frames but not their keys, so a later object whose joint lands at a reused address reads the removed joint's offset - a wrong `q`, or an index out of range on `setQ`.
+- **How to detect it**: pose a robot, remove it, add another and pose it; the second robot's first move jumps. A debug build shows `QState::jointCount()` above the live joint count.
+- **How to prevent it**: every structure edit goes through `SceneDocument::applyStructureEdit`, which sets the state up again on the world frame after the workcell accepted the edit and restores the surviving devices' q by name (`N9`).
+
+### 6.11 P11 A material mutated through the clone's shared object
+
+- **How it fails**: `DeviceData::clone()` copies the material `intrusive_ptr`, so the draft and the live definition point at ONE `ColorMaterial`. Writing the new colour into that object changes the device the user is looking at, with no `commitChange()` and no dirty flag; a refused edit leaves the colour changed anyway, and the old and new definitions alias one value.
+- **How to detect it**: recolour a material and check `isDirty()`; if the document stays clean while the picture changes, the shared object was mutated. Comparing the live device's material colour before and after the edit shows the same leak.
+- **How to prevent it**: `kit::setMaterialColor` copies the material into a new object, replaces the library entry and rebinds every visual that referenced the old one (`N10`, 2.20). The draft never mutates a `Material` it did not create.
+
+### 6.12 P12 A material one RGBA field cannot state
+
+- **How it fails**: the material form's four channels recolour a `ColorMaterial`, but a definition may carry a Phong or PBR material. Applying the fields to it would silently discard its diffuse/specular or metallic/roughness surface, and the package would round-trip a different material than the file stated.
+- **How to detect it**: a non-colour entry shows no swatch, Apply is disabled for its row, and `set_material_color` answers the kit's "not a colour material" sentence.
+- **How to prevent it**: `kit::setMaterialColor` refuses every type but `ColorMaterial`, and the panel disables the verb for such a row instead of guessing a mapping (`G4`).
 
 ## 7. Rejected Options
 
@@ -439,10 +608,25 @@ flowchart LR
 | T6 | Mounting onto an invalid or cyclic frame is refused with a reason and changes nothing | headless kit suite |
 | T7 | The view draws a device and a scene, and the links are posed by the document's state | GUI suite `RobotStudioTest`: object/leaf rows, one node per object, and a link-pose readout against `frameInFrame` |
 | T8 | Picking selects the hit object and the highlight does not steal the pick | GUI suite, the MeshStudio overlay shape |
-| T9 | The structure and properties panels follow `currentChanged`, `changed` and `selectionChanged`, list the document's objects with the selected row, and read the document's counts | GUI suite `TheStructurePanelListsTheSceneAndDrivesTheView`, `ThePropertiesPanelReadsTheDocumentAndTheSelection` |
+| T9 | The structure and properties panels follow `currentChanged`, `changed` and `selectionChanged`, list the document's objects with the selected row, and read the document's counts | GUI suite `TheSceneObjectTreePanelListsTheSceneAndDrivesTheView`, `ThePropertiesPanelReadsTheDocumentAndTheSelection` |
 | T10 | A scene joint release dirties once; a device joint release does not dirty, and the view re-poses the nodes it already had | GUI suite `TheJointPanelPosesADeviceWithoutDirtyingIt`, `TheJointPanelDirtiesASceneBecauseItsPackageStoresThePose` |
 | T11 | Ribbon and Backstage bind the declared command names only | GUI suite ribbon/Backstage policy test |
 | T12 | The installed layout is `RobotStudio` + `plugins/vine/robotstudio` + the `RobotStudio` package | CTest installed-layout smoke |
+| T13 | A new definition is valid with one base link, and `addLink` returns a definition with the link, its joint, the axis, limits and offset, while the live definition is untouched | headless kit suite `ANewDeviceStartsWithOneBaseLink`, `ALinkIsAppendedWithTheJointThatCarriesIt` |
+| T14 | A refused link edit (duplicate link / joint name, unknown parent, empty name, second base link, axis-less movable joint) answers a reason and leaves the live definition unchanged | headless kit suite `ARefusedLinkEditAnswersAndChangesNothing` |
+| T15 | The `device` type creates a document whose list and information panels show the base link; `add_link` grows it, dirties the document, and the panels show the new link | GUI suite `ANewDeviceStartsWithOneBaseLinkAndTheLinkPanelsFollowIt`, `TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLink`, `TheLinkPanelsFollowThePictureSelection` |
+| T16 | A rename/removal refuses the base link, a link with children, a taken name and an unknown name; a successful removal takes its carrying joint with it | kit suite `RenamingALinkKeepsItsJointAndRefusesATakenName`, `RemovingALinkTakesItsJointAndRefusesTheBaseAndAParent` |
+| T17 | A joint edit rewrites axis, limits and the XYZ/RPY pose, refuses a zero axis and a multi-DoF joint, and detects a no-op | kit suite `AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp`, `AJointWithTwoDegreesOfFreedomCannotBeStatedByOneSpec` |
+| T18 | A definition install keeps the surviving joints' pose; the joint panel grows an appended degree of freedom and poses an unbounded joint; the information panel's rename reverts a refusal; a dirty document with a source refuses to close | GUI suite `RenamingALinkKeepsThePosedJoints`, `TheLinkInfoPanelRenamesThroughTheCommandAndRevertsARefusal`, `TheJointPanelFollowsANewJointAndAnUnboundedJointIsPoseable`, `RemovingALinkRefusesAParentAndDropsAStaleSelection` |
+| T19 | `mountObject` reads a null frame as the world, answers `changed == false` for the same parent and refuses a cycle; `readRigidObject` answers the object (argument name or file stem) or a reason | headless kit suite `MountingReadsTheWorldFrameAndDetectsANoOpAndACycle`, `ReadingAMeshFileNamesTheObjectOrAnswersWhyNot` |
+| T20 | The structure panel renames, mounts and removes through the commands: a selection names the object, a taken name is refused, a removed object drops its row and selection, and Import adds one rigid object under the named parent | GUI suite `TheStructurePanelRenamesAnObjectThroughTheCommandAndKeepsARefusal`, `TheStructurePanelRemovesTheRowItWasAskedAndDropsTheSelection`, `TheMountCommandReParentsTheSelectedObjectAndRefusesACycle`, `ImportingAMeshThroughTheCommandAddsOneRigidObject` |
+| T21 | Removing an object rebuilds the scene state and a surviving device keeps its pose | GUI suite `ASceneStructureEditKeepsThePosedDevice` |
+| T22 | A used material is refused for removal and an unused one is removed; a taken/empty/out-of-range add is refused; recolouring replaces the shared object, rebinds its visuals and leaves the live material untouched; a non-colour material is refused | headless kit suite `AUsedMaterialIsNotRemovedAndAnUnusedOneIs`, `AMaterialIsAddedWithItsNameColourAndUniqueName`, `RecolouringReplacesTheSharedMaterialAndRebindsItsVisuals`, `RecolouringAMaterialThatIsNotAColourMaterialIsRefused` |
+| T23 | The material panel lists the fixture's library with usages and swatches, adds, recolours and removes through the commands, refuses a used removal, and stays read-only for a scene instance | GUI suite `TheMaterialPanelAddsRecoloursAndRemovesThroughTheCommands`, `TheMaterialPanelsAreReadOnlyForASceneInstance` |
+| T24 | An assignment rebinds only the addressed visual (name and object) and leaves the live definition untouched; re-stating a settled binding is a no-op, a name without its object is repaired, and an unknown link / index / entry or an empty name is refused | headless kit suite `AVisualMaterialAssignmentRebindsOnlyThatVisual`, `AVisualMaterialAssignmentIsANoOpOrARefusal`, `AVisualThatNamesAMaterialWithoutResolvingItIsRepaired` |
+| T25 | The link information panel lists the fixture link's visuals, assigns another library entry through the command, dirties the document once and shows the new entry; a scene instance's table is read-only and assigning changes nothing | GUI suite `TheLinkInfoPanelAssignsAMaterialToALinkVisual`, `TheMaterialPanelsAreReadOnlyForASceneInstance` |
+| T26 | A re-parented link hangs from the new parent through the SAME carrier joint (name and placement untouched) and the live definition is untouched; the base link, a descendant, the link itself and an empty/unknown name are refused, and the current parent is unchanged | headless kit suite `AReparentedLinkHangsFromItsNewParentAndKeepsItsCarrierJoint`, `ReparentingRefusesTheBaseLinkACycleAndANonOp` |
+| T27 | The link information form shows the shown link's parent, refuses a descendant without dirtying the document, installs a legal move once and disables the row for the base link | GUI suite `TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle` |
 
 ## 9. Status and Evolution
 
@@ -458,14 +642,50 @@ and keeps visibility as view state.
 
 Batch 3 is landed: the three panels (`robotstudio.dock.structure` / `.properties` / `.joints`) follow the current
 document and its view on one base; the joint panel writes a device's pose through the document, which re-poses the
-view's existing nodes, and a scene's through one committed edit, because its package stores joint values. No editing
-command exists yet (`RS1`–`RS2`), and `canClose()` still accepts a dirty document (`RS9`).
+view's existing nodes, and a scene's through one committed edit, because its package stores joint values.
+
+Batch 4 is landed: the device builder's surface. The `device` type has a create factory (`kit::createDevice`, one base
+link), `add_link` appends a link and its joint through a new complete definition (`2.16`), and the two builder panels
+(`robotstudio.dock.links` / `.link_info`) show the chain and the selected link (`2.17`). The panel classes are named
+after their subject, following the reference tool and the MeshStudio product.
+
+Batch 5 is landed: the link-level edit surface (`2.18`, `F15`). `rename_link`, `remove_link` and `set_joint` edit a
+complete new definition through the kit's base/child/name/type rules; the link list carries Add link and Remove link
+in its context menu, and the link information form states the link name and the joint's axis, limits and pose. The
+install carries the surviving joints' pose by name and clamps it to their new limits, the joint panel rebuilds on the
+joint objects a definition edit replaces and gives an unbounded joint its type's editor range, and the source-aware
+`canClose()` rule of `C10` is implemented. Re-wiring a link, editing a link's geometry or materials, the device
+metadata and undo remain backlog (`RS1`, `RS2`, `RS3`); a close prompt is still `RS9`.
+
+Batch 6 is landed: the scene object edit surface (`2.19`, `F16`). `add_rigid_object` reads a mesh through
+`kit::readRigidObject` on a worker and installs it, `rename_object` / `mount_object` / `remove_object` edit the
+workcell through the kit's rules, and the structure tree's context menu dispatches all four. A structure edit rebuilds
+the scene's state and restores the surviving devices' pose by name, so removing one object cannot corrupt another
+device's pose (`P10`). Materials, the teaching panel and multi-DoF joints remain backlog.
+
+Batch 7 is landed: the material library (`2.20`, `F17`). `add_material`, `set_material_color` and `remove_material`
+edit a device definition through the same draft; a removal is refused while a link visual uses the entry, and a recolour
+copies the shared `ColorMaterial` and rebinds every visual, because `DeviceData::clone()` shares the material object
+(`P11`). The sixth dock shows the library with its usage counts and a swatch, and is read-only for a scene instance.
+Assigning a material to a visual, the teaching panel and multi-DoF joints remain backlog.
+
+Batch 8 is landed: the visual material assignment (`2.21`, `F18`). `assign_visual_material` binds one visual of one
+link to a library entry through the same draft, writing both the name a package round-trips and the object a draw uses
+(`C21`); a visual that already names and resolves the entry is unchanged, and one that carried only the name is
+repaired. The link information panel's Visual tab lists the shown link's visuals and dispatches the command for the
+selected row, and is read-only for a scene instance. The teaching panel, shape/collision edits, the device metadata
+and multi-DoF joints remain backlog (`RS1`).
+
+Batch 9 is landed: link re-parenting (`2.22`, `F19`). `set_link_parent` re-points the joint that carries a link at
+another parent link through the same draft, so the joint object and its placement survive and the subtree moves with it;
+the kit refuses the base link and a parent inside the link's own subtree, and the link information form's parent row
+states the edit. Editing a visual's shape, the device metadata and multi-DoF joints remain backlog (`RS1`).
 
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
 |---|---|---|
-| `RS1` | Device-definition editing (links, joints, DoF, visuals, collisions, materials, metadata) through a draft that produces a new `DeviceData` and re-inits the device | a user needs to build or repair a robot in this product, not only use one |
+| `RS1` | The rest of device-definition editing: edit a visual's shape or a link's collisions, the device metadata (including `revision`), and a multi-DoF joint's per-degree-of-freedom state, each through the same new-definition install path (`2.16`, `2.18`, `2.21`) | a user needs to repair or reshape a robot, not only rename/remove/append/re-parent a link, edit one joint, manage the material library or assign a visual's material |
 | `RS2` | Multi-selection and a transform gizmo (move/rotate a rigid object or a frame) | a user asks to place an object by dragging it |
 | `RS3` | Undo for both documents (snapshot shape and cost to be measured) | a user asks to undo an edit after a save-less session |
 | `RS4` | IK-by-dragging a TCP, with solver choice | a user asks to pose the robot by its tool |
@@ -479,7 +699,7 @@ command exists yet (`RS1`–`RS2`), and `canClose()` still accepts a dirty docum
 
 - The product is new: no existing document, plugin id or command name is renamed.
 - `robotstudio` is already the reserved product id and plugin domain (`AppConfig.hpp` names it); this design takes it, not a new spelling.
-- `ROBOTSTUDIO_KIT_ABI_VERSION` starts at `1u` when the kit lands and moves on signature, struct-layout or enum-width changes.
+- `ROBOTSTUDIO_KIT_ABI_VERSION` is `2u` from batch 5: `DefinitionEdit` gained its `changed` field and `JointSpec` joined the published surface. It moves on signature, struct-layout or enum-width changes; adding a function alone does not move it. Batch 6 adds `readRigidObject` and its result struct without changing an existing layout, so the version stays `2u`; batch 7 adds `MaterialSpec` and four functions, no existing layout, so it stays `2u`; batch 8 adds `assignVisualMaterial`, a function only, so it stays `2u`; batch 9 adds `setLinkParent`, a function only, so it stays `2u`.
 
 ## 10. References
 
@@ -489,6 +709,8 @@ command exists yet (`RS1`–`RS2`), and `canClose()` still accepts a dirty docum
 - `src/robotics/core/sdk/vine/robotics/kinematics/Frame.hpp`, `State.hpp`, `Q.hpp`, `SerialKinematics.hpp`, `KinematicsBase.hpp` — poses, state and IK.
 - `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `WorkcellIO.hpp` — the two file formats and their VFS packaging.
 - `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `SceneBuild.hpp`, `Scene.hpp`, `Group.hpp`, `StateNode.hpp` — what the view builds.
+- `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceEdit.hpp` — `createDevice`, `LinkSpec`, `addLink`, `DefinitionEdit`: the builder's one edit (2.16).
+- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `SceneObjectTreePanel.hpp`, `PropertiesPanel.hpp`, `JointPanel.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `MaterialListPanel.hpp` — the six docks and their one subscription and selection rule (2.10, 2.17).
 - `src/apps/meshstudio/`, `src/apps/common`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake` — the composition contract this product follows.
 
 ### 10.2 Documents and ADRs
@@ -503,4 +725,4 @@ command exists yet (`RS1`–`RS2`), and `canClose()` still accepts a dirty docum
 
 ### 10.3 External Sources
 
-- The reference tool at `/home/sa/vmr` (not part of this repository): its device builder, scene builder, scene core and builder base are the business reference only; none of its code, types or file formats are adopted.
+- The reference tool at `/home/sa/vmr` (not part of this repository): its device builder, scene builder, scene core and builder base are the business reference only; none of its code, types or file formats are adopted. Its device-builder panels (`VLinkListPanel` / `VLinkInfoPanel`, "Link List" / "Link Information") are the vocabulary the two builder panels follow (2.17).

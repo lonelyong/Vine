@@ -1,0 +1,347 @@
+#pragma once
+
+#include "kit_global.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include <vine/Colorf.hpp>
+#include <vine/String.hpp>
+#include <vine/math/Vector3.hpp>
+#include <vine/robotics/workcell/Device.hpp>
+
+/**
+ * @brief The kit's device-definition edits: build a definition, append a link, hand the result to the device.
+ *
+ * @details
+ * - A device definition is immutable once `Device::init()` owns it, so an edit never mutates the live definition:
+ *   it produces a NEW `DeviceData` from a deep clone, and the document installs it (`Device::init()` re-validates and
+ *   re-poses). That is what keeps a refused edit from leaving the device half-changed (`G10`, `G11`).
+ * - The functions never announce and never touch a document: the caller that installs the definition decides when the
+ *   content change is broadcast (`ContentDocument::commitChange()` in the plugin).
+ * - Names are the definition's identity: a link or a joint name must be non-empty and unique inside its device, and a
+ *   refused edit answers the sentence instead of throwing (`G4`, N7 of `robotstudio.md`).
+ */
+namespace robotstudio::kit
+{
+
+/**
+ * @brief The joint a new link hangs on.
+ *
+ * @details
+ * - The underlying type is part of the layout: the value travels in `LinkSpec` through the installed `sdk/` surface.
+ */
+enum class LinkJoint : std::uint8_t
+{
+    /// A fixed connection (a flange, a tool plate); the joint has no degree of freedom.
+    Fixed = 0,
+    /// One revolute degree of freedom about the spec's axis.
+    Revolute,
+    /// One prismatic degree of freedom along the spec's axis.
+    Prismatic,
+};
+
+/**
+ * @brief One link to append to a device definition.
+ *
+ * @details
+ * - `parent` is a LINK NAME, not a pointer: the definition is cloned first, so a pointer into the live definition would
+ *   name an object the clone does not contain. An empty parent means "this link is the base link", which only a
+ *   definition with no links can accept.
+ * - `offset` places the new joint in the parent link's base frame (millimetres, the in-memory length unit); the new
+ *   link's geometry would be expressed in that joint's frame.
+ * - `axis` is used by a revolute or prismatic joint only and is normalised; leaving it zero keeps the default Z axis. A
+ *   fixed joint ignores it.
+ * - `lower` / `upper` are the joint limits in the variable's own unit (radians for a revolute joint, millimetres for a
+ *   prismatic one); the default pair is unbounded, the same rule `DofInfo::isBounded()` states.
+ */
+struct ROBOTSTUDIO_KIT_API LinkSpec {
+    /// The new link's name; non-empty and unique inside the device.
+    vn::String name;
+    /// The parent link's name; empty makes this the base link (an empty definition only).
+    vn::String parent;
+    /// The joint's name; empty derives `joint_<name>`.
+    vn::String joint_name;
+    /// The joint kind.
+    LinkJoint joint{ LinkJoint::Fixed };
+    /// Motion axis for a revolute / prismatic joint, in the joint frame.
+    vn::math::Vec3d axis{ 0.0, 0.0, 1.0 };
+    /// Joint placement in the parent link's base frame; an identity translation keeps them coincident.
+    vn::math::Vec3d offset{ 0.0, 0.0, 0.0 };
+    /// Lower joint limit in the variable's own unit; `lower < upper` states a bounded range.
+    double lower{ 0.0 };
+    /// Upper joint limit in the variable's own unit.
+    double upper{ 0.0 };
+};
+
+/**
+ * @brief A definition edit's answer: the new definition, whether it differs, or the sentence that refused it.
+ *
+ * @details
+ * - `definition` is non-null exactly when the edit succeeded; it is a complete, topologically valid `DeviceData` the
+ *   caller installs with `Device::init()`. The live definition is never touched by the edit itself.
+ * - `changed` says whether the produced definition differs from the live one. An edit that states what is already
+ *   there answers `changed == false` with a complete definition, and the caller must NOT install it: installing would
+ *   replace every frame and dirty the document for nothing (`G3`, `G10`).
+ * - `reason` is a complete English sentence when `definition` is null, and empty otherwise.
+ */
+struct ROBOTSTUDIO_KIT_API DefinitionEdit {
+    /// The new definition, or null when the edit refused.
+    std::unique_ptr<vn::robotics::workcell::DeviceData> definition;
+    /// true when `definition` differs from the live definition; false for a no-op or a refusal.
+    bool changed{ false };
+    /// Why the edit refused; empty on success.
+    vn::String reason;
+};
+
+/**
+ * @brief The editable state of one joint: where it sits, what it turns about, and how far it may turn.
+ *
+ * @details
+ * - `axis` is in the joint's own frame and is normalized by the edit; a zero vector is refused for a movable joint.
+ * - `lower` / `upper` are in the variable's own unit (radians for a revolute joint, millimetres for a prismatic one).
+ *   `lower >= upper` is the model's sentinel for an unbounded joint, so an untouched pair stays (0, 0) and is unbounded.
+ * - `offset` and `rotation` are the joint's fixed transform in its parent link's base frame: `offset` in millimetres, and
+ *   `rotation` in degrees as extrinsic XYZ (the UI's X / Y / Z rotation fields, applied X first).
+ * - A fixed joint has no degree of freedom: its axis and limits are ignored, its pose is still editable.
+ */
+struct ROBOTSTUDIO_KIT_API JointSpec {
+    /// Motion axis in the joint frame; normalized by the edit.
+    vn::math::Vec3d axis{ 0.0, 0.0, 1.0 };
+    /// Lower limit in the variable's unit; `lower >= upper` means unbounded.
+    double lower{ 0.0 };
+    /// Upper limit in the variable's unit.
+    double upper{ 0.0 };
+    /// Joint placement in the parent link's base frame, millimetres.
+    vn::math::Vec3d offset{ 0.0, 0.0, 0.0 };
+    /// Joint orientation in the parent link's base frame, degrees, extrinsic XYZ.
+    vn::math::Vec3d rotation{ 0.0, 0.0, 0.0 };
+};
+
+/**
+ * @brief Creates a new, empty robot definition: one base link, no joints.
+ *
+ * @details
+ * - The device is a `MotionDevice` of kind `Manipulator`, named `name`, with metadata `name` and a base link named
+ *   `base`. A definition without joints has no chain end, so the device is valid but has no end frame until
+ *   `addLink()` grows the first joint.
+ * - A definition that is not a robot (a scanner, a positioner with its own axes) needs its own factory; this one names
+ *   the only kind the product builds today (`G8`).
+ *
+ * @param name The device name; also the metadata name. May be empty, in which case the display name is the caller's.
+ * @return The new device; never null.
+ */
+ROBOTSTUDIO_KIT_API std::unique_ptr<vn::robotics::workcell::Device> createDevice(const vn::String& name);
+
+/**
+ * @brief Appends one link, and the joint that carries it, to a device definition.
+ *
+ * @details
+ * - The device's current definition is deep-cloned first, so a refusal (a duplicate name, an unknown parent, a joint
+ *   name already taken) costs nothing and changes nothing (`G10`).
+ * - Appending a leaf cannot create a cycle, a second parent or a disconnected chain, so the produced definition passes
+ *   `Device::init()`'s validation; the inverse (removing or re-wiring a link) is a different edit with its own rules.
+ * - A link added to a definition with no links becomes the base link and takes no joint; that is the only way an empty
+ *   definition becomes valid, and the only accepted use of an empty `parent`.
+ *
+ * @param device The device whose definition grows; borrowed and never modified.
+ * @param spec   The link, its parent and the joint that carries it.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkSpec& spec);
+
+/**
+ * @brief Reads one joint's editable state, including the pose the UI shows as XYZ + RPY.
+ *
+ * @details
+ * - The fixed transform is decomposed as extrinsic XYZ (see `JointSpec::rotation`), the same convention the edit
+ *   composes, so a read followed by a write of the unchanged values is a no-op.
+ * - A joint with no degree of freedom (a flange) answers the default axis and limits; its pose is still read.
+ * - A multi-degree-of-freedom joint answers its first degree of freedom; `setJoint()` refuses such a joint, because one
+ *   axis/limit pair cannot state several degrees of freedom.
+ *
+ * @param joint The joint to read; borrowed.
+ * @return The joint's editable state.
+ */
+ROBOTSTUDIO_KIT_API JointSpec jointSpec(const vn::robotics::workcell::Joint& joint);
+
+/**
+ * @brief Replaces one joint's axis, limits and fixed transform in a complete new definition.
+ *
+ * @details
+ * - The same rule as `addLink()`: the live definition is cloned, the edit is validated, and only a complete valid
+ *   definition is returned; a refusal leaves the live device untouched (`G10`, `G11`).
+ * - A joint with more than one degree of freedom is refused: `JointSpec` states one axis and one limit pair, and
+ *   applying them to every degree of freedom would silently rewrite a planar joint (`G4`).
+ * - Re-writing the values a joint already has answers `changed == false`; it is not a refusal, and the caller must not
+ *   install the definition.
+ *
+ * @param device     The device whose definition is edited; borrowed and never modified.
+ * @param joint_name The joint to edit; must exist in the definition.
+ * @param spec       The new editable state.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::String& joint_name,
+                                            const JointSpec& spec);
+
+/**
+ * @brief Renames one link of a device definition.
+ *
+ * @details
+ * - A link name is the definition's identity for a parent reference and a file's `<link>` name, so it must stay
+ *   non-empty and unique; the joint names are not touched (a frame name is independent of its link's name, the rule
+ *   the reference builder states).
+ * - The current name is answered as `changed == false`.
+ *
+ * @param device    The device whose definition is edited; borrowed and never modified.
+ * @param link_name The link to rename.
+ * @param new_name  The new name; non-empty and unused.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit renameLink(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                                              const vn::String& new_name);
+
+/**
+ * @brief Removes one link, and the joint that carries it, from a device definition.
+ *
+ * @details
+ * - The base link is the chain's root and is refused; a link with child links is refused until they are removed first,
+ *   which is the reference builder's rule and keeps the definition a single connected chain (`G4`).
+ * - The joint whose child is the removed link leaves with it: a joint without its child would reference a link the
+ *   definition no longer contains.
+ *
+ * @param device    The device whose definition is edited; borrowed and never modified.
+ * @param link_name The link to remove.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit removeLink(const vn::robotics::workcell::Device& device, const vn::String& link_name);
+
+/**
+ * @brief Moves one link under another parent by re-pointing the joint that carries it.
+ *
+ * @details
+ * - A link's parent IS the parent side of the joint that carries it: the definition holds no second place naming a
+ *   parent, so the edit changes that joint's parent link and nothing else (`G1`). The joint object, its name, axis and
+ *   limits survive, and the moved link keeps its name, geometry and child links.
+ * - The joint's fixed transform is NOT recomposed: `JointSpec` states it in the PARENT LINK's base frame, so the same
+ *   numbers now place the joint in the new parent's frame and the subtree moves with it. That is the honest answer -
+ *   keeping the world pose would need a pose the definition does not carry (`G4`).
+ * - The base link has no carrying joint and is refused. A parent that is the link itself or one of its descendants is
+ *   refused, because that would close a cycle, which `Device::init()` rejects (`G10`).
+ * - Re-pointing the joint at the parent it already names answers `changed == false`.
+ *
+ * @param device      The device whose definition is edited; borrowed and never modified.
+ * @param link_name   The link to move; must exist and must not be the base link.
+ * @param parent_name The link that becomes its parent; must exist and must not sit below it.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit setLinkParent(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                                                 const vn::String& parent_name);
+
+/**
+ * @brief One entry of a device's material library, as an edit states it.
+ *
+ * @details
+ * - `name` is the identity a visual references through `Visual::materialName()` and the name `DeviceIO` writes with the
+ *   entry, so it must be non-empty and unique inside the device.
+ * - `color` is a linear RGBA value in 0..1; the edit creates a `models::ColorMaterial`, which is the one material kind
+ *   the device package round-trips today.
+ */
+struct ROBOTSTUDIO_KIT_API MaterialSpec {
+    /// The material's name; non-empty and unique inside the device.
+    vn::String name;
+    /// Base colour (linear RGBA, 0..1).
+    vn::Colorf color{ 1.0f, 1.0f, 1.0f, 1.0f };
+};
+
+/**
+ * @brief Adds one colour material to a device's material library.
+ *
+ * @details
+ * - The same rule as every other definition edit: the live definition is cloned, the edit validates its own name and
+ *   colour, and a refusal leaves the live device untouched (`G10`, `G11`).
+ * - The new material is not referenced by any visual yet; binding a visual to it is `assignVisualMaterial()`, so this
+ *   edit cannot change what the picture shows.
+ *
+ * @param device The device whose library grows; borrowed and never modified.
+ * @param spec   The material's name and colour.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit addMaterial(const vn::robotics::workcell::Device& device, const MaterialSpec& spec);
+
+/**
+ * @brief Removes one material from a device's material library.
+ *
+ * @details
+ * - A material a link visual references is refused: removing it would leave the visual naming an entry the device no
+ *   longer contains, which the reference builder also refuses (`G4`). The sentence names the first such link.
+ *
+ * @param device The device whose library is edited; borrowed and never modified.
+ * @param name   The material to remove.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit removeMaterial(const vn::robotics::workcell::Device& device, const vn::String& name);
+
+/**
+ * @brief Replaces one colour material's base colour, keeping every visual that references it pointing at the new value.
+ *
+ * @details
+ * - The material object in the live definition is SHARED by every visual that references it (the clone copies the
+ *   intrusive pointer), so the edit copies the object instead of mutating it: the new definition gets a new
+ *   `ColorMaterial`, and every visual whose name or pointer named the old one is rebound to it. Without that rebind the
+ *   installed definition would keep drawing the old colour from the shared object, and mutating in place would change
+ *   the live device without a commit (`P11`).
+ * - A material that is not a `models::ColorMaterial` is refused: one colour cannot state a Phong or PBR material's
+ *   surface (`G4`).
+ * - Re-stating the colour a material already has answers `changed == false`. The comparison is at the 8-bit precision
+ *   a form states, so opening a row whose package colour is a float and applying the fields unchanged is not an edit.
+ *
+ * @param device The device whose library is edited; borrowed and never modified.
+ * @param name   The material to recolour.
+ * @param color  The new base colour (linear RGBA, 0..1).
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit setMaterialColor(const vn::robotics::workcell::Device& device, const vn::String& name,
+                                                    const vn::Colorf& color);
+
+/**
+ * @brief Counts the visuals of one device that reference a material by pointer or by name.
+ *
+ * @details
+ * - The ONE definition of "a visual uses this material": `removeMaterial` refuses a used entry through it, and the
+ *   material panel shows the same count, so the picture and the refusal cannot disagree (`G1`).
+ * - A visual references an entry by name (`Visual::materialName()`) and usually also holds the resolved pointer; either
+ *   match counts, because a definition built by hand may carry only one of the two.
+ *
+ * @param device The device to inspect; borrowed.
+ * @param name   The library entry's name.
+ * @return How many link visuals reference the entry; 0 for an unknown name or an uninitialised device.
+ */
+ROBOTSTUDIO_KIT_API std::size_t materialUseCount(const vn::robotics::workcell::Device& device, const vn::String& name);
+
+/**
+ * @brief Binds one visual of a link to an entry of the device's material library.
+ *
+ * @details
+ * - A visual states its surface with two facts: `Visual::materialName()` is the name a package round-trips, and
+ *   `Visual::material()` is the object the renderer draws. This edit writes both from the library entry, so an assigned
+ *   visual is saved with the entry's name and drawn with the entry's current colour (`P11`).
+ * - Only the addressed visual changes. A definition whose link visuals share one material is a property of THAT
+ *   definition, not a rule this edit may assume: the reference builder assigns per visual, and so does this (`G4`).
+ * - A visual that already names the entry AND resolves to its object answers `changed == false`; one that names it but
+ *   holds a stale or missing object is repaired, because half a binding is not the settled state.
+ * - An entry that carries no material object is refused: binding a visual to nothing would answer success while the
+ *   picture still had no surface (`G4`).
+ *
+ * @param device        The device whose definition is edited; borrowed and never modified.
+ * @param link_name     The link owning the visual; must exist in the definition.
+ * @param visual_index  The visual's index in `Link::body().visuals()`, the order the link information panel lists.
+ * @param material_name The library entry to bind; non-empty and present in the library.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit assignVisualMaterial(const vn::robotics::workcell::Device& device,
+                                                        const vn::String& link_name, std::size_t visual_index,
+                                                        const vn::String& material_name);
+
+} // namespace robotstudio::kit

@@ -1,10 +1,14 @@
 #pragma once
 
+#include <algorithm>
+#include <exception>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include <vine/String.hpp>
 #include <vine/logging/Log.hpp>
+#include <vine/robotics/kinematics/QState.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/raw_ptr.hpp>
@@ -61,16 +65,6 @@ class DeviceDocument final : public RobotDocument {
     }
 
     /**
-     * @brief A device document closes freely: there is no save prompt and no definition editor yet.
-     *
-     * @return true.
-     */
-    bool canClose() const override
-    {
-        return true;
-    }
-
-    /**
      * @brief Writes the definition back through the recorded source.
      *
      * @return true when the package was written; false when there is no source or the write failed.
@@ -96,6 +90,16 @@ class DeviceDocument final : public RobotDocument {
      * @return The device; null for an empty document.
      */
     [[nodiscard]] vn::raw_ptr<vn::robotics::workcell::Device> device() const
+    {
+        return device_.get();
+    }
+
+    /**
+     * @brief This document IS one definition, so the builder's surfaces may name its device (`2.17`).
+     *
+     * @return The device; null for an empty document.
+     */
+    [[nodiscard]] vn::raw_ptr<const vn::robotics::workcell::Device> definitionDevice() const override
     {
         return device_.get();
     }
@@ -159,6 +163,87 @@ class DeviceDocument final : public RobotDocument {
             poseChanged.trigger(*this);
         }
         return result;
+    }
+
+    /**
+     * @brief Installs a new definition of this document's device, re-poses the state and announces one content change.
+     *
+     * @details
+     * - A definition edit never mutates the live one: the kit builds a complete new `DeviceData` (a clone plus the
+     *   edit), and this is the one place that hands it to `Device::init()` - which validates it, rebuilds the link and
+     *   joint views and replaces the joint frames (`2.16`).
+     * - The state was set up on the OLD joint frames, so it is set up again on the device's base frame (which survives
+     *   the reconfiguration). The pose of every joint that still exists is carried across by NAME and clamped to its
+     *   new limits, so renaming a link, changing a limit or moving a joint does not throw the picture back to zero;
+     *   a joint the edit added starts at zero. That is the reference builder's "an edit survives a rebuild" rule.
+     * - `init()` throws only for a definition its validation refuses; the kit has already checked the user-caused
+     *   failures, so the catch is the last line of defence and answers the sentence instead of letting it escape a
+     *   command (`N7`).
+     *
+     * @param definition The complete definition to install; null is refused and changes nothing.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult installDefinition(std::unique_ptr<vn::robotics::workcell::DeviceData> definition)
+    {
+        if (device_ == nullptr || definition == nullptr) {
+            return { false, false, vn::String(u8"the document has no device definition to replace") };
+        }
+
+        // The old joint frames die in init(), so the pose is captured by NAME before the replacement.
+        std::vector<std::pair<vn::String, vn::robotics::kinematics::Q>> old_values;
+        old_values.reserve(device_->joints().size());
+        for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
+            if (joint != nullptr && !joint->dofInfos().empty()) {
+                old_values.emplace_back(joint->name(), state_.qstate(joint).getQ(joint));
+            }
+        }
+
+        try {
+            device_->init(std::move(definition));
+        }
+        catch (const std::exception& e) {
+            return { false, false, vn::String::fromUtf8(e.what()) };
+        }
+        state_ = {};
+        state_.setup(device_->baseFrame());
+
+        const auto* motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(device_.get());
+        vn::robotics::kinematics::Q q;
+        std::size_t offset = 0;
+        for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
+            if (joint == nullptr) {
+                continue;
+            }
+            const vn::robotics::kinematics::Q* old = nullptr;
+            for (const auto& entry : old_values) {
+                if (entry.first == joint->name() && entry.second.size() == joint->dofInfos().size()) {
+                    old = &entry.second;
+                    break;
+                }
+            }
+            for (std::size_t dof = 0; dof < joint->dofInfos().size(); ++dof, ++offset) {
+                double value = old != nullptr ? (*old)[dof] : 0.0;
+                if (motion != nullptr && offset < motion->lowerBounds().size()) {
+                    const double lower = motion->lowerBounds()[offset];
+                    const double upper = motion->upperBounds()[offset];
+                    if (lower < upper) {
+                        value = std::clamp(value, lower, upper);
+                    }
+                }
+                q.append(value);
+            }
+        }
+        try {
+            device_->setQ(q, state_);
+        }
+        catch (...) {
+            // A state the new definition refuses (a narrowed limit, a changed dof count) is not the definition's
+            // failure: the install succeeded, and the pose simply starts at zero.
+            state_ = {};
+            state_.setup(device_->baseFrame());
+        }
+        commitChange();
+        return { true, true, {} };
     }
 
     /**

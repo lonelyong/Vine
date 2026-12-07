@@ -284,6 +284,19 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void selectObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object);
 
     /**
+     * @brief Selects one link of a device, without a picked leaf (a link-list row, a builder).
+     *
+     * @details
+     * - The selection is still the OBJECT plus the link index inside it (`2.9`): the highlight belongs to the object,
+     *   and a surface that wants a link asks `selectedLink()`. A link out of range clears the selection instead of
+     *   naming something the build does not draw.
+     *
+     * @param object The device the link belongs to; must be part of the current build.
+     * @param link   The index into `Device::links()`.
+     */
+    void selectLink(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link);
+
+    /**
      * @brief Clears the selection and returns every highlighted leaf's own material.
      */
     void clearSelection();
@@ -645,6 +658,26 @@ inline void RobotRenderView::selectObject(vn::raw_ptr<const vn::robotics::workce
     removeHighlight();
     selected_        = object;
     selected_link_   = kNoLink;
+    selected_visual_ = 0;
+    applyHighlight(index);
+    selectionChanged.trigger(*this);
+}
+
+inline void RobotRenderView::selectLink(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link)
+{
+    const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object);
+    const std::size_t index = object != nullptr ? indexOf(object) : kNoObject;
+    if (device == nullptr || index == kNoObject || build_.object_nodes[index] == nullptr
+        || link >= device->links().size()) {
+        clearSelection();
+        return;
+    }
+    if (selected_ == object && selected_link_ == link && selected_visual_ == 0) {
+        return;
+    }
+    removeHighlight();
+    selected_        = object;
+    selected_link_   = link;
     selected_visual_ = 0;
     applyHighlight(index);
     selectionChanged.trigger(*this);

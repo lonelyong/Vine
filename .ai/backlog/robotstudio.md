@@ -4,7 +4,7 @@
 
 The product's design is `../design/robotstudio.md`. The decision behind one executable with two document types is
 `../decisions/ADR-2026-12-06-robotstudio-is-one-front-end-and-two-documents.md`. The first implementation round is
-that design's feature index (`F1`–`F11`); it is not listed here, because a plan with no trigger is not a backlog item.
+that design's feature index (`F1`–`F14`); it is not listed here, because a plan with no trigger is not a backlog item.
 
 ## 1. Actionable Now (No Trigger)
 
@@ -14,7 +14,7 @@ that design's feature index (`F1`–`F11`); it is not listed here, because a pla
 
 | # | Item | What | Trigger | Source |
 |---|---|---|---|---|
-| RS1 | Device-definition editing | A draft that owns a mutable copy of `DeviceData` (links, joints, DoF, visuals, collisions, materials, metadata, additional parameters), validated, then handed to `Device::init()` as one replacement; commands to add/remove a link, add/remove a joint, set a DoF limit and bind a visual; the device document gains its first real edits and its undo entry | a user needs to build or repair a robot in this product instead of only using one | `../design/robotstudio.md` 1.3, 2.7 |
+| RS1 | The rest of device-definition editing | Every remaining definition edit goes through the same new-definition install path (`2.16`, `2.18`, `2.21`): edit a visual's shape or a link's collisions, the device metadata (including `revision`), and a multi-DoF joint's per-degree-of-freedom state; each is a kit edit plus a command, and the device document gains its undo entry. Link rename/remove, one joint's axis/limits/pose, the pose-preserving install, the material library and the visual material assignment landed in batches 5–8; link re-parenting landed in batch 9 | a user needs to repair or reshape a robot beyond renaming, removing, appending or re-parenting a link, editing one joint, managing materials or assigning a visual's material | `../design/robotstudio.md` 2.16, 2.18, 2.21, 2.22 |
 | RS2 | Multi-selection and a transform gizmo | A press-claiming tool over gizmo handles that writes every placement of the selected object's base frame, with an undo entry; selection grows from one object to a set | a user asks to place an object or a coordinate frame by dragging it | `../design/robotstudio.md` 2.9 |
 | RS3 | Undo for both documents | The snapshot shape and its measured cost (a device snapshot is `DeviceData::clone()`; a workcell snapshot needs a decision between a per-object clone, an in-memory package and a re-read from the source), then one stack shared by both document types | a user asks to undo an edit in a session that has not been saved | `../design/robotstudio.md` 2.7, `D8` |
 | RS4 | IK by dragging the TCP | A command/tool that turns a target pose into a `SerialKinematics::solveIK` call with a solver choice, applies the chosen configuration and answers the unreachable cases | a user asks to pose the robot from its tool | `../design/robotstudio.md` 2.11 |

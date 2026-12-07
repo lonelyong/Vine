@@ -55,6 +55,24 @@ target_sources(${TEST_NAME}
             # The documents' source<->path helpers: save() and the openers share them, so the two documents the
             # cases build link the same implementation the plugin does instead of carrying a copy.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotDocumentSupport.cpp
+            # `add_link`: the builder case runs it through a REAL command manager (definition edit, state reset and
+            # one announcement are pinned there), so the command's own metadata lives here as well.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddLinkCommand.cpp
+            # The link-level edit commands the builder panels dispatch through the same manager.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RenameLinkCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveLinkCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/SetJointCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/SetLinkParentCommand.cpp
+            # The scene-edit commands the structure panel's menu dispatches through the same manager.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddRigidObjectCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RenameObjectCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveObjectCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/MountObjectCommand.cpp
+            # The material-library commands the material panel's form dispatches through the same manager.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddMaterialCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/SetMaterialColorCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveMaterialCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AssignVisualMaterialCommand.cpp
             # The product's ribbon contribution is an ordinary function (not plugin metadata), so the cases call
             # the same one the plugin's load() calls; that is what makes the tab's placement testable here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp

@@ -23,17 +23,16 @@ EditResult addRigidObject(vn::robotics::workcell::Workcell& cell, std::unique_pt
     return { true, true, {} };
 }
 
-EditResult addRigidObjectFromFile(vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path, const vn::String& name,
-                                  vn::raw_ptr<vn::robotics::kinematics::Frame> parent, vn::progress::ProgressRange progress)
+RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::String& name, vn::progress::ProgressRange progress)
 {
     if (path.empty()) {
-        return { false, false, vn::String(u8"no mesh file was named") };
+        return { nullptr, vn::String(u8"no mesh file was named") };
     }
 
     vn::meshio::MeshLoader loader;
     auto                   loaded = loader.loadMerged(path, std::move(progress));
     if (!loaded) {
-        return { false, false, vn::String(u8"could not read the mesh (") + vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")") };
+        return { nullptr, vn::String(u8"could not read the mesh (") + vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")") };
     }
 
     auto mesh = loaded.take();
@@ -43,8 +42,17 @@ EditResult addRigidObjectFromFile(vn::robotics::workcell::Workcell& cell, const 
     vn::robotics::workcell::Visual visual;
     visual.setShape(mesh);
     object->body().setVisuals({ visual });
+    return { std::move(object), {} };
+}
 
-    return addRigidObject(cell, std::move(object), parent);
+EditResult addRigidObjectFromFile(vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path, const vn::String& name,
+                                  vn::raw_ptr<vn::robotics::kinematics::Frame> parent, vn::progress::ProgressRange progress)
+{
+    RigidObjectRead read = readRigidObject(path, name, std::move(progress));
+    if (read.object == nullptr) {
+        return { false, false, std::move(read.reason) };
+    }
+    return addRigidObject(cell, std::move(read.object), parent);
 }
 
 EditResult removeObject(vn::robotics::workcell::Workcell& cell, const vn::String& name)
@@ -70,7 +78,13 @@ EditResult renameObject(vn::robotics::workcell::Workcell& cell, vn::robotics::wo
 EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::workcell::SceneObject& object,
                        vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
 {
-    if (!cell.changeObjectParent(&object, parent)) {
+    // The world frame is what a null parent names, exactly as `Workcell::addObject` reads it; passing the null through
+    // would be refused by `changeObjectParent`, which requires a frame of this workcell.
+    vn::raw_ptr<vn::robotics::kinematics::Frame> target = parent != nullptr ? parent : cell.worldFrame();
+    if (object.baseFrame() != nullptr && object.baseFrame()->parent() == target) {
+        return { true, false, vn::String(u8"the object is already mounted there") };
+    }
+    if (!cell.changeObjectParent(&object, target)) {
         return { false, false, vn::String(u8"the frame cannot hold this object") };
     }
     return { true, true, {} };

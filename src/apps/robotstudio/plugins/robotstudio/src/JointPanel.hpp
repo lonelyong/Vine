@@ -26,7 +26,7 @@
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 
-#include "RobotPanel.hpp"
+#include "PanelBase.hpp"
 #include "RobotRenderView.hpp"
 
 namespace robotstudio
@@ -42,19 +42,23 @@ namespace robotstudio
  * - ONE WRITE PER GESTURE: `valueChanged` only moves the number beside the slider while the handle is down; the
  *   release writes the whole device's Q once. Keyboard and wheel steps write immediately (there is no release), and
  *   both paths write the same thing, so the document never sees a half-dragged configuration.
- * - RE-SYNCING IS NOT A REBUILD: when the document's motion devices are the ones already shown, a refresh only moves
- *   the sliders to the state's values. A pose change arrives inside a slider's own signal (`sliderReleased` ->
- *   `commitChange()`), and replacing the emitting widget there is the trap this rule keeps out.
+ * - RE-SYNCING IS NOT A REBUILD: when the document's motion devices AND their joint objects are the ones already
+ *   shown, a refresh only moves the sliders to the state's values. A pose change arrives inside a slider's own signal
+ *   (`sliderReleased` -> `commitChange()`), and replacing the emitting widget there is the trap this rule keeps out.
+ *   A definition edit keeps the device pointer and replaces its joints, so the joint objects are part of the test.
+ * - AN UNBOUNDED JOINT GETS ITS TYPE'S RANGE: the model's (0, 0) limit pair means unbounded, which a slider cannot
+ *   express as a range. The editor therefore uses the reference builder's rule - the range the joint type is taught
+ *   in (2π rad, or 10000 mm) - and writes the value back to a model that accepts any value on an unbounded joint.
  */
-class RobotJointPanel final : public RobotPanel {
+class JointPanel final : public PanelBase {
   public:
     /**
      * @brief Builds the panel.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
-    explicit RobotJointPanel(QWidget* parent = nullptr)
-      : RobotPanel(new QWidget(parent))
+    explicit JointPanel(QWidget* parent = nullptr)
+      : PanelBase(new QWidget(parent))
     {
         auto*  root   = new QVBoxLayout(impl<QWidget>());
         root->setContentsMargins(8, 8, 8, 8);
@@ -128,14 +132,31 @@ class RobotJointPanel final : public RobotPanel {
   protected:
     void rebuild() override;
 
+    void onViewStateChanged() override
+    {
+        // A pose another surface wrote (a command, a home move, an IK solve) must move the sliders too. Syncing only
+        // writes slider positions under `updating_`, so this is safe from inside a slider's own signal.
+        RobotDocument* document = this->document();
+        if (document == nullptr || groups_.empty()) {
+            return;
+        }
+        const SceneSource source = document->sceneSource();
+        if (source.state != nullptr) {
+            syncValues(*source.state);
+        }
+    }
+
   private:
     /// The slider resolution: enough for a joint range without pretending to be an editor.
     static constexpr int kSteps = 10000;
 
-    /// One device's caption.
+    /// One device's caption and the joints its rows were built for.
     struct Group {
-        QLabel*                        label{ nullptr };
-        const vn::robotics::workcell::MotionDevice* device{ nullptr };
+        QLabel*                                      label{ nullptr };
+        const vn::robotics::workcell::MotionDevice*  device{ nullptr };
+        /// The joints this group's sliders were built for, in `Device::joints()` order. A definition edit
+        /// replaces these objects, so a new pointer list is exactly "the rows must be rebuilt".
+        std::vector<const vn::robotics::workcell::Joint*> joints;
     };
 
     /// One degree of freedom's row.
@@ -171,14 +192,24 @@ class RobotJointPanel final : public RobotPanel {
         return devices;
     }
 
-    /// Whether the devices on screen are exactly the ones a refresh found.
+    /// The joints of one motion device, in the order its Q vector follows.
+    static std::vector<const vn::robotics::workcell::Joint*> jointsOf(const vn::robotics::workcell::MotionDevice& device)
+    {
+        std::vector<const vn::robotics::workcell::Joint*> joints;
+        for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
+            joints.push_back(joint);
+        }
+        return joints;
+    }
+
+    /// Whether the devices AND their joints on screen are exactly the ones a refresh found.
     [[nodiscard]] bool showsDevices(const std::vector<const vn::robotics::workcell::MotionDevice*>& devices) const
     {
         if (devices.size() != groups_.size()) {
             return false;
         }
         for (std::size_t index = 0; index < devices.size(); ++index) {
-            if (groups_[index].device != devices[index]) {
+            if (groups_[index].device != devices[index] || groups_[index].joints != jointsOf(*devices[index])) {
                 return false;
             }
         }
@@ -214,7 +245,7 @@ class RobotJointPanel final : public RobotPanel {
             font.setBold(true);
             label->setFont(font);
             rows_->addWidget(label);
-            groups_.push_back(Group{ .label = label, .device = device });
+            groups_.push_back(Group{ .label = label, .device = device, .joints = jointsOf(*device) });
 
             const vn::robotics::kinematics::Q& lower = device->lowerBounds();
             const vn::robotics::kinematics::Q& upper = device->upperBounds();
@@ -224,8 +255,21 @@ class RobotJointPanel final : public RobotPanel {
                     continue; // a fixed joint is a frame, not a degree of freedom
                 }
                 for (std::size_t dof = 0; dof < joint->dofInfos().size() && offset < lower.size(); ++dof, ++offset) {
-                    addSliderRow(group_index, offset, lower[offset], upper[offset],
-                                 jointLabelText(*joint, dof, joint->dofInfos().size()));
+                    // An unbounded joint has the model's (0, 0) sentinel; a slider still needs a range, so the editor
+                    // uses the range its TYPE is taught in (the reference builder's rule), not a zero-width one.
+                    double lo = lower[offset];
+                    double hi = upper[offset];
+                    if (!(lo < hi)) {
+                        if (joint->dofInfos()[dof].type == vn::robotics::kinematics::DofType::RevoluteJoint) {
+                            lo = -2.0 * 3.14159265358979323846;
+                            hi = 2.0 * 3.14159265358979323846;
+                        }
+                        else {
+                            lo = -10000.0;
+                            hi = 10000.0;
+                        }
+                    }
+                    addSliderRow(group_index, offset, lo, hi, jointLabelText(*joint, dof, joint->dofInfos().size()));
                 }
             }
         }
@@ -418,7 +462,7 @@ class RobotJointPanel final : public RobotPanel {
     bool                  updating_{ false };
 };
 
-inline void RobotJointPanel::rebuild()
+inline void JointPanel::rebuild()
 {
     RobotDocument* document = this->document();
     SceneSource    source;

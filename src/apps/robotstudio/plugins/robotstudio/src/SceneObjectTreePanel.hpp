@@ -10,6 +10,8 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
+#include <QMenu>
+#include <QPoint>
 #include <QString>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -26,7 +28,7 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 
-#include "RobotPanel.hpp"
+#include "PanelBase.hpp"
 #include "RobotRenderView.hpp"
 #include "RobotSceneBuild.hpp"
 
@@ -48,16 +50,20 @@ namespace robotstudio
  *   readout - it never rebuilds rows, so the user's expanded branches survive.
  * - The readout answers in the document's frame: the pose comes from `Frame::frameInFrame(object, source.root, state)`
  *   and the size from the box the view itself would frame, so the numbers match what is on screen.
+ * - The row's context menu is the scene's edit surface, and it binds names only: Import, Rename, Mount and Remove
+ *   dispatch `add_rigid_object`, `rename_object`, `mount_object` and `remove_object`, so the panel has one writer and
+ *   every surface (a future ribbon, a script) reaches the same rule (`2.12`, `C8`). The verbs exist only for a scene
+ *   document, because a device definition owns no workcell to edit.
  */
-class RobotStructurePanel final : public RobotPanel {
+class SceneObjectTreePanel final : public PanelBase {
   public:
     /**
      * @brief Builds the panel.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
-    explicit RobotStructurePanel(QWidget* parent = nullptr)
-      : RobotPanel(new QWidget(parent))
+    explicit SceneObjectTreePanel(QWidget* parent = nullptr)
+      : PanelBase(new QWidget(parent))
     {
         auto* root   = new QVBoxLayout(impl<QWidget>());
         auto* layout = new QGridLayout();
@@ -97,6 +103,9 @@ class RobotStructurePanel final : public RobotPanel {
         // so this class only forwards the gesture.
         QObject::connect(tree_, &QTreeWidget::itemClicked, tree_, [this](QTreeWidgetItem* item, int) { clickItem(item); });
         QObject::connect(tree_, &QTreeWidget::itemChanged, tree_, [this](QTreeWidgetItem* item, int) { onItemChanged(item); });
+        tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+        QObject::connect(tree_, &QTreeWidget::customContextMenuRequested, tree_,
+                         [this](const QPoint& position) { showContextMenu(position); });
 
         rebuild();
     }
@@ -166,6 +175,42 @@ class RobotStructurePanel final : public RobotPanel {
     QString sizeText() const
     {
         return size_label_->text();
+    }
+
+    /// Whether the current document is a scene whose objects these verbs can edit.
+    bool isEditableScene() const
+    {
+        return document() != nullptr && document()->workcell() != nullptr;
+    }
+
+    /// The context menu's Import entry: asks the declared form of `add_rigid_object`.
+    void requestImportObject()
+    {
+        runCommandFromUi(u8"add_rigid_object");
+    }
+
+    /// The context menu's Rename entry: asks the declared form of `rename_object`.
+    void requestRenameObject()
+    {
+        runCommandFromUi(u8"rename_object");
+    }
+
+    /// The context menu's Mount entry: asks the declared form of `mount_object`.
+    void requestMountObject()
+    {
+        runCommandFromUi(u8"mount_object");
+    }
+
+    /**
+     * @brief The context menu's Remove entry for one row, through `remove_object`.
+     *
+     * @param row The row (an object row; a link or joint row names the device itself).
+     * @return true when the object was removed; false when it was refused or the row names no object.
+     */
+    bool removeObjectRow(int row)
+    {
+        const RowInfo* found = rowOf(itemAt(row));
+        return found != nullptr && found->object != nullptr && removeObject(found->object->name());
     }
 
   protected:
@@ -247,6 +292,17 @@ class RobotStructurePanel final : public RobotPanel {
     /// Forwards a check-box change to the view as a visibility decision.
     void onItemChanged(QTreeWidgetItem* item);
 
+    /// Opens the scene's edit menu at @p position and dispatches the chosen entry.
+    void showContextMenu(const QPoint& position);
+
+    /**
+     * @brief Removes one object through `remove_object`.
+     *
+     * @param name The object name; a name rather than a pointer, because the edit destroys what it names.
+     * @return true when the command succeeded.
+     */
+    bool removeObject(const vn::String& name);
+
     /// The row behind an item, or null.
     [[nodiscard]] const RowInfo* rowOf(const QTreeWidgetItem* item) const
     {
@@ -291,27 +347,6 @@ class RobotStructurePanel final : public RobotPanel {
     }
 
     /**
-     * @brief The kind column of one joint: its motion type, not its name.
-     *
-     * @param joint The joint to name.
-     * @return The translated joint type.
-     */
-    static QString jointKindText(const vn::robotics::kinematics::Frame& joint)
-    {
-        switch (joint.frameType()) {
-            case vn::robotics::kinematics::FrameType::RevoluteJoint:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · revolute"));
-            case vn::robotics::kinematics::FrameType::PrismaticJoint:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · prismatic"));
-            case vn::robotics::kinematics::FrameType::PlanarJoint:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · planar"));
-            case vn::robotics::kinematics::FrameType::Fixed:
-            default:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · fixed"));
-        }
-    }
-
-    /**
      * @brief Formats three doubles for a readout.
      *
      * @param x X component.
@@ -335,7 +370,7 @@ class RobotStructurePanel final : public RobotPanel {
     bool                  rebuilding_{ false };
 };
 
-inline void RobotStructurePanel::rebuild()
+inline void SceneObjectTreePanel::rebuild()
 {
     rebuilding_ = true;
     tree_->clear();
@@ -385,7 +420,7 @@ inline void RobotStructurePanel::rebuild()
     syncSelection();
 }
 
-inline void RobotStructurePanel::addObjectRow(QTreeWidgetItem* parent, const SceneSource& source,
+inline void SceneObjectTreePanel::addObjectRow(QTreeWidgetItem* parent, const SceneSource& source,
                                               const RobotRenderView* view, std::size_t index,
                                               const std::vector<std::vector<std::size_t>>& children)
 {
@@ -405,7 +440,7 @@ inline void RobotStructurePanel::addObjectRow(QTreeWidgetItem* parent, const Sce
     }
 }
 
-inline void RobotStructurePanel::addChainRows(QTreeWidgetItem* parent,
+inline void SceneObjectTreePanel::addChainRows(QTreeWidgetItem* parent,
                                               vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
                                               const vn::robotics::workcell::Device& device)
 {
@@ -435,7 +470,7 @@ inline void RobotStructurePanel::addChainRows(QTreeWidgetItem* parent,
     }
 }
 
-inline void RobotStructurePanel::addLinkRow(QTreeWidgetItem* parent, vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
+inline void SceneObjectTreePanel::addLinkRow(QTreeWidgetItem* parent, vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
                                             const vn::robotics::workcell::Device& device, std::size_t link_index,
                                             std::vector<bool>& visited)
 {
@@ -466,7 +501,7 @@ inline void RobotStructurePanel::addLinkRow(QTreeWidgetItem* parent, vn::raw_ptr
     }
 }
 
-inline QTreeWidgetItem* RobotStructurePanel::addRow(QTreeWidgetItem* parent, const QString& text, const QString& kind,
+inline QTreeWidgetItem* SceneObjectTreePanel::addRow(QTreeWidgetItem* parent, const QString& text, const QString& kind,
                                                     vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
                                                     std::uint32_t link, bool checkable, bool checked)
 {
@@ -484,7 +519,7 @@ inline QTreeWidgetItem* RobotStructurePanel::addRow(QTreeWidgetItem* parent, con
     return item;
 }
 
-inline void RobotStructurePanel::syncSelection()
+inline void SceneObjectTreePanel::syncSelection()
 {
     tree_->clearSelection();
 
@@ -517,7 +552,7 @@ inline void RobotStructurePanel::syncSelection()
     updateReadout();
 }
 
-inline void RobotStructurePanel::updateReadout()
+inline void SceneObjectTreePanel::updateReadout()
 {
     const RobotRenderView* view     = this->view();
     RobotDocument*         document = this->document();
@@ -565,7 +600,7 @@ inline void RobotStructurePanel::updateReadout()
     }
 }
 
-inline void RobotStructurePanel::clickItem(QTreeWidgetItem* item)
+inline void SceneObjectTreePanel::clickItem(QTreeWidgetItem* item)
 {
     if (rebuilding_) {
         return;
@@ -578,7 +613,7 @@ inline void RobotStructurePanel::clickItem(QTreeWidgetItem* item)
     view->selectObject(row->object); // the view owns the selection; the row only names what to select
 }
 
-inline void RobotStructurePanel::onItemChanged(QTreeWidgetItem* item)
+inline void SceneObjectTreePanel::onItemChanged(QTreeWidgetItem* item)
 {
     if (rebuilding_) {
         return;
@@ -592,6 +627,54 @@ inline void RobotStructurePanel::onItemChanged(QTreeWidgetItem* item)
     if (view->isObjectVisible(row->object) != visible) {
         view->setObjectVisible(row->object, visible);
     }
+}
+
+inline void SceneObjectTreePanel::showContextMenu(const QPoint& position)
+{
+    if (!isEditableScene()) {
+        return; // a device definition owns no workcell, so there is nothing these verbs could edit
+    }
+
+    QTreeWidgetItem* item = tree_->itemAt(position);
+    if (item != nullptr) {
+        clickItem(item); // the row the menu opens on is what the commands' selection fallback names
+    }
+    const RowInfo* found     = rowOf(item);
+    const bool     on_object = found != nullptr && found->object != nullptr && found->link == kNoLink;
+    // The name is captured before the menu runs a nested loop: a row record is only valid until the next rebuild.
+    const vn::String name = on_object ? found->object->name() : vn::String{};
+
+    QMenu menu(tree_);
+    QAction* import_object = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Import rigid object…")));
+    menu.addSeparator();
+    QAction* rename_object = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Rename object…")));
+    QAction* mount_object  = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Mount on…")));
+    QAction* remove_object = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Remove object")));
+    rename_object->setEnabled(on_object);
+    mount_object->setEnabled(on_object);
+    remove_object->setEnabled(on_object);
+
+    QAction* chosen = menu.exec(tree_->viewport()->mapToGlobal(position));
+    if (chosen == import_object) {
+        requestImportObject();
+    }
+    else if (chosen == rename_object) {
+        requestRenameObject();
+    }
+    else if (chosen == mount_object) {
+        requestMountObject();
+    }
+    else if (chosen == remove_object) {
+        removeObject(name);
+    }
+}
+
+inline bool SceneObjectTreePanel::removeObject(const vn::String& name)
+{
+    if (!isEditableScene() || name.empty()) {
+        return false;
+    }
+    return runEdit(u8"remove_object", vn::appfw::CommandArguments::fromValues({ { u8"object", vn::appfw::CommandValue(name) } }));
 }
 
 } // namespace robotstudio

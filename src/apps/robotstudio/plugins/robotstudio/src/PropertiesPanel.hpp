@@ -21,7 +21,7 @@
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <robotstudio/kit/Summaries.hpp>
 
-#include "RobotPanel.hpp"
+#include "PanelBase.hpp"
 #include "RobotRenderView.hpp"
 
 namespace robotstudio
@@ -37,19 +37,19 @@ namespace robotstudio
  * - READ-ONLY IN THIS ROUND: nothing here writes; posing is the joint panel's and editing is the backlog (`RS1`).
  * - THE ROWS ARE FIXED AND ONLY THEIR TEXT CHANGES: a row that carries no fact is hidden, never deleted. That is what
  *   lets this panel answer a pose change (`poseChanged` fires inside the joint panel's slider signal) without tearing
- *   down a widget from inside another widget's handler (see `RobotPanel`).
+ *   down a widget from inside another widget's handler (see `PanelBase`).
  * - A device's own facts (kind, model, metadata, counts, joint ranges) are the same numbers any other surface would
  *   need, so the panel asks `robotstudio::kit` for them instead of walking links again (`G1`).
  */
-class RobotPropertiesPanel final : public RobotPanel {
+class PropertiesPanel final : public PanelBase {
   public:
     /**
      * @brief Builds the panel.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
-    explicit RobotPropertiesPanel(QWidget* parent = nullptr)
-      : RobotPanel(new QWidget(parent))
+    explicit PropertiesPanel(QWidget* parent = nullptr)
+      : PanelBase(new QWidget(parent))
     {
         auto* root   = new QGridLayout(impl<QWidget>());
         root->setContentsMargins(8, 8, 8, 8);
@@ -279,7 +279,7 @@ class RobotPropertiesPanel final : public RobotPanel {
     std::array<FieldLabels, static_cast<std::size_t>(Field::Count)> fields_{};
 };
 
-inline void RobotPropertiesPanel::rebuild()
+inline void PropertiesPanel::rebuild()
 {
     hideAll();
 

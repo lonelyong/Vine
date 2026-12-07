@@ -55,11 +55,41 @@ ROBOTSTUDIO_KIT_API EditResult addRigidObject(vn::robotics::workcell::Workcell& 
                                               vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
 
 /**
- * @brief Adds a rigid object whose visual is a mesh file.
+ * @brief One rigid object read from a mesh file.
+ *
+ * @details
+ * - The read is separated from the edit so a command can run it on a worker: a mesh file is I/O and parsing, while
+ *   installing it is a workcell edit that must stay on the document's thread.
+ */
+struct ROBOTSTUDIO_KIT_API RigidObjectRead {
+    /// The object, or null when the read failed.
+    std::unique_ptr<vn::robotics::workcell::RigidObject> object;
+    /// Why the read failed; empty on success.
+    vn::String reason;
+};
+
+/**
+ * @brief Reads a rigid object whose visual is a mesh file, without touching a workcell.
  *
  * @details
  * - The mesh is read with `vn::meshio` and merged into one shape; a structure in the source is not kept, because a
  *   rigid object is one body with one placement. A caller that needs a node tree uses the device/scene formats.
+ * - The object is not owned by any workcell yet: `addRigidObject` installs it, which is the edit `EditResult` answers.
+ *
+ * @param path     The mesh file to read.
+ * @param name     The object name; empty asks for the file's stem.
+ * @param progress Reporting range for the read; may be empty.
+ * @return The object, or the reason it could not be read.
+ */
+ROBOTSTUDIO_KIT_API RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::String& name,
+                                                    vn::progress::ProgressRange progress = {});
+
+/**
+ * @brief Adds a rigid object whose visual is a mesh file.
+ *
+ * @details
+ * - This is `readRigidObject` followed by `addRigidObject`; a caller that wants the read on a worker calls the two
+ *   steps itself.
  *
  * @param cell     The workcell to edit.
  * @param path     The mesh file to read.
@@ -93,6 +123,11 @@ ROBOTSTUDIO_KIT_API EditResult renameObject(vn::robotics::workcell::Workcell& ce
 
 /**
  * @brief Re-parents an object onto another frame.
+ *
+ * @details
+ * - A null @p parent names the workcell's world frame, like `addObject`; a move that changes nothing answers
+ *   `changed == false`, so a caller does not dirty a document for an edit the user did not make.
+ * - The frame must belong to @p cell and must not be the object's own frame or one inside its subtree.
  *
  * @param cell   The workcell to edit.
  * @param object The object to move; must belong to @p cell.
