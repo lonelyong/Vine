@@ -9,18 +9,76 @@ namespace
 {
 
 /**
- * @brief Answers the tab group that holds a pane.
+ * @brief Maps a side onto the docking library's position.
+ *
+ * @details
+ * - The two vocabularies are not the same: `DockAreas` names a side of the window and is what a host states, while
+ *   `DockingPaneManager::DockPosition` also names floating and tab groups, which are not sides. This is the one
+ *   direction a side is translated into the library's spelling.
+ *
+ * @param area     Side to translate.
+ * @param fallback Position answered when the value is not one side (`None` or several).
+ * @return The matching dock position, or @p fallback.
+ */
+DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneManager::DockPosition fallback)
+{
+    switch (area) {
+    case DockAreas::Top: return DockingPaneManager::dockTop;
+    case DockAreas::Bottom: return DockingPaneManager::dockBottom;
+    case DockAreas::Left: return DockingPaneManager::dockLeft;
+    case DockAreas::Right: return DockingPaneManager::dockRight;
+    default: return fallback;
+    }
+}
+
+/**
+ * @brief Answers the neighbour a pane joins on a side: the tab group that side already holds.
+ *
+ * @details
+ * - The neighbour is a TAB GROUP, never a member: the library only accepts a group as a tab neighbour, and handing it
+ *   a member would build a second group and drop the original tabs.
+ * - "On that side" is read from the LIVE tree (`dockPositionOf()`), which resolves a tab child through its group: no
+ *   remembered copy can disagree with it, and a pane the user dragged to another side is found where it IS.
  *
  * @param manager Docking manager to search.
- * @param member  Pane to look for.
- * @return The group container, or the pane itself when it is not part of a group.
+ * @param area    Side whose neighbour is asked for; a value that is not one side has none.
+ * @param exclude Pane to leave out of the search (the one being placed), or nullptr.
+ * @return The neighbour to tab into, or nullptr when nothing is docked on that side.
  */
-DockingPaneBase* tabGroupOf(DockingPaneManager& manager, DockingPaneContainer* member)
+DockingPaneBase* tabNeighbourFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude)
 {
-    if (auto* group = tabGroupHolding(manager, member)) {
-        return group;
+    const DockingPaneManager::DockPosition side = dockPositionFor(area, DockingPaneManager::dockFloat);
+    if (side == DockingPaneManager::dockFloat) {
+        return nullptr;
     }
-    return member;
+
+    for (int i = 0; i < manager.paneCount(); ++i) {
+        auto* pane = manager.pane(i);
+        if (pane == exclude) {
+            continue;
+        }
+
+        auto* container = qobject_cast<DockingPaneContainer*>(pane);
+        if (container == nullptr) {
+            continue;
+        }
+
+        const auto state = container->state();
+        if (state != DockingPaneBase::Docked && state != DockingPaneBase::Tabbed) {
+            continue;
+        }
+
+        if (manager.dockPositionOf(container) != side) {
+            continue;
+        }
+
+        if (auto* group = tabGroupHolding(manager, container)) {
+            return group;
+        }
+        return container;
+    }
+
+    return nullptr;
 }
 
 } // namespace
@@ -46,17 +104,6 @@ DockingPaneTabbedContainer* tabGroupHolding(DockingPaneManager& manager, Docking
     return nullptr;
 }
 
-DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneManager::DockPosition fallback)
-{
-    switch (area) {
-    case DockAreas::Top: return DockingPaneManager::dockTop;
-    case DockAreas::Bottom: return DockingPaneManager::dockBottom;
-    case DockAreas::Left: return DockingPaneManager::dockLeft;
-    case DockAreas::Right: return DockingPaneManager::dockRight;
-    default: return fallback;
-    }
-}
-
 DockAreas dockAreaFor(DockingPaneManager::DockPosition position)
 {
     switch (position) {
@@ -75,40 +122,22 @@ bool isSingleDockSide(DockAreas area)
     return dockPositionFor(area, DockingPaneManager::dockFloat) != DockingPaneManager::dockFloat;
 }
 
-DockingPaneBase* dockNeighbourFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude)
+DockSlot slotFor(DockingPaneManager& manager, DockAreas area, DockingPaneBase* exclude)
 {
-    const DockingPaneManager::DockPosition side = dockPositionFor(area, DockingPaneManager::dockFloat);
-    if (side == DockingPaneManager::dockFloat) {
-        return nullptr;
+    DockSlot slot;
+    slot.neighbour = tabNeighbourFor(manager, area, exclude);
+    slot.position  = slot.neighbour != nullptr ? DockingPaneManager::dockTab
+                                               : dockPositionFor(area, DockingPaneManager::dockRight);
+    return slot;
+}
+
+void revealPane(DockingPaneContainer* pane)
+{
+    if (pane == nullptr || pane->state() == DockingPaneBase::Tabbed) {
+        return; // a tab member is shown by its group's page, never by showing the container
     }
 
-    for (int i = 0; i < manager.paneCount(); ++i) {
-        auto* pane = manager.pane(i);
-        if (pane == exclude) {
-            continue;
-        }
-
-        auto* container = qobject_cast<DockingPaneContainer*>(pane);
-        if (container == nullptr) {
-            continue;
-        }
-
-        const auto state = container->state();
-        if (state != DockingPaneBase::Docked && state != DockingPaneBase::Tabbed) {
-            continue;
-        }
-
-        // The live tree is the answer: a pane that is in it knows its side, and the library resolves a tab child
-        // through its group. Nothing is remembered, so nothing can be stale, and a pane the user dragged to another
-        // side is found where it IS.
-        if (manager.dockPositionOf(container) != side) {
-            continue;
-        }
-
-        return tabGroupOf(manager, container);
-    }
-
-    return nullptr;
+    pane->show();
 }
 
 void dockIntoGroup(DockingPaneManager& manager, DockingPaneContainer* pane, DockAreas area)
@@ -117,11 +146,9 @@ void dockIntoGroup(DockingPaneManager& manager, DockingPaneContainer* pane, Dock
         return;
     }
 
-    DockingPaneBase* neighbour = dockNeighbourFor(manager, area, pane);
-    manager.dockPane(pane,
-                     neighbour != nullptr ? DockingPaneManager::dockTab
-                                          : dockPositionFor(area, DockingPaneManager::dockRight),
-                     neighbour);
+    const DockSlot slot = slotFor(manager, area, pane);
+    manager.dockPane(pane, slot.position, slot.neighbour);
+    revealPane(pane);
 }
 
 VN_APPFWGUI_NS_END

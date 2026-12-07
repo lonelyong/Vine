@@ -349,13 +349,16 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   window of docked panels started as a stack of floating boxes). A docked pane is `show()`n after docking - a splitter
   that is already laid out does not show a child that was never shown - and a tab child never is (6.2 of the design
   doc).
-- One placement rule (`dockIntoGroup` in `DockPlacement.hpp`): join the tab group that side already holds, or dock alone
-  on it.
-  The neighbour (`dockNeighbourFor`) is the first pane that is on that side IN THE LIVE TREE (`dockPositionOf`),
-  expressed as the TAB GROUP that holds it. `addDockPanel()`, `DockPanel::restore()` and `setFloating(false)` all use
-  it, so restoring a side's panels rebuilds its group instead of stacking splits. A pane's home side lives on the
-  panel (`Impl::home_area`), not in a Qt property on the pane. `tabGroupHolding()` is the one "which group holds this
-  member" answer (neighbour rule and the content swap both read it).
+- One placement decision (`slotFor()` -> `DockSlot` in `DockPlacement.hpp`): position AND neighbour together, because the
+  library takes both and a wrong pairing docks beside a neighbour instead of tabbing into it. A side's slot is the tab
+  group that side already holds (or the side itself, `dockRight` when the value is not one side).
+  The neighbour (`tabNeighbourFor`, file-local) is the first pane that is on that side IN THE LIVE TREE
+  (`dockPositionOf`), expressed as the TAB GROUP that holds it. `dockIntoGroup()` is the slot plus `dockPane()` plus
+  `revealPane()`, and `addDockPanel()` (before the pane exists - `createPane()` takes the slot), `DockPanel::restore()`
+  and `setFloating(false)` all use it, so restoring a side's panels rebuilds its group instead of stacking splits. A
+  pane's home side lives on the panel (`Impl::home_area`), not in a Qt property on the pane, and `liveSide()` is the one
+  "side the live tree says" answer behind `dockArea()` and `rememberSide()`. `tabGroupHolding()` is the one "which group
+  holds this member" answer (neighbour rule and the content swap both read it).
 - CLOSING A PANEL HIDES IT: the hook installed on the pane (`DockPanel::CloseRequest::answer`, defined in the private
   `src/gui/DockPanelRequest.hpp`) asks `onClosing()` (a veto leaves everything), then `collapse()` and refuses the
   library's close. The library asks that hook on TWO paths - the title button and a tab group letting a member go - and

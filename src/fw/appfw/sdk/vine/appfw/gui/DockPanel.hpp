@@ -112,7 +112,7 @@ class VN_APPFW_API DockPanel : public Control {
      * @note Ownership: the pane owns the widget it shows. The previous content's
      *       impl is deleted here (that is what the docking library expects when the
      *       client is swapped), so a caller that keeps the old UIElement must not own
-     *       its impl. The pane's own destrutor takes the current content with it.
+     *       its impl. The pane's own destructor takes the current content with it.
      */
     void               setContent(UIElement* c);
     raw_ptr<UIElement> content() const;
@@ -275,6 +275,17 @@ class VN_APPFW_API DockPanel : public Control {
      * @brief Serves the close request the hook forwards: `onClosing()` may veto, otherwise the panel collapses.
      */
     void serveCloseRequest();
+
+    /**
+     * @brief The side the docking library says the pane occupies right now.
+     *
+     * @details
+     * - The live tree is the answer: a tab child reports its group's side, and a pane the user dragged to another side
+     *   reports where it IS. `dockArea()` and `rememberSide()` both ask here, so the two cannot disagree.
+     *
+     * @return The side, or `None` when the pane is not in the tree (collapsed, floating, pinned, detached).
+     */
+    DockAreas liveSide() const;
 
     void rememberSide();
     void announceVisibility();

@@ -63,9 +63,11 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 ### 2.2 A side holds one tab group (G1, G6)
 
-- What: `dockNeighbourFor()` answers the pane a new panel joins: the first pane that is on that side IN THE LIVE TREE,
-  expressed as the tab GROUP that holds it when it is one. `dockIntoGroup()` is that rule plus the dock call, and the
-  add path, `restore()` and `setFloating(false)` all use it.
+- What: `slotFor()` answers where a pane goes on a side as one `DockSlot` - the position AND the neighbour, because
+  the library takes both and they are not independent (a tab position without a neighbour is ignored, a neighbour with
+  a side docks beside it instead of tabbing into it). The neighbour is the first pane that is on that side IN THE LIVE
+  TREE, expressed as the tab GROUP that holds it when it is one. `dockIntoGroup()` is that slot plus the dock call and
+  the show, and the add path, `restore()` and `setFloating(false)` all use it.
 - Why: it is the library's own requirement - a tab neighbour that is a group member would build a second group and drop
   the original tabs - and it is the rule the add path and the restore path have to share, or the two would disagree the
   moment one learns a case the other does not.
@@ -86,9 +88,9 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 
 ### 2.4 A hidden panel returns to its side's group, not to a new split (G3, G6)
 
-- What: `restore()` docks a hidden pane as a tab of the neighbour `dockNeighbourFor()` answers for its remembered side,
-  or on its own when that side is empty; it shows the pane unless it became a tab child (whose container must stay
-  hidden - showing it would pop a top-level window).
+- What: `restore()` docks a hidden pane through `dockIntoGroup()` for its remembered side - as a tab of that side's
+  group, or on its own when the side is empty - which also shows it, skipping a tab child (whose container must stay
+  hidden: showing it would pop a top-level window).
 - Why: restoring six panels one by one must rebuild the tab group they started in. Docking each back "to the right"
   would stack six narrow splits, which is a different window than the one the user closed.
 - Boundary: `restore()` is a no-op unless the pane is hidden, and it never changes the remembered side.
@@ -272,8 +274,9 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 ### 5.1 Constraints (C#)
 
 - `C1` A pane is created at the position it will occupy; it is never floated on the way in.
-- `C2` A side's placement is one function (`dockIntoGroup`), read by the add path, `restore()` and `setFloating(false)`;
-  the neighbour rule inside it (`dockNeighbourFor`) reads the live dock tree.
+- `C2` A side's placement is one decision (`slotFor()` -> `DockSlot`) consumed by one function (`dockIntoGroup`), read
+  by the add path, `restore()` and `setFloating(false)`; the neighbour rule inside it (`tabNeighbourFor`) reads the live
+  dock tree.
 - `C3` The neighbour handed to the library for a tab is the GROUP container, never one of its members.
 - `C4` A close request is answered only through the handler the library calls; a framework command removes that handler
   for its duration and never asks `onClosing()` itself.

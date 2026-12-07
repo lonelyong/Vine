@@ -1,17 +1,13 @@
 ﻿#include <vine/appfw/gui/DockPanelManager.hpp>
 
-#include <algorithm>
-
 #include <DockingPaneBase.h>
 #include <DockingPaneContainer.h>
 #include <DockingPaneManager.h>
-#include <QDockWidget>
-#include <QMainWindow>
 #include <QSize>
 #include <QUuid>
+#include <QWidget>
 
 #include <vine/appfw/gui/DockPanel.hpp>
-#include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/UIElement.hpp>
 #include <vine/logging/Log.hpp>
 
@@ -48,6 +44,30 @@ DockPanel* wrapperOf(DockingPaneBase* pane)
         return nullptr;
     }
     return static_cast<DockPanel*>(container->userData());
+}
+
+/**
+ * @brief Answers the widget a pane shows first: the panel's content, or an empty placeholder.
+ *
+ * @details
+ * - A content element with a QWidget implementation is handed over as the pane's client directly, so a panel that
+ *   starts with content costs no placeholder that is created and dropped again.
+ * - The library requires the pane to have a client, so a panel with none gets a placeholder that stays until
+ *   `DockPanel::setContent()` replaces it.
+ *
+ * @param panel Panel whose content is handed over.
+ * @return The client widget; never nullptr.
+ */
+QWidget* clientFor(DockPanel* panel)
+{
+    if (auto* content = panel->content()) {
+        if (auto* widget = qobject_cast<QWidget*>(content->impl())) {
+            return widget;
+        }
+        VN_LOGW("DockPanelManager::addDockPanel(): the content has no QWidget implementation; the panel starts empty");
+    }
+
+    return new QWidget();
 }
 
 } // namespace
@@ -159,56 +179,35 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
     }
 
     auto* manager = d->dockingMgr.get();
+    auto* pane    = panel->impl<DockingPaneContainer>();
 
-    auto* dp = panel->impl<DockingPaneContainer>();
-
-    if (!dp) {
+    if (pane != nullptr) {
+        // A pane that already exists is placed by the same rule as a returning one, which also shows it.
+        dockIntoGroup(*manager, pane, area);
+    }
+    else {
         // WHERE THE PANEL GOES IS DECIDED BEFORE THE PANE EXISTS. A pane created floating and docked afterwards keeps its
         // top-level window for good: the docking library's tab group only adopts the CLIENT widget, so the container - the
         // floating window - is never taken into the layout, and a window full of docked panels starts as a stack of small
-        // tool windows over it. One decision, made once: a side, and the pane that side's group already holds.
-        DockingPaneBase* neighbour = dockNeighbourFor(*manager, area, nullptr);
-        const DockingPaneManager::DockPosition pos =
-          neighbour != nullptr ? DockingPaneManager::dockTab : dockPositionFor(area, DockingPaneManager::dockRight);
+        // tool windows over it. One decision, made once: `slotFor()` names the side and the group that side holds.
+        const DockSlot slot = slotFor(*manager, area, nullptr);
 
         // The id is claimed here. An empty one is generated, and random, so it cannot collide with another panel's.
         if (panel->id().empty()) {
             panel->setId(Convert::fromQString(QUuid::createUuid().toString()));
         }
 
-        // WHAT THE PANE SHOWS IS DECIDED HERE TOO: a content element with a QWidget implementation is handed over as the
-        // pane's client directly, so a panel that starts with content costs no placeholder that is created and dropped
-        // again. Only a panel with none needs the widget the library requires, and that placeholder stays the client
-        // until setContent() replaces it.
-        QWidget* client = nullptr;
-        if (auto* content = panel->content()) {
-            client = qobject_cast<QWidget*>(content->impl());
-            if (client == nullptr) {
-                VN_LOGW("DockPanelManager::addDockPanel(): the content has no QWidget implementation; the panel starts empty");
-            }
-        }
-        if (client == nullptr) {
-            client = new QWidget();
-        }
-
-        auto* created = manager->createPane(Convert::toQString(panel->id()), Convert::toQString(panel->title()), client,
-                                            QSize(200, 200), pos, neighbour);
-        dp            = qobject_cast<DockingPaneContainer*>(created);
-        if (!dp) {
+        auto* created = manager->createPane(Convert::toQString(panel->id()), Convert::toQString(panel->title()),
+                                            clientFor(panel), QSize(200, 200), slot.position, slot.neighbour);
+        pane          = qobject_cast<DockingPaneContainer*>(created);
+        if (pane == nullptr) {
             return false;
         }
-        panel->attach(dp);
-    }
-    else {
-        // A pane that already exists is placed by the same rule as a returning one.
-        dockIntoGroup(*manager, dp, area);
-    }
 
-    // A pane that was never shown stays hidden when its splitter is already laid out, and createPane() only shows a
-    // floating one. A tab child is the exception: it lives in its group's stack, and showing its container would pop
-    // the container out as a top-level window.
-    if (dp->state() != DockingPaneBase::Tabbed) {
-        static_cast<QWidget*>(dp)->show();
+        // The wrapper speaks for the pane from here, and the pane is shown: a created pane that was never shown stays
+        // hidden once its splitter is laid out.
+        panel->attach(pane);
+        revealPane(pane);
     }
 
     // Remember which side this panel belongs to, so a collapsed one docks back there instead of falling back to a guess.

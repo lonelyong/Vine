@@ -15,24 +15,25 @@ VN_APPFWGUI_NS_BEGIN
 
 VN_OBJECT_META_IMPL(DockPanel, Control)
 
-// Helper to access protected members of DockingPaneContainer.
+/// The pane type this adapter speaks for; the public header never names it.
+using Pane = DockingPaneContainer;
+
+// Access to the pane's protected setters.
 //
 // Residual cost, on purpose: the library exposes no public rename, so a panel's title and id are pushed through a cast to
 // a derived type - well-formed on every implementation this tree builds for, not promised by the standard. It is confined
 // to this adapter; a public setter in DockingPanes would retire it.
-struct DPC : DockingPaneContainer {
-    static void setContainerName(DockingPaneContainer* c, const QString& n)
+struct PaneAccess : Pane {
+    static void setContainerName(Pane* pane, const QString& name)
     {
-        reinterpret_cast<DPC*>(c)->setName(n);
+        reinterpret_cast<PaneAccess*>(pane)->setName(name);
     }
 
-    static void setContainerId(DockingPaneContainer* c, const QString& i)
+    static void setContainerId(Pane* pane, const QString& id)
     {
-        reinterpret_cast<DPC*>(c)->setId(i);
+        reinterpret_cast<PaneAccess*>(pane)->setId(id);
     }
 };
-
-using itype = DockingPaneContainer;
 
 struct DockPanel::Impl : public ControlData {
     /// Closable by default, the same default the pane has: a panel that says nothing keeps its X.
@@ -44,7 +45,6 @@ struct DockPanel::Impl : public ControlData {
     /// The side the pane was on when it left the dock tree, and where restore() docks it back. It belongs to the
     /// panel, not to the widget: it describes the panel and outlives every state change.
     DockAreas home_area = DockAreas::None;
-    EventArgs visibility_args;
 };
 
 DockPanel::DockPanel()
@@ -98,9 +98,9 @@ bool DockPanel::onClosing()
 void DockPanel::setFeatures(DockFeatures f)
 {
     dptr()->features = f;
-    auto* c          = impl<itype>();
-    if (c)
-        c->setClosable(testFlag(f, DockFeatures::Closable));
+    if (auto* pane = impl<Pane>()) {
+        pane->setClosable(testFlag(f, DockFeatures::Closable));
+    }
 }
 
 DockFeatures DockPanel::features() const
@@ -114,9 +114,9 @@ void DockPanel::setTitle(const String& t)
     // A panel has ONE name: UIElement::name() is the inherited spelling of the same label, so it mirrors this one instead
     // of holding a second string that nothing displays.
     UIElement::setName(t);
-    auto* c = impl<itype>();
-    if (c)
-        DPC::setContainerName(c, Convert::toQString(t));
+    if (auto* pane = impl<Pane>()) {
+        PaneAccess::setContainerName(pane, Convert::toQString(t));
+    }
 }
 
 String DockPanel::title() const
@@ -137,9 +137,9 @@ void DockPanel::setId(const String& i)
     }
 
     dptr()->id = i;
-    auto* c    = impl<itype>();
-    if (c)
-        DPC::setContainerId(c, Convert::toQString(i));
+    if (auto* pane = impl<Pane>()) {
+        PaneAccess::setContainerId(pane, Convert::toQString(i));
+    }
 }
 
 String DockPanel::id() const
@@ -153,7 +153,7 @@ void DockPanel::setContent(UIElement* c)
         return; // "keep the current content": the library needs a widget in the pane's layout
     }
 
-    auto* pane = impl<itype>();
+    auto* pane = impl<Pane>();
     if (pane == nullptr) {
         dptr()->content = c; // registered later: addDockPanel() hands it to the pane
         return;
@@ -206,20 +206,23 @@ void DockPanel::attach(UIObject* container)
         return;
     }
 
-    // The manager created this object as a pane: the same downcast impl<itype>() makes everywhere else, kept here so
-    // the public header never has to name the docking library's type.
-    auto* pane = static_cast<DockingPaneContainer*>(container);
+    // The manager created this object as a pane: the same impl<Pane>() the rest of this file uses, kept as a cast here
+    // so the public header never has to name the docking library's type.
+    auto* pane = static_cast<Pane*>(container);
 
     // DockingPanes owns the container lifetime, and the wrapper has to die with it: attachImpl installs the destroyed
     // hook a detached wrapper (constructed with no impl) otherwise never gets (see UIElement).
     attachImpl(container, true);
     dptr()->attached = true;
 
-    // Sync previously-set title, id and features
-    if (!dptr()->title.empty())
-        DPC::setContainerName(pane, Convert::toQString(dptr()->title));
-    if (!dptr()->id.empty())
-        DPC::setContainerId(pane, Convert::toQString(dptr()->id));
+    // The pane mirrors what the host stated before registration: it was created with the title and id it read, and the
+    // features have no creation parameter, so they are applied here.
+    if (!dptr()->title.empty()) {
+        PaneAccess::setContainerName(pane, Convert::toQString(dptr()->title));
+    }
+    if (!dptr()->id.empty()) {
+        PaneAccess::setContainerId(pane, Convert::toQString(dptr()->id));
+    }
     pane->setClosable(testFlag(dptr()->features, DockFeatures::Closable));
 
     // The pane and the wrapper now name each other, and the pane's close REQUESTS arrive here. Install both here
@@ -230,12 +233,12 @@ void DockPanel::attach(UIObject* container)
 
 DockPanelState DockPanel::state() const
 {
-    auto* c = impl<itype>();
-    if (c == nullptr) {
+    auto* pane = impl<Pane>();
+    if (pane == nullptr) {
         return DockPanelState::Detached;
     }
 
-    switch (c->state()) {
+    switch (pane->state()) {
     case DockingPaneBase::Docked: return DockPanelState::Docked;
     case DockingPaneBase::Tabbed: return DockPanelState::Tabbed;
     case DockingPaneBase::Floating: return DockPanelState::Floating;
@@ -281,7 +284,25 @@ bool DockPanel::isOnScreen() const
 
 void DockPanel::announceVisibility()
 {
-    visibilityChanged.trigger(*this, dptr()->visibility_args);
+    EventArgs args;
+    visibilityChanged.trigger(*this, args);
+}
+
+DockAreas DockPanel::liveSide() const
+{
+    auto* pane = impl<Pane>();
+    if (pane == nullptr) {
+        return DockAreas::None;
+    }
+
+    auto* manager = pane->dockingManager();
+    if (manager == nullptr) {
+        return DockAreas::None;
+    }
+
+    // The live tree is the answer: a tab child resolves to its group's side, and a pane the user dragged to another
+    // side reports where it IS.
+    return dockAreaFor(manager->dockPositionOf(pane));
 }
 
 DockAreas DockPanel::dockArea() const
@@ -293,16 +314,8 @@ DockAreas DockPanel::dockArea() const
     case DockPanelState::Docked:
     case DockPanelState::Tabbed:
     {
-        // The live tree is the answer, so a pane the user dragged to another side reports where it IS, and a tab child
-        // reports its group's side - the same fact dockNeighbourFor() asks of a neighbour.
-        auto* c = impl<itype>();
-        if (auto* manager = c->dockingManager()) {
-            const DockAreas live = dockAreaFor(manager->dockPositionOf(c));
-            if (live != DockAreas::None) {
-                return live;
-            }
-        }
-        return dptr()->home_area;
+        const DockAreas live = liveSide();
+        return live != DockAreas::None ? live : dptr()->home_area;
     }
     default:
         // Collapsed (or pinned): it occupies no side, but it still HAS one - restore() docks it back there, so the
@@ -313,19 +326,9 @@ DockAreas DockPanel::dockArea() const
 
 void DockPanel::rememberSide()
 {
-    auto* c = impl<itype>();
-    if (c == nullptr) {
-        return;
-    }
-
-    auto* manager = c->dockingManager();
-    if (manager == nullptr) {
-        return;
-    }
-
     // Only a pane still in the tree has a side to record; one that already left keeps the side it left from. This runs
     // before every detachment, because after it the library can no longer answer.
-    const DockAreas live = dockAreaFor(manager->dockPositionOf(c));
+    const DockAreas live = liveSide();
     if (live != DockAreas::None) {
         dptr()->home_area = live;
     }
@@ -333,12 +336,13 @@ void DockPanel::rememberSide()
 
 void DockPanel::setFloating(bool floating)
 {
-    auto* c = impl<itype>();
-    if (!c)
+    auto* pane = impl<Pane>();
+    if (pane == nullptr) {
         return;
+    }
 
     if (floating) {
-        if (c->state() != DockingPaneBase::Floating) {
+        if (pane->state() != DockingPaneBase::Floating) {
             // Remember where the pane sits now: a user may have dragged it to another side, and docking back must
             // return it to that side.
             rememberSide();
@@ -350,14 +354,14 @@ void DockPanel::setFloating(bool floating)
             // A tab member can only leave its group through the group's close path, which asks the close request hook -
             // so the hook is off while this command runs. Dragging a tab out into a window is not a close request, and a
             // save prompt or a veto here would leave the pane floating AND still listed in its group.
-            MutedCloseRequest mute(c);
-            c->floatPane(QPoint(0, 0));
+            MutedCloseRequest mute(pane);
+            pane->floatPane(QPoint(0, 0));
         }
     }
-    else if (c->state() == DockingPaneBase::Floating) {
+    else if (pane->state() == DockingPaneBase::Floating) {
         // Dock back to the frame, using the side it came from, and rejoin the tab group that side holds now.
-        if (auto* manager = c->dockingManager()) {
-            dockIntoGroup(*manager, c, dptr()->home_area);
+        if (auto* manager = pane->dockingManager()) {
+            dockIntoGroup(*manager, pane, dptr()->home_area);
         }
     }
 
@@ -366,9 +370,10 @@ void DockPanel::setFloating(bool floating)
 
 void DockPanel::pin()
 {
-    auto* c = impl<itype>();
-    if (!c)
+    auto* pane = impl<Pane>();
+    if (pane == nullptr) {
         return;
+    }
 
     // Only a pane that owns its splitter can become a strip button: the auto-hide button is created from the splitter
     // the pane leaves, so a tab child (which lives in its group's stack) has none to leave. Asking is honest, doing it
@@ -382,21 +387,24 @@ void DockPanel::pin()
 
     // Real auto-hide: pull the pane out of the dock tree and create the strip button (same path as the title-bar pin
     // button).
-    if (auto* manager = c->dockingManager())
-        manager->hidePane(c);
+    if (auto* manager = pane->dockingManager()) {
+        manager->hidePane(pane);
+    }
 
     announceVisibility();
 }
 
 void DockPanel::unpin()
 {
-    auto* c = impl<itype>();
-    if (!c)
+    auto* pane = impl<Pane>();
+    if (pane == nullptr) {
         return;
+    }
 
-    if (c->state() == DockingPaneBase::Pinned) {
-        if (auto* mgr = c->dockingManager())
-            mgr->unpinPane(c);
+    if (pane->state() == DockingPaneBase::Pinned) {
+        if (auto* manager = pane->dockingManager()) {
+            manager->unpinPane(pane);
+        }
     }
 
     announceVisibility();
@@ -404,15 +412,16 @@ void DockPanel::unpin()
 
 void DockPanel::collapse()
 {
-    auto* c = impl<itype>();
-    if (!c)
-        return;
-
-    if (c->state() == DockingPaneBase::Hidden) {
+    auto* pane = impl<Pane>();
+    if (pane == nullptr) {
         return;
     }
 
-    if (auto* manager = c->dockingManager()) {
+    if (pane->state() == DockingPaneBase::Hidden) {
+        return;
+    }
+
+    if (auto* manager = pane->dockingManager()) {
         // Remember the side while the pane is still in the dock tree, so restore() docks it back there.
         rememberSide();
 
@@ -421,13 +430,13 @@ void DockPanel::collapse()
         // asks the close handler on the way. A collapse is a command, not a request, so the handler is off while it
         // runs; that is the rule the old re-entry flag only patched for one of the paths.
         {
-            MutedCloseRequest mute(c);
-            manager->closePane(c);
+            MutedCloseRequest mute(pane);
+            manager->closePane(pane);
         }
 
         // closePane() sets the state but only hides a floating pane; a docked one is reparented away and a pinned one
         // is left inside its flyout, so the widget is hidden explicitly - a collapsed panel is invisible.
-        c->hide();
+        pane->hide();
     }
 
     announceVisibility();
@@ -435,26 +444,20 @@ void DockPanel::collapse()
 
 void DockPanel::restore()
 {
-    auto* c = impl<itype>();
-    if (!c)
+    auto* pane = impl<Pane>();
+    if (pane == nullptr || pane->state() != DockingPaneBase::Hidden) {
         return;
+    }
 
-    if (c->state() != DockingPaneBase::Hidden)
+    auto* manager = pane->dockingManager();
+    if (manager == nullptr) {
         return;
-
-    auto* manager = c->dockingManager();
-    if (!manager)
-        return;
+    }
 
     // Dock back to the side it came from, rejoining the tab group that side holds now: the same rule and the same
     // function addDockPanel() uses, so a window restored panel by panel rebuilds the group it started with instead of
     // a stack of narrow splits. (The library's showPane(Hidden) would float the pane at an arbitrary position.)
-    dockIntoGroup(*manager, c, dptr()->home_area);
-
-    // A tab child lives in its group's stack: showing its container would pop the container out as a top-level window.
-    if (c->state() != DockingPaneBase::Tabbed) {
-        c->show();
-    }
+    dockIntoGroup(*manager, pane, dptr()->home_area);
 
     announceVisibility();
 }
