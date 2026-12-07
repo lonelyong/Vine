@@ -66,6 +66,7 @@ class DockingPaneContainer : public DockingPaneBase {
     };
 
     friend class DockingPaneManager;
+    friend class DockingPaneTabbedContainer; // swaps the page a tab member shows
 
   public:
     /**
@@ -142,6 +143,20 @@ class DockingPaneContainer : public DockingPaneBase {
      */
     virtual void setClientWidget(QWidget* widget);
 
+  protected:
+    /**
+     * @brief Records the widget the pane shows WITHOUT laying it out; the holder of the page owns its placement.
+     *
+     * @details
+     * - A tab member's page lives in its group's stack, so only `DockingPaneTabbedContainer` may swap it: calling
+     *   setClientWidget() there would reparent the widget out of the stack again. This is the record half of that call,
+     *   shared so `clientWidget()` and the focus proxy always name the same widget.
+     *
+     * @param widget Widget to record; nullptr clears the record.
+     */
+    void setPageWidget(QWidget* widget);
+
+  public:
     void saveLayout(QDomNode* parentNode, bool includeGeometry = false) override;
 
     /**

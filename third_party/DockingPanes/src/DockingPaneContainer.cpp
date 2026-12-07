@@ -238,14 +238,7 @@ void DockingPaneContainer::setClientWidget(QWidget* widget)
     // (a host may swap the content after creation, e.g. replace the temporary
     // placeholder; leaving the stale pointer behind made clientWidget() return
     // a dangling widget once the old one was deleted).
-    m_clientWidget = widget;
-
-    // The title bar forwards focus to the client; keep the proxy in sync with
-    // the current client for the same reason as m_clientWidget above (a stale
-    // proxy pointing at a replaced/deleted content widget crashes on focus).
-    if (m_titleWidget) {
-        m_titleWidget->setFocusProxy(widget);
-    }
+    setPageWidget(widget);
 
     // A layout cannot hold a null widget (QGridLayout::addWidget(nullptr)
     // asserts in debug and crashes in release). A null client means "clear",
@@ -257,6 +250,18 @@ void DockingPaneContainer::setClientWidget(QWidget* widget)
     m_clientLayout->addWidget(widget);
 
     widget->setVisible(true);
+}
+
+void DockingPaneContainer::setPageWidget(QWidget* widget)
+{
+    m_clientWidget = widget;
+
+    // The title bar forwards focus to the client; keep the proxy in sync with
+    // the current client for the same reason as m_clientWidget above (a stale
+    // proxy pointing at a replaced/deleted content widget crashes on focus).
+    if (m_titleWidget) {
+        m_titleWidget->setFocusProxy(widget);
+    }
 }
 
 void DockingPaneContainer::saveLayout(QDomNode* parentNode, bool includeGeometry)

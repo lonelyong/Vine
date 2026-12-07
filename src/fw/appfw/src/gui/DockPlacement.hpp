@@ -5,6 +5,8 @@
 
 #include <vine/appfw/gui/Gui.hpp>
 
+class DockingPaneTabbedContainer;
+
 VN_APPFWGUI_NS_BEGIN
 
 /**
@@ -45,6 +47,20 @@ DockAreas dockAreaFor(DockingPaneManager::DockPosition position);
  * @return true when @p area is one of `Left`, `Top`, `Right` or `Bottom`.
  */
 bool isSingleDockSide(DockAreas area);
+
+/**
+ * @brief Answers the tab group that holds a pane.
+ *
+ * @details
+ * - The ONE definition of "which group holds this member": the neighbour rule needs it (a tab neighbour has to be the
+ *   group, never a member) and `DockPanel::setContent()` needs it (a tab member's page lives in that group's stack, so
+ *   only the group can replace it).
+ *
+ * @param manager Docking manager to search.
+ * @param pane    Pane to look for; nullptr answers nullptr.
+ * @return The group, or nullptr when @p pane is not a tab member.
+ */
+DockingPaneTabbedContainer* tabGroupHolding(DockingPaneManager& manager, DockingPaneContainer* pane);
 
 /**
  * @brief Answers the pane a panel joins on one side: the tab group that side already holds.

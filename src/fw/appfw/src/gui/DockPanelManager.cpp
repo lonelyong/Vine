@@ -16,6 +16,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "Convert.hpp"
+#include "DockPanelRequest.hpp"
 #include "DockPlacement.hpp"
 
 
@@ -34,6 +35,21 @@ class DockRootWidget final : public UIElement {
     {}
 };
 
+/**
+ * @brief Answers the wrapper a pane speaks for.
+ *
+ * @param pane Pane to look up.
+ * @return The wrapper, or nullptr for an internal container (a tab group) or a pane without one.
+ */
+DockPanel* wrapperOf(DockingPaneBase* pane)
+{
+    auto* container = qobject_cast<DockingPaneContainer*>(pane);
+    if (container == nullptr) {
+        return nullptr;
+    }
+    return static_cast<DockPanel*>(container->userData());
+}
+
 } // namespace
 
 struct DockPanelManager::Impl {
@@ -42,9 +58,6 @@ struct DockPanelManager::Impl {
 
     /// What was last installed through setCentralWidget(); borrowed, never deleted here.
     UIElement* central = nullptr;
-
-    /// Whether setWindow() accepted a QWidget; add/remove refuse without it.
-    bool window_set = false;
 };
 
 DockPanelManager::DockPanelManager()
@@ -65,7 +78,6 @@ void DockPanelManager::setWindow(UIElement* wnd)
     }
 
     d->dockingMgr->setMainWindow(widget);
-    d->window_set = true;
 }
 
 void DockPanelManager::setCentralWidget(UIElement* widget)
@@ -129,7 +141,9 @@ bool DockPanelManager::addDockPanel(DockPanel* panel, DockAreas area)
     if (panel == nullptr)
         return false;
 
-    if (!d->window_set) {
+    // The library owns "is there a window": asking it is the one answer. A cached flag could keep saying yes after the
+    // window went away, or disagree with a manager that never had one.
+    if (d->dockingMgr->mainWindow() == nullptr) {
         VN_LOGW("DockPanelManager::addDockPanel(): setWindow() has not been called; the panel is not registered");
         return false;
     }
@@ -221,17 +235,23 @@ void DockPanelManager::removeDockPanel(DockPanel* panel)
     if (!panel->onClosing()) {
         return; // vetoed: the panel and its pane stay exactly as they were
     }
-    dpc->setCloseCallback(nullptr);
 
-    d->dockingMgr->closePane(dpc);
+    {
+        // The pane dies, not hides: the request hook is off while it closes. The guard puts it back on the way out, so
+        // a pane the library does not hide (a command that failed) keeps answering its own close button.
+        DockPanel::MutedCloseRequest mute(dpc);
+        d->dockingMgr->closePane(dpc);
+    }
 
-    // A close that did not hide the pane cannot be completed: put the handler back and keep the panel whole rather than
-    // disposing of a pane the window still shows.
+    // A close that did not hide the pane cannot be completed: keep the panel whole rather than disposing of a pane the
+    // window still shows.
     if (dpc->state() != DockingPaneBase::Hidden) {
-        dpc->setCloseCallback(&DockPanel::handleCloseRequest);
         VN_LOGW("DockPanelManager::removeDockPanel(): the pane was not hidden by the close; the panel is kept");
         return;
     }
+
+    // The hook dereferences userData() as a DockPanel and the wrapper is about to die: it goes for good here.
+    dpc->setCloseCallback(nullptr);
 
     // The pane is hidden and no tab group references it, so the library may dispose of it: deletePane() schedules that.
     // Ownership has to move with it - the wrapper must stop deleting the same container, otherwise
@@ -265,22 +285,24 @@ DockPanel* DockPanelManager::findByTitle(const String& title) const
 
 int DockPanelManager::count() const
 {
-    // Only panes that correspond to a real DockPanel wrapper are counted;
-    // internal tabbed containers (and any pane without userData) are excluded.
-    return static_cast<int>(panels().size());
+    // Only panes that correspond to a real DockPanel wrapper are counted; internal tabbed containers (and any pane
+    // without userData) are excluded.
+    int n = 0;
+    for (int i = 0; i < d->dockingMgr->paneCount(); ++i) {
+        if (wrapperOf(d->dockingMgr->pane(i)) != nullptr) {
+            ++n;
+        }
+    }
+    return n;
 }
 
 std::vector<DockPanel*> DockPanelManager::panels() const
 {
     std::vector<DockPanel*> result;
     for (int i = 0; i < d->dockingMgr->paneCount(); ++i) {
-        auto* pane = d->dockingMgr->pane(i);
-        auto* dpc  = qobject_cast<DockingPaneContainer*>(pane);
-        if (!dpc)
-            continue;
-        auto* wrapper = static_cast<DockPanel*>(dpc->userData());
-        if (wrapper)
+        if (auto* wrapper = wrapperOf(d->dockingMgr->pane(i))) {
             result.push_back(wrapper);
+        }
     }
     return result;
 }

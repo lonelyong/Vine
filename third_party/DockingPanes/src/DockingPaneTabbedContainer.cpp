@@ -241,6 +241,39 @@ DockingPaneFlyoutWidget* DockingPaneTabbedContainer::openFlyout(bool hasFocus, Q
     return (m_flyoutWidget);
 }
 
+bool DockingPaneTabbedContainer::replaceClientWidget(DockingPaneContainer* pane, QWidget* widget)
+{
+    const int index = m_paneList.indexOf(pane);
+
+    if (index < 0) {
+        return (false);
+    }
+
+    if (widget == nullptr) {
+        return (true); // "keep": there is a page, and it is not being replaced
+    }
+
+    QWidget* page = m_stackedWidget->widget(index);
+
+    if (page == widget) {
+        return (true);
+    }
+
+    // The old page leaves the stack but is not deleted here: its owner (the host that swapped it out) decides. The new
+    // page takes the same index, so the tab order is untouched.
+    m_stackedWidget->removeWidget(page);
+
+    m_stackedWidget->insertWidget(index, widget);
+
+    // Record only: the stack owns the page's placement from here on, and restoreChildWidgets() expects one page per
+    // member in the same order.
+    pane->setPageWidget(widget);
+
+    m_stackedWidget->setCurrentIndex(index);
+
+    return (true);
+}
+
 void DockingPaneTabbedContainer::setClientWidget(QWidget* widget)
 {
     // Note: semantics differ from the base class — a tabbed container has no single

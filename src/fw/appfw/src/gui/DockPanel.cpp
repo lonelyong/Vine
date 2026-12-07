@@ -2,11 +2,13 @@
 
 #include <DockingPaneContainer.h>
 #include <DockingPaneManager.h>
+#include <DockingPaneTabbedContainer.h>
 
 #include <vine/logging/Log.hpp>
 
 #include "ControlData.hpp"
 #include "Convert.hpp"
+#include "DockPanelRequest.hpp"
 #include "DockPlacement.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -32,43 +34,9 @@ struct DPC : DockingPaneContainer {
 
 using itype = DockingPaneContainer;
 
-namespace
-{
-
-/**
- * @brief Takes the close-request handler off a pane for the duration of one framework command.
- *
- * @details
- * - The library asks that handler on two paths: the title button, and a tab group taking one of its members out.
- *   `collapse()` and `setFloating(true)` drive the library through the second one, so without this the panel would run
- *   `onClosing()` - a product's save prompt - for a command that was never a close request.
- * - Muting the hook is the rule, not a flag on one known re-entry: it covers every path the library takes now and
- *   later, and a missing handler reads as "allowed", which is what a command that has already decided needs.
- */
-class CloseRequestMuted final
-{
-  public:
-    CloseRequestMuted(DockingPaneContainer* pane, bool (*handler)(DockingPaneContainer*))
-      : pane_(pane)
-      , handler_(handler)
-    {
-        pane_->setCloseCallback(nullptr);
-    }
-
-    ~CloseRequestMuted() { pane_->setCloseCallback(handler_); }
-
-    CloseRequestMuted(const CloseRequestMuted&)            = delete;
-    CloseRequestMuted& operator=(const CloseRequestMuted&) = delete;
-
-  private:
-    DockingPaneContainer* pane_;
-    bool (*handler_)(DockingPaneContainer*);
-};
-
-} // namespace
-
 struct DockPanel::Impl : public ControlData {
-    DockFeatures features = DockFeatures::None;
+    /// Closable by default, the same default the pane has: a panel that says nothing keeps its X.
+    DockFeatures features = DockFeatures::All;
     String       title;
     String       id;
     UIElement*   content  = nullptr;
@@ -98,24 +66,28 @@ inline auto DockPanel::dptr() const -> const Impl*
     return static_cast<const Impl*>(UIElement::d);
 }
 
-bool DockPanel::handleCloseRequest(DockingPaneContainer* container)
+bool DockPanel::CloseRequest::answer(DockingPaneContainer* container)
 {
     auto* panel = static_cast<DockPanel*>(container->userData());
     if (panel == nullptr) {
-        return true;
+        return true; // no panel behind this pane: the library may close it
     }
 
-    if (!panel->onClosing()) {
-        return false;
+    panel->serveCloseRequest();
+    return false; // the panel owns the decision - it collapsed, or it vetoed
+}
+
+void DockPanel::serveCloseRequest()
+{
+    if (!onClosing()) {
+        return; // veto: the pane is exactly as it was
     }
 
     // CLOSING A PANEL HIDES IT. The library's own close would hide the pane as well, but it would take the pane out of
     // every bookkeeping table the window asks (a tab child is removed from its group), and no surface could tell the
     // difference between "closed" and "collapsed". The panel answers first - a subclass may still veto - and then
-    // collapses itself, so the pane keeps its identity, its content and its side. The library's close is refused
-    // (false) because it has already happened.
-    panel->collapse();
-    return false;
+    // collapses itself, so the pane keeps its identity, its content and its side.
+    collapse();
 }
 
 bool DockPanel::onClosing()
@@ -177,27 +149,50 @@ String DockPanel::id() const
 
 void DockPanel::setContent(UIElement* c)
 {
-    dptr()->content = c;
-    auto* p         = impl<itype>();
-    if (!p)
+    if (c == nullptr) {
+        return; // "keep the current content": the library needs a widget in the pane's layout
+    }
+
+    auto* pane = impl<itype>();
+    if (pane == nullptr) {
+        dptr()->content = c; // registered later: addDockPanel() hands it to the pane
         return;
+    }
 
-    // qobject_cast, not static_cast: a UIElement whose impl is not a QWidget must
-    // not be reinterpreted as one.
-    auto* newWidget = c ? qobject_cast<QWidget*>(c->impl()) : nullptr;
-
-    // The docking library requires a non-null widget in the pane layout;
-    // passing nullptr to setClientWidget() would assert/crash. Treat
-    // setContent(nullptr) as "keep the current content".
-    if (!newWidget)
+    // qobject_cast, not static_cast: a UIElement whose impl is not a QWidget must not be reinterpreted as one.
+    auto* widget = qobject_cast<QWidget*>(c->impl());
+    if (widget == nullptr) {
+        VN_LOGW("DockPanel::setContent(): the element has no QWidget implementation; the content is unchanged");
         return;
+    }
 
-    // The pane owns what it shows: the previous client is dropped here, so a caller
-    // that handed a UIElement over must not keep owning its impl (see the header).
-    auto* oldClient = p->clientWidget();
-    p->setClientWidget(newWidget);
-    if (oldClient && oldClient != newWidget)
+    auto* oldClient = pane->clientWidget();
+    if (oldClient == widget) {
+        dptr()->content = c; // the pane already shows it
+        return;
+    }
+
+    if (state() == DockPanelState::Tabbed) {
+        // A TAB MEMBER IS SHOWN BY ITS GROUP: what the window displays is the group's stack page, not the container the
+        // pane owns. Swapping the client on the container alone would leave the tab on the old page while the new
+        // content waited in a container nobody shows.
+        auto* manager = pane->dockingManager();
+        auto* group   = manager != nullptr ? tabGroupHolding(*manager, pane) : nullptr;
+        if (group == nullptr || !group->replaceClientWidget(pane, widget)) {
+            VN_LOGW("DockPanel::setContent(): the tab group does not hold this pane; the content is unchanged");
+            return;
+        }
+    }
+    else {
+        pane->setClientWidget(widget);
+    }
+
+    // The pane owns what it shows: the previous client is dropped here, so a caller that handed a UIElement over must
+    // not keep owning its impl (see the header).
+    if (oldClient != nullptr) {
         oldClient->deleteLater();
+    }
+    dptr()->content = c;
 }
 
 raw_ptr<UIElement> DockPanel::content() const
@@ -205,27 +200,32 @@ raw_ptr<UIElement> DockPanel::content() const
     return dptr()->content;
 }
 
-void DockPanel::attach(DockingPaneContainer* container)
+void DockPanel::attach(UIObject* container)
 {
     if (container == nullptr) {
         return;
     }
+
+    // The manager created this object as a pane: the same downcast impl<itype>() makes everywhere else, kept here so
+    // the public header never has to name the docking library's type.
+    auto* pane = static_cast<DockingPaneContainer*>(container);
 
     // DockingPanes owns the container lifetime, and the wrapper has to die with it: attachImpl installs the destroyed
     // hook a detached wrapper (constructed with no impl) otherwise never gets (see UIElement).
     attachImpl(container, true);
     dptr()->attached = true;
 
-    // Sync previously-set title and id
+    // Sync previously-set title, id and features
     if (!dptr()->title.empty())
-        DPC::setContainerName(container, Convert::toQString(dptr()->title));
+        DPC::setContainerName(pane, Convert::toQString(dptr()->title));
     if (!dptr()->id.empty())
-        DPC::setContainerId(container, Convert::toQString(dptr()->id));
+        DPC::setContainerId(pane, Convert::toQString(dptr()->id));
+    pane->setClosable(testFlag(dptr()->features, DockFeatures::Closable));
 
     // The pane and the wrapper now name each other, and the pane's close REQUESTS arrive here. Install both here
     // rather than at the call site: one function says "this wrapper speaks for that pane".
-    container->setUserData(this);
-    container->setCloseCallback(&DockPanel::handleCloseRequest);
+    pane->setUserData(this);
+    pane->setCloseCallback(&CloseRequest::answer);
 }
 
 DockPanelState DockPanel::state() const
@@ -347,10 +347,10 @@ void DockPanel::setFloating(bool floating)
             // current position. floatPane(QPoint) records the global position before detaching and restores it
             // afterwards; a manual closePane() would leave the pane at its old parent-relative coordinates.
             //
-            // A tab member can only leave its group through the group's close path, which asks the close handler - so
-            // the handler is off while this command runs. Dragging a tab out into a window is not a close request, and
-            // a save prompt or a veto here would leave the pane floating AND still listed in its group.
-            CloseRequestMuted mute(c, &DockPanel::handleCloseRequest);
+            // A tab member can only leave its group through the group's close path, which asks the close request hook -
+            // so the hook is off while this command runs. Dragging a tab out into a window is not a close request, and a
+            // save prompt or a veto here would leave the pane floating AND still listed in its group.
+            MutedCloseRequest mute(c);
             c->floatPane(QPoint(0, 0));
         }
     }
@@ -421,7 +421,7 @@ void DockPanel::collapse()
         // asks the close handler on the way. A collapse is a command, not a request, so the handler is off while it
         // runs; that is the rule the old re-entry flag only patched for one of the paths.
         {
-            CloseRequestMuted mute(c, &DockPanel::handleCloseRequest);
+            MutedCloseRequest mute(c);
             manager->closePane(c);
         }
 

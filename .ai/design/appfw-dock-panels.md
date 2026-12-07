@@ -135,6 +135,21 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - Boundary: the panel never asks its own `onClosing()` directly - a request arrives only through the library. The
   manager's removal asks it explicitly (2.3), because it destroys rather than hides and must ask for every state.
 
+### 2.8 What the panel states is what the pane shows (G1, G4, G14)
+
+- What: the state a host sets before registration - title, id, features - is pushed to the pane when it arrives
+  (`attach()`), and a content replaced afterwards reaches the PAGE the window shows: a tab member's page is swapped
+  through its group (`DockingPaneTabbedContainer::replaceClientWidget()`), not by repointing the container the window
+  does not display.
+- Why: both used to disagree with the pane. `features` was write-only - set before `addDockPanel()` it never reached the
+  pane - so a panel declared `DockFeatures::None` still drew an X; and `setContent()` on a tab member put the new widget
+  into the container while the tab stayed on the old page, which was then deleted. One answer per fact (`G1`).
+- Boundary: `DockFeatures::All` (closable) is the default, the same default the pane has, so a panel that says nothing
+  keeps its X and `None` really means no close button (it can then only be hidden by code). `content()` answers what the
+  pane shows, never something the pane refused. And this SDK installs no docking-library header, so `DockPanel.hpp`
+  names none: the close-request hook is declared there by name only and defined in the private
+  `DockPanelRequest.hpp` (`C10`).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -149,6 +164,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 | F6 | Panel toggles | `DockPanelToggles`: checked = on screen, click = `toggleVisibility()` | landed |
 | F7 | Start hidden | a product's installer collapses what it docked; nothing in the framework decides it | landed |
 | F8 | Commands never ask to close | `collapse()`, `setFloating()`, `pin()` mute the close request handler | landed |
+| F9 | State reaches the pane | features applied at registration; a tab member's content swapped through its group | landed |
 
 ### 3.2 F1 Create at the place
 
@@ -225,6 +241,15 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - **Acceptance**: `T7`, `T9`.
 - **Caveats**: `P3`.
 
+### 3.10 F9 State reaches the pane
+
+- **Behaviour**: `attach()` applies the panel's title, id and features to the pane it receives, and the default feature
+  set is `All`, matching the pane's own; `setContent()` on a tab member replaces the group's page for that tab.
+- **Constraints**: `C4`, `C10`.
+- **Requirements**: `R9`.
+- **Acceptance**: `T10`, `T11`.
+- **Caveats**: `P6`.
+
 ## 4. Public Interface
 
 | Interface | Contract | Notes |
@@ -258,6 +283,8 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - `C7` A toggle's label is the panel's title; the toggle object is destroyed no earlier than its buttons.
 - `C8` A start state is stated by the installer that docks the panel, not by the manager.
 - `C9` `removeDockPanel()` asks `onClosing()` once, whatever the panel's state, before it closes the pane.
+- `C10` The public SDK headers name no docking-library type: the close-request hook is declared by name in
+  `DockPanel.hpp` and defined in `DockPanelRequest.hpp`, which is private to the implementation.
 
 ### 5.2 Requirements (R#)
 
@@ -269,6 +296,7 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - `R6` A panel hidden by any wrapper transition unchecks its toggle without a poll.
 - `R7` A product that starts its panels hidden still creates them docked first.
 - `R8` `removeDockPanel()` asks the panel once, docked and tabbed alike, and a veto leaves the pane exactly as it was.
+- `R9` A panel declared `DockFeatures::None` has no close button, and `content()` names only what the pane shows.
 
 ### 5.3 Invariants (N#)
 
@@ -323,6 +351,16 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 - **How to detect it**: close a panel with its X and look at the ribbon.
 - **How to prevent it**: subscribe to `visibilityChanged` instead of setting the state once (`DockPanelToggles` does).
 
+### 6.6 P6 A tab member's content lives in the group's stack
+
+- **How it fails**: a tab member is shown by the group's `QStackedWidget` page, which IS its client widget. Setting the
+  container's client reparents the new widget into the container the window does not show, so the tab keeps the old
+  page - and a `setContent()` that then deletes the old page leaves the tab empty.
+- **How to detect it**: replace the content of a panel that is a tab (the app shell's Tasks dock joins the console's
+  group and does exactly this) and look at the tab, or assert the page's parent is a `QStackedWidget`.
+- **How to prevent it**: `setContent()` asks `state()` first and swaps the page through the group
+  (`replaceClientWidget()`), so a caller does not have to know whether it holds a tab or a pane of its own.
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -348,6 +386,8 @@ everything it owns, and `restore()` - driven by a toggle that follows the pane -
 | T7 | A framework command never asks to close: a tab member floated and collapsed asks `onClosing()` zero times | `GuiTest.DockPanel_AFrameworkCommandIsNotACloseRequest` |
 | T8 | One panel has one name, and the toggle rule answers all three presences | `GuiTest.DockPanel_TitleIsThePanelsOneName`, `GuiTest.DockPanel_ToggleVisibilityIsThePanelsOwnRule` |
 | T9 | Removal asks `onClosing()` once for a docked panel, and a veto keeps it | `DockPanelLifetimeTest.RemoveAsksToCloseWhateverTheState` |
+| T10 | Features set before registration reach the pane, and a panel that states none has no close button | `GuiTest.DockPanel_FeaturesReachThePane` |
+| T11 | A tab member's content swap lands on its tab page | `GuiTest.DockPanel_ContentCanBeReplacedAfterRegistration` |
 
 ## 9. Status and Evolution
 
@@ -361,7 +401,9 @@ hidden (`robotstudio.md` 2.26).
 The review batch that followed gave the panel one presence value (`state()`), moved the home side from a Qt property on
 the pane into the panel itself, made the neighbour rule read the live tree, reduced placement to one recipe
 (`dockIntoGroup`), moved the toggle rule onto the panel (`toggleVisibility()`), and split "a close request" from "a
-framework command" - which removed the re-entry flag and the spurious prompt on floating a tab.
+framework command" - which removed the re-entry flag and the spurious prompt on floating a tab. Its second half gave the
+panel the same answer the pane has for features (applied at registration, `All` by default) and for content (a tab
+member's page is swapped through its group), and took the docking library's type out of the public header.
 
 ### 9.2 Known gaps and backlog
 
@@ -381,6 +423,11 @@ framework command" - which removed the re-entry flag and the spurious prompt on 
 - `DockPanelManager::removeDockPanel()` now asks `onClosing()` for every state. Before, the library's close asked it
   only for a tab member, so a docked panel was destroyed without being asked - the documented contract was not what the
   code did. No product overrides `onClosing()` yet, so nothing changes for a shipped surface.
+- `DockFeatures` is now what it says: the panel default is `All` (closable), which is what the pane already did, so a
+  product is unchanged; a panel that states `None` loses its close button (none ships that way - the test fixture does,
+  on purpose).
+- `DockPanel.hpp` no longer names `DockingPaneContainer`: the declaration is private, its type stays in the
+  implementation, and no consumer could have completed it (the library's headers are not installed). Source-compatible.
 
 ## 10. References
 
@@ -390,6 +437,7 @@ framework command" - which removed the re-entry flag and the spurious prompt on 
 - `src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp`, `src/gui/DockPanelManager.cpp`
 - `src/fw/appfw/sdk/vine/appfw/gui/DockPanelToggles.hpp`, `src/gui/DockPanelToggles.cpp`
 - `src/fw/appfw/src/gui/DockPlacement.hpp`, `src/gui/DockPlacement.cpp`
+- `src/fw/appfw/src/gui/DockPanelRequest.hpp` (the close-request hook and its guard, private)
 - `tests/test_gui/test_gui.cpp` (`GuiTest.DockPanel*`, `GuiTest.DockPanelToggles*`)
 
 ### 10.2 Documents and ADRs
@@ -402,4 +450,4 @@ framework command" - which removed the re-entry flag and the spurious prompt on 
 ### 10.3 External Sources
 
 - DockingPanes (`third_party/DockingPanes`): `createPane()`, `dockPane()`, `closePane()`,
-  `DockingPaneTabbedContainer`.
+  `DockingPaneTabbedContainer::replaceClientWidget()` (the page swap this SDK added), `DockingPaneContainer::setPageWidget()` (its record-only half).

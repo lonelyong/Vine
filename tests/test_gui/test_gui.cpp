@@ -36,6 +36,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -4569,6 +4570,13 @@ struct VetoingDockPanel : guifw::DockPanel {
     }
 };
 
+/// A bare content element: one QWidget a pane can show, and nothing else.
+struct TestContent : guifw::UIElement {
+    TestContent()
+      : UIElement(new QWidget())
+    {}
+};
+
 } // namespace
 
 // A DockPanel is a detached wrapper (constructed with no native impl), so its lifetime hook has to be installed when the
@@ -4840,6 +4848,59 @@ TEST_F(GuiTest, DockPanel_TitleIsThePanelsOneName)
     EXPECT_TRUE(panel->title() == u8"Still one");
     EXPECT_TRUE(panel->name() == u8"Still one");
     delete panel;
+}
+
+// 注册前声明的特性要在注册时落到窗格上；默认与库一致（可关闭）。
+TEST_F(GuiTest, DockPanel_FeaturesReachThePane)
+{
+    struct Case {
+        guifw::DockPanel* panel;
+        bool              closable;
+    };
+
+    const Case cases[] = {
+        { panelLeft,    false }, // DockFeatures::None: no close button
+        { panelRight,   true  }, // Closable
+        { panelTop,     true  }, // All
+        { panelBottom2, false }, // None, and a tab member
+    };
+
+    for (const auto& c : cases) {
+        auto* pane = c.panel->impl<DockingPaneContainer>();
+        ASSERT_NE(pane, nullptr);
+        EXPECT_EQ(pane->isClosable(), c.closable);
+    }
+
+    // A panel that states nothing keeps the pane's own default: closable.
+    auto* fresh = wnd->dockPanelManager()->createDockPanel(u8"test.dock.features", u8"Fresh", nullptr, guifw::DockAreas::Left);
+    ASSERT_NE(fresh, nullptr);
+    EXPECT_EQ(fresh->features(), guifw::DockFeatures::All) << "默认与窗格一致";
+    EXPECT_TRUE(fresh->impl<DockingPaneContainer>()->isClosable());
+}
+
+// 注册之后再换内容：页签成员显示的是页签栈里的那一页，换的必须是那一页。
+TEST_F(GuiTest, DockPanel_ContentCanBeReplacedAfterRegistration)
+{
+    auto* mgr = wnd->dockPanelManager();
+
+    // 底部已有面板，所以新建的这块是页签成员——也正是 setContent() 的难例。
+    auto* dock = mgr->createDockPanel(u8"test.dock.late", u8"Late", nullptr, guifw::DockAreas::Bottom);
+    ASSERT_NE(dock, nullptr);
+    ASSERT_TRUE(dock->isTabbed());
+
+    auto* content = new TestContent();
+    auto* page    = qobject_cast<QWidget*>(content->impl());
+    ASSERT_NE(page, nullptr);
+
+    dock->setContent(content);
+    QCoreApplication::processEvents();
+
+    auto* pane = dock->impl<DockingPaneContainer>();
+    ASSERT_NE(pane, nullptr);
+    EXPECT_EQ(dock->content(), content);
+    EXPECT_EQ(pane->clientWidget(), page) << "窗格记录的是新内容";
+    EXPECT_NE(dynamic_cast<QStackedWidget*>(page->parentWidget()), nullptr)
+      << "页签显示的是标签栈里的那一页，新内容必须换进栈里";
 }
 
 TEST_F(GuiTest, DockPanel_PinUnpin)

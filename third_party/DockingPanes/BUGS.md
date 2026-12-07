@@ -335,3 +335,19 @@
 ### 教训（坐标系）
 
 屏幕矩形只能和**窗口**坐标比较；任何“能作用于任意 pane”的几何约束都要先问“它现在是窗口还是布局里的子控件”。同样的坑在 `move()`、`mapToGlobal`、`frameGeometry()` 组合里都能重现。
+
+## 十四、第十二轮：Tab 页内容替换（2026-12-07）
+
+- 主题：宿主在面板注册之后再换内容时，Tab 成员显示不出来。
+- 根因：`DockingPaneTabbedContainer::addPane()` 把 `child->clientWidget()` 放进
+  `m_stackedWidget`（Tab 页就是客户控件本身），而 `DockingPaneContainer::setClientWidget()`
+  只把新控件塞回容器自己的布局——窗口不显示那个容器，Tab 仍停在旧页；宿主随后删除旧页，Tab 变空。
+  `app_shell` 的 Tasks 面板正好是 console 的 Tab 成员，直接命中这条路径。
+- 增补（库侧，最小面）：
+  - `DockingPaneContainer::setPageWidget(QWidget*)`：protected + `friend DockingPaneTabbedContainer`，
+    只记录 `m_clientWidget` 与焦点代理，不做布局；`setClientWidget()` 末尾改为调用它，两者共用一份记录。
+  - `DockingPaneTabbedContainer::replaceClientWidget(pane, widget)`：public，按下标替换栈里的那一页；
+    旧页**不删除**（由换出者决定），新页占同一位置，Tab 顺序不变。
+- 用例：`GuiTest.DockPanel_ContentCanBeReplacedAfterRegistration`（Tab 成员换内容，断言页的
+  parent 是 `QStackedWidget`；修复前 parent 是窗格容器，用例失败）。
+- 未改：宿主侧 `setContent()` 的归属约定不变（窗格拥有它显示的控件）。

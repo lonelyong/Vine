@@ -7,8 +7,6 @@
 #include "Control.hpp"
 #include "Gui.hpp"
 
-class DockingPaneContainer; // the docking library's pane: this wrapper belongs to it, never the other way round
-
 VN_APPFWGUI_NS_BEGIN
 
 class DockPanelManager; // forward-declare for friend access
@@ -53,6 +51,17 @@ class VN_APPFW_API DockPanel : public Control {
     DockPanel();
     virtual ~DockPanel();
 
+    /**
+     * @brief Sets what the pane offers: whether it can be closed by the user.
+     *
+     * @details
+     * - The default is `All` (closable), which is the pane's own default: a panel that says nothing keeps its X. A
+     *   panel that says `None` has no close button, and can then only be hidden by code (`collapse()`).
+     * - The value is remembered and applied to the pane when the panel is registered, so setting it before
+     *   `addDockPanel()` is honoured.
+     *
+     * @param f Features to offer.
+     */
     void         setFeatures(DockFeatures f);
     DockFeatures features() const;
 
@@ -91,6 +100,12 @@ class VN_APPFW_API DockPanel : public Control {
 
     /**
      * @brief Replaces the pane content.
+     *
+     * @details
+     * - The element's widget is what the pane shows. A tab member is shown by its group's tab page, and that page is
+     *   replaced with it, so the swap works whether the panel is on its own or in a group.
+     * - A widget the pane cannot use (an element whose impl is not a `QWidget`) is refused with a warning, and the
+     *   current content stays - `content()` never names something the pane does not show.
      *
      * @param c Content to show, or nullptr to keep the current one.
      *
@@ -237,23 +252,32 @@ class VN_APPFW_API DockPanel : public Control {
     virtual bool onClosing();
 
   private:
-    void attach(DockingPaneContainer* container); // only DockPanelManager may call
-    void rememberSide();
-    void announceVisibility();
-
     /**
-     * @brief The close request handler installed on the pane; uninstalled while a command drives the library.
+     * @brief Answers one pane's close request: the hook the docking library installs on the pane.
      *
      * @details
-     * - The library asks this hook on two paths: the title button, and the tab group taking a member out. A command of
-     *   ours can reach the second one (`collapse()`, and `floatPane()` on a tab child), which would run `onClosing()`
-     *   for something that is not a close. The rule is therefore "a command is not a request": the commands mute this
-     *   hook for their duration instead of flagging the re-entry.
-     *
-     * @param container Pane whose request arrived.
-     * @return true when the library may close the pane itself, false when the panel already served the request.
+     * - The pane is the docking library's, and its headers are NOT part of this SDK, so its types stay out of this
+     *   header: a name a caller cannot complete is a dependency, not an interface. Only the name lives here; the
+     *   definition is `DockPanelRequest.hpp`, beside the implementation that owns it.
+     * - The library asks the hook on two paths - the title button, and a tab group letting a member go - and a framework
+     *   command reaches the second one too (`collapse()`, and `floatPane()` on a tab child). A command therefore mutes
+     *   the hook for its duration (`MutedCloseRequest`) instead of flagging the re-entry.
      */
-    static bool handleCloseRequest(DockingPaneContainer* container);
+    struct CloseRequest;
+    /**
+     * @brief Takes the close request off a pane for the duration of one framework command, and puts it back.
+     */
+    struct MutedCloseRequest;
+
+    void attach(UIObject* container); // only DockPanelManager may call
+
+    /**
+     * @brief Serves the close request the hook forwards: `onClosing()` may veto, otherwise the panel collapses.
+     */
+    void serveCloseRequest();
+
+    void rememberSide();
+    void announceVisibility();
 
     struct Impl;
     Impl*       dptr();

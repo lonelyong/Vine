@@ -354,12 +354,22 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   The neighbour (`dockNeighbourFor`) is the first pane that is on that side IN THE LIVE TREE (`dockPositionOf`),
   expressed as the TAB GROUP that holds it. `addDockPanel()`, `DockPanel::restore()` and `setFloating(false)` all use
   it, so restoring a side's panels rebuilds its group instead of stacking splits. A pane's home side lives on the
-  panel (`Impl::home_area`), not in a Qt property on the pane.
-- CLOSING A PANEL HIDES IT: the close handler installed on the pane asks `onClosing()` (a veto leaves everything), then
-  `collapse()` and refuses the library's close. The library asks that handler on TWO paths - the title button and a tab
-  group letting a member go - and our own commands travel the second one, so `collapse()` and `setFloating(true)`
-  remove the handler for their duration (`CloseRequestMuted`). That is the rule; the old `Impl::collapsing` flag only
-  covered the collapse path and let floating a tab raise a close prompt.
+  panel (`Impl::home_area`), not in a Qt property on the pane. `tabGroupHolding()` is the one "which group holds this
+  member" answer (neighbour rule and the content swap both read it).
+- CLOSING A PANEL HIDES IT: the hook installed on the pane (`DockPanel::CloseRequest::answer`, defined in the private
+  `src/gui/DockPanelRequest.hpp`) asks `onClosing()` (a veto leaves everything), then `collapse()` and refuses the
+  library's close. The library asks that hook on TWO paths - the title button and a tab group letting a member go - and
+  our own commands travel the second one, so `collapse()` and `setFloating(true)` remove it for their duration
+  (`MutedCloseRequest`). That is the rule; the old `Impl::collapsing` flag only covered the collapse path and let
+  floating a tab raise a close prompt.
+- STATE REACHES THE PANE: `attach()` applies title, id AND `features` - default `DockFeatures::All`, the pane's own
+  default, so `None` really means no close button. `setContent()` on a TAB MEMBER replaces that group's stack page
+  (`DockingPaneTabbedContainer::replaceClientWidget()`, added to the vendored library): setting the container's client
+  alone reparents the widget into a container the window does not show, and the tab keeps the old page. `content()`
+  names only what the pane shows.
+- THE PUBLIC HEADER NAMES NO DOCKING-LIBRARY TYPE: its headers are not installed, so `DockPanel.hpp` declares the
+  nested `CloseRequest` / `MutedCloseRequest` by name only, the definitions live in the private `DockPanelRequest.hpp`,
+  and `attach()` takes `UIObject*` (the pane downcast stays in the .cpp).
 - `removeDockPanel()` asks `onClosing()` itself, once, for EVERY state: the library's close asks only for a tab member,
   so a docked panel used to be destroyed without being asked.
 - Presence is one value: `state()` (`Detached`/`Collapsed`/`Docked`/`Tabbed`/`Floating`/`Pinned`), with `isDocked()` /

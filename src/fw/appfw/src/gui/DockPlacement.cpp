@@ -17,21 +17,34 @@ namespace
  */
 DockingPaneBase* tabGroupOf(DockingPaneManager& manager, DockingPaneContainer* member)
 {
+    if (auto* group = tabGroupHolding(manager, member)) {
+        return group;
+    }
+    return member;
+}
+
+} // namespace
+
+DockingPaneTabbedContainer* tabGroupHolding(DockingPaneManager& manager, DockingPaneContainer* pane)
+{
+    if (pane == nullptr) {
+        return nullptr;
+    }
+
     for (int i = 0; i < manager.paneCount(); ++i) {
         auto* group = qobject_cast<DockingPaneTabbedContainer*>(manager.pane(i));
         if (group == nullptr) {
             continue;
         }
         for (int j = 0; j < group->getPaneCount(); ++j) {
-            if (group->getPane(j) == member) {
+            if (group->getPane(j) == pane) {
                 return group;
             }
         }
     }
-    return member;
-}
 
-} // namespace
+    return nullptr;
+}
 
 DockingPaneManager::DockPosition dockPositionFor(DockAreas area, DockingPaneManager::DockPosition fallback)
 {
