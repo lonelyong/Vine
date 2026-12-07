@@ -37,6 +37,7 @@
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
+#include <robotstudio/kit/Chain.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "PanelBase.hpp"
@@ -728,16 +729,6 @@ class LinkInfoPanel final : public PanelBase {
     /// Enables the combo and the button the current document and row allow.
     void updateAssignState();
 
-    /**
-     * @brief The joint that carries one link.
-     *
-     * @param device The device that owns the link.
-     * @param link   The link whose carrying joint is asked for.
-     * @return The joint, or null for the base link.
-     */
-    static const vn::robotics::workcell::Joint* parentJointOf(const vn::robotics::workcell::Device& device,
-                                                              const vn::robotics::workcell::Link& link);
-
     /// Hides every row: the next write shows the ones that carry a fact.
     void hideAll()
     {
@@ -955,7 +946,7 @@ inline void LinkInfoPanel::refresh()
         setField(Field::BaseFrame, link->baseFrame()->name());
     }
 
-    const vn::robotics::workcell::Joint* parent_joint = parentJointOf(*device, *link);
+    const vn::robotics::workcell::Joint* parent_joint = kit::carrierJoint(*device, *link);
     if (parent_joint != nullptr) {
         if (parent_joint->parentLink() != nullptr) {
             setField(Field::ParentLink, parent_joint->parentLink()->name());
@@ -999,17 +990,6 @@ inline void LinkInfoPanel::refresh()
 
     edit_->setLink(*link, parent_joint, definition_document, *device);
     refreshVisuals(*device, *link, definition_document);
-}
-
-inline const vn::robotics::workcell::Joint* LinkInfoPanel::parentJointOf(const vn::robotics::workcell::Device& device,
-                                                                          const vn::robotics::workcell::Link& link)
-{
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
-        if (joint != nullptr && joint->childLink() == &link) {
-            return joint;
-        }
-    }
-    return nullptr;
 }
 
 inline void LinkInfoPanel::commitName()

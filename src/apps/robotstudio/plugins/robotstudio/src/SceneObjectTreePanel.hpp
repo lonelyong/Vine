@@ -28,6 +28,8 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 
+#include <robotstudio/kit/Chain.hpp>
+
 #include "PanelBase.hpp"
 #include "RobotRenderView.hpp"
 #include "RobotSceneBuild.hpp"
@@ -245,24 +247,16 @@ class SceneObjectTreePanel final : public PanelBase {
     /**
      * @brief Adds the link/joint chain of a device under its object row.
      *
+     * @details
+     * - The rows are the kit's chain walk (2.25) - the same order the link list shows - so the two surfaces cannot
+     *   disagree about which joint carries which link.
+     *
      * @param parent  The device's row.
      * @param object  The device as a scene object.
      * @param device  The device whose chain to show.
      */
     void addChainRows(QTreeWidgetItem* parent, vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
                       const vn::robotics::workcell::Device& device);
-
-    /**
-     * @brief Adds one link row, then the joints hanging from it and the links they carry.
-     *
-     * @param parent      The parent row (the device row for the base link, else the parent joint's row).
-     * @param object      The device as a scene object.
-     * @param device      The device that owns the links.
-     * @param link_index  Index of the link to add.
-     * @param visited     Links already on this path (a repeated link would otherwise recurse forever).
-     */
-    void addLinkRow(QTreeWidgetItem* parent, vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
-                    const vn::robotics::workcell::Device& device, std::size_t link_index, std::vector<bool>& visited);
 
     /**
      * @brief Adds a row for one row record.
@@ -445,59 +439,22 @@ inline void SceneObjectTreePanel::addChainRows(QTreeWidgetItem* parent,
                                               const vn::robotics::workcell::Device& device)
 {
     const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
-    if (links.empty()) {
-        return;
-    }
-    // The chain starts at the link no joint hangs above: that link's base frame is the device's base frame.
-    std::vector<bool> has_parent(links.size(), false);
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
-        if (joint == nullptr) {
+    std::vector<QTreeWidgetItem*> link_rows(links.size(), nullptr);
+    for (const kit::ChainLink& node : kit::deviceChain(device)) {
+        if (node.link_index >= links.size() || links[node.link_index] == nullptr) {
             continue;
         }
-        for (std::size_t index = 0; index < links.size(); ++index) {
-            if (joint->childLink() == links[index]) {
-                has_parent[index] = true;
-            }
-        }
-    }
-
-    std::vector<bool> visited(links.size(), false);
-    for (std::size_t index = 0; index < links.size(); ++index) {
-        if (!has_parent[index]) {
-            addLinkRow(parent, object, device, index, visited);
-            break; // a serial chain has one base link; nothing else is reachable from it
-        }
-    }
-}
-
-inline void SceneObjectTreePanel::addLinkRow(QTreeWidgetItem* parent, vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
-                                            const vn::robotics::workcell::Device& device, std::size_t link_index,
-                                            std::vector<bool>& visited)
-{
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
-    if (link_index >= links.size() || links[link_index] == nullptr || visited[link_index]) {
-        return;
-    }
-    visited[link_index] = true;
-    const vn::raw_ptr<vn::robotics::workcell::Link> link = links[link_index];
-    QTreeWidgetItem* item = addRow(parent, robotText(link->name()), robotText(vn::appfw::translate(u8"robotstudio", u8"Link")),
-                                  object, static_cast<std::uint32_t>(link_index), false, true);
-
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
-        if (joint == nullptr || joint->parentLink() != link) {
-            continue;
-        }
+        QTreeWidgetItem* const parent_row =
+          node.parent_index.has_value() && *node.parent_index < link_rows.size() ? link_rows[*node.parent_index] : parent;
         // A joint is not an object: clicking its row selects the device it belongs to, which is what the picture can
         // highlight (2.9).
-        QTreeWidgetItem* joint_item = addRow(item, robotText(joint->name()), jointKindText(*joint), object, kNoLink, false, true);
-        if (const vn::raw_ptr<vn::robotics::workcell::Link> child = joint->childLink()) {
-            for (std::size_t index = 0; index < links.size(); ++index) {
-                if (links[index] == child) {
-                    addLinkRow(joint_item, object, device, index, visited);
-                    break;
-                }
-            }
-        }
+        QTreeWidgetItem* const joint_row =
+          node.joint != nullptr
+            ? addRow(parent_row, robotText(node.joint->name()), jointKindText(*node.joint), object, kNoLink, false, true)
+            : nullptr;
+        link_rows[node.link_index] =
+          addRow(joint_row != nullptr ? joint_row : parent_row, robotText(links[node.link_index]->name()),
+                 robotText(vn::appfw::translate(u8"robotstudio", u8"Link")), object, node.link_index, false, true);
     }
 }
 

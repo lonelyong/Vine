@@ -21,6 +21,7 @@
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
+#include <robotstudio/kit/Chain.hpp>
 #include <robotstudio/kit/Summaries.hpp>
 
 #include "PanelBase.hpp"
@@ -159,19 +160,6 @@ class LinkListPanel final : public PanelBase {
     };
 
     /**
-     * @brief Adds one link row, then the joints that hang from it and the links those carry.
-     *
-     * @param parent      The parent row, or null for the base link.
-     * @param device      The device being listed.
-     * @param link_index  The link's index in `Device::links()`.
-     * @param children    The joints grouped by parent link index.
-     * @param visited     The links already listed, so a malformed graph cannot recurse forever.
-     */
-    void addLinkRow(QTreeWidgetItem* parent, const vn::robotics::workcell::Device& device, std::size_t link_index,
-                    const std::vector<std::vector<const vn::robotics::workcell::Joint*>>& children,
-                    std::vector<bool>& visited);
-
-    /**
      * @brief Adds one row.
      *
      * @param parent      The parent row, or null for a top-level row.
@@ -214,24 +202,6 @@ class LinkListPanel final : public PanelBase {
         return row >= 0 && row < static_cast<int>(rows_.size()) ? rows_[static_cast<std::size_t>(row)].item : nullptr;
     }
 
-    /**
-     * @brief The index of one link inside a chain-order vector.
-     *
-     * @param links The links.
-     * @param link  The link to find.
-     * @return Its index, or `Device::links().size()` when absent.
-     */
-    static std::size_t indexOfLink(const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>>& links,
-                                   const vn::robotics::workcell::Link* link)
-    {
-        for (std::size_t index = 0; index < links.size(); ++index) {
-            if (links[index] == link) {
-                return index;
-            }
-        }
-        return links.size();
-    }
-
   private:
     QTreeWidget*         tree_{ nullptr };
     QLabel*              chain_label_{ nullptr };
@@ -254,32 +224,27 @@ inline void LinkListPanel::rebuild()
         return;
     }
 
+    // The chain is the kit's walk, the same one the scene tree shows (2.25): the base link first, then each link's
+    // subtree. A link row hangs under the joint that carries it, and that joint row under the parent link's row.
     const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
-    std::vector<std::vector<const vn::robotics::workcell::Joint*>> children(links.size());
-    std::vector<bool> has_parent(links.size(), false);
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
-        if (joint == nullptr) {
+    std::vector<QTreeWidgetItem*> link_rows(links.size(), nullptr);
+    for (const kit::ChainLink& node : kit::deviceChain(*device)) {
+        if (node.link_index >= links.size() || links[node.link_index] == nullptr) {
             continue;
         }
-        const std::size_t parent = indexOfLink(links, joint->parentLink());
-        const std::size_t child  = indexOfLink(links, joint->childLink());
-        if (parent < links.size() && child < links.size()) {
-            children[parent].push_back(joint);
-            has_parent[child] = true;
-        }
-    }
-
-    std::size_t base = links.size();
-    for (std::size_t index = 0; index < links.size(); ++index) {
-        if (!has_parent[index]) {
-            base = index;
-            break;
-        }
-    }
-
-    std::vector<bool> visited(links.size(), false);
-    if (base < links.size()) {
-        addLinkRow(nullptr, *device, base, children, visited);
+        const vn::robotics::workcell::Link& link = *links[node.link_index];
+        QTreeWidgetItem* const parent_row = node.parent_index.has_value() && *node.parent_index < link_rows.size()
+                                              ? link_rows[*node.parent_index]
+                                              : nullptr;
+        QTreeWidgetItem* const joint_row =
+          node.joint != nullptr ? addRow(parent_row, robotText(node.joint->name()), jointKindText(*node.joint),
+                                         QString(), QString(), node.link_index, false)
+                                : nullptr;
+        link_rows[node.link_index] =
+          addRow(joint_row != nullptr ? joint_row : parent_row, robotText(link.name()),
+                 robotText(vn::appfw::translate(u8"robotstudio", u8"Link")),
+                 QString::number(static_cast<qulonglong>(link.body().visuals().size())),
+                 QString::number(static_cast<qulonglong>(link.body().collisions().size())), node.link_index, true);
     }
 
     const kit::DeviceSummary summary = kit::deviceSummary(*device);
@@ -294,34 +259,6 @@ inline void LinkListPanel::rebuild()
 
     rebuilding_ = false;
     syncSelection();
-}
-
-inline void LinkListPanel::addLinkRow(
-  QTreeWidgetItem* parent, const vn::robotics::workcell::Device& device, std::size_t link_index,
-  const std::vector<std::vector<const vn::robotics::workcell::Joint*>>& children, std::vector<bool>& visited)
-{
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
-    if (link_index >= links.size() || links[link_index] == nullptr || visited[link_index]) {
-        return;
-    }
-    visited[link_index] = true;
-
-    const vn::robotics::workcell::Link* const link = links[link_index];
-    QTreeWidgetItem* const item =
-      addRow(parent, robotText(link->name()), robotText(vn::appfw::translate(u8"robotstudio", u8"Link")),
-             QString::number(static_cast<qulonglong>(link->body().visuals().size())),
-             QString::number(static_cast<qulonglong>(link->body().collisions().size())),
-             static_cast<std::uint32_t>(link_index), true);
-
-    for (const vn::robotics::workcell::Joint* const joint : children[link_index]) {
-        const std::size_t child = indexOfLink(links, joint->childLink());
-        QTreeWidgetItem* const joint_item =
-          addRow(item, robotText(joint->name()), jointKindText(*joint), QString(), QString(),
-                 child < links.size() ? static_cast<std::uint32_t>(child) : 0u, false);
-        if (child < links.size()) {
-            addLinkRow(joint_item, device, child, children, visited);
-        }
-    }
 }
 
 inline QTreeWidgetItem* LinkListPanel::addRow(QTreeWidgetItem* parent, const QString& name, const QString& kind,

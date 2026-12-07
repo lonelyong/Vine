@@ -384,6 +384,7 @@ TEST(DocumentViewTest, TheHostLeavesTheCentralContentAloneUntilADocumentIsShown)
     EXPECT_FALSE(host.ownsCentralArea()) << "没有文档可显示之前不该接管中央区";
     EXPECT_EQ(docks->centralWidget(), &shell_content) << "外壳的内容还在";
     EXPECT_EQ(host.shownContent(), nullptr);
+    EXPECT_EQ(nullptr, window.centralDocumentHost()) << "窗口回答的是它装上的那个主机：还没接管时就是空";
 
     // 有文档但没有当前文档：`opened` 只加了一格 tab（一份时条还隐藏），中央区依旧归外壳。
     // （同步本身不是公开动词：它由 manager 事件、构造和 setFloating 触发。）
@@ -426,6 +427,7 @@ TEST(DocumentViewTest, ViewsAreBuiltPerDocumentInstanceAndKeptUntilTheDocumentCl
     EXPECT_EQ(shownView(host)->activations, 1);
     EXPECT_TRUE(host.ownsCentralArea());
     EXPECT_EQ(host.shownContent(), host.currentView()->content());
+    EXPECT_EQ(&host, window.centralDocumentHost()) << "主机接管中央区之后，窗口从自己的布局里就能回答它";
 
     // 同类型的另一份：**另一份**视图（一实例一份），不是复用。
     ASSERT_TRUE(documents.setCurrent(second));

@@ -245,6 +245,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `DocumentView` | `document()` / `content()` / `activate()` / `deactivate()` | instantiated per document |
 | `DocumentViewRegistry` | type_id → factory | a duplicate / empty id / empty factory is refused |
 | `CentralDocumentHost` | the central page container + the tab bar | one current, three places agreeing; the contract is in the header |
+| `MainWindow::centralDocumentHost()` | the host this window's central area shows, or null while it has taken no area yet | the one answer to "which host belongs to this window"; a panel asks THAT host its own question (`findView(document)`) instead of walking docks → central slot → cast itself |
 | `documentCount()` / `documentAt(i)` | a projection of the open set (one tab per document) | order = the order after opening or dragging |
 | `isFloating(doc)` / `setFloating(doc, bool)` | float into its own top-level window / dock back into the central area | not docking: the window has no dock target |
 

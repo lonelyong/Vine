@@ -20,7 +20,7 @@
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/Control.hpp>
-#include <vine/appfw/gui/DockPanelManager.hpp>
+#include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/Device.hpp>
@@ -94,9 +94,10 @@ inline QString jointKindText(const vn::robotics::kinematics::Frame& joint)
  * @details
  * - ONE SUBSCRIPTION SHAPE (2.10): a panel hears `currentChanged`, the current document's `changed` and `poseChanged`,
  *   and the current view's `selectionChanged`. It never polls and never keeps a snapshot of what it displays.
- * - THE VIEW IS RESOLVED, NOT REMEMBERED: "the view of this document" is the central host's answer, asked again on
- *   every event, so a view built late (lazily, on the first presentation) is picked up and a closed document leaves no
- *   pointer behind.
+ * - THE VIEW IS RESOLVED, NOT REMEMBERED: "the view of this document" is the window's document host's answer
+ *   (`findView(document)`), asked again on every event, so a view built late (lazily, on the first presentation) is
+ *   picked up and a closed document leaves no pointer behind. The host is reached through the window that owns it
+ *   (`MainWindow::centralDocumentHost()`), never by walking the docking layout here.
  * - TWO HOOKS, TWO REASONS: `rebuild()` for "what the panel lists may differ" (another document, or its content
  *   changed) and `onViewStateChanged()` for "the view's state moved" (selection, pose). A structure panel rebuilds its
  *   rows only for the first, because a rebuild would collapse the rows a user opened (`P6`).
@@ -310,13 +311,10 @@ class PanelBase : public vn::appfw::gui::Control {
     {
         RobotRenderView* found = nullptr;
         if (window_ != nullptr && document_ != nullptr) {
-            auto* docks = window_->dockPanelManager();
-            auto* host =
-              docks != nullptr ? dynamic_cast<vn::appfw::gui::CentralDocumentHost*>(docks->centralWidget()) : nullptr;
-            auto* view = host != nullptr ? dynamic_cast<RobotRenderView*>(host->currentView()) : nullptr;
-            if (view != nullptr && &view->document() == document_) {
-                found = view;
-            }
+            // The window owns the host; the host answers "the view that shows THIS document". The command target is
+            // not asked here: it names the view on screen NOW, which is a different question once a document floats.
+            auto* host = window_->centralDocumentHost();
+            found      = host != nullptr ? dynamic_cast<RobotRenderView*>(host->findView(*document_)) : nullptr;
         }
         if (found != view_) {
             selection_connection_.disconnect();

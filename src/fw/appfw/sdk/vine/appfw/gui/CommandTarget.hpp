@@ -3,7 +3,6 @@
 #include <vine/appfw/Command.hpp>
 
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
-#include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 
@@ -41,12 +40,7 @@ inline vn::appfw::CommandTarget resolveCommandTarget(MainWindow* window)
         return target;
     }
 
-    DockPanelManager* docks = window->dockPanelManager();
-    if (docks == nullptr) {
-        return target;
-    }
-
-    auto* host = dynamic_cast<CentralDocumentHost*>(docks->centralWidget());
+    CentralDocumentHost* host = window->centralDocumentHost();
     if (host == nullptr) {
         return target;
     }

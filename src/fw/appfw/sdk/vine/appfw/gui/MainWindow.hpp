@@ -12,6 +12,7 @@ VN_APPFWGUI_NS_BEGIN
 class RibbonBar;
 class StatusBar;
 class DockPanelManager;
+class CentralDocumentHost;
 class Backstage;
 
 class VN_APPFW_API MainWindow : public Window {
@@ -38,6 +39,26 @@ class VN_APPFW_API MainWindow : public Window {
     raw_ptr<DockPanelManager> dockPanelManager() const;
 
     /**
+     * @brief Returns the document host this window's central area shows, or nullptr when that area is not one.
+     *
+     * @details
+     * - The window owns the docking layout, and the host installs itself into that layout's central slot; this is
+     *   therefore the way to reach THAT host from the window, without reproducing the layout walk (docks -> central
+     *   slot -> cast) at every call site.
+     * - It answers the CONTAINER, not a view: which view is on screen, and which view shows a given document, stay
+     *   the host's answers (`currentView()` / `findView()`); a command takes its target from
+     *   `gui::resolveCommandTarget()` instead, because that answer has to belong to one execution rather than to the
+     *   window (see `ADR-2026-10-24-command-target-no-window-query.md`).
+     * - A panel or a status surface that follows the current document is the non-command consumer this accessor
+     *   exists for; before it, each product walked the layout itself and the same three lines existed twice.
+     *
+     * @return The host, borrowed (it outlives this window); nullptr when no dock manager exists, when the central
+     *         slot holds something else, or while the host has not taken that slot yet - it leaves the shell's own
+     *         central content alone until the first document is presented (`CentralDocumentHost` contract 2).
+     */
+    raw_ptr<CentralDocumentHost> centralDocumentHost() const;
+
+    /**
      * @brief Installs the Backstage the application button opens and takes ownership of it.
      *
      * @details
@@ -58,8 +79,7 @@ class VN_APPFW_API MainWindow : public Window {
 
     // "Which 3D area?" is NOT answered here any more: a command reads it from its execution target
     // (gui::resolveCommandTarget() at dispatch, see CommandTarget.hpp), which keeps the answer per execution instead
-    // of per window. The window still CREATES the document host that owns the views - it just does not republish what
-    // they answer.
+    // of per window. The window keeps only what it OWNS - the host it installed, whose views that host answers for.
 
   private:
     struct Impl;

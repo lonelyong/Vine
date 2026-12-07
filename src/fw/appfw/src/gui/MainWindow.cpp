@@ -16,6 +16,7 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/Gui.hpp>
@@ -158,6 +159,12 @@ raw_ptr<StatusBar> MainWindow::statusBar() const
 raw_ptr<DockPanelManager> MainWindow::dockPanelManager() const
 {
     return dptr()->dock_panel_mgr.get();
+}
+
+raw_ptr<CentralDocumentHost> MainWindow::centralDocumentHost() const
+{
+    const DockPanelManager* docks = dptr()->dock_panel_mgr.get();
+    return docks != nullptr ? dynamic_cast<CentralDocumentHost*>(docks->centralWidget()) : nullptr;
 }
 
 void MainWindow::setBackstage(Backstage* backstage)

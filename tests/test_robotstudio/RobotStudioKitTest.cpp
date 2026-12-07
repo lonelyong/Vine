@@ -21,6 +21,7 @@
 #include <vine/robotics/workcell/RigidObject.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
+#include <robotstudio/kit/Chain.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/DeviceKinds.hpp>
 #include <robotstudio/kit/Load.hpp>
@@ -848,5 +849,71 @@ TEST(RobotStudioKitTest, AVisualThatNamesAMaterialWithoutResolvingItIsRepaired)
     const auto& visual = repaired.definition->links.front()->body().visuals().front();
     EXPECT_TRUE(vn::String(u8"grey") == visual.materialName());
     EXPECT_EQ(grey.get(), visual.material().get());
+}
+
+namespace
+{
+
+/// Appends one link under @p parent and answers the definition to install; empty when the kit refused.
+std::unique_ptr<vn::robotics::workcell::DeviceData>
+appendUnder(vn::robotics::workcell::MotionDevice& device, const vn::String& name, const vn::String& parent)
+{
+    auto edit = robotstudio::kit::addLink(device, { .name = name, .parent = parent });
+    EXPECT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    return std::move(edit.definition);
+}
+
+} // namespace
+
+TEST(RobotStudioKitTest, TheChainNamesEachLinkWithTheJointThatCarriesIt)
+{
+    const auto device = deviceWithChain();
+    ASSERT_EQ(3u, device->links().size());
+
+    const std::vector<robotstudio::kit::ChainLink> chain = robotstudio::kit::deviceChain(*device);
+    ASSERT_EQ(3u, chain.size());
+
+    EXPECT_EQ(0u, chain[0].link_index) << "the base link comes first";
+    EXPECT_FALSE(chain[0].parent_index.has_value()) << "nothing hangs above the base link";
+    EXPECT_EQ(nullptr, chain[0].joint);
+
+    for (std::size_t entry = 1; entry < chain.size(); ++entry) {
+        ASSERT_TRUE(chain[entry].parent_index.has_value());
+        EXPECT_EQ(entry - 1, *chain[entry].parent_index) << "a serial chain hangs link by link";
+        ASSERT_NE(nullptr, chain[entry].joint);
+        EXPECT_EQ(device->links()[chain[entry].link_index], chain[entry].joint->childLink());
+        EXPECT_EQ(device->links()[*chain[entry].parent_index], chain[entry].joint->parentLink());
+    }
+
+    // The single-link form of the same relation, which the commands and the link information panel ask.
+    const std::uint32_t carried = chain[1].link_index;
+    EXPECT_EQ(chain[1].joint, robotstudio::kit::carrierJoint(*device, *device->links()[carried]));
+    EXPECT_EQ(nullptr, robotstudio::kit::carrierJoint(*device, *device->links().front()))
+      << "a link no joint carries IS the base link";
+}
+
+TEST(RobotStudioKitTest, AChainShowsEachLinkSubtreeBeforeItsNextSibling)
+{
+    auto device = deviceWithChain();
+    auto branch = appendUnder(*device, vn::String(u8"b"), vn::String(u8"base"));
+    ASSERT_NE(nullptr, branch.get());
+    device->init(std::move(branch));
+    auto leaf = appendUnder(*device, vn::String(u8"b1"), vn::String(u8"b"));
+    ASSERT_NE(nullptr, leaf.get());
+    device->init(std::move(leaf));
+
+    const std::vector<robotstudio::kit::ChainLink> chain = robotstudio::kit::deviceChain(*device);
+    ASSERT_EQ(5u, chain.size()) << "every link appears once";
+
+    std::vector<vn::String> names;
+    for (const robotstudio::kit::ChainLink& node : chain) {
+        names.push_back(device->links()[node.link_index]->name());
+    }
+    const std::vector<vn::String> expected{ vn::String(u8"base"), vn::String(u8"arm"), vn::String(u8"wrist"),
+                                            vn::String(u8"b"), vn::String(u8"b1") };
+    ASSERT_EQ(expected.size(), names.size());
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        EXPECT_TRUE(expected[index] == names[index]) << "a tree renders a link's subtree before its next sibling";
+    }
 }
 

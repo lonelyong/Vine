@@ -10,6 +10,7 @@
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 
+#include <robotstudio/kit/Chain.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceDocument.hpp"
@@ -53,7 +54,11 @@ inline std::uint32_t selectedLinkOf(vn::appfw::CommandExecutionContext* context,
 }
 
 /**
- * @brief The joint that carries one link.
+ * @brief The joint that carries one link, named by its index.
+ *
+ * @details
+ * - The kit answers which joint carries a link (`kit::carrierJoint`), and this is only the index-shaped form of that
+ *   one rule, for a caller that holds `Device::links()` positions rather than a link (batch 13).
  *
  * @param device The device that owns the links.
  * @param link   The link index into `Device::links()`.
@@ -66,12 +71,7 @@ inline const vn::robotics::workcell::Joint* carrierJointOf(const vn::robotics::w
     if (link >= links.size() || links[link] == nullptr) {
         return nullptr;
     }
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
-        if (joint != nullptr && joint->childLink() == links[link]) {
-            return joint;
-        }
-    }
-    return nullptr;
+    return robotstudio::kit::carrierJoint(device, *links[link]);
 }
 
 /**

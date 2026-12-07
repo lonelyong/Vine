@@ -48,3 +48,18 @@ The same period had a naming problem: the accessor answering "which 3D area does
   `src/fw/appfw/src/CommandManager.cpp` (the refusal before the takeover and the serial gate).
 - Tests: `DocumentViewTest.AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast` (the target carries the view, the view answers the pane), `ModelViewerTest.TheCommandTargetTravelsWithTheExecution` (the target reaches the command body through a real dispatch, and a missing target is refused before the body).
 - Gates: `python3 scripts/check_ai_docs.py --strict` and `python3 scripts/check_design_docs.py --strict` both report 0.
+
+## Amendment (2026-12-07)
+
+The reopen trigger in this record fired: the first **non-command** consumers appeared as the product panels - MeshStudio's
+structure panel and RobotStudio's six docks - and each was walking the layout by hand (`dockPanelManager()` →
+`centralWidget()` → cast) to ask the host a question no command target answers: \"the view of THIS document\"
+(`CentralDocumentHost::findView()`).
+
+The answer added is `MainWindow::centralDocumentHost()`: it returns the HOST the window owns, not a view, so decision 1
+stands - "which 3D area" still has exactly the two exits (dispatch resolution, and the view's own answer). What the
+panels gained is the container, which they ask per document rather than for "the current one"; the multi-area
+objection that rejected option A therefore does not apply. `gui::resolveCommandTarget()` now uses the same accessor, so
+the traversal exists once, in the framework. The accessor answers null until the host has taken the central area (it
+leaves the shell's own content alone until the first document is presented), which a panel reads as "no view to
+follow".

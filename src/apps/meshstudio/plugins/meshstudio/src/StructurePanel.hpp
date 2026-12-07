@@ -23,7 +23,6 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/Control.hpp>
-#include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <meshstudio/kit/Operations.hpp>
@@ -101,8 +100,9 @@ class StructurePanel : public vn::appfw::gui::Control {
      * @brief 让面板跟着某个文档管理器的**当前文档**走，并从窗口里解析出当前那份视图。
      *
      * @details
-     * - 视图是选择的持有者，而"当前文档 ↔ 当前视图"由中央区回答（`CentralDocumentHost::currentView()`）：
-     *   面板不自己存在文档里的指针，每次刷新时解析，文档关掉就没有陈旧指针。
+     * - 视图是选择的持有者，而"当前文档 ↔ 当前视图"由中央区的主机回答：面板从窗口拿到那个主机
+     *   （`MainWindow::centralDocumentHost()`），每次刷新时问它"这份文档的视图"（`findView()`），
+     *   不自己存在文档里的指针，文档关掉就没有陈旧指针。
      *
      * @param documents 要跟随的管理器（借用，必须比面板活得久）。
      * @param window    宿主窗口（借用）；面板从它的停靠区找回中央区。
@@ -256,13 +256,9 @@ class StructurePanel : public vn::appfw::gui::Control {
         if (window_ == nullptr || document_ == nullptr) {
             return nullptr;
         }
-        auto* docks = window_->dockPanelManager();
-        auto* host  = docks != nullptr ? dynamic_cast<vn::appfw::gui::CentralDocumentHost*>(docks->centralWidget()) : nullptr;
-        auto* view  = host != nullptr ? dynamic_cast<ModelRenderView*>(host->currentView()) : nullptr;
-        if (view == nullptr || &view->document() != document_) {
-            return nullptr; // 中央区显示的是别的文档：这份面板说的不是它，不拿别的视图当自己的。
-        }
-        return view;
+        // 窗口拥有中央区的主机，主机回答"这份文档的视图"（视图是懒建的：还没显示过就是空）。
+        auto* host = window_->centralDocumentHost();
+        return host != nullptr ? dynamic_cast<ModelRenderView*>(host->findView(*document_)) : nullptr;
     }
 
     /**
