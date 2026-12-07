@@ -1,7 +1,7 @@
 # Robot Studio — the device and workcell product
 
 > **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RoboticsDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; batch 10 landed: the joint dock becomes the teaching panel - `robotstudio.dock.teaching`, a scene-only surface that states why a device document has no rows; batch 11 landed: device kinds and creation - `kit::deviceKinds()` as the closed kind table, `create_device` / `create_scene`, the New menu and a create factory for the scene type; batch 12 landed: saving - one write path per document, `saveExtensions()` stating the package, and the shell's `save_document_as` in the Document group; batch 13 landed: one chain walk (`kit::deviceChain` / `carrierJoint`) shared by both chain surfaces, and the framework's one answer to "which document host belongs to this window"; batch 14 landed: the framework docks a panel where it belongs, closing one
-hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; the remaining definition edits and undo are backlog)
+hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog)
 > **Last verified**: 2026-12-07
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -254,6 +254,26 @@ flowchart LR
   `reposeScene()` / `SceneRenderView` (what the view consumes). `Robot` survives only in the product's identity
   (`RobotStudio*` installs, plugin, ribbon, Backstage), and the reload command is `ReloadRoboticsDocumentCommand`
   because it acts on the family.
+
+### 2.28 A read-only fact is one row shape, and a widget states its own contract (G1, G4, G6, G12)
+
+- **What**: `FactRow` (`FactRow.hpp`) is the product's one definition of the caption/value pair a fact panel is made
+  of: `addFactRow()` creates it hidden, `showFact()` shows it with a fact or hides it when the fact is empty,
+  `hideFacts()` clears a panel, and `findFact()` maps an English caption to its row so a test seam works in every
+  language. `SceneObjectInfoPanel`, `LinkInfoPanel` and the structure panel's pose/size readout are built from it;
+  none of them keeps its own copy of the hide/show rule or its own caption lookup.
+- **Why**: the two fact panels had grown identical `Field`-to-label machinery (`FieldLabels`, `hideAll`, three
+  `setField` overloads, a translated-caption `find`) plus the same two test seams, and the structure readout a third
+  construction. Three copies of "hide a row that carries nothing, never delete it" are three answers to one question,
+  and the copy that changes last is the one a user sees (`G1`, `G6`).
+- **Boundary**: the helper owns the ROW, not the vocabulary: each panel keeps its own `Field` enum and `captionOf()`
+  switch, because those are the facts that panel reports on. A widget with its own contract gets its own header:
+  `LinkEditForm` moved out of `LinkInfoPanel.hpp` into `LinkEditForm.hpp`, so each header states one class (`G12`),
+  and the string spellings (`productText`, `commandText`, `jointKindText`) moved out of `PanelBase` into
+  `ProductText.hpp`, so the panel base is the follow/resolve/run plumbing and nothing else. The form gets no new
+  base class: it needs none (`G8`).
+- **The state is asked of its owner**: `LinkInfoPanel` reads the current joint value from `RoboticsDocument::state()`,
+  not by walking a `SceneSource` to reach the same state (`G1`).
 
 ## 3. Features
 
@@ -532,7 +552,9 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `create_device` / `create_scene` | the creation verbs: a device of one catalogue kind, and an empty scene; both create through `DocumentManager::create(DocumentCreation)` and select the document | commands (`commands/CreateDeviceCommand.hpp`, ...) |
 | `JointSpec` / `jointSpec` | one joint's editable state (axis, limits, offset, extrinsic-XYZ rotation) and its read side | `robotstudio/kit/DeviceEdit.hpp` |
 | `PanelBase::runEdit` | a builder panel's one commit path: dispatch a named edit command with the values its fields state; the panel never mutates a definition | plugin-private (`PanelBase.hpp`) |
-| `LinkEditForm` | the link name, parent link and joint fields of the information panel; it states values and dispatches, it owns no model | plugin-private (`LinkInfoPanel.hpp`) |
+| `LinkEditForm` | the link name, parent link and joint fields of the information panel; it states values and dispatches, it owns no model | plugin-private (`LinkEditForm.hpp`) |
+| `FactRow` | one read-only caption/value row: create it, show it with a fact (or hide it when the fact is empty), find it by its English caption | plugin-private (`FactRow.hpp`) |
+| `productText` / `commandText` / `jointKindText` | the product's two Qt/`vn::String` spellings and the one joint-kind label | plugin-private (`ProductText.hpp`) |
 
 ### 4.3 Build contract
 
@@ -855,6 +877,14 @@ vocabulary was unified in the same pass: `RobotDocument` / `SceneDocument` / `Ro
 `buildRobotScene` / `reposeRobotScene` became `sceneFromSource` / `reposeScene` (`9.3`). Opening and reloading gained
 their first GUI cases (`T34`).
 
+Batch 19 is landed: the panel layer's shared shapes (`2.28`). `FactRow` is the one caption/value row the two fact
+panels and the structure readout are built from, so the hide-when-empty rule, the row construction and the
+translated-caption lookup exist once. `LinkEditForm` moved into its own header and the string spellings moved out of
+`PanelBase` into `ProductText.hpp`, so each header states one class and the panel base carries only the
+follow/resolve/run plumbing. The link information panel reads the joint value from the document's `state()` instead
+of walking a scene source for it. No behaviour changed: the same 35 GUI cases and the kit suite stay green, and the
+kit ABI stays `3u` (plugin-private headers only).
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -889,6 +919,8 @@ their first GUI cases (`T34`).
   class only; the registered command stays `reload_document`). "Scene" is now used only for what the view consumes
   (`SceneSource`, `SceneBuild`, `SceneRenderView`), while `WorkcellDocument` names the document whose content is one
   workcell, so the word no longer names two things.
+- Batch 19 splits plugin-private widgets and helpers into their own headers (`LinkEditForm.hpp`, `FactRow.hpp`,
+  `ProductText.hpp`); no SDK type, command name or dock id changes, so the kit ABI stays `3u`.
 
 ## 10. References
 
@@ -901,7 +933,7 @@ their first GUI cases (`T34`).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceKinds.hpp` — `DeviceKindInfo`, `deviceKinds()`, `findDeviceKind()`, `kBaseLinkName`: the closed kind table a new device states its kind from (2.23).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceEdit.hpp` — `LinkSpec`, `addLink`, `DefinitionEdit`: the builder's one edit (2.16).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/Chain.hpp` — `ChainLink`, `deviceChain()`, `carrierJoint()`: the chain as the builder's surfaces show it, walked once (2.25).
-- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `SceneObjectTreePanel.hpp`, `SceneObjectInfoPanel.hpp`, `TeachingPanel.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `MaterialListPanel.hpp` — the six docks and their one subscription and selection rule (2.10, 2.17).
+- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `FactRow.hpp`, `ProductText.hpp`, `SceneObjectTreePanel.hpp`, `SceneObjectInfoPanel.hpp`, `TeachingPanel.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `LinkEditForm.hpp`, `MaterialListPanel.hpp` — the six docks, their one subscription and selection rule, and the one fact row they are built from (2.10, 2.17, 2.28).
 - `src/apps/meshstudio/`, `src/apps/common`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake` — the composition contract this product follows.
 
 ### 10.2 Documents and ADRs

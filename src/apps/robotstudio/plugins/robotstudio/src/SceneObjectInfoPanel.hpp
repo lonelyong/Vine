@@ -21,6 +21,7 @@
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <robotstudio/kit/Summaries.hpp>
 
+#include "FactRow.hpp"
 #include "PanelBase.hpp"
 #include "SceneRenderView.hpp"
 
@@ -57,12 +58,7 @@ class SceneObjectInfoPanel final : public PanelBase {
         root->setVerticalSpacing(6);
 
         for (std::size_t index = 0; index < fields_.size(); ++index) {
-            FieldLabels& field = fields_[index];
-            field.caption      = new QLabel(productText(captionOf(static_cast<Field>(index))), impl<QWidget>());
-            field.value        = new QLabel(impl<QWidget>());
-            field.value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            root->addWidget(field.caption, static_cast<int>(index), 0, Qt::AlignRight | Qt::AlignTop);
-            root->addWidget(field.value, static_cast<int>(index), 1);
+            fields_[index] = addFactRow(impl<QWidget>(), *root, static_cast<int>(index), captionOf(static_cast<Field>(index)));
         }
         root->setRowStretch(static_cast<int>(Field::Count), 1);
 
@@ -78,8 +74,8 @@ class SceneObjectInfoPanel final : public PanelBase {
      */
     QString valueText(const char* caption) const
     {
-        const FieldLabels* field = find(caption);
-        return field != nullptr ? field->value->text() : QString();
+        const FactRow* row = findFact(fields_, caption);
+        return row != nullptr ? factText(*row) : QString();
     }
 
     /**
@@ -90,8 +86,8 @@ class SceneObjectInfoPanel final : public PanelBase {
      */
     bool fieldVisible(const char* caption) const
     {
-        const FieldLabels* field = find(caption);
-        return field != nullptr && !field->value->isHidden();
+        const FactRow* row = findFact(fields_, caption);
+        return row != nullptr && factVisible(*row);
     }
 
   protected:
@@ -126,12 +122,6 @@ class SceneObjectInfoPanel final : public PanelBase {
         Collisions,
         Ranges,
         Count,
-    };
-
-    /// One caption and its value.
-    struct FieldLabels {
-        QLabel* caption{ nullptr };
-        QLabel* value{ nullptr };
     };
 
     /**
@@ -190,46 +180,23 @@ class SceneObjectInfoPanel final : public PanelBase {
     /// Hides every row: the next write shows the ones that carry a fact.
     void hideAll()
     {
-        for (FieldLabels& field : fields_) {
-            field.value->clear();
-            field.caption->hide();
-            field.value->hide();
-        }
+        hideFacts(fields_);
     }
 
-    /// Shows one row with its value.
+    /// Shows one row with its value; an empty one leaves the row hidden, like every fact row.
     void setField(Field field, const QString& text)
     {
-        FieldLabels& target = fields_[static_cast<std::size_t>(field)];
-        target.value->setText(text);
-        target.caption->show();
-        target.value->show();
+        showFact(fields_[static_cast<std::size_t>(field)], text);
     }
 
     void setField(Field field, const vn::String& text)
     {
-        if (!text.empty()) {
-            setField(field, productText(text));
-        }
+        showFact(fields_[static_cast<std::size_t>(field)], text);
     }
 
     void setField(Field field, std::size_t count)
     {
-        setField(field, QString::number(static_cast<qulonglong>(count)));
-    }
-
-    /// The row behind a caption, or null.
-    [[nodiscard]] const FieldLabels* find(const char* caption) const
-    {
-        // The caller passes the English source; the caption on screen is its translation, so the lookup translates too
-        // (the same way captionOf() did when the row was built), and an accessor keeps working in every language.
-        const QString wanted = productText(vn::appfw::translate("robotstudio", caption));
-        for (const FieldLabels& field : fields_) {
-            if (field.caption->text() == wanted) {
-                return &field;
-            }
-        }
-        return nullptr;
+        showFact(fields_[static_cast<std::size_t>(field)], count);
     }
 
     /**
@@ -276,7 +243,7 @@ class SceneObjectInfoPanel final : public PanelBase {
     }
 
   private:
-    std::array<FieldLabels, static_cast<std::size_t>(Field::Count)> fields_{};
+    std::array<FactRow, static_cast<std::size_t>(Field::Count)> fields_{};
 };
 
 inline void SceneObjectInfoPanel::rebuild()

@@ -8,7 +8,6 @@
 
 #include <QGridLayout>
 #include <QHeaderView>
-#include <QLabel>
 #include <QLocale>
 #include <QMenu>
 #include <QPoint>
@@ -30,6 +29,7 @@
 
 #include <robotstudio/kit/Chain.hpp>
 
+#include "FactRow.hpp"
 #include "PanelBase.hpp"
 #include "SceneRenderView.hpp"
 #include "SceneBuild.hpp"
@@ -84,21 +84,14 @@ class SceneObjectTreePanel final : public PanelBase {
         tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         root->addWidget(tree_, 1);
 
-        selected_label_ = new QLabel(impl<QWidget>());
-        pose_label_     = new QLabel(impl<QWidget>());
-        size_label_     = new QLabel(impl<QWidget>());
-        for (QLabel* label : { selected_label_, pose_label_, size_label_ }) {
-            label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        }
-
         auto* readout = new QWidget(impl<QWidget>());
         auto* grid    = new QGridLayout(readout);
         grid->setContentsMargins(8, 0, 8, 8);
         grid->setHorizontalSpacing(12);
         grid->setVerticalSpacing(6);
-        addReadoutRow(grid, 0, vn::appfw::translate(u8"robotstudio", u8"Selected"), selected_label_, readout);
-        addReadoutRow(grid, 1, vn::appfw::translate(u8"robotstudio", u8"Pose"), pose_label_, readout);
-        addReadoutRow(grid, 2, vn::appfw::translate(u8"robotstudio", u8"Size"), size_label_, readout);
+        selected_ = addFactRow(readout, *grid, 0, vn::appfw::translate(u8"robotstudio", u8"Selected"));
+        pose_     = addFactRow(readout, *grid, 1, vn::appfw::translate(u8"robotstudio", u8"Pose"));
+        size_     = addFactRow(readout, *grid, 2, vn::appfw::translate(u8"robotstudio", u8"Size"));
         root->addWidget(readout, 0);
 
         // A click selects what the row names; a check box shows or hides the object. Both are the view's state (2.9),
@@ -164,19 +157,19 @@ class SceneObjectTreePanel final : public PanelBase {
     /// The "Selected" readout.
     QString selectedText() const
     {
-        return selected_label_->text();
+        return factText(selected_);
     }
 
     /// The "Pose" readout (translation in the document's root frame).
     QString poseText() const
     {
-        return pose_label_->text();
+        return factText(pose_);
     }
 
     /// The "Size" readout (the box the view would frame).
     QString sizeText() const
     {
-        return size_label_->text();
+        return factText(size_);
     }
 
     /// Whether the current document is a scene whose objects these verbs can edit.
@@ -313,21 +306,6 @@ class SceneObjectTreePanel final : public PanelBase {
     }
 
     /**
-     * @brief Adds one "caption + value" readout row.
-     *
-     * @param grid   The readout grid.
-     * @param row    Row index.
-     * @param name   The caption.
-     * @param value  The value label.
-     * @param parent The readout's widget.
-     */
-    static void addReadoutRow(QGridLayout* grid, int row, const vn::String& name, QLabel* value, QWidget* parent)
-    {
-        grid->addWidget(new QLabel(productText(name), parent), row, 0, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(value, row, 1);
-    }
-
-    /**
      * @brief The kind column of one scene object.
      *
      * @param object The object to name.
@@ -356,9 +334,9 @@ class SceneObjectTreePanel final : public PanelBase {
 
   private:
     QTreeWidget*          tree_{ nullptr };
-    QLabel*               selected_label_{ nullptr };
-    QLabel*               pose_label_{ nullptr };
-    QLabel*               size_label_{ nullptr };
+    FactRow                selected_;
+    FactRow                pose_;
+    FactRow                size_;
     std::vector<RowInfo>  rows_;
     /// Set while the rows are being built or the readout is rewritten: a programmatic change is not a user's.
     bool                  rebuilding_{ false };
@@ -516,9 +494,9 @@ inline void SceneObjectTreePanel::updateReadout()
     const auto             object   = view != nullptr ? view->selectedObject() : nullptr;
     if (document == nullptr || view == nullptr || object == nullptr) {
         const QString none = productText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)"));
-        selected_label_->setText(none);
-        pose_label_->setText(QStringLiteral("—"));
-        size_label_->setText(QStringLiteral("—"));
+        showFact(selected_, none);
+        showFact(pose_, QStringLiteral("—"));
+        showFact(size_, QStringLiteral("—"));
         return;
     }
 
@@ -536,24 +514,24 @@ inline void SceneObjectTreePanel::updateReadout()
             name  = productText(links[view->selectedLink()]->name());
         }
     }
-    selected_label_->setText(name);
+    showFact(selected_, name);
 
     if (frame != nullptr && source.root != nullptr && source.state != nullptr) {
         const vn::math::Isometry3d pose =
           vn::robotics::kinematics::Frame::frameInFrame(frame, source.root, *source.state);
-        pose_label_->setText(tripleText(pose.translation.x, pose.translation.y, pose.translation.z));
+        showFact(pose_, tripleText(pose.translation.x, pose.translation.y, pose.translation.z));
     }
     else {
-        pose_label_->setText(QStringLiteral("—"));
+        showFact(pose_, QStringLiteral("—"));
     }
 
     vn::geom::spatial::Aabbd box;
     if (view->objectBounds(object, box)) {
         const vn::math::Vec3d size = box.size();
-        size_label_->setText(tripleText(size.x, size.y, size.z));
+        showFact(size_, tripleText(size.x, size.y, size.z));
     }
     else {
-        size_label_->setText(QStringLiteral("—"));
+        showFact(size_, QStringLiteral("—"));
     }
 }
 
