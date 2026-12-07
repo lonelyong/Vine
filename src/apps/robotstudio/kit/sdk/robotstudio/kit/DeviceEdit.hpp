@@ -11,6 +11,8 @@
 #include <vine/math/Vector3.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 
+#include "CollisionEdit.hpp"
+
 /**
  * @brief The kit's device-definition edits: build a definition, append a link, hand the result to the device.
  *
@@ -229,6 +231,45 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setLinkParent(const vn::robotics::workcell::D
                                                  const vn::String& parent_name);
 
 /**
+ * @brief Appends one collision body to a link's rigid body.
+ *
+ * @details
+ * - The same rule as every other definition edit: the live definition is cloned, the spec is validated, and only a
+ *   complete valid definition is returned; a refusal leaves the live device untouched (`G10`, `G11`).
+ * - The BODY edit itself is `addCollisionBody()`'s (`CollisionEdit.hpp`): this function is the owner half - it resolves
+ *   the link, edits the clone and answers the install, so a link body and a scene object body validate the same way
+ *   (`G1`).
+ * - Every dimension the shape uses must be positive: a zero or negative extent is the one way a primitive becomes
+ *   unusable geometry, and storing it would produce a collision body that can never be checked.
+ * - The edit never touches the link's visuals: a collision body is geometry of its own, and sharing a visual's shape
+ *   would let one edit restate the other (`G1`, `G13`).
+ *
+ * @param device    The device whose definition is edited; borrowed and never modified.
+ * @param link_name The link that receives the body; must exist in the definition.
+ * @param spec      The primitive and its placement.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device,
+                                                    const vn::String& link_name, const CollisionSpec& spec);
+
+/**
+ * @brief Removes one collision body from a link's rigid body.
+ *
+ * @details
+ * - The body is addressed by its index in `Link::collisions()`, the order the link information panel lists, so
+ *   the panel's selected row and the edit name the same body.
+ * - An index outside the link's list is refused; the edit touches no other body and no visual. The body half is
+ *   `removeCollisionBody()`'s (`CollisionEdit.hpp`).
+ *
+ * @param device          The device whose definition is edited; borrowed and never modified.
+ * @param link_name       The link that loses the body; must exist in the definition.
+ * @param collision_index The body's index in the link's collision list.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkCollision(const vn::robotics::workcell::Device& device,
+                                                       const vn::String& link_name, std::size_t collision_index);
+
+/**
  * @brief One entry of a device's material library, as an edit states it.
  *
  * @details
@@ -325,7 +366,7 @@ ROBOTSTUDIO_KIT_API std::size_t materialUseCount(const vn::robotics::workcell::D
  *
  * @param device        The device whose definition is edited; borrowed and never modified.
  * @param link_name     The link owning the visual; must exist in the definition.
- * @param visual_index  The visual's index in `Link::body().visuals()`, the order the link information panel lists.
+ * @param visual_index  The visual's index in `Link::visuals()`, the order the link information panel lists.
  * @param material_name The library entry to bind; non-empty and present in the library.
  * @return The new definition, or the sentence that refused the edit.
  */

@@ -4,7 +4,7 @@
 
 #include <vine/String.hpp>
 
-#include "RigidBody.hpp"
+#include "IRigidBody.hpp"
 #include "SceneObject.hpp"
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
@@ -14,10 +14,10 @@ VN_ROBOTICS_WORKCELL_NS_BEGIN
  *        fixture, ...).
  *
  * A RigidObject is a scene-managed object that has no device semantics: no
- * joints, no degrees of freedom, no kinematics. Its geometry (visuals +
- * collisions + frames) is carried by an embedded RigidBody.
+ * joints, no degrees of freedom, no kinematics. It implements `IRigidBody` and
+ * owns the geometry (visuals + collisions) it carries.
  */
-class VN_ROBOTICS_CORE_API RigidObject : public SceneObject {
+class VN_ROBOTICS_CORE_API RigidObject : public SceneObject, public IRigidBody {
   public:
     /**
      * @brief Constructs a rigid object with the given name.
@@ -40,27 +40,68 @@ class VN_ROBOTICS_CORE_API RigidObject : public SceneObject {
     SceneObjectKind kind() const override;
 
     /**
-     * @brief Returns the rigid body (root frame + geometry).
+     * @brief Returns the object's visual shapes.
      *
-     * @return The rigid body.
+     * @return The visuals.
      */
-    RigidBody& body()
+    std::vector<Visual>& visuals() override
     {
-        return body_;
+        return visuals_;
     }
 
     /**
-     * @brief Returns the rigid body (root frame + geometry).
+     * @brief Returns the object's visual shapes.
      *
-     * @return The rigid body.
+     * @return The visuals.
      */
-    const RigidBody& body() const
+    const std::vector<Visual>& visuals() const override
     {
-        return body_;
+        return visuals_;
+    }
+
+    /**
+     * @brief Replaces the object's visual shapes.
+     *
+     * @param visuals The new visuals.
+     */
+    void setVisuals(const std::vector<Visual>& visuals) override
+    {
+        visuals_ = visuals;
+    }
+
+    /**
+     * @brief Returns the object's collision shapes.
+     *
+     * @return The collisions.
+     */
+    std::vector<Collision>& collisions() override
+    {
+        return collisions_;
+    }
+
+    /**
+     * @brief Returns the object's collision shapes.
+     *
+     * @return The collisions.
+     */
+    const std::vector<Collision>& collisions() const override
+    {
+        return collisions_;
+    }
+
+    /**
+     * @brief Replaces the object's collision shapes.
+     *
+     * @param collisions The new collisions.
+     */
+    void setCollisions(const std::vector<Collision>& collisions) override
+    {
+        collisions_ = collisions;
     }
 
   private:
-    RigidBody body_;
+    std::vector<Visual>    visuals_;
+    std::vector<Collision> collisions_;
 };
 
 VN_ROBOTICS_WORKCELL_NS_END

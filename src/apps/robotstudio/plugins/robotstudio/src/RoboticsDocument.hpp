@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
+#include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
 namespace robotstudio
@@ -110,6 +112,36 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      */
     [[nodiscard]] virtual kit::EditResult applyJointValues(const vn::robotics::workcell::MotionDevice& device,
                                                           const vn::robotics::kinematics::Q& q) = 0;
+
+    /**
+     * @brief Appends one collision body to a rigid-body owner of THIS document.
+     *
+     * @details
+     * - ONE VERB, TWO OWNERS: the collision command states a body and never names a document type; the family answers
+     *   what its own content makes of the edit (`G1`, `G9`). A device document reads `owner` as a LINK name and installs
+     *   the edited definition (`2.16`); a scene document reads it as a SCENE OBJECT name, requires a `RigidObject`, and
+     *   commits one content change (`2.19`, `2.33`).
+     * - The body itself is built by the kit's one rule, so the two answers differ only in which body they address and
+     *   how a change is announced.
+     *
+     * @param owner The rigid body's owner, in this document's vocabulary (a link name or a scene object name).
+     * @param spec  The primitive and its placement in the owner's base frame.
+     * @return Whether the body was appended, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult addCollision(const vn::String& owner, const kit::CollisionSpec& spec) = 0;
+
+    /**
+     * @brief Removes one collision body from a rigid-body owner of THIS document.
+     *
+     * @details
+     * - The same owner vocabulary and the same per-document commit rule as `addCollision()`; the body is addressed by
+     *   its index in the owner's collision list, the order a surface lists.
+     *
+     * @param owner           The rigid body's owner, in this document's vocabulary.
+     * @param collision_index The body's index in the owner's collision list.
+     * @return Whether the body was removed, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult removeCollision(const vn::String& owner, std::size_t collision_index) = 0;
 
     /// Fired when the drawn pose changed but the content did not: a subscriber re-poses, it does not rebuild.
     vn::Signal<RoboticsDocument&> poseChanged;

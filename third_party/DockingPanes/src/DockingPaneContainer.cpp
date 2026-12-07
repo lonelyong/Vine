@@ -220,11 +220,6 @@ DockingPaneContainer* DockingPaneContainer::getPane(int)
     return (this);
 }
 
-QWidget* DockingPaneContainer::clientWidget()
-{
-    return (m_clientWidget);
-}
-
 void DockingPaneContainer::setClientWidget(QWidget* widget)
 {
     // Take and delete: QLayout::takeAt() hands ownership of the item to the caller, so
@@ -302,11 +297,6 @@ void DockingPaneContainer::setClosable(bool closable)
 {
     m_closable = closable;
     m_closeButton->setVisible(closable);
-}
-
-bool DockingPaneContainer::isClosable() const
-{
-    return m_closable;
 }
 
 void DockingPaneContainer::continueDrag(QPoint pos)

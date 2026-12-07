@@ -12,6 +12,8 @@
 #include <vine/raw_ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
+#include "FramedObject.hpp"
+
 VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 class Workcell;
@@ -40,7 +42,7 @@ enum class SceneObjectKind
  * from a frame owned by that other object. The queries live on the object
  * (parentObject(), childObjects(), isDescendantOf()) and Workcell::descendantsOf().
  */
-class VN_ROBOTICS_CORE_API SceneObject : public vn::Object, public vn::INameable {
+class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
     VN_OBJECT_META_DECL;
 
   public:
@@ -55,52 +57,6 @@ class VN_ROBOTICS_CORE_API SceneObject : public vn::Object, public vn::INameable
      * @return The kind.
      */
     virtual SceneObjectKind kind() const = 0;
-
-    /**
-     * @brief Returns the object name (unique within a Workcell).
-     *
-     * @return The name.
-     */
-    const String& name() const noexcept override
-    {
-        return name_;
-    }
-
-    /**
-     * @brief Sets the object name.
-     *
-     * Uniqueness within a Workcell is validated by the Workcell; this setter
-     * does not perform that check.
-     *
-     * @param name The new name.
-     */
-    void setName(const String& name) override
-    {
-        name_ = name;
-    }
-
-    /**
-     * @brief Returns the object's base coordinate frame.
-     *
-     * This frame is the root of the object's own coordinate system; its fixed
-     * transform is the object pose relative to its parent frame.
-     *
-     * @return The base frame.
-     */
-    raw_ptr<kinematics::Frame> baseFrame()
-    {
-        return base_frame_.get();
-    }
-
-    /**
-     * @brief Returns the object's base coordinate frame.
-     *
-     * @return The base frame.
-     */
-    raw_ptr<const kinematics::Frame> baseFrame() const
-    {
-        return base_frame_.get();
-    }
 
     /**
      * @brief Returns every frame of this object: base + joints + ends.
@@ -171,7 +127,7 @@ class VN_ROBOTICS_CORE_API SceneObject : public vn::Object, public vn::INameable
      */
     void setBaseTransform(const math::Isometry3d& tf)
     {
-        base_frame_->setFixedTransform(tf);
+        owned_base_frame_->setFixedTransform(tf);
     }
 
   protected:
@@ -179,9 +135,10 @@ class VN_ROBOTICS_CORE_API SceneObject : public vn::Object, public vn::INameable
      * @brief Creates the base frame and registers it in the frame registry.
      */
     SceneObject()
-      : base_frame_(std::make_unique<kinematics::Frame>())
+      : owned_base_frame_(std::make_unique<kinematics::Frame>())
     {
-        frames_.push_back(base_frame_.get());
+        setBaseFrame(owned_base_frame_.get());
+        frames_.push_back(owned_base_frame_.get());
     }
 
     /**
@@ -190,15 +147,16 @@ class VN_ROBOTICS_CORE_API SceneObject : public vn::Object, public vn::INameable
      * @param name The object name.
      */
     explicit SceneObject(const String& name)
-      : name_(name)
-      , base_frame_(std::make_unique<kinematics::Frame>())
+      : FramedObject(name)
+      , owned_base_frame_(std::make_unique<kinematics::Frame>())
     {
-        frames_.push_back(base_frame_.get());
+        setBaseFrame(owned_base_frame_.get());
+        frames_.push_back(owned_base_frame_.get());
     }
 
   protected:
-    String                                  name_;
-    std::unique_ptr<kinematics::Frame>      base_frame_;
+    /// The base frame this object OWNS; the inherited `baseFrame()` borrows it.
+    std::unique_ptr<kinematics::Frame>      owned_base_frame_;
     std::vector<raw_ptr<kinematics::Frame>> frames_;
     raw_ptr<Workcell>                       workcell_{ nullptr };
 

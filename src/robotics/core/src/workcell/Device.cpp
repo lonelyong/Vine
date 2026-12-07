@@ -146,7 +146,7 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
             if (!parent || std::find(frames_.begin(), frames_.end(), parent) == frames_.end()) {
                 continue;
             }
-            if (!workcell_->changeObjectParent(object, base_frame_.get())) {
+            if (!workcell_->changeObjectParent(object, owned_base_frame_.get())) {
                 throw std::logic_error("Device::initDevice, a mounted object cannot be re-parented onto the base frame.");
             }
         }
@@ -164,9 +164,9 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
 
     // Attach the new chain to the frame tree: the base link to the base frame, each joint to its parent link's base frame.
     if (new_base_link) {
-        new_base_link->setParentFrame(base_frame_.get());
+        new_base_link->setBaseFrame(owned_base_frame_.get());
         for (auto* const joint : new_joints) {
-            joint->childLink()->setParentFrame(joint);
+            joint->childLink()->setBaseFrame(joint);
         }
         for (auto* const joint : new_joints) {
             joint->parentLink()->baseFrame()->addChild(joint);
@@ -194,7 +194,7 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
 
     frames_.clear();
     frames_.reserve(1 + joints_.size());
-    frames_.push_back(base_frame_.get());
+    frames_.push_back(owned_base_frame_.get());
     for (auto* const joint : joints_) {
         frames_.push_back(joint);
     }
@@ -206,7 +206,7 @@ kinematics::Q Device::getQ(const kinematics::State& state) const
 {
     kinematics::Q q;
     for (const auto* const joint : joints_) {
-        q.append(state.qstate(base_frame_.get()).getQ(joint));
+        q.append(state.qstate(owned_base_frame_.get()).getQ(joint));
     }
     return q;
 }
@@ -233,7 +233,7 @@ void Device::setQ(const kinematics::Q& q, kinematics::State& state)
             // freedom. Skipping it is what makes a real chain - which ends in exactly such a joint - poseable.
             continue;
         }
-        state.qstate(base_frame_.get()).setQ(joint, q.subQ(offset, dof));
+        state.qstate(owned_base_frame_.get()).setQ(joint, q.subQ(offset, dof));
         offset += dof;
     }
 }

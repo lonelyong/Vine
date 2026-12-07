@@ -22,7 +22,9 @@
  *   calls one it does not know; adding a field to a struct it already passes or returns does.
  * - 3u replaced `createDevice(name)` with the kind catalogue (`DeviceKindInfo`, `deviceKinds()`, `findDeviceKind()`):
  *   a definition's kind is a creation-time fact, so the one function that built a manipulator could not state it.
+ * - 4u moved `addCollisionBody` / `removeCollisionBody` from `RigidBody&` to `IRigidBody&`: `RigidBody` and the
+ *   owners' `body()` accessor are gone, because a link and a rigid object ARE their body now.
  * - The package's `RobotStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number states
  *   the binary contract a plugin and its host share.
  */
-#define ROBOTSTUDIO_KIT_ABI_VERSION 3u
+#define ROBOTSTUDIO_KIT_ABI_VERSION 4u

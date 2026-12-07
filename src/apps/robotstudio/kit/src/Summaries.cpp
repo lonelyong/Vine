@@ -2,7 +2,6 @@
 
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
-#include <vine/robotics/workcell/RigidBody.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 
@@ -27,8 +26,8 @@ DeviceSummary deviceSummary(const vn::robotics::workcell::Device& device)
         if (link == nullptr) {
             continue;
         }
-        summary.visual_count += link->body().visuals().size();
-        summary.collision_count += link->body().collisions().size();
+        summary.visual_count += link->visuals().size();
+        summary.collision_count += link->collisions().size();
     }
     return summary;
 }

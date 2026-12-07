@@ -293,8 +293,8 @@ inline void SceneObjectInfoPanel::rebuild()
 
     if (const auto* part = dynamic_cast<const vn::robotics::workcell::RigidObject*>(object)) {
         setField(Field::Kind, productText(vn::appfw::translate(u8"robotstudio", u8"Rigid object")));
-        setField(Field::Visuals, part->body().visuals().size());
-        setField(Field::Collisions, part->body().collisions().size());
+        setField(Field::Visuals, part->visuals().size());
+        setField(Field::Collisions, part->collisions().size());
     }
 }
 

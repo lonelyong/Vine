@@ -305,12 +305,12 @@ int main(int argc, char** argv)
         for (const auto* xe_visual = xe_link->FirstChildElement("visual"); xe_visual; xe_visual = xe_visual->NextSiblingElement("visual")) {
             workcell::Visual visual;
             parseVisual(mesh_loader, material_lib, next_material_id, xe_visual, base_dir, visual);
-            link->body().visuals().push_back(std::move(visual));
+            link->visuals().push_back(std::move(visual));
         }
         for (const auto* xe_collision = xe_link->FirstChildElement("collision"); xe_collision; xe_collision = xe_collision->NextSiblingElement("collision")) {
             workcell::Collision collision;
             parseCollision(mesh_loader, xe_collision, base_dir, collision);
-            link->body().collisions().push_back(std::move(collision));
+            link->collisions().push_back(std::move(collision));
         }
         link_by_name[link->name()] = link.get();
         data->links.push_back(std::move(link));
@@ -394,7 +394,7 @@ int main(int argc, char** argv)
         std::size_t n = 0;
         if (motion) {
             for (const auto* const link : motion->links()) {
-                n += link->body().visuals().size();
+                n += link->visuals().size();
             }
         }
         return n;

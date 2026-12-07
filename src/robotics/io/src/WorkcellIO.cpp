@@ -251,10 +251,10 @@ void WorkcellIO::exportDevice(ExportContext& ctx, const workcell::Device& dev, t
 
 void WorkcellIO::exportRigidObject(ExportContext& ctx, const workcell::RigidObject& obj, tinyxml2::XMLElement* xe)
 {
-    for (const auto& visual : obj.body().visuals()) {
+    for (const auto& visual : obj.visuals()) {
         exportVisual(ctx, visual, xe);
     }
-    for (const auto& collision : obj.body().collisions()) {
+    for (const auto& collision : obj.collisions()) {
         exportCollision(ctx, collision, xe);
     }
 }
@@ -380,7 +380,7 @@ std::unique_ptr<workcell::SceneObject> WorkcellIO::parseDevice(ParseContext& ctx
 
 void WorkcellIO::parseRigidObject(ParseContext& ctx, workcell::RigidObject& obj, tinyxml2::XMLElement* xe)
 {
-    auto& body = obj.body();
+    auto& body = obj;
     for (const auto* xe_visual = xe->FirstChildElement("visual"); xe_visual; xe_visual = xe_visual->NextSiblingElement("visual")) {
         workcell::Visual visual;
         parseVisual(ctx, visual, xe_visual);

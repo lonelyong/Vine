@@ -4,14 +4,14 @@
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
 
-VN_OBJECT_META_IMPL(SceneObject, vn::Object, vn::INameable)
+VN_OBJECT_META_IMPL(SceneObject, FramedObject, vn::INameable)
 
 raw_ptr<SceneObject> SceneObject::parentObject() const
 {
     if (!workcell_) {
         return nullptr;
     }
-    const auto parent_frame = base_frame_->parent();
+    const auto parent_frame = owned_base_frame_->parent();
     if (!parent_frame) {
         return nullptr;
     }
@@ -39,7 +39,7 @@ bool SceneObject::isChildOf(raw_ptr<const SceneObject> parent) const
 
 bool SceneObject::isDescendantOf(raw_ptr<const SceneObject> ancestor) const
 {
-    return ancestor && ancestor->baseFrame()->isAncestorOf(base_frame_.get());
+    return ancestor && ancestor->baseFrame()->isAncestorOf(owned_base_frame_.get());
 }
 
 VN_ROBOTICS_WORKCELL_NS_END

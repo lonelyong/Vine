@@ -67,6 +67,8 @@ target_sources(${TEST_NAME}
             # `add_link`: the builder case runs it through a REAL command manager (definition edit, state reset and
             # one announcement are pinned there), so the command's own metadata lives here as well.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddLinkCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddCollisionCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveCollisionCommand.cpp
             # The link-level edit commands the builder panels dispatch through the same manager.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RenameLinkCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveLinkCommand.cpp

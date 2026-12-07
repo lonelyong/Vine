@@ -108,8 +108,8 @@ std::unique_ptr<MotionDevice> makeRobotWithMesh()
     auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     auto* const base = robot->baseLink();
-    base->body().visuals().resize(1);
-    base->body().visuals()[0].setShape(mesh);
+    base->visuals().resize(1);
+    base->visuals()[0].setShape(mesh);
     return robot;
 }
 
@@ -200,8 +200,8 @@ std::unique_ptr<RigidObject> makeTableWithMesh()
     auto table = std::make_unique<RigidObject>(u8"table");
     auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(2.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 2.0f, 0.0f) });
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
     return table;
 }
 
@@ -234,8 +234,8 @@ TEST(PkgIOTest, DevicePkgPrimitiveRoundTrip)
     const auto    file = temp.path() / "robot.vdevpkg";
 
     auto robot = makeRobot();
-    robot->baseLink()->body().visuals().resize(1);
-    robot->baseLink()->body().visuals()[0].setShape(
+    robot->baseLink()->visuals().resize(1);
+    robot->baseLink()->visuals()[0].setShape(
         vn::intrusive_ptr<vn::models::Primitive>(new vn::models::Box(0.25f, 0.5f, 0.75f)));
 
     DeviceIO io;
@@ -243,7 +243,7 @@ TEST(PkgIOTest, DevicePkgPrimitiveRoundTrip)
 
     auto loaded = io.loadPkg(file);
     ASSERT_NE(loaded, nullptr);
-    const auto& visuals = loaded->baseLink()->body().visuals();
+    const auto& visuals = loaded->baseLink()->visuals();
     ASSERT_EQ(visuals.size(), 1u);
     const auto* const box = vn::obj_cast<vn::models::Box>(visuals[0].shape().get());
     ASSERT_NE(box, nullptr);
@@ -265,8 +265,8 @@ TEST(PkgIOTest, DevicePkgWithMeshRoundTrip)
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
     ASSERT_NE(r, nullptr);
-    ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
-    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->body().visuals()[0].shape().get());
+    ASSERT_EQ(r->baseLink()->visuals().size(), 1u);
+    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(m, nullptr);
     EXPECT_EQ(m->vertexCount(), 3u);
     EXPECT_EQ(m->triangleCount(), 1u);
@@ -282,9 +282,9 @@ TEST(PkgIOTest, APreparedTriangleTreeTravelsWithThePackage)
     auto robot = makeRobot();
     // A grid, so the stored tree really has nodes to restore (a one-triangle mesh is one leaf).
     auto* const base = robot->baseLink();
-    base->body().visuals().resize(1);
-    base->body().visuals()[0].setShape(gridMesh(6u));
-    auto* const visual_mesh = dynamic_cast<vn::models::TriangleMesh*>(base->body().visuals()[0].shape().get());
+    base->visuals().resize(1);
+    base->visuals()[0].setShape(gridMesh(6u));
+    auto* const visual_mesh = dynamic_cast<vn::models::TriangleMesh*>(base->visuals()[0].shape().get());
     ASSERT_NE(visual_mesh, nullptr);
     ASSERT_TRUE(visual_mesh->buildBvh());
     const vn::geom::spatial::BvhTopology topology = visual_mesh->bvh().topology();
@@ -305,7 +305,7 @@ TEST(PkgIOTest, APreparedTriangleTreeTravelsWithThePackage)
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
     ASSERT_NE(r, nullptr);
-    const auto* const restored = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->body().visuals()[0].shape().get());
+    const auto* const restored = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(restored, nullptr);
     ASSERT_TRUE(restored->hasBvh()) << "the cache beside the mesh file is restored with it";
     ASSERT_NE(restored->sharedBvh(), nullptr);
@@ -336,7 +336,7 @@ TEST(PkgIOTest, AMeshWithNoPreparedTreeWritesNoCache)
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
     ASSERT_NE(r, nullptr);
-    const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->body().visuals()[0].shape().get());
+    const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(mesh, nullptr);
     EXPECT_FALSE(mesh->hasBvh()) << "no cache in the package, no tree on the mesh";
     EXPECT_EQ(mesh->triangleCount(), 1u);
@@ -414,8 +414,8 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
     EXPECT_TRUE(r->isValid());
     EXPECT_EQ(r->joints().size(), 2u);
     // The robot's mesh visual round-trips through the package geoms.
-    ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
-    const auto* const rm = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->body().visuals()[0].shape().get());
+    ASSERT_EQ(r->baseLink()->visuals().size(), 1u);
+    const auto* const rm = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(rm, nullptr);
     EXPECT_EQ(rm->vertexCount(), 3u);
 
@@ -432,7 +432,7 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
 
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    const auto* const tm = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
+    const auto* const tm = dynamic_cast<const vn::models::TriangleMesh*>(t->visuals()[0].shape().get());
     ASSERT_NE(tm, nullptr);
     EXPECT_EQ(tm->vertexCount(), 3u);
     EXPECT_FLOAT_EQ(tm->positions()[1].x, 2.0f);
@@ -505,8 +505,8 @@ TEST(PkgIOTest, NestedDevicePackage)
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded->findObject(u8"robot1"));
     ASSERT_NE(r, nullptr);
-    ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
-    const auto* const rm = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->body().visuals()[0].shape().get());
+    ASSERT_EQ(r->baseLink()->visuals().size(), 1u);
+    const auto* const rm = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(rm, nullptr);
     EXPECT_EQ(rm->vertexCount(), 3u);
 }
@@ -520,8 +520,8 @@ TEST(PkgIOTest, IndexedMeshRoundTrip)
     // Texture coordinates are what a mesh has to have for the self-describing form: binary STL has nowhere to put them.
     mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
     mesh->setNormals(vn::models::Vec3fArray{ vn::math::Vec3f(0.0f, 0.0f, 1.0f), vn::math::Vec3f(0.0f, 0.0f, 1.0f), vn::math::Vec3f(0.0f, 0.0f, 1.0f) });
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -541,7 +541,7 @@ TEST(PkgIOTest, IndexedMeshRoundTrip)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
+    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(t->visuals()[0].shape().get());
     ASSERT_NE(m, nullptr);
     EXPECT_EQ(m->vertexCount(), 3u);
     EXPECT_EQ(m->triangleCount(), 1u);
@@ -561,8 +561,8 @@ TEST(PkgIOTest, VertexColorsRoundTripThroughTheSelfDescribingForm)
     // Binary STL has nowhere to put a per-vertex colour, so a coloured mesh takes the self-describing form.
     mesh->setColors(
         vn::models::Vec4fArray{ vn::math::Vec4f(1.0f, 0.0f, 0.0f, 1.0f), vn::math::Vec4f(0.0f, 1.0f, 0.0f, 0.5f), vn::math::Vec4f(0.0f, 0.0f, 1.0f, 0.25f) });
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -582,7 +582,7 @@ TEST(PkgIOTest, VertexColorsRoundTripThroughTheSelfDescribingForm)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
+    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(t->visuals()[0].shape().get());
     ASSERT_NE(m, nullptr);
     ASSERT_EQ(m->colors().size(), 3u);
     EXPECT_FLOAT_EQ(m->colors()[1].y, 1.0f);
@@ -595,9 +595,9 @@ TEST(PkgIOTest, SharedMeshStoredOnce)
     auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     // Two visuals share the exact same shape object.
-    table->body().visuals().resize(2);
-    table->body().visuals()[0].setShape(mesh);
-    table->body().visuals()[1].setShape(mesh);
+    table->visuals().resize(2);
+    table->visuals()[0].setShape(mesh);
+    table->visuals()[1].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -617,9 +617,9 @@ TEST(PkgIOTest, SharedMeshStoredOnce)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    ASSERT_EQ(t->body().visuals().size(), 2u);
-    const auto* const m0 = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
-    const auto* const m1 = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[1].shape().get());
+    ASSERT_EQ(t->visuals().size(), 2u);
+    const auto* const m0 = dynamic_cast<const vn::models::TriangleMesh*>(t->visuals()[0].shape().get());
+    const auto* const m1 = dynamic_cast<const vn::models::TriangleMesh*>(t->visuals()[1].shape().get());
     ASSERT_NE(m0, nullptr);
     ASSERT_NE(m1, nullptr);
     EXPECT_EQ(m0->vertexCount(), 3u);
@@ -635,8 +635,8 @@ TEST(PkgIOTest, DamagedMeshFileIsRefused)
     mesh->setIndices({ 0u, 1u, 2u });
     // Texture coordinates put the mesh in the self-describing form, which is the form this test damages.
     mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -662,10 +662,10 @@ TEST(PkgIOTest, DamagedMeshFileIsRefused)
             return false;
         }
         auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
-        if (t == nullptr || t->body().visuals().empty()) {
+        if (t == nullptr || t->visuals().empty()) {
             return false;
         }
-        return t->body().visuals()[0].shape() != nullptr;
+        return t->visuals()[0].shape() != nullptr;
     };
 
     EXPECT_TRUE(shapeSurvives(file)); // the package this test builds does load its mesh
@@ -735,8 +735,8 @@ TEST(PkgIOTest, IndexedMeshWithoutTexcoordsIsStoredAsASoup)
     ASSERT_EQ(mesh->vertexCount(), 4u);
 
     auto table = std::make_unique<RigidObject>(u8"table");
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -755,7 +755,7 @@ TEST(PkgIOTest, IndexedMeshWithoutTexcoordsIsStoredAsASoup)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    const auto* const soup = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
+    const auto* const soup = dynamic_cast<const vn::models::TriangleMesh*>(t->visuals()[0].shape().get());
     ASSERT_NE(soup, nullptr);           // a soup, not an indexed mesh, whatever went in
     EXPECT_EQ(soup->vertexCount(), 6u); // four vertices became six, because two of them are shared by both triangles
     EXPECT_EQ(soup->triangleCount(), 2u);
@@ -775,8 +775,8 @@ TEST(PkgIOTest, DamagedStlFileIsRefused)
                          vn::math::Vec3f(0.0f, 0.0f, 0.0f),
                          vn::math::Vec3f(0.0f, 1.0f, 0.0f),
                          vn::math::Vec3f(1.0f, 1.0f, 0.0f) });
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -807,10 +807,10 @@ TEST(PkgIOTest, DamagedStlFileIsRefused)
             return false;
         }
         auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
-        if (t == nullptr || t->body().visuals().empty()) {
+        if (t == nullptr || t->visuals().empty()) {
             return false;
         }
-        return t->body().visuals()[0].shape() != nullptr;
+        return t->visuals()[0].shape() != nullptr;
     };
 
     EXPECT_TRUE(shapeSurvives(file)); // the package this test builds does load its mesh
@@ -852,8 +852,8 @@ TEST(PkgIOTest, TriangleSoupWithTexcoordsUsesTheSelfDescribingForm)
     mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
 
     auto table = std::make_unique<RigidObject>(u8"table");
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -872,7 +872,7 @@ TEST(PkgIOTest, TriangleSoupWithTexcoordsUsesTheSelfDescribingForm)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    const auto* const soup = dynamic_cast<const vn::models::TriangleMesh*>(t->body().visuals()[0].shape().get());
+    const auto* const soup = dynamic_cast<const vn::models::TriangleMesh*>(t->visuals()[0].shape().get());
     ASSERT_NE(soup, nullptr);
     EXPECT_EQ(soup->vertexCount(), 3u);
     EXPECT_EQ(soup->triangleCount(), 1u);
@@ -916,8 +916,8 @@ TEST(PkgIOTest, IndexedDescriptionOfAnStlFileIsRefused)
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
 
     auto table = std::make_unique<RigidObject>(u8"table");
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -931,8 +931,8 @@ TEST(PkgIOTest, IndexedDescriptionOfAnStlFileIsRefused)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    ASSERT_EQ(t->body().visuals().size(), 1u);
-    EXPECT_EQ(t->body().visuals()[0].shape(), nullptr);
+    ASSERT_EQ(t->visuals().size(), 1u);
+    EXPECT_EQ(t->visuals()[0].shape(), nullptr);
 }
 
 TEST(PkgIOTest, IndexedDescriptionOfASoupVmeshIsRefused)
@@ -943,8 +943,8 @@ TEST(PkgIOTest, IndexedDescriptionOfASoupVmeshIsRefused)
     mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
 
     auto table = std::make_unique<RigidObject>(u8"table");
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -958,8 +958,8 @@ TEST(PkgIOTest, IndexedDescriptionOfASoupVmeshIsRefused)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    ASSERT_EQ(t->body().visuals().size(), 1u);
-    EXPECT_EQ(t->body().visuals()[0].shape(), nullptr);
+    ASSERT_EQ(t->visuals().size(), 1u);
+    EXPECT_EQ(t->visuals()[0].shape(), nullptr);
 }
 
 TEST(PkgIOTest, EditedMeshIsRefusedWhenThePackageIsFinallyWritten)
@@ -974,8 +974,8 @@ TEST(PkgIOTest, EditedMeshIsRefusedWhenThePackageIsFinallyWritten)
         }
 
         auto table = std::make_unique<RigidObject>(u8"table");
-        table->body().visuals().resize(1);
-        table->body().visuals()[0].setShape(mesh);
+        table->visuals().resize(1);
+        table->visuals()[0].setShape(mesh);
 
         auto cell = std::make_unique<Workcell>();
         cell->addObject(std::move(table));
@@ -1007,8 +1007,8 @@ TEST(PkgIOTest, InconsistentMeshesAreRefused)
     // that names a vertex the mesh does not have. Both are refused rather than written without the offending array.
     const auto saveFails = [](const vn::intrusive_ptr<vn::models::Mesh>& mesh) {
         auto table = std::make_unique<RigidObject>(u8"table");
-        table->body().visuals().resize(1);
-        table->body().visuals()[0].setShape(mesh);
+        table->visuals().resize(1);
+        table->visuals()[0].setShape(mesh);
 
         auto cell = std::make_unique<Workcell>();
         cell->addObject(std::move(table));
@@ -1048,8 +1048,8 @@ TEST(PkgIOTest, StlEntryNamedInCapitalsIsReadAsStl)
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
 
     auto table = std::make_unique<RigidObject>(u8"table");
-    table->body().visuals().resize(1);
-    table->body().visuals()[0].setShape(mesh);
+    table->visuals().resize(1);
+    table->visuals()[0].setShape(mesh);
 
     auto cell = std::make_unique<Workcell>();
     cell->addObject(std::move(table));
@@ -1078,6 +1078,6 @@ TEST(PkgIOTest, StlEntryNamedInCapitalsIsReadAsStl)
     ASSERT_NE(loaded, nullptr);
     auto* const t = dynamic_cast<RigidObject*>(loaded->findObject(u8"table"));
     ASSERT_NE(t, nullptr);
-    ASSERT_EQ(t->body().visuals().size(), 1u);
-    EXPECT_NE(t->body().visuals()[0].shape(), nullptr);
+    ASSERT_EQ(t->visuals().size(), 1u);
+    EXPECT_NE(t->visuals()[0].shape(), nullptr);
 }

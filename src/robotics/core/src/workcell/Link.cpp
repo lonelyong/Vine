@@ -2,30 +2,23 @@
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
 
-VN_OBJECT_META_IMPL(Link, vn::Object, vn::INameable)
+VN_OBJECT_META_IMPL(Link, FramedObject, vn::INameable)
 
 Link::Link(const String& name)
-  : name_(name)
+  : FramedObject(name)
 {}
 
 Link::~Link() = default;
 
-const String& Link::name() const noexcept
-{
-    return name_;
-}
-
-void Link::setName(const String& name)
-{
-    name_ = name;
-}
-
 void Link::copyFrom(const Link& other)
 {
-    name_         = other.name_;
-    body_         = other.body_;
-    parent_frame_ = nullptr;
-    device_       = nullptr;
+    // The shared base keeps the name; the body geometry copies with the definition, and the frame and the owning
+    // device are rebound by the caller that builds the new frame tree.
+    setName(other.name());
+    visuals_    = other.visuals_;
+    collisions_ = other.collisions_;
+    setBaseFrame(nullptr);
+    device_     = nullptr;
 }
 
 VN_ROBOTICS_WORKCELL_NS_END

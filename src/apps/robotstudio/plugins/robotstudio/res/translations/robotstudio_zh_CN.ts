@@ -759,5 +759,161 @@
         <source>Create a new, empty scene</source>
         <translation>新建一个空场景</translation>
     </message>
+    <message>
+        <source>Add a collision body to a link or a rigid object</source>
+        <translation>向连杆或刚体对象添加碰撞体</translation>
+    </message>
+    <message>
+        <source>Remove a collision body from a link or a rigid object</source>
+        <translation>从连杆或刚体对象移除碰撞体</translation>
+    </message>
+    <message>
+        <source>The current document is not a robot document</source>
+        <translation>当前文档不是机器人文档</translation>
+    </message>
+    <message>
+        <source>Select a link or a rigid object to add a collision body to</source>
+        <translation>选择要添加碰撞体的连杆或刚体对象</translation>
+    </message>
+    <message>
+        <source>Select a link or a rigid object to remove a collision body from</source>
+        <translation>选择要移除碰撞体的连杆或刚体对象</translation>
+    </message>
+    <message>
+        <source>Primitive the collision body is made of</source>
+        <translation>碰撞体使用的几何体</translation>
+    </message>
+    <message>
+        <source>Shape size in millimetres: box width/height/depth, cylinder radius/height, sphere radius</source>
+        <translation>形状尺寸（毫米）：长方体为宽/高/深，圆柱为半径/高，球为半径</translation>
+    </message>
+    <message>
+        <source>Placement in the owner&apos;s base frame (mm)</source>
+        <translation>在主体基坐标系中的位置（毫米）</translation>
+    </message>
+    <message>
+        <source>Orientation in the owner&apos;s base frame (degrees, XYZ)</source>
+        <translation>在主体基坐标系中的姿态（度，XYZ）</translation>
+    </message>
+    <message>
+        <source>Link (a device) or scene object (a scene) that receives the body; empty uses the selection</source>
+        <translation>接收碰撞体的连杆（设备文档）或场景对象（场景文档）；留空则使用当前选择</translation>
+    </message>
+    <message>
+        <source>Link (a device) or scene object (a scene) that loses the body; empty uses the selection</source>
+        <translation>移除碰撞体的连杆（设备文档）或场景对象（场景文档）；留空则使用当前选择</translation>
+    </message>
+    <message>
+        <source>Collision body index in the owner (0 is the first)</source>
+        <translation>碰撞体在主体中的序号（0 为第一个）</translation>
+    </message>
+    <message>
+        <source>add_collision needs a size</source>
+        <translation>add_collision 需要尺寸</translation>
+    </message>
+    <message>
+        <source>remove_collision needs a collision body index</source>
+        <translation>remove_collision 需要碰撞体序号</translation>
+    </message>
+    <message>
+        <source>Collision bodies</source>
+        <translation>碰撞体</translation>
+    </message>
+    <message>
+        <source>Remove body</source>
+        <translation>移除碰撞体</translation>
+    </message>
+    <message>
+        <source>Add collision body</source>
+        <translation>添加碰撞体</translation>
+    </message>
+    <message>
+        <source>Box</source>
+        <translation>长方体</translation>
+    </message>
+    <message>
+        <source>Cylinder</source>
+        <translation>圆柱</translation>
+    </message>
+    <message>
+        <source>Sphere</source>
+        <translation>球</translation>
+    </message>
+    <message>
+        <source>Offset</source>
+        <translation>偏移</translation>
+    </message>
+    <message>
+        <source>Rotation</source>
+        <translation>旋转</translation>
+    </message>
+    <message>
+        <source>Size (mm)</source>
+        <translation>尺寸（毫米）</translation>
+    </message>
+    <message>
+        <source>Offset (mm)</source>
+        <translation>偏移（毫米）</translation>
+    </message>
+    <message>
+        <source>Rotation (°)</source>
+        <translation>旋转（°）</translation>
+    </message>
+    <message>
+        <source>Radius (mm)</source>
+        <translation>半径（毫米）</translation>
+    </message>
+    <message>
+        <source>Height (mm)</source>
+        <translation>高度（毫米）</translation>
+    </message>
+    <message>
+        <source>Width (mm)</source>
+        <translation>宽度（毫米）</translation>
+    </message>
+    <message>
+        <source>Depth (mm)</source>
+        <translation>深度（毫米）</translation>
+    </message>
+    <message>
+        <source>Box: width × height × depth</source>
+        <translation>长方体：宽 × 高 × 深</translation>
+    </message>
+    <message>
+        <source>Cylinder: radius and height</source>
+        <translation>圆柱：半径和高</translation>
+    </message>
+    <message>
+        <source>Sphere: one radius</source>
+        <translation>球：一个半径</translation>
+    </message>
+    <message>
+        <source>No visuals on this link.</source>
+        <translation>此连杆没有可视形状。</translation>
+    </message>
+    <message>
+        <source>No collision bodies yet.</source>
+        <translation>还没有碰撞体。</translation>
+    </message>
+    <message>
+        <source>No collision bodies on this link.</source>
+        <translation>此连杆没有碰撞体。</translation>
+    </message>
+    <message>
+        <source>Read-only: a scene shows a device its definition owns.</source>
+        <translation>只读：场景显示的是由设备定义拥有的设备。</translation>
+    </message>
+    <message>
+        <source>Mesh</source>
+        <translation>网格</translation>
+    </message>
+    <message>
+        <source>BREP</source>
+        <translation>BREP</translation>
+    </message>
+    <message>
+        <source>Point cloud</source>
+        <translation>点云</translation>
+    </message>
 </context>
 </TS>

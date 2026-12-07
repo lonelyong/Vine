@@ -2,6 +2,7 @@
 
 #include "kit_global.hpp"
 
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 
@@ -14,6 +15,7 @@
 #include <vine/robotics/workcell/RigidObject.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
+#include <robotstudio/kit/CollisionEdit.hpp>
 
 /**
  * @brief The kit's scene edits: one composition over `Workcell`, each answering what it did.
@@ -136,6 +138,42 @@ ROBOTSTUDIO_KIT_API EditResult renameObject(vn::robotics::workcell::Workcell& ce
  */
 ROBOTSTUDIO_KIT_API EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::workcell::SceneObject& object,
                                            vn::raw_ptr<vn::robotics::kinematics::Frame> parent);
+
+/**
+ * @brief Appends one collision body to a scene rigid object's body.
+ *
+ * @details
+ * - The scene counterpart of `addLinkCollision()`: the owner is a SCENE OBJECT name, and it must name a `RigidObject`.
+ *   A device is refused with that sentence, because a device's link bodies belong to its definition and are edited as a
+ *   definition edit (`2.33`), never through the scene.
+ * - A body changes no frame, so the state still fits the tree; the document that owns the workcell commits one content
+ *   change (`2.19`).
+ * - The body itself is built by the kit's one rule (`makeCollision()`), so a scene body and a link body validate the
+ *   same way.
+ *
+ * @param cell        The workcell to edit.
+ * @param object_name The rigid object that receives the body; must exist and be a `RigidObject`.
+ * @param spec        The primitive and its placement, in the object's base frame.
+ * @return `changed == true` when the body was appended, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                                  const CollisionSpec& spec);
+
+/**
+ * @brief Removes one collision body from a scene rigid object's body.
+ *
+ * @details
+ * - The body is addressed by its index in the object's collision list, the order a surface lists.
+ * - The same owner rules as `addObjectCollision()`: a name that is unknown or not a `RigidObject` is refused, as is an
+ *   index outside the list; nothing else changes.
+ *
+ * @param cell            The workcell to edit.
+ * @param object_name     The rigid object that loses the body; must exist and be a `RigidObject`.
+ * @param collision_index The body's index in the object's collision list.
+ * @return `changed == true` when the body was removed, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult removeObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                                     std::size_t collision_index);
 
 /**
  * @brief Writes a joint configuration into a scene state.

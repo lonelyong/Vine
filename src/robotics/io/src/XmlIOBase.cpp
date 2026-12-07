@@ -596,7 +596,7 @@ void XmlIOBase::exportCollision(ExportContext& ctx, const workcell::Collision& c
 void XmlIOBase::parseLink(ParseContext& ctx, workcell::Link& link, const tinyxml2::XMLElement* xe)
 {
     link.setName(attr(xe, "name"));
-    auto& body = link.body();
+    auto& body = link;
     for (const auto* xe_visual = xe->FirstChildElement("visual"); xe_visual; xe_visual = xe_visual->NextSiblingElement("visual")) {
         workcell::Visual visual;
         parseVisual(ctx, visual, xe_visual);
@@ -613,10 +613,10 @@ void XmlIOBase::exportLink(ExportContext& ctx, const workcell::Link& link, tinyx
 {
     auto xe_link = xe->GetDocument()->NewElement("link");
     xe_link->SetAttribute("name", toCStr(link.name()));
-    for (const auto& visual : link.body().visuals()) {
+    for (const auto& visual : link.visuals()) {
         exportVisual(ctx, visual, xe_link);
     }
-    for (const auto& collision : link.body().collisions()) {
+    for (const auto& collision : link.collisions()) {
         exportCollision(ctx, collision, xe_link);
     }
     xe->LinkEndChild(xe_link);

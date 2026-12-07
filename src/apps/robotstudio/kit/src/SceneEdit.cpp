@@ -5,10 +5,47 @@
 
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Mesh.hpp>
+#include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 
 namespace robotstudio::kit
 {
+
+namespace
+{
+
+/**
+ * @brief The rigid object a collision edit names, or the sentence that refused the name.
+ *
+ * @details
+ * - ONE OWNER RULE for the two scene collision edits: an unknown name and a name that is not a `RigidObject` are the
+ *   two ways a scene cannot state a body, and both answer the sentence a command shows.
+ * - A device is a scene object but its links' bodies are its DEFINITION's; editing them here would leave the package
+ *   and the scene disagreeing about who owns the geometry (`G1`, `G13`).
+ *
+ * @param cell        The workcell being edited.
+ * @param object_name The name to resolve.
+ * @param reason      Receives the refusal; empty when the object is returned.
+ * @return The object, or null with @p reason set.
+ */
+vn::robotics::workcell::RigidObject* rigidObjectOf(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                                   vn::String& reason)
+{
+    vn::robotics::workcell::SceneObject* const object = cell.findObject(object_name);
+    if (object == nullptr) {
+        reason = vn::String(u8"no object named '") + object_name + vn::String(u8"' exists");
+        return nullptr;
+    }
+    auto* const rigid = dynamic_cast<vn::robotics::workcell::RigidObject*>(object);
+    if (rigid == nullptr) {
+        reason = vn::String(u8"'") + object_name +
+                 vn::String(u8"' is not a rigid object; a device's link bodies are edited in its definition");
+        return nullptr;
+    }
+    return rigid;
+}
+
+} // namespace
 
 EditResult addRigidObject(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn::robotics::workcell::RigidObject> object,
                           vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
@@ -41,7 +78,7 @@ RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::Str
     auto object = std::make_unique<vn::robotics::workcell::RigidObject>(object_name);
     vn::robotics::workcell::Visual visual;
     visual.setShape(mesh);
-    object->body().setVisuals({ visual });
+    object->setVisuals({ visual });
     return { std::move(object), {} };
 }
 
@@ -119,6 +156,38 @@ EditResult applyHome(vn::robotics::workcell::MotionDevice& device, vn::robotics:
         return { false, false, vn::String(u8"the device has no home configuration") };
     }
     return applyQ(device, home, state);
+}
+
+EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                              const CollisionSpec& spec)
+{
+    vn::String                      reason;
+    vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
+    if (rigid == nullptr) {
+        return { false, false, std::move(reason) };
+    }
+
+    // The body rule is the kit's one (`addCollisionBody`): this function only decides which body of this WORKCELL it is.
+    if (vn::String refused = addCollisionBody(*rigid, spec); !refused.empty()) {
+        return { false, false, std::move(refused) };
+    }
+    return { true, true, {} };
+}
+
+EditResult removeObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                 std::size_t collision_index)
+{
+    vn::String                      reason;
+    vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
+    if (rigid == nullptr) {
+        return { false, false, std::move(reason) };
+    }
+
+    if (vn::String refused = removeCollisionBody(*rigid, collision_index); !refused.empty()) {
+        return { false, false,
+                 vn::String(u8"object '") + object_name + vn::String(u8"' ") + std::move(refused) };
+    }
+    return { true, true, {} };
 }
 
 } // namespace robotstudio::kit

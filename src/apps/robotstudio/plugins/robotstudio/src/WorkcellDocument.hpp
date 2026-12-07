@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -140,6 +141,39 @@ class WorkcellDocument final : public RoboticsDocument {
             }
         }
         return { false, false, vn::String(u8"the device is not part of this workcell") };
+    }
+
+    /**
+     * @brief Appends one collision body to a rigid object of this scene, committing one content change.
+     *
+     * @details
+     * - The owner is a SCENE OBJECT name; a device is refused by the kit, because its link bodies belong to its
+     *   definition (`2.33`). A body changes no frame, so this is a content edit - the state still fits the tree - and the
+     *   commit is one (`2.19`).
+     *
+     * @param owner The rigid object that receives the body.
+     * @param spec  The primitive and its placement in the object's base frame.
+     * @return The kit's answer; a change commits once.
+     */
+    [[nodiscard]] kit::EditResult addCollision(const vn::String& owner, const kit::CollisionSpec& spec) override
+    {
+        return applyContentEdit([this, &owner, &spec](vn::robotics::workcell::Workcell& cell) {
+            return kit::addObjectCollision(cell, owner, spec);
+        });
+    }
+
+    /**
+     * @brief Removes one collision body from a rigid object of this scene, committing one content change.
+     *
+     * @param owner           The rigid object that loses the body.
+     * @param collision_index The body's index in the object's collision list.
+     * @return The kit's answer; a change commits once.
+     */
+    [[nodiscard]] kit::EditResult removeCollision(const vn::String& owner, std::size_t collision_index) override
+    {
+        return applyContentEdit([this, &owner, collision_index](vn::robotics::workcell::Workcell& cell) {
+            return kit::removeObjectCollision(cell, owner, collision_index);
+        });
     }
 
     /**

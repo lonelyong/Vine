@@ -348,6 +348,9 @@
     只记录 `m_clientWidget` 与焦点代理，不做布局；`setClientWidget()` 末尾改为调用它，两者共用一份记录。
   - `DockingPaneTabbedContainer::replaceClientWidget(pane, widget)`：public，按下标替换栈里的那一页；
     旧页**不删除**（由换出者决定），新页占同一位置，Tab 顺序不变。
+  - `clientWidget()` / `isClosable()` 改为头文件内联（头文件声明处定义，`.cpp` 不再重复）：两者都只读一个
+    成员，而消费方（GUI 测试）只链接 `vnAppfwd.dll`——本库以静态库编进那个 DLL，符号不导出，内联后
+    “窗格把内容记在哪里 / 是否可关闭”就不必再依赖导出符号。
 - 用例：`GuiTest.DockPanel_ContentCanBeReplacedAfterRegistration`（Tab 成员换内容，断言页的
   parent 是 `QStackedWidget`；修复前 parent 是窗格容器，用例失败）。
 - 未改：宿主侧 `setContent()` 的归属约定不变（窗格拥有它显示的控件）。

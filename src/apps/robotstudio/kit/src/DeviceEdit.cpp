@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include <vine/Color.hpp>
@@ -10,11 +11,17 @@
 #include <vine/math/Isometry3.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/math/Vector3.hpp>
+#include <vine/models/Box.hpp>
 #include <vine/models/ColorMaterial.hpp>
+#include <vine/models/Cylinder.hpp>
+#include <vine/models/Sphere.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
+#include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
+
+#include "CollisionBuild.hpp"
 
 namespace robotstudio::kit
 {
@@ -33,33 +40,9 @@ DefinitionEdit refuse(vn::String reason)
     return { nullptr, false, std::move(reason) };
 }
 
-/// The conversion between the UI's degrees and the model's radians.
-constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
-
-/// The tolerance used to compare two poses (millimetres and unit quaternions).
-constexpr double kPoseEpsilon = 1.0e-9;
-
-/**
- * @brief Whether one limit pair is finite; a pair may be unbounded (`lower >= upper`).
- *
- * @param value The value to check.
- * @return true when the value is neither infinite nor NaN.
- */
-bool isFinite(double value)
-{
-    return std::isfinite(value);
-}
-
-/**
- * @brief Whether every component of a vector is finite.
- *
- * @param value The vector to check.
- * @return true when no component is infinite or NaN.
- */
-bool isFinite(const vn::math::Vec3d& value)
-{
-    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-}
+/// The conversion between the UI's degrees and the model's radians, the pose tolerance and the finiteness checks are
+/// the shared private half of a body edit (`CollisionBuild.hpp`): a joint and a collision body read one set of them.
+using detail::isFinite;
 
 /**
  * @brief Maps a link's joint kind to the frame type the model stores.
@@ -125,7 +108,7 @@ const vn::robotics::workcell::Link* firstVisualUser(const vn::robotics::workcell
         if (link == nullptr) {
             continue;
         }
-        for (const vn::robotics::workcell::Visual& visual : link->body().visuals()) {
+        for (const vn::robotics::workcell::Visual& visual : link->visuals()) {
             if (visualReferences(visual, material, name)) {
                 return link.get();
             }
@@ -351,7 +334,7 @@ class Draft {
             if (link == nullptr) {
                 continue;
             }
-            for (vn::robotics::workcell::Visual& visual : link->body().visuals()) {
+            for (vn::robotics::workcell::Visual& visual : link->visuals()) {
                 if (!visualReferences(visual, previous, previous_name)) {
                     continue;
                 }
@@ -452,39 +435,9 @@ class Draft {
  */
 vn::math::Isometry3d poseOf(const JointSpec& spec)
 {
-    vn::math::Isometry3d pose;
-    pose.preRotate(vn::math::Vec3d::unitX(), spec.rotation.x * kDegToRad);
-    pose.preRotate(vn::math::Vec3d::unitY(), spec.rotation.y * kDegToRad);
-    pose.preRotate(vn::math::Vec3d::unitZ(), spec.rotation.z * kDegToRad);
-    pose.translation = vn::math::Point3d(spec.offset.x, spec.offset.y, spec.offset.z);
-    return pose;
+    return detail::poseTransform(spec.offset, spec.rotation);
 }
 
-/**
- * @brief Decomposes a joint's fixed transform into its extrinsic-XYZ rotation, in degrees.
- *
- * @details
- * - `R = Rz * Ry * Rx` (the UI's X / Y / Z fields, applied X first), so the matrix's first column gives `Ry` and the
- *   first two columns give `Rx` / `Rz`. When `cos(Ry)` vanishes the two rotations are not separable; the answer keeps
- *   `Rz` at zero and states the same rotation (`G4`).
- *
- * @param pose The transform to decompose.
- * @return The rotation as X / Y / Z degrees.
- */
-vn::math::Vec3d rotationOf(const vn::math::Isometry3d& pose)
-{
-    const vn::math::Vec3d first  = pose.axisX();
-    const vn::math::Vec3d second = pose.axisY();
-    const vn::math::Vec3d third  = pose.axisZ();
-
-    const double cos_y = std::sqrt(first.x * first.x + first.y * first.y);
-    if (cos_y > kPoseEpsilon) {
-        return { std::atan2(second.z, third.z) / kDegToRad, std::atan2(-first.z, cos_y) / kDegToRad,
-                 std::atan2(first.y, first.x) / kDegToRad };
-    }
-    return { std::atan2(-third.y, second.y) / kDegToRad, (first.z < 0.0 ? 1.5707963267948966 : -1.5707963267948966) / kDegToRad,
-             0.0 };
-}
 
 /**
  * @brief Whether two transforms state the same pose.
@@ -495,8 +448,10 @@ vn::math::Vec3d rotationOf(const vn::math::Isometry3d& pose)
  */
 bool samePose(const vn::math::Isometry3d& left, const vn::math::Isometry3d& right)
 {
-    return left.translation.isEqual(right.translation, kPoseEpsilon) && left.axisX().isEqual(right.axisX(), kPoseEpsilon) &&
-           left.axisY().isEqual(right.axisY(), kPoseEpsilon) && left.axisZ().isEqual(right.axisZ(), kPoseEpsilon);
+    return left.translation.isEqual(right.translation, detail::kPoseEpsilon) &&
+           left.axisX().isEqual(right.axisX(), detail::kPoseEpsilon) &&
+           left.axisY().isEqual(right.axisY(), detail::kPoseEpsilon) &&
+           left.axisZ().isEqual(right.axisZ(), detail::kPoseEpsilon);
 }
 
 JointSpec jointSpec(const vn::robotics::workcell::Joint& joint)
@@ -510,7 +465,7 @@ JointSpec jointSpec(const vn::robotics::workcell::Joint& joint)
     }
     const vn::math::Isometry3d pose = joint.fixedTransform();
     spec.offset   = { pose.translation.x, pose.translation.y, pose.translation.z };
-    spec.rotation = rotationOf(pose);
+    spec.rotation = detail::rotationOfPose(pose);
     return spec;
 }
 
@@ -549,8 +504,8 @@ DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::
     bool changed = !samePose(current_pose, new_pose);
     if (dofs.size() == 1) {
         const vn::robotics::kinematics::DofInfo& old = joint->dofInfos().front();
-        changed = changed || !old.axis.isEqual(dofs.front().axis, kPoseEpsilon) || old.lower != dofs.front().lower ||
-                  old.upper != dofs.front().upper;
+        changed = changed || !old.axis.isEqual(dofs.front().axis, detail::kPoseEpsilon) ||
+                  old.lower != dofs.front().lower || old.upper != dofs.front().upper;
     }
     if (!changed) {
         return draft.unchanged();
@@ -730,7 +685,7 @@ std::size_t materialUseCount(const vn::robotics::workcell::Device& device, const
         if (link == nullptr) {
             continue;
         }
-        for (const vn::robotics::workcell::Visual& visual : link->body().visuals()) {
+        for (const vn::robotics::workcell::Visual& visual : link->visuals()) {
             if (visualReferences(visual, material, name)) {
                 ++count;
             }
@@ -752,7 +707,7 @@ DefinitionEdit assignVisualMaterial(const vn::robotics::workcell::Device& device
         return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
     }
 
-    std::vector<vn::robotics::workcell::Visual>& visuals = link->body().visuals();
+    std::vector<vn::robotics::workcell::Visual>& visuals = link->visuals();
     if (visual_index >= visuals.size()) {
         return refuse(vn::String(u8"link '") + link_name + vn::String(u8"' has no visual at index ") +
                       vn::String::number(static_cast<long long>(visual_index)));
@@ -776,6 +731,38 @@ DefinitionEdit assignVisualMaterial(const vn::robotics::workcell::Device& device
 
     visual.setMaterialName(entry->name);
     visual.setMaterial(entry->material);
+    return draft.take();
+}
+
+DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                                const CollisionSpec& spec)
+{
+    Draft draft(device);
+    vn::robotics::workcell::Link* const link = draft.link(link_name);
+    if (link == nullptr) {
+        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
+    }
+
+    // The body rule is the kit's one (`addCollisionBody`): this function only decides which DEFINITION the edited body
+    // is installed through.
+    if (vn::String reason = addCollisionBody(*link, spec); !reason.empty()) {
+        return refuse(std::move(reason));
+    }
+    return draft.take();
+}
+
+DefinitionEdit removeLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                                   std::size_t collision_index)
+{
+    Draft draft(device);
+    vn::robotics::workcell::Link* const link = draft.link(link_name);
+    if (link == nullptr) {
+        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
+    }
+
+    if (vn::String reason = removeCollisionBody(*link, collision_index); !reason.empty()) {
+        return refuse(vn::String(u8"link '") + link_name + vn::String(u8"' ") + std::move(reason));
+    }
     return draft.take();
 }
 

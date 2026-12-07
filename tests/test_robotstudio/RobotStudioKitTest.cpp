@@ -11,6 +11,7 @@
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
+#include <vine/models/Box.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/PhongMaterial.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
@@ -71,7 +72,7 @@ std::unique_ptr<vn::robotics::workcell::MotionDevice> deviceWithMaterials()
     vn::robotics::workcell::Visual visual;
     visual.setMaterial(red);
     visual.setMaterialName(vn::String(u8"red"));
-    base->body().visuals().push_back(visual);
+    base->visuals().push_back(visual);
     data->links.push_back(std::move(base));
 
     auto device = std::make_unique<vn::robotics::workcell::MotionDevice>(vn::String(u8"material_device"));
@@ -436,6 +437,129 @@ TEST(RobotStudioKitTest, RemovingALinkTakesItsJointAndRefusesTheBaseAndAParent)
     EXPECT_TRUE(vn::String(u8"joint_a") == device->joints().front()->name());
 }
 
+TEST(RobotStudioKitTest, ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedByIndex)
+{
+    auto device = newRobot(vn::String(u8"robot"));
+
+    auto box = robotstudio::kit::addLinkCollision(
+      *device, vn::String(u8"base"),
+      { .shape    = robotstudio::kit::CollisionShape::Box,
+        .size     = vn::math::Vec3d(120.0, 60.0, 30.0),
+        .offset   = vn::math::Vec3d(5.0, 0.0, -2.0),
+        .rotation = vn::math::Vec3d(0.0, 90.0, 0.0) });
+    ASSERT_NE(nullptr, box.definition.get()) << box.reason.as_std_str();
+    EXPECT_TRUE(box.changed);
+    ASSERT_FALSE(device->links().empty());
+    EXPECT_EQ(0u, device->links().front()->collisions().size())
+      << "the edit produces a new definition; the live one is untouched";
+
+    device->init(std::move(box.definition));
+    ASSERT_EQ(1u, device->links().front()->collisions().size());
+    const vn::robotics::workcell::Collision& collision = device->links().front()->collisions().front();
+    ASSERT_NE(nullptr, collision.shape().get());
+    EXPECT_EQ(vn::models::ShapeType::Box, collision.shape()->shapeType());
+
+    const auto spec = robotstudio::kit::collisionSpec(collision);
+    ASSERT_TRUE(spec.has_value()) << "the read half states the body the create wrote";
+    EXPECT_EQ(robotstudio::kit::CollisionShape::Box, spec->shape);
+    EXPECT_NEAR(120.0, spec->size.x, 1.0e-6);
+    EXPECT_NEAR(60.0, spec->size.y, 1.0e-6);
+    EXPECT_NEAR(30.0, spec->size.z, 1.0e-6);
+    EXPECT_NEAR(5.0, spec->offset.x, 1.0e-6);
+    EXPECT_NEAR(-2.0, spec->offset.z, 1.0e-6);
+    EXPECT_NEAR(90.0, spec->rotation.y, 1.0e-6) << "the placement is the joint form's extrinsic-XYZ convention";
+
+    auto cylinder = robotstudio::kit::addLinkCollision(
+      *device, vn::String(u8"base"),
+      { .shape = robotstudio::kit::CollisionShape::Cylinder, .size = vn::math::Vec3d(30.0, 200.0, 0.0) });
+    ASSERT_NE(nullptr, cylinder.definition.get()) << cylinder.reason.as_std_str();
+    device->init(std::move(cylinder.definition));
+
+    auto sphere = robotstudio::kit::addLinkCollision(
+      *device, vn::String(u8"base"),
+      { .shape = robotstudio::kit::CollisionShape::Sphere, .size = vn::math::Vec3d(25.0, 0.0, 0.0) });
+    ASSERT_NE(nullptr, sphere.definition.get()) << sphere.reason.as_std_str();
+    device->init(std::move(sphere.definition));
+    ASSERT_EQ(3u, device->links().front()->collisions().size());
+    EXPECT_EQ(vn::models::ShapeType::Cylinder, device->links().front()->collisions()[1].shape()->shapeType());
+    EXPECT_EQ(vn::models::ShapeType::Sphere, device->links().front()->collisions()[2].shape()->shapeType());
+
+    // A refusal answers its sentence and leaves the live definition as it was.
+    const auto unknown = robotstudio::kit::addLinkCollision(*device, vn::String(u8"nope"),
+                                                            { .size = vn::math::Vec3d(10.0, 10.0, 10.0) });
+    EXPECT_EQ(nullptr, unknown.definition.get());
+    EXPECT_FALSE(unknown.reason.empty());
+
+    const auto flat = robotstudio::kit::addLinkCollision(
+      *device, vn::String(u8"base"),
+      { .shape = robotstudio::kit::CollisionShape::Box, .size = vn::math::Vec3d(10.0, 0.0, 10.0) });
+    EXPECT_EQ(nullptr, flat.definition.get()) << "a dimension the shape reads must be positive";
+    EXPECT_FALSE(flat.reason.empty());
+
+    const auto out_of_range = robotstudio::kit::removeLinkCollision(*device, vn::String(u8"base"), 7);
+    EXPECT_EQ(nullptr, out_of_range.definition.get());
+    EXPECT_FALSE(out_of_range.reason.empty());
+    EXPECT_EQ(3u, device->links().front()->collisions().size());
+
+    // Removal addresses the panel's row: the middle body leaves, the others stay in order.
+    auto removed = robotstudio::kit::removeLinkCollision(*device, vn::String(u8"base"), 1);
+    ASSERT_NE(nullptr, removed.definition.get()) << removed.reason.as_std_str();
+    EXPECT_TRUE(removed.changed);
+    device->init(std::move(removed.definition));
+    const auto& bodies = device->links().front()->collisions();
+    ASSERT_EQ(2u, bodies.size());
+    EXPECT_EQ(vn::models::ShapeType::Box, bodies[0].shape()->shapeType());
+    EXPECT_EQ(vn::models::ShapeType::Sphere, bodies[1].shape()->shapeType());
+}
+
+TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefused)
+{
+    auto cell = std::make_shared<vn::robotics::workcell::Workcell>();
+    cell->setName(vn::String(u8"cell"));
+
+    auto part = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"));
+    vn::robotics::workcell::Visual visual;
+    visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
+    part->visuals().push_back(visual);
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(part)).ok);
+
+    const auto added = robotstudio::kit::addObjectCollision(
+      *cell, vn::String(u8"part"),
+      { .shape = robotstudio::kit::CollisionShape::Cylinder, .size = vn::math::Vec3d(20.0, 100.0, 0.0) });
+    ASSERT_TRUE(added.ok) << added.reason.as_std_str();
+    EXPECT_TRUE(added.changed);
+
+    auto* object = dynamic_cast<vn::robotics::workcell::RigidObject*>(cell->findObject(vn::String(u8"part")));
+    ASSERT_NE(nullptr, object);
+    ASSERT_EQ(1u, object->collisions().size());
+    EXPECT_EQ(vn::models::ShapeType::Cylinder, object->collisions().front().shape()->shapeType());
+
+    // A device is a scene object, but its links' bodies are its definition's: the scene verb refuses it.
+    const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    ASSERT_NE(nullptr, kind);
+    std::unique_ptr<vn::robotics::workcell::Device> device = kind->create(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, device.get());
+    ASSERT_NE(nullptr, cell->addObject(std::move(device)));
+
+    const auto refused = robotstudio::kit::addObjectCollision(
+      *cell, vn::String(u8"robot"), { .size = vn::math::Vec3d(10.0, 10.0, 10.0) });
+    EXPECT_FALSE(refused.ok);
+    EXPECT_FALSE(refused.reason.empty());
+
+    const auto unknown =
+      robotstudio::kit::addObjectCollision(*cell, vn::String(u8"nope"), { .size = vn::math::Vec3d(10.0, 10.0, 10.0) });
+    EXPECT_FALSE(unknown.ok);
+
+    // Removal addresses the index a surface lists.
+    const auto removed = robotstudio::kit::removeObjectCollision(*cell, vn::String(u8"part"), 0);
+    EXPECT_TRUE(removed.ok);
+    EXPECT_TRUE(removed.changed);
+    EXPECT_TRUE(object->collisions().empty());
+
+    const auto out_of_range = robotstudio::kit::removeObjectCollision(*cell, vn::String(u8"part"), 3);
+    EXPECT_FALSE(out_of_range.ok);
+}
+
 TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)
 {
     auto device = newRobot(vn::String(u8"robot"));
@@ -702,7 +826,7 @@ TEST(RobotStudioKitTest, RecolouringReplacesTheSharedMaterialAndRebindsItsVisual
 
     // The visual follows the replacement: it draws with the new object and keeps the name that identifies the entry.
     ASSERT_FALSE(recoloured.definition->links.empty());
-    const auto& visual = recoloured.definition->links.front()->body().visuals().front();
+    const auto& visual = recoloured.definition->links.front()->visuals().front();
     EXPECT_EQ(entry, visual.material().get());
     EXPECT_TRUE(vn::String(u8"red") == visual.materialName());
 
@@ -761,8 +885,8 @@ TEST(RobotStudioKitTest, AVisualMaterialAssignmentRebindsOnlyThatVisual)
     vn::robotics::workcell::Visual second;
     second.setMaterial(spare);
     second.setMaterialName(vn::String(u8"spare"));
-    base->body().visuals().push_back(first);
-    base->body().visuals().push_back(second);
+    base->visuals().push_back(first);
+    base->visuals().push_back(second);
     data->links.push_back(std::move(base));
 
     vn::robotics::workcell::MotionDevice device(vn::String(u8"two_visuals"));
@@ -773,7 +897,7 @@ TEST(RobotStudioKitTest, AVisualMaterialAssignmentRebindsOnlyThatVisual)
     EXPECT_TRUE(edited.changed);
 
     ASSERT_FALSE(edited.definition->links.empty());
-    const auto& visuals = edited.definition->links.front()->body().visuals();
+    const auto& visuals = edited.definition->links.front()->visuals();
     ASSERT_EQ(2u, visuals.size());
     EXPECT_TRUE(vn::String(u8"spare") == visuals[0].materialName());
     EXPECT_EQ(spare.get(), visuals[0].material().get()) << "the visual resolves the entry it names";
@@ -781,7 +905,7 @@ TEST(RobotStudioKitTest, AVisualMaterialAssignmentRebindsOnlyThatVisual)
     EXPECT_EQ(spare.get(), visuals[1].material().get());
 
     ASSERT_FALSE(device.links().empty());
-    const auto& live = device.links().front()->body().visuals().front();
+    const auto& live = device.links().front()->visuals().front();
     EXPECT_TRUE(vn::String(u8"red") == live.materialName()) << "the live definition is untouched";
     EXPECT_EQ(red.get(), live.material().get());
 }
@@ -865,7 +989,7 @@ TEST(RobotStudioKitTest, AVisualThatNamesAMaterialWithoutResolvingItIsRepaired)
     auto base = std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base"));
     vn::robotics::workcell::Visual unnamed_object;
     unnamed_object.setMaterialName(vn::String(u8"grey"));
-    base->body().visuals().push_back(unnamed_object);
+    base->visuals().push_back(unnamed_object);
     data->links.push_back(std::move(base));
 
     vn::robotics::workcell::MotionDevice device(vn::String(u8"name_only"));
@@ -874,7 +998,7 @@ TEST(RobotStudioKitTest, AVisualThatNamesAMaterialWithoutResolvingItIsRepaired)
     const auto repaired = robotstudio::kit::assignVisualMaterial(device, vn::String(u8"base"), 0, vn::String(u8"grey"));
     ASSERT_NE(nullptr, repaired.definition.get()) << repaired.reason.as_std_str();
     EXPECT_TRUE(repaired.changed) << "a name without its object is not the settled binding";
-    const auto& visual = repaired.definition->links.front()->body().visuals().front();
+    const auto& visual = repaired.definition->links.front()->visuals().front();
     EXPECT_TRUE(vn::String(u8"grey") == visual.materialName());
     EXPECT_EQ(grey.get(), visual.material().get());
 }

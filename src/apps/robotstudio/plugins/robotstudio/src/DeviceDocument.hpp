@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -140,6 +141,54 @@ class DeviceDocument final : public RoboticsDocument {
             poseChanged.trigger(*this);
         }
         return result;
+    }
+
+    /**
+     * @brief Appends one collision body to a LINK of this document's definition and installs the result.
+     *
+     * @details
+     * - A link's body is part of the definition, so the edit is `kit::addLinkCollision()` and then the one install path:
+     *   a complete new definition replaces the live one and the document announces one content change (`2.16`, `2.33`).
+     *
+     * @param owner The link that receives the body; unknown names are refused by the kit.
+     * @param spec  The primitive and its placement in the link's base frame.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult addCollision(const vn::String& owner, const kit::CollisionSpec& spec) override
+    {
+        if (device_ == nullptr) {
+            return { false, false, vn::String(u8"the document has no device definition to edit") };
+        }
+        kit::DefinitionEdit edit = kit::addLinkCollision(*device_, owner, spec);
+        if (edit.definition == nullptr) {
+            return { false, false, std::move(edit.reason) };
+        }
+        if (!edit.changed) {
+            return { true, false, {} };
+        }
+        return installDefinition(std::move(edit.definition));
+    }
+
+    /**
+     * @brief Removes one collision body from a LINK of this document's definition and installs the result.
+     *
+     * @param owner           The link that loses the body.
+     * @param collision_index The body's index in the link's collision list.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult removeCollision(const vn::String& owner, std::size_t collision_index) override
+    {
+        if (device_ == nullptr) {
+            return { false, false, vn::String(u8"the document has no device definition to edit") };
+        }
+        kit::DefinitionEdit edit = kit::removeLinkCollision(*device_, owner, collision_index);
+        if (edit.definition == nullptr) {
+            return { false, false, std::move(edit.reason) };
+        }
+        if (!edit.changed) {
+            return { true, false, {} };
+        }
+        return installDefinition(std::move(edit.definition));
     }
 
     /**

@@ -361,7 +361,7 @@ TEST(DeviceIOTest, LoadXmlFromFolder)
     EXPECT_DOUBLE_EQ(r->upperBounds()[1], 2.0);
 
     // The base link visual / collision load from the folder.
-    const auto& body = r->links().front()->body();
+    const auto& body = *r->links().front();
     ASSERT_EQ(body.visuals().size(), 1u);
     ASSERT_NE(body.visuals()[0].shape(), nullptr);
     EXPECT_EQ(body.visuals()[0].shape()->shapeType(), vn::models::ShapeType::Box);
@@ -385,8 +385,8 @@ TEST(DeviceIOTest, LoadXmlFromFolderWithMesh)
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
     ASSERT_NE(r, nullptr);
-    ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
-    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->body().visuals()[0].shape().get());
+    ASSERT_EQ(r->baseLink()->visuals().size(), 1u);
+    const auto* const m = dynamic_cast<const vn::models::TriangleMesh*>(r->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(m, nullptr);
     EXPECT_EQ(m->vertexCount(), 3u);
     EXPECT_EQ(m->triangleCount(), 1u);
@@ -418,7 +418,7 @@ TEST(DeviceIOTest, ADamagedTreeCacheIsIgnoredAndAValidOneIsRestored)
         if (device == nullptr) {
             return std::nullopt;
         }
-        const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(device->baseLink()->body().visuals()[0].shape().get());
+        const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(device->baseLink()->visuals()[0].shape().get());
         if (mesh == nullptr) {
             return std::nullopt;
         }
@@ -483,9 +483,9 @@ TEST(DeviceIOTest, MaterialLibraryRoundTrip)
     EXPECT_FLOAT_EQ(lib_color->color().r, 1.0f);
 
     // The base-link visual references the library material by name.
-    ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
-    EXPECT_EQ(r->baseLink()->body().visuals()[0].materialName(), u8"orange");
-    const auto* const vis_color = dynamic_cast<const vn::models::ColorMaterial*>(r->baseLink()->body().visuals()[0].material().get());
+    ASSERT_EQ(r->baseLink()->visuals().size(), 1u);
+    EXPECT_EQ(r->baseLink()->visuals()[0].materialName(), u8"orange");
+    const auto* const vis_color = dynamic_cast<const vn::models::ColorMaterial*>(r->baseLink()->visuals()[0].material().get());
     ASSERT_NE(vis_color, nullptr);
     EXPECT_FLOAT_EQ(vis_color->color().r, 1.0f);
     EXPECT_FLOAT_EQ(vis_color->color().b, 0.0f);
@@ -499,8 +499,8 @@ TEST(DeviceIOTest, MaterialLibraryRoundTrip)
     ASSERT_NE(rr, nullptr);
     ASSERT_EQ(rr->data()->materials.size(), 1u);
     EXPECT_EQ(rr->data()->materials[0].name, u8"orange");
-    ASSERT_EQ(rr->baseLink()->body().visuals().size(), 1u);
-    EXPECT_EQ(rr->baseLink()->body().visuals()[0].materialName(), u8"orange");
+    ASSERT_EQ(rr->baseLink()->visuals().size(), 1u);
+    EXPECT_EQ(rr->baseLink()->visuals()[0].materialName(), u8"orange");
 }
 
 TEST(DeviceIOTest, MissingLinksThrows)
@@ -533,7 +533,7 @@ TEST(DeviceIOTest, LoadsCommittedPackage)
     std::size_t vertices  = 0;
     std::size_t triangles = 0;
     for (auto* const link : dev->links()) {
-        for (const auto& visual : link->body().visuals()) {
+        for (const auto& visual : link->visuals()) {
             const auto* const mesh = dynamic_cast<const vn::models::Mesh*>(visual.shape().get());
             if (mesh != nullptr) {
                 ++meshes;
@@ -541,7 +541,7 @@ TEST(DeviceIOTest, LoadsCommittedPackage)
                 triangles += static_cast<const vn::models::TriangleMesh*>(mesh)->triangleCount();
             }
         }
-        for (const auto& collision : link->body().collisions()) {
+        for (const auto& collision : link->collisions()) {
             const auto* const mesh = dynamic_cast<const vn::models::Mesh*>(collision.shape().get());
             if (mesh != nullptr) {
                 ++meshes;
@@ -607,8 +607,8 @@ TEST(DeviceIOTest, MetreFileLoadsInMillimetresAndWritesTheUnitItStates)
     EXPECT_DOUBLE_EQ(joint_tf.translation.z, 300.0);
     const auto dof_origin = r->joints()[0]->dofInfos()[0].origin;
     EXPECT_DOUBLE_EQ(dof_origin.translation.x, 10.0);
-    ASSERT_EQ(r->baseLink()->body().visuals().size(), 1u);
-    const auto& visual = r->baseLink()->body().visuals()[0];
+    ASSERT_EQ(r->baseLink()->visuals().size(), 1u);
+    const auto& visual = r->baseLink()->visuals()[0];
     EXPECT_DOUBLE_EQ(visual.tf().translation.x, 1.0);
     const auto* const box = vn::obj_cast<vn::models::Box>(visual.shape().get());
     ASSERT_NE(box, nullptr);
@@ -638,7 +638,7 @@ TEST(DeviceIOTest, MetreFileLoadsInMillimetresAndWritesTheUnitItStates)
     ASSERT_NE(from_metres, nullptr);
     EXPECT_DOUBLE_EQ(from_metres->joints()[0]->fixedTransform().translation.x, 100.0);
     EXPECT_DOUBLE_EQ(from_metres->joints()[0]->fixedTransform().translation.z, 300.0);
-    const auto* const reloaded_box = vn::obj_cast<vn::models::Box>(from_metres->baseLink()->body().visuals()[0].shape().get());
+    const auto* const reloaded_box = vn::obj_cast<vn::models::Box>(from_metres->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(reloaded_box, nullptr);
     EXPECT_FLOAT_EQ(reloaded_box->width(), 200.0f);
 }
@@ -655,7 +655,7 @@ TEST(DeviceIOTest, MetreMeshFollowsTheUnitOnLoadAndExport)
     DeviceIO io;
     auto     loaded = io.loadXml(file);
     ASSERT_NE(loaded, nullptr);
-    const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(loaded->baseLink()->body().visuals()[0].shape().get());
+    const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(loaded->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(mesh, nullptr);
     ASSERT_EQ(mesh->positions().size(), 3u);
     EXPECT_FLOAT_EQ(mesh->positions()[0].x, 1000.0f);
@@ -672,7 +672,7 @@ TEST(DeviceIOTest, MetreMeshFollowsTheUnitOnLoadAndExport)
 
     auto back = io.loadPkg(package);
     ASSERT_NE(back, nullptr);
-    const auto* const round_tripped = dynamic_cast<const vn::models::TriangleMesh*>(back->baseLink()->body().visuals()[0].shape().get());
+    const auto* const round_tripped = dynamic_cast<const vn::models::TriangleMesh*>(back->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(round_tripped, nullptr);
     ASSERT_EQ(round_tripped->positions().size(), 3u);
     EXPECT_NEAR(round_tripped->positions()[0].x, 1000.0f, 1e-2f);

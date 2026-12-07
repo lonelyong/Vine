@@ -244,8 +244,8 @@ inline void LinkListPanel::rebuild()
         link_rows[node.link_index] =
           addRow(parent_row, productText(link.name()),
                  productText(vn::appfw::translate(u8"robotstudio", u8"Link")),
-                 QString::number(static_cast<qulonglong>(link.body().visuals().size())),
-                 QString::number(static_cast<qulonglong>(link.body().collisions().size())), node.link_index);
+                 QString::number(static_cast<qulonglong>(link.visuals().size())),
+                 QString::number(static_cast<qulonglong>(link.collisions().size())), node.link_index);
     }
 
     const kit::DeviceSummary summary = kit::deviceSummary(*device);

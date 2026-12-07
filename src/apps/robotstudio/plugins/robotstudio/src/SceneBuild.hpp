@@ -10,7 +10,7 @@
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
-#include <vine/robotics/workcell/RigidBody.hpp>
+#include <vine/robotics/workcell/IRigidBody.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 
@@ -163,7 +163,7 @@ materialFor(const vn::robotics::workcell::Visual& visual, const vn::robotics::wo
  * @param material_cache One conversion's material cache.
  * @return How many geometry leaves were added.
  */
-inline std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::workcell::RigidBody& body,
+inline std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::workcell::IRigidBody& body,
                               const vn::robotics::workcell::Device* device, std::uint32_t object_index,
                               std::uint32_t link_index, SceneBuild& build,
                               std::unordered_map<const vn::models::Material*, vn::intrusive_ptr<vn::graphics::Material>>& material_cache)
@@ -302,7 +302,7 @@ inline SceneBuild sceneFromSource(const SceneSource& source)
                   .frame     = link->baseFrame(),
                   .reference = object->baseFrame(),
                 });
-                (void)detail::addVisuals(*link_node, link->body(), device, object_index,
+                (void)detail::addVisuals(*link_node, *link, device, object_index,
                                          static_cast<std::uint32_t>(link_index), build, material_cache);
                 // ALWAYS attach the node: `posables` already names it, and a link whose visuals cannot be converted
                 // (or a brand-new link with no geometry yet) must keep the node alive for `reposeScene`. Dropping
@@ -313,7 +313,7 @@ inline SceneBuild sceneFromSource(const SceneSource& source)
         }
 
         if (const auto* rigid = dynamic_cast<const vn::robotics::workcell::RigidObject*>(object)) {
-            (void)detail::addVisuals(*group, rigid->body(), nullptr, object_index, kNoLink, build, material_cache);
+            (void)detail::addVisuals(*group, *rigid, nullptr, object_index, kNoLink, build, material_cache);
         }
     }
 

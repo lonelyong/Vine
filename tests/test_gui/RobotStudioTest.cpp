@@ -78,6 +78,7 @@
 #include "SceneObjectTreePanel.hpp"
 #include "WorkcellDocument.hpp"
 #include "commands/AddLinkCommand.hpp"
+#include "commands/AddCollisionCommand.hpp"
 #include "commands/AddMaterialCommand.hpp"
 #include "commands/AddRigidObjectCommand.hpp"
 #include "commands/AssignVisualMaterialCommand.hpp"
@@ -86,6 +87,7 @@
 #include "commands/OpenSceneCommand.hpp"
 #include "commands/ReloadRoboticsDocumentCommand.hpp"
 #include "commands/RemoveLinkCommand.hpp"
+#include "commands/RemoveCollisionCommand.hpp"
 #include "commands/RemoveMaterialCommand.hpp"
 #include "commands/RemoveObjectCommand.hpp"
 #include "commands/RenameLinkCommand.hpp"
@@ -155,7 +157,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithOnePart(const char8_t*
     auto object = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(name));
     vn::robotics::workcell::Visual visual;
     visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
-    object->body().visuals().push_back(visual);
+    object->visuals().push_back(visual);
 
     const auto added = robotstudio::kit::addRigidObject(*cell, std::move(object));
     EXPECT_TRUE(added.ok);
@@ -181,7 +183,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithMountedPart()
     auto table = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"));
     vn::robotics::workcell::Visual table_visual;
     table_visual.setShape(vn::make_intrusive<vn::models::Box>(2.0f, 2.0f, 0.2f));
-    table->body().visuals().push_back(table_visual);
+    table->visuals().push_back(table_visual);
     const auto table_added = robotstudio::kit::addRigidObject(*cell, std::move(table));
     EXPECT_TRUE(table_added.ok) << table_added.reason.as_std_str();
 
@@ -191,7 +193,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithMountedPart()
     auto part = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"));
     vn::robotics::workcell::Visual part_visual;
     part_visual.setShape(vn::make_intrusive<vn::models::Box>(0.5f, 0.5f, 0.5f));
-    part->body().visuals().push_back(part_visual);
+    part->visuals().push_back(part_visual);
     const auto part_added = robotstudio::kit::addRigidObject(*cell, std::move(part), mounted != nullptr ? mounted->baseFrame() : nullptr);
     EXPECT_TRUE(part_added.ok) << part_added.reason.as_std_str();
     return cell;
@@ -234,6 +236,8 @@ void registerDefinitionCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::RemoveLinkCommand>(vn::String(u8"remove_link"));
     (void)commands.registerCommand<robotstudio::SetJointCommand>(vn::String(u8"set_joint"));
     (void)commands.registerCommand<robotstudio::SetLinkParentCommand>(vn::String(u8"set_link_parent"));
+    (void)commands.registerCommand<robotstudio::AddCollisionCommand>(vn::String(u8"add_collision"));
+    (void)commands.registerCommand<robotstudio::RemoveCollisionCommand>(vn::String(u8"remove_collision"));
 }
 
 /// Registers the product's scene commands on the application's manager: the structure panel dispatches through it.
@@ -1014,7 +1018,7 @@ TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
     auto extra = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"extra"));
     vn::robotics::workcell::Visual extra_visual;
     extra_visual.setShape(vn::make_intrusive<vn::models::Box>(0.25f, 0.25f, 0.25f));
-    extra->body().visuals().push_back(extra_visual);
+    extra->visuals().push_back(extra_visual);
     const auto added = scene_document->applyStructureEdit(
       [&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::addRigidObject(cell, std::move(extra)); });
     ASSERT_TRUE(added.ok && added.changed) << added.reason.as_std_str();
@@ -2384,7 +2388,7 @@ TEST(RobotStudioTest, ImportingAMeshThroughTheCommandAddsOneRigidObject)
 
     auto* added = dynamic_cast<vn::robotics::workcell::RigidObject*>(document->workcell()->findObject(vn::String(u8"bracket")));
     ASSERT_NE(nullptr, added);
-    EXPECT_EQ(1u, added->body().visuals().size());
+    EXPECT_EQ(1u, added->visuals().size());
     EXPECT_EQ(document->workcell()->findObject(vn::String(u8"table")), added->parentObject());
     EXPECT_EQ(3, panel.rowCount());
     EXPECT_EQ(added, view->selectedObject()) << "the import selects what it added";
@@ -2601,7 +2605,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelAssignsAMaterialToALinkVisual)
     ASSERT_GE(info.visualRowCount(), 1) << "the fixture's links carry visuals";
     EXPECT_TRUE(info.visualEditable()) << "a device document is the definition";
 
-    const vn::String before = device->links()[2]->body().visuals().front().materialName();
+    const vn::String before = device->links()[2]->visuals().front().materialName();
     ASSERT_FALSE(before.empty());
     EXPECT_EQ(robotstudio::productText(before), info.visualRowText(0, 2));
 
@@ -2621,13 +2625,140 @@ TEST(RobotStudioTest, TheLinkInfoPanelAssignsAMaterialToALinkVisual)
     info.setVisualMaterialChoice(robotstudio::productText(target_name));
     ASSERT_TRUE(info.applyVisualMaterial());
 
-    const auto& visuals = device->links()[2]->body().visuals();
+    const auto& visuals = device->links()[2]->visuals();
     ASSERT_FALSE(visuals.empty());
     EXPECT_TRUE(target_name == visuals.front().materialName());
     EXPECT_EQ(target_object, visuals.front().material().get()) << "the visual resolves the entry it names";
     EXPECT_TRUE(document->isDirty());
     EXPECT_EQ(robotstudio::productText(target_name), info.visualRowText(0, 2))
       << "the row follows the installed definition";
+}
+
+TEST(RobotStudioTest, TheLinkInfoPanelCreatesAndRemovesCollisionBodies)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openFixtureDevice(documents, "robotstudio-collision.vdevpkg");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerDefinitionCommands(*commands);
+
+    auto* device = document->device();
+    ASSERT_GT(device->links().size(), 2u);
+    view->selectLink(device, 2);
+
+    robotstudio::LinkInfoPanel info;
+    info.follow(documents, window);
+    ASSERT_TRUE(info.collisionEditable()) << "a device document is the definition";
+
+    const int before = info.collisionRowCount();
+    info.setCollisionShape(robotstudio::kit::CollisionShape::Box);
+    info.putCollisionSize(120.0, 60.0, 30.0);
+    info.putCollisionPose(5.0, 0.0, -2.0, 0.0, 0.0, 90.0);
+    ASSERT_TRUE(info.addCollision());
+
+    EXPECT_TRUE(document->isDirty()) << "a definition edit is content";
+    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->collisions().size());
+    ASSERT_EQ(before + 1, info.collisionRowCount());
+    EXPECT_EQ(QStringLiteral("Box"), info.collisionRowText(before, 1));
+    EXPECT_EQ(QStringLiteral("120 × 60 × 30"), info.collisionRowText(before, 2));
+    EXPECT_EQ(QStringLiteral("5, 0, -2"), info.collisionRowText(before, 3));
+    EXPECT_EQ(QStringLiteral("0, 0, 90"), info.collisionRowText(before, 4));
+    EXPECT_EQ(QString::number(before + 1), info.valueText("Collisions")) << "the fact row follows the installed definition";
+
+    // The added body is the selected row, so Remove names what the user just created.
+    info.selectCollisionRow(before);
+    ASSERT_TRUE(info.removeSelectedCollision());
+    EXPECT_EQ(static_cast<std::size_t>(before), device->links()[2]->collisions().size());
+    EXPECT_EQ(before, info.collisionRowCount());
+    EXPECT_EQ(QString::number(before), info.valueText("Collisions"));
+}
+
+TEST(RobotStudioTest, TheCollisionCommandEditsBothDocumentTypes)
+{
+    // A SCENE: the same command a device uses, with the selected RIGID OBJECT as the owner.
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerDefinitionCommands(*commands);
+
+    auto* object = dynamic_cast<vn::robotics::workcell::RigidObject*>(document->workcell()->findObject(vn::String(u8"part")));
+    ASSERT_NE(nullptr, object);
+    view->selectObject(object);
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    target.view     = view;
+
+    // No owner argument: the picture's selection names the rigid object, which is the scene's vocabulary.
+    const auto added = commands->executeCommandAndWait(
+      vn::String(u8"add_collision"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"size"), vn::appfw::CommandValue(vn::math::Point3d(30.0, 30.0, 30.0)) } }),
+      target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, added.status()) << added.message().as_std_str();
+    EXPECT_TRUE(document->isDirty()) << "a scene body is content (2.19)";
+    ASSERT_EQ(1u, object->collisions().size());
+
+    const auto removed = commands->executeCommandAndWait(
+      vn::String(u8"remove_collision"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"collision"), vn::appfw::CommandValue(0) } }), target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, removed.status()) << removed.message().as_std_str();
+    EXPECT_TRUE(object->collisions().empty());
+
+    // A DEVICE is a scene object, but its link bodies belong to its definition: the scene answer refuses it with a
+    // sentence instead of editing geometry the package owns.
+    const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    ASSERT_NE(nullptr, kind);
+    std::unique_ptr<vn::robotics::workcell::Device> device = kind->create(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, device.get());
+    ASSERT_NE(nullptr, document->workcell()->addObject(std::move(device)));
+    document->commitChange();
+
+    auto* robot = document->workcell()->findObject(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, robot);
+    view->selectObject(robot);
+    const auto refused = commands->executeCommandAndWait(
+      vn::String(u8"add_collision"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"size"), vn::appfw::CommandValue(vn::math::Point3d(10.0, 10.0, 10.0)) } }),
+      target);
+    EXPECT_EQ(vn::appfw::CommandStatus::Failed, refused.status());
+    EXPECT_FALSE(refused.message().empty()) << "the refusal names what a device body is instead";
 }
 
 TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
@@ -2684,6 +2815,15 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
     info.selectVisualRow(0);
     info.setVisualMaterialChoice(robotstudio::productText(device->materials().front().name));
     EXPECT_FALSE(info.applyVisualMaterial());
+    EXPECT_FALSE(document->isDirty());
+
+    // A collision body is a definition edit like the visual assignment, so the creation form is read-only for the same
+    // reason and its Add button changes nothing.
+    EXPECT_FALSE(info.collisionEditable());
+    const auto collisions_before = device->links().front()->collisions().size();
+    info.putCollisionSize(10.0, 10.0, 10.0);
+    EXPECT_FALSE(info.addCollision());
+    EXPECT_EQ(collisions_before, device->links().front()->collisions().size());
     EXPECT_FALSE(document->isDirty());
 }
 

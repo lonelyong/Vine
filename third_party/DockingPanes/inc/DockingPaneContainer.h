@@ -134,8 +134,15 @@ class DockingPaneContainer : public DockingPaneBase {
 
     /**
      * @brief The current client-area widget.
+     *
+     * @details
+     * - Inline because it reads one member: a consumer that reaches a pane across a module boundary (the framework's
+     *   DLL carries this static library, whose symbols are not exported) can still read the recorded page.
      */
-    QWidget* clientWidget();
+    QWidget* clientWidget()
+    {
+        return (m_clientWidget);
+    }
 
     /**
      * @brief Sets the client-area widget.
@@ -175,11 +182,19 @@ class DockingPaneContainer : public DockingPaneBase {
     DockingPaneGlow* floatingGlow();
 
     /**
-     * @brief Whether the pane is closable (only controls the visibility of the title-bar close button).
+     * @brief Sets whether the pane is closable (only controls the visibility of the title-bar close button).
      * @note Does not prevent other close paths such as programmatic closePane()/removeDockPanel().
      */
     void setClosable(bool closable);
-    bool isClosable() const;
+
+    /**
+     * @brief Whether the pane is closable.
+     * @note Inline for the same reason as clientWidget(): the answer is one member.
+     */
+    bool isClosable() const
+    {
+        return (m_closable);
+    }
 
     /// Close callback: returning false vetoes the close (lets the host intercept it).
     using CloseCallback = bool (*)(DockingPaneContainer*);
