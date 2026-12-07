@@ -18,10 +18,15 @@
 #include <QWidget>
 
 #include <vine/String.hpp>
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/DockPanelToggles.hpp>
+#include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
@@ -29,6 +34,12 @@
 #include <vine/appfw/gui/RibbonTab.hpp>
 #include <robotstudio/kit/DeviceKinds.hpp>
 
+#include "DeviceDocument.hpp"
+#include "RoboticsDocumentTypes.hpp"
+#include "SceneRenderView.hpp"
+#include "WorkcellDocument.hpp"
+#include "commands/AddLinkCommand.hpp"
+#include "commands/RemoveLinkCommand.hpp"
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
 
@@ -41,6 +52,27 @@ namespace
 QList<QToolButton*> buttonsOf(guifw::RibbonGroup& group)
 {
     return group.impl<QWidget>()->findChildren<QToolButton*>();
+}
+
+/// One command button of a group, by the label it states.
+QToolButton* buttonNamed(guifw::RibbonGroup& group, const vn::String& text)
+{
+    for (QToolButton* button : buttonsOf(group)) {
+        if (button->text().toStdString() == text.as_std_str()) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+/// A document type registered and shown, as the plugin's load() sets it up.
+bool showDocumentType(vn::appfw::DocumentManager& documents, guifw::DocumentViewRegistry& views)
+{
+    robotstudio::installRobotStudioDocumentTypes(documents);
+    return views.registerView(vn::String(robotstudio::DeviceDocument::kTypeId),
+                              &robotstudio::createSceneRenderView) &&
+           views.registerView(vn::String(robotstudio::WorkcellDocument::kTypeId),
+                              &robotstudio::createSceneRenderView);
 }
 
 /// The tab the product adds, built the way the plugin builds it at load time.
@@ -117,6 +149,69 @@ TEST(RobotStudioRibbonTest, TheTwoLinkButtonsDoNotShareOneIcon)
     // Two commands state two different meanings: one file behind both would make "add" and "remove" one picture,
     // which is the copy-paste this case exists for.
     EXPECT_NE(buttons[0]->icon().pixmap(24).toImage(), buttons[1]->icon().pixmap(24).toImage());
+}
+
+TEST(RobotStudioRibbonTest, ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnAScene)
+{
+    // The buttons follow the CURRENT document (the framework asks the command's declared requirements on every
+    // currentChanged), so the documents have to be the application's manager: a local one fires no event the binding
+    // hears (2.32).
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    for (const char8_t* name : { u8"add_link", u8"remove_link" }) {
+        static_cast<void>(commands->unregisterCommand(vn::String(name)));
+    }
+    ASSERT_TRUE(commands->registerCommand<robotstudio::AddLinkCommand>(vn::String(u8"add_link")));
+    ASSERT_TRUE(commands->registerCommand<robotstudio::RemoveLinkCommand>(vn::String(u8"remove_link")));
+
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* docks = wnd->dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    guifw::DocumentViewRegistry views;
+    ASSERT_TRUE(showDocumentType(*documents, views));
+    guifw::CentralDocumentHost host(*documents, views, *docks);
+
+    auto* tab = installRobotTab(*wnd);
+    ASSERT_NE(tab, nullptr);
+    auto* link_group = tab->findGroup(u8"robotstudio.link");
+    ASSERT_NE(link_group, nullptr);
+    QToolButton* add    = buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Add link"));
+    QToolButton* remove = buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Remove link"));
+    ASSERT_NE(nullptr, add);
+    ASSERT_NE(nullptr, remove);
+
+    // A DEVICE: the chain edits are this document's commands.
+    auto* device = documents->create(vn::String(robotstudio::DeviceDocument::kTypeId));
+    ASSERT_NE(nullptr, device);
+    ASSERT_TRUE(documents->setCurrent(device));
+    EXPECT_TRUE(add->isEnabled());
+    EXPECT_TRUE(remove->isEnabled());
+
+    // A SCENE: the buttons stay, disabled, and the tooltip says which document type refused them - hiding the group
+    // would leave the user with no answer, and a surface-level type table would be a second answer to the one the
+    // command already declares (2.32, D17).
+    auto* scene = documents->create(vn::String(robotstudio::WorkcellDocument::kTypeId));
+    ASSERT_NE(nullptr, scene);
+    ASSERT_TRUE(documents->setCurrent(scene));
+    EXPECT_FALSE(add->isEnabled()) << "a device-only command is not a scene command (2.32)";
+    EXPECT_FALSE(remove->isEnabled());
+
+    const std::string tooltip = add->toolTip().toStdString();
+    EXPECT_NE(std::string::npos, tooltip.find("scene"))
+      << "the tooltip names the document type the command does not apply to: " << tooltip;
+    EXPECT_NE(std::string::npos, tooltip.find("Append a link to the device definition"))
+      << "the description stays and the reason is appended, so the button still says what it does: " << tooltip;
+
+    // Back to the device: the same buttons come back on their own, because the state is derived and not stored.
+    ASSERT_TRUE(documents->setCurrent(device));
+    EXPECT_TRUE(add->isEnabled());
+    EXPECT_TRUE(remove->isEnabled());
 }
 
 TEST(RobotStudioBackstageTest, EveryEntryOnTheNewPageCarriesAnIcon)

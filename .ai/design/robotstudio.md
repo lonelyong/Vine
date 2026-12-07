@@ -341,7 +341,10 @@ flowchart LR
   document, or replace it - and the file surface is what says so. The roles also order the pages without the product
   stating a position, so a second product's page lands beside it by rule (`G1`, `G12`).
 - **Boundary**: every entry is a command binding and carries no logic (`C8`); a page or group whose entries the
-  policy hides is not added (`2.8`). Saving has no button on either surface yet: `save_document` /
+  policy hides is not added (`2.8`). A surface also never restates WHICH DOCUMENT TYPES a command applies to: the entry
+  exists on every document, and the framework's availability disables it and appends its refusal to the tooltip
+  (`CommandRequirements::document_types`), because a per-type table or a tab split by document type is a second answer
+  to the question the declaration already owns (`D17`, `R9`). Saving has no button on either surface yet: `save_document` /
   `save_document_as` stay registered and reachable from the palette, and where a write belongs on the Backstage is
   `RS17` rather than a placement invented here.
 
@@ -433,7 +436,7 @@ flowchart LR
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
-- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.view` with groups `Document` (`reload_document`) and `Link` (`add_link`, `remove_link`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
+- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.view` with groups `Document` (`reload_document`) and `Link` (`add_link`, `remove_link`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command that does not apply to the current document stays on the tab and is disabled, its tooltip carrying the framework's sentence (`T40`, `2.32`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
 - **Constraints**: `C8`, `C14`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T11`.
@@ -686,7 +689,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | R6 | A pick selects the object whose visual was hit and no overlay steals the hit; `frame_selection` frames it. |
 | R7 | The structure and properties panels follow `currentChanged` and the document's `changed`, and show the selected row. |
 | R8 | The teaching panel writes a scene's state; each row states the joint's own range in the product's unit, an entry reaches a value the slider's step cannot, one gesture is one content change, a refused write is reported and the rows follow the document, and a device document - or a scene with no movable joint - shows its own sentence (2.29, 2.30, 2.31). |
-| R9 | Every command is reachable from its declared surface, and each command that needs a document or a view answers `NotApplicable` without one. |
+| R9 | Every command is reachable from its declared surface, and each command that needs a document or a view answers `NotApplicable` without one; a surface states that refusal (a disabled entry whose tooltip carries the sentence) rather than hiding the entry or filtering it by document type (2.32). |
 | R10 | The headless suite exercises the kit with no `vn::Appfw` on its link line. |
 | R11 | A failed read or save reaches the command's message with the kit's reason. |
 | R12 | The installed layout matches the build contract of 4.3, and the GUI suite drives both documents. |
@@ -830,6 +833,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | D14 | A joint row between two links in the link list (the shape the list had) | A joint row names one link twice - the joint and the link it carries - and turns a two-level chain into a three-level walk; the joint IS the edge between two links, and its type, axis, limits and value belong to the information panel (`G1`, `G12`) | `3.13` |
 | D15 | Asking the joint's axis and offset in the create form | Creation would state a placement before the link exists, and `set_joint` already states both facts with the rest of the joint (`3.14`), so the form would be a second answer to where a joint sits - the defect `2.29` removed from the panels (`G1`, `G8`) | `3.15` |
 | D16 | New, Save and Save as ribbon buttons (the shape this product shipped) | A creation or write button beside the edits mixes the document's lifetime with its content: a click no longer says whether it acts on the open document or replaces it, and the file surface already has a home ordered by role (`2.32`, `G1`, `G12`) | `2.32`, `RS17` |
+| D17 | Hiding a device-only group while another document type is current, or giving each document type its own tab | `document_types` already answers what applies and `CommandBinding` already disables the entry and appends the reason; a surface-level table drifts the first time a command accepts another type, hiding removes the only explanation the user has, and a tab per type rebuilds the device/scene boundary the one-front-end ADR merged (`G1`, `G5`, `G7`, `G11`) | `2.32` |
 
 ## 8. Tests and Acceptance
 
@@ -874,6 +878,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T37 | The link facts and the form state one joint in one unit; an interval stated backwards is stored ordered and stays bounded; an untouched component keeps the definition's exact value; a link with no joint offers no Joint page | GUI suite `TheLinkFactsAndTheLinkFormStateOneJointInOneUnit`, `TheBaseLinkShowsNoBlankJointPage`; headless kit suite `AnInvertedLimitPairIsTheSameIntervalStatedBackwards` |
 | T38 | A typed link name survives another surface's content edit while the fact row still states the definition | GUI suite `TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges` |
 | T39 | Every button on the Robot tab and every entry on the Backstage New and Open pages carries the product's own icon; the two link actions are two different pictures; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheRobotTabCarriesAnIcon`, `CreatesAndSavesNothingOnTheRibbon`, `TheTwoLinkButtonsDoNotShareOneIcon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon` |
+| T40 | A device-only command keeps its button while a scene is current: it is disabled, its tooltip carries the framework's refusal (naming the document type) under the command's description, and it comes back when the device is current again | GUI suite `RobotStudioRibbonTest.ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnAScene` |
 
 ## 9. Status and Evolution
 
@@ -1014,6 +1019,12 @@ open document can be told - reload it, add or remove a link, bring a panel back;
 its own icon set (`res/robotstudio.qrc`, `/robotstudio/icons`), one picture per command, and the GUI suite pins that
 every ribbon button and every Backstage entry carries one and that the two link actions differ; `save.svg` and
 `save_as.svg` were deleted with their last consumer. The kit ABI stays `3u`.
+
+Batch 24 is landed: the rule the ribbon already obeyed is stated and pinned (`2.32`, `D17`). Nothing in the product
+filters a surface by document type: the entry keeps its place, the framework's availability disables it and appends
+"does not apply to a \"scene\" document" to its tooltip, and the GUI suite now pins that it disables, explains itself
+and returns when the device is current again (`T40`). No product code changed - one design rule, one rejected option
+and one acceptance. The kit ABI stays `3u`.
 
 ### 9.2 Known Gaps and Backlog
 
