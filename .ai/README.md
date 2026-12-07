@@ -846,6 +846,12 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   gate evaluated. §9 lands the no-ABI batch (F5 single sample, F9 stage transition, F11 row rewrite, F4/F13 cancel
   wording, F8 `hasActiveHosts()`) and records the correction to F7/F10: the stage's introspection accessors and the
   borrowed identity views are framework vocabulary and stay; the inert scope's zero answers were the defect.
+- `robotstudio-2026-12-07-panels-review.md` — the RobotStudio teaching and link-information panels audited against
+  the reference tool (`/home/sa/vmr`): what is already right (one command write path, no cached document, the P8
+  self-rebuild rule), six P1/P2 input-layer findings (a form reseeded on every event, one joint stated in two units,
+  no exact entry and a 2 mm slider step on a long prismatic range, per-step scene rebuilds, a silent refused write,
+  wheel edits), two structural candidates (`JointSlider`, a resolved link `Subject`), the verified strengths, and a
+  three-batch plan with the eight decisions the owner must settle first.
 
 ## backlog/ — open work
 
