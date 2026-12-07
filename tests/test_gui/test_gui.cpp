@@ -4775,6 +4775,23 @@ TEST_F(GuiTest, DockPanelToggles_FollowThePanelTheyToggle)
     EXPECT_FALSE(button->isChecked());
 }
 
+// 面板的图标由面板自己给出：切换按钮显示它；没有图标的面板不会被塞一张默认图。
+TEST_F(GuiTest, DockPanelToggles_ShowThePanelIcon)
+{
+    QPixmap swatch(4, 4);
+    swatch.fill(Qt::black);
+    panelRight->setIcon(guifw::Icon(QIcon(swatch)));
+
+    guifw::RibbonGroup group;
+    group.setId(u8"test.panels.icons");
+    std::vector<guifw::DockPanel*> panels{ panelRight, panelLeft };
+    guifw::DockPanelToggles         toggles(group, panels);
+
+    ASSERT_EQ(toggles.buttons().size(), 2u);
+    EXPECT_FALSE(toggles.buttons()[0]->icon().isNull()) << "the panel's picture reaches the button that names it";
+    EXPECT_TRUE(toggles.buttons()[1]->icon().isNull()) << "a panel that states no picture gets none invented";
+}
+
 // 命令不是请求：浮动页签、折叠都不得触发 onClosing()，只有面板自己的关闭按钮才算一次请求。
 TEST_F(GuiTest, DockPanel_AFrameworkCommandIsNotACloseRequest)
 {

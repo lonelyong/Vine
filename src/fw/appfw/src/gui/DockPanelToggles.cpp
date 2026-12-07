@@ -1,6 +1,7 @@
 #include <vine/appfw/gui/DockPanelToggles.hpp>
 
 #include <vine/appfw/gui/DockPanel.hpp>
+#include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
 
 VN_APPFWGUI_NS_BEGIN
@@ -17,6 +18,11 @@ DockPanelToggles::DockPanelToggles(RibbonGroup& group, std::span<DockPanel* cons
 
         auto* button = new RibbonButton();
         button->setText(panel->title());
+        // The panel states its own picture: a surface that names the panel shows it instead of pairing panels with
+        // icons here, which would be a second table that drifts the first time a panel is added (G1).
+        if (const Icon icon = panel->icon(); !icon.isNull()) {
+            button->setIcon(icon);
+        }
         button->setButtonSize(RibbonItemSize::Large);
         button->setCheckable(true);
         button->setChecked(panel->isOnScreen());

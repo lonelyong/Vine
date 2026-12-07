@@ -6,6 +6,7 @@
 
 #include "Control.hpp"
 #include "Gui.hpp"
+#include "Icon.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -77,6 +78,25 @@ class VN_APPFW_API DockPanel : public Control {
      */
     void   setTitle(const String& t);
     String title() const;
+    /**
+     * @brief Sets the picture a surface that names this panel may show for it.
+     *
+     * @details
+     * - The panel owns the picture because it owns the subject: its ribbon toggle (`DockPanelToggles`) reads it, so a
+     *   product never pairs panels with icons in a table of its own (`G1`, `G12`).
+     * - Nothing is drawn on the panel itself: the pane's chrome belongs to the docking library, so whether a tab also
+     *   shows it is the library's decision and not this field's.
+     * - The value is kept, not applied, so setting it before `createPanel()`/`addPanel()` is honoured.
+     *
+     * @param ic The picture; a null icon means "no picture", and no default is invented for a panel that says nothing.
+     */
+    void setIcon(const Icon& ic);
+    /**
+     * @brief Returns the panel's picture.
+     *
+     * @return The picture set with setIcon(), or a null icon when the panel states none.
+     */
+    Icon icon() const;
     /**
      * @brief Renames the panel: the inherited spelling of `setTitle()`.
      *

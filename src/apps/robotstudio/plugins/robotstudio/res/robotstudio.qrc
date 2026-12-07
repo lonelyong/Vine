@@ -10,5 +10,11 @@
         <file alias="reload.svg">icons/reload.svg</file>
         <file alias="add_link.svg">icons/add_link.svg</file>
         <file alias="remove_link.svg">icons/remove_link.svg</file>
+        <file alias="structure.svg">icons/structure.svg</file>
+        <file alias="properties.svg">icons/properties.svg</file>
+        <file alias="teaching.svg">icons/teaching.svg</file>
+        <file alias="link_list.svg">icons/link_list.svg</file>
+        <file alias="link_info.svg">icons/link_info.svg</file>
+        <file alias="materials.svg">icons/materials.svg</file>
     </qresource>
 </RCC>

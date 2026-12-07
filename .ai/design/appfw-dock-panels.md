@@ -116,7 +116,9 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 
 - What: `DockPanelToggles` adds one checkable button per panel to a ribbon group: checked = `isOnScreen()`, a click is
   `DockPanel::toggleOnScreen()` (collapse when showing, expand when collapsed, unpin when auto-hidden); the button
-  subscribes to `onScreenChanged`, so a panel closed by its own X unchecks itself.
+  subscribes to `onScreenChanged`, so a panel closed by its own X unchecks itself. Its label is the panel's title and
+  its picture the panel's icon (`DockPanel::setIcon()`), so the panel states what names it and no caller pairs panels
+  with icons in a table of its own (`G1`, `G12`); a panel that states no icon leaves the button without one.
 - Why: hiding without a way back is a trap, and a toggle that is only set at build time is a stale checkbox - the two
   halves of "close hides" belong in one object so a product adds panels and gets the round trip. The three answers are
   the PANEL's rule, not the ribbon's: a menu item or a shortcut that shows a panel calls the same function, so the
@@ -217,7 +219,9 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 
 ### 3.7 F6 Panel toggles
 
-- **Behaviour**: one checkable, large ribbon button per panel, labelled with the panel's title; a click calls
+- **Behaviour**: one checkable, large ribbon button per panel, labelled with the panel's title and showing the panel's
+  icon when it states one (`DockPanel::setIcon()`; a null icon is left null, because a panel that says nothing gets no
+  invented picture); a click calls
   `DockPanel::toggleOnScreen()`; the button is unchecked when the pane leaves the screen by any path the wrapper
   announces, and that subscription is the only writer of the check state.
 - **Constraints**: `C7`.
@@ -285,7 +289,8 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 - `C5` `expand()` shows a pane only when it is not a tab child (as `dockIntoGroup()` does for every path that places).
 - `C6` `state()` is the panel's presence; the `isX()` queries are its cases, and only the wrapper's own transitions
   announce a change.
-- `C7` A toggle's label is the panel's title; the toggle object is destroyed no earlier than its buttons.
+- `C7` A toggle's label is the panel's title and its picture is the panel's icon; the toggle object is destroyed no
+  earlier than its buttons.
 - `C8` A start state is stated by the installer that docks the panel, not by the manager.
 - `C9` `removePanel()` asks `onClosing()` once, whatever the panel's state, before it closes the pane.
 - `C10` The public SDK headers name no docking-library type: the close-request hook is declared by name in

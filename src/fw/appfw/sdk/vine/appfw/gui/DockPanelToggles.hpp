@@ -30,7 +30,9 @@ class RibbonGroup;
  *   subscriptions. It must outlive them, which is the window's lifetime for a plugin that keeps it as a member, or the
  *   product's ribbon state otherwise.
  *
- * @note The panel's title is the button's label: a panel that renames itself after this call does not rename its button.
+ * @note The panel's title is the button's label and its icon the button's picture: a panel that renames itself after
+ *   this call does not rename its button, and a panel without an icon leaves the button without one (no default is
+ *   invented where the panel states nothing).
  *
  * @warning The panels must outlive this object, and one must not be destroyed while its toggle exists
  *   (`DockPanelManager::removePanel()` on a panel offered here leaves the button naming a dead panel). Remove the

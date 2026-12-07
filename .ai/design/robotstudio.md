@@ -223,7 +223,7 @@ flowchart LR
 
 ### 2.26 A panel's subject is the document, so the window opens with them hidden (G4, G7, G14)
 
-- **What**: every product panel is docked and then collapsed at start (`installPanels()`), and the Robot tab carries a `Panels` group built with `DockPanelToggles` (`appfw-dock-panels.md` 2.6) - one checked toggle per panel, checked while the panel is on screen. Closing a panel with its X hides it too, and the toggle follows, so a panel is never lost.
+- **What**: every product panel is docked and then collapsed at start (`installPanels()`), and the Robot tab carries a `Panels` group built with `DockPanelToggles` (`appfw-dock-panels.md` 2.6) - one checked toggle per panel, checked while the panel is on screen, labelled with the panel's title and showing the panel's own picture (`DockPanel::setIcon()`; the six paths are `PanelIcons.hpp`). Closing a panel with its X hides it too, and the toggle follows, so a panel is never lost.
 - **Why**: the panels are surfaces OF a document (2.10). With none open each of them shows the same sentence as the others ("no current document"), which is six empty docks taking the picture's width - the one thing a start has no document for. The start state is therefore the hidden one, and the way back is asked for by name (`G7`: the window does not guess which panel the user wants next).
 - **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule). The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
 
@@ -562,7 +562,8 @@ flowchart LR
 
 - **Behaviour**: `installPanels()` docks the six panels on the right and then collapses them all, so the window opens with
 the picture alone; `installRobotStudioRibbon()` adds a `Panels` group to the Robot tab whose toggles are built by
-`appfw::gui::DockPanelToggles` - one large checkable button per panel, labelled with the panel's title, checked while
+`appfw::gui::DockPanelToggles` - one large checkable button per panel, labelled with the panel's title and carrying the
+panel's own icon (`PanelIcons.hpp`, `DockPanel::setIcon()`), checked while
 the panel is on screen. A click hides an on-screen panel, restores a hidden one into the right side's tab group, and
 unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **Constraints**: `C26`.
@@ -877,7 +878,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T36 | A scene whose motion device states no degree of freedom says there is no movable joint, and has no row | GUI suite `ASceneWithOnlyFixedJointsSaysThereIsNoMovableJoint` |
 | T37 | The link facts and the form state one joint in one unit; an interval stated backwards is stored ordered and stays bounded; an untouched component keeps the definition's exact value; a link with no joint offers no Joint page | GUI suite `TheLinkFactsAndTheLinkFormStateOneJointInOneUnit`, `TheBaseLinkShowsNoBlankJointPage`; headless kit suite `AnInvertedLimitPairIsTheSameIntervalStatedBackwards` |
 | T38 | A typed link name survives another surface's content edit while the fact row still states the definition | GUI suite `TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges` |
-| T39 | Every button on the Robot tab and every entry on the Backstage New and Open pages carries the product's own icon; the two link actions are two different pictures; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheRobotTabCarriesAnIcon`, `CreatesAndSavesNothingOnTheRibbon`, `TheTwoLinkButtonsDoNotShareOneIcon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon` |
+| T39 | Every button on the Robot tab - including one per panel - and every entry on the Backstage New and Open pages carries the product's own icon, and every panel picture resolves in the product's resource; the two link actions are two different pictures; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheRobotTabCarriesAnIcon`, `EveryPanelToggleCarriesItsPanelsPicture`, `EveryPanelPictureResolves`, `CreatesAndSavesNothingOnTheRibbon`, `TheTwoLinkButtonsDoNotShareOneIcon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon` |
 | T40 | A device-only command keeps its button while a scene is current: it is disabled, its tooltip carries the framework's refusal (naming the document type) under the command's description, and it comes back when the device is current again | GUI suite `RobotStudioRibbonTest.ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnAScene` |
 
 ## 9. Status and Evolution
@@ -1026,6 +1027,13 @@ filters a surface by document type: the entry keeps its place, the framework's a
 and returns when the device is current again (`T40`). No product code changed - one design rule, one rejected option
 and one acceptance. The kit ABI stays `3u`.
 
+Batch 25 is landed: the last surface without icons (`2.26`, `appfw-dock-panels.md` 2.6). A panel now states its own
+picture (`DockPanel::setIcon()`, PImpl so no SDK layout moved) and `DockPanelToggles` shows it on the button that names
+the panel; the product's six paths live in `PanelIcons.hpp`, one spelling read by the install and by the suite that
+requires each one to resolve. Six icons joined `res/robotstudio.qrc`, and two GUI cases pin that a panel's picture
+reaches its toggle, that a panel without one gets none invented, and that the Panels group's buttons carry theirs. No
+kit change, so the ABI stays `3u`.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1085,7 +1093,7 @@ and one acceptance. The kit ABI stays `3u`.
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceKinds.hpp` — `DeviceKindInfo`, `deviceKinds()`, `findDeviceKind()`, `kBaseLinkName`: the closed kind table a new device states its kind from (2.23).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceEdit.hpp` — `LinkSpec`, `addLink`, `DefinitionEdit`: the builder's one edit (2.16).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/Chain.hpp` — `ChainLink`, `deviceChain()`, `carrierJoint()`: the chain as the builder's surfaces show it, walked once (2.25).
-- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `FactRow.hpp`, `ProductText.hpp`, `JointUnits.hpp`, `SceneObjectTreePanel.hpp`, `SceneObjectInfoPanel.hpp`, `TeachingPanel.hpp`, `JointSlider.hpp`, `WheelGuard.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `LinkEditForm.hpp`, `MaterialListPanel.hpp` — the six docks, their one subscription and selection rule, the one fact row they are built from, the one unit vocabulary a joint value is stated in and the one wheel rule their numeric controls share (2.10, 2.17, 2.28, 2.29, 2.30).
+- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `FactRow.hpp`, `ProductText.hpp`, `JointUnits.hpp`, `PanelIcons.hpp`, `SceneObjectTreePanel.hpp`, `SceneObjectInfoPanel.hpp`, `TeachingPanel.hpp`, `JointSlider.hpp`, `WheelGuard.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `LinkEditForm.hpp`, `MaterialListPanel.hpp` — the six docks, their one subscription and selection rule, the one fact row they are built from, the one unit vocabulary a joint value is stated in, the one picture each panel offers its toggle and the one wheel rule their numeric controls share (2.10, 2.17, 2.26, 2.28, 2.29, 2.30).
 - `src/apps/meshstudio/`, `src/apps/common`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake` — the composition contract this product follows.
 
 ### 10.2 Documents and ADRs

@@ -5,6 +5,7 @@
 #include <DockingPaneTabbedContainer.h>
 
 #include <vine/logging/Log.hpp>
+#include <vine/appfw/gui/Icon.hpp>
 
 #include "ControlData.hpp"
 #include "Convert.hpp"
@@ -45,6 +46,8 @@ struct DockPanel::Impl : public ControlData {
     /// The side the pane was on when it left the dock tree, and where expand() docks it back. It belongs to the
     /// panel, not to the widget: it describes the panel and outlives every state change.
     DockAreas home_area = DockAreas::None;
+    /// The picture a surface that names the panel shows (its ribbon toggle); null means the panel states none.
+    Icon icon;
 };
 
 DockPanel::DockPanel()
@@ -122,6 +125,16 @@ void DockPanel::setTitle(const String& t)
 String DockPanel::title() const
 {
     return dptr()->title;
+}
+
+void DockPanel::setIcon(const Icon& ic)
+{
+    dptr()->icon = ic;
+}
+
+Icon DockPanel::icon() const
+{
+    return dptr()->icon;
 }
 
 void DockPanel::setName(const String& n)

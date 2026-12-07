@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <QIcon>
+#include <QString>
 #include <QToolButton>
 #include <QWidget>
 
@@ -25,6 +26,8 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/DockPanel.hpp>
+#include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DockPanelToggles.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -35,6 +38,9 @@
 #include <robotstudio/kit/DeviceKinds.hpp>
 
 #include "DeviceDocument.hpp"
+#include "LinkListPanel.hpp"
+#include "MaterialListPanel.hpp"
+#include "PanelIcons.hpp"
 #include "RoboticsDocumentTypes.hpp"
 #include "SceneRenderView.hpp"
 #include "WorkcellDocument.hpp"
@@ -76,7 +82,7 @@ bool showDocumentType(vn::appfw::DocumentManager& documents, guifw::DocumentView
 }
 
 /// The tab the product adds, built the way the plugin builds it at load time.
-guifw::RibbonTab* installRobotTab(guifw::MainWindow& window)
+guifw::RibbonTab* installRobotTab(guifw::MainWindow& window, std::span<guifw::DockPanel* const> panels = {})
 {
     auto* bar = window.ribbonBar();
     auto* view_tab = new guifw::RibbonTab();
@@ -85,9 +91,8 @@ guifw::RibbonTab* installRobotTab(guifw::MainWindow& window)
     view_tab->setTitle(u8"View");
     bar->addTab(view_tab);
 
-    // No panels: this file is about the commands, and a panel toggle names a dock rather than a command.
-    static_cast<void>(robotstudio::installRobotStudioRibbon(window, vn::appfw::CommandPolicy{},
-                                                            std::span<guifw::DockPanel* const>{}));
+    // No panels by default: this file is about the commands, and a panel toggle names a dock rather than a command.
+    static_cast<void>(robotstudio::installRobotStudioRibbon(window, vn::appfw::CommandPolicy{}, panels));
     return bar->findTab(u8"robotstudio.tab.robot");
 }
 
@@ -212,6 +217,54 @@ TEST(RobotStudioRibbonTest, ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnA
     ASSERT_TRUE(documents->setCurrent(device));
     EXPECT_TRUE(add->isEnabled());
     EXPECT_TRUE(remove->isEnabled());
+}
+
+TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* docks = wnd->dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+
+    // Two of the product's own panels, docked the way the plugin docks them and given the picture the plugin sets, so
+    // the Panels group is built by the same call the product makes.
+    std::vector<guifw::DockPanel*> panels;
+    auto* structure = docks->createPanel(u8"robotstudio.dock.test.structure",
+                                         vn::appfw::translate("robotstudio", "Structure"),
+                                         new robotstudio::LinkListPanel(), guifw::DockAreas::Right);
+    ASSERT_NE(nullptr, structure);
+    structure->setIcon(guifw::Icon(robotstudio::kStructurePanelIcon));
+    panels.push_back(structure);
+
+    auto* materials = docks->createPanel(u8"robotstudio.dock.test.materials",
+                                         vn::appfw::translate("robotstudio", "Materials"),
+                                         new robotstudio::MaterialListPanel(), guifw::DockAreas::Right);
+    ASSERT_NE(nullptr, materials);
+    materials->setIcon(guifw::Icon(robotstudio::kMaterialListPanelIcon));
+    panels.push_back(materials);
+
+    auto* tab = installRobotTab(*wnd, panels);
+    ASSERT_NE(tab, nullptr);
+    auto* group = tab->findGroup(u8"robotstudio.panels");
+    ASSERT_NE(group, nullptr) << "the panels group is the way back from hidden (2.26)";
+
+    const QList<QToolButton*> buttons = buttonsOf(*group);
+    ASSERT_EQ(buttons.size(), 2);
+    for (QToolButton* button : buttons) {
+        EXPECT_FALSE(button->icon().isNull()) << "the toggle of '" << button->text().toStdString() << "' has no icon";
+    }
+}
+
+TEST(RobotStudioRibbonTest, EveryPanelPictureResolves)
+{
+    // A path that no longer names a file in res/robotstudio.qrc is a toggle with a blank picture, which no case above
+    // would see: it sets the icon the plugin names and the plugin's own path is what this case checks.
+    for (const char8_t* path : { robotstudio::kStructurePanelIcon, robotstudio::kPropertiesPanelIcon,
+                                 robotstudio::kTeachingPanelIcon, robotstudio::kLinkListPanelIcon,
+                                 robotstudio::kLinkInfoPanelIcon, robotstudio::kMaterialListPanelIcon }) {
+        const QIcon icon(QString::fromUtf8(reinterpret_cast<const char*>(path)));
+        EXPECT_FALSE(icon.isNull()) << "the panel picture " << reinterpret_cast<const char*>(path)
+                                    << " is not in res/robotstudio.qrc";
+    }
 }
 
 TEST(RobotStudioBackstageTest, EveryEntryOnTheNewPageCarriesAnIcon)
