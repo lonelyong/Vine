@@ -15,7 +15,6 @@
 #include <robotstudio/kit/Load.hpp>
 
 #include "RobotDocument.hpp"
-#include "RobotDocumentSupport.hpp"
 
 namespace robotstudio
 {
@@ -71,16 +70,45 @@ class DeviceDocument final : public RobotDocument {
      */
     bool save() override
     {
-        if (device_ == nullptr || !source().valid()) {
+        // One write path: writing to the recorded source is a save-as to the source it already has.
+        return saveAs(source());
+    }
+
+    /**
+     * @brief Writes the definition as a device package at `source`, and records it on success.
+     *
+     * @details
+     * - The kit owns the format rule: a path that is not one of `kit::deviceSaveExtensions()` is refused with a
+     *   sentence, so a save-as cannot produce a zip under a `.vdev` name (`2.7`).
+     * - A failed write leaves the recorded source and the dirty flag alone, which is what lets the user answer the
+     *   save-as question again.
+     *
+     * @param source The file to write; an invalid source is refused.
+     * @return true when the package was written and recorded; false otherwise.
+     */
+    bool saveAs(const vn::appfw::DocumentSource& source) override
+    {
+        if (device_ == nullptr || !source.valid()) {
             return false;
         }
-        const robotstudio::kit::SaveResult result = robotstudio::kit::saveDeviceFile(*device_, pathOf(source()));
+        const robotstudio::kit::SaveResult result = robotstudio::kit::saveDeviceFile(*device_, vn::appfw::fileSourcePath(source));
         if (!result.ok) {
             VN_LOGW("robotstudio: saving the device failed: {}", result.reason.as_std_str());
             return false;
         }
+        setSource(source);
         markClean();
         return true;
+    }
+
+    /**
+     * @brief The format a save of this definition writes: the device package, and not the read-only loose form.
+     *
+     * @return `kit::deviceSaveExtensions()` (`.vdevpkg`), so the picker and the writer agree.
+     */
+    std::vector<vn::String> saveExtensions() const override
+    {
+        return robotstudio::kit::deviceSaveExtensions();
     }
 
   public:

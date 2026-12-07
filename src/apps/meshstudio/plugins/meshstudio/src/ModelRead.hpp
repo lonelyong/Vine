@@ -181,11 +181,10 @@ inline ModelFileRead readModelFile(const std::filesystem::path& path, vn::progre
     }
 
     // The name is the file name, and the source (`file` plus the path) is what a reload reads again
-    // (`meshstudio-reload.md` 2.2).
-    read.display_name   = vn::String::fromLocal8Bit(path.filename().string().c_str());
-    read.source.scheme  = u8"file";
-    read.source.address = vn::String(path.u8string());
-    read.model          = std::move(model);
+    // (`meshstudio-reload.md` 2.2). The pair comes from the framework so both products spell a file source once.
+    read.display_name = vn::String::fromLocal8Bit(path.filename().string().c_str());
+    read.source       = vn::appfw::fileSource(path);
+    read.model        = std::move(model);
     return read;
 }
 

@@ -790,6 +790,59 @@ TEST(RobotStudioTest, CreatingASceneStartsAnEmptyWorkcell)
     EXPECT_FALSE(document->isDirty());
 }
 
+TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
+{
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+    ASSERT_TRUE(registerRobotTypes(*documents));
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerCreationCommands(*commands);
+
+    vn::appfw::CommandTarget target;
+    const auto created = commands->executeCommandAndWait(
+      vn::String(u8"create_device"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"kind"), vn::appfw::CommandValue(vn::String(u8"manipulator")) } }),
+      target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, created.status()) << created.message().as_std_str();
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents->current());
+    ASSERT_NE(nullptr, document);
+    ASSERT_FALSE(document->source().valid()) << "a new document has nowhere to be written back to";
+
+    // The type states the package as the format a save writes - not the read-only loose form the opener also reads.
+    const std::vector<vn::String> extensions = document->saveExtensions();
+    ASSERT_EQ(1u, extensions.size());
+    EXPECT_TRUE(vn::String(u8"vdevpkg") == extensions.front());
+
+    const std::filesystem::path loose = std::filesystem::temp_directory_path() / "robotstudio-loose-save.vdev";
+    std::filesystem::remove(loose);
+    EXPECT_FALSE(document->saveAs(vn::appfw::fileSource(loose))) << "a loose .vdev is not a save target";
+    EXPECT_FALSE(document->source().valid()) << "a refused save-as records nothing";
+    EXPECT_FALSE(std::filesystem::exists(loose));
+
+    // A save-as to a package writes it, records it as the source, and leaves the document clean; save() then writes
+    // back to that same file.
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-saved-as.vdevpkg";
+    std::filesystem::remove(package);
+    document->commitChange();
+    EXPECT_TRUE(document->isDirty());
+    ASSERT_TRUE(document->saveAs(vn::appfw::fileSource(package)));
+    EXPECT_TRUE(std::filesystem::exists(package));
+    EXPECT_TRUE(document->source() == vn::appfw::fileSource(package));
+    EXPECT_FALSE(document->isDirty());
+
+    document->commitChange();
+    EXPECT_TRUE(document->save());
+    EXPECT_FALSE(document->isDirty()) << "save() writes back through the source the save-as recorded";
+    std::filesystem::remove(package);
+}
+
 TEST(RobotStudioTest, EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered)
 {
     const std::span<const robotstudio::kit::DeviceKindInfo> kinds = robotstudio::kit::deviceKinds();

@@ -52,9 +52,6 @@ target_sources(${TEST_NAME}
             # registerOpener<T> reads T's Type. Nothing here loads the robotstudio plugin module, so the metadata
             # exists once in this target.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotPayloads.cpp
-            # The documents' source<->path helpers: save() and the openers share them, so the two documents the
-            # cases build link the same implementation the plugin does instead of carrying a copy.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotDocumentSupport.cpp
             # The two document types and their openers: the cases install the SAME surface the plugin's load()
             # registers (a second copy of the factories would let the two drift).
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotDocumentTypes.cpp

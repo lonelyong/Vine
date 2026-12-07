@@ -24,6 +24,26 @@ std::string extensionOf(const std::filesystem::path& path)
     return extension;
 }
 
+/**
+ * @brief Whether `path` carries one of `extensions` (without the dot).
+ *
+ * The save doors' rule: a write produces a format the kit NAMES, never a suffix the caller happened to type.
+ *
+ * @param path       Path to test.
+ * @param extensions Accepted suffixes, without the dot.
+ * @return true when the path's extension is one of them, compared case-insensitively.
+ */
+bool namesOneOf(const std::filesystem::path& path, const std::vector<vn::String>& extensions)
+{
+    const std::string extension = extensionOf(path);
+    for (const vn::String& candidate : extensions) {
+        if (extension == "." + candidate.as_std_str()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::vector<vn::String> deviceExtensions()
@@ -34,6 +54,16 @@ std::vector<vn::String> deviceExtensions()
 std::vector<vn::String> workcellExtensions()
 {
     return { vn::String(u8"vwspkg"), vn::String(u8"vcell") };
+}
+
+std::vector<vn::String> deviceSaveExtensions()
+{
+    return { vn::String(u8"vdevpkg") };
+}
+
+std::vector<vn::String> workcellSaveExtensions()
+{
+    return { vn::String(u8"vwspkg") };
 }
 
 DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
@@ -110,7 +140,7 @@ WorkcellRead readWorkcellFile(const std::filesystem::path& path, vn::progress::P
 
 SaveResult saveDeviceFile(const vn::robotics::workcell::Device& device, const std::filesystem::path& path)
 {
-    if (extensionOf(path) != ".vdevpkg") {
+    if (!namesOneOf(path, deviceSaveExtensions())) {
         return { false, vn::String(u8"a device is saved as a .vdevpkg package; a loose .vdev file cannot be written") };
     }
 
@@ -129,7 +159,7 @@ SaveResult saveDeviceFile(const vn::robotics::workcell::Device& device, const st
 
 SaveResult saveWorkcellFile(const vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path)
 {
-    if (extensionOf(path) != ".vwspkg") {
+    if (!namesOneOf(path, workcellSaveExtensions())) {
         return { false, vn::String(u8"a workcell is saved as a .vwspkg package; a loose .vcell file cannot be written") };
     }
 

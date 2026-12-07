@@ -396,6 +396,22 @@
         <translation>没有可保存的文档</translation>
     </message>
     <message>
+        <source>This document cannot be saved to a file</source>
+        <translation>此文档无法保存为文件</translation>
+    </message>
+    <message>
+        <source>Save the document as</source>
+        <translation>将文档保存为</translation>
+    </message>
+    <message>
+        <source>Nothing was saved: no file was chosen</source>
+        <translation>未保存：没有选择文件</translation>
+    </message>
+    <message>
+        <source>The document could not be saved to the chosen file</source>
+        <translation>文档无法保存到所选文件</translation>
+    </message>
+    <message>
         <source>The document has no source to save to</source>
         <translation>该文档没有可保存到的来源</translation>
     </message>
@@ -466,6 +482,10 @@
     <message>
         <source>Unnamed task</source>
         <translation>未命名任务</translation>
+    </message>
+    <message>
+        <source>Save the current document to a new file</source>
+        <translation>将当前文档保存到新文件</translation>
     </message>
 </context>
 </TS>

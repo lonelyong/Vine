@@ -437,7 +437,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
 | T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `vntest-cli --list-commands` |
-| T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document`, `open_document`, `save_document` |
+| T21 | Text/document shell commands run headless | `list_commands`, `show_help`, `show_render_backends`, `clear`, `switch_document`, `close_document`, `open_document`, `save_document`, `save_document_as` |
 | T22 | GUI-only shell commands are `NotApplicable` with the Widgets reason | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` |
 | T23 | A shared plugin is visible in the CLI and the GUI | fixture shared plugin; `--list-plugins` in both |
 | T24 | A product plugin is invisible to another product | fixture plugin under `plugins/vine/vntest`; `meshstudio` absent from `vntest-cli --list-plugins` |
@@ -445,7 +445,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T26 | A command's `--help` prints its generated usage and exits 0 | `vntest-cli test_createbox --help`, `CliApplicationTest.CommandHelpIsSuccess` |
 | T27 | A result prints its message and its declared outputs on the stream the status selects | `CliOutputTest.ResultTextPrintsTheMessageAndDeclaredOutputs`, `CliOutputTest.ResultTextFallsBackToTheStatusAndKeepsPartialOutputs`, `CliOutputTest.ASuccessfulResultWithNothingToSayRendersNothing` |
 | T28 | The REPL refuses to end while a document cannot close; an end of input warns before discarding | `CliApplicationTest.ReplQuitRefusalNamesTheDocumentsThatCannotClose` (the rule; the loop's own reads need a TTY) |
-| T29 | `open_document` creates and selects a registered type; `save_document` saves the dispatch target or explains why it cannot | `CliApplicationTest.OpenDocument*`, `CliApplicationTest.SaveDocument*`, `CliApplicationTest.ListCommandsShowsTheDocumentCommands` |
+| T29 | `open_document` creates and selects a registered type; `save_document` saves the dispatch target or explains why it cannot; `save_document_as` refuses a type with no save format and answers Cancelled when a non-interactive host cannot ask | `CliApplicationTest.OpenDocument*`, `CliApplicationTest.SaveDocument*`, `CliApplicationTest.ListCommandsShowsTheDocumentCommands` |
 
 ## 9. Status and Evolution
 

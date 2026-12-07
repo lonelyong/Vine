@@ -13,7 +13,6 @@
 #include <robotstudio/kit/Load.hpp>
 
 #include "RobotDocument.hpp"
-#include "RobotDocumentSupport.hpp"
 
 namespace robotstudio
 {
@@ -68,16 +67,45 @@ class SceneDocument final : public RobotDocument {
      */
     bool save() override
     {
-        if (workcell_ == nullptr || !source().valid()) {
+        // One write path: writing to the recorded source is a save-as to the source it already has.
+        return saveAs(source());
+    }
+
+    /**
+     * @brief Writes the workcell as a workcell package at `source`, and records it on success.
+     *
+     * @details
+     * - The kit owns the format rule: a path that is not one of `kit::workcellSaveExtensions()` is refused with a
+     *   sentence, so a save-as cannot produce a zip under a `.vcell` name (`2.7`).
+     * - A failed write leaves the recorded source and the dirty flag alone.
+     *
+     * @param source The file to write; an invalid source is refused.
+     * @return true when the package was written and recorded; false otherwise.
+     */
+    bool saveAs(const vn::appfw::DocumentSource& source) override
+    {
+        if (workcell_ == nullptr || !source.valid()) {
             return false;
         }
-        const robotstudio::kit::SaveResult result = robotstudio::kit::saveWorkcellFile(*workcell_, pathOf(source()));
+        const robotstudio::kit::SaveResult result =
+          robotstudio::kit::saveWorkcellFile(*workcell_, vn::appfw::fileSourcePath(source));
         if (!result.ok) {
             VN_LOGW("robotstudio: saving the workcell failed: {}", result.reason.as_std_str());
             return false;
         }
+        setSource(source);
         markClean();
         return true;
+    }
+
+    /**
+     * @brief The format a save of this workcell writes: the workcell package, and not the read-only loose form.
+     *
+     * @return `kit::workcellSaveExtensions()` (`.vwspkg`), so the picker and the writer agree.
+     */
+    std::vector<vn::String> saveExtensions() const override
+    {
+        return robotstudio::kit::workcellSaveExtensions();
     }
 
   public:

@@ -14,7 +14,8 @@ namespace vn::app_shell
  * - It acts on the target the dispatch resolved (CommandFlags::NeedsDocument), not on "whatever is current at run
  *   time": a command that awaits must not save a document the user has meanwhile switched away from.
  * - "No source" is a context answer, not a write failure: a scratch or generated document has nowhere to be written
- *   back to, so the result is NotApplicable with a message and the host can offer a save-as instead.
+ *   back to, so the result is NotApplicable with a message. The answer for that case is the sibling command,
+ *   `save_document_as`, which asks the user for a file and records it as the source.
  * - What "write back" means belongs to the document type (Document::save()); this command only decides what the user
  *   is told. It is the console shape of the same call a host makes before closing a dirty document.
  */

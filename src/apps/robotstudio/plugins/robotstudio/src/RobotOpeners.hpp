@@ -11,7 +11,6 @@
 #include <robotstudio/kit/Load.hpp>
 
 #include "DeviceDocument.hpp"
-#include "RobotDocumentSupport.hpp"
 #include "RobotPayloads.hpp"
 #include "SceneDocument.hpp"
 
@@ -25,12 +24,6 @@ namespace detail
 inline vn::String displayNameOf(const std::filesystem::path& path)
 {
     return vn::String::fromLocal8Bit(path.filename().string().c_str());
-}
-
-/// The source one file gives a document: the `file` scheme and the path it was read from.
-inline vn::appfw::DocumentSource sourceOf(const std::filesystem::path& path)
-{
-    return { vn::String(u8"file"), pathText(path) };
 }
 
 } // namespace detail
@@ -48,7 +41,7 @@ inline vn::appfw::Document* openDeviceFilePayload(const DeviceFilePayload& paylo
         VN_LOGW("robotstudio: could not open a device: {}", read.reason.as_std_str());
         return nullptr;
     }
-    return new DeviceDocument(detail::displayNameOf(payload.path), detail::sourceOf(payload.path),
+    return new DeviceDocument(detail::displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
                               std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device)));
 }
 
@@ -79,7 +72,7 @@ inline vn::appfw::Document* openWorkcellFilePayload(const WorkcellFilePayload& p
         VN_LOGW("robotstudio: could not open a workcell: {}", read.reason.as_std_str());
         return nullptr;
     }
-    return new SceneDocument(detail::displayNameOf(payload.path), detail::sourceOf(payload.path),
+    return new SceneDocument(detail::displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
                              std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell)));
 }
 

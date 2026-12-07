@@ -106,6 +106,7 @@ flowchart LR
 
 - **What**: `DeviceDocument::save()` writes the definition through `DeviceIO::savePkg` to the recorded source; `SceneDocument::save()` writes through `WorkcellIO::savePkg`. Joint values in a **scene** are document content (the package stores home and current q, `robotics-io-design.md` 2.3 / 3.1.2), so posing a scene device dirties the scene and the save writes it. Joint values of a **standalone device** are not part of `.vdevpkg`, so posing a device document is view state: it refreshes the view, announces no content change and never dirties the definition. The teaching panel is a scene surface (3.8), so that is the document family's answer rather than a surface today.
 - **Boundary**: the loose forms (`.vdev`, `.vcell`) are READ-ONLY doors: `robotics::io` has a package writer only, so the kit refuses to write a loose path rather than putting a zip under a `.vdev` name. A document opened from one records its source and can be reloaded, but `save()` answers false and the content stays dirty.
+- **Save as**: each document has ONE write path. `saveAs(source)` writes the package at `source` and records it on success; `save()` is `saveAs(source())`, so writing back and writing elsewhere cannot diverge. `saveExtensions()` answers `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()` - the package form only - which is the list the shell's save-as picker filters with and the list `saveDeviceFile()` / `saveWorkcellFile()` enforce (`appfw-document-model.md` 2.6). The kit gained those two lists so the suffix is stated once instead of in the writer and again in a picker.
 - **Why**: a save that promises more than the format stores is the defect a user finds after closing. Making "what changed" equal "what a save writes" is one rule read in one place (`G4`), and it follows the formats instead of inventing a policy (`G6`).
 - **Boundary**: dirty and close behaviour are the document's; no command and no panel decides them. Undo is not in this round, so `canClose()` refuses exactly a dirty document that has a source (`C10`).
 
@@ -135,7 +136,7 @@ flowchart LR
 
 ### 2.12 Commands are the vocabulary; surfaces bind names (G4, G12)
 
-- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved.
+- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Robot tab's Document group binds `save_document`, `save_document_as` and `reload_document`, the first writing back to the source and the second asking for a file through the document's own format list (`F22`).
 - **Why**: a command name is the identity a ribbon button, a Backstage item and a future script all read; a product-owned "save" would be a second policy over `Document::save()` (`G1`).
 - **Boundary**: no per-command dialog; the declared parameter set is the only form (template 2.11, `appfw-command-arguments.md`). A command that needs a selection declares `needs_view` and answers `NotApplicable` in a host without one. A NEW document starts through `DocumentManager::create`, never through an `open` payload (`2.23`, `2.24`).
 
@@ -239,6 +240,7 @@ flowchart LR
 | F19 | Link re-parenting | The link information form's parent row lists the device's links and dispatches `set_link_parent`, which re-points the carrying joint under the chosen parent through the kit's base-link and cycle rules; the subtree moves with the joint's placement | landed |
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
+| F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; the Robot tab's Document group binds the shell's `save_document` / `save_document_as` / `reload_document` | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -407,6 +409,18 @@ flowchart LR
 - **Acceptance**: `T29`.
 - **Caveats**: `N13`.
 
+### 3.23 F22 Saving a document
+
+- **Behaviour**: `DeviceDocument::saveAs()` writes with `kit::saveDeviceFile` and `SceneDocument::saveAs()` with
+  `kit::saveWorkcellFile`; each records the source only when the kit accepted the write, and each `save()` is
+  `saveAs(source())`, so there is one write path per document. `saveExtensions()` answers the package form the kit's
+  two save lists name. The Robot tab's Document group binds `save_document` (write back), `save_document_as` (ask for a
+  file with the document's own filter and suggestion) and `reload_document`, all three gated by the command policy.
+- **Constraints**: `C25`.
+- **Requirements**: `R21`.
+- **Acceptance**: `T30`, `T31`.
+- **Caveats**: `N14`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -505,6 +519,7 @@ flowchart LR
 | C22 | A re-parented link keeps its carrier joint: the edit re-points that joint's parent and does not recompose its placement, so the subtree moves with the numbers read in the new parent's frame (2.22). |
 | C23 | A device kind is a creation-time fact: it is chosen from `kit::deviceKinds()` and never edited afterwards; a kind the catalogue does not carry is not offered and not accepted (2.23). |
 | C24 | A new scene is an empty, named workcell with no source; creating it asks for nothing, because a scene grows through its own edits (2.24). |
+| C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the package the kit's save list names - never the read-only loose form (2.7). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -529,6 +544,7 @@ flowchart LR
 | R18 | `set_link_parent` re-parents a link through the kit, commits once when it changes the definition, refuses the base link, an unknown link / parent and a cycle, and leaves the carrying joint, the link's geometry and its children as they were (2.22, `F19`). |
 | R19 | `create_device` states one kind the catalogue carries, creates that definition through the `device` type's creation declaration, selects the document, and answers the refusal sentence for a kind the catalogue does not carry (2.23, `F20`). |
 | R20 | `create_scene` creates an empty scene through the `scene` type's factory and selects it (2.24, `F21`). |
+| R21 | Both documents answer `saveExtensions()` with the kit's package list, write through `saveAs()` in one call to the kit, keep the source and dirty flag on a refused write, and the Document group binds `save_document` / `save_document_as` / `reload_document` under the command policy (2.7, `F22`). |
 
 ### 5.3 Invariants
 
@@ -547,6 +563,7 @@ flowchart LR
 | N11 | A joint's fixed transform is expressed in its parent link's base frame; re-parenting does not restate it, so the same numbers describe a different world pose after the move (2.22). |
 | N12 | The kit carries no UI text: a catalogue row's id is resolved to a title by the surface's switch, and `EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` fails when a row has none (2.23). |
 | N13 | A new document has no source: saving it must choose one, and a close before that keeps no content (2.24, `C10`). |
+| N14 | `save_document_as` asks through the command layer's `UserIO` read, not a declared parameter, because the filter and the suggested name are per document type; a host that cannot ask answers `Cancelled` and writes nothing (`appfw-document-model.md` `N10`, `RS8`). |
 
 ## 6. Caveats and Traps
 
@@ -669,6 +686,8 @@ flowchart LR
 | T27 | The link information form shows the shown link's parent, refuses a descendant without dirtying the document, installs a legal move once and disables the row for the base link | GUI suite `TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle` |
 | T28 | Every catalogue row builds the kind it states (one base link, no joints), ids and kinds are unique, an unbuildable kind is absent, and `create_device kind=<id>` creates and selects a document of that kind with no source; a kind outside the declaration is `InvalidArguments` | kit suite `EveryBuildableKindIsOneCatalogueRow`; GUI suite `CreatingADeviceStatesItsKind`, `EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` |
 | T29 | `create_scene` creates and selects an empty, unnamed-source scene whose workcell has no objects, and the removed scene has no source until it is saved | GUI suite `CreatingASceneStartsAnEmptyWorkcell` |
+| T30 | Both documents state the package as their only save format; a save-as to a loose form is refused and records nothing; a save-as to a package writes it, records it and clears dirty; `save()` then writes back to that file | GUI suite `ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource` |
+| T31 | The kit's two save lists name exactly the package form, so the writer and a save-as picker read one answer | headless kit suite `TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm` |
 
 ## 9. Status and Evolution
 
@@ -737,6 +756,12 @@ the `scene` type gains a create factory (an empty named workcell) and `create_sc
 `DocumentManager::create(DocumentCreation)`, the shell's `open_document` keeps working with the same declaration's
 defaults, and the New menu binds one entry per catalogue row with its kind fixed. The kit's ABI moves to `3u`.
 
+Batch 12 is landed: saving (`2.7`, `F22`). Each document has one write path - `save()` is `saveAs(source())` - and
+`saveExtensions()` states the package the kit's two new save lists name, so a save-as picker and the kit's writer
+cannot disagree. The Robot tab's Document group binds the shell's `save_document`, `save_document_as` and
+`reload_document`, which is the last leg of the create → open → edit → render → save chain the product exists for. The
+kit's ABI stays `3u`: `deviceSaveExtensions()` / `workcellSaveExtensions()` are additive functions.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -749,7 +774,7 @@ defaults, and the New menu binds one entry per catalogue row with its kind fixed
 | `RS6` | A rigid-object role in the model (part / fixture / attachment), if the model gains it | a consumer needs the classification in the package |
 | `RS7` | Incremental scene updates instead of a full rebuild | a measured rebuild cost on a large workcell becomes visible |
 | `RS8` | A batch/script front end over the same commands | a scripting or automation consumer exists |
-| `RS9` | A save prompt and a refusing close | a user asks to keep a dirty edit, or closes a dirty document and expects a question (today `canClose()` accepts, because no prompt exists to answer) |
+| `RS9` | A save prompt in front of the close | a user asks to keep a dirty edit, or closes a dirty document and expects a question (today `canClose()` refuses a dirty document that has a source, and the refusal is the whole answer: no surface offers to save first) |
 | `RS10` | The scanner kind and its builder (`2.23`) | a user needs to build a scanner definition instead of opening one |
 
 ### 9.3 Compatibility and Migration

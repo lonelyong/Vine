@@ -10,7 +10,6 @@
 #include <robotstudio/kit/Load.hpp>
 
 #include "DeviceDocument.hpp"
-#include "RobotDocumentSupport.hpp"
 #include "SceneDocument.hpp"
 
 namespace robotstudio
@@ -49,7 +48,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
                                            vn::appfw::translate("robotstudio", "The document has no source to reload from"));
     }
 
-    const std::filesystem::path path = pathOf(source);
+    const std::filesystem::path path = vn::appfw::fileSourcePath(source);
 
     if (document->typeId() == vn::String(DeviceDocument::kTypeId)) {
         auto* device_document = dynamic_cast<DeviceDocument*>(document);

@@ -68,7 +68,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     // Read first, install second: a failed read must leave the document exactly as it was (`C3`). The read is the
     // open chain's one command shape (ModelFileStage.hpp), so this command differs from `open_mesh` only in the
     // install below; `source()` was already copied into `path` on the application thread.
-    const std::filesystem::path path(source.address.as_std_u8str());
+    const std::filesystem::path path = vn::appfw::fileSourcePath(source);
     co_return co_await readAndInstallModelFile(
         context, path, vn::appfw::translate("meshstudio", "Reload"), [document](ModelFileRead&& read) -> vn::appfw::CommandResult {
             // `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their scene and

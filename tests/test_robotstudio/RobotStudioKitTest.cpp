@@ -134,6 +134,19 @@ TEST(RobotStudioKitTest, TheSupportedExtensionsNameTheTwoDoors)
     EXPECT_TRUE(vn::String(u8"vcell") == workcell[1]);
 }
 
+TEST(RobotStudioKitTest, TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm)
+{
+    // A save produces the package only, and both the writer and the save-as picker read this one list: the loose
+    // forms stay openable but are never a save target (`2.7`).
+    const auto device = robotstudio::kit::deviceSaveExtensions();
+    ASSERT_EQ(1u, device.size());
+    EXPECT_TRUE(vn::String(u8"vdevpkg") == device[0]);
+
+    const auto workcell = robotstudio::kit::workcellSaveExtensions();
+    ASSERT_EQ(1u, workcell.size());
+    EXPECT_TRUE(vn::String(u8"vwspkg") == workcell[0]);
+}
+
 TEST(RobotStudioKitTest, ReadingAMissingFileAnswersAReason)
 {
     const auto read = robotstudio::kit::readDeviceFile(std::filesystem::temp_directory_path() / "robotstudio-missing.vdevpkg");

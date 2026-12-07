@@ -95,6 +95,25 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   is a vocabulary, not a UI: which entries a New surface shows is that surface's decision (see
   `apps-product-template.md` 2.12).
 
+### 2.6 A save-as is the type's, and the type states the suffix it writes (G1, G4, G7)
+
+- **What**: `Document` has two save verbs. `save()` writes back through the recorded `DocumentSource` (F4).
+  `saveAs(source)` writes the same content to a location the document did not come from and, only when the write
+  succeeded, records that location as its source; a failed one changes neither the source nor the dirty flag. The
+  type also answers `saveExtensions()`: the suffixes a save of it writes (`stl`, not `.stl` - the spelling
+  `CommandParameter::extensions` and `UserIO::FileReadOptions::extensions` take), most preferred first, and an EMPTY
+  list means "this document cannot be written to a new place".
+- **Why**: a host that offers "save as" needs three answers - is there anything to write, which formats may it offer
+  for THIS document, and where does the type put the bytes - and every product would otherwise answer the middle one
+  itself (a suffix hardcoded in the command, then a second copy in the picker). The type owns the format because it
+  owns the writer (`G1`), and the host asks it instead of learning a product's extension (`G7`). The dirty flag
+  follows the save that actually happened, so a refused save-as never claims to have written anything (`G4`).
+- **Boundary**: asking is the application's business, exactly as it is for `canClose()`: `saveAs()` takes a source
+  and never opens a dialog, and `Document` still has no path (`fileSource()` / `fileSourcePath()` are the one
+  spelling of "a document that came from this file"). What a type ACCEPTS stays its own rule - this tree's kit
+  refuses a package written under a loose `.vdev` name - so a host may always hand over a path the document then
+  rejects, with the type's own sentence carrying the reason.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -108,6 +127,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | F5 | The view layer | `DocumentView` + the registry + the central host (tab bar, floating windows) | landed |
 | F6 | Type metadata / panel | `DocumentTypeInfo` + `DocumentManagerDialog` | landed |
 | F7 | Content document | `ContentDocument`: dirty flag + `changed` + `commitChange` / `adoptContent` / `markClean` for an in-memory editable type | landed |
+| F8 | Saving as | `saveAs(source)` writes to a new source and records it on success; `saveExtensions()` states the formats a save writes | landed |
 
 ### 3.1.1 F1 Document semantics
 
@@ -180,13 +200,36 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Caveat** (N9): `changed` carries the DOCUMENT (the base type), not a diff; a subscriber that needs the typed
   document casts, and the two products' documents publish through this one signal.
 
+### 3.1.8 F8 Saving as
+
+- **Behaviour**: `Document::saveAs(const DocumentSource&)` writes the current content to a new source and records it
+  on success; `Document::saveExtensions()` answers the suffixes a save of the document writes. Both default to
+  "cannot write anywhere" (refuse / empty list), so a read-only type says so in one place. `app_shell`'s
+  `save_document_as` asks through `UserIO::getFileAsync()` with `require_existing = false` (the save polarity), the
+  type's list as the filter and the document's title as the suggestion, then calls `saveAs()` with
+  `fileSource(chosen)`; a file the type refuses is a `Failed` result and the document keeps the source it had.
+- **Constraints** (C10): the recorded source changes ONLY on a successful write; a failed save-as leaves the source
+  and the dirty flag as they were. An empty `saveExtensions()` means "no writable format" - a host disables the
+  entry - never "no restriction".
+- **Requirements** (R10): the list is the one the type's writer enforces, so a host's picker and the type's writer
+  cannot disagree; the spelling matches `CommandParameter::extensions` and `UserIO::FileReadOptions::extensions`.
+- **Acceptance** (T8): `ASaveAsRecordsTheNewSourceAndThenSaveWritesThere`,
+  `AFailedSaveAsKeepsTheSourceItAlreadyHad`, `ATypeWithNoSaveFormatOffersNothingToSaveAs` and
+  `AFileSourceRoundTripsThePathsUtf8Text` in `tests/test_appfw/DocumentTest.cpp`; the command layer's
+  `SaveDocumentAsWithoutASaveFormatIsNotApplicable` and `SaveDocumentAsIsCancelledWhenNoFileIsChosen` in
+  `tests/test_cli/CliApplicationTest.cpp`.
+- **Caveat** (N10): the question is not a declared parameter, so a script cannot hand the path in: the ask is a
+  `UserIO` read inside the command, which a console answers by prompting and a non-interactive host refuses
+  (Cancelled). `save_document_as` grows a path parameter set when a scripting front end exists.
+
 ## 4. Public Interface
 
 ### 4.1 core
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `Document` | `typeId/title/isDirty/canClose` + `source()` / `save()` | pure data + lifetime |
+| `Document` | `typeId/title/isDirty/canClose` + `source()` / `save()` / `saveAs()` / `saveExtensions()` | pure data + lifetime; the base refuses both save verbs |
+| `fileSource` / `fileSourcePath` | the `file` scheme's one spelling: `{u8"file", <the path's UTF-8 text>}` and the path back | so two products cannot disagree about what a file source holds |
 | `ContentDocument` | `changed` + final `isDirty()` + `commitChange` / `adoptContent` / `markClean` | an editable type's base; save and close stay the type's |
 | `DocumentManager::registerType` | one type per id, with its creation declaration | a duplicate / empty id / empty factory is refused |
 | `DocumentManager::create(DocumentCreation)` | create through the type's declaration; the values are checked and defaults filled | `CreationResult {document, reason}`; does not touch `current` |
@@ -220,6 +263,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | C7 | A document never enters the docking tree of DockingPanes: its place is either a central-area tab or its own floating window. |
 | C8 | A content document commits once per edit (`commitChange`), adopts only content equal to its source (`adoptContent`) and clears dirty after a save without announcing (`markClean`). |
 | C9 | A document type's creation values are checked against its OWN declaration; the factory is only called with the canonical form, and a refusal names the parameter. |
+| C10 | A save-as records its new source only on a successful write; a failed one leaves the source and the dirty flag untouched, and an empty `saveExtensions()` means "no writable format". |
 
 ### 5.2 Requirements (R#)
 
@@ -234,6 +278,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | R7 | The tab selection and `current` are decided by `DocumentManager` alone: both sides are only requests, and it selects the other back (no two truths). |
 | R8 | A content type that derives facts from its content overrides `commitChange()`, recomputes them, then calls the base; `isDirty()` is not overridden. |
 | R9 | A declaration and its values are one grammar: `checkArguments()` is the one check a typed command call and a document creation share. |
+| R10 | A type's `saveExtensions()` is the list its writer enforces, spelled as `CommandParameter::extensions` / `UserIO::FileReadOptions::extensions` take it. |
 
 ### 5.3 Invariants (N#)
 
@@ -248,6 +293,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | N7 | A page moves once between the tab (`QStackedWidget`) and the floating window: two parent windows exist, never both attached, and `takePage()` detaches it first. |
 | N8 | The central area always shows the current document's page or the explanation page; the tab selection, `current()` and the central content never disagree. Activating a floating window is only a `setCurrent()` request. After the current document closes, the host requests the successor tab to become current (closing a non-current document leaves `current` alone). |
 | N9 | `ContentDocument::changed` carries the document as `ContentDocument&`; a typed subscriber casts to its own type, and no type adds a second change signal. |
+| N10 | `save_document_as` asks through `UserIO` rather than a declared parameter: a console prompts, a non-interactive host answers Cancelled and writes nothing, and a script cannot pass the path until the command grows a parameter set. |
 
 ## 6. Caveats and Traps
 
@@ -298,6 +344,8 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | D5 | A `dirtyChanged` event | A document type raises its own change event and the host subscribes to it. | — |
 | D6 | `closeAll()` | Three lines of loop in the host, and the "partial failure" policy belongs to the host. | — |
 | D7 | Keeping the last docked page in the central area while floating | It produces two "what is current"s: the tab selection, the central content and the command target each say something different; with an explanation page there is one answer (N8). | `../decisions/ADR-2026-10-28-central-area-shows-current-document.md` |
+| D8 | A save-as declared as a command parameter (`path`) | The declaration is static, but the filter and the suggested name are per DOCUMENT TYPE: a declaration carrying one product's suffix would either offer the wrong format or none. The command asks with the type's own answer instead (N10). | `../decisions/ADR-2026-12-07-a-save-as-is-the-document-types-and-the-shell-asks.md` |
+| D9 | `save()` returning a result carrying a sentence | It would change a published signature for a message the type already logs, and every existing type would have to move. The type logs the reason; the command reports the outcome (F8). | same |
 
 ## 8. Tests and Acceptance
 
@@ -310,12 +358,15 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | T5 | the view layer / the central host | `tests/test_gui/DocumentViewTest.cpp` (16 cases) |
 | T6 | the type metadata panel | `DocumentManagerDialogTest` |
 | T7 | a content document: clean start, one commit = dirty + one announcement, adoption = clean + one announcement, a save = clean + silence | `tests/test_appfw/ContentDocumentTest.cpp` |
+| T8 | saving as a new source, a refused save-as, the format list, and the file-source spelling | `DocumentTest` (4 cases) + `CliApplicationTest` (2 cases) |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
 The core document model, opening and saving, the type metadata, the view layer and the central host are all in place.
+Saving as a new file (2.6, F8) is in place too: the type states the formats a save of it writes and records a new
+source only when the write succeeded, and `app_shell`'s `save_document_as` is the host half that asks.
 
 ### 9.2 Known gaps / backlog
 
@@ -326,6 +377,8 @@ The core document model, opening and saving, the type metadata, the view layer a
 ### 9.3 Compatibility / migration
 
 `DocumentSource` is a value type; `Document::save()` takes no arguments; new code uses the interface of §4.
+`saveAs()` and `saveExtensions()` are additive: a type that overrides neither keeps the read-only behaviour it had,
+and `fileSource()` / `fileSourcePath()` only name a pair every file-opening product already recorded by hand.
 
 ## 10. References
 

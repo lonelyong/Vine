@@ -2,6 +2,9 @@
 
 #include "appfw_global.hpp"
 
+#include <filesystem>
+#include <vector>
+
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 
@@ -42,6 +45,38 @@ struct VN_APPFW_API DocumentSource {
     /// Compares sources by both halves (a host uses this to tell "already open" from "open it again").
     bool operator==(const DocumentSource& other) const = default;
 };
+
+/**
+ * @brief The source a filesystem path gives a document: the `file` scheme, with the path as its address.
+ *
+ * @details
+ * - THE ONE SPELLING OF "THIS DOCUMENT CAME FROM THIS FILE": a product that opens files and a host that saves one
+ *   to a new path otherwise spell the pair themselves, and the two spellings disagree the moment a file name is not
+ *   ASCII - `vn::String` holds UTF-8, so the address is the path's UTF-8 text, while a local-8-bit spelling loses
+ *   characters (or throws) on a platform whose ANSI code page cannot carry them (`G1`, `G6`).
+ * - It is a convenience over `DocumentSource{...}`, not a rule the framework enforces: a type records whatever scheme
+ *   and address it likes, and `fileSourcePath()` only means something for a source this function built.
+ * - The address is the path as given, not an absolute one; making a path absolute is the caller's decision, and two
+ *   documents compare by the text their type recorded.
+ *
+ * @param path The file the content was read from, or the file a save-as chose.
+ * @return `{ u8"file", <the path's UTF-8 text> }`.
+ */
+VN_APPFW_API DocumentSource fileSource(const std::filesystem::path& path);
+
+/**
+ * @brief The path a `file` source names.
+ *
+ * @details
+ * - The inverse of fileSource(): a type that records a path as its address reads it back here instead of rebuilding
+ *   the conversion (and the encoding) itself.
+ * - It does not check the scheme. A caller that needs "is this my kind of source" asks `source().scheme` first, the
+ *   way a reload command already does, because only the caller knows which schemes it writes.
+ *
+ * @param source A source whose scheme is `file`.
+ * @return The path the address spells; empty when the address is empty.
+ */
+VN_APPFW_API std::filesystem::path fileSourcePath(const DocumentSource& source);
 
 /**
  * @brief One open document: its type, its title and its lifecycle - never its presentation.
@@ -142,6 +177,45 @@ class VN_APPFW_API Document : public Object {
      *         cannot write one, or the write failed (a failure is logged by the type).
      */
     virtual bool save();
+
+    /**
+     * @brief Writes the document to `source` and, when that succeeded, makes it the document's source.
+     *
+     * @details
+     * - THE SAVE-AS HALF OF save(): a type writes its current content to a location it did not come from and, when
+     *   the write succeeded, records that location, so `source()` answers it afterwards and the next save() writes
+     *   there. A write that FAILS changes nothing - the recorded source and the dirty flag stay as they were, which
+     *   is what lets a host offer the same question again (`C10` in `appfw-document-model.md`).
+     * - WHO CHOOSES THE SOURCE IS THE APPLICATION'S BUSINESS: asking (a save dialog, a console prompt) and building
+     *   the suggestion belong to the host, which is why this takes a source and never asks. A host that has a path
+     *   builds one with fileSource(); a type that records some other scheme is not asked to accept it.
+     * - The default refuses for the same reason save() does: a type that never writes anywhere is legitimate, and a
+     *   type that writes nowhere must not look as if it could be saved elsewhere.
+     *
+     * @param source The location to write to; an INVALID source (see DocumentSource::valid()) is refused.
+     * @return true when `source` now holds the document's current state and was recorded; false when the source is
+     *         invalid, the type cannot write there, or the write failed (a failure is logged by the type).
+     */
+    virtual bool saveAs(const DocumentSource& source);
+
+    /**
+     * @brief The file name suffixes a save-as of this document writes, without the dot.
+     *
+     * @details
+     * - THE TYPE'S ANSWER TO "WHAT WOULD A SAVE-AS WRITE", and the only thing a host needs to ask a good question: it
+     *   filters the picker with this list and names the suggestion after the title, so a save-as never offers a format
+     *   the type would refuse (`G4`, `G7`).
+     * - AN EMPTY LIST MEANS "this document cannot be written to a new place": the same types whose saveAs() refuses,
+     *   so a host disables the entry instead of asking a question that has no answer. Leaving the list empty is not
+     *   "no restriction" - a type that writes files knows the suffixes it writes.
+     * - The spelling is the one `CommandParameter::extensions` and `UserIO::FileReadOptions::extensions` take (`stl`,
+     *   not `.stl`), because those are the two places the answer is handed to (`G6`).
+     * - It may be NARROWER than what the type opens: this framework's own product reads a loose `.vdev` beside its
+     *   `.vdevpkg` package, and only the package is a save target (`appfw-document-model.md` 2.6).
+     *
+     * @return The suffixes, most preferred first; empty when this document has no writable format.
+     */
+    virtual std::vector<String> saveExtensions() const;
 
   protected:
     /**

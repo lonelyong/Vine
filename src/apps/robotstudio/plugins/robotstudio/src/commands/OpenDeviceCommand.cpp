@@ -14,7 +14,6 @@
 #include <vine/robotics/workcell/Device.hpp>
 #include <robotstudio/kit/Load.hpp>
 
-#include "RobotDocumentSupport.hpp"
 #include "RobotPayloads.hpp"
 
 namespace robotstudio
@@ -110,7 +109,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDeviceCommand::execute(vn::appfw::
 
     LoadedDevicePayload payload;
     payload.display_name = vn::String::fromLocal8Bit(path.filename().string().c_str());
-    payload.source       = { vn::String(u8"file"), pathText(path) };
+    payload.source       = vn::appfw::fileSource(path);
     payload.device       = std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device));
 
     vn::appfw::Document* document = documents->open(&payload);

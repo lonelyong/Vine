@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -197,6 +198,52 @@ class SavingDocument : public TestDocument {
 
   private:
     int* saves_ = nullptr;
+};
+
+/**
+ * @brief 一个会记录新来源的类型：钉住 saveAs() 这条线（写成功才记来源，写失败什么都不改）。
+ */
+class WritableDocument final : public TestDocument {
+  public:
+    explicit WritableDocument(bool refuses)
+      : TestDocument(kType, false, nullptr)
+      , refuses_(refuses)
+    {}
+
+    bool save() override
+    {
+        // 与产品文档同一条写法：写回自己的来源，就是“存到它已有的来源”。
+        return saveAs(source());
+    }
+
+    bool saveAs(const vn::appfw::DocumentSource& source) override
+    {
+        if (!source.valid() || refuses_) {
+            return false;
+        }
+        ++writes_;
+        setSource(source);
+        return true;
+    }
+
+    std::vector<vn::String> saveExtensions() const override
+    {
+        return { vn::String(u8"vdevpkg") };
+    }
+
+    void adoptSource(vn::appfw::DocumentSource source)
+    {
+        setSource(std::move(source));
+    }
+
+    int writes() const
+    {
+        return writes_;
+    }
+
+  private:
+    bool refuses_ = false;
+    int  writes_  = 0;
 };
 
 /**
@@ -635,6 +682,54 @@ TEST(DocumentTest, TheDefaultSaveRefusesAndASourceLessDocumentCannotBeSaved)
     EXPECT_FALSE(sourceless->source().valid());
     EXPECT_FALSE(sourceless->save());
     EXPECT_EQ(saves, 0) << "没来源那次不该计数";
+}
+
+TEST(DocumentTest, ASaveAsRecordsTheNewSourceAndThenSaveWritesThere)
+{
+    WritableDocument                 document(/*refuses=*/false);
+    const vn::appfw::DocumentSource file{ u8"file", u8"/tmp/robot.vdevpkg" };
+
+    EXPECT_TRUE(document.saveAs(file));
+    EXPECT_TRUE(document.source() == file) << "写成功才记下新来源";
+    EXPECT_EQ(document.writes(), 1);
+
+    EXPECT_TRUE(document.save()) << "save() 写回 saveAs() 记下的来源";
+    EXPECT_EQ(document.writes(), 2);
+    EXPECT_TRUE(document.source() == file);
+}
+
+TEST(DocumentTest, AFailedSaveAsKeepsTheSourceItAlreadyHad)
+{
+    WritableDocument                document(/*refuses=*/true);
+    const vn::appfw::DocumentSource old_source{ u8"file", u8"/tmp/old.vdevpkg" };
+    document.adoptSource(old_source);
+
+    EXPECT_FALSE(document.saveAs({ u8"file", u8"/tmp/new.vdevpkg" }));
+    EXPECT_TRUE(document.source() == old_source) << "写失败不换来源，用户才能把同一个问题再答一次";
+    EXPECT_EQ(document.writes(), 0);
+    EXPECT_FALSE(document.saveAs({})) << "无效来源不写任何地方";
+}
+
+TEST(DocumentTest, ATypeWithNoSaveFormatOffersNothingToSaveAs)
+{
+    TestDocument plain(kType, false, nullptr);
+    EXPECT_TRUE(plain.saveExtensions().empty()) << "哪里都不写的类型：没有可提供的保存格式";
+    EXPECT_FALSE(plain.saveAs({ u8"file", u8"/tmp/robot.vdevpkg" }));
+
+    WritableDocument              writable(/*refuses=*/false);
+    const std::vector<vn::String> extensions = writable.saveExtensions();
+    ASSERT_EQ(extensions.size(), 1u);
+    EXPECT_TRUE(extensions.front() == vn::String(u8"vdevpkg"));
+}
+
+TEST(DocumentTest, AFileSourceRoundTripsThePathsUtf8Text)
+{
+    const std::filesystem::path     path(u8"/tmp/机器人.vdevpkg");
+    const vn::appfw::DocumentSource source = vn::appfw::fileSource(path);
+
+    EXPECT_TRUE(source.scheme == vn::String(u8"file"));
+    EXPECT_TRUE(source.address == vn::String(path.u8string()));
+    EXPECT_TRUE(vn::appfw::fileSourcePath(source) == path) << "非 ASCII 文件名往返一次仍是同一个路径";
 }
 
 TEST(DocumentTest, AnOpenerForAnUnregisteredTypeIsRefused)

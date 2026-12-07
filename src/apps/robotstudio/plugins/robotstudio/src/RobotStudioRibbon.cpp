@@ -93,6 +93,9 @@ void installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appf
         u8"robotstudio.document",
         vn::appfw::translate("robotstudio", "Document"),
         {
+            { vn::appfw::translate("robotstudio", "Save"), u8"", u8"save_document" },
+            { vn::appfw::translate("robotstudio", "Save as…"), u8"", u8"save_document_as" },
+            vn::appfw::gui::divider(),
             { vn::appfw::translate("robotstudio", "Reload"), u8"", u8"reload_document" },
         },
         policy);

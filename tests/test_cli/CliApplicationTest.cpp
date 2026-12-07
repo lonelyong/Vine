@@ -271,6 +271,76 @@ bool installTestDocument(fw::Application& app, bool has_source, bool save_succee
     return document != nullptr && app.documentManager()->setCurrent(document);
 }
 
+/**
+ * @brief 一个声明了保存格式、能数出 saveAs() 次数的类型：钉 save_document_as 的命令层。
+ */
+class SaveAsDocument final : public fw::Document
+{
+  public:
+    SaveAsDocument(std::vector<vn::String> extensions, int* save_as_calls)
+      : extensions_(std::move(extensions))
+      , save_as_calls_(save_as_calls)
+    {}
+
+    String typeId() const override
+    {
+        return u8"save_as_document";
+    }
+
+    String title() const override
+    {
+        return u8"Save as document";
+    }
+
+    bool isDirty() const override
+    {
+        return true;
+    }
+
+    bool saveAs(const fw::DocumentSource& source) override
+    {
+        if (save_as_calls_ != nullptr) {
+            ++*save_as_calls_;
+        }
+        if (!source.valid()) {
+            return false;
+        }
+        setSource(source);
+        return true;
+    }
+
+    std::vector<vn::String> saveExtensions() const override
+    {
+        return extensions_;
+    }
+
+  private:
+    std::vector<vn::String> extensions_;
+    int*                    save_as_calls_;
+};
+
+/**
+ * @brief 注册并选中一个只声明 `extensions_` 这些保存格式的文档（空 = 写不到任何地方）。
+ *
+ * @param app           Host to install into.
+ * @param extensions    The save suffixes the type states.
+ * @param save_as_calls Counts Document::saveAs() calls; must outlive the application.
+ * @return true when the type was registered and a document was created and selected.
+ */
+bool installSaveAsDocument(fw::Application& app, const std::vector<vn::String>& extensions, int& save_as_calls)
+{
+    fw::DocumentTypeRegistration registration;
+    registration.type_id = u8"save_as_document";
+    registration.create  = [extensions, &save_as_calls](const vn::appfw::CommandArguments&) {
+        return new SaveAsDocument(extensions, &save_as_calls);
+    };
+    if (!app.documentManager()->registerType(registration)) {
+        return false;
+    }
+    fw::Document* const document = app.documentManager()->create(u8"save_as_document");
+    return document != nullptr && app.documentManager()->setCurrent(document);
+}
+
 } // namespace
 
 TEST(CliApplicationTest, GuiOnlyCommandIsNotApplicable)
@@ -527,6 +597,37 @@ TEST(CliApplicationTest, SaveDocumentReportsAWriteFailure)
     EXPECT_EQ(save_calls, 1);
 }
 
+TEST(CliApplicationTest, SaveDocumentAsWithoutASaveFormatIsNotApplicable)
+{
+    QStandardPaths::setTestModeEnabled(true);
+    int save_as_calls = 0;
+
+    // 类型没声明保存格式：没有可问的问题，也不该去问（NotApplicable 而不是 Failed）。
+    const RunOutcome outcome = runCli({ "--no-config", "save_document_as" }, [&save_as_calls](fw::Application& app) {
+        ASSERT_TRUE(installSaveAsDocument(app, {}, save_as_calls));
+    });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::NotApplicable));
+    EXPECT_NE(outcome.err.find("cannot be saved to a file"), std::string::npos);
+    EXPECT_EQ(save_as_calls, 0) << "没有格式就没有问，更没写";
+}
+
+TEST(CliApplicationTest, SaveDocumentAsIsCancelledWhenNoFileIsChosen)
+{
+    QStandardPaths::setTestModeEnabled(true);
+    int save_as_calls = 0;
+
+    // --non-interactive：宿主声明没人能答，读取直接拒绝而不是把命令挂在 stdin 上。
+    const RunOutcome outcome =
+      runCli({ "--no-config", "--non-interactive", "save_document_as" }, [&save_as_calls](fw::Application& app) {
+          ASSERT_TRUE(installSaveAsDocument(app, { vn::String(u8"vdevpkg") }, save_as_calls));
+      });
+
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Cancelled));
+    EXPECT_NE(outcome.err.find("no file was chosen"), std::string::npos);
+    EXPECT_EQ(save_as_calls, 0) << "没选文件就不写：文档的来源和脏标记原样留着";
+}
+
 TEST(CliApplicationTest, ReplQuitRefusalNamesTheDocumentsThatCannotClose)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -560,6 +661,8 @@ TEST(CliApplicationTest, ListCommandsShowsTheDocumentCommands)
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(outcome.out.find("open_document"), std::string::npos);
     EXPECT_NE(outcome.out.find("save_document"), std::string::npos);
+    EXPECT_NE(outcome.out.find("save_document_as"), std::string::npos)
+      << "a document that was created has nowhere to be written back to, so the save-as is part of the set";
     EXPECT_NE(outcome.out.find("usage: open_document <type:text>"), std::string::npos)
         << "the generated usage comes from the declared parameter";
 }
