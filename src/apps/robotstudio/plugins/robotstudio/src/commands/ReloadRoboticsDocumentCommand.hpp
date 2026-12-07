@@ -10,11 +10,17 @@ namespace robotstudio
 {
 
 /**
- * @brief Re-reads the current document from the source it was opened from.
+ * @brief Re-reads the current robotics document from the source it was opened from.
+ *
+ * @details
+ * - THE COMMAND IS ABOUT THE DOCUMENT FAMILY (`2.27`): every registered type reads its own format through
+ *   `RoboticsDocument::reload()`, so this class answers both a device and a scene without naming either.
+ * - Its class name says "robotics document" because the product's document family is `RoboticsDocument`; the
+ *   registered command name stays `reload_document`, which is the word the ribbon and the shell use.
  */
-class ReloadDocumentCommand : public vn::appfw::Command {
+class ReloadRoboticsDocumentCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
-    VN_DECLARE_COMMAND(ReloadDocumentCommand, u8"reload_document")
+    VN_DECLARE_COMMAND(ReloadRoboticsDocumentCommand, u8"reload_document")
 
   public:
     vn::String group() const override;

@@ -27,7 +27,7 @@
 #include <vine/robotics/workcell/SceneObject.hpp>
 
 #include "PanelBase.hpp"
-#include "RobotRenderView.hpp"
+#include "SceneRenderView.hpp"
 
 namespace robotstudio
 {
@@ -41,7 +41,7 @@ namespace robotstudio
  *   content the document can save; a `.vdevpkg` stores a definition and no joint values, so building a device never
  *   jogs it. A device document therefore states that reason instead of showing rows, because a dock the user opens
  *   always says what it is for (`G4`).
- * - THE PANEL WRITES THE STATE AND NOTHING ELSE: a slider's release calls `RobotDocument::applyJointValues`, which is
+ * - THE PANEL WRITES THE STATE AND NOTHING ELSE: a slider's release calls `RoboticsDocument::applyJointValues`, which is
  *   where "the joint values a scene stores are its content" is decided (2.11). The panel never touches the document's
  *   flag, signal or save policy.
  * - ONE WRITE PER GESTURE: `valueChanged` only moves the number beside the slider while the handle is down; the
@@ -146,7 +146,7 @@ class TeachingPanel final : public PanelBase {
     {
         // A pose another surface wrote (a command, a home move, an IK solve) must move the sliders too. Syncing only
         // writes slider positions under `updating_`, so this is safe from inside a slider's own signal.
-        RobotDocument* document = this->document();
+        RoboticsDocument* document = this->document();
         if (document == nullptr || groups_.empty()) {
             return;
         }
@@ -246,7 +246,7 @@ class TeachingPanel final : public PanelBase {
         for (const vn::robotics::workcell::MotionDevice* device : devices) {
             const int group_index = static_cast<int>(groups_.size());
 
-            auto* label = new QLabel(robotText(device->name()), impl<QWidget>());
+            auto* label = new QLabel(productText(device->name()), impl<QWidget>());
             QFont font  = label->font();
             font.setBold(true);
             label->setFont(font);
@@ -367,7 +367,7 @@ class TeachingPanel final : public PanelBase {
      */
     void commit(int device)
     {
-        RobotDocument*                                      document = this->document();
+        RoboticsDocument*                                      document = this->document();
         const vn::robotics::workcell::MotionDevice*         target =
           device >= 0 && device < static_cast<int>(groups_.size()) ? groups_[static_cast<std::size_t>(device)].device : nullptr;
         if (document == nullptr || target == nullptr) {
@@ -452,9 +452,9 @@ class TeachingPanel final : public PanelBase {
      */
     [[nodiscard]] static QString jointLabelText(const vn::robotics::workcell::Joint& joint, std::size_t dof, std::size_t dof_count)
     {
-        QString name = robotText(joint.name());
+        QString name = productText(joint.name());
         if (name.isEmpty()) {
-            name = robotText(vn::appfw::translate(u8"robotstudio", u8"Joint"));
+            name = productText(vn::appfw::translate(u8"robotstudio", u8"Joint"));
         }
         return dof_count > 1 ? QStringLiteral("%1 · %2").arg(name, QString::number(static_cast<qulonglong>(dof + 1))) : name;
     }
@@ -470,7 +470,7 @@ class TeachingPanel final : public PanelBase {
 
 inline void TeachingPanel::rebuild()
 {
-    RobotDocument* document = this->document();
+    RoboticsDocument* document = this->document();
     // Teaching poses a scene: its package stores the joint values a slider writes, and a device definition stores none
     // (2.7). A device document states why it has no rows instead of offering sliders whose values could not be saved.
     const bool is_scene = document != nullptr && document->workcell() != nullptr;
@@ -489,18 +489,18 @@ inline void TeachingPanel::rebuild()
     }
 
     if (document == nullptr) {
-        message_->setText(robotText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
+        message_->setText(productText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
         message_->show();
         return;
     }
     if (!is_scene) {
-        message_->setText(robotText(vn::appfw::translate(
+        message_->setText(productText(vn::appfw::translate(
           u8"robotstudio", u8"Teaching poses a scene, and a device definition stores no joint values")));
         message_->show();
         return;
     }
     if (groups_.empty()) {
-        message_->setText(robotText(vn::appfw::translate(u8"robotstudio", u8"No motion device in this scene")));
+        message_->setText(productText(vn::appfw::translate(u8"robotstudio", u8"No motion device in this scene")));
         message_->show();
         return;
     }

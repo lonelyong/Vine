@@ -25,7 +25,7 @@
 #include <robotstudio/kit/Summaries.hpp>
 
 #include "PanelBase.hpp"
-#include "RobotRenderView.hpp"
+#include "SceneRenderView.hpp"
 
 namespace robotstudio
 {
@@ -63,10 +63,10 @@ class LinkListPanel final : public PanelBase {
 
         tree_ = new QTreeWidget(impl<QWidget>());
         tree_->setColumnCount(4);
-        tree_->setHeaderLabels({ robotText(vn::appfw::translate(u8"robotstudio", u8"Name")),
-                                 robotText(vn::appfw::translate(u8"robotstudio", u8"Kind")),
-                                 robotText(vn::appfw::translate(u8"robotstudio", u8"Visuals")),
-                                 robotText(vn::appfw::translate(u8"robotstudio", u8"Collisions")) });
+        tree_->setHeaderLabels({ productText(vn::appfw::translate(u8"robotstudio", u8"Name")),
+                                 productText(vn::appfw::translate(u8"robotstudio", u8"Kind")),
+                                 productText(vn::appfw::translate(u8"robotstudio", u8"Visuals")),
+                                 productText(vn::appfw::translate(u8"robotstudio", u8"Collisions")) });
         tree_->setRootIsDecorated(true);
         tree_->setUniformRowHeights(true);
         tree_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -237,20 +237,20 @@ inline void LinkListPanel::rebuild()
                                               ? link_rows[*node.parent_index]
                                               : nullptr;
         QTreeWidgetItem* const joint_row =
-          node.joint != nullptr ? addRow(parent_row, robotText(node.joint->name()), jointKindText(*node.joint),
+          node.joint != nullptr ? addRow(parent_row, productText(node.joint->name()), jointKindText(*node.joint),
                                          QString(), QString(), node.link_index, false)
                                 : nullptr;
         link_rows[node.link_index] =
-          addRow(joint_row != nullptr ? joint_row : parent_row, robotText(link.name()),
-                 robotText(vn::appfw::translate(u8"robotstudio", u8"Link")),
+          addRow(joint_row != nullptr ? joint_row : parent_row, productText(link.name()),
+                 productText(vn::appfw::translate(u8"robotstudio", u8"Link")),
                  QString::number(static_cast<qulonglong>(link.body().visuals().size())),
                  QString::number(static_cast<qulonglong>(link.body().collisions().size())), node.link_index, true);
     }
 
     const kit::DeviceSummary summary = kit::deviceSummary(*device);
-    const QString links_text    = robotText(vn::appfw::translate(u8"robotstudio", u8"Links"));
-    const QString joints_text   = robotText(vn::appfw::translate(u8"robotstudio", u8"Joints"));
-    const QString dof_text      = robotText(vn::appfw::translate(u8"robotstudio", u8"Degrees of freedom"));
+    const QString links_text    = productText(vn::appfw::translate(u8"robotstudio", u8"Links"));
+    const QString joints_text   = productText(vn::appfw::translate(u8"robotstudio", u8"Joints"));
+    const QString dof_text      = productText(vn::appfw::translate(u8"robotstudio", u8"Degrees of freedom"));
     const QString separator     = QStringLiteral("  ·  ");
     chain_label_->setText(links_text + QStringLiteral(": ") + QString::number(static_cast<qulonglong>(summary.link_count))
                           + separator + joints_text + QStringLiteral(": ")
@@ -316,7 +316,7 @@ inline void LinkListPanel::clickItem(QTreeWidgetItem* item)
     }
     const RowInfo*                        row    = rowOf(item);
     const vn::robotics::workcell::Device* device = builderDevice();
-    RobotRenderView*                      found  = view();
+    SceneRenderView*                      found  = view();
     if (row == nullptr || device == nullptr || found == nullptr) {
         return;
     }
@@ -341,8 +341,8 @@ inline void LinkListPanel::showContextMenu(const QPoint& pos)
     clickItem(item);
 
     QMenu menu(tree_);
-    QAction* const add    = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Add link")));
-    QAction* const remove = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Remove link")));
+    QAction* const add    = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Add link")));
+    QAction* const remove = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Remove link")));
     menu.addSeparator();
 
     QAction* const chosen = menu.exec(tree_->viewport()->mapToGlobal(pos));

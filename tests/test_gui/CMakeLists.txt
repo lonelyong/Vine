@@ -51,13 +51,19 @@ target_sources(${TEST_NAME}
             # The RobotStudio payloads' metadata: the cases register the plugin's OWN loaded-payload openers, and
             # registerOpener<T> reads T's Type. Nothing here loads the robotstudio plugin module, so the metadata
             # exists once in this target.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotPayloads.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/DocumentPayloads.cpp
             # The two document types and their openers: the cases install the SAME surface the plugin's load()
             # registers (a second copy of the factories would let the two drift).
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotDocumentTypes.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RoboticsDocumentTypes.cpp
             # The creation verbs: a New entry binds them, and the cases run them through a REAL command manager.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/CreateDeviceCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/CreateSceneCommand.cpp
+            # The open verbs and `reload_document`: the cases run them through a REAL command manager, and the open
+            # flow is the one recipe both verbs share (worker read, payload install, select) plus each document's own
+            # reload, so their metadata and code live here as well.
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/OpenDeviceCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/OpenSceneCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/ReloadRoboticsDocumentCommand.cpp
             # `add_link`: the builder case runs it through a REAL command manager (definition edit, state reset and
             # one announcement are pinned there), so the command's own metadata lives here as well.
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddLinkCommand.cpp

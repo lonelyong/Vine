@@ -14,7 +14,7 @@ namespace robotstudio
  *
  * @details
  * - The command is the edit; the structure panel only names the row (`C8`). It asks `robotstudio::kit::renameObject`
- *   for the change and lets `SceneDocument::applyContentEdit` announce it, so a rename dirty the scene exactly when the
+ *   for the change and lets `WorkcellDocument::applyContentEdit` announce it, so a rename dirty the scene exactly when the
  *   name really changed.
  * - `object` names the object; when it is absent the picture's selected object is used. `name` is the new name and is
  *   required: an empty one is an `InvalidArguments`, not a silent no-op.

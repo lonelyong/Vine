@@ -12,8 +12,8 @@
 
 #include <robotstudio/kit/SceneEdit.hpp>
 
-#include "RobotRenderView.hpp"
-#include "SceneDocument.hpp"
+#include "SceneRenderView.hpp"
+#include "WorkcellDocument.hpp"
 
 namespace robotstudio::detail
 {
@@ -24,9 +24,9 @@ namespace robotstudio::detail
  * @param context The execution context; may be null.
  * @return The document, or null when the target is not a workcell's document.
  */
-inline SceneDocument* sceneDocumentOf(vn::appfw::CommandExecutionContext* context)
+inline WorkcellDocument* sceneDocumentOf(vn::appfw::CommandExecutionContext* context)
 {
-    return context != nullptr ? dynamic_cast<SceneDocument*>(context->target().document) : nullptr;
+    return context != nullptr ? dynamic_cast<WorkcellDocument*>(context->target().document) : nullptr;
 }
 
 /**
@@ -50,7 +50,7 @@ inline vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw:
         return cell.findObject(*argument);
     }
 
-    auto* view = context != nullptr ? dynamic_cast<RobotRenderView*>(context->target().view) : nullptr;
+    auto* view = context != nullptr ? dynamic_cast<SceneRenderView*>(context->target().view) : nullptr;
     const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected =
       view != nullptr ? view->selectedObject() : nullptr;
     if (selected == nullptr) {

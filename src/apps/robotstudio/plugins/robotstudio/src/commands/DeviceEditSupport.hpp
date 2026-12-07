@@ -14,7 +14,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceDocument.hpp"
-#include "RobotRenderView.hpp"
+#include "SceneRenderView.hpp"
 
 namespace robotstudio::detail
 {
@@ -45,7 +45,7 @@ inline DeviceDocument* deviceDocumentOf(vn::appfw::CommandExecutionContext* cont
 inline std::uint32_t selectedLinkOf(vn::appfw::CommandExecutionContext* context,
                                     const vn::robotics::workcell::Device& device)
 {
-    auto* view = context != nullptr ? dynamic_cast<RobotRenderView*>(context->target().view) : nullptr;
+    auto* view = context != nullptr ? dynamic_cast<SceneRenderView*>(context->target().view) : nullptr;
     if (view == nullptr || view->selectedObject() != &device) {
         return kNoLink;
     }

@@ -11,8 +11,8 @@
 #include <robotstudio/kit/Load.hpp>
 
 #include "DeviceDocument.hpp"
-#include "RobotPayloads.hpp"
-#include "SceneDocument.hpp"
+#include "DocumentPayloads.hpp"
+#include "WorkcellDocument.hpp"
 
 namespace robotstudio
 {
@@ -72,7 +72,7 @@ inline vn::appfw::Document* openWorkcellFilePayload(const WorkcellFilePayload& p
         VN_LOGW("robotstudio: could not open a workcell: {}", read.reason.as_std_str());
         return nullptr;
     }
-    return new SceneDocument(detail::displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
+    return new WorkcellDocument(detail::displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
                              std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell)));
 }
 
@@ -87,7 +87,7 @@ inline vn::appfw::Document* openLoadedWorkcellPayload(const LoadedWorkcellPayloa
     if (payload.workcell == nullptr) {
         return nullptr;
     }
-    return new SceneDocument(payload.display_name, payload.source, payload.workcell);
+    return new WorkcellDocument(payload.display_name, payload.source, payload.workcell);
 }
 
 } // namespace robotstudio

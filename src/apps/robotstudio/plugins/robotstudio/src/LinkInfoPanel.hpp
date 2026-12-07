@@ -41,7 +41,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "PanelBase.hpp"
-#include "RobotRenderView.hpp"
+#include "SceneRenderView.hpp"
 
 namespace robotstudio
 {
@@ -78,14 +78,14 @@ class LinkEditForm final : public QWidget {
 
         int row = 0;
         name_edit_ = new QLineEdit(this);
-        rename_    = new QPushButton(robotText(vn::appfw::translate(u8"robotstudio", u8"Rename")), this);
+        rename_    = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Rename")), this);
         auto* name_row = new QHBoxLayout();
         name_row->addWidget(name_edit_, 1);
         name_row->addWidget(rename_);
         addRow(grid, row, vn::appfw::translate(u8"robotstudio", u8"Name"), name_row);
 
         parent_choice_ = new QComboBox(this);
-        apply_parent_  = new QPushButton(robotText(vn::appfw::translate(u8"robotstudio", u8"Apply parent")), this);
+        apply_parent_  = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Apply parent")), this);
         auto* parent_row = new QHBoxLayout();
         parent_row->addWidget(parent_choice_, 1);
         parent_row->addWidget(apply_parent_);
@@ -110,7 +110,7 @@ class LinkEditForm final : public QWidget {
         addTriple(grid, row, vn::appfw::translate(u8"robotstudio", u8"Origin rotation"), rotation_, QStringLiteral(" °"),
                   -1.0e6, 1.0e6, 3);
 
-        apply_ = new QPushButton(robotText(vn::appfw::translate(u8"robotstudio", u8"Apply joint")), this);
+        apply_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Apply joint")), this);
         auto* buttons = new QHBoxLayout();
         buttons->addStretch(1);
         buttons->addWidget(apply_);
@@ -156,7 +156,7 @@ class LinkEditForm final : public QWidget {
     void setLink(const vn::robotics::workcell::Link& link, const vn::robotics::workcell::Joint* joint, bool editable,
                  const vn::robotics::workcell::Device& device)
     {
-        initial_name_ = robotText(link.name());
+        initial_name_ = productText(link.name());
         {
             const QSignalBlocker blocker(name_edit_);
             name_edit_->setText(initial_name_);
@@ -165,14 +165,14 @@ class LinkEditForm final : public QWidget {
         // The combo lists every link and lets the kit refuse the impossible ones (this link, a descendant): a second
         // "what may be a parent" rule in the panel would be the answer the kit already owns (`G1`).
         initial_parent_ =
-          robotText(joint != nullptr && joint->parentLink() != nullptr ? joint->parentLink()->name() : vn::String());
+          productText(joint != nullptr && joint->parentLink() != nullptr ? joint->parentLink()->name() : vn::String());
         parent_editable_ = editable && joint != nullptr;
         {
             const QSignalBlocker blocker(parent_choice_);
             parent_choice_->clear();
             for (const vn::raw_ptr<vn::robotics::workcell::Link> candidate : device.links()) {
                 if (candidate != nullptr) {
-                    parent_choice_->addItem(robotText(candidate->name()));
+                    parent_choice_->addItem(productText(candidate->name()));
                 }
             }
             parent_choice_->setCurrentIndex(parent_choice_->findText(initial_parent_));
@@ -344,7 +344,7 @@ class LinkEditForm final : public QWidget {
      */
     static void addRow(QGridLayout* grid, int& row, const vn::String& caption, QLayout* fields)
     {
-        grid->addWidget(new QLabel(robotText(caption), grid->parentWidget()), row, 0, Qt::AlignRight | Qt::AlignTop);
+        grid->addWidget(new QLabel(productText(caption), grid->parentWidget()), row, 0, Qt::AlignRight | Qt::AlignTop);
         grid->addLayout(fields, row, 1);
         ++row;
     }
@@ -437,17 +437,17 @@ class LinkInfoPanel final : public PanelBase {
         new QGridLayout(general);
         addPage(general, { Field::Name, Field::Device, Field::BaseFrame, Field::ParentLink, Field::ParentJoint,
                            Field::Virtual });
-        tabs->addTab(general, robotText(vn::appfw::translate(u8"robotstudio", u8"General")));
+        tabs->addTab(general, productText(vn::appfw::translate(u8"robotstudio", u8"General")));
 
         auto* geometry = new QWidget(tabs);
         new QGridLayout(geometry);
         addPage(geometry, { Field::Visuals, Field::Collisions, Field::Materials });
-        tabs->addTab(geometry, robotText(vn::appfw::translate(u8"robotstudio", u8"Geometry")));
+        tabs->addTab(geometry, productText(vn::appfw::translate(u8"robotstudio", u8"Geometry")));
 
         auto* joint = new QWidget(tabs);
         new QGridLayout(joint);
         addPage(joint, { Field::Joint, Field::Type, Field::Axis, Field::Limits, Field::Value });
-        tabs->addTab(joint, robotText(vn::appfw::translate(u8"robotstudio", u8"Joint")));
+        tabs->addTab(joint, productText(vn::appfw::translate(u8"robotstudio", u8"Joint")));
 
         // The reference builder's Visual tab: one row per visual of the shown link, with the library entry it draws
         // with, and the one edit the Vine model allows there - which entry that is (2.21). The geometry edit the
@@ -457,9 +457,9 @@ class LinkInfoPanel final : public PanelBase {
         visual_layout->setContentsMargins(8, 8, 8, 8);
         visuals_ = new QTreeWidget(visual_page);
         visuals_->setColumnCount(3);
-        visuals_->setHeaderLabels({ robotText(vn::appfw::translate(u8"robotstudio", u8"Visual")),
-                                    robotText(vn::appfw::translate(u8"robotstudio", u8"Shape")),
-                                    robotText(vn::appfw::translate(u8"robotstudio", u8"Material")) });
+        visuals_->setHeaderLabels({ productText(vn::appfw::translate(u8"robotstudio", u8"Visual")),
+                                    productText(vn::appfw::translate(u8"robotstudio", u8"Shape")),
+                                    productText(vn::appfw::translate(u8"robotstudio", u8"Material")) });
         visuals_->setRootIsDecorated(false);
         visuals_->setUniformRowHeights(true);
         visuals_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -471,10 +471,10 @@ class LinkInfoPanel final : public PanelBase {
         auto* assign_row = new QHBoxLayout();
         material_choice_ = new QComboBox(visual_page);
         assign_row->addWidget(material_choice_, 1);
-        assign_ = new QPushButton(robotText(vn::appfw::translate(u8"robotstudio", u8"Apply material")), visual_page);
+        assign_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Apply material")), visual_page);
         assign_row->addWidget(assign_);
         visual_layout->addLayout(assign_row);
-        tabs->addTab(visual_page, robotText(vn::appfw::translate(u8"robotstudio", u8"Visual")));
+        tabs->addTab(visual_page, productText(vn::appfw::translate(u8"robotstudio", u8"Visual")));
 
         QObject::connect(visuals_, &QTreeWidget::currentItemChanged, visuals_,
                          [this](QTreeWidgetItem* current, QTreeWidgetItem*) { onVisualSelectionChanged(current); });
@@ -674,7 +674,7 @@ class LinkInfoPanel final : public PanelBase {
         int row = 0;
         for (const Field field : fields) {
             FieldLabels& field_labels = fields_[static_cast<std::size_t>(field)];
-            field_labels.caption      = new QLabel(robotText(captionOf(field)), page);
+            field_labels.caption      = new QLabel(productText(captionOf(field)), page);
             field_labels.value        = new QLabel(page);
             field_labels.value->setTextInteractionFlags(Qt::TextSelectableByMouse);
             grid->addWidget(field_labels.caption, row, 0, Qt::AlignRight | Qt::AlignTop);
@@ -756,7 +756,7 @@ class LinkInfoPanel final : public PanelBase {
     void setField(Field field, const vn::String& text)
     {
         if (!text.empty()) {
-            setField(field, robotText(text));
+            setField(field, productText(text));
         }
     }
 
@@ -768,7 +768,7 @@ class LinkInfoPanel final : public PanelBase {
     /// The row behind a caption, or null.
     [[nodiscard]] const FieldLabels* find(const char* caption) const
     {
-        const QString wanted = robotText(vn::appfw::translate("robotstudio", caption));
+        const QString wanted = productText(vn::appfw::translate("robotstudio", caption));
         for (const FieldLabels& field : fields_) {
             if (field.caption != nullptr && field.caption->text() == wanted) {
                 return &field;
@@ -828,7 +828,7 @@ class LinkInfoPanel final : public PanelBase {
      */
     static QString shapeText(const vn::robotics::workcell::Visual& visual)
     {
-        return visual.shape() != nullptr ? robotText(visual.shape()->name()) : QString();
+        return visual.shape() != nullptr ? productText(visual.shape()->name()) : QString();
     }
 
     /**
@@ -861,7 +861,7 @@ class LinkInfoPanel final : public PanelBase {
         QStringList   parts;
         for (const vn::robotics::kinematics::DofInfo& dof : joint.dofInfos()) {
             if (!dof.isBounded()) {
-                parts << robotText(vn::appfw::translate(u8"robotstudio", u8"unbounded"));
+                parts << productText(vn::appfw::translate(u8"robotstudio", u8"unbounded"));
                 continue;
             }
             parts << QStringLiteral("[%1, %2]")
@@ -913,11 +913,11 @@ inline void LinkInfoPanel::refresh()
 {
     hideAll();
 
-    RobotDocument* document = this->document();
+    RoboticsDocument* document = this->document();
     if (document == nullptr) {
         edit_->clear();
         clearVisuals();
-        setField(Field::Name, robotText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
+        setField(Field::Name, productText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
         return;
     }
 
@@ -925,7 +925,7 @@ inline void LinkInfoPanel::refresh()
     if (device == nullptr) {
         edit_->clear();
         clearVisuals();
-        setField(Field::Name, robotText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)")));
+        setField(Field::Name, productText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)")));
         return;
     }
 
@@ -934,7 +934,7 @@ inline void LinkInfoPanel::refresh()
     if (index == kNoLink || index >= links.size() || links[index] == nullptr) {
         edit_->clear();
         clearVisuals();
-        setField(Field::Name, robotText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)")));
+        setField(Field::Name, productText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)")));
         return;
     }
 
@@ -956,13 +956,13 @@ inline void LinkInfoPanel::refresh()
 
     const vn::String yes = vn::appfw::translate(u8"robotstudio", u8"Yes");
     const vn::String no  = vn::appfw::translate(u8"robotstudio", u8"No");
-    setField(Field::Virtual, robotText(link->isVirtual() ? yes : no));
+    setField(Field::Virtual, productText(link->isVirtual() ? yes : no));
     setField(Field::Visuals, link->body().visuals().size());
     setField(Field::Collisions, link->body().collisions().size());
 
     QStringList materials;
     for (const vn::robotics::workcell::Visual& visual : link->body().visuals()) {
-        const QString name = robotText(visual.materialName());
+        const QString name = productText(visual.materialName());
         if (!name.isEmpty() && !materials.contains(name)) {
             materials.append(name);
         }
@@ -1097,7 +1097,7 @@ inline void LinkInfoPanel::refreshVisuals(const vn::robotics::workcell::Device& 
         const QSignalBlocker blocker(material_choice_);
         material_choice_->clear();
         for (const vn::robotics::workcell::DeviceMaterial& entry : device.materials()) {
-            material_choice_->addItem(robotText(entry.name));
+            material_choice_->addItem(productText(entry.name));
         }
         const int index = material_choice_->findText(chosen);
         if (index >= 0) {
@@ -1108,7 +1108,7 @@ inline void LinkInfoPanel::refreshVisuals(const vn::robotics::workcell::Device& 
         }
     }
 
-    const QString link_name = robotText(link.name());
+    const QString link_name = productText(link.name());
     const bool    same_rows = shown_device_ == &device && shown_link_name_ == link_name &&
                               shown_visual_count_ == visuals.size() &&
                               visuals_->topLevelItemCount() == static_cast<int>(visuals.size());
@@ -1127,7 +1127,7 @@ inline void LinkInfoPanel::refreshVisuals(const vn::robotics::workcell::Device& 
     }
     for (std::size_t index = 0; index < visuals.size(); ++index) {
         if (QTreeWidgetItem* item = visuals_->topLevelItem(static_cast<int>(index)); item != nullptr) {
-            item->setText(2, robotText(visuals[index].materialName()));
+            item->setText(2, productText(visuals[index].materialName()));
         }
     }
 

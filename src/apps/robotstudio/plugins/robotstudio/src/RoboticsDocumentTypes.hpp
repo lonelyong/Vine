@@ -1,9 +1,30 @@
 #pragma once
 
+#include <array>
+
 #include <vine/appfw/DocumentManager.hpp>
+
+#include "DeviceDocument.hpp"
+#include "WorkcellDocument.hpp"
 
 namespace robotstudio
 {
+
+/**
+ * @brief The document types this product registers: one list every all-types surface reads.
+ *
+ * @details
+ * - THE SET OF ROBOT DOCUMENTS IS ONE FACT (`G1`): the view is registered for every type in it, and `reload_document`
+ *   declares that it acts on every one. Before the list existed, a third type meant editing each of those surfaces,
+ *   which is the shape that lets one of them silently forget the new type (`G9`).
+ * - The entries are the classes' own `kTypeId`, not a second spelling: a renamed type moves in one place.
+ * - Type REGISTRATION stays explicit in `installRobotStudioDocumentTypes()`, because each type states its own display
+ *   name, creation declaration and factory; only "which types exist" is shared here.
+ */
+inline constexpr std::array<const char8_t*, 2> kRoboticsDocumentTypeIds = {
+    DeviceDocument::kTypeId,
+    WorkcellDocument::kTypeId,
+};
 
 /**
  * @brief Registers the product's two document types, each with the creation choice its factory reads.

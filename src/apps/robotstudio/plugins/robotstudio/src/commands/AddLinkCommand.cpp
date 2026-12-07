@@ -16,7 +16,7 @@
 
 #include "DeviceDocument.hpp"
 #include "DeviceEditSupport.hpp"
-#include "RobotRenderView.hpp"
+#include "SceneRenderView.hpp"
 
 namespace robotstudio
 {
@@ -143,7 +143,7 @@ vn::async::Task<vn::appfw::CommandResult> AddLinkCommand::execute(vn::appfw::Com
         spec.parent = *parent;
     }
     else {
-        auto* view = dynamic_cast<RobotRenderView*>(context->target().view);
+        auto* view = dynamic_cast<SceneRenderView*>(context->target().view);
         const auto links = device->links();
         if (view != nullptr && view->selectedObject() == device && view->selectedLink() != kNoLink
             && view->selectedLink() < links.size() && links[view->selectedLink()] != nullptr) {
@@ -172,7 +172,7 @@ vn::async::Task<vn::appfw::CommandResult> AddLinkCommand::execute(vn::appfw::Com
     }
 
     // The edit's result is the new link; selecting it is what makes the info panel show what was just created.
-    if (auto* view = dynamic_cast<RobotRenderView*>(context->target().view); view != nullptr) {
+    if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
         const auto links = device->links();
         for (std::size_t index = 0; index < links.size(); ++index) {
             if (links[index] != nullptr && links[index]->name() == spec.name) {

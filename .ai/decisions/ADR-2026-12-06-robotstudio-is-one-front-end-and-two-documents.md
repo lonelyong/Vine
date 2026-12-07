@@ -63,3 +63,12 @@ Adopt **B**:
   `RS8`); or a second product wants the workcell-to-scene walk (promote it to a framework capability only when that
   consumer exists, `G8`); or a user needs to build a device definition inside this product (then `RS1`'s draft/builder
   lands and the device document gains its first real edits).
+
+## Amendment (2026-12-07)
+
+The decision is unchanged; the private names it states were later unified (design `2.27`, `9.3`). The family base
+`RobotDocument` became `RoboticsDocument` (the old name read as "one robot arm document"), the workcell document
+`SceneDocument` became `WorkcellDocument` (its content IS a workcell), `RobotRenderView` became `SceneRenderView`,
+`RobotSceneBuild` became `SceneBuild` (`buildRobotScene` -> `sceneFromSource`, `reposeRobotScene` -> `reposeScene`),
+and `RobotDocumentTypes` / `RobotOpeners` / `RobotPayloads` became `RoboticsDocumentTypes` / `DocumentOpeners` /
+`DocumentPayloads`. The structure, ownership and reasoning of this record are unaffected.

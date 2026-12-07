@@ -37,8 +37,8 @@
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
-#include "RobotDocument.hpp"
-#include "RobotSceneBuild.hpp"
+#include "RoboticsDocument.hpp"
+#include "SceneBuild.hpp"
 
 namespace robotstudio
 {
@@ -122,7 +122,7 @@ class RobotPickTool final : public vn::graphics::Tool {
  * - ONE DOCUMENT, ONE VIEW, ITS OWN RESOURCES: the view owns its `RenderControl` (its own surface, session, device and
  *   pipelines), so two open documents keep two cameras and two scenes, and switching tabs is a page change rather than
  *   a hand-over. The scene and the controls come up lazily, the first time the document is really shown.
- * - THE CONVERSION IS NOT HERE: `buildRobotScene` walks the document and this class only consumes its result. The
+ * - THE CONVERSION IS NOT HERE: `sceneFromSource` walks the document and this class only consumes its result. The
  *   robotics-to-graphics walk therefore has exactly one home (`C7`), and this class holds no workcell logic at all.
  * - SELECTION IS VIEW STATE ADDRESSED BY OBJECT IDENTITY (2.9): the selected `SceneObject` is a borrowed pointer into
  *   the document, plus - when a leaf was picked - the link and visual inside it. Nothing is written to the document,
@@ -131,8 +131,8 @@ class RobotPickTool final : public vn::graphics::Tool {
  * - THE HIGHLIGHT IS A MATERIAL SWAP: every leaf of the selected object draws with the view's highlight material and
  *   gets its own material back on deselect, exactly as MeshStudio highlights a part. No overlay geometry is added, so
  *   a click can never hit the highlight instead of the object.
- * - A POSE CHANGE RE-POSES, IT DOES NOT REBUILD (2.11): `RobotDocument::poseChanged` means "the same objects are in
- *   another place", so the view rewrites the transforms its build recorded (`reposeRobotScene`) and draws one frame;
+ * - A POSE CHANGE RE-POSES, IT DOES NOT REBUILD (2.11): `RoboticsDocument::poseChanged` means "the same objects are in
+ *   another place", so the view rewrites the transforms its build recorded (`reposeScene`) and draws one frame;
  *   the geometry, the leaf table, the selection and the camera all stay. A content change is still a rebuild, because
  *   then the objects themselves may differ.
  * - VISIBILITY IS VIEW STATE TOO: hiding an object hides its subtree in the picture and leaves the document clean
@@ -143,7 +143,7 @@ class RobotPickTool final : public vn::graphics::Tool {
  * Like the other plugin-private classes, it is header-only: a case can include it and drive the same code the plugin
  * registers, without loading the plugin's shared module.
  */
-class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
+class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
   public:
     /// `selectedLink()` / `indexOf()`: "this is not inside any link".
     static constexpr std::uint32_t kNoLink = robotstudio::kNoLink;
@@ -154,7 +154,7 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param document The document to present; outlives the view (the host destroys the view when the document
      *                 closes).
      */
-    explicit RobotRenderView(RobotDocument& document)
+    explicit SceneRenderView(RoboticsDocument& document)
       : DocumentView(document, new QWidget())
       , document_(&document)
       , pick_tool_(std::make_unique<RobotPickTool>(
@@ -169,10 +169,10 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         // A content change invalidates the whole build: the subtree, the address tables and every pointer in them.
         content_connection_ = document_->changed.connect([this](vn::appfw::ContentDocument&) { onContentChanged(); });
         // A pose change does not: the same nodes move, and re-writing their transforms is the whole refresh.
-        pose_connection_ = document_->poseChanged.connect([this](RobotDocument&) { onPoseChanged(); });
+        pose_connection_ = document_->poseChanged.connect([this](RoboticsDocument&) { onPoseChanged(); });
     }
 
-    ~RobotRenderView() override
+    ~SceneRenderView() override
     {
         // The tool is only LOANED to the input router: take it back before the view goes, while the tool, the callback
         // and the view are all still whole (a destructor never runs client code).
@@ -302,7 +302,7 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void clearSelection();
 
     /// Fired when the selection really changed (picked, cleared, or dropped because the object disappeared).
-    vn::Signal<RobotRenderView&> selectionChanged;
+    vn::Signal<SceneRenderView&> selectionChanged;
 
     /**
      * @brief Shows or hides one object and its subtree.
@@ -412,7 +412,7 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @param entry The leaf's address in the document.
      */
-    void selectLeaf(const RobotSceneBuild::LeafEntry& entry);
+    void selectLeaf(const SceneBuild::LeafEntry& entry);
 
     /**
      * @brief Swaps every leaf of one object to the highlight material.
@@ -482,7 +482,7 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// `indexOf()`'s "not part of the current build".
     static constexpr std::size_t kNoObject = static_cast<std::size_t>(-1);
 
-    RobotDocument*                 document_{ nullptr };
+    RoboticsDocument*                 document_{ nullptr };
     vn::appfw::gui::RenderControl* control_{ nullptr };
     /// The click tool: owned here, loaned to the router while the document is on screen.
     std::unique_ptr<RobotPickTool> pick_tool_;
@@ -497,7 +497,7 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// The source the current build was made from; the build's address tables are indices into its object list.
     SceneSource source_;
     /// What the source became: the node tree, the pick table and the nodes a pose writes.
-    RobotSceneBuild build_;
+    SceneBuild build_;
     /// Objects this view hides: view state, kept by identity across a rebuild.
     std::unordered_set<const vn::robotics::workcell::SceneObject*> hidden_;
     /// The selected object, its link and its visual: view state, cleared when the object disappears.
@@ -510,7 +510,7 @@ class RobotRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     vn::intrusive_ptr<vn::graphics::Material> highlight_;
 };
 
-inline void RobotRenderView::addLighting(vn::graphics::Scene& scene)
+inline void SceneRenderView::addLighting(vn::graphics::Scene& scene)
 {
     if (scene.hasLights()) {
         return; // the scene is this view's own, but building is retried until the control is laid out: light once
@@ -518,7 +518,7 @@ inline void RobotRenderView::addLighting(vn::graphics::Scene& scene)
     scene.addLighting(vn::graphics::LightRig::studio().castShadow());
 }
 
-inline void RobotRenderView::applyDefaultMaterials(vn::graphics::Node& node,
+inline void SceneRenderView::applyDefaultMaterials(vn::graphics::Node& node,
                                                    const vn::intrusive_ptr<vn::graphics::Material>& shared)
 {
     if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
@@ -536,7 +536,7 @@ inline void RobotRenderView::applyDefaultMaterials(vn::graphics::Node& node,
     }
 }
 
-inline std::size_t RobotRenderView::indexOf(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object) const
+inline std::size_t SceneRenderView::indexOf(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object) const
 {
     if (object == nullptr) {
         return kNoObject;
@@ -549,7 +549,7 @@ inline std::size_t RobotRenderView::indexOf(vn::raw_ptr<const vn::robotics::work
     return kNoObject;
 }
 
-inline std::size_t RobotRenderView::objectCount() const
+inline std::size_t SceneRenderView::objectCount() const
 {
     std::size_t count = 0;
     for (const auto& node : build_.object_nodes) {
@@ -560,7 +560,7 @@ inline std::size_t RobotRenderView::objectCount() const
     return count;
 }
 
-inline bool RobotRenderView::objectBounds(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
+inline bool SceneRenderView::objectBounds(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
                                           vn::geom::spatial::Aabbd& box) const
 {
     const std::size_t index = indexOf(object);
@@ -571,7 +571,7 @@ inline bool RobotRenderView::objectBounds(vn::raw_ptr<const vn::robotics::workce
     return box.isValid();
 }
 
-inline vn::intrusive_ptr<vn::graphics::Material> RobotRenderView::ensureHighlightMaterial()
+inline vn::intrusive_ptr<vn::graphics::Material> SceneRenderView::ensureHighlightMaterial()
 {
     if (highlight_ == nullptr) {
         highlight_ = vn::make_intrusive<vn::graphics::Material>();
@@ -581,7 +581,7 @@ inline vn::intrusive_ptr<vn::graphics::Material> RobotRenderView::ensureHighligh
     return highlight_;
 }
 
-inline void RobotRenderView::collectOwnLeaves(const vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const
+inline void SceneRenderView::collectOwnLeaves(const vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const
 {
     const auto* group = dynamic_cast<const vn::graphics::Group*>(&node);
     if (group == nullptr) {
@@ -602,7 +602,7 @@ inline void RobotRenderView::collectOwnLeaves(const vn::graphics::Node& node, st
     }
 }
 
-inline bool RobotRenderView::isObjectNode(const vn::graphics::Node& node) const
+inline bool SceneRenderView::isObjectNode(const vn::graphics::Node& node) const
 {
     for (const auto& object_node : build_.object_nodes) {
         if (object_node.get() == &node) {
@@ -612,7 +612,7 @@ inline bool RobotRenderView::isObjectNode(const vn::graphics::Node& node) const
     return false;
 }
 
-inline void RobotRenderView::removeHighlight()
+inline void SceneRenderView::removeHighlight()
 {
     // Each leaf gets its OWN material back (not an equal copy): the material is the content's fact, the view only
     // borrowed it for the highlight.
@@ -624,7 +624,7 @@ inline void RobotRenderView::removeHighlight()
     highlighted_.clear();
 }
 
-inline void RobotRenderView::applyHighlight(std::size_t index)
+inline void SceneRenderView::applyHighlight(std::size_t index)
 {
     if (index >= build_.object_nodes.size() || build_.object_nodes[index] == nullptr) {
         return;
@@ -641,7 +641,7 @@ inline void RobotRenderView::applyHighlight(std::size_t index)
     }
 }
 
-inline void RobotRenderView::selectObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object)
+inline void SceneRenderView::selectObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object)
 {
     if (object == nullptr) {
         clearSelection();
@@ -663,7 +663,7 @@ inline void RobotRenderView::selectObject(vn::raw_ptr<const vn::robotics::workce
     selectionChanged.trigger(*this);
 }
 
-inline void RobotRenderView::selectLink(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link)
+inline void SceneRenderView::selectLink(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link)
 {
     const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object);
     const std::size_t index = object != nullptr ? indexOf(object) : kNoObject;
@@ -683,7 +683,7 @@ inline void RobotRenderView::selectLink(vn::raw_ptr<const vn::robotics::workcell
     selectionChanged.trigger(*this);
 }
 
-inline void RobotRenderView::selectLeaf(const RobotSceneBuild::LeafEntry& entry)
+inline void SceneRenderView::selectLeaf(const SceneBuild::LeafEntry& entry)
 {
     if (entry.object >= source_.objects.size()) {
         clearSelection();
@@ -705,7 +705,7 @@ inline void RobotRenderView::selectLeaf(const RobotSceneBuild::LeafEntry& entry)
     selectionChanged.trigger(*this);
 }
 
-inline void RobotRenderView::clearSelection()
+inline void SceneRenderView::clearSelection()
 {
     if (selected_ == nullptr) {
         return;
@@ -717,7 +717,7 @@ inline void RobotRenderView::clearSelection()
     selectionChanged.trigger(*this);
 }
 
-inline void RobotRenderView::setObjectVisible(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, bool visible)
+inline void SceneRenderView::setObjectVisible(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, bool visible)
 {
     const std::size_t index = indexOf(object);
     if (index == kNoObject || build_.object_nodes[index] == nullptr) {
@@ -735,7 +735,7 @@ inline void RobotRenderView::setObjectVisible(vn::raw_ptr<const vn::robotics::wo
     }
 }
 
-inline bool RobotRenderView::frameObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object)
+inline bool SceneRenderView::frameObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object)
 {
     const std::size_t index = indexOf(object);
     if (view_ == nullptr || index == kNoObject || build_.object_nodes[index] == nullptr) {
@@ -751,12 +751,12 @@ inline bool RobotRenderView::frameObject(vn::raw_ptr<const vn::robotics::workcel
     return true;
 }
 
-inline bool RobotRenderView::frameSelection()
+inline bool SceneRenderView::frameSelection()
 {
     return selected_ != nullptr && frameObject(selected_);
 }
 
-inline void RobotRenderView::selectAt(const vn::graphics::RayIntersectionResult& hit)
+inline void SceneRenderView::selectAt(const vn::graphics::RayIntersectionResult& hit)
 {
     if (view_ == nullptr) {
         return;
@@ -778,7 +778,7 @@ inline void RobotRenderView::selectAt(const vn::graphics::RayIntersectionResult&
     control_->renderFrame();
 }
 
-inline void RobotRenderView::buildScene()
+inline void SceneRenderView::buildScene()
 {
     source_ = document_->sceneSource();
 
@@ -793,7 +793,7 @@ inline void RobotRenderView::buildScene()
     // Clicks come back to this view; navigation is untouched (an unclaimed press still reaches the orbit manipulator).
     view_->activateTool(pick_tool_.get());
 
-    build_ = buildRobotScene(source_);
+    build_ = sceneFromSource(source_);
 
     // A visual that states no material gets the view's fallback (one object, shared), so a file without materials does
     // not draw as the engine's default white.
@@ -837,7 +837,7 @@ inline void RobotRenderView::buildScene()
     }
 }
 
-inline void RobotRenderView::onContentChanged()
+inline void SceneRenderView::onContentChanged()
 {
     if (view_ != nullptr) {
         // The geometry the running gesture aimed at is about to be released: end the gesture, commit nothing.
@@ -858,16 +858,16 @@ inline void RobotRenderView::onContentChanged()
     control_->renderFrame();
 }
 
-inline void RobotRenderView::onPoseChanged()
+inline void SceneRenderView::onPoseChanged()
 {
     if (view_ == nullptr || source_.state == nullptr) {
         return; // never shown: the next activate() builds from the state as it is
     }
-    reposeRobotScene(build_, *source_.state);
+    reposeScene(build_, *source_.state);
     control_->renderFrame();
 }
 
-inline void RobotRenderView::activate()
+inline void SceneRenderView::activate()
 {
     if (view_ == nullptr) {
         buildScene();
@@ -886,7 +886,7 @@ inline void RobotRenderView::activate()
     control_->renderFrame();
 }
 
-inline void RobotRenderView::deactivate()
+inline void SceneRenderView::deactivate()
 {
     // A switch is a focus loss for this picture; the scene, the camera, the selection and the visibility stay.
     if (view_ != nullptr) {
@@ -897,20 +897,20 @@ inline void RobotRenderView::deactivate()
 /**
  * @brief The view factory, registered for both robot document type ids.
  *
- * - The host looks a view up by the document's type id, so the document it hands over SHOULD be a `RobotDocument`;
+ * - The host looks a view up by the document's type id, so the document it hands over SHOULD be a `RoboticsDocument`;
  *   a document that is not one yields null, and the host reports that the factory refused the document.
  * - Every call builds a NEW view with its own render control: one document, one view, its own resources.
  *
  * @param document The document to present.
  * @return The new view (owned by the host), or null.
  */
-inline vn::appfw::gui::DocumentView* createRobotRenderView(vn::appfw::Document& document)
+inline vn::appfw::gui::DocumentView* createSceneRenderView(vn::appfw::Document& document)
 {
-    auto* robot_document = dynamic_cast<RobotDocument*>(&document);
+    auto* robot_document = dynamic_cast<RoboticsDocument*>(&document);
     if (robot_document == nullptr) {
         return nullptr;
     }
-    return new RobotRenderView(*robot_document);
+    return new SceneRenderView(*robot_document);
 }
 
 } // namespace robotstudio

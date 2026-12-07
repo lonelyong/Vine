@@ -70,8 +70,8 @@ class MaterialListPanel final : public PanelBase {
 
         list_ = new QTreeWidget(impl<QWidget>());
         list_->setColumnCount(2);
-        list_->setHeaderLabels({ robotText(vn::appfw::translate(u8"robotstudio", u8"Material")),
-                                 robotText(vn::appfw::translate(u8"robotstudio", u8"Used by")) });
+        list_->setHeaderLabels({ productText(vn::appfw::translate(u8"robotstudio", u8"Material")),
+                                 productText(vn::appfw::translate(u8"robotstudio", u8"Used by")) });
         list_->setRootIsDecorated(false);
         list_->setUniformRowHeights(true);
         list_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -86,10 +86,10 @@ class MaterialListPanel final : public PanelBase {
         grid->setVerticalSpacing(6);
 
         name_ = new QLineEdit(form);
-        grid->addWidget(new QLabel(robotText(vn::appfw::translate(u8"robotstudio", u8"Name")), form), 0, 0, Qt::AlignRight);
+        grid->addWidget(new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Name")), form), 0, 0, Qt::AlignRight);
         grid->addWidget(name_, 0, 1, 1, 4);
 
-        add_ = new QPushButton(robotText(vn::appfw::translate(u8"robotstudio", u8"Add")), form);
+        add_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Add")), form);
         grid->addWidget(add_, 0, 5);
 
         const auto make_channel = [form, grid](int column, const char* prefix, QSpinBox*& box) {
@@ -104,9 +104,9 @@ class MaterialListPanel final : public PanelBase {
         make_channel(3, "B ", blue_);
         make_channel(4, "A ", alpha_);
 
-        apply_ = new QPushButton(robotText(vn::appfw::translate(u8"robotstudio", u8"Apply colour")), form);
+        apply_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Apply colour")), form);
         grid->addWidget(apply_, 1, 5);
-        remove_ = new QPushButton(robotText(vn::appfw::translate(u8"robotstudio", u8"Remove")), form);
+        remove_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Remove")), form);
         grid->addWidget(remove_, 2, 5);
         root->addWidget(form);
 
@@ -244,16 +244,16 @@ class MaterialListPanel final : public PanelBase {
         if (device != nullptr) {
             for (const vn::robotics::workcell::DeviceMaterial& entry : device->materials()) {
                 auto* item = new QTreeWidgetItem(list_);
-                item->setText(0, robotText(entry.name));
+                item->setText(0, productText(entry.name));
                 item->setText(1, QString::number(robotstudio::kit::materialUseCount(*device, entry.name)));
-                item->setData(0, Qt::UserRole, robotText(entry.name));
+                item->setData(0, Qt::UserRole, productText(entry.name));
                 if (const auto* color = dynamic_cast<const vn::models::ColorMaterial*>(entry.material.get()); color != nullptr) {
                     const QColor shown = screenColor(color->color());
                     item->setIcon(0, swatchIcon(shown));
                     item->setToolTip(0, colorText(shown));
                 }
                 else if (entry.material != nullptr) {
-                    item->setToolTip(0, robotText(vn::appfw::translate(u8"robotstudio", u8"Not a colour material")));
+                    item->setToolTip(0, productText(vn::appfw::translate(u8"robotstudio", u8"Not a colour material")));
                 }
             }
         }
@@ -324,7 +324,7 @@ class MaterialListPanel final : public PanelBase {
         do {
             candidate = QStringLiteral("material_%1").arg(number++);
         } while (device != nullptr && std::any_of(device->materials().begin(), device->materials().end(),
-                                                   [&candidate](const auto& entry) { return robotText(entry.name) == candidate; }));
+                                                   [&candidate](const auto& entry) { return productText(entry.name) == candidate; }));
         name_->setText(candidate);
     }
 
@@ -350,7 +350,7 @@ class MaterialListPanel final : public PanelBase {
             return nullptr;
         }
         for (const vn::robotics::workcell::DeviceMaterial& entry : device->materials()) {
-            if (robotText(entry.name) == selected_name_) {
+            if (productText(entry.name) == selected_name_) {
                 return &entry;
             }
         }
@@ -394,8 +394,8 @@ class MaterialListPanel final : public PanelBase {
         list_->setCurrentItem(item);
 
         QMenu menu(list_);
-        QAction* apply_action = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Apply colour")));
-        QAction* remove_action = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Remove material")));
+        QAction* apply_action = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Apply colour")));
+        QAction* remove_action = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Remove material")));
         apply_action->setEnabled(apply_->isEnabled());
         remove_action->setEnabled(remove_->isEnabled());
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -12,7 +13,7 @@
 #include <vine/raw_ptr.hpp>
 #include <robotstudio/kit/Load.hpp>
 
-#include "RobotDocument.hpp"
+#include "RoboticsDocument.hpp"
 
 namespace robotstudio
 {
@@ -26,7 +27,7 @@ namespace robotstudio
  * - A scene's joint values ARE document content: the package stores home and current q, so posing a device dirties the
  *   scene and the next save writes it.
  */
-class SceneDocument final : public RobotDocument {
+class WorkcellDocument final : public RoboticsDocument {
   public:
     /// The registered type id.
     static constexpr const char8_t* kTypeId = u8"scene";
@@ -39,73 +40,37 @@ class SceneDocument final : public RobotDocument {
      * @param source   Where the workcell came from; invalid for content with no file.
      * @param workcell The workcell; null is an empty document.
      */
-    SceneDocument(vn::String name, vn::appfw::DocumentSource source, std::shared_ptr<vn::robotics::workcell::Workcell> workcell)
-      : name_(std::move(name))
+    WorkcellDocument(vn::String name, vn::appfw::DocumentSource source, std::shared_ptr<vn::robotics::workcell::Workcell> workcell)
+      : RoboticsDocument(std::move(name), std::move(source), kTypeId)
       , workcell_(std::move(workcell))
     {
         if (workcell_ != nullptr) {
             state_.setup(workcell_->worldFrame());
         }
-        setSource(std::move(source));
     }
 
   public:
-    vn::String typeId() const override
-    {
-        return vn::String(kTypeId);
-    }
-
-    vn::String title() const override
-    {
-        return name_;
-    }
-
     /**
-     * @brief Writes the workcell back through the recorded source.
-     *
-     * @return true when the package was written; false when there is no source or the write failed.
-     */
-    bool save() override
-    {
-        // One write path: writing to the recorded source is a save-as to the source it already has.
-        return saveAs(source());
-    }
-
-    /**
-     * @brief Writes the workcell as a workcell package at `source`, and records it on success.
+     * @brief Re-reads this workcell from its source through `kit::readWorkcellFile` and adopts it.
      *
      * @details
-     * - The kit owns the format rule: a path that is not one of `kit::workcellSaveExtensions()` is refused with a
-     *   sentence, so a save-as cannot produce a zip under a `.vcell` name (`2.7`).
-     * - A failed write leaves the recorded source and the dirty flag alone.
+     * - RELOAD IS THE FORMAT'S RULE: the scene counterpart of `DeviceDocument::reload()`, and the reason the
+     *   `reload_document` command never branches on a document type (`2.27`).
+     * - A failed read answers the kit's sentence and leaves the content, the source and the dirty flag alone (`R4`).
      *
-     * @param source The file to write; an invalid source is refused.
-     * @return true when the package was written and recorded; false otherwise.
+     * @return Whether the content was replaced, and why not.
      */
-    bool saveAs(const vn::appfw::DocumentSource& source) override
+    [[nodiscard]] kit::EditResult reload() override
     {
-        if (workcell_ == nullptr || !source.valid()) {
-            return false;
+        if (!source().valid()) {
+            return { false, false, vn::String(u8"the document has no source to reload from") };
         }
-        const robotstudio::kit::SaveResult result =
-          robotstudio::kit::saveWorkcellFile(*workcell_, vn::appfw::fileSourcePath(source));
-        if (!result.ok) {
-            VN_LOGW("robotstudio: saving the workcell failed: {}", result.reason.as_std_str());
-            return false;
+        robotstudio::kit::WorkcellRead read = robotstudio::kit::readWorkcellFile(vn::appfw::fileSourcePath(source()));
+        if (read.workcell == nullptr) {
+            return { false, false, std::move(read.reason) };
         }
-        setSource(source);
-        markClean();
-        return true;
-    }
-
-    /**
-     * @brief The format a save of this workcell writes: the workcell package, and not the read-only loose form.
-     *
-     * @return `kit::workcellSaveExtensions()` (`.vwspkg`), so the picker and the writer agree.
-     */
-    std::vector<vn::String> saveExtensions() const override
-    {
-        return robotstudio::kit::workcellSaveExtensions();
+        adoptSourceWorkcell(std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell)));
+        return { true, true, {} };
     }
 
   public:
@@ -117,22 +82,6 @@ class SceneDocument final : public RobotDocument {
     [[nodiscard]] vn::raw_ptr<vn::robotics::workcell::Workcell> workcell() const override
     {
         return workcell_.get();
-    }
-
-    /**
-     * @brief Returns the state that poses the workcell.
-     *
-     * @return The state.
-     */
-    [[nodiscard]] vn::robotics::kinematics::State& state()
-    {
-        return state_;
-    }
-
-    /// Returns the state that poses the workcell.
-    [[nodiscard]] const vn::robotics::kinematics::State& state() const
-    {
-        return state_;
     }
 
     /**
@@ -294,10 +243,27 @@ class SceneDocument final : public RobotDocument {
         adoptContent();
     }
 
+  protected:
+    bool writeSource(const std::filesystem::path& path) override
+    {
+        if (workcell_ == nullptr) {
+            return false;
+        }
+        const robotstudio::kit::SaveResult result = robotstudio::kit::saveWorkcellFile(*workcell_, path);
+        if (!result.ok) {
+            VN_LOGW("robotstudio: saving the workcell failed: {}", result.reason.as_std_str());
+            return false;
+        }
+        return true;
+    }
+
+    std::vector<vn::String> saveFormat() const override
+    {
+        return robotstudio::kit::workcellSaveExtensions();
+    }
+
   private:
-    vn::String                                         name_;
     std::shared_ptr<vn::robotics::workcell::Workcell> workcell_;
-    vn::robotics::kinematics::State                    state_;
 };
 
 } // namespace robotstudio

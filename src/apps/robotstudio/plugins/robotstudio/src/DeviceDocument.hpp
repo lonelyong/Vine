@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -14,7 +15,7 @@
 #include <vine/raw_ptr.hpp>
 #include <robotstudio/kit/Load.hpp>
 
-#include "RobotDocument.hpp"
+#include "RoboticsDocument.hpp"
 
 namespace robotstudio
 {
@@ -29,7 +30,7 @@ namespace robotstudio
  *   definition edit (a later capability) dirties this document.
  * - Saving writes the definition back through the source the opener recorded.
  */
-class DeviceDocument final : public RobotDocument {
+class DeviceDocument final : public RoboticsDocument {
   public:
     /// The registered type id.
     static constexpr const char8_t* kTypeId = u8"device";
@@ -43,72 +44,36 @@ class DeviceDocument final : public RobotDocument {
      * @param device The device; null is an empty document.
      */
     DeviceDocument(vn::String name, vn::appfw::DocumentSource source, std::shared_ptr<vn::robotics::workcell::Device> device)
-      : name_(std::move(name))
+      : RoboticsDocument(std::move(name), std::move(source), kTypeId)
       , device_(std::move(device))
     {
         if (device_ != nullptr) {
             state_.setup(device_->baseFrame());
         }
-        setSource(std::move(source));
     }
 
   public:
-    vn::String typeId() const override
-    {
-        return vn::String(kTypeId);
-    }
-
-    vn::String title() const override
-    {
-        return name_;
-    }
-
     /**
-     * @brief Writes the definition back through the recorded source.
-     *
-     * @return true when the package was written; false when there is no source or the write failed.
-     */
-    bool save() override
-    {
-        // One write path: writing to the recorded source is a save-as to the source it already has.
-        return saveAs(source());
-    }
-
-    /**
-     * @brief Writes the definition as a device package at `source`, and records it on success.
+     * @brief Re-reads this definition from its source through `kit::readDeviceFile` and adopts it.
      *
      * @details
-     * - The kit owns the format rule: a path that is not one of `kit::deviceSaveExtensions()` is refused with a
-     *   sentence, so a save-as cannot produce a zip under a `.vdev` name (`2.7`).
-     * - A failed write leaves the recorded source and the dirty flag alone, which is what lets the user answer the
-     *   save-as question again.
+     * - RELOAD IS THE FORMAT'S RULE: a device package and a loose device XML are the kit's two doors, and the command
+     *   that reloads asks the document family instead of branching on the type (`2.27`).
+     * - A failed read answers the kit's sentence and leaves the content, the source and the dirty flag alone (`R4`).
      *
-     * @param source The file to write; an invalid source is refused.
-     * @return true when the package was written and recorded; false otherwise.
+     * @return Whether the content was replaced, and why not.
      */
-    bool saveAs(const vn::appfw::DocumentSource& source) override
+    [[nodiscard]] kit::EditResult reload() override
     {
-        if (device_ == nullptr || !source.valid()) {
-            return false;
+        if (!source().valid()) {
+            return { false, false, vn::String(u8"the document has no source to reload from") };
         }
-        const robotstudio::kit::SaveResult result = robotstudio::kit::saveDeviceFile(*device_, vn::appfw::fileSourcePath(source));
-        if (!result.ok) {
-            VN_LOGW("robotstudio: saving the device failed: {}", result.reason.as_std_str());
-            return false;
+        robotstudio::kit::DeviceRead read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source()));
+        if (read.device == nullptr) {
+            return { false, false, std::move(read.reason) };
         }
-        setSource(source);
-        markClean();
-        return true;
-    }
-
-    /**
-     * @brief The format a save of this definition writes: the device package, and not the read-only loose form.
-     *
-     * @return `kit::deviceSaveExtensions()` (`.vdevpkg`), so the picker and the writer agree.
-     */
-    std::vector<vn::String> saveExtensions() const override
-    {
-        return robotstudio::kit::deviceSaveExtensions();
+        adoptSourceDevice(std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device)));
+        return { true, true, {} };
     }
 
   public:
@@ -130,22 +95,6 @@ class DeviceDocument final : public RobotDocument {
     [[nodiscard]] vn::raw_ptr<const vn::robotics::workcell::Device> definitionDevice() const override
     {
         return device_.get();
-    }
-
-    /**
-     * @brief Returns the state that poses the device.
-     *
-     * @return The state.
-     */
-    [[nodiscard]] vn::robotics::kinematics::State& state()
-    {
-        return state_;
-    }
-
-    /// Returns the state that poses the device.
-    [[nodiscard]] const vn::robotics::kinematics::State& state() const
-    {
-        return state_;
     }
 
     /**
@@ -290,10 +239,27 @@ class DeviceDocument final : public RobotDocument {
         adoptContent();
     }
 
+  protected:
+    bool writeSource(const std::filesystem::path& path) override
+    {
+        if (device_ == nullptr) {
+            return false;
+        }
+        const robotstudio::kit::SaveResult result = robotstudio::kit::saveDeviceFile(*device_, path);
+        if (!result.ok) {
+            VN_LOGW("robotstudio: saving the device failed: {}", result.reason.as_std_str());
+            return false;
+        }
+        return true;
+    }
+
+    std::vector<vn::String> saveFormat() const override
+    {
+        return robotstudio::kit::deviceSaveExtensions();
+    }
+
   private:
-    vn::String                                      name_;
     std::shared_ptr<vn::robotics::workcell::Device> device_;
-    vn::robotics::kinematics::State                 state_;
 };
 
 } // namespace robotstudio

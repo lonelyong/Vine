@@ -3,7 +3,7 @@
 //
 // These cases do not load the plugin: the view, the builder and the two documents are header-only, so including them
 // drives exactly the code `RobotStudioPlugin::load()` registers (the payload metadata comes from the plugin's own
-// `RobotPayloads.cpp`, linked into this target for the same reason MeshStudio's is).
+// `DocumentPayloads.cpp`, linked into this target for the same reason MeshStudio's is).
 
 #include <gtest/gtest.h>
 
@@ -62,17 +62,20 @@
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
 #include "MaterialListPanel.hpp"
-#include "RobotOpeners.hpp"
-#include "RobotPayloads.hpp"
-#include "PropertiesPanel.hpp"
-#include "RobotRenderView.hpp"
+#include "DocumentOpeners.hpp"
+#include "DocumentPayloads.hpp"
+#include "SceneObjectInfoPanel.hpp"
+#include "SceneRenderView.hpp"
 #include "SceneObjectTreePanel.hpp"
-#include "SceneDocument.hpp"
+#include "WorkcellDocument.hpp"
 #include "commands/AddLinkCommand.hpp"
 #include "commands/AddMaterialCommand.hpp"
 #include "commands/AddRigidObjectCommand.hpp"
 #include "commands/AssignVisualMaterialCommand.hpp"
 #include "commands/MountObjectCommand.hpp"
+#include "commands/OpenDeviceCommand.hpp"
+#include "commands/OpenSceneCommand.hpp"
+#include "commands/ReloadRoboticsDocumentCommand.hpp"
 #include "commands/RemoveLinkCommand.hpp"
 #include "commands/RemoveMaterialCommand.hpp"
 #include "commands/RemoveObjectCommand.hpp"
@@ -82,7 +85,7 @@
 #include "commands/SetLinkParentCommand.hpp"
 #include "commands/SetMaterialColorCommand.hpp"
 
-#include "RobotDocumentTypes.hpp"
+#include "RoboticsDocumentTypes.hpp"
 #include "commands/CreateDeviceCommand.hpp"
 #include "commands/CreateDocumentSupport.hpp"
 #include "commands/CreateSceneCommand.hpp"
@@ -91,7 +94,7 @@ namespace
 {
 
 constexpr const char8_t* kDeviceType = robotstudio::DeviceDocument::kTypeId;
-constexpr const char8_t* kSceneType  = robotstudio::SceneDocument::kTypeId;
+constexpr const char8_t* kSceneType  = robotstudio::WorkcellDocument::kTypeId;
 
 /// A document that is NOT a robot document: the factory has to refuse it rather than guess.
 class OtherDocument final : public vn::appfw::Document {
@@ -123,7 +126,7 @@ bool registerRobotTypes(vn::appfw::DocumentManager& documents)
 }
 
 /// The openers that build a document from a payload: the same function the plugin's `load()` calls.
-bool registerRobotOpeners(vn::appfw::DocumentManager& documents)
+bool registerDocumentOpeners(vn::appfw::DocumentManager& documents)
 {
     robotstudio::installRobotStudioOpeners(documents);
     for (const vn::appfw::DocumentTypeInfo& type : documents.types()) {
@@ -151,13 +154,13 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithOnePart(const char8_t*
 }
 
 /// Opens a scene document without making it current (a caller may still change what the picture will show).
-robotstudio::SceneDocument* openSceneDocument(vn::appfw::DocumentManager& documents, std::shared_ptr<vn::robotics::workcell::Workcell> cell,
+robotstudio::WorkcellDocument* openWorkcellDocument(vn::appfw::DocumentManager& documents, std::shared_ptr<vn::robotics::workcell::Workcell> cell,
                                               vn::String name)
 {
     robotstudio::LoadedWorkcellPayload payload;
     payload.display_name = std::move(name);
     payload.workcell     = std::move(cell);
-    return dynamic_cast<robotstudio::SceneDocument*>(documents.open(&payload));
+    return dynamic_cast<robotstudio::WorkcellDocument*>(documents.open(&payload));
 }
 
 /// Two rigid objects, the second mounted on the first's base frame: the smallest tree the structure panel can show.
@@ -261,10 +264,10 @@ const vn::graphics::Geometry* firstGeometry(const vn::graphics::Node& node)
 
 } // namespace
 
-TEST(RobotStudioTest, TheFactoryOnlyAcceptsRobotDocuments)
+TEST(RobotStudioTest, TheFactoryOnlyAcceptsRoboticsDocuments)
 {
     OtherDocument other;
-    EXPECT_EQ(nullptr, robotstudio::createRobotRenderView(other));
+    EXPECT_EQ(nullptr, robotstudio::createSceneRenderView(other));
 }
 
 TEST(RobotStudioTest, AWorkcellReachesTheSceneAsOneNodePerObjectAndOneLeafPerVisual)
@@ -277,16 +280,16 @@ TEST(RobotStudioTest, AWorkcellReachesTheSceneAsOneNodePerObjectAndOneLeafPerVis
     ASSERT_NE(nullptr, docks);
 
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openSceneDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    auto*                               document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -331,15 +334,15 @@ TEST(RobotStudioTest, AWorkcellWithNoObjectsDrawsNothing)
     ASSERT_NE(nullptr, docks);
 
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto* document = openSceneDocument(documents, std::make_shared<vn::robotics::workcell::Workcell>(), vn::String(u8"empty"));
+    auto* document = openWorkcellDocument(documents, std::make_shared<vn::robotics::workcell::Workcell>(), vn::String(u8"empty"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -365,8 +368,8 @@ TEST(RobotStudioTest, ADeviceReachesTheSceneAsLinksPosedByItsState)
     ASSERT_NE(nullptr, docks);
 
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     // The committed asset is a PACKAGE that happens to carry a `.vdev` name (the io test opens it with loadPkg), so
     // the case copies it to the extension the product's package door is named after and reads it the real way.
@@ -400,7 +403,7 @@ TEST(RobotStudioTest, ADeviceReachesTheSceneAsLinksPosedByItsState)
     ASSERT_TRUE(documents.setCurrent(document));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto*                               view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -476,15 +479,15 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     ASSERT_NE(nullptr, docks);
 
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openSceneDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    auto*                               document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -560,15 +563,15 @@ TEST(RobotStudioTest, HidingAnObjectIsViewStateThatOutlivesARebuildAndLeavesTheD
     ASSERT_NE(nullptr, docks);
 
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openSceneDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    auto*                               document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -614,8 +617,8 @@ TEST(RobotStudioTest, TheSceneObjectTreePanelListsTheSceneAndDrivesTheView)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -624,11 +627,11 @@ TEST(RobotStudioTest, TheSceneObjectTreePanelListsTheSceneAndDrivesTheView)
     panel.follow(documents, window);
     EXPECT_EQ(0, panel.rowCount()) << "no current document, no rows";
 
-    auto* document = openSceneDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -669,7 +672,7 @@ TEST(RobotStudioTest, TheSceneObjectTreePanelListsTheSceneAndDrivesTheView)
     EXPECT_FALSE(document->isDirty());
 }
 
-TEST(RobotStudioTest, ThePropertiesPanelReadsTheDocumentAndTheSelection)
+TEST(RobotStudioTest, TheSceneObjectInfoPanelReadsTheDocumentAndTheSelection)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -678,16 +681,16 @@ TEST(RobotStudioTest, ThePropertiesPanelReadsTheDocumentAndTheSelection)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    robotstudio::PropertiesPanel panel;
+    robotstudio::SceneObjectInfoPanel panel;
     panel.follow(documents, window);
     EXPECT_EQ(QStringLiteral("— (no current document)"), panel.valueText("Type"));
 
-    auto* document = openSceneDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -699,7 +702,7 @@ TEST(RobotStudioTest, ThePropertiesPanelReadsTheDocumentAndTheSelection)
     EXPECT_EQ(QStringLiteral("3"), panel.valueText("Frames")) << "the root frame and one per object";
     EXPECT_FALSE(panel.fieldVisible("Name")) << "nothing is selected";
 
-    auto* view  = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view  = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     auto* table = document->workcell()->findObject(vn::String(u8"table"));
     ASSERT_NE(nullptr, view);
     ASSERT_NE(nullptr, table);
@@ -742,7 +745,7 @@ TEST(RobotStudioTest, CreatingADeviceStatesItsKind)
     auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents->current());
     ASSERT_NE(nullptr, document) << "creating selects the document it made";
     EXPECT_EQ(1u, documents->documents().size());
-    EXPECT_EQ(QStringLiteral("Untitled positioner"), robotstudio::robotText(document->title()));
+    EXPECT_EQ(QStringLiteral("Untitled positioner"), robotstudio::productText(document->title()));
     EXPECT_FALSE(document->source().valid()) << "a new document has no source to save back to";
     EXPECT_FALSE(document->isDirty());
 
@@ -751,7 +754,7 @@ TEST(RobotStudioTest, CreatingADeviceStatesItsKind)
     EXPECT_EQ(vn::robotics::workcell::DeviceKind::Positioner, device->deviceKind())
       << "the kind is what the definition IS, not a later edit";
     ASSERT_EQ(1u, device->links().size());
-    EXPECT_EQ(QStringLiteral("base"), robotstudio::robotText(device->links().front()->name()));
+    EXPECT_EQ(QStringLiteral("base"), robotstudio::productText(device->links().front()->name()));
     EXPECT_TRUE(device->joints().empty());
 
     // A kind the product cannot build is not a choice: the declared set refuses it before the command runs.
@@ -781,11 +784,11 @@ TEST(RobotStudioTest, CreatingASceneStartsAnEmptyWorkcell)
     const auto created = commands->executeCommandAndWait(vn::String(u8"create_scene"), {}, target);
     ASSERT_EQ(vn::appfw::CommandStatus::Success, created.status()) << created.message().as_std_str();
 
-    auto* document = dynamic_cast<robotstudio::SceneDocument*>(documents->current());
+    auto* document = dynamic_cast<robotstudio::WorkcellDocument*>(documents->current());
     ASSERT_NE(nullptr, document) << "a scene is the other document type, and it is selected";
     ASSERT_NE(nullptr, document->workcell());
     EXPECT_TRUE(document->workcell()->objects().empty()) << "a new scene starts empty and grows through its edits";
-    EXPECT_EQ(QStringLiteral("Untitled scene"), robotstudio::robotText(document->title()));
+    EXPECT_EQ(QStringLiteral("Untitled scene"), robotstudio::productText(document->title()));
     EXPECT_FALSE(document->source().valid());
     EXPECT_FALSE(document->isDirty());
 }
@@ -843,6 +846,178 @@ TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
     std::filesystem::remove(package);
 }
 
+TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
+{
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+    ASSERT_TRUE(registerRobotTypes(*documents));
+    ASSERT_TRUE(registerDocumentOpeners(*documents));
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    (void)commands->registerCommand<robotstudio::OpenDeviceCommand>(vn::String(u8"open_device"));
+
+    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-device.vdevpkg";
+    std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
+
+    vn::appfw::CommandTarget target;
+    // The read hops to a worker, so the task is driven by the dispatcher's pump (a plain `.result()` would deadlock).
+    const auto opened = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
+      vn::String(u8"open_device"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"input"), vn::appfw::CommandValue(vn::String::fromLocal8Bit(package.string().c_str())) } }),
+      target));
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, opened.status()) << opened.message().as_std_str();
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents->current());
+    ASSERT_NE(nullptr, document) << "the opened device is the current document";
+    ASSERT_NE(nullptr, document->device());
+    EXPECT_TRUE(document->source() == vn::appfw::fileSource(package))
+      << "the document saves back to the file it was opened from";
+    EXPECT_EQ(QStringLiteral("robotstudio-open-device.vdevpkg"), robotstudio::productText(document->title()));
+    EXPECT_FALSE(document->isDirty());
+
+    std::filesystem::remove(package);
+}
+
+TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
+{
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+    ASSERT_TRUE(registerRobotTypes(*documents));
+    ASSERT_TRUE(registerDocumentOpeners(*documents));
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    (void)commands->registerCommand<robotstudio::OpenSceneCommand>(vn::String(u8"open_scene"));
+
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-scene.vwspkg";
+    const auto                  saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), package);
+    ASSERT_TRUE(saved.ok) << saved.reason.as_std_str();
+
+    vn::appfw::CommandTarget target;
+    const auto opened = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
+      vn::String(u8"open_scene"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"input"), vn::appfw::CommandValue(vn::String::fromLocal8Bit(package.string().c_str())) } }),
+      target));
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, opened.status()) << opened.message().as_std_str();
+
+    auto* document = dynamic_cast<robotstudio::WorkcellDocument*>(documents->current());
+    ASSERT_NE(nullptr, document) << "the opened workcell is the current document";
+    ASSERT_NE(nullptr, document->workcell());
+    EXPECT_EQ(1u, document->workcell()->objects().size());
+    EXPECT_TRUE(document->source() == vn::appfw::fileSource(package));
+    EXPECT_FALSE(document->isDirty());
+
+    std::filesystem::remove(package);
+}
+
+TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
+{
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+    ASSERT_TRUE(registerRobotTypes(*documents));
+    ASSERT_TRUE(registerDocumentOpeners(*documents));
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    (void)commands->registerCommand<robotstudio::ReloadRoboticsDocumentCommand>(vn::String(u8"reload_document"));
+
+    vn::appfw::CommandTarget target;
+
+    // A DEVICE: a library entry added in memory is not in the file, so the device's own read must drop it.
+    auto* device_document = openFixtureDevice(*documents, "robotstudio-reload.vdevpkg");
+    ASSERT_NE(nullptr, device_document);
+    ASSERT_TRUE(documents->setCurrent(device_document));
+
+    auto material =
+      robotstudio::kit::addMaterial(*device_document->device(), robotstudio::kit::MaterialSpec{ .name = vn::String(u8"bracket paint") });
+    ASSERT_NE(nullptr, material.definition);
+    const std::size_t materials_in_file = device_document->device()->materials().size();
+    const auto        installed         = device_document->installDefinition(std::move(material.definition));
+    ASSERT_TRUE(installed.ok) << installed.reason.as_std_str();
+    EXPECT_TRUE(device_document->isDirty());
+    EXPECT_EQ(materials_in_file + 1, device_document->device()->materials().size());
+
+    target.document = device_document;
+    const auto reloaded_device = commands->executeCommandAndWait(vn::String(u8"reload_document"), {}, target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, reloaded_device.status()) << reloaded_device.message().as_std_str();
+    EXPECT_TRUE(documents->current() == device_document) << "a reload replaces the content, not the document";
+    EXPECT_FALSE(device_document->isDirty());
+    EXPECT_EQ(materials_in_file, device_document->device()->materials().size()) << "the file, not the unsaved edit, is adopted";
+
+    // A SCENE: the same command answers its own format, so an object added in memory disappears too.
+    const std::filesystem::path scene_package = std::filesystem::temp_directory_path() / "robotstudio-reload.vwspkg";
+    const auto                  scene_saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), scene_package);
+    ASSERT_TRUE(scene_saved.ok) << scene_saved.reason.as_std_str();
+
+    robotstudio::kit::WorkcellRead scene_read = robotstudio::kit::readWorkcellFile(scene_package);
+    ASSERT_NE(nullptr, scene_read.workcell) << scene_read.reason.as_std_str();
+
+    robotstudio::LoadedWorkcellPayload payload;
+    payload.display_name = vn::String(u8"cell");
+    payload.source       = vn::appfw::fileSource(scene_package);
+    payload.workcell     = std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(scene_read.workcell));
+    auto* scene_document = dynamic_cast<robotstudio::WorkcellDocument*>(documents->open(&payload));
+    ASSERT_NE(nullptr, scene_document);
+    ASSERT_TRUE(documents->setCurrent(scene_document));
+
+    auto extra = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"extra"));
+    vn::robotics::workcell::Visual extra_visual;
+    extra_visual.setShape(vn::make_intrusive<vn::models::Box>(0.25f, 0.25f, 0.25f));
+    extra->body().visuals().push_back(extra_visual);
+    const auto added = scene_document->applyStructureEdit(
+      [&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::addRigidObject(cell, std::move(extra)); });
+    ASSERT_TRUE(added.ok && added.changed) << added.reason.as_std_str();
+    ASSERT_EQ(2u, scene_document->workcell()->objects().size());
+    EXPECT_TRUE(scene_document->isDirty());
+
+    target.document = scene_document;
+    const auto reloaded_scene = commands->executeCommandAndWait(vn::String(u8"reload_document"), {}, target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, reloaded_scene.status()) << reloaded_scene.message().as_std_str();
+    EXPECT_TRUE(documents->current() == scene_document);
+    EXPECT_FALSE(scene_document->isDirty());
+    EXPECT_EQ(1u, scene_document->workcell()->objects().size()) << "the file, not the unsaved object, is adopted";
+    EXPECT_EQ(nullptr, scene_document->workcell()->findObject(vn::String(u8"extra")));
+
+    std::filesystem::remove(scene_package);
+}
+
+TEST(RobotStudioTest, ReloadingADocumentWithoutASourceIsNotApplicable)
+{
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    (void)commands->registerCommand<robotstudio::ReloadRoboticsDocumentCommand>(vn::String(u8"reload_document"));
+
+    robotstudio::WorkcellDocument document(vn::String(u8"untitled"), {}, nullptr);
+    vn::appfw::CommandTarget target;
+    target.document = &document;
+    const auto reloaded = commands->executeCommandAndWait(vn::String(u8"reload_document"), {}, target);
+    EXPECT_EQ(vn::appfw::CommandStatus::NotApplicable, reloaded.status()) << "a document with no source has nothing to read";
+    EXPECT_FALSE(document.isDirty());
+
+    target.document = nullptr;
+    const auto none = commands->executeCommandAndWait(vn::String(u8"reload_document"), {}, target);
+    EXPECT_EQ(vn::appfw::CommandStatus::NotApplicable, none.status());
+
+    OtherDocument other;
+    target.document = &other;
+    const auto foreign = commands->executeCommandAndWait(vn::String(u8"reload_document"), {}, target);
+    EXPECT_EQ(vn::appfw::CommandStatus::NotApplicable, foreign.status())
+      << "the command is about the robot document family, not any document";
+}
+
 TEST(RobotStudioTest, EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered)
 {
     const std::span<const robotstudio::kit::DeviceKindInfo> kinds = robotstudio::kit::deviceKinds();
@@ -869,8 +1044,8 @@ TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -888,7 +1063,7 @@ TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -952,8 +1127,8 @@ TEST(RobotStudioTest, TheTeachingPanelTeachesOnlyAScene)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -961,7 +1136,7 @@ TEST(RobotStudioTest, TheTeachingPanelTeachesOnlyAScene)
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -982,8 +1157,8 @@ TEST(RobotStudioTest, TheTeachingPanelDirtiesASceneBecauseItsPackageStoresThePos
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -999,11 +1174,11 @@ TEST(RobotStudioTest, TheTeachingPanelDirtiesASceneBecauseItsPackageStoresThePos
     auto* device = cell->addObject(std::move(read.device));
     ASSERT_NE(nullptr, device);
 
-    auto* document = openSceneDocument(documents, cell, vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1033,8 +1208,8 @@ TEST(RobotStudioTest, ANewDeviceStartsWithOneBaseLinkAndTheLinkPanelsFollowIt)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1049,7 +1224,7 @@ TEST(RobotStudioTest, ANewDeviceStartsWithOneBaseLinkAndTheLinkPanelsFollowIt)
     ASSERT_NE(nullptr, document) << "the device type's create factory builds a new definition";
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1058,7 +1233,7 @@ TEST(RobotStudioTest, ANewDeviceStartsWithOneBaseLinkAndTheLinkPanelsFollowIt)
     EXPECT_EQ(QStringLiteral("Link"), list.rowKind(0));
     EXPECT_EQ(0, list.selectedRow()) << "a definition names its base link while nothing is picked";
     EXPECT_EQ(QStringLiteral("base"), info.valueText("Name"));
-    EXPECT_EQ(robotstudio::robotText(document->title()), info.valueText("Device"));
+    EXPECT_EQ(robotstudio::productText(document->title()), info.valueText("Device"));
     EXPECT_FALSE(info.fieldVisible("Parent joint")) << "the base link hangs on no joint";
     EXPECT_EQ(QStringLiteral("Yes"), info.valueText("Virtual"));
     EXPECT_EQ(QStringLiteral("0"), info.valueText("Visuals"));
@@ -1075,8 +1250,8 @@ TEST(RobotStudioTest, TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLi
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1084,7 +1259,7 @@ TEST(RobotStudioTest, TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLi
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1141,8 +1316,8 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1160,7 +1335,7 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1177,8 +1352,8 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
     // A picked link: the list marks its link row, and the info panel answers for that link.
     view->selectLink(device, 2);
     const QString selected = list.rowText(list.selectedRow());
-    EXPECT_EQ(robotstudio::robotText(links[2]->name()), selected);
-    EXPECT_EQ(robotstudio::robotText(links[2]->name()), info.valueText("Name"));
+    EXPECT_EQ(robotstudio::productText(links[2]->name()), selected);
+    EXPECT_EQ(robotstudio::productText(links[2]->name()), info.valueText("Name"));
     EXPECT_TRUE(info.fieldVisible("Parent joint"));
     EXPECT_TRUE(info.fieldVisible("Type"));
     EXPECT_TRUE(info.fieldVisible("Current value"));
@@ -1186,7 +1361,7 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
     // A picked DEVICE names its base link, which is what the info panel shows and what the list marks.
     view->selectObject(device);
     EXPECT_EQ(0, list.selectedRow());
-    EXPECT_EQ(robotstudio::robotText(links.front()->name()), info.valueText("Name"));
+    EXPECT_EQ(robotstudio::productText(links.front()->name()), info.valueText("Name"));
     EXPECT_FALSE(info.fieldVisible("Parent joint")) << "the base link hangs on no joint";
 }
 
@@ -1199,15 +1374,15 @@ TEST(RobotStudioTest, RenamingALinkKeepsThePosedJoints)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     auto*                               document = openFixtureDevice(documents, "robotstudio-rename-pose.vdevpkg");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1264,15 +1439,15 @@ TEST(RobotStudioTest, TheLinkInfoPanelRenamesThroughTheCommandAndRevertsARefusal
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     auto*                               document = openFixtureDevice(documents, "robotstudio-link-info-edit.vdevpkg");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1286,7 +1461,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelRenamesThroughTheCommandAndRevertsARefusal
     auto* device = document->device();
     ASSERT_GT(device->links().size(), 2u);
     view->selectLink(device, 2);
-    ASSERT_EQ(robotstudio::robotText(device->links()[2]->name()), info.valueText("Name"));
+    ASSERT_EQ(robotstudio::productText(device->links()[2]->name()), info.valueText("Name"));
 
     info.renameTo(QStringLiteral("panel_renamed"));
     ASSERT_FALSE(device->links().empty());
@@ -1295,7 +1470,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelRenamesThroughTheCommandAndRevertsARefusal
     EXPECT_EQ(QStringLiteral("panel_renamed"), info.valueText("Name"));
 
     // A taken name is refused by the kit; the panel must put the definition's name back into its field and row.
-    info.renameTo(robotstudio::robotText(device->links().front()->name()));
+    info.renameTo(robotstudio::productText(device->links().front()->name()));
     EXPECT_TRUE(vn::String(u8"panel_renamed") == device->links()[2]->name());
     EXPECT_EQ(QStringLiteral("panel_renamed"), info.valueText("Name"));
 }
@@ -1309,15 +1484,15 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     auto*                               document = openFixtureDevice(documents, "robotstudio-reparent.vdevpkg");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1370,11 +1545,11 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
 
     // The form offers the shown link's current parent.
     view->selectLink(device, index_of(child));
-    EXPECT_EQ(robotstudio::robotText(parent_name), info.parentChoice());
+    EXPECT_EQ(robotstudio::productText(parent_name), info.parentChoice());
 
     // A cycle is refused by the kit: the definition keeps its chain and the document never turns dirty.
     view->selectLink(device, index_of(parent));
-    info.reparentTo(robotstudio::robotText(child_name));
+    info.reparentTo(robotstudio::productText(child_name));
     EXPECT_FALSE(document->isDirty());
     for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
         if (joint != nullptr && joint->childLink() != nullptr && joint->childLink()->name() == parent_name) {
@@ -1385,7 +1560,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
 
     // A legal move installs once: the child now hangs from the base link and the carrier joint kept its name.
     view->selectLink(device, index_of(child));
-    info.reparentTo(robotstudio::robotText(base_name));
+    info.reparentTo(robotstudio::productText(base_name));
     EXPECT_TRUE(document->isDirty());
 
     const vn::robotics::workcell::Joint* moved = nullptr;
@@ -1402,7 +1577,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
     view->selectLink(device, 0);
     EXPECT_FALSE(info.parentEditable());
     EXPECT_TRUE(info.parentChoice().isEmpty());
-    info.reparentTo(robotstudio::robotText(child_name));
+    info.reparentTo(robotstudio::productText(child_name));
 }
 
 TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
@@ -1414,8 +1589,8 @@ TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1439,11 +1614,11 @@ TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
     auto* device = cell->addObject(std::move(built));
     ASSERT_NE(nullptr, device);
 
-    auto* document = openSceneDocument(documents, cell, vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1490,15 +1665,15 @@ TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     auto*                               document = openFixtureDevice(documents, "robotstudio-remove-link.vdevpkg");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1562,7 +1737,7 @@ TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)
     EXPECT_EQ(links.size() - 1, device->links().size());
     EXPECT_TRUE(document->isDirty());
     EXPECT_EQ(device, view->selectedObject()) << "the removed link cannot stay selected";
-    EXPECT_EQ(robotstudio::RobotRenderView::kNoLink, view->selectedLink());
+    EXPECT_EQ(robotstudio::SceneRenderView::kNoLink, view->selectedLink());
 }
 
 TEST(RobotStudioTest, TheStructurePanelRenamesAnObjectThroughTheCommandAndKeepsARefusal)
@@ -1574,19 +1749,19 @@ TEST(RobotStudioTest, TheStructurePanelRenamesAnObjectThroughTheCommandAndKeepsA
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
     robotstudio::SceneObjectTreePanel panel;
     panel.follow(documents, window);
 
-    auto* document = openSceneDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1631,19 +1806,19 @@ TEST(RobotStudioTest, TheStructurePanelRemovesTheRowItWasAskedAndDropsTheSelecti
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
     robotstudio::SceneObjectTreePanel panel;
     panel.follow(documents, window);
 
-    auto* document = openSceneDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1675,19 +1850,19 @@ TEST(RobotStudioTest, TheMountCommandReParentsTheSelectedObjectAndRefusesACycle)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
     robotstudio::SceneObjectTreePanel panel;
     panel.follow(documents, window);
 
-    auto* document = openSceneDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1749,19 +1924,19 @@ TEST(RobotStudioTest, ImportingAMeshThroughTheCommandAddsOneRigidObject)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
     robotstudio::SceneObjectTreePanel panel;
     panel.follow(documents, window);
 
-    auto* document = openSceneDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1817,8 +1992,8 @@ TEST(RobotStudioTest, ASceneStructureEditKeepsThePosedDevice)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1834,11 +2009,11 @@ TEST(RobotStudioTest, ASceneStructureEditKeepsThePosedDevice)
     ASSERT_NE(nullptr, device);
     ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"))).ok);
 
-    auto* document = openSceneDocument(documents, cell, vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1884,8 +2059,8 @@ TEST(RobotStudioTest, TheMaterialPanelAddsRecoloursAndRemovesThroughTheCommands)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1897,7 +2072,7 @@ TEST(RobotStudioTest, TheMaterialPanelAddsRecoloursAndRemovesThroughTheCommands)
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -1909,7 +2084,7 @@ TEST(RobotStudioTest, TheMaterialPanelAddsRecoloursAndRemovesThroughTheCommands)
     ASSERT_FALSE(device->materials().empty()) << "the fixture package carries a material library";
     ASSERT_EQ(static_cast<int>(device->materials().size()), panel.rowCount());
     const auto& first = device->materials().front();
-    EXPECT_EQ(robotstudio::robotText(first.name), panel.rowText(0));
+    EXPECT_EQ(robotstudio::productText(first.name), panel.rowText(0));
     EXPECT_EQ(QString::number(robotstudio::kit::materialUseCount(*device, first.name)), panel.rowUsage(0));
     EXPECT_TRUE(panel.rowHasSwatch(0)) << "a colour material shows its colour";
     EXPECT_TRUE(panel.editable());
@@ -1991,15 +2166,15 @@ TEST(RobotStudioTest, TheLinkInfoPanelAssignsAMaterialToALinkVisual)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     auto*                               document = openFixtureDevice(documents, "robotstudio-visual-material.vdevpkg");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -2018,7 +2193,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelAssignsAMaterialToALinkVisual)
 
     const vn::String before = device->links()[2]->body().visuals().front().materialName();
     ASSERT_FALSE(before.empty());
-    EXPECT_EQ(robotstudio::robotText(before), info.visualRowText(0, 2));
+    EXPECT_EQ(robotstudio::productText(before), info.visualRowText(0, 2));
 
     // Choose a library entry the visual does not already draw with, so the edit has to change something.
     const vn::robotics::workcell::DeviceMaterial* target = nullptr;
@@ -2033,7 +2208,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelAssignsAMaterialToALinkVisual)
     const vn::models::Material* const target_object = target->material.get();
 
     info.selectVisualRow(0);
-    info.setVisualMaterialChoice(robotstudio::robotText(target_name));
+    info.setVisualMaterialChoice(robotstudio::productText(target_name));
     ASSERT_TRUE(info.applyVisualMaterial());
 
     const auto& visuals = device->links()[2]->body().visuals();
@@ -2041,7 +2216,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelAssignsAMaterialToALinkVisual)
     EXPECT_TRUE(target_name == visuals.front().materialName());
     EXPECT_EQ(target_object, visuals.front().material().get()) << "the visual resolves the entry it names";
     EXPECT_TRUE(document->isDirty());
-    EXPECT_EQ(robotstudio::robotText(target_name), info.visualRowText(0, 2))
+    EXPECT_EQ(robotstudio::productText(target_name), info.visualRowText(0, 2))
       << "the row follows the installed definition";
 }
 
@@ -2054,8 +2229,8 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
     auto* docks = window.dockPanelManager();
     ASSERT_NE(nullptr, docks);
     ASSERT_TRUE(registerRobotTypes(documents));
-    ASSERT_TRUE(registerRobotOpeners(documents));
-    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createRobotRenderView));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -2070,11 +2245,11 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
     auto* device = dynamic_cast<vn::robotics::workcell::Device*>(cell->addObject(std::move(read.device)));
     ASSERT_NE(nullptr, device);
 
-    auto* document = openSceneDocument(documents, cell, vn::String(u8"cell"));
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
-    auto* view = dynamic_cast<robotstudio::RobotRenderView*>(host.currentView());
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
     ASSERT_NE(nullptr, view);
     view->activate();
 
@@ -2097,7 +2272,7 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
     ASSERT_GT(info.visualRowCount(), 0) << "the selected device's base link carries visuals";
     EXPECT_FALSE(info.visualEditable());
     info.selectVisualRow(0);
-    info.setVisualMaterialChoice(robotstudio::robotText(device->materials().front().name));
+    info.setVisualMaterialChoice(robotstudio::productText(device->materials().front().name));
     EXPECT_FALSE(info.applyVisualMaterial());
     EXPECT_FALSE(document->isDirty());
 }

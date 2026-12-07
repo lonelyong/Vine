@@ -31,8 +31,8 @@
 #include <robotstudio/kit/Chain.hpp>
 
 #include "PanelBase.hpp"
-#include "RobotRenderView.hpp"
-#include "RobotSceneBuild.hpp"
+#include "SceneRenderView.hpp"
+#include "SceneBuild.hpp"
 
 namespace robotstudio
 {
@@ -45,7 +45,7 @@ namespace robotstudio
  *   because it is not a row the user can pick); under a device, the link/joint chain it is built from. Nothing is
  *   cached: every content change clears and rebuilds the rows, which is what keeps a removed object from leaving a row
  *   behind (`P6`).
- * - THE PANEL OWNS NO STATE: the check box writes `RobotRenderView::setObjectVisible` and the row click calls
+ * - THE PANEL OWNS NO STATE: the check box writes `SceneRenderView::setObjectVisible` and the row click calls
  *   `selectObject`; both live in the view, so the document stays clean and a rebuild of the picture keeps them (`2.9`).
  * - A SELECTION IS FOLLOWED BOTH WAYS: picking in the picture selects the row (and the link row when a leaf was picked),
  *   and clicking a row selects in the picture. `onViewStateChanged()` only moves the selection marker and refreshes the
@@ -75,8 +75,8 @@ class SceneObjectTreePanel final : public PanelBase {
 
         tree_ = new QTreeWidget(impl<QWidget>());
         tree_->setColumnCount(2);
-        tree_->setHeaderLabels({ robotText(vn::appfw::translate(u8"robotstudio", u8"Name")),
-                                 robotText(vn::appfw::translate(u8"robotstudio", u8"Kind")) });
+        tree_->setHeaderLabels({ productText(vn::appfw::translate(u8"robotstudio", u8"Name")),
+                                 productText(vn::appfw::translate(u8"robotstudio", u8"Kind")) });
         tree_->setRootIsDecorated(true);
         tree_->setUniformRowHeights(true);
         tree_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -241,7 +241,7 @@ class SceneObjectTreePanel final : public PanelBase {
      * @param index    Index of the object in `source.objects`.
      * @param children Per-object child indices, resolved once per rebuild.
      */
-    void addObjectRow(QTreeWidgetItem* parent, const SceneSource& source, const RobotRenderView* view, std::size_t index,
+    void addObjectRow(QTreeWidgetItem* parent, const SceneSource& source, const SceneRenderView* view, std::size_t index,
                       const std::vector<std::vector<std::size_t>>& children);
 
     /**
@@ -323,7 +323,7 @@ class SceneObjectTreePanel final : public PanelBase {
      */
     static void addReadoutRow(QGridLayout* grid, int row, const vn::String& name, QLabel* value, QWidget* parent)
     {
-        grid->addWidget(new QLabel(robotText(name), parent), row, 0, Qt::AlignRight | Qt::AlignVCenter);
+        grid->addWidget(new QLabel(productText(name), parent), row, 0, Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(value, row, 1);
     }
 
@@ -336,8 +336,8 @@ class SceneObjectTreePanel final : public PanelBase {
     static QString objectKindText(const vn::robotics::workcell::SceneObject& object)
     {
         return object.kind() == vn::robotics::workcell::SceneObjectKind::Device
-                 ? robotText(vn::appfw::translate(u8"robotstudio", u8"Device"))
-                 : robotText(vn::appfw::translate(u8"robotstudio", u8"Rigid object"));
+                 ? productText(vn::appfw::translate(u8"robotstudio", u8"Device"))
+                 : productText(vn::appfw::translate(u8"robotstudio", u8"Rigid object"));
     }
 
     /**
@@ -370,8 +370,8 @@ inline void SceneObjectTreePanel::rebuild()
     tree_->clear();
     rows_.clear();
 
-    RobotDocument*          document = this->document();
-    const RobotRenderView*  view     = this->view();
+    RoboticsDocument*          document = this->document();
+    const SceneRenderView*  view     = this->view();
     const SceneSource       source   = document != nullptr ? document->sceneSource() : SceneSource{};
 
     if (document == nullptr || source.objects.empty()) {
@@ -415,7 +415,7 @@ inline void SceneObjectTreePanel::rebuild()
 }
 
 inline void SceneObjectTreePanel::addObjectRow(QTreeWidgetItem* parent, const SceneSource& source,
-                                              const RobotRenderView* view, std::size_t index,
+                                              const SceneRenderView* view, std::size_t index,
                                               const std::vector<std::vector<std::size_t>>& children)
 {
     const vn::robotics::workcell::SceneObject* object = source.objects[index];
@@ -423,7 +423,7 @@ inline void SceneObjectTreePanel::addObjectRow(QTreeWidgetItem* parent, const Sc
         return;
     }
     QTreeWidgetItem* item =
-      addRow(parent, robotText(object->name()), objectKindText(*object), object, kNoLink, true,
+      addRow(parent, productText(object->name()), objectKindText(*object), object, kNoLink, true,
              view == nullptr || view->isObjectVisible(object));
 
     if (const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object)) {
@@ -450,11 +450,11 @@ inline void SceneObjectTreePanel::addChainRows(QTreeWidgetItem* parent,
         // highlight (2.9).
         QTreeWidgetItem* const joint_row =
           node.joint != nullptr
-            ? addRow(parent_row, robotText(node.joint->name()), jointKindText(*node.joint), object, kNoLink, false, true)
+            ? addRow(parent_row, productText(node.joint->name()), jointKindText(*node.joint), object, kNoLink, false, true)
             : nullptr;
         link_rows[node.link_index] =
-          addRow(joint_row != nullptr ? joint_row : parent_row, robotText(links[node.link_index]->name()),
-                 robotText(vn::appfw::translate(u8"robotstudio", u8"Link")), object, node.link_index, false, true);
+          addRow(joint_row != nullptr ? joint_row : parent_row, productText(links[node.link_index]->name()),
+                 productText(vn::appfw::translate(u8"robotstudio", u8"Link")), object, node.link_index, false, true);
     }
 }
 
@@ -480,7 +480,7 @@ inline void SceneObjectTreePanel::syncSelection()
 {
     tree_->clearSelection();
 
-    const RobotRenderView* view   = this->view();
+    const SceneRenderView* view   = this->view();
     const auto             object = view != nullptr ? view->selectedObject() : nullptr;
     if (object != nullptr) {
         const std::uint32_t link = view->selectedLink();
@@ -511,11 +511,11 @@ inline void SceneObjectTreePanel::syncSelection()
 
 inline void SceneObjectTreePanel::updateReadout()
 {
-    const RobotRenderView* view     = this->view();
-    RobotDocument*         document = this->document();
+    const SceneRenderView* view     = this->view();
+    RoboticsDocument*         document = this->document();
     const auto             object   = view != nullptr ? view->selectedObject() : nullptr;
     if (document == nullptr || view == nullptr || object == nullptr) {
-        const QString none = robotText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)"));
+        const QString none = productText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)"));
         selected_label_->setText(none);
         pose_label_->setText(QStringLiteral("—"));
         size_label_->setText(QStringLiteral("—"));
@@ -527,13 +527,13 @@ inline void SceneObjectTreePanel::updateReadout()
     // The selected element: the link when a leaf was picked, the object otherwise. Its pose is asked the one way a
     // pose is asked in this product.
     const vn::robotics::kinematics::Frame* frame = object->baseFrame();
-    QString                                name  = robotText(object->name());
+    QString                                name  = productText(object->name());
     const auto*                            device = dynamic_cast<const vn::robotics::workcell::Device*>(object);
     if (device != nullptr && view->selectedLink() != kNoLink) {
         const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
         if (view->selectedLink() < links.size() && links[view->selectedLink()] != nullptr) {
             frame = links[view->selectedLink()]->baseFrame();
-            name  = robotText(links[view->selectedLink()]->name());
+            name  = productText(links[view->selectedLink()]->name());
         }
     }
     selected_label_->setText(name);
@@ -563,7 +563,7 @@ inline void SceneObjectTreePanel::clickItem(QTreeWidgetItem* item)
         return;
     }
     const RowInfo*         row  = rowOf(item);
-    RobotRenderView*       view = this->view();
+    SceneRenderView*       view = this->view();
     if (row == nullptr || view == nullptr || row->object == nullptr) {
         return;
     }
@@ -576,7 +576,7 @@ inline void SceneObjectTreePanel::onItemChanged(QTreeWidgetItem* item)
         return;
     }
     const RowInfo*         row  = rowOf(item);
-    RobotRenderView*       view = this->view();
+    SceneRenderView*       view = this->view();
     if (row == nullptr || view == nullptr || row->object == nullptr || row->link != kNoLink) {
         return; // only object rows carry a check box
     }
@@ -602,11 +602,11 @@ inline void SceneObjectTreePanel::showContextMenu(const QPoint& position)
     const vn::String name = on_object ? found->object->name() : vn::String{};
 
     QMenu menu(tree_);
-    QAction* import_object = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Import rigid object…")));
+    QAction* import_object = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Import rigid object…")));
     menu.addSeparator();
-    QAction* rename_object = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Rename object…")));
-    QAction* mount_object  = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Mount on…")));
-    QAction* remove_object = menu.addAction(robotText(vn::appfw::translate(u8"robotstudio", u8"Remove object")));
+    QAction* rename_object = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Rename object…")));
+    QAction* mount_object  = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Mount on…")));
+    QAction* remove_object = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Remove object")));
     rename_object->setEnabled(on_object);
     mount_object->setEnabled(on_object);
     remove_object->setEnabled(on_object);

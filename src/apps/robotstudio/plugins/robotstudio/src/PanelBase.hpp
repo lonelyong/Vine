@@ -25,8 +25,8 @@
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 
-#include "RobotDocument.hpp"
-#include "RobotRenderView.hpp"
+#include "RoboticsDocument.hpp"
+#include "SceneRenderView.hpp"
 
 namespace robotstudio
 {
@@ -42,7 +42,7 @@ namespace robotstudio
  * @param text The string to show.
  * @return The same text as a `QString`.
  */
-inline QString robotText(const vn::String& text)
+inline QString productText(const vn::String& text)
 {
     return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
 }
@@ -77,21 +77,24 @@ inline QString jointKindText(const vn::robotics::kinematics::Frame& joint)
 {
     switch (joint.frameType()) {
         case vn::robotics::kinematics::FrameType::RevoluteJoint:
-            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · revolute"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · revolute"));
         case vn::robotics::kinematics::FrameType::PrismaticJoint:
-            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · prismatic"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · prismatic"));
         case vn::robotics::kinematics::FrameType::PlanarJoint:
-            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · planar"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · planar"));
         case vn::robotics::kinematics::FrameType::Fixed:
         default:
-            return robotText(vn::appfw::translate(u8"robotstudio", u8"Joint · fixed"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · fixed"));
     }
 }
 
 /**
- * @brief The plumbing the robot panels share: follow the current document and its view, then ask.
+ * @brief The plumbing the product's panels share: follow the current document and its view, then ask.
  *
  * @details
+ * - THE NAME STATES ITS ROLE BECAUSE IT HAS NO SUBJECT: an abstract base cannot be named after what it shows - each
+ *   derived panel is (`SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, ...); "Base" is the one fact
+ *   that is true of the class itself (`G4`, `G12`).
  * - ONE SUBSCRIPTION SHAPE (2.10): a panel hears `currentChanged`, the current document's `changed` and `poseChanged`,
  *   and the current view's `selectionChanged`. It never polls and never keeps a snapshot of what it displays.
  * - THE VIEW IS RESOLVED, NOT REMEMBERED: "the view of this document" is the window's document host's answer
@@ -146,7 +149,7 @@ class PanelBase : public vn::appfw::gui::Control {
      * @brief Shows one document, or nothing.
      *
      * @details
-     * - A document that is not a `RobotDocument` is "nothing" for these panels: they show a posed scene, and a foreign
+     * - A document that is not a `RoboticsDocument` is "nothing" for these panels: they show a posed scene, and a foreign
      *   type has none to show.
      *
      * @param document The document to show; null for none.
@@ -157,11 +160,11 @@ class PanelBase : public vn::appfw::gui::Control {
         pose_connection_.disconnect();
         selection_connection_.disconnect();
         view_     = nullptr; // the view belonged to the previous document; never compared against after this point
-        document_ = dynamic_cast<RobotDocument*>(document);
+        document_ = dynamic_cast<RoboticsDocument*>(document);
 
         if (document_ != nullptr) {
             document_connection_ = document_->changed.connect([this](vn::appfw::ContentDocument&) { refresh(); });
-            pose_connection_     = document_->poseChanged.connect([this](RobotDocument&) { onViewStateChanged(); });
+            pose_connection_     = document_->poseChanged.connect([this](RoboticsDocument&) { onViewStateChanged(); });
         }
         refresh();
     }
@@ -193,7 +196,7 @@ class PanelBase : public vn::appfw::gui::Control {
      *
      * @return The current robot document, or null.
      */
-    [[nodiscard]] RobotDocument* document() const
+    [[nodiscard]] RoboticsDocument* document() const
     {
         return document_;
     }
@@ -204,7 +207,7 @@ class PanelBase : public vn::appfw::gui::Control {
      * @return The view, or null when the document is not presented (no central host, another document shown, or no view
      *         registered for the type).
      */
-    [[nodiscard]] RobotRenderView* view()
+    [[nodiscard]] SceneRenderView* view()
     {
         return resolveView();
     }
@@ -228,7 +231,7 @@ class PanelBase : public vn::appfw::gui::Control {
             definition != nullptr) {
             return definition;
         }
-        const RobotRenderView* found = resolveView();
+        const SceneRenderView* found = resolveView();
         return found != nullptr ? dynamic_cast<const vn::robotics::workcell::Device*>(found->selectedObject()) : nullptr;
     }
 
@@ -291,7 +294,7 @@ class PanelBase : public vn::appfw::gui::Control {
         const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
         const std::uint32_t none = links.empty() ? kNoLink : 0u;
 
-        const RobotRenderView* found = resolveView();
+        const SceneRenderView* found = resolveView();
         if (found != nullptr && found->selectedObject() != nullptr) {
             if (found->selectedObject() != &device) {
                 return kNoLink;
@@ -307,20 +310,20 @@ class PanelBase : public vn::appfw::gui::Control {
      *
      * @return The view, or null.
      */
-    RobotRenderView* resolveView()
+    SceneRenderView* resolveView()
     {
-        RobotRenderView* found = nullptr;
+        SceneRenderView* found = nullptr;
         if (window_ != nullptr && document_ != nullptr) {
             // The window owns the host; the host answers "the view that shows THIS document". The command target is
             // not asked here: it names the view on screen NOW, which is a different question once a document floats.
             auto* host = window_->centralDocumentHost();
-            found      = host != nullptr ? dynamic_cast<RobotRenderView*>(host->findView(*document_)) : nullptr;
+            found      = host != nullptr ? dynamic_cast<SceneRenderView*>(host->findView(*document_)) : nullptr;
         }
         if (found != view_) {
             selection_connection_.disconnect();
             view_ = found;
             if (view_ != nullptr) {
-                selection_connection_ = view_->selectionChanged.connect([this](RobotRenderView&) { onViewStateChanged(); });
+                selection_connection_ = view_->selectionChanged.connect([this](SceneRenderView&) { onViewStateChanged(); });
             }
         }
         return view_;
@@ -337,9 +340,9 @@ class PanelBase : public vn::appfw::gui::Control {
 
   private:
     vn::appfw::gui::MainWindow* window_{ nullptr };
-    RobotDocument*              document_{ nullptr };
+    RoboticsDocument*              document_{ nullptr };
     /// Compared only, never dereferenced outside the event that resolved it; nulled whenever the document changes.
-    RobotRenderView* view_{ nullptr };
+    SceneRenderView* view_{ nullptr };
     vn::Connection   current_connection_;
     vn::Connection   document_connection_;
     vn::Connection   pose_connection_;

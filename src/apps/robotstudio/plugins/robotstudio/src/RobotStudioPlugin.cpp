@@ -17,20 +17,16 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/logging/Log.hpp>
-#include <vine/robotics/workcell/Device.hpp>
-#include <robotstudio/kit/DeviceEdit.hpp>
 
-#include "DeviceDocument.hpp"
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
 #include "MaterialListPanel.hpp"
-#include "PropertiesPanel.hpp"
-#include "RobotRenderView.hpp"
-#include "RobotDocumentTypes.hpp"
+#include "SceneObjectInfoPanel.hpp"
+#include "SceneRenderView.hpp"
+#include "RoboticsDocumentTypes.hpp"
 #include "SceneObjectTreePanel.hpp"
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
-#include "SceneDocument.hpp"
 #include "TeachingPanel.hpp"
 
 namespace robotstudio
@@ -42,7 +38,9 @@ namespace
 /// Dock-panel identities carry the product id for the reason the ribbon tab does: two products cannot land in one slot
 /// (`apps-product-template.md` 2.11). They are also the key a saved layout addresses.
 constexpr const char8_t* kSceneObjectTreePanelId = u8"robotstudio.dock.structure";
-constexpr const char8_t* kPropertiesPanelId      = u8"robotstudio.dock.properties";
+/// The dock id stays the user-visible word "properties": a saved layout addresses this string, so the class name
+/// (`SceneObjectInfoPanel`, the facts it shows) and the dock's title are allowed to differ (`C14`).
+constexpr const char8_t* kSceneObjectInfoPanelId = u8"robotstudio.dock.properties";
 constexpr const char8_t* kTeachingPanelId        = u8"robotstudio.dock.teaching";
 constexpr const char8_t* kLinkListPanelId        = u8"robotstudio.dock.links";
 constexpr const char8_t* kLinkInfoPanelId        = u8"robotstudio.dock.link_info";
@@ -135,7 +133,7 @@ void RobotStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     }
 
     // The two document types and their openers are one surface: a type states what a new one may be told and how it
-    // is made, and its openers say what it can be built FROM. Both live in RobotDocumentTypes so a suite installs
+    // is made, and its openers say what it can be built FROM. Both live in RoboticsDocumentTypes so a suite installs
     // exactly what load() installs.
     installRobotStudioDocumentTypes(*documents);
     installRobotStudioOpeners(*documents);
@@ -153,14 +151,14 @@ void RobotStudioPlugin::registerView(vn::appfw::Application& app)
         return;
     }
 
-    // ONE view for BOTH type ids: the factory takes the document family, not a concrete type, because both documents
-    // answer the same scene source. Registering the same factory twice is what makes "show a robot" and "show a
-    // workcell" one conversion (2.4).
-    if (!views->registerView(DeviceDocument::kTypeId, &createRobotRenderView)) {
-        VN_LOGW("robotstudio: the view for '{}' was not registered (taken, or empty id)", "device");
-    }
-    if (!views->registerView(SceneDocument::kTypeId, &createRobotRenderView)) {
-        VN_LOGW("robotstudio: the view for '{}' was not registered (taken, or empty id)", "scene");
+    // ONE view for EVERY robot document type: the factory takes the document family, not a concrete type, because
+    // every document answers the same scene source. Registering one factory for the product's type list is what makes
+    // "show a robot" and "show a workcell" one conversion (2.4); a third type joins the list, not this function.
+    for (const char8_t* type_id : kRoboticsDocumentTypeIds) {
+        if (!views->registerView(type_id, &createSceneRenderView)) {
+            VN_LOGW("robotstudio: the view for '{}' was not registered (taken, or empty id)",
+                    vn::String(type_id).as_std_str());
+        }
     }
 }
 
@@ -190,7 +188,7 @@ std::vector<vn::appfw::gui::DockPanel*> RobotStudioPlugin::installPanels(vn::app
 
     panels.push_back(installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
                                                         vn::appfw::translate(u8"robotstudio", u8"Structure")));
-    panels.push_back(installPanel<PropertiesPanel>(*docks, *documents, window, kPropertiesPanelId,
+    panels.push_back(installPanel<SceneObjectInfoPanel>(*docks, *documents, window, kSceneObjectInfoPanelId,
                                                    vn::appfw::translate(u8"robotstudio", u8"Properties")));
     panels.push_back(installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
                                                  vn::appfw::translate(u8"robotstudio", u8"Teaching")));

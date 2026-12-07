@@ -28,7 +28,7 @@ vn::String RenameObjectCommand::description() const
 vn::appfw::CommandRequirements RenameObjectCommand::requirements() const
 {
     vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(SceneDocument::kTypeId) };
+    requirements.document_types = { vn::String(WorkcellDocument::kTypeId) };
     return requirements;
 }
 
@@ -60,7 +60,7 @@ std::vector<vn::appfw::CommandParameterSet> RenameObjectCommand::parameterSets()
 
 vn::async::Task<vn::appfw::CommandResult> RenameObjectCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    SceneDocument* document = detail::sceneDocumentOf(context);
+    WorkcellDocument* document = detail::sceneDocumentOf(context);
     if (document == nullptr || document->workcell() == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a scene"));

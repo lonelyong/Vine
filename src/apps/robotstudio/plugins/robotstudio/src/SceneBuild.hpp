@@ -20,7 +20,7 @@
 #include <vine/graphics/PositionAttitudeTransform.hpp>
 #include <vine/graphics/SceneBuild.hpp>
 
-#include "RobotDocument.hpp"
+#include "RoboticsDocument.hpp"
 
 namespace robotstudio
 {
@@ -34,6 +34,9 @@ inline constexpr std::uint32_t kNoLink = 0xFFFFFFFFu;
  * @details
  * - `root` is a tree the caller attaches to whatever scene it chooses (or none); nothing here owns a `Scene`, a
  *   camera or a light, which are the view's.
+ * - THE NAME MIRRORS `vn::graphics::SceneBuild`: `sceneFromModel(model)` and `sceneFromSource(source)` answer the same
+ *   concept at their own layer - the built facts a view attaches - so the product's type says `SceneBuild` too (`G6`).
+ *   It is a VALUE, not the walk: the walk is `sceneFromSource()`.
  * - `object_nodes[i]` is the node built for `SceneSource::objects[i]`, and null when that object draws nothing. It is
  *   the answer to "where does object i live in the picture", which is what a selection highlights and a camera frames.
  * - `leaves` maps every geometry leaf back to the object it was built for, and to the link and visual indices inside
@@ -43,7 +46,7 @@ inline constexpr std::uint32_t kNoLink = 0xFFFFFFFFu;
  * - `skipped_shapes` counts visuals the graphics layer could not turn into vertex data (a B-rep, a point cloud). One
  *   odd visual cannot cost the rest of the scene.
  */
-struct RobotSceneBuild {
+struct SceneBuild {
     /// One leaf's address inside the document, as the tables report it.
     struct LeafEntry {
         /// Index into `SceneSource::objects`.
@@ -70,7 +73,7 @@ struct RobotSceneBuild {
     std::vector<vn::intrusive_ptr<vn::graphics::Node>> object_nodes;
     /// Geometry leaf -> the document address it was built from.
     std::unordered_map<const vn::graphics::Geometry*, LeafEntry> leaves;
-    /// Every node whose pose comes from the state, in build order; `reposeRobotScene` re-applies them.
+    /// Every node whose pose comes from the state, in build order; `reposeScene` re-applies them.
     std::vector<PosableEntry> posables;
     /// How many visuals could not be converted (see the class note); never a reason to abort the walk.
     std::size_t skipped_shapes{ 0 };
@@ -83,7 +86,7 @@ struct RobotSceneBuild {
  * - A JOINT CHANGE MOVES NODES, IT DOES NOT REPLACE THEM: the geometry, the address tables and the node objects stay
  *   where they are, and only the transforms the document answers are written again. That is what makes a teaching panel's
  *   release a re-pose instead of a rebuild (`G10`).
- * - A POSE HAS ONE SPELLING, `Frame::frameInFrame(frame, reference, state)`: `buildRobotScene` poses through this
+ * - A POSE HAS ONE SPELLING, `Frame::frameInFrame(frame, reference, state)`: `sceneFromSource` poses through this
  *   function at the end of its walk, so the pose a document is first drawn at and a later one cannot disagree (`G1`).
  * - Only the recorded nodes are touched: a visual's own transform is a fact of the definition (`Visual::tf()`), not of
  *   the state, so nothing here asks about it.
@@ -91,9 +94,9 @@ struct RobotSceneBuild {
  * @param build The build whose nodes to re-pose; an empty build poses nothing.
  * @param state The state to read; the frames recorded in the build must belong to it.
  */
-inline void reposeRobotScene(const RobotSceneBuild& build, const vn::robotics::kinematics::State& state)
+inline void reposeScene(const SceneBuild& build, const vn::robotics::kinematics::State& state)
 {
-    for (const RobotSceneBuild::PosableEntry& entry : build.posables) {
+    for (const SceneBuild::PosableEntry& entry : build.posables) {
         entry.node->setTransform(vn::robotics::kinematics::Frame::frameInFrame(entry.frame, entry.reference, state));
     }
 }
@@ -162,7 +165,7 @@ materialFor(const vn::robotics::workcell::Visual& visual, const vn::robotics::wo
  */
 inline std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::workcell::RigidBody& body,
                               const vn::robotics::workcell::Device* device, std::uint32_t object_index,
-                              std::uint32_t link_index, RobotSceneBuild& build,
+                              std::uint32_t link_index, SceneBuild& build,
                               std::unordered_map<const vn::models::Material*, vn::intrusive_ptr<vn::graphics::Material>>& material_cache)
 {
     std::size_t added = 0;
@@ -188,7 +191,7 @@ inline std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::w
         node->setTransform(visual.tf());
         node->addChild(geometry);
 
-        build.leaves.emplace(geometry.get(), RobotSceneBuild::LeafEntry{
+        build.leaves.emplace(geometry.get(), SceneBuild::LeafEntry{
                                                   .object = object_index,
                                                   .link   = link_index,
                                                   .visual = static_cast<std::uint32_t>(visual_index),
@@ -208,7 +211,7 @@ inline std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::w
  * - THE SHAPE OF THE RESULT IS THE DOCUMENT'S: one transform node per object (placed relative to its parent object,
  *   or to the source's root frame), one transform node per link inside a device, and one transform node per visual
  *   under the body that owns it. The nodes a pose is asked for are recorded in `posables` and placed by
- *   `reposeRobotScene` from `Frame::frameInFrame` and the document's state; the walk never composes a matrix or reads
+ *   `reposeScene` from `Frame::frameInFrame` and the document's state; the walk never composes a matrix or reads
  *   a joint value itself.
  * - THIS IS THE ONLY ROBOTICS-TO-GRAPHICS WALK (`C7`): `vn::Graphics` does not know `vn::RoboticsCore` and the
  *   robotics module does not know graphics, so the product plugin - the one image that sees both - owns the
@@ -222,9 +225,9 @@ inline std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::w
  * @param source The document's scene, borrowed for the call.
  * @return The built tree and its address tables.
  */
-inline RobotSceneBuild buildRobotScene(const SceneSource& source)
+inline SceneBuild sceneFromSource(const SceneSource& source)
 {
-    RobotSceneBuild build;
+    SceneBuild build;
     if (source.state == nullptr || source.root == nullptr) {
         return build;
     }
@@ -264,7 +267,7 @@ inline RobotSceneBuild buildRobotScene(const SceneSource& source)
         auto node = vn::make_intrusive<vn::graphics::PositionAttitudeTransform>();
         node->setName(object->name());
         build.object_nodes[index] = node;
-        build.posables.push_back(RobotSceneBuild::PosableEntry{
+        build.posables.push_back(SceneBuild::PosableEntry{
           .node      = node.get(),
           .frame     = object->baseFrame(),
           .reference = reference,
@@ -294,7 +297,7 @@ inline RobotSceneBuild buildRobotScene(const SceneSource& source)
                 }
                 auto link_node = vn::make_intrusive<vn::graphics::PositionAttitudeTransform>();
                 link_node->setName(link->name());
-                build.posables.push_back(RobotSceneBuild::PosableEntry{
+                build.posables.push_back(SceneBuild::PosableEntry{
                   .node      = link_node.get(),
                   .frame     = link->baseFrame(),
                   .reference = object->baseFrame(),
@@ -302,7 +305,7 @@ inline RobotSceneBuild buildRobotScene(const SceneSource& source)
                 (void)detail::addVisuals(*link_node, link->body(), device, object_index,
                                          static_cast<std::uint32_t>(link_index), build, material_cache);
                 // ALWAYS attach the node: `posables` already names it, and a link whose visuals cannot be converted
-                // (or a brand-new link with no geometry yet) must keep the node alive for `reposeRobotScene`. Dropping
+                // (or a brand-new link with no geometry yet) must keep the node alive for `reposeScene`. Dropping
                 // it here would leave a raw pointer to a freed node in the build (G10, G11).
                 group->addChild(link_node);
             }
@@ -335,7 +338,7 @@ inline RobotSceneBuild buildRobotScene(const SceneSource& source)
     }
 
     // Every node exists now, so the one posing rule runs once over the whole tree.
-    reposeRobotScene(build, state);
+    reposeScene(build, state);
     return build;
 }
 

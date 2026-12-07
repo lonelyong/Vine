@@ -152,14 +152,6 @@
         <translation>文档没有可重新加载的来源</translation>
     </message>
     <message>
-        <source>The device document is not usable</source>
-        <translation>设备文档不可用</translation>
-    </message>
-    <message>
-        <source>The scene document is not usable</source>
-        <translation>场景文档不可用</translation>
-    </message>
-    <message>
         <source>This document type cannot be reloaded</source>
         <translation>此文档类型无法重新加载</translation>
     </message>

@@ -38,7 +38,7 @@ vn::appfw::CommandFlags AddRigidObjectCommand::flags() const
 vn::appfw::CommandRequirements AddRigidObjectCommand::requirements() const
 {
     vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(SceneDocument::kTypeId) };
+    requirements.document_types = { vn::String(WorkcellDocument::kTypeId) };
     return requirements;
 }
 
@@ -80,7 +80,7 @@ std::vector<vn::appfw::CommandParameterSet> AddRigidObjectCommand::parameterSets
 
 vn::async::Task<vn::appfw::CommandResult> AddRigidObjectCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    SceneDocument* document = detail::sceneDocumentOf(context);
+    WorkcellDocument* document = detail::sceneDocumentOf(context);
     if (document == nullptr || document->workcell() == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a scene"));
@@ -140,7 +140,7 @@ vn::async::Task<vn::appfw::CommandResult> AddRigidObjectCommand::execute(vn::app
     }
 
     // Selecting what was just imported is what makes the other panels show it; the object is now the workcell's.
-    if (auto* view = dynamic_cast<RobotRenderView*>(context->target().view); view != nullptr) {
+    if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
         if (auto* object = document->workcell()->findObject(object_name); object != nullptr) {
             view->selectObject(object);
         }

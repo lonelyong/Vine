@@ -36,7 +36,7 @@ namespace robotstudio
  * - The two document types are `device` (one device definition) and `scene` (one workcell). BOTH have a create
  *   factory: a new device states its kind (`kit::deviceKinds()`, `2.23`), a new scene starts empty (`2.24`). A scene
  *   is also opened from a payload; a device from its file or a loaded measurement.
- * - One view serves both types: `RobotRenderView` is registered for both ids, because both documents answer the same
+ * - One view serves both types: `SceneRenderView` is registered for both ids, because both documents answer the same
  *   `SceneSource` (`.ai/design/robotstudio.md` 2.4, F4). Six dock panels follow the current document and its view on
  *   their own (F5-F7, F12-F13, F17): each subscribes to the document manager, so the host only creates and docks them.
  * - THE TWO DOCUMENT TYPES ARE DIFFERENT THINGS: `device` is one device DEFINITION, the thing a scene is later

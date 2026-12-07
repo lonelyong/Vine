@@ -3,7 +3,7 @@
 #include <vine/appfw/Translation.hpp>
 
 #include "CreateDocumentSupport.hpp"
-#include "SceneDocument.hpp"
+#include "WorkcellDocument.hpp"
 
 namespace robotstudio
 {
@@ -23,7 +23,7 @@ vn::String CreateSceneCommand::description() const
 vn::async::Task<vn::appfw::CommandResult> CreateSceneCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     static_cast<void>(context); // A scene's creation states nothing; the type's factory is the whole answer.
-    co_return detail::createAndSelect(vn::String(SceneDocument::kTypeId), {});
+    co_return detail::createAndSelect(vn::String(WorkcellDocument::kTypeId), {});
 }
 
 } // namespace robotstudio

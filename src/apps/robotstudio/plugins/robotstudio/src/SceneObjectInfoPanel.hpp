@@ -22,7 +22,7 @@
 #include <robotstudio/kit/Summaries.hpp>
 
 #include "PanelBase.hpp"
-#include "RobotRenderView.hpp"
+#include "SceneRenderView.hpp"
 
 namespace robotstudio
 {
@@ -41,14 +41,14 @@ namespace robotstudio
  * - A device's own facts (kind, model, metadata, counts, joint ranges) are the same numbers any other surface would
  *   need, so the panel asks `robotstudio::kit` for them instead of walking links again (`G1`).
  */
-class PropertiesPanel final : public PanelBase {
+class SceneObjectInfoPanel final : public PanelBase {
   public:
     /**
      * @brief Builds the panel.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
-    explicit PropertiesPanel(QWidget* parent = nullptr)
+    explicit SceneObjectInfoPanel(QWidget* parent = nullptr)
       : PanelBase(new QWidget(parent))
     {
         auto* root   = new QGridLayout(impl<QWidget>());
@@ -58,7 +58,7 @@ class PropertiesPanel final : public PanelBase {
 
         for (std::size_t index = 0; index < fields_.size(); ++index) {
             FieldLabels& field = fields_[index];
-            field.caption      = new QLabel(robotText(captionOf(static_cast<Field>(index))), impl<QWidget>());
+            field.caption      = new QLabel(productText(captionOf(static_cast<Field>(index))), impl<QWidget>());
             field.value        = new QLabel(impl<QWidget>());
             field.value->setTextInteractionFlags(Qt::TextSelectableByMouse);
             root->addWidget(field.caption, static_cast<int>(index), 0, Qt::AlignRight | Qt::AlignTop);
@@ -209,7 +209,7 @@ class PropertiesPanel final : public PanelBase {
     void setField(Field field, const vn::String& text)
     {
         if (!text.empty()) {
-            setField(field, robotText(text));
+            setField(field, productText(text));
         }
     }
 
@@ -223,7 +223,7 @@ class PropertiesPanel final : public PanelBase {
     {
         // The caller passes the English source; the caption on screen is its translation, so the lookup translates too
         // (the same way captionOf() did when the row was built), and an accessor keeps working in every language.
-        const QString wanted = robotText(vn::appfw::translate("robotstudio", caption));
+        const QString wanted = productText(vn::appfw::translate("robotstudio", caption));
         for (const FieldLabels& field : fields_) {
             if (field.caption->text() == wanted) {
                 return &field;
@@ -242,18 +242,18 @@ class PropertiesPanel final : public PanelBase {
     {
         switch (kind) {
             case vn::robotics::workcell::DeviceKind::Manipulator:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Manipulator"));
+                return productText(vn::appfw::translate(u8"robotstudio", u8"Manipulator"));
             case vn::robotics::workcell::DeviceKind::ExternalAxis:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"External axis"));
+                return productText(vn::appfw::translate(u8"robotstudio", u8"External axis"));
             case vn::robotics::workcell::DeviceKind::Positioner:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Positioner"));
+                return productText(vn::appfw::translate(u8"robotstudio", u8"Positioner"));
             case vn::robotics::workcell::DeviceKind::Scanner:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Scanner"));
+                return productText(vn::appfw::translate(u8"robotstudio", u8"Scanner"));
             case vn::robotics::workcell::DeviceKind::Tool:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Tool"));
+                return productText(vn::appfw::translate(u8"robotstudio", u8"Tool"));
             case vn::robotics::workcell::DeviceKind::Other:
             default:
-                return robotText(vn::appfw::translate(u8"robotstudio", u8"Other"));
+                return productText(vn::appfw::translate(u8"robotstudio", u8"Other"));
         }
     }
 
@@ -279,22 +279,22 @@ class PropertiesPanel final : public PanelBase {
     std::array<FieldLabels, static_cast<std::size_t>(Field::Count)> fields_{};
 };
 
-inline void PropertiesPanel::rebuild()
+inline void SceneObjectInfoPanel::rebuild()
 {
     hideAll();
 
-    RobotDocument*         document = this->document();
-    const RobotRenderView* view     = this->view();
+    RoboticsDocument*         document = this->document();
+    const SceneRenderView* view     = this->view();
     if (document == nullptr) {
-        setField(Field::Type, robotText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
+        setField(Field::Type, productText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
         return;
     }
 
     const SceneSource source = document->sceneSource();
 
     // The document block: counted from the one scene the document answers.
-    setField(Field::Type, robotText(document->typeId()));
-    setField(Field::Title, robotText(document->title()));
+    setField(Field::Type, productText(document->typeId()));
+    setField(Field::Title, productText(document->title()));
     setField(Field::Objects, source.objects.size());
 
     std::size_t devices = 0;
@@ -321,7 +321,7 @@ inline void PropertiesPanel::rebuild()
     if (object == nullptr) {
         return;
     }
-    setField(Field::Name, robotText(object->name()));
+    setField(Field::Name, productText(object->name()));
 
     if (const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object)) {
         const kit::DeviceSummary summary = kit::deviceSummary(*device);
@@ -350,7 +350,7 @@ inline void PropertiesPanel::rebuild()
     }
 
     if (const auto* part = dynamic_cast<const vn::robotics::workcell::RigidObject*>(object)) {
-        setField(Field::Kind, robotText(vn::appfw::translate(u8"robotstudio", u8"Rigid object")));
+        setField(Field::Kind, productText(vn::appfw::translate(u8"robotstudio", u8"Rigid object")));
         setField(Field::Visuals, part->body().visuals().size());
         setField(Field::Collisions, part->body().collisions().size());
     }

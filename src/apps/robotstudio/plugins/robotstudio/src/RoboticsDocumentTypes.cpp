@@ -1,4 +1,4 @@
-#include "RobotDocumentTypes.hpp"
+#include "RoboticsDocumentTypes.hpp"
 
 #include <memory>
 #include <optional>
@@ -11,9 +11,9 @@
 #include <robotstudio/kit/DeviceKinds.hpp>
 
 #include "DeviceDocument.hpp"
-#include "RobotOpeners.hpp"
-#include "RobotPayloads.hpp"
-#include "SceneDocument.hpp"
+#include "DocumentOpeners.hpp"
+#include "DocumentPayloads.hpp"
+#include "WorkcellDocument.hpp"
 
 #include "commands/CreateDocumentSupport.hpp"
 
@@ -48,7 +48,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     documents.registerType(device);
 
     vn::appfw::DocumentTypeRegistration scene;
-    scene.type_id      = SceneDocument::kTypeId;
+    scene.type_id      = WorkcellDocument::kTypeId;
     scene.display_name = vn::appfw::translate(u8"robotstudio", u8"Scene");
     scene.description  = vn::appfw::translate(u8"robotstudio", u8"One workcell of devices and rigid objects");
     // A NEW scene is an empty workcell, named so a save into a package has a name to write; its creation declares no
@@ -57,7 +57,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
         const vn::String name = vn::appfw::translate(u8"robotstudio", u8"Untitled scene");
         auto             cell = std::make_shared<vn::robotics::workcell::Workcell>();
         cell->setName(name);
-        return new SceneDocument(name, {}, std::move(cell));
+        return new WorkcellDocument(name, {}, std::move(cell));
     };
     documents.registerType(scene);
 }
@@ -75,12 +75,12 @@ void installRobotStudioOpeners(vn::appfw::DocumentManager& documents)
     });
 
     documents.registerOpener<WorkcellFilePayload>({
-      .type_id       = vn::String(SceneDocument::kTypeId),
+      .type_id       = vn::String(WorkcellDocument::kTypeId),
       .open          = [](const WorkcellFilePayload& payload) -> vn::appfw::Document* { return openWorkcellFilePayload(payload); },
       .source_scheme = u8"file",
     });
     documents.registerOpener<LoadedWorkcellPayload>({
-      .type_id = vn::String(SceneDocument::kTypeId),
+      .type_id = vn::String(WorkcellDocument::kTypeId),
       .open    = [](const LoadedWorkcellPayload& payload) -> vn::appfw::Document* { return openLoadedWorkcellPayload(payload); },
     });
 }

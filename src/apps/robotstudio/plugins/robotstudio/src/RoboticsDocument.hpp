@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+#include <utility>
 #include <vector>
 
 #include <vine/Signal.hpp>
@@ -27,7 +29,7 @@ namespace robotstudio
  * - `state` is the document's own state, posed on the same root: a state is per-session view data, not part of a
  *   definition, so the document owns it and the view borrows it (`G14`).
  * - All three pointers are valid while the document lives. Nothing here is a snapshot a caller may keep across a
- *   change: a view re-asks `RobotDocument::sceneSource()` after every `changed`.
+ *   change: a view re-asks `RoboticsDocument::sceneSource()` after every `changed`.
  */
 struct SceneSource {
     /// The frame every object is posed relative to; null for an empty document.
@@ -43,14 +45,14 @@ struct SceneSource {
  *
  * @details
  * - The product has two document types - one device definition, one workcell - and both present the same thing to
- *   the one view: a `SceneSource`. This type is that shared answer, so the view takes a `RobotDocument&` and the
+ *   the one view: a `SceneSource`. This type is that shared answer, so the view takes a `RoboticsDocument&` and the
  *   conversion knows two producers instead of the view knowing two document classes (`G1`, `G7`).
  * - It adds no content of its own: dirty flag, change signal, source and save policy stay `ContentDocument`'s. What it
  *   does add is the two answers a posing surface needs - the scene it shows, and whose format a joint write belongs to
  *   - so no panel has to ask which document class it holds (`G1`, `G7`).
  * - A future document type that shows a posed scene answers `sceneSource()` instead of adding a second view.
  */
-class RobotDocument : public vn::appfw::ContentDocument {
+class RoboticsDocument : public vn::appfw::ContentDocument {
   public:
     /**
      * @brief Answers the scene this document shows, posed at its current state.
@@ -97,7 +99,7 @@ class RobotDocument : public vn::appfw::ContentDocument {
      *   and fires `changed` once - "what changed is what a save writes" decided in one place (2.7).
      * - A STANDALONE DEVICE'S JOINT VALUES ARE VIEW STATE: `.vdevpkg` stores the definition only, so the write leaves
      *   the document clean and fires `poseChanged` instead. A view answers that by re-posing the nodes it already
-     *   built (`reposeRobotScene`), which is what makes dragging a slider cheap (`G10`).
+     *   built (`reposeScene`), which is what makes dragging a slider cheap (`G10`).
      * - The count check, the bounds and the "same values" answer belong to `kit::applyQ`; this class only decides what
      *   the result means for the document (`G1`, `G6`).
      *
@@ -110,7 +112,97 @@ class RobotDocument : public vn::appfw::ContentDocument {
                                                           const vn::robotics::kinematics::Q& q) = 0;
 
     /// Fired when the drawn pose changed but the content did not: a subscriber re-poses, it does not rebuild.
-    vn::Signal<RobotDocument&> poseChanged;
+    vn::Signal<RoboticsDocument&> poseChanged;
+
+  public:
+    /**
+     * @brief The document's registered type id and the name its tab shows.
+     *
+     * @details
+     * - BOTH ARE THE DOCUMENT'S, NOT THE COMMAND'S: the type id comes from the class that registered it and the name
+     *   from the opener, and no surface re-derives either (`G1`). A robot document is named once, when it is built.
+     *
+     * @return The type id, or the display name.
+     */
+    [[nodiscard]] vn::String typeId() const final
+    {
+        return vn::String(type_id_);
+    }
+
+    /// The name a tab and the window title show.
+    [[nodiscard]] vn::String title() const final
+    {
+        return name_;
+    }
+
+    /**
+     * @brief Writes this document's content through its own format, back to the source it was opened from.
+     *
+     * @return true when the package was written; false when there is no source or the write failed.
+     */
+    bool save() final
+    {
+        // One write path: writing to the recorded source is a save-as to the source it already has.
+        return saveAs(source());
+    }
+
+    /**
+     * @brief Writes the content at `source` through the document's format and records it on success.
+     *
+     * @details
+     * - THE RECORDING IS THE SHARED HALF: the format writes (`writeSource`), and only a write that succeeded becomes
+     *   the source and clears dirty. A refused write leaves both alone, which is what lets the user answer the same
+     *   save-as question again (`C25`).
+     * - The format rule is the document's (`writeSource`), so a third document type states how it writes instead of
+     *   copying this recording.
+     *
+     * @param source The file to write; an invalid source is refused.
+     * @return true when the package was written and recorded; false otherwise.
+     */
+    bool saveAs(const vn::appfw::DocumentSource& source) final
+    {
+        if (!source.valid() || !writeSource(vn::appfw::fileSourcePath(source))) {
+            return false;
+        }
+        setSource(source);
+        markClean();
+        return true;
+    }
+
+    /**
+     * @brief The extensions a save of this document writes, as the kit's save list states them.
+     *
+     * @return The extensions, without the dot; the same list the writer and a save-as picker read.
+     */
+    [[nodiscard]] std::vector<vn::String> saveExtensions() const final
+    {
+        return saveFormat();
+    }
+
+    /**
+     * @brief Re-reads this document's source through its own format and adopts the content: the inverse of `save()`.
+     *
+     * @details
+     * - RELOAD IS THE FORMAT'S RULE, NOT A COMMAND'S: reading a device package and reading a workcell package differ
+     *   only in the kit call the document itself owns, so a command that asks the document family answers every type
+     *   without naming one (`G9`). The `reload_document` command is that caller.
+     * - A FAILED READ CHANGES NOTHING: the document keeps its content, its source and its dirty flag (`R4`).
+     *
+     * @return Whether the content was replaced, and why not; a reload that happened answered `changed == true`.
+     */
+    [[nodiscard]] virtual kit::EditResult reload() = 0;
+
+    /// The one state that poses this document's scene; set up by the document on its own root frame.
+    [[nodiscard]] vn::robotics::kinematics::State& state()
+    {
+        return state_;
+    }
+
+    /// The one state that poses this document's scene.
+    [[nodiscard]] const vn::robotics::kinematics::State& state() const
+    {
+        return state_;
+    }
 
   public:
     /**
@@ -131,7 +223,45 @@ class RobotDocument : public vn::appfw::ContentDocument {
     }
 
   protected:
-    RobotDocument() = default;
+    /**
+     * @brief Builds the identity every robot document has: its name, its type and where its content came from.
+     *
+     * @param name    The display name; a document is named once, when it is built.
+     * @param source  Where the content came from; invalid for content with no file.
+     * @param type_id The type the document registers under (its class's `kTypeId`).
+     */
+    RoboticsDocument(vn::String name, vn::appfw::DocumentSource source, const char8_t* type_id)
+      : name_(std::move(name))
+      , type_id_(type_id)
+    {
+        setSource(std::move(source));
+    }
+
+    /**
+     * @brief Writes the content as this document's format writes it.
+     *
+     * @details
+     * - A refusal is the format's: the override logs its own sentence and answers false; the base records nothing.
+     *
+     * @param path The file to write; already checked to name a save format by the caller.
+     * @return true when the format wrote the file.
+     */
+    [[nodiscard]] virtual bool writeSource(const std::filesystem::path& path) = 0;
+
+    /**
+     * @brief The extension list a save of this document writes.
+     *
+     * @return `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()`; never the read-only loose form.
+     */
+    [[nodiscard]] virtual std::vector<vn::String> saveFormat() const = 0;
+
+  protected:
+    /// Poses the scene; one per document, set up on the document's own root frame (2.3).
+    vn::robotics::kinematics::State state_;
+
+  private:
+    vn::String      name_;
+    const char8_t* type_id_;
 };
 
 } // namespace robotstudio
