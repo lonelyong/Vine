@@ -14,6 +14,7 @@
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/raw_ptr.hpp>
+#include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/Load.hpp>
 
 #include "RoboticsDocument.hpp"
@@ -105,11 +106,44 @@ class DeviceDocument final : public RoboticsDocument {
     [[nodiscard]] kit::EditResult applyJointValues(const vn::robotics::workcell::MotionDevice& device,
                                                    const vn::robotics::kinematics::Q& q) override;
 
+    /**lies one kit definition edit to the definition this document owns and installs the result.
+     *
+     * @details
+     * - THE DEVICE COUNTERPART OF `WorkcellDocument::applyContentEdit()`: the kit call is invoked with the definition
+     *   the document holds, and this class alone decides what its answer means for the document (`G1`, `G6`). The call
+     *   happens HERE, so a command never dereferences `device()` to build the edit itself.
+     * - A refusal - a null definition - answers the kit's sentence; a no-op installs nothing, because installing
+     *   replaces every joint frame and dirties the document for nothing (`G3`, `G10`); a change goes through
+     *   `installDefinition()`, the one place that hands a definition to `Device::init()` (`2.16`).
+     *
+     * @tparam Edit `(const vn::robotics::workcell::Device&) -> kit::DefinitionEdit`.
+     *
+     * @param edit The kit call, invoked with this document's device.
+     * @return The kit's answer, or this document's sentence when there is nothing to edit.
+     */
+    template <typename Edit>
+    [[nodiscard]] kit::EditResult applyDefinitionEdit(Edit&& edit)
+    {
+        if (device_ == nullptr) {
+            return { false, false, vn::String(u8"the document has no device definition to edit") };
+        }
+        kit::DefinitionEdit result = edit(*device_);
+        if (result.definition == nullptr) {
+            return { false, false, std::move(result.reason) };
+        }
+        if (!result.changed) {
+            return { true, false, {} };
+        }
+        return installDefinition(std::move(result.definition));
+    }
+
     /**
      * @brief Appends one collision body to a LINK of this document's definition and installs the result.
      *
      * @details
-     * - A link's body is part of the definition, so the edit is `kit::addLinkCollision()` and then the one install path:
+     * - A link's body is part of the definition, so the edit is `kit::addLinkCollision()` applied through
+     *   `applyDefinitionEdit()`: a complete new definition replaces the live one and the document announces one
+     *  ()` and then the one install path:
      *   a complete new definition replaces the live one and the document announces one content change (`2.16`, `2.33`).
      *
      * @param owner The link that receives the body; unknown names are refused by the kit.
@@ -128,12 +162,13 @@ class DeviceDocument final : public RoboticsDocument {
     [[nodiscard]] kit::EditResult removeCollision(const vn::String& owner, std::size_t collision_index) override;
 
     /**
-     * @brief Installs a new definition of this document's device, re-poses the state and announces one content change.
+     * @brief Installs a complete definition, re-poses the state and announces one content change.
      *
      * @details
      * - A definition edit never mutates the live one: the kit builds a complete new `DeviceData` (a clone plus the
      *   edit), and this is the one place that hands it to `Device::init()` - which validates it, rebuilds the link and
-     *   joint views and replaces the joint frames (`2.16`).
+     *   joint views and replaces the joint frames (`2.16`). Callers reach it through `applyDefinitionEdit()`, which owns
+     *   the refusal / no-op rule above it.
      * - The state was set up on the OLD joint frames, so it is set up again on the device's base frame (which survives
      *   the reconfiguration). The pose of every joint that still exists is carried across by NAME and clamped to its
      *   new limits, so renaming a link, changing a limit or moving a joint does not throw the picture back to zero;

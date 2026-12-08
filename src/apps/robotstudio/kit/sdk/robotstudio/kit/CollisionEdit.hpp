@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 #include <vine/String.hpp>
 #include <vine/math/Vector3.hpp>
@@ -113,5 +114,43 @@ ROBOTSTUDIO_KIT_API vn::String removeCollisionBody(vn::robotics::workcell::IRigi
  * @return The spec, or nothing for an unset shape or a shape no primitive states.
  */
 ROBOTSTUDIO_KIT_API std::optional<CollisionSpec> collisionSpec(const vn::robotics::workcell::Collision& collision);
+
+/**
+ * @brief The primitives a body may be built from, in the order a surface lists them.
+ *
+ * @details
+ * - ONE ORDER FOR EVERY SURFACE: a picker, a table and a command's `Choice` list read this order instead of restating
+ *   the enum's members, so a primitive added to the vocabulary appears everywhere it is offered (`G1`, `G6`).
+ * - The storage belongs to the library and never changes, so the view may be kept as long as the program runs.
+ *
+ * @return The primitives; borrowed, valid for the program's lifetime.
+ */
+ROBOTSTUDIO_KIT_API std::span<const CollisionShape> collisionShapes() noexcept;
+
+/**
+ * @brief The stable token an argument, a record or a script names a primitive with.
+ *
+ * @details
+ * - THE TOKEN IS NOT THE ENUM'S SPELLING: it is what a command line, a `Choice` list and a replayed record carry, so it
+ *   is ASCII and never translated; a surface shows its own translated word beside it (`G4`).
+ * - It is the one spelling: `add_collision`'s `shape` choice list, the form that dispatches it and any third-party
+ *   caller read the token from here instead of restating "box" / "cylinder" / "sphere" (`G1`).
+ *
+ * @param shape The primitive; a value the enum does not define answers an empty token.
+ * @return The token, or empty for a value outside the vocabulary.
+ */
+ROBOTSTUDIO_KIT_API vn::String collisionShapeName(CollisionShape shape);
+
+/**
+ * @brief The primitive a token names.
+ *
+ * @details
+ * - The read half of `collisionShapeName()`; the match is exact, because the token is what that function spells and
+ *   what an argument list carries (`G4`).
+ *
+ * @param name The token `collisionShapeName()` states.
+ * @return The primitive, or nothing when the token names none.
+ */
+ROBOTSTUDIO_KIT_API std::optional<CollisionShape> collisionShapeFromName(const vn::String& name);
 
 } // namespace robotstudio::kit

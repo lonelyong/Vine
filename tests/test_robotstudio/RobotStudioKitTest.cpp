@@ -3,8 +3,11 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <vine/Color.hpp>
 #include <vine/Colorf.hpp>
@@ -23,6 +26,7 @@
 #include <vine/robotics/workcell/Visual.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/Chain.hpp>
+#include <robotstudio/kit/CollisionEdit.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/DeviceKinds.hpp>
 #include <robotstudio/kit/Load.hpp>
@@ -555,6 +559,28 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
 
     const auto out_of_range = robotstudio::kit::removeObjectCollision(*cell, vn::String(u8"part"), 3);
     EXPECT_FALSE(out_of_range.ok);
+}
+
+TEST(RobotStudioKitTest, EveryPrimitiveStatesOneTokenAndOneOrder)
+{
+    const std::span<const robotstudio::kit::CollisionShape> shapes = robotstudio::kit::collisionShapes();
+    ASSERT_EQ(3u, shapes.size());
+
+    std::vector<vn::String> tokens;
+    for (const robotstudio::kit::CollisionShape shape : shapes) {
+        const vn::String token = robotstudio::kit::collisionShapeName(shape);
+        ASSERT_FALSE(token.empty()) << "a primitive a surface may offer has one token";
+        EXPECT_EQ(std::optional<robotstudio::kit::CollisionShape>(shape),
+                  robotstudio::kit::collisionShapeFromName(token))
+          << "the token and the primitive are one fact, stated in one home";
+        tokens.push_back(token);
+    }
+
+    EXPECT_TRUE(tokens[0] == vn::String(u8"box"));
+    EXPECT_TRUE(tokens[1] == vn::String(u8"cylinder"));
+    EXPECT_TRUE(tokens[2] == vn::String(u8"sphere"));
+    EXPECT_FALSE(robotstudio::kit::collisionShapeFromName(vn::String(u8"cone")).has_value())
+      << "a token the vocabulary does not hold names no primitive";
 }
 
 TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)

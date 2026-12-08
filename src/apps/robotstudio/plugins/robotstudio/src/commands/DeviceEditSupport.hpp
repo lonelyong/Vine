@@ -57,21 +57,6 @@ const vn::robotics::workcell::Joint* carrierJointOf(const vn::robotics::workcell
                                                     std::uint32_t link);
 
 /**
- * @brief Applies one kit definition edit to its document, one content change at most.
- *
- * @details
- * - A refusal answers `Failed` with the kit's sentence; an unchanged edit answers `Success` and installs nothing,
- *   because installing would replace every frame and dirty the document for nothing (`G3`, `G10`).
- * - This is the one place a command maps `DefinitionEdit` to a `CommandResult`, so the three link commands cannot
- *   answer the same kit result differently (`G6`).
- *
- * @param document The document receiving the definition.
- * @param edit     The kit's answer; consumed.
- * @return The command result.
- */
-vn::appfw::CommandResult installEdit(DeviceDocument& document, robotstudio::kit::DefinitionEdit edit);
-
-/**
  * @brief The link name an optional `link` argument names, or the selected link's name.
  *
  * @param context  The execution context.

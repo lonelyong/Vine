@@ -15,6 +15,7 @@
 
 #include "DeviceDocument.hpp"
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 #include "SceneRenderView.hpp"
 
 namespace robotstudio
@@ -137,8 +138,8 @@ vn::async::Task<vn::appfw::CommandResult> AddLinkCommand::execute(vn::appfw::Com
         spec.joint = jointFrom(*joint);
     }
 
-    const vn::appfw::CommandResult installed =
-      detail::installEdit(*document, robotstudio::kit::addLink(*device, spec));
+    const vn::appfw::CommandResult installed = detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::addLink(definition, spec); }));
     if (!installed.succeeded()) {
         co_return installed;
     }

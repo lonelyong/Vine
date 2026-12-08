@@ -9,6 +9,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 #include "MaterialEditSupport.hpp"
 
 namespace robotstudio
@@ -96,7 +97,8 @@ vn::async::Task<vn::appfw::CommandResult> AddMaterialCommand::execute(vn::appfw:
     robotstudio::kit::MaterialSpec spec;
     spec.name  = *name;
     spec.color = *color;
-    co_return detail::installEdit(*document, robotstudio::kit::addMaterial(*document->device(), spec));
+    co_return detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::addMaterial(definition, spec); }));
 }
 
 } // namespace robotstudio

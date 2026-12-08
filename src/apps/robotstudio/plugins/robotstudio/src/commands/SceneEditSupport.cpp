@@ -59,15 +59,4 @@ ParentFrame parentFrameOf(const vn::robotics::workcell::Workcell& cell, const st
     return { object->baseFrame(), {} };
 }
 
-vn::appfw::CommandResult sceneEditResult(robotstudio::kit::EditResult edit)
-{
-    if (!edit.ok) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(edit.reason));
-    }
-    if (!edit.changed && !edit.reason.empty()) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, std::move(edit.reason));
-    }
-    return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-}
-
 } // namespace robotstudio::detail

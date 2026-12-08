@@ -7,30 +7,14 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/math/Point3.hpp>
-#include <robotstudio/kit/DeviceEdit.hpp>
+#include <robotstudio/kit/CollisionEdit.hpp>
 
 #include "CollisionSupport.hpp"
+#include "EditSupport.hpp"
 #include "RoboticsDocumentTypes.hpp"
 
 namespace robotstudio
 {
-
-namespace
-{
-
-/// The primitive a `shape` choice names; an unknown word is the box, the choice set's default.
-robotstudio::kit::CollisionShape collisionShapeFrom(const vn::String& choice)
-{
-    if (choice == vn::String(u8"cylinder")) {
-        return robotstudio::kit::CollisionShape::Cylinder;
-    }
-    if (choice == vn::String(u8"sphere")) {
-        return robotstudio::kit::CollisionShape::Sphere;
-    }
-    return robotstudio::kit::CollisionShape::Box;
-}
-
-} // namespace
 
 VN_OBJECT_META_IMPL(AddCollisionCommand, vn::appfw::Command)
 
@@ -66,12 +50,16 @@ std::vector<vn::appfw::CommandParameterSet> AddCollisionCommand::parameterSets()
     set.is_default  = true;
     set.description = description();
 
+    // The kit owns the tokens and their order: the choice list, its default and the parse in `execute()` all read that
+    // one vocabulary, so a primitive added there is offered here without a second spelling (`2.33`).
     CommandParameter shape;
-    shape.name          = u8"shape";
-    shape.kind          = CommandParameterKind::Choice;
-    shape.default_value = CommandValue(u8"box");
-    shape.description   = vn::appfw::translate(u8"robotstudio", u8"Primitive the collision body is made of");
-    shape.choices       = { vn::String(u8"box"), vn::String(u8"cylinder"), vn::String(u8"sphere") };
+    shape.name        = u8"shape";
+    shape.kind        = CommandParameterKind::Choice;
+    shape.description = vn::appfw::translate(u8"robotstudio", u8"Primitive the collision body is made of");
+    for (const robotstudio::kit::CollisionShape primitive : robotstudio::kit::collisionShapes()) {
+        shape.choices.push_back(robotstudio::kit::collisionShapeName(primitive));
+    }
+    shape.default_value = CommandValue(robotstudio::kit::collisionShapeName(robotstudio::kit::CollisionShape::Box));
 
     // One vector for three primitives, because that is how the model stores them: the shape reads the components it
     // needs, and the sentence names which is which.
@@ -128,7 +116,12 @@ vn::async::Task<vn::appfw::CommandResult> AddCollisionCommand::execute(vn::appfw
 
     robotstudio::kit::CollisionSpec spec;
     if (const std::optional<vn::String> shape = context->arguments().value<vn::String>(u8"shape"); shape.has_value()) {
-        spec.shape = collisionShapeFrom(*shape);
+        // A `Choice` argument has been checked against the declared list, so the token names a primitive.
+        if (const std::optional<robotstudio::kit::CollisionShape> named =
+              robotstudio::kit::collisionShapeFromName(*shape);
+            named.has_value()) {
+            spec.shape = *named;
+        }
     }
     spec.size = { size->x, size->y, size->z };
     if (const std::optional<vn::math::Point3d> offset = context->arguments().value<vn::math::Point3d>(u8"offset");
@@ -140,7 +133,7 @@ vn::async::Task<vn::appfw::CommandResult> AddCollisionCommand::execute(vn::appfw
         spec.rotation = { rotation->x, rotation->y, rotation->z };
     }
 
-    co_return detail::collisionEditResult(document->addCollision(*owner, spec));
+    co_return detail::commandResultOf(document->addCollision(*owner, spec));
 }
 
 } // namespace robotstudio

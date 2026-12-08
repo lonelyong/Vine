@@ -10,6 +10,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 
 namespace robotstudio
 {
@@ -96,8 +97,10 @@ vn::async::Task<vn::appfw::CommandResult> AssignVisualMaterialCommand::execute(v
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link to assign a material to"));
     }
 
-    co_return detail::installEdit(
-      *document, robotstudio::kit::assignVisualMaterial(*device, *link, static_cast<std::size_t>(*visual), *material));
+    co_return detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) {
+          return robotstudio::kit::assignVisualMaterial(definition, *link, static_cast<std::size_t>(*visual), *material);
+      }));
 }
 
 } // namespace robotstudio

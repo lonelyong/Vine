@@ -11,6 +11,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 
 namespace robotstudio
 {
@@ -149,7 +150,8 @@ vn::async::Task<vn::appfw::CommandResult> SetJointCommand::execute(vn::appfw::Co
         spec.upper = *upper;
     }
 
-    co_return detail::installEdit(*document, robotstudio::kit::setJoint(*device, joint_name, spec));
+    co_return detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::setJoint(definition, joint_name, spec); }));
 }
 
 } // namespace robotstudio

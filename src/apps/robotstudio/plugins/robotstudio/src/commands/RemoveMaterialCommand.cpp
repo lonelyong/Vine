@@ -9,6 +9,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 
 namespace robotstudio
 {
@@ -67,7 +68,8 @@ vn::async::Task<vn::appfw::CommandResult> RemoveMaterialCommand::execute(vn::app
                                            vn::appfw::translate(u8"robotstudio", u8"remove_material needs a material name"));
     }
 
-    co_return detail::installEdit(*document, robotstudio::kit::removeMaterial(*document->device(), *material));
+    co_return detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::removeMaterial(definition, *material); }));
 }
 
 } // namespace robotstudio

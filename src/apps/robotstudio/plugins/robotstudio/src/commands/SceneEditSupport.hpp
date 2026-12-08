@@ -66,17 +66,4 @@ struct ParentFrame {
  */
 ParentFrame parentFrameOf(const vn::robotics::workcell::Workcell& cell, const std::optional<vn::String>& argument);
 
-/**
- * @brief Maps one kit scene edit to a command result.
- *
- * @details
- * - A refusal answers `Failed` with the kit's sentence; a no-op answers `Success` and, when the kit explained it, keeps
- *   that sentence as the result message so a caller learns why nothing changed. This is the one mapping the scene
- *   commands share, so they cannot answer the same kit result differently (`G6`).
- *
- * @param edit The kit's answer; consumed.
- * @return The command result.
- */
-vn::appfw::CommandResult sceneEditResult(robotstudio::kit::EditResult edit);
-
 } // namespace robotstudio::detail

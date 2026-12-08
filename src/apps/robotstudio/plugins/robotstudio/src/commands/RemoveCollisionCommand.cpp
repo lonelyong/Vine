@@ -8,6 +8,7 @@
 #include <vine/appfw/Translation.hpp>
 
 #include "CollisionSupport.hpp"
+#include "EditSupport.hpp"
 #include "RoboticsDocumentTypes.hpp"
 
 namespace robotstudio
@@ -83,7 +84,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveCollisionCommand::execute(vn::ap
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link or a rigid object to remove a collision body from"));
     }
 
-    co_return detail::collisionEditResult(document->removeCollision(*owner, static_cast<std::size_t>(*collision)));
+    co_return detail::commandResultOf(document->removeCollision(*owner, static_cast<std::size_t>(*collision)));
 }
 
 } // namespace robotstudio

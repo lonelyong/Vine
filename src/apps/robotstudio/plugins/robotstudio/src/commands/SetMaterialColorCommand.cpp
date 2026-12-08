@@ -9,6 +9,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 #include "MaterialEditSupport.hpp"
 
 namespace robotstudio
@@ -91,7 +92,10 @@ vn::async::Task<vn::appfw::CommandResult> SetMaterialColorCommand::execute(vn::a
                                            vn::appfw::translate(u8"robotstudio", u8"set_material_color needs RGBA channels in 0..255"));
     }
 
-    co_return detail::installEdit(*document, robotstudio::kit::setMaterialColor(*document->device(), *material, *color));
+    co_return detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) {
+          return robotstudio::kit::setMaterialColor(definition, *material, *color);
+      }));
 }
 
 } // namespace robotstudio

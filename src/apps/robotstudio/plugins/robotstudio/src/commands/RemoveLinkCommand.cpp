@@ -9,6 +9,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 
 namespace robotstudio
 {
@@ -67,21 +68,17 @@ vn::async::Task<vn::appfw::CommandResult> RemoveLinkCommand::execute(vn::appfw::
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link to remove"));
     }
 
-    robotstudio::kit::DefinitionEdit edit = robotstudio::kit::removeLink(*device, *link);
-    if (edit.definition == nullptr || !edit.changed) {
-        co_return detail::installEdit(*document, std::move(edit));
+    const robotstudio::kit::EditResult installed =
+      document->applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+          return robotstudio::kit::removeLink(definition, *link);
+      });
+    if (installed.ok && installed.changed) {
+        // The removed link cannot stay selected; the device's base link is what a builder names with no link picked.
+        if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
+            view->selectObject(device);
+        }
     }
-
-    const robotstudio::kit::EditResult installed = document->installDefinition(std::move(edit.definition));
-    if (!installed.ok) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, installed.reason);
-    }
-
-    // The removed link cannot stay selected; the device's base link is what a builder names with no link picked.
-    if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
-        view->selectObject(device);
-    }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    co_return detail::commandResultOf(std::move(installed));
 }
 
 } // namespace robotstudio

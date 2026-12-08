@@ -45,21 +45,6 @@ const vn::robotics::workcell::Joint* carrierJointOf(const vn::robotics::workcell
     return robotstudio::kit::carrierJoint(device, *links[link]);
 }
 
-vn::appfw::CommandResult installEdit(DeviceDocument& document, robotstudio::kit::DefinitionEdit edit)
-{
-    if (edit.definition == nullptr) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(edit.reason));
-    }
-    if (!edit.changed) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-    }
-    const robotstudio::kit::EditResult installed = document.installDefinition(std::move(edit.definition));
-    if (!installed.ok) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, installed.reason);
-    }
-    return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-}
-
 std::optional<vn::String> linkNameOf(vn::appfw::CommandExecutionContext* context,
                                      const vn::robotics::workcell::Device& device,
                                      const std::optional<vn::String>& argument)

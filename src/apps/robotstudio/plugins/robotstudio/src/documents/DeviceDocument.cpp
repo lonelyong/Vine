@@ -14,6 +14,7 @@
 #include <vine/robotics/kinematics/QState.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
+#include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/Load.hpp>
 
 namespace robotstudio
@@ -69,32 +70,16 @@ kit::EditResult DeviceDocument::applyJointValues(const vn::robotics::workcell::M
 
 kit::EditResult DeviceDocument::addCollision(const vn::String& owner, const kit::CollisionSpec& spec)
 {
-    if (device_ == nullptr) {
-        return { false, false, vn::String(u8"the document has no device definition to edit") };
-    }
-    kit::DefinitionEdit edit = kit::addLinkCollision(*device_, owner, spec);
-    if (edit.definition == nullptr) {
-        return { false, false, std::move(edit.reason) };
-    }
-    if (!edit.changed) {
-        return { true, false, {} };
-    }
-    return installDefinition(std::move(edit.definition));
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::addLinkCollision(definition, owner, spec);
+    });
 }
 
 kit::EditResult DeviceDocument::removeCollision(const vn::String& owner, std::size_t collision_index)
 {
-    if (device_ == nullptr) {
-        return { false, false, vn::String(u8"the document has no device definition to edit") };
-    }
-    kit::DefinitionEdit edit = kit::removeLinkCollision(*device_, owner, collision_index);
-    if (edit.definition == nullptr) {
-        return { false, false, std::move(edit.reason) };
-    }
-    if (!edit.changed) {
-        return { true, false, {} };
-    }
-    return installDefinition(std::move(edit.definition));
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::removeLinkCollision(definition, owner, collision_index);
+    });
 }
 
 kit::EditResult DeviceDocument::installDefinition(std::unique_ptr<vn::robotics::workcell::DeviceData> definition)

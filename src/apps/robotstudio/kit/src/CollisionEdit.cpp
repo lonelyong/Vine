@@ -1,5 +1,7 @@
 #include <robotstudio/kit/CollisionEdit.hpp>
 
+#include <array>
+#include <span>
 #include <utility>
 
 #include <vine/intrusive_ptr.hpp>
@@ -12,6 +14,43 @@
 
 namespace robotstudio::kit
 {
+
+namespace
+{
+
+/// The primitives in the order a surface lists them: the vocabulary's order, stated once.
+constexpr std::array<CollisionShape, 3> kCollisionShapes{ CollisionShape::Box, CollisionShape::Cylinder,
+                                                          CollisionShape::Sphere };
+
+} // namespace
+
+std::span<const CollisionShape> collisionShapes() noexcept
+{
+    return kCollisionShapes;
+}
+
+vn::String collisionShapeName(CollisionShape shape)
+{
+    switch (shape) {
+        case CollisionShape::Box:
+            return vn::String(u8"box");
+        case CollisionShape::Cylinder:
+            return vn::String(u8"cylinder");
+        case CollisionShape::Sphere:
+            return vn::String(u8"sphere");
+    }
+    return {};
+}
+
+std::optional<CollisionShape> collisionShapeFromName(const vn::String& name)
+{
+    for (const CollisionShape shape : kCollisionShapes) {
+        if (collisionShapeName(shape) == name) {
+            return shape;
+        }
+    }
+    return std::nullopt;
+}
 
 vn::String addCollisionBody(vn::robotics::workcell::IRigidBody& body, const CollisionSpec& spec)
 {

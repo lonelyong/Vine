@@ -9,6 +9,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 
 namespace robotstudio
 {
@@ -80,7 +81,8 @@ vn::async::Task<vn::appfw::CommandResult> RenameLinkCommand::execute(vn::appfw::
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link to rename"));
     }
 
-    co_return detail::installEdit(*document, robotstudio::kit::renameLink(*device, *link, *name));
+    co_return detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::renameLink(definition, *link, *name); }));
 }
 
 } // namespace robotstudio

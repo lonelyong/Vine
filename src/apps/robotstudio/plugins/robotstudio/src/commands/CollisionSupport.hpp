@@ -53,17 +53,4 @@ std::optional<vn::String> collisionOwnerOf(vn::appfw::CommandExecutionContext* c
                                            const RoboticsDocument& document,
                                            const std::optional<vn::String>& argument);
 
-/**
- * @brief Maps one document edit's answer to a command result.
- *
- * @details
- * - A refusal answers `Failed` with the sentence; a no-op answers `Success` and keeps the sentence when the document
- *   explained why nothing changed. One mapping, so the two collision commands cannot answer the same result
- *   differently (`G6`).
- *
- * @param edit The document's answer; consumed.
- * @return The command result.
- */
-vn::appfw::CommandResult collisionEditResult(robotstudio::kit::EditResult edit);
-
 } // namespace robotstudio::detail

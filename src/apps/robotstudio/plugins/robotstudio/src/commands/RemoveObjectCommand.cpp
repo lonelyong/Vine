@@ -8,6 +8,7 @@
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
+#include "EditSupport.hpp"
 #include "SceneEditSupport.hpp"
 
 namespace robotstudio
@@ -69,7 +70,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveObjectCommand::execute(vn::appfw
     // The name travels, not the pointer: the edit destroys the object it names, and a captured pointer would be the
     // panel's stale row after the call (`P6`).
     const vn::String name = object->name();
-    co_return detail::sceneEditResult(
+    co_return detail::commandResultOf(
       document->applyStructureEdit([&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::removeObject(cell, name); }));
 }
 

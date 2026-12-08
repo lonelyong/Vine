@@ -41,6 +41,7 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 #include <robotstudio/kit/Chain.hpp>
+#include <robotstudio/kit/CollisionEdit.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "CollisionEditForm.hpp"
@@ -213,20 +214,14 @@ bool LinkInfoPanel::addCollision()
         return false;
     }
     const robotstudio::kit::CollisionSpec spec  = collision_form_->spec();
-    const char8_t*                      shape = u8"box";
-    if (spec.shape == robotstudio::kit::CollisionShape::Cylinder) {
-        shape = u8"cylinder";
-    }
-    else if (spec.shape == robotstudio::kit::CollisionShape::Sphere) {
-        shape = u8"sphere";
-    }
+    const vn::String                    shape = robotstudio::kit::collisionShapeName(spec.shape);
 
     // The body is appended, so the new row is the last one; naming it before the edit lets the refresh that follows
     // the install select what was just created.
     selected_collision_ = collisions_->topLevelItemCount();
     return runEdit(u8"add_collision",
                    vn::appfw::CommandArguments::fromValues(
-                     { { u8"shape", vn::appfw::CommandValue(vn::String(shape)) },
+                     { { u8"shape", vn::appfw::CommandValue(shape) },
                        { u8"size", vn::appfw::CommandValue(vn::math::Point3d(spec.size.x, spec.size.y, spec.size.z)) },
                        { u8"offset",
                          vn::appfw::CommandValue(vn::math::Point3d(spec.offset.x, spec.offset.y, spec.offset.z)) },

@@ -8,6 +8,7 @@
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
+#include "EditSupport.hpp"
 #include "SceneEditSupport.hpp"
 
 namespace robotstudio
@@ -78,7 +79,7 @@ vn::async::Task<vn::appfw::CommandResult> RenameObjectCommand::execute(vn::appfw
                                            vn::appfw::translate(u8"robotstudio", u8"Select a scene object to rename"));
     }
 
-    co_return detail::sceneEditResult(
+    co_return detail::commandResultOf(
       document->applyContentEdit([&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::renameObject(cell, *object, *name); }));
 }
 

@@ -8,6 +8,7 @@
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
+#include "EditSupport.hpp"
 #include "SceneEditSupport.hpp"
 
 namespace robotstudio
@@ -77,7 +78,7 @@ vn::async::Task<vn::appfw::CommandResult> MountObjectCommand::execute(vn::appfw:
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, parent.reason);
     }
 
-    co_return detail::sceneEditResult(
+    co_return detail::commandResultOf(
       document->applyStructureEdit([&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::mountObject(cell, *object, parent.frame); }));
 }
 

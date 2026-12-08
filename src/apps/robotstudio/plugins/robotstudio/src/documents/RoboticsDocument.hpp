@@ -121,8 +121,9 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *   what its own content makes of the edit (`G1`, `G9`). A device document reads `owner` as a LINK name and installs
      *   the edited definition (`2.16`); a scene document reads it as a SCENE OBJECT name, requires a `RigidObject`, and
      *   commits one content change (`2.19`, `2.33`).
-     * - The body itself is built by the kit's one rule, so the two answers differ only in which body they address and
-     *   how a change is announced.
+     * - The body itself is built by the kit's one rule, and each answer is the document's one edit rule -
+     *   `DeviceDocument::applyDefinitionEdit()` or `WorkcellDocument::applyContentEdit()` - so the two answers differ
+     *   only in which body they address and how a change is announced.
      *
      * @param owner The rigid body's owner, in this document's vocabulary (a link name or a scene object name).
      * @param spec  The primitive and its placement in the owner's base frame.

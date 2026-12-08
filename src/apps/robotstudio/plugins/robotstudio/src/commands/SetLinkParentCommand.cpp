@@ -9,6 +9,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceEditSupport.hpp"
+#include "EditSupport.hpp"
 
 namespace robotstudio
 {
@@ -82,7 +83,8 @@ vn::async::Task<vn::appfw::CommandResult> SetLinkParentCommand::execute(vn::appf
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link to re-parent"));
     }
 
-    co_return detail::installEdit(*document, robotstudio::kit::setLinkParent(*device, *link, *parent));
+    co_return detail::commandResultOf(document->applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::setLinkParent(definition, *link, *parent); }));
 }
 
 } // namespace robotstudio

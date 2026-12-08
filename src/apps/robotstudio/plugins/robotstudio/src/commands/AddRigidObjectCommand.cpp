@@ -13,6 +13,7 @@
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
+#include "EditSupport.hpp"
 #include "SceneEditSupport.hpp"
 
 namespace robotstudio
@@ -133,7 +134,7 @@ vn::async::Task<vn::appfw::CommandResult> AddRigidObjectCommand::execute(vn::app
     // The kit names the object (the file's stem when the argument is empty), and the name is what the selection below
     // finds after the workcell has taken ownership.
     const vn::String object_name = read.object->name();
-    const vn::appfw::CommandResult added = detail::sceneEditResult(document->applyStructureEdit(
+    const vn::appfw::CommandResult added = detail::commandResultOf(document->applyStructureEdit(
       [&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::addRigidObject(cell, std::move(read.object), parent.frame); }));
     if (!added.succeeded()) {
         co_return added;
