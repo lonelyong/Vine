@@ -4,7 +4,10 @@
 hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog; batch 26 landed: the link information panel's identity strip and page layout, and collision bodies on both document types - one `add_collision` / `remove_collision` pair over `RoboticsDocument::addCollision()` / `removeCollision()`, the owner-agnostic `CollisionSpec` / `addCollisionBody()` rule in `GeometryEdit.hpp`, and the link panel's `CollisionEditForm`; batch 27 landed: the body owner seam - `IRigidBody` implemented by `Link` and `RigidObject`, the `RigidBody` value type and `body()` removed, and the kit's collision verbs stated on the interface (kit ABI `4u`)); batch 29 landed: the plugin's six layer directories and one `.cpp` per class (2.35); batch 30 landed: one edit rule and one collision-shape vocabulary behind the collision verbs - `DeviceDocument::applyDefinitionEdit()`, one kit-result mapping for every edit command, and `collisionShapeName()` / `collisionShapeFromName()` / `collisionShapes()` (2.33)); batch 31 landed: a geometry is a
 shape and a placement - the kit's `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` /
 `addVisualBody()` replace the collision-only spec (kit ABI `5u`), the Visual and Collision pages share one
-`GeometryEditForm`, and `add_visual` / `remove_visual` join `add_collision` / `remove_collision` (2.33, 2.36, F24/F25))
+`GeometryEditForm`, and `add_visual` / `remove_visual` join `add_collision` / `remove_collision` (2.33, 2.36, F24/F25);
+batch 32 landed: an existing geometry is replaced at its row - `set_collision` / `set_visual` over the kit's
+`setCollisionBody()` / `setVisualBody()` and the owner verbs, plus the panel's Replace button and its prefill
+(2.37, F26))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -484,6 +487,32 @@ flowchart LR
   `G1`); a mode switch inside one set (a typed call cannot select it). Full argument:
   `../decisions/ADR-2026-12-08-a-geometry-is-a-shape-and-a-placement.md`.
 
+### 2.37 An existing geometry is replaced at its row, and a visual keeps its material (G1, G4, G6, G13)
+
+- **What**: `setCollisionBody()` / `setVisualBody()` (`kit/GeometryEdit.hpp`) write one shape and one placement into the
+  entry at an index, keeping the body's list order; the owner wrappers `setLinkCollision()` / `setLinkVisual()` (a device
+  DEFINITION) and `setObjectCollision()` / `setObjectVisual()` (a scene WORKCELL) resolve the owner, refuse an index the
+  body does not have, and answer `changed == false` when the body already states that geometry.
+  `RoboticsDocument::setCollision()` / `setVisual()` are the family's two verbs, and `set_collision` / `set_visual` are
+  the two commands declared for both document types. The link information panel's two geometry pages carry a Replace
+  button beside Remove; a selected row fills the page's `GeometryEditForm`, so one form creates a geometry and rewrites
+  one.
+- **Why**: a geometry a user got wrong had to be removed and appended again, which moved it to the end of the list and
+  renumbered every row after it - the index a surface lists is the row a script addresses, so an edit has to keep it
+  (`G1`, `G4`). The vocabulary stays the create pair's one sentence - a geometry is a shape and a placement (`2.36`) -
+  and the arguments stay one grammar: the edit's set is the create's set plus the row, so a caller that can create a
+  geometry can edit one without learning a second one (`G6`). A visual's library entry is a different fact with its own
+  edit (`assign_visual_material`) and its own usage rule, so replacing a shape never unbinds a material (`G1`, `G13`).
+- **Boundary**: the form states the COMPLETE geometry, so nothing here is a partial update: a stored mesh has no path
+  (`2.36`), so replacing a stored mesh states its file again (`N17`, `RS20`); a kind the create table does not hold (a
+  BREP, a point cloud) cannot be replaced, because there is no source to state (`C34`). "Keep the shape, change the
+  placement" is the rejected option: an empty field meaning "unchanged" makes one parameter mean two things, and the
+  panel already states the row the user picked.
+- **The no-op rule is one comparison**: `detail::statesSameGeometry()` compares the placement (millimetres and degrees -
+  the units a surface carries - within 1e-6) and the shape (the same object, or the same table row with the same
+  dimensions). A kind whose dimensions the table does not state is never "provably the same", so stating a mesh always
+  installs.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -515,6 +544,7 @@ flowchart LR
 | F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the Robot tab's Panels group toggles each one and follows a close by the panel itself | landed |
 | F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages share one `GeometryEditForm`, and a scene instance's tables and forms are read-only | landed |
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
+| F26 | An existing geometry is replaced in place | Selecting a row states its kind, dimensions and placement in the page's form; Replace dispatches `set_collision` / `set_visual` for that row, so it keeps its index and its neighbours, a visual keeps its material, and a form that states what the body holds answers `changed == false`. A kind the table does not hold offers no replacement; a scene instance stays read-only | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -747,6 +777,20 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **Acceptance**: `T43`.
 - **Caveats**: `P16`.
 
+### 3.27 F26 An existing geometry is replaced in place
+
+- **Behaviour**: selecting a row of the Collision or Visual table states that geometry in the page's form - its kind,
+  the dimensions the kind reads and the offset/rotation in the link's base frame - and Replace dispatches
+  `set_collision` / `set_visual` for that row: the row keeps its index and its neighbours, a visual keeps the library
+  entry it draws with, and the table follows the replaced geometry. A form that states what the body already holds
+  answers `changed == false`, so the document is not dirtied. A row whose kind the create table does not hold (a BREP, a
+  point cloud) offers no replacement, and a scene instance's tables and buttons stay read-only. The two commands declare
+  both document types, so a scene rigid object's body is edited through the same verbs.
+- **Constraints**: `C34`.
+- **Requirements**: `R27`.
+- **Acceptance**: `T46`.
+- **Caveats**: `N17`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -785,6 +829,9 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `EditSupport` | the one `kit::EditResult` -> command result mapping every edit command shares: a refusal is `Failed` with the kit's sentence, a no-op is `Success` with it, a change is `Success` | plugin-private (`commands/EditSupport.hpp`) |
 | `SceneEditSupport` | the one "which object does an argument name" and "which frame does `parent` name" resolution the four scene commands share | plugin-private (`commands/SceneEditSupport.hpp`) |
 | `GeometryTypeInfo` / `geometryTypes` / `geometryTypeOf` / `geometryTypeOfShape` / `geometryTypeFromToken` / `GeometrySource` / `GeometrySpec` / `ShapeBuild` / `buildShape` / `readShapeFile` / `addCollisionBody` / `addVisualBody` / `removeCollisionBody` / `removeVisualBody` / `geometrySize` / `geometryPlacement` | the geometry vocabulary: the create table keyed by the model descriptor with its token, dimensions, file filters and factory; the source/spec a call states; the one builder and the one mesh reader; the append/remove pair over an `IRigidBody` for each slot; and the read half a surface shows | `robotstudio/kit/GeometryEdit.hpp` |
+| `setCollisionBody` / `setVisualBody` | the in-place replacement: one shape and one placement written into the entry at an index, the body's order kept, a visual's material binding untouched | `robotstudio/kit/GeometryEdit.hpp` |
+| `setLinkCollision` / `setLinkVisual` / `setObjectCollision` / `setObjectVisual` | the owner halves of a replacement: resolve a link of a definition or a `RigidObject` of a scene, refuse an index the body lacks, and answer `changed == false` for a geometry the body already states | `robotstudio/kit/DeviceEdit.hpp`, `robotstudio/kit/SceneEdit.hpp` |
+| `set_collision` / `set_visual` | the two edit commands: the create pair's grammar plus the row, declared for both document types | commands (`commands/SetCollisionCommand.hpp`, ...) |
 | `RoboticsDocument::workcell` | the workcell a document's content IS (null for a device definition); the scene counterpart of `definitionDevice()` | plugin-private (`RoboticsDocument.hpp`) |
 | `MaterialSpec` / `addMaterial` / `removeMaterial` / `setMaterialColor` | the material library's edits: a named colour entry, a removal refused while a visual uses it, and a recolour that replaces the shared object and rebinds its visuals | `robotstudio/kit/DeviceEdit.hpp` |
 | `materialUseCount` | how many link visuals reference a library entry (by pointer or by name) - the one usage predicate the removal rule and the panel share | `robotstudio/kit/DeviceEdit.hpp` |
@@ -862,6 +909,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | C31 | A stated joint limit pair is stored ordered, because `lower >= upper` is the model's unbounded sentinel: `(0, 0)` is the only spelling of an unbounded joint, so an inverted pair can never silently become "unbounded" (2.18). |
 | C32 | A geometry is created from a built shape and a placement in the owner's base frame; the edit never copies or edits a visual's shape or material, refuses a missing or non-positive dimension the chosen row reads and a file row with no file, and removes a geometry only by the index the panel lists (2.33, 2.36). |
 | C33 | `kit::geometryTypes()` is the only create vocabulary: every row is keyed by a model `vn::Type` descriptor, carries one stable token and one factory, and is the list the commands' `shape` choice and the form's picker read; `buildShape()` refuses a type the table does not hold (2.36). |
+| C34 | An existing geometry is replaced by the row a surface lists: the shape and the placement are written into that entry, the body's order and its neighbours are unchanged, a visual keeps its material binding, and a kind `kit::geometryTypes()` does not hold cannot be replaced at all (2.36, 2.37). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -892,6 +940,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | R24 | The link information panel states one joint in one unit in its facts and its form, keeps a draft across a content change, writes back only what the user changed, and offers no Joint page for a link that hangs on no joint (2.29, 2.31). |
 | R25 | `add_collision` / `remove_collision` and `add_visual` / `remove_visual` declare both document types and change a rigid body through the document family: a device installs a new definition for a link, a scene commits one content change for a `RigidObject`; an unknown owner / a kind the table does not hold / a missing size or file / an out-of-range index is refused with a sentence, a device name in a scene is refused, and a scene instance's forms change nothing (2.33, `F24`). |
 | R26 | The two add commands declare one parameter set (`shape` + optional `size` / `input` + placement + owner); a mesh source is read on a worker and the shape reaches the document already built; the form, the commands and the builder all read `geometryTypes()` (2.36, `F25`). |
+| R27 | `set_collision` / `set_visual` declare both document types and state the create pair's parameters plus the row; the panel's Replace dispatches the row the table shows after the form was filled from it, and a replacement that states what the body holds answers `changed == false` (2.37, `F26`). |
 
 ### 5.3 Invariants
 
@@ -913,6 +962,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | N14 | `save_document_as` asks through the command layer's `UserIO` read, not a declared parameter, because the filter and the suggested name are per document type; a host that cannot ask answers `Cancelled` and writes nothing (`appfw-document-model.md` `N10`, `RS8`). |
 | N15 | A hidden panel still follows the document: every panel subscribes in `follow()` at install time, so opening one shows the current document and no re-subscription happens on restore (2.26). |
 | N16 | A row's exact entry is the value a write sends: `JointSlider::value()` is the model's number whether it came from a slider position or from a field, so a typed 123.456 mm reaches the document as 123.456 and no field is quantized by the slider's step (2.29). |
+| N17 | A stored mesh does not remember the file it came from (2.36), so replacing a mesh states its file again and its placement cannot be changed on its own; the form clears the path field when a mesh row is selected, and moving a stored mesh without re-reading it waits for `RS20`'s trigger (2.37). |
 
 ## 6. Caveats and Traps
 
@@ -1080,6 +1130,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T43 | One `add_collision` / `remove_collision` serves both document types: on a scene the selected rigid object receives the body, the document dirties once and the body is removed by index; a selected device is refused with a sentence instead of editing geometry its definition owns | GUI suite `TheCollisionCommandEditsBothDocumentTypes` |
 | T44 | A document that draws no geometry (a new device's one base link, an empty scene) still shows its root frame as a view-owned coordinate-frame marker: the marker is the scene root's decoration, `geometryCount()` stays 0, and the document stays clean | GUI suite `ANewDeviceShowsItsBaseFrameInsteadOfABlankPicture`, `AWorkcellWithNoObjectsShowsItsRootFrame` |
 | T45 | Every document's picture declares the axis-gizmo overlay and the default style shows it, so the bottom-left world-orientation gizmo is part of the picture rather than something the host must remember to enable | GUI suite `ThePictureCarriesTheCornerAxisGizmo` |
+| T46 | A replacement rewrites one row of a body and leaves its neighbours in place, a visual keeps its material, the same geometry again answers `changed == false`, and the panel's Replace dispatches the selected row | kit suite `AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial`, `ASceneObjectBodyIsReplacedInPlace`; GUI suite `TheCollisionPageReplacesTheSelectedRowsGeometry` |
 
 ## 9. Status and Evolution
 
@@ -1275,6 +1326,17 @@ buildShape(), geometrySize(), geometryPlacement()}`, keyed by the model's `vn::T
 mesh source is read on a worker before the document transaction; the collision table's pose reads `tf()` for every shape
 kind; and `readRigidObject()` reuses the one mesh reader. Kit ABI `5u`; the collision-only vocabulary is gone.
 
+Batch 32 is landed: an existing geometry is replaced at its row (`2.37`, `F26`). `setCollisionBody()` / `setVisualBody()`
+write one shape and one placement into the entry a surface lists, so a body keeps its order; `setLinkCollision()` /
+`setLinkVisual()` and `setObjectCollision()` / `setObjectVisual()` are the owner halves, and `RoboticsDocument::setCollision()`
+/ `setVisual()` with `set_collision` / `set_visual` carry it to both document types without a command reading a type. The
+link information panel's Collision and Visual pages gained a Replace button and fill their `GeometryEditForm` from the
+selected row, so one form creates a geometry and rewrites one. The create and edit pairs now read their geometry
+arguments through one `readGeometry()` - the parse, the worker hop and the failure sentences are stated once - and the
+panel composes its argument list at run time through the additive `appfw::CommandArguments::fromValues(std::vector<...>)`
+overload, so it states the one field the chosen row reads. The kit ABI stays `5u`: the batch adds functions, and an old
+consumer never calls one it does not know.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1347,6 +1409,12 @@ kind; and `readRigidObject()` reuses the one mesh reader. Kit ABI `5u`; the coll
   the plugin's commands is unaffected; the kit ABI stays `4u`. A contributor migrates by editing the file under its
   layer (`panels/`, `forms/`, `documents/`, `scene/`, `ribbon/`, `commands/`), which the plugin and the GUI suite reach
   through the same bare header names as before.
+- Batch 32 adds kit functions (`setCollisionBody`, `setVisualBody`, `setLinkCollision`, `setLinkVisual`,
+  `setObjectCollision`, `setObjectVisual`) and two document verbs, and the kit's own rule does not bump the ABI for a
+  function an old consumer never calls, so it stays `5u`; no existing signature, layout or command parameter changed, so
+  a consumer of `robotstudio::Kit` recompiles without a source change. `appfw::CommandArguments::fromValues(std::vector<...>)`
+  is an additive overload: a call written with a braced list still selects the initializer-list form and produces the
+  same canonical record.
 
 ## 10. References
 

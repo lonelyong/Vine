@@ -631,3 +631,11 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   (`StartupProgressTest.ANewStageIsAnnouncedUnderItsOwnName`).
 
 
+
+## Commands: a typed call has two shapes (2026-12-08)
+
+- **`CommandArguments::fromValues` takes an initializer list OR a `std::vector` of the same pairs.** The vector form is
+  for a caller whose entries depend on a value it just read (robotstudio's geometry pages state `size` for a primitive
+  row and `input` for a mesh row); both build one proposed carrier and reach one canonical record
+  (`CommandArgumentsTest.ARunTimeValueListIsTheSameTypedCall`). A braced list still selects the initializer-list
+  overload.

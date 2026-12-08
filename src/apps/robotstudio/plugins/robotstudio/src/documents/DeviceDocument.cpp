@@ -98,6 +98,24 @@ kit::EditResult DeviceDocument::removeVisual(const vn::String& owner, std::size_
     });
 }
 
+kit::EditResult DeviceDocument::setCollision(const vn::String& owner, std::size_t collision_index,
+                                            const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const kit::GeometryPlacement& placement)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::setLinkCollision(definition, owner, collision_index, shape, placement);
+    });
+}
+
+kit::EditResult DeviceDocument::setVisual(const vn::String& owner, std::size_t visual_index,
+                                          const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                          const kit::GeometryPlacement& placement)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::setLinkVisual(definition, owner, visual_index, shape, placement);
+    });
+}
+
 kit::EditResult DeviceDocument::installDefinition(std::unique_ptr<vn::robotics::workcell::DeviceData> definition)
 {
     if (device_ == nullptr || definition == nullptr) {

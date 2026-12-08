@@ -185,6 +185,37 @@ class DeviceDocument final : public RoboticsDocument {
     [[nodiscard]] kit::EditResult removeVisual(const vn::String& owner, std::size_t visual_index) override;
 
     /**
+     * @brief Replaces one collision geometry of a LINK of this document's definition and installs the result.
+     *
+     * @details
+     * - `kit::setLinkCollision()` applied through `applyDefinitionEdit()`: a complete new definition replaces the live
+     *   one and the document announces one content change (`2.16`, `2.33`).
+     * - The index is the row a surface lists, so the geometry keeps its place in the link's list.
+     *
+     * @param owner           The link whose body is edited; unknown names are refused by the kit.
+     * @param collision_index The geometry's index in the link's collision list.
+     * @param shape           The built shape; null is refused.
+     * @param placement       The geometry's placement in the link's base frame.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult setCollision(const vn::String& owner, std::size_t collision_index,
+                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const kit::GeometryPlacement& placement) override;
+
+    /**
+     * @brief Replaces one visual geometry of a LINK of this document's definition and installs the result.
+     *
+     * @param owner        The link whose body is edited.
+     * @param visual_index The geometry's index in the link's visual list.
+     * @param shape        The built shape; null is refused.
+     * @param placement    The geometry's placement in the link's base frame.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult setVisual(const vn::String& owner, std::size_t visual_index,
+                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const kit::GeometryPlacement& placement) override;
+
+    /**
      * @brief Installs a complete definition, re-poses the state and announces one content change.
      *
      * @details

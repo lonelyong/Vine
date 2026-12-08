@@ -2,8 +2,12 @@
 
 #include <exception>
 #include <utility>
+#include <vector>
 
+#include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
+
+#include "GeometryBuild.hpp"
 
 namespace robotstudio::kit
 {
@@ -215,6 +219,66 @@ EditResult removeObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::
     if (vn::String refused = removeVisualBody(*rigid, visual_index); !refused.empty()) {
         return { false, false,
                  vn::String(u8"object '") + object_name + vn::String(u8"' ") + std::move(refused) };
+    }
+    return { true, true, {} };
+}
+
+EditResult setObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                              std::size_t collision_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                              const GeometryPlacement& placement)
+{
+    vn::String                                 reason;
+    vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
+    if (rigid == nullptr) {
+        return { false, false, std::move(reason) };
+    }
+
+    std::vector<vn::robotics::workcell::Collision>& collisions = rigid->collisions();
+    if (collision_index >= collisions.size()) {
+        return { false, false,
+                 vn::String(u8"object '") + object_name + vn::String(u8"' has no collision at index ") +
+                   vn::String::number(static_cast<long long>(collision_index)) };
+    }
+
+    // The stored geometry is compared with the stated one before the body rule runs: the same numbers again is a no-op
+    // the document must not commit (`G4`).
+    const vn::intrusive_ptr<vn::models::Shape>& current = collisions[collision_index].shape();
+    if (shape != nullptr && current != nullptr &&
+        detail::statesSameGeometry(*current, collisions[collision_index].tf(), *shape, placement)) {
+        return { true, false, {} };
+    }
+
+    if (vn::String refused = setCollisionBody(*rigid, collision_index, shape, placement); !refused.empty()) {
+        return { false, false, std::move(refused) };
+    }
+    return { true, true, {} };
+}
+
+EditResult setObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                           std::size_t visual_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                           const GeometryPlacement& placement)
+{
+    vn::String                                 reason;
+    vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
+    if (rigid == nullptr) {
+        return { false, false, std::move(reason) };
+    }
+
+    std::vector<vn::robotics::workcell::Visual>& visuals = rigid->visuals();
+    if (visual_index >= visuals.size()) {
+        return { false, false,
+                 vn::String(u8"object '") + object_name + vn::String(u8"' has no visual at index ") +
+                   vn::String::number(static_cast<long long>(visual_index)) };
+    }
+
+    const vn::intrusive_ptr<vn::models::Shape>& current = visuals[visual_index].shape();
+    if (shape != nullptr && current != nullptr &&
+        detail::statesSameGeometry(*current, visuals[visual_index].tf(), *shape, placement)) {
+        return { true, false, {} };
+    }
+
+    if (vn::String refused = setVisualBody(*rigid, visual_index, shape, placement); !refused.empty()) {
+        return { false, false, std::move(refused) };
     }
     return { true, true, {} };
 }

@@ -246,6 +246,12 @@ CommandArguments CommandArguments::fromValues(std::initializer_list<std::pair<St
     return CommandArguments({}, std::vector<std::pair<String, CommandValue>>(values), String{});
 }
 
+CommandArguments CommandArguments::fromValues(std::vector<std::pair<String, CommandValue>> values)
+{
+    // The run-time shape of the same call: still no spelling, still values only (`G1`).
+    return CommandArguments({}, std::move(values), String{});
+}
+
 std::span<const String> CommandArguments::tokens() const noexcept
 {
     return tokens_;

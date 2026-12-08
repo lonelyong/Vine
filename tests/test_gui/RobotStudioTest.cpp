@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -54,6 +55,7 @@
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
+#include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
@@ -63,6 +65,7 @@
 #include <vine/windowing/InputEvent.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/DeviceKinds.hpp>
+#include <robotstudio/kit/GeometryEdit.hpp>
 #include <robotstudio/kit/Load.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
@@ -97,6 +100,8 @@
 #include "commands/SetJointCommand.hpp"
 #include "commands/SetLinkParentCommand.hpp"
 #include "commands/SetMaterialColorCommand.hpp"
+#include "commands/SetCollisionCommand.hpp"
+#include "commands/SetVisualCommand.hpp"
 
 #include "RoboticsDocumentTypes.hpp"
 #include "commands/CreateDeviceCommand.hpp"
@@ -242,6 +247,8 @@ void registerDefinitionCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::RemoveCollisionCommand>(vn::String(u8"remove_collision"));
     (void)commands.registerCommand<robotstudio::AddVisualCommand>(vn::String(u8"add_visual"));
     (void)commands.registerCommand<robotstudio::RemoveVisualCommand>(vn::String(u8"remove_visual"));
+    (void)commands.registerCommand<robotstudio::SetCollisionCommand>(vn::String(u8"set_collision"));
+    (void)commands.registerCommand<robotstudio::SetVisualCommand>(vn::String(u8"set_visual"));
 }
 
 /// Registers the product's scene commands on the application's manager: the structure panel dispatches through it.
@@ -2820,6 +2827,63 @@ TEST(RobotStudioTest, TheVisualPageAddsAndRemovesAGeometryThroughTheSameForm)
     ASSERT_TRUE(info.removeSelectedVisual());
     EXPECT_EQ(static_cast<std::size_t>(before), device->links()[2]->visuals().size());
     EXPECT_EQ(before, info.visualRowCount());
+}
+
+TEST(RobotStudioTest, TheCollisionPageReplacesTheSelectedRowsGeometry)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openFixtureDevice(documents, "robotstudio-link-info-edit.rsdev");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerDefinitionCommands(*commands);
+
+    robotstudio::LinkInfoPanel info;
+    info.follow(documents, window);
+
+    auto* device = document->device();
+    ASSERT_GT(device->links().size(), 2u);
+    view->selectLink(device, 2);
+    ASSERT_TRUE(info.collisionEditable());
+
+    const int before = info.collisionRowCount();
+    info.setCollisionSource(vn::String(u8"box"));
+    info.putCollisionSize(80.0, 40.0, 20.0);
+    info.putCollisionPose(1.0, 2.0, 3.0, 0.0, 0.0, 0.0);
+    ASSERT_TRUE(info.addCollision()) << "the Collision page states its geometry through the form";
+    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->collisions().size());
+
+    // Selecting the new row states it in the form, so the Replace button rewrites that row instead of appending one.
+    const QString size_before = info.collisionRowText(before, 2);
+    info.selectCollisionRow(before);
+    info.putCollisionSize(120.0, 30.0, 10.0);
+    ASSERT_TRUE(info.replaceSelectedCollision());
+
+    const std::vector<vn::robotics::workcell::Collision>& bodies = device->links()[2]->collisions();
+    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, bodies.size()) << "a replacement does not append";
+    const std::optional<vn::math::Vec3d> size = robotstudio::kit::geometrySize(*bodies[before].shape());
+    ASSERT_TRUE(size.has_value());
+    EXPECT_NEAR(120.0, size->x, 1.0e-6);
+    EXPECT_NEAR(30.0, size->y, 1.0e-6);
+    EXPECT_NEAR(10.0, size->z, 1.0e-6);
+    EXPECT_EQ(before + 1, info.collisionRowCount());
+    EXPECT_NE(size_before, info.collisionRowText(before, 2)) << "the table follows the replaced geometry";
 }
 
 TEST(RobotStudioTest, TheCollisionCommandEditsBothDocumentTypes)

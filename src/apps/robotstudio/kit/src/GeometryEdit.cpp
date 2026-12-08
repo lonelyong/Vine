@@ -309,4 +309,48 @@ vn::String removeVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_
     return {};
 }
 
+vn::String setCollisionBody(vn::robotics::workcell::IRigidBody& body, std::size_t collision_index,
+                            const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+{
+    std::vector<vn::robotics::workcell::Collision>& collisions = body.collisions();
+    if (collision_index >= collisions.size()) {
+        return vn::String(u8"the body has no collision at index ") +
+               vn::String::number(static_cast<long long>(collision_index));
+    }
+    if (shape == nullptr) {
+        return vn::String(u8"a geometry needs a shape");
+    }
+    if (!detail::isFinite(placement.offset_mm) || !detail::isFinite(placement.rotation_deg)) {
+        return vn::String(u8"the placement is not a finite value");
+    }
+
+    vn::robotics::workcell::Collision& collision = collisions[collision_index];
+    collision.setShape(shape);
+    collision.setTf(detail::poseTransform(placement.offset_mm, placement.rotation_deg));
+    return {};
+}
+
+vn::String setVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_t visual_index,
+                         const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+{
+    std::vector<vn::robotics::workcell::Visual>& visuals = body.visuals();
+    if (visual_index >= visuals.size()) {
+        return vn::String(u8"the body has no visual at index ") +
+               vn::String::number(static_cast<long long>(visual_index));
+    }
+    if (shape == nullptr) {
+        return vn::String(u8"a geometry needs a shape");
+    }
+    if (!detail::isFinite(placement.offset_mm) || !detail::isFinite(placement.rotation_deg)) {
+        return vn::String(u8"the placement is not a finite value");
+    }
+
+    // The material binding is a different fact with its own edit (`assign_visual_material`): only the geometry moves
+    // (`G1`, `G6`).
+    vn::robotics::workcell::Visual& visual = visuals[visual_index];
+    visual.setShape(shape);
+    visual.setTf(detail::poseTransform(placement.offset_mm, placement.rotation_deg));
+    return {};
+}
+
 } // namespace robotstudio::kit

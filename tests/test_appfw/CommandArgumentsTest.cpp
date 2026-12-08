@@ -808,6 +808,24 @@ TEST_F(CommandArgumentsManagerTest, TypedValuesReachTheCommandThroughTheSameVali
         << "a typed call and an equivalent text call produce the same canonical record";
 }
 
+TEST_F(CommandArgumentsManagerTest, ARunTimeValueListIsTheSameTypedCall)
+{
+    // The dynamic shape of the fixed list: a caller decides at run time which parameters to state, and the record is
+    // the one the fixed list produces.
+    std::vector<std::pair<String, vn::appfw::CommandValue>> values;
+    values.emplace_back(u8"length", 10.0);
+    values.emplace_back(u8"width", 20.0);
+    values.emplace_back(u8"height", 30.0);
+    values.emplace_back(u8"unit", u8"CM");
+
+    const auto result =
+      manager->executeCommandAndWait(u8"declared_probe", vn::appfw::CommandArguments::fromValues(values));
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(DeclaredProbeCommand::s_record, String(u8"--length 10 --width 20 --height 30 --unit cm --label box"))
+        << "the same declaration, the same validator and the same canonical record";
+}
+
 TEST_F(CommandArgumentsManagerTest, TypedValuesOfTheWrongKindOrNameAreInvalidArguments)
 {
     const auto run = [this](std::initializer_list<std::pair<String, vn::appfw::CommandValue>> values) {

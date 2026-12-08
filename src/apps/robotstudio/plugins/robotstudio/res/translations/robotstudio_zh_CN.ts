@@ -420,6 +420,10 @@
         <translation>移除碰撞体</translation>
     </message>
     <message>
+        <source>Replace collision body</source>
+        <translation>替换碰撞体</translation>
+    </message>
+    <message>
         <source>Collision</source>
         <translation>碰撞</translation>
     </message>
@@ -434,6 +438,10 @@
     <message>
         <source>Remove visual</source>
         <translation>移除可视形状</translation>
+    </message>
+    <message>
+        <source>Replace visual</source>
+        <translation>替换可视形状</translation>
     </message>
     <message>
         <source>Base frame</source>
@@ -828,6 +836,14 @@
         <translation>请选择要添加几何的连杆或刚体</translation>
     </message>
     <message>
+        <source>Select a link or a rigid object whose geometry is replaced</source>
+        <translation>请选择要替换几何的连杆或刚体</translation>
+    </message>
+    <message>
+        <source>The call needs the geometry&apos;s index</source>
+        <translation>该调用需要几何索引</translation>
+    </message>
+    <message>
         <source>The call needs a geometry kind</source>
         <translation>该调用需要一个几何类型</translation>
     </message>
@@ -994,6 +1010,18 @@
     <message>
         <source>Select a link or a rigid object to remove a visual geometry from</source>
         <translation>请选择要移除可视几何的连杆或刚体</translation>
+    </message>
+    <message>
+        <source>Replace the shape and the placement of a collision geometry of a link or a rigid object</source>
+        <translation>替换连杆或刚体的碰撞几何的形状与位姿</translation>
+    </message>
+    <message>
+        <source>Collision geometry index in the owner (0 is the first)</source>
+        <translation>所属对象中的碰撞几何索引（0 为第一个）</translation>
+    </message>
+    <message>
+        <source>Replace the shape and the placement of a visual geometry of a link or a rigid object</source>
+        <translation>替换连杆或刚体的可视几何的形状与位姿</translation>
     </message>
 </context>
 </TS>

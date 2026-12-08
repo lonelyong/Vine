@@ -107,6 +107,24 @@ kit::EditResult WorkcellDocument::removeVisual(const vn::String& owner, std::siz
     });
 }
 
+kit::EditResult WorkcellDocument::setCollision(const vn::String& owner, std::size_t collision_index,
+                                              const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                              const kit::GeometryPlacement& placement)
+{
+    return applyContentEdit([this, &owner, collision_index, &shape, &placement](vn::robotics::workcell::Workcell& cell) {
+        return kit::setObjectCollision(cell, owner, collision_index, shape, placement);
+    });
+}
+
+kit::EditResult WorkcellDocument::setVisual(const vn::String& owner, std::size_t visual_index,
+                                            const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const kit::GeometryPlacement& placement)
+{
+    return applyContentEdit([this, &owner, visual_index, &shape, &placement](vn::robotics::workcell::Workcell& cell) {
+        return kit::setObjectVisual(cell, owner, visual_index, shape, placement);
+    });
+}
+
 void WorkcellDocument::adoptSourceWorkcell(std::shared_ptr<vn::robotics::workcell::Workcell> workcell)
 {
     workcell_ = std::move(workcell);

@@ -307,6 +307,50 @@ ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkVisual(const vn::robotics::workcell
                                                     const vn::String& link_name, std::size_t visual_index);
 
 /**
+ * @brief Replaces one collision geometry of a link's rigid body, keeping its index.
+ *
+ * @details
+ * - The same rule as every other definition edit: the live definition is cloned, the body rule runs on the clone, and
+ *   only a complete valid definition is returned (`2.16`, `G10`).
+ * - The BODY edit is `setCollisionBody()`'s (`GeometryEdit.hpp`); this function is the owner half - it resolves the
+ *   link, refuses an index the body does not have, edits the clone and answers the install (`G1`).
+ * - A replacement that states what the body already holds answers `changed == false`, so a surface that commits its
+ *   form twice does not dirty the document (`G4`). A stored mesh has no dimensions to compare, so stating one is
+ *   always a change (`N` in `robotstudio.md`).
+ *
+ * @param device          The device whose definition is edited; borrowed and never modified.
+ * @param link_name       The link whose body is edited; must exist in the definition.
+ * @param collision_index The geometry's index in the link's collision list, the order a surface lists.
+ * @param shape           The built shape; null is refused.
+ * @param placement       The geometry's placement in the link's base frame.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit setLinkCollision(const vn::robotics::workcell::Device& device,
+                                                    const vn::String& link_name, std::size_t collision_index,
+                                                    const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                    const GeometryPlacement& placement);
+
+/**
+ * @brief Replaces one visual geometry of a link's rigid body, keeping its index and its material.
+ *
+ * @details
+ * - The visual counterpart of `setLinkCollision()`: the same clone-and-install rule and the same in-place body rule.
+ * - The visual keeps what it draws with: the library entry it names is `assignVisualMaterial()`'s edit, so replacing
+ *   its shape changes neither `material()` nor `materialName()` (`G1`, `G6`).
+ *
+ * @param device       The device whose definition is edited; borrowed and never modified.
+ * @param link_name    The link whose body is edited; must exist in the definition.
+ * @param visual_index The geometry's index in the link's visual list, the order a surface lists.
+ * @param shape        The built shape; null is refused.
+ * @param placement    The geometry's placement in the link's base frame.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit setLinkVisual(const vn::robotics::workcell::Device& device,
+                                                 const vn::String& link_name, std::size_t visual_index,
+                                                 const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                 const GeometryPlacement& placement);
+
+/**
  * @brief One entry of a device's material library, as an edit states it.
  *
  * @details

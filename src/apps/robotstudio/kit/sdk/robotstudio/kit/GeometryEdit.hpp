@@ -316,4 +316,45 @@ ROBOTSTUDIO_KIT_API vn::String removeCollisionBody(vn::robotics::workcell::IRigi
  */
 ROBOTSTUDIO_KIT_API vn::String removeVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_t visual_index);
 
+/**
+ * @brief Replaces the shape and the placement of one collision geometry, keeping its index.
+ *
+ * @details
+ * - IN PLACE, NOT REMOVE PLUS APPEND: the index is the row every surface addresses, so an edit of an existing body
+ *   writes that entry; moving the geometry to the end of the list would renumber every row after it (`G1`, `G4`).
+ * - THE SAME TWO FACTS AS `addCollisionBody()`: a shape already built and a placement - a geometry is a shape and a
+ *   pose (`2.36`), so editing one states no third fact.
+ * - IT DOES NOT ANSWER "DID ANYTHING CHANGE": an owner edit compares the stored geometry with the stated one
+ *   (`detail::statesSameGeometry()`) and answers `changed == false` itself, so this rule only states what a
+ *   replacement IS.
+ *
+ * @param body            The rigid body to edit; borrowed.
+ * @param collision_index The geometry's index in `IRigidBody::collisions()`, the order a surface lists.
+ * @param shape           The built shape; null is refused.
+ * @param placement       The geometry's placement in the body's base frame.
+ * @return An empty sentence on success, or why the body cannot take it (the body is then unchanged).
+ */
+ROBOTSTUDIO_KIT_API vn::String setCollisionBody(vn::robotics::workcell::IRigidBody& body, std::size_t collision_index,
+                                                const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                const GeometryPlacement& placement);
+
+/**
+ * @brief Replaces the shape and the placement of one visual geometry, keeping its index and its material.
+ *
+ * @details
+ * - The visual counterpart of `setCollisionBody()`: the same in-place rule over `IRigidBody::visuals()`.
+ * - A VISUAL KEEPS WHAT IT DRAWS WITH: this writes the shape and the transform only; the library entry a visual names
+ *   belongs to `assign_visual_material`, with its own usage rule, so replacing a shape never unbinds a material
+ *   (`G1`, `G6`).
+ *
+ * @param body         The rigid body to edit; borrowed.
+ * @param visual_index The geometry's index in `IRigidBody::visuals()`, the order a surface lists.
+ * @param shape        The built shape; null is refused.
+ * @param placement    The geometry's placement in the body's base frame.
+ * @return An empty sentence on success, or why the body cannot take it (the body is then unchanged).
+ */
+ROBOTSTUDIO_KIT_API vn::String setVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_t visual_index,
+                                            const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const GeometryPlacement& placement);
+
 } // namespace robotstudio::kit

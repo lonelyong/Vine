@@ -176,6 +176,42 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      */
     [[nodiscard]] virtual kit::EditResult removeVisual(const vn::String& owner, std::size_t visual_index) = 0;
 
+    /**
+     * @brief Replaces one collision geometry of a rigid-body owner of THIS document, keeping its index.
+     *
+     * @details
+     * - THE SAME OWNER VOCABULARY AS `addCollision()`: a device document reads `owner` as a LINK name and installs the
+     *   edited definition; a scene document reads it as a SCENE OBJECT name and commits one content change (`2.33`).
+     * - An edit that states what the body already holds answers `changed == false`, so a surface that re-applies its
+     *   form does not dirty the document (`G4`).
+     *
+     * @param owner           The rigid body's owner, in this document's vocabulary.
+     * @param collision_index The geometry's index in the owner's collision list.
+     * @param shape           The built shape; null is refused.
+     * @param placement       The geometry's placement in the owner's base frame.
+     * @return Whether the geometry was replaced, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult setCollision(const vn::String& owner, std::size_t collision_index,
+                                                       const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                       const kit::GeometryPlacement& placement) = 0;
+
+    /**
+     * @brief Replaces one visual geometry of a rigid-body owner of THIS document, keeping its index and material.
+     *
+     * @details
+     * - The visual counterpart of `setCollision()`: the same owner vocabulary and per-document commit rule.
+     * - The visual keeps the library entry it draws with; binding an entry is `assign_visual_material`.
+     *
+     * @param owner        The rigid body's owner, in this document's vocabulary.
+     * @param visual_index The geometry's index in the owner's visual list.
+     * @param shape        The built shape; null is refused.
+     * @param placement    The geometry's placement in the owner's base frame.
+     * @return Whether the geometry was replaced, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult setVisual(const vn::String& owner, std::size_t visual_index,
+                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                  const kit::GeometryPlacement& placement) = 0;
+
     /// Fired when the drawn pose changed but the content did not: a subscriber re-poses, it does not rebuild.
     vn::Signal<RoboticsDocument&> poseChanged;
 

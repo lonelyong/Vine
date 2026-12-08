@@ -606,6 +606,124 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
     EXPECT_FALSE(out_of_range.ok);
 }
 
+TEST(RobotStudioKitTest, AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial)
+{
+    // A DEVICE whose base link carries two collision bodies and one visual bound to the library's `red`: a replacement
+    // has a neighbour to keep in place and a material to keep bound.
+    auto device = deviceWithMaterials();
+    const robotstudio::kit::ShapeBuild box    = primitiveShape(vn::models::Box::desc(), 100.0, 60.0, 40.0);
+    const robotstudio::kit::ShapeBuild sphere = primitiveShape(vn::models::Sphere::desc(), 25.0);
+    ASSERT_TRUE(box) << box.reason.as_std_str();
+    ASSERT_TRUE(sphere) << sphere.reason.as_std_str();
+
+    auto added = robotstudio::kit::addLinkCollision(*device, vn::String(u8"base"), box.shape, {});
+    ASSERT_NE(nullptr, added.definition.get()) << added.reason.as_std_str();
+    device->init(std::move(added.definition));
+    added = robotstudio::kit::addLinkCollision(*device, vn::String(u8"base"), sphere.shape, {});
+    ASSERT_NE(nullptr, added.definition.get()) << added.reason.as_std_str();
+    device->init(std::move(added.definition));
+    ASSERT_EQ(2u, device->links().front()->collisions().size());
+
+    ASSERT_EQ(1u, device->links().front()->visuals().size());
+    const auto material = device->links().front()->visuals().front().material();
+    ASSERT_NE(nullptr, material.get());
+
+    robotstudio::kit::GeometryPlacement placement;
+    placement.offset_mm    = vn::math::Vec3d(10.0, 0.0, 0.0);
+    placement.rotation_deg = vn::math::Vec3d(0.0, 0.0, 45.0);
+
+    const robotstudio::kit::ShapeBuild taller = primitiveShape(vn::models::Box::desc(), 200.0, 30.0, 10.0);
+    ASSERT_TRUE(taller) << taller.reason.as_std_str();
+
+    auto replaced = robotstudio::kit::setLinkCollision(*device, vn::String(u8"base"), 0, taller.shape, placement);
+    ASSERT_NE(nullptr, replaced.definition.get()) << replaced.reason.as_std_str();
+    EXPECT_TRUE(replaced.changed);
+    EXPECT_EQ(2u, device->links().front()->collisions().size())
+      << "the edit produces a new definition; the live one keeps both bodies";
+    device->init(std::move(replaced.definition));
+
+    const auto& bodies = device->links().front()->collisions();
+    ASSERT_EQ(2u, bodies.size()) << "a replacement edits one row, it does not append";
+    const std::optional<vn::math::Vec3d> size = robotstudio::kit::geometrySize(*bodies[0].shape());
+    ASSERT_TRUE(size.has_value());
+    EXPECT_NEAR(200.0, size->x, 1.0e-6);
+    EXPECT_NEAR(30.0, size->y, 1.0e-6);
+    EXPECT_NEAR(10.0, size->z, 1.0e-6);
+    const robotstudio::kit::GeometryPlacement read = robotstudio::kit::geometryPlacement(bodies[0].tf());
+    EXPECT_NEAR(10.0, read.offset_mm.x, 1.0e-6);
+    EXPECT_NEAR(45.0, read.rotation_deg.z, 1.0e-6);
+    EXPECT_EQ(vn::models::ShapeType::Sphere, bodies[1].shape()->shapeType())
+      << "the row after the replaced one keeps its place";
+
+    // The same geometry again states what the body already holds: the caller must not install it.
+    auto again = robotstudio::kit::setLinkCollision(*device, vn::String(u8"base"), 0, taller.shape, placement);
+    ASSERT_NE(nullptr, again.definition.get()) << again.reason.as_std_str();
+    EXPECT_FALSE(again.changed) << "a replacement that states what the body holds answers unchanged";
+
+    // A row the body does not have, and a link the definition does not have, are refused and change nothing.
+    const auto out_of_range =
+      robotstudio::kit::setLinkCollision(*device, vn::String(u8"base"), 7, taller.shape, placement);
+    EXPECT_EQ(nullptr, out_of_range.definition.get());
+    EXPECT_FALSE(out_of_range.reason.empty());
+    const auto unknown = robotstudio::kit::setLinkCollision(*device, vn::String(u8"nope"), 0, taller.shape, placement);
+    EXPECT_EQ(nullptr, unknown.definition.get());
+
+    // THE VISUAL SLOT: the shape is replaced and the library entry it draws with survives.
+    auto visual_replaced = robotstudio::kit::setLinkVisual(*device, vn::String(u8"base"), 0, taller.shape, placement);
+    ASSERT_NE(nullptr, visual_replaced.definition.get()) << visual_replaced.reason.as_std_str();
+    EXPECT_TRUE(visual_replaced.changed);
+    device->init(std::move(visual_replaced.definition));
+
+    const auto& visuals = device->links().front()->visuals();
+    ASSERT_EQ(1u, visuals.size());
+    EXPECT_EQ(vn::models::ShapeType::Box, visuals.front().shape()->shapeType());
+    EXPECT_EQ(material.get(), visuals.front().material().get()) << "a replacement never unbinds the material";
+    EXPECT_TRUE(visuals.front().materialName() == vn::String(u8"red"));
+}
+
+TEST(RobotStudioKitTest, ASceneObjectBodyIsReplacedInPlace)
+{
+    auto cell = std::make_shared<vn::robotics::workcell::Workcell>();
+    cell->setName(vn::String(u8"cell"));
+
+    auto part = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"));
+    vn::robotics::workcell::Visual visual;
+    visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
+    part->visuals().push_back(visual);
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(part)).ok);
+
+    const robotstudio::kit::ShapeBuild cylinder = primitiveShape(vn::models::Cylinder::desc(), 20.0, 100.0);
+    const robotstudio::kit::ShapeBuild box      = primitiveShape(vn::models::Box::desc(), 50.0, 40.0, 30.0);
+    const robotstudio::kit::ShapeBuild sphere   = primitiveShape(vn::models::Sphere::desc(), 12.0);
+    ASSERT_TRUE(cylinder) << cylinder.reason.as_std_str();
+    ASSERT_TRUE(box) << box.reason.as_std_str();
+    ASSERT_TRUE(sphere) << sphere.reason.as_std_str();
+
+    ASSERT_TRUE(robotstudio::kit::addObjectCollision(*cell, vn::String(u8"part"), cylinder.shape, {}).ok);
+    ASSERT_TRUE(robotstudio::kit::addObjectCollision(*cell, vn::String(u8"part"), box.shape, {}).ok);
+
+    auto* object = dynamic_cast<vn::robotics::workcell::RigidObject*>(cell->findObject(vn::String(u8"part")));
+    ASSERT_NE(nullptr, object);
+    ASSERT_EQ(2u, object->collisions().size());
+
+    const auto replaced = robotstudio::kit::setObjectCollision(*cell, vn::String(u8"part"), 0, sphere.shape, {});
+    ASSERT_TRUE(replaced.ok) << replaced.reason.as_std_str();
+    EXPECT_TRUE(replaced.changed);
+    ASSERT_EQ(2u, object->collisions().size());
+    EXPECT_EQ(vn::models::ShapeType::Sphere, object->collisions()[0].shape()->shapeType());
+    EXPECT_EQ(vn::models::ShapeType::Box, object->collisions()[1].shape()->shapeType())
+      << "the other row keeps its place";
+
+    // A device is refused: its link bodies belong to its definition, never to the scene (`2.33`).
+    const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    ASSERT_NE(nullptr, kind);
+    ASSERT_NE(nullptr, cell->addObject(kind->create(vn::String(u8"robot"))));
+    EXPECT_FALSE(robotstudio::kit::setObjectCollision(*cell, vn::String(u8"robot"), 0, sphere.shape, {}).ok);
+
+    const auto out_of_range = robotstudio::kit::setObjectCollision(*cell, vn::String(u8"part"), 5, sphere.shape, {});
+    EXPECT_FALSE(out_of_range.ok);
+}
+
 TEST(RobotStudioKitTest, EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity)
 {
     const std::span<const robotstudio::kit::GeometryTypeInfo> rows = robotstudio::kit::geometryTypes();

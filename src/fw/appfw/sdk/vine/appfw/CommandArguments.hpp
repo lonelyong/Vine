@@ -270,6 +270,21 @@ class VN_APPFW_API CommandArguments {
      */
     static CommandArguments fromValues(std::initializer_list<std::pair<String, CommandValue>> values);
 
+    /**
+     * @brief Builds proposed typed values from a list the caller composes at run time.
+     *
+     * @details
+     * - THE DYNAMIC SHAPE OF THE SAME CALL: a caller whose entries depend on a value it just read - a surface that
+     *   states the one field the chosen row reads - pushes them into a vector instead of writing one call per
+     *   combination of entries (`G1`, `G7`).
+     * - The values go through the same validation, so a typed call and an equivalent text call still produce one
+     *   canonical record (`G6`).
+     *
+     * @param values Named values in caller order; a repeated name is refused at dispatch.
+     * @return The proposed arguments, before validation.
+     */
+    static CommandArguments fromValues(std::vector<std::pair<String, CommandValue>> values);
+
   public:
     /**
      * @brief Returns the tokens this execution carries.

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <QAbstractItemView>
@@ -106,8 +107,11 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
 
     remove_collision_ = new QPushButton(
       productText(vn::appfw::translate(u8"robotstudio", u8"Remove collision body")), collision_page);
+    replace_collision_ = new QPushButton(
+      productText(vn::appfw::translate(u8"robotstudio", u8"Replace collision body")), collision_page);
     auto* remove_row = new QHBoxLayout();
     remove_row->addStretch(1);
+    remove_row->addWidget(replace_collision_);
     remove_row->addWidget(remove_collision_);
     collision_col->addLayout(remove_row);
 
@@ -183,8 +187,11 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
     visual_layout->addWidget(visual_form_);
     remove_visual_ = new QPushButton(
       productText(vn::appfw::translate(u8"robotstudio", u8"Remove visual")), visual_page);
+    replace_visual_ = new QPushButton(
+      productText(vn::appfw::translate(u8"robotstudio", u8"Replace visual")), visual_page);
     auto* remove_visual_row = new QHBoxLayout();
     remove_visual_row->addStretch(1);
+    remove_visual_row->addWidget(replace_visual_);
     remove_visual_row->addWidget(remove_visual_);
     visual_layout->addLayout(remove_visual_row);
     tabs->addTab(visual_page, productText(vn::appfw::translate(u8"robotstudio", u8"Visual")));
@@ -195,8 +202,11 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
                      [this](QTreeWidgetItem* current, QTreeWidgetItem*) { onCollisionSelectionChanged(current); });
     QObject::connect(assign_, &QPushButton::clicked, assign_, [this] { applyVisualMaterial(); });
     QObject::connect(remove_visual_, &QPushButton::clicked, remove_visual_, [this] { removeSelectedVisual(); });
+    QObject::connect(replace_visual_, &QPushButton::clicked, replace_visual_, [this] { replaceSelectedVisual(); });
     QObject::connect(remove_collision_, &QPushButton::clicked, remove_collision_,
                      [this] { removeSelectedCollision(); });
+    QObject::connect(replace_collision_, &QPushButton::clicked, replace_collision_,
+                     [this] { replaceSelectedCollision(); });
 
     identity_->on_rename       = [this]() { commitName(); };
     identity_->on_apply_parent = [this]() { commitParent(); };
@@ -235,7 +245,7 @@ bool LinkInfoPanel::addCollision()
     // The geometry is appended, so the new row is the last one; naming it before the edit lets the refresh that follows
     // the install select what was just created.
     selected_collision_ = collisions_->topLevelItemCount();
-    return dispatchGeometryAdd(u8"add_collision", collision_form_->spec());
+    return dispatchGeometry(u8"add_collision", collision_form_->spec(), std::nullopt);
 }
 
 bool LinkInfoPanel::addVisual()
@@ -245,47 +255,86 @@ bool LinkInfoPanel::addVisual()
     }
 
     selected_visual_ = visuals_->topLevelItemCount();
-    return dispatchGeometryAdd(u8"add_visual", visual_form_->spec());
+    return dispatchGeometry(u8"add_visual", visual_form_->spec(), std::nullopt);
 }
 
-bool LinkInfoPanel::dispatchGeometryAdd(const vn::String& command, const robotstudio::kit::GeometrySpec& spec)
+bool LinkInfoPanel::replaceSelectedCollision()
+{
+    const vn::robotics::workcell::Link* const link = shownLink();
+    const int                                 row  = collisions_->indexOfTopLevelItem(collisions_->currentItem());
+    if (!collision_editable_ || link == nullptr || row < 0) {
+        return false;
+    }
+
+    // A kind this build cannot create cannot be restated either: a BREP or a point cloud has no row in the table, so
+    // the form states nothing for it and no replacement could be built (`2.36`, `RS19`).
+    const std::size_t                                     index  = static_cast<std::size_t>(row);
+    const std::vector<vn::robotics::workcell::Collision>& bodies = link->collisions();
+    if (index >= bodies.size() || bodies[index].shape() == nullptr ||
+        robotstudio::kit::geometryTypeOfShape(*bodies[index].shape()) == nullptr) {
+        return false;
+    }
+
+    selected_collision_ = row;
+    return dispatchGeometry(u8"set_collision", collision_form_->spec(),
+                            std::make_pair(vn::String(u8"collision"), row));
+}
+
+bool LinkInfoPanel::replaceSelectedVisual()
+{
+    const vn::robotics::workcell::Link* const link = shownLink();
+    const int                                 row  = visuals_->indexOfTopLevelItem(visuals_->currentItem());
+    if (!visual_editable_ || link == nullptr || row < 0) {
+        return false;
+    }
+
+    const std::size_t                                  index   = static_cast<std::size_t>(row);
+    const std::vector<vn::robotics::workcell::Visual>& visuals = link->visuals();
+    if (index >= visuals.size() || visuals[index].shape() == nullptr ||
+        robotstudio::kit::geometryTypeOfShape(*visuals[index].shape()) == nullptr) {
+        return false;
+    }
+
+    selected_visual_ = row;
+    return dispatchGeometry(u8"set_visual", visual_form_->spec(), std::make_pair(vn::String(u8"visual"), row));
+}
+
+bool LinkInfoPanel::dispatchGeometry(const vn::String& command, const robotstudio::kit::GeometrySpec& spec,
+                                     const std::optional<std::pair<vn::String, int>>& row)
 {
     if (shown_link_name_.isEmpty() || spec.source.type == nullptr) {
         return false;
     }
-    const robotstudio::kit::GeometryTypeInfo* const row = robotstudio::kit::geometryTypeOf(spec.source.type);
-    if (row == nullptr) {
+    const robotstudio::kit::GeometryTypeInfo* const type = robotstudio::kit::geometryTypeOf(spec.source.type);
+    if (type == nullptr) {
         return false;
     }
 
-    const vn::appfw::CommandValue shape(row->token);
+    const vn::appfw::CommandValue owner(commandText(shown_link_name_));
     const vn::appfw::CommandValue offset(
       vn::math::Point3d(spec.placement.offset_mm.x, spec.placement.offset_mm.y, spec.placement.offset_mm.z));
     const vn::appfw::CommandValue rotation(
       vn::math::Point3d(spec.placement.rotation_deg.x, spec.placement.rotation_deg.y, spec.placement.rotation_deg.z));
-    const vn::appfw::CommandValue owner(commandText(shown_link_name_));
 
-    // The declaration cannot express "size for a primitive, file for a mesh", so the panel states the one the row
-    // reads and the command answers `InvalidArguments` if it is missing (`G4`).
-    if (!row->file_extensions.empty()) {
-        runCommandDetached(command, vn::appfw::CommandArguments::fromValues(
-                                      { { u8"shape", shape },
-                                        { u8"input", vn::appfw::CommandValue(spec.source.file) },
-                                        { u8"offset", offset },
-                                        { u8"rotation", rotation },
-                                        { u8"owner", owner } }));
+    // The row is stated first when one is replaced; the list is composed at run time because the declaration cannot
+    // express "size for a primitive, file for a mesh" (`G4`).
+    std::vector<std::pair<vn::String, vn::appfw::CommandValue>> values;
+    if (row.has_value()) {
+        values.emplace_back(row->first, vn::appfw::CommandValue(row->second));
+    }
+    values.emplace_back(u8"shape", vn::appfw::CommandValue(type->token));
+    if (type->file_extensions.empty()) {
+        values.emplace_back(u8"size", vn::appfw::CommandValue(vn::math::Point3d(
+                                       spec.source.size_mm.x, spec.source.size_mm.y, spec.source.size_mm.z)));
     }
     else {
-        runCommandDetached(command, vn::appfw::CommandArguments::fromValues(
-                                      { { u8"shape", shape },
-                                        { u8"size",
-                                          vn::appfw::CommandValue(vn::math::Point3d(spec.source.size_mm.x,
-                                                                                   spec.source.size_mm.y,
-                                                                                   spec.source.size_mm.z)) },
-                                        { u8"offset", offset },
-                                        { u8"rotation", rotation },
-                                        { u8"owner", owner } }));
+        values.emplace_back(u8"input", vn::appfw::CommandValue(spec.source.file));
     }
+    values.emplace_back(u8"offset", offset);
+    values.emplace_back(u8"rotation", rotation);
+    values.emplace_back(u8"owner", owner);
+
+    runCommandDetached(command, vn::appfw::CommandArguments::fromValues(std::move(values)));
     return true;
 }
 
@@ -796,6 +845,11 @@ void LinkInfoPanel::refreshVisuals(const vn::robotics::workcell::Device& device,
         if (!visuals.empty()) {
             const int wanted = std::clamp(selected_visual_, 0, static_cast<int>(visuals.size()) - 1);
             visuals_->setCurrentItem(visuals_->topLevelItem(wanted));
+
+            // The rows were rebuilt for a link, so the form states the row the table now shows; a pose refresh keeps
+            // the draft it holds (`2.31`, `2.37`).
+            selected_visual_ = wanted;
+            putRowInForm(*visual_form_, link, wanted, true);
         }
     }
     for (std::size_t index = 0; index < visuals.size(); ++index) {
@@ -839,6 +893,11 @@ void LinkInfoPanel::refreshCollisions(const vn::robotics::workcell::Device& devi
         if (!collisions.empty()) {
             const int wanted = std::clamp(selected_collision_, 0, static_cast<int>(collisions.size()) - 1);
             collisions_->setCurrentItem(collisions_->topLevelItem(wanted));
+
+            // The rows were rebuilt for a link, so the form states the row the table now shows; a pose refresh keeps
+            // the draft it holds (`2.31`, `2.37`).
+            selected_collision_ = wanted;
+            putRowInForm(*collision_form_, link, wanted, false);
         }
     }
     else {
@@ -899,6 +958,9 @@ void LinkInfoPanel::onVisualSelectionChanged(QTreeWidgetItem* current)
     if (current != nullptr) {
         selected_visual_ = visuals_->indexOfTopLevelItem(current);
     }
+    if (const vn::robotics::workcell::Link* const link = shownLink(); link != nullptr) {
+        putRowInForm(*visual_form_, *link, selected_visual_, true);
+    }
     updateAssignState();
 }
 
@@ -907,21 +969,86 @@ void LinkInfoPanel::onCollisionSelectionChanged(QTreeWidgetItem* current)
     if (current != nullptr) {
         selected_collision_ = collisions_->indexOfTopLevelItem(current);
     }
+    if (const vn::robotics::workcell::Link* const link = shownLink(); link != nullptr) {
+        putRowInForm(*collision_form_, *link, selected_collision_, false);
+    }
     updateCollisionState();
+}
+
+const vn::robotics::workcell::Link* LinkInfoPanel::shownLink() const
+{
+    if (shown_device_ == nullptr || shown_link_name_.isEmpty()) {
+        return nullptr;
+    }
+    for (const vn::raw_ptr<vn::robotics::workcell::Link> link : shown_device_->links()) {
+        if (link != nullptr && productText(link->name()) == shown_link_name_) {
+            return link;
+        }
+    }
+    return nullptr;
+}
+
+void LinkInfoPanel::putRowInForm(GeometryEditForm& form, const vn::robotics::workcell::Link& link, int row, bool visual)
+{
+    if (row < 0) {
+        return;
+    }
+    const std::size_t index = static_cast<std::size_t>(row);
+
+    const vn::models::Shape* shape = nullptr;
+    vn::math::Isometry3d     tf;
+    if (visual) {
+        if (index >= link.visuals().size()) {
+            return;
+        }
+        shape = link.visuals()[index].shape().get();
+        tf    = link.visuals()[index].tf();
+    }
+    else {
+        if (index >= link.collisions().size()) {
+            return;
+        }
+        shape = link.collisions()[index].shape().get();
+        tf    = link.collisions()[index].tf();
+    }
+    if (shape == nullptr) {
+        return;
+    }
+
+    // A kind this build cannot create has no row in the table, so there is no source to state (`2.36`, `RS19`).
+    const robotstudio::kit::GeometryTypeInfo* const type = robotstudio::kit::geometryTypeOfShape(*shape);
+    if (type == nullptr) {
+        return;
+    }
+
+    form.setSource(type->token);
+    if (const std::optional<vn::math::Vec3d> size = robotstudio::kit::geometrySize(*shape); size.has_value()) {
+        form.setSize(size->x, size->y, size->z);
+    }
+    // A stored shape does not remember the file it came from, so a mesh row asks for it again (`2.36`).
+    form.setFile(vn::String());
+
+    const robotstudio::kit::GeometryPlacement placement = robotstudio::kit::geometryPlacement(tf);
+    form.setOffset(placement.offset_mm.x, placement.offset_mm.y, placement.offset_mm.z);
+    form.setRotation(placement.rotation_deg.x, placement.rotation_deg.y, placement.rotation_deg.z);
 }
 
 void LinkInfoPanel::updateAssignState()
 {
     const bool has_choice = material_choice_->count() > 0 && material_choice_->currentIndex() >= 0;
+    const bool has_row    = visual_editable_ && visuals_->currentItem() != nullptr;
     material_choice_->setEnabled(visual_editable_ && has_choice);
     assign_->setEnabled(visual_editable_ && has_choice && visuals_->currentItem() != nullptr);
-    remove_visual_->setEnabled(visual_editable_ && visuals_->currentItem() != nullptr);
+    remove_visual_->setEnabled(has_row);
+    replace_visual_->setEnabled(has_row);
     visual_form_->setEditable(visual_editable_);
 }
 
 void LinkInfoPanel::updateCollisionState()
 {
-    remove_collision_->setEnabled(collision_editable_ && collisions_->currentItem() != nullptr);
+    const bool has_row = collision_editable_ && collisions_->currentItem() != nullptr;
+    remove_collision_->setEnabled(has_row);
+    replace_collision_->setEnabled(has_row);
     collision_form_->setEditable(collision_editable_);
 }
 

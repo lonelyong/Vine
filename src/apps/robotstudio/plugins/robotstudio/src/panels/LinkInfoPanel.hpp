@@ -336,11 +336,17 @@ class LinkInfoPanel final : public PanelBase {
     /// The Remove body button's action: `remove_collision` for the selected row.
     bool removeSelectedCollision();
 
+    /// The Replace body button's action: `set_collision` for the selected row with the form's geometry.
+    bool replaceSelectedCollision();
+
     /// The Visual page's Add action: `add_visual` with the form's source and placement.
     bool addVisual();
 
     /// The Visual page's Remove action: `remove_visual` for the selected row.
     bool removeSelectedVisual();
+
+    /// The Visual page's Replace action: `set_visual` for the selected row with the form's geometry.
+    bool replaceSelectedVisual();
 
     /// Chooses the geometry source the visual form states.
     void setVisualSource(const vn::String& token)
@@ -536,19 +542,45 @@ class LinkInfoPanel final : public PanelBase {
                            bool editable);
 
     /**
-     * @brief Dispatches one geometry add, naming the shown link as the owner.
+     * @brief Dispatches one geometry command with the geometry the form states.
      *
      * @details
-     * - ONE DISPATCH FOR BOTH SLOTS: `add_collision` and `add_visual` state the same arguments, so the values a form
-     *   produces are turned into one call here (`G1`).
+     * - ONE DISPATCH FOR FOUR COMMANDS: `add_collision` / `set_collision` / `add_visual` / `set_visual` state the same
+     *   geometry and differ only in which list receives it and whether it replaces a row, so the values a form
+     *   produces become one call here (`2.37`, `G1`).
+     * - THE ROW THE CHOSEN KIND READS IS STATED, NOT BOTH: a primitive reads `size` and a mesh reads `input`, and the
+     *   declaration cannot express that choice, so the panel states the one the row reads (`G4`).
      * - A FILE SOURCE IS DISPATCHED DETACHED: the command reads it on a worker, and waiting on the application thread
      *   would deadlock the main-thread hop; a primitive completes without suspension, so its row appears at once.
      *
-     * @param command The command name (`add_collision` / `add_visual`).
+     * @param command The command name (`add_collision`, `set_collision`, `add_visual`, `set_visual`).
      * @param spec    The geometry the form states.
+     * @param row     The geometry to replace - its parameter name and its row - or nothing to append one.
      * @return true when a call was dispatched; false when nothing could name an owner or a source.
      */
-    bool dispatchGeometryAdd(const vn::String& command, const robotstudio::kit::GeometrySpec& spec);
+    bool dispatchGeometry(const vn::String& command, const robotstudio::kit::GeometrySpec& spec,
+                          const std::optional<std::pair<vn::String, int>>& row);
+
+    /// The link the tables show, or null when no link is shown.
+    [[nodiscard]] const vn::robotics::workcell::Link* shownLink() const;
+
+    /**
+     * @brief Puts the geometry of one row of the shown link into its page's form.
+     *
+     * @details
+     * - A CLICK STATES THE ROW: the form is the page's one editor, so selecting a row fills it with what the row holds
+     *   and the Replace button rewrites that geometry instead of appending another (`2.37`, `G3`).
+     * - A STORED SHAPE NOT THIS BUILD MAKES STATES NOTHING: a BREP or a point cloud has no row in `geometryTypes()`,
+     *   so there is no source to state and no replacement this build could build (`2.36`, `RS19`).
+     * - A STORED MESH HAS NO PATH: the model's mesh carries none, so the file field is cleared and the user states the
+     *   file again when a mesh is replaced (`2.36`).
+     *
+     * @param form   The page's geometry form.
+     * @param link   The link the tables show.
+     * @param row    The row's index in the slot's list; a row outside it does nothing.
+     * @param visual true reads the visual slot, false the collision slot.
+     */
+    static void putRowInForm(GeometryEditForm& form, const vn::robotics::workcell::Link& link, int row, bool visual);
 
     /// Empties the Visual tab: there is no link to show.
     void clearVisuals();
@@ -682,7 +714,9 @@ class LinkInfoPanel final : public PanelBase {
     QTreeWidget*                                                      collisions_{ nullptr };
     QLabel*                                                           collision_empty_{ nullptr };
     QPushButton*                                                      remove_collision_{ nullptr };
+    QPushButton*                                                      replace_collision_{ nullptr };
     QPushButton*                                                      remove_visual_{ nullptr };
+    QPushButton*                                                      replace_visual_{ nullptr };
     GeometryEditForm*                                                 visual_form_{ nullptr };
     GeometryEditForm*                                                 collision_form_{ nullptr };
     JointEditForm*                                                    joint_form_{ nullptr };

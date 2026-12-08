@@ -141,6 +141,36 @@ class WorkcellDocument final : public RoboticsDocument {
     [[nodiscard]] kit::EditResult removeVisual(const vn::String& owner, std::size_t visual_index) override;
 
     /**
+     * @brief Replaces one collision geometry of a rigid object of this scene, committing one content change.
+     *
+     * @details
+     * - The owner is a SCENE OBJECT name that must name a `RigidObject`; the geometry keeps its index in the object's
+     *   list. A body changes no frame, so this is a content edit and the commit is one (`2.19`, `2.33`).
+     *
+     * @param owner           The rigid object whose body is edited.
+     * @param collision_index The geometry's index in the object's collision list.
+     * @param shape           The built shape; null is refused.
+     * @param placement       The geometry's placement in the object's base frame.
+     * @return The kit's answer; a change commits once.
+     */
+    [[nodiscard]] kit::EditResult setCollision(const vn::String& owner, std::size_t collision_index,
+                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const kit::GeometryPlacement& placement) override;
+
+    /**
+     * @brief Replaces one visual geometry of a rigid object of this scene, committing one content change.
+     *
+     * @param owner        The rigid object whose body is edited.
+     * @param visual_index The geometry's index in the object's visual list.
+     * @param shape        The built shape; null is refused.
+     * @param placement    The geometry's placement in the object's base frame.
+     * @return The kit's answer; a change commits once.
+     */
+    [[nodiscard]] kit::EditResult setVisual(const vn::String& owner, std::size_t visual_index,
+                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const kit::GeometryPlacement& placement) override;
+
+    /**
      * @brief Applies one kit scene edit that does not change the frame tree, and commits one content change.
      *
      * @details

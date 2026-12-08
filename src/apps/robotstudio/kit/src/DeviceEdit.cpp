@@ -797,4 +797,62 @@ DefinitionEdit removeLinkVisual(const vn::robotics::workcell::Device& device, co
     return draft.take();
 }
 
+DefinitionEdit setLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                                std::size_t collision_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                const GeometryPlacement& placement)
+{
+    Draft draft(device);
+    vn::robotics::workcell::Link* const link = draft.link(link_name);
+    if (link == nullptr) {
+        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
+    }
+
+    std::vector<vn::robotics::workcell::Collision>& collisions = link->collisions();
+    if (collision_index >= collisions.size()) {
+        return refuse(vn::String(u8"link '") + link_name + vn::String(u8"' has no collision at index ") +
+                      vn::String::number(static_cast<long long>(collision_index)));
+    }
+
+    // The stored geometry is compared with the stated one BEFORE the body rule runs, because "the same numbers again"
+    // is a no-op the caller must not install (`G4`).
+    const vn::intrusive_ptr<vn::models::Shape>& current = collisions[collision_index].shape();
+    if (shape != nullptr && current != nullptr &&
+        detail::statesSameGeometry(*current, collisions[collision_index].tf(), *shape, placement)) {
+        return draft.unchanged();
+    }
+
+    if (vn::String reason = setCollisionBody(*link, collision_index, shape, placement); !reason.empty()) {
+        return refuse(std::move(reason));
+    }
+    return draft.take();
+}
+
+DefinitionEdit setLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                             std::size_t visual_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                             const GeometryPlacement& placement)
+{
+    Draft draft(device);
+    vn::robotics::workcell::Link* const link = draft.link(link_name);
+    if (link == nullptr) {
+        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
+    }
+
+    std::vector<vn::robotics::workcell::Visual>& visuals = link->visuals();
+    if (visual_index >= visuals.size()) {
+        return refuse(vn::String(u8"link '") + link_name + vn::String(u8"' has no visual at index ") +
+                      vn::String::number(static_cast<long long>(visual_index)));
+    }
+
+    const vn::intrusive_ptr<vn::models::Shape>& current = visuals[visual_index].shape();
+    if (shape != nullptr && current != nullptr &&
+        detail::statesSameGeometry(*current, visuals[visual_index].tf(), *shape, placement)) {
+        return draft.unchanged();
+    }
+
+    if (vn::String reason = setVisualBody(*link, visual_index, shape, placement); !reason.empty()) {
+        return refuse(std::move(reason));
+    }
+    return draft.take();
+}
+
 } // namespace robotstudio::kit

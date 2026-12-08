@@ -208,6 +208,47 @@ ROBOTSTUDIO_KIT_API EditResult removeObjectVisual(vn::robotics::workcell::Workce
                                                   std::size_t visual_index);
 
 /**
+ * @brief Replaces one collision geometry of a scene rigid object's body, keeping its index.
+ *
+ * @details
+ * - The scene counterpart of `setLinkCollision()`: the owner is a SCENE OBJECT name that must name a `RigidObject` (a
+ *   device is refused, its link bodies belong to its definition, `2.33`), and the body is addressed by its index in
+ *   the owner's collision list - the order a surface lists.
+ * - A body changes no frame, so this is a content change: the document that owns the workcell commits once (`2.19`).
+ * - A replacement that states what the object already holds answers `changed == false`.
+ *
+ * @param cell            The workcell to edit.
+ * @param object_name     The rigid object whose body is edited; must exist and be a `RigidObject`.
+ * @param collision_index The geometry's index in the object's collision list.
+ * @param shape           The built shape; null is refused.
+ * @param placement       The geometry's placement in the object's base frame.
+ * @return `changed == true` when the geometry was replaced, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult setObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                                  std::size_t collision_index,
+                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                  const GeometryPlacement& placement);
+
+/**
+ * @brief Replaces one visual geometry of a scene rigid object's body, keeping its index and its material.
+ *
+ * @details
+ * - The visual counterpart of `setObjectCollision()`: the same owner rule and the same in-place body rule.
+ * - The visual keeps its material binding; assigning an entry is `assignVisualMaterial()`'s edit.
+ *
+ * @param cell         The workcell to edit.
+ * @param object_name  The rigid object whose body is edited; must exist and be a `RigidObject`.
+ * @param visual_index The geometry's index in the object's visual list.
+ * @param shape        The built shape; null is refused.
+ * @param placement    The geometry's placement in the object's base frame.
+ * @return `changed == true` when the geometry was replaced, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult setObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                               std::size_t visual_index,
+                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const GeometryPlacement& placement);
+
+/**
  * @brief Writes a joint configuration into a scene state.
  *
  * @details

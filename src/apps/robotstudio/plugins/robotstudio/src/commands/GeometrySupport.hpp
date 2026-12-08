@@ -69,6 +69,24 @@ std::optional<vn::String> geometryOwnerOf(vn::appfw::CommandExecutionContext* co
 std::vector<vn::appfw::CommandParameterSet> geometryParameterSets(const vn::String& description);
 
 /**
+ * @brief The one parameter declaration `set_collision` and `set_visual` both state: an index, then one geometry.
+ *
+ * @details
+ * - ONE GRAMMAR FOR AN EDIT: the pair states exactly what the create pair states plus the row it replaces, so a caller
+ *   that can create a geometry can edit one without learning a second vocabulary (`G1`, `G6`).
+ * - THE INDEX'S WORD IS THE COMMAND'S: `collision` for `set_collision`, `visual` for `set_visual` - the same spelling
+ *   the remove pair uses, so one slot has one parameter name (`G4`).
+ *
+ * @param description       The command's description, used as the set's text.
+ * @param index_name        `collision` or `visual`: the index parameter's name.
+ * @param index_description The translated text that says which list the index addresses.
+ * @return One default set: index / shape / size / input / offset / rotation / owner.
+ */
+std::vector<vn::appfw::CommandParameterSet> geometryEditParameterSets(const vn::String& description,
+                                                                     const vn::String& index_name,
+                                                                     const vn::String& index_description);
+
+/**
  * @brief Builds one geometry from the current call's arguments and appends it to its owner.
  *
  * @details
@@ -87,6 +105,25 @@ std::vector<vn::appfw::CommandParameterSet> geometryParameterSets(const vn::Stri
  * @return The command result.
  */
 vn::async::Task<vn::appfw::CommandResult> addGeometryFromArguments(vn::appfw::CommandExecutionContext* context,
+                                                                   bool visual);
+
+/**
+ * @brief Builds one geometry from the current call's arguments and replaces the owner's geometry at its index.
+ *
+ * @details
+ * - THE EDIT COUNTERPART OF `addGeometryFromArguments()`: the same argument reading, the same worker hop for a file row
+ *   and the same failure mapping; only the document verb differs (`setCollision()` / `setVisual()`), so the two pairs
+ *   cannot read or refuse the same arguments differently (`G1`, `G6`).
+ * - THE INDEX NAMES A ROW THE SURFACE LISTS: the geometry keeps its place in the owner's list, which is what makes an
+ *   edit addressable twice (`G4`).
+ * - A missing or negative index is `InvalidArguments`; a read failure or a refused edit is `Failed` with the kit's
+ *   sentence; a wrong target or no owner is `NotApplicable`.
+ *
+ * @param context The execution context; may be null.
+ * @param visual  true edits `IRigidBody::visuals()`, false `IRigidBody::collisions()`.
+ * @return The command result.
+ */
+vn::async::Task<vn::appfw::CommandResult> setGeometryFromArguments(vn::appfw::CommandExecutionContext* context,
                                                                    bool visual);
 
 } // namespace robotstudio::detail
