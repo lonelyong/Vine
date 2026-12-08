@@ -14069,7 +14069,7 @@ TEST_F(GuiTest, AWindowCloseGateCanRefuseTheCloseAndNamesItsReason)
     int gate_calls = 0;
     window.setCloseGate([&gate_calls] {
         ++gate_calls;
-        return vn::appfw::gui::CloseAnswer::refuse(vn::String(u8"the window is busy"));
+        return vn::appfw::CloseAnswer::refuse(vn::String(u8"the window is busy"));
     });
 
     EXPECT_FALSE(host.close()) << "a refused close leaves the window open";
@@ -14097,7 +14097,7 @@ TEST_F(GuiTest, AWindowCloseGateCanCancelTheCloseSilently)
     int gate_calls = 0;
     window.setCloseGate([&gate_calls] {
         ++gate_calls;
-        return vn::appfw::gui::CloseAnswer::cancel();
+        return vn::appfw::CloseAnswer::cancel();
     });
 
     EXPECT_FALSE(host.close()) << "a cancelled close leaves the window open";

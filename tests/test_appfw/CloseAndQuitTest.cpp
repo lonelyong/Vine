@@ -474,13 +474,31 @@ TEST(DocumentCloseTest, AGateRefusalCarriesItsSentence)
     ASSERT_TRUE(manager.registerType(probeType()));
     vn::appfw::Document* document = manager.create(u8"probe");
     ASSERT_NE(document, nullptr);
-    manager.setCloseGate([](const vn::appfw::Document*) { return vn::String(u8"a command is acting on this document"); });
+    manager.setCloseGate([](const vn::appfw::Document*) {
+        return vn::appfw::CloseAnswer::refuse(vn::String(u8"a command is acting on this document"));
+    });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
     EXPECT_FALSE(outcome.closed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate);
     EXPECT_EQ(outcome.reason(), vn::String(u8"a command is acting on this document"));
     EXPECT_EQ(manager.documents().size(), 1u) << "a refusal changes nothing";
+}
+
+TEST(DocumentCloseTest, AGateMayRefuseSilently)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(probeType()));
+    vn::appfw::Document* document = manager.create(u8"probe");
+    ASSERT_NE(document, nullptr);
+    manager.setCloseGate([](const vn::appfw::Document*) { return vn::appfw::CloseAnswer::cancel(); });
+
+    // One answer type for every close rule: a rule that has nothing to say refuses silently, which a `String` whose
+    // empty value meant "allowed" could not express.
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate);
+    EXPECT_TRUE(outcome.reason().empty());
 }
 
 TEST(DocumentCloseTest, ADocumentVetoCarriesNoFrameworkSentence)
@@ -564,7 +582,7 @@ TEST(DocumentCloseTest, ACleanDocumentIsNeverQuestioned)
     int asked = 0;
     manager.setCloseQuestion([&asked](vn::appfw::Document&) {
         ++asked;
-        return true;
+        return vn::appfw::CloseAnswer::allow();
     });
 
     EXPECT_TRUE(manager.close(document).closed());
@@ -583,7 +601,8 @@ TEST(DocumentCloseTest, TheQuestionAnswersTheDocumentsOwnRefusal)
     manager.setCloseQuestion([&asked, &about](vn::appfw::Document& asked_about) {
         ++asked;
         about = asked_about.title();
-        return true; // the application settled the refusal: it saved the document, or the user discarded it
+        // The application settled the refusal: it saved the document, or the user discarded it.
+        return vn::appfw::CloseAnswer::allow();
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
@@ -601,15 +620,35 @@ TEST(DocumentCloseTest, ACancelledQuestionLeavesTheDocumentOpenAndSaysNothing)
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(manager.setCurrent(document));
 
-    manager.setCloseQuestion([](vn::appfw::Document&) { return false; });
+    manager.setCloseQuestion([](vn::appfw::Document&) { return vn::appfw::CloseAnswer::cancel(); });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
     EXPECT_FALSE(outcome.closed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question)
       << "the refusal came from the question, not from the document's own rule";
-    EXPECT_TRUE(outcome.reason().empty()) << "the party that asked for the close answered it; nothing to explain";
+    EXPECT_TRUE(outcome.reason().empty()) << "the user cancelled: nothing to explain";
     EXPECT_EQ(manager.documents().size(), 1u) << "a refusal changes nothing";
     EXPECT_EQ(manager.current(), document) << "and the selection stays what it was";
+}
+
+TEST(DocumentCloseTest, AQuestionThatStatesAReasonCarriesIt)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(dirtyType()));
+    vn::appfw::Document* document = manager.create(u8"dirty");
+    ASSERT_NE(document, nullptr);
+
+    // A question that could not settle the refusal (its write failed) has something to say, and one answer type is
+    // what lets that sentence reach the caller the same way the gate's does.
+    manager.setCloseQuestion([](vn::appfw::Document&) {
+        return vn::appfw::CloseAnswer::refuse(vn::String(u8"the file could not be written"));
+    });
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question);
+    EXPECT_EQ(outcome.reason(), vn::String(u8"the file could not be written"))
+      << "a rule's sentence travels in the outcome, whichever rule refused";
 }
 
 TEST(DocumentCloseTest, TheGateIsAskedBeforeTheQuestion)
@@ -620,10 +659,12 @@ TEST(DocumentCloseTest, TheGateIsAskedBeforeTheQuestion)
     ASSERT_NE(document, nullptr);
 
     int asked = 0;
-    manager.setCloseGate([](const vn::appfw::Document*) { return vn::String(u8"a command is acting on this document"); });
+    manager.setCloseGate([](const vn::appfw::Document*) {
+        return vn::appfw::CloseAnswer::refuse(vn::String(u8"a command is acting on this document"));
+    });
     manager.setCloseQuestion([&asked](vn::appfw::Document&) {
         ++asked;
-        return true;
+        return vn::appfw::CloseAnswer::allow();
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
@@ -646,12 +687,13 @@ TEST(DocumentCloseTest, AWorkStartedWhileTheQuestionWasOpenRefusesTheClose)
     bool busy  = false;
     int  asked = 0;
     manager.setCloseGate([&busy](const vn::appfw::Document*) {
-        return busy ? vn::String(u8"a command is acting on this document") : vn::String{};
+        return busy ? vn::appfw::CloseAnswer::refuse(vn::String(u8"a command is acting on this document"))
+                    : vn::appfw::CloseAnswer::allow();
     });
     manager.setCloseQuestion([&busy, &asked](vn::appfw::Document&) {
         ++asked;
         busy = true; // a chain was dispatched while the dialog was open
-        return true; // and the user's Save answer itself succeeded
+        return vn::appfw::CloseAnswer::allow(); // and the user's Save answer itself succeeded
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
@@ -677,7 +719,7 @@ TEST(DocumentCloseTest, ADocumentClosedWhileTheQuestionWasOpenAnswersNotOpen)
         if (nested++ == 0) {
             inner_closed = manager.close(document).closed();
         }
-        return true;
+        return vn::appfw::CloseAnswer::allow();
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);

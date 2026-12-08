@@ -86,6 +86,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
   | quit (the application) | end the process: the loop stops, then the teardown runs | closing a window - a window closes, the application quits |
   | `shutdown` | the teardown that runs after the loop stopped (`Application::shutdown()`) | quit - shutdown is the consequence, never the request |
   | close gate | the rule asked before a close is allowed | `canClose()` - the document's own answer about its content |
+  | close answer | the three answers EVERY close rule gives: allowed, refused with a sentence, cancelled | `CloseResult` - that one reports WHICH rule refused and the sentence |
   | close question | the application's answer, asked only when `canClose()` refused and after the gate allowed | the gate - that one reports other work, not a person's choice; a `UserIO` read - this one is synchronous |
   | quit question | the product's answer asked in the window gate before the process ends | the close question - that one is per document, and the framework asks it |
   | busy | a live chain whose recorded target is that document | `Application::isBusy()` - a wider fact that includes the boot |
@@ -107,8 +108,9 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 - What it is: `DocumentManager::close()` is the only way a document closes, and it asks, in one fixed order, the gate
   `setCloseGate()` holds, then the document's own `canClose()`, then - only when that refused - the question
-  `setCloseQuestion()` holds. `Application` composes the gate from `isTargetBusy()`. A window close is gated the same
-  way (`F5`), so an operating-system close request and a programmatic `close()` get one answer.
+  `setCloseQuestion()` holds, and every one of them answers the one `CloseAnswer` type. `Application` composes the gate
+  from `isTargetBusy()`. A window close is gated the same way (`F5`), so an operating-system close request and a
+  programmatic `close()` get one answer.
 - Why: the same question answered at the call sites drifts - the tab, the floating window and the `close_document`
   command already answer it three ways (`G1`, `G5`, `G6`). The order is the framework's for the same reason: work
   still acting on the document is answered before content a user can keep, because a save asked while a task runs
@@ -242,8 +244,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 ### 2.14 A question yields, so the gate answers again
 
-- What it is: after the application's question returned `true`, the close path asks the gate a SECOND time, and only an
-  empty answer lets the document leave the set.
+- What it is: after the application's question returned an ALLOWED answer, the close path asks the gate a SECOND time,
+  and only an allowed answer lets the document leave the set.
 - Why: the question exists because a person answers it, so it runs a modal - and a modal leaves the event loop live
   while the answer is outstanding, during which a chain can start, or one already scheduled can act on the document.
   The gate's first answer was true for one instant, and closing on it would destroy what the new chain holds: the very
@@ -290,8 +292,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 ### 3.1.1 F1 Document close gate
 
-- **Behaviour**: `DocumentManager::close()` asks the installed `CloseGate` first and `canClose()` second; a
-  refusal returns with the open set and `current()` untouched. `Application` composes the gate from
+- **Behaviour**: `DocumentManager::close()` asks the installed `CloseGate` first, then `canClose()`, and - when that
+  refused - the application's close question (`F8`); a refusal changes nothing. `Application` composes the gate from
   `isTargetBusy()`. A chain records the document its dispatch resolved - a background chain included - so a
   background task refuses the close of the document it was dispatched with (`P4`).
 - **Constraints** (`C1`, `C2`, `C3`).
@@ -301,12 +303,13 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 ### 3.1.2 F2 A refusal reaches the initiator
 
-- **Behaviour**: `close()` returns a `CloseResult`: whether it closed, which half refused (`Gate` = the live chain,
-  `Document` = the document's own `canClose()`, `NotOpen` = the manager holds no such document), and the gate's
-  sentence. The tab's button and a floating window's button present that sentence through `UserIO`; the console
-  command (`close_document`) prints it after the frame. A `Document` refusal carries no sentence and no host invents
-  one: what "cannot close" means is the type's own judgement, and it may already have asked the user itself. Only the
-  gate's half is presented, through `presentCloseRefusal()`, so every close path shows the same answer.
+- **Behaviour**: `close()` returns a `CloseResult`: whether it closed, which rule refused (`Gate` = the live chain,
+  `Document` = the document's own `canClose()`, `Question` = the application's answer, `NotOpen` = the manager holds no
+  such document), and the sentence the refusing rule stated. The tab's button and a floating window's button present
+  that sentence through `UserIO`; the console command (`close_document`) prints it after the frame. A `Document` refusal
+  carries no sentence and no host invents one: what "cannot close" means is the type's own judgement, and it may
+  already have asked the user itself. A gate's and a question's sentence are presented through
+  `presentCloseRefusal()`, so every close path shows the same answer.
 - **Constraints** (`C3`, `C4`, `C6`).
 - **Requirements** (`R2`).
 - **Acceptance** (`T2`).
@@ -377,9 +380,10 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 3.1.8 F8 The application's close question
 
 - **Behaviour**: `DocumentManager::close()` asks the installed `CloseQuestion` exactly when `canClose()` refused, after
-  the gate allowed. A `false` answer returns `CloseRefusal::Question` with no sentence and changes nothing; a `true`
-  answer lets the document close once the gate is asked again (`2.14`). With no question installed a refused
-  `canClose()` stays the whole answer, which is what a headless host and a product with nothing to ask need.
+  the gate allowed. An answer that is not allowed returns `CloseRefusal::Question` with the question's own sentence
+  (a save that could not happen says why) or none (the user cancelled); an `allow()` answer lets the document close
+  once the gate is asked again (`2.14`). With no question installed a refused `canClose()` stays the whole answer,
+  which is what a headless host and a product with nothing to ask need.
 - **Constraints** (`C7`, `C15`, `C16`, `C17`).
 - **Requirements** (`R9`).
 - **Acceptance** (`T13`, `T14`, `T15`, `T16`).- **Caveats** (`P16`).
@@ -394,9 +398,9 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | `close(DocumentId)` | closes the open document with that id; `NotOpen` when none has it | `F3`, `2.13`; the form a deferred close uses |
 | `documentId()` | the stable id of an open document, `0` when this manager does not hold it | `2.13` |
 | `setCloseGate()` | installs the rule asked before a close; empty removes it | internal composition by `Application`; asked a second time when a question runs (`2.14`) |
-| `CloseGate` | `String(const Document*)`; empty = allowed, otherwise the reason | the type of the rule, not the answer |
+| `CloseGate` | `CloseAnswer(const Document*)` | the type of the rule; one answer type for every close rule (`CloseAnswer.hpp`) |
 | `setCloseQuestion()` | installs the application's question, asked only when `canClose()` refused; empty removes it | `F8`; the product asks, the framework orders |
-| `CloseQuestion` | `bool(Document&)`; it may save the document, `true` = the close may proceed | `F8`; `false` is reported as `Question`, silently |
+| `CloseQuestion` | `CloseAnswer(Document&)`; it may save the document. `allow()` = the refusal is settled, `cancel()` = the user said no, `refuse(sentence)` = it could not settle it | `F8`; the sentence travels in `CloseResult::reason()` and reaches the user like a gate's |
 | `CloseResult` | `closed()` / `refusal()` / `reason()`: the outcome of one close request | `F2` |
 | `CloseRefusal` | `None` / `Gate` / `Document` / `NotOpen` / `Question`: which rule refused, or that nothing was open | `F2`; `None` exactly when the document closed |
 
@@ -447,7 +451,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `presentCloseRefusal()` | presents a gate sentence through the current application's `UserIO`; silent for `Document` and `NotOpen` | `F2`; the one presentation every close path uses |
+| `presentCloseRefusal()` | presents a refusing rule's sentence through the current application's `UserIO`; silent when there is none | `F2`; the one presentation every close path uses, for a gate's and a question's sentence alike |
 | `DocumentId` | the stable id a manager issues for an open document; `0` means "not held" | `2.13` |
 
 ## 5. Constraints, Requirements and Invariants
@@ -459,7 +463,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | C1 | One gate per act: `DocumentManager::close()` is the only close entry, and a window asks its own gate. No caller re-implements the rule. |
 | C2 | The document gate is asked before `canClose()`, outside every manager lock, on the thread that asks. |
 | C3 | A refusal changes nothing: the open set, `current()` and a window's visibility stay as they were. |
-| C4 | The gate returns a reason; it never presents, never closes documents and never waits for a read. |
+| C4 | A rule answers `CloseAnswer`; it never presents, never closes documents and never waits for a read. |
 | C5 | A command does not close its own target inside its frame. |
 | C6 | A refusal is presented through `UserIO`; a modal dialog is the product's choice inside its own gate. |
 | C7 | A gate may run a modal on the application thread, but never on a per-frame path and never under a lock. |
@@ -681,12 +685,13 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T10 | a top-level-only command refuses a nested run without touching the target, and runs at the top level | `CloseAndQuitTest.ATopLevelOnlyCommandRefusesANestedRun`, `CloseAndQuitTest.AChildsDeclarationOutlivesItsFrame` (`test_appfw`) |
 | T11 | a step that throws is logged and contained, and the run still ends normally | `CloseAndQuitTest.ADeferredStepThatThrowsIsContained` (`test_appfw`) |
 | T12 | a stale id never names a later document, and an id never issued is `NotOpen` | `CloseAndQuitTest.AStaleIdNeverClosesAnotherDocument`, `CloseAndQuitTest.AnIdThatWasNeverIssuedIsNotOpen` (`test_appfw`) |
-| T13 | the question is asked only when the document refuses, and its answers decide: `true` closes, `false` reports `Question` with no sentence and changes nothing | `DocumentCloseTest.ACleanDocumentIsNeverQuestioned`, `DocumentCloseTest.TheQuestionAnswersTheDocumentsOwnRefusal`, `DocumentCloseTest.ACancelledQuestionLeavesTheDocumentOpenAndSaysNothing` (`test_appfw`) |
+| T13 | the question is asked only when the document refuses, and its answers decide: an allowed answer closes, a cancelled one reports `Question` with no sentence, and nothing changes | `DocumentCloseTest.ACleanDocumentIsNeverQuestioned`, `DocumentCloseTest.TheQuestionAnswersTheDocumentsOwnRefusal`, `DocumentCloseTest.ACancelledQuestionLeavesTheDocumentOpenAndSaysNothing` (`test_appfw`) |
 | T14 | work acting on the document is answered before the question, and work that started while the question was open refuses the close | `DocumentCloseTest.TheGateIsAskedBeforeTheQuestion`, `DocumentCloseTest.AWorkStartedWhileTheQuestionWasOpenRefusesTheClose` (`test_appfw`) |
 | T15 | a robot document's question decides save / discard / cancel, and a failed write keeps the document open | `RobotStudioTest.ACancelledCloseQuestionLeavesTheDirtyDocumentOpen`, `RobotStudioTest.ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting`, `RobotStudioTest.TheSaveAnswerIsTheWritesOwnOutcome` (`test_gui`) |
 | T16 | a close delivered from inside the question's event loop ends the document, and the outer request answers `NotOpen` instead of using what it resolved before | `DocumentCloseTest.ADocumentClosedWhileTheQuestionWasOpenAnswersNotOpen` (`test_appfw`) |
 | T17 | a window gate may refuse with a sentence (which is presented) or cancel silently (which presents nothing) | `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason`, `GuiTest.AWindowCloseGateCanCancelTheCloseSilently` (`test_gui`) |
 | T18 | a quit asks every unsaved document, a cancel leaves the application open, and work acting on a document refuses the quit before the content question | `RobotStudioTest.AQuitAsksEveryDocumentThatCannotCloseSilently`, `RobotStudioTest.ACancelledQuitQuestionKeepsTheApplicationOpen`, `RobotStudioTest.AQuitRefusesWhileACommandActsOnADocument` (`test_gui`) |
+| T19 | every close rule answers the one type: a gate may refuse silently, and a question that states a reason carries it in the outcome | `DocumentCloseTest.AGateMayRefuseSilently`, `DocumentCloseTest.AQuestionThatStatesAReasonCarriesIt` (`test_appfw`) |
 
 ## 9. Status and Evolution
 
@@ -723,18 +728,23 @@ application's close question with its revalidation. The residual gaps are behavi
   `closed()` is unaffected, while a caller that read `refusal() == None` as "closed" must use `closed()`.
 - `setCloseQuestion()`, `CloseQuestion` and `CloseRefusal::Question` append to the same vocabulary. They are host-level
   additions - no plugin entry point changes - so the plugin ABI stays 27u; a host that installed only a gate keeps
-  compiling and keeps today's behaviour (a refused `canClose()` is the whole answer). `suggestedFileName()` joins
-  `fileSource()` / `fileSourcePath()` in `Document.hpp` so a save-as suggestion has one implementation.
-- `gui::Window::setCloseGate()` now takes a `CloseAnswer` (`allow()` / `refuse(reason)` / `cancel()`) instead of a
-  `String`: a gate that returned a reason returns `CloseAnswer::refuse(reason)`, and a product that must cancel
-  silently returns `CloseAnswer::cancel()` instead of inventing a sentence. It is a deliberate source break with one
-  consumer in the tree; no plugin entry point changes, so the plugin ABI stays 27u.
+  compiling after the type change below (a gate returns `CloseAnswer::refuse(sentence)`).
+  `suggestedFileName()` joins `fileSource()` / `fileSourcePath()` in `Document.hpp` so a save-as suggestion has one
+  implementation.
+- EVERY close rule answers `CloseAnswer` (`CloseAnswer.hpp`), so `CloseGate` is
+  `CloseAnswer(const Document*)` and `CloseQuestion` is `CloseAnswer(Document&)`, where a `String` gate used to spell
+  "empty = allowed" and a `bool` question could not state a reason. A gate that returned a sentence returns
+  `CloseAnswer::refuse(sentence)`; a rule that has nothing to say returns `CloseAnswer::cancel()`, which is what the
+  window gate does for a cancelled quit instead of the product inventing a sentence. Deliberate source breaks with the
+  gate's one consumer in the tree; no plugin entry point changes, so the plugin ABI stays 27u.
 
 ## 10. References
 
 ### 10.1 Code
 
-- `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp` - the close gate and `close()` contract.
+- `src/fw/appfw/sdk/vine/appfw/CloseAnswer.hpp` - the three answers every close rule gives (allowed / refused with a
+  sentence / cancelled), shared by the document's two rules and the window gate.
+- `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp` - the close gate, the close question and `close()`'s contract.
 - `src/fw/appfw/src/DocumentManager.cpp` - the open set, the ids it issues and the two close paths.
 - `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp` - `isTargetBusy()`, the drain and its bound.
 - `src/fw/appfw/sdk/vine/appfw/Application.hpp` - `exit()` and `shutdown()`.

@@ -1,5 +1,6 @@
 #include "CloseQuestion.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -41,22 +42,6 @@ QWidget* dialogOwner()
 }
 
 /**
- * @brief Shows a one-button warning with the product's words.
- *
- * @details
- * - ONE DIALOG DIALECT: the close question needs custom buttons, so it is built with Qt; its two failure boxes follow the
- *   same shape instead of mixing the framework's presets with a QMessageBox (`G6`).
- *
- * @param text What went wrong, in the product's words.
- */
-void warn(const QString& text)
-{
-    QMessageBox box(QMessageBox::Warning, productText(vn::appfw::translate(u8"robotstudio", u8"Could not save")), text,
-                    QMessageBox::Ok, dialogOwner());
-    box.exec();
-}
-
-/**
  * @brief Reports whether there is a person to ask at all.
  *
  * @details
@@ -74,18 +59,20 @@ bool canAsk()
 }
 
 /**
- * @brief Tells the user why a save made them stay in the document.
+ * @brief The answer for a write that did not happen: the document stays open and the sentence says why.
  *
  * @details
- * - A failed write is the document type's own sentence, which it logged already (`Document::save()`); this box states
- *   the consequence the user sees - the close did not happen - so a dismissed dialog is not the only trace.
+ * - The sentence is the ANSWER, not a second dialog: the framework presents every refusing rule's sentence through
+ *   `UserIO` (`F2`), so the document close and the quit show one line, not two different presentations.
  *
  * @param document The document that could not be written.
+ * @return A refusal whose sentence the framework presents.
  */
-void reportSaveFailed(const vn::appfw::Document& document)
+vn::appfw::CloseAnswer refuseSave(const vn::appfw::Document& document)
 {
-    warn(productText(vn::appfw::translate(u8"robotstudio", u8"\"%1\" could not be saved, so it stays open."))
-           .arg(productText(document.title())));
+    const QString sentence = productText(vn::appfw::translate(u8"robotstudio", u8"\"%1\" could not be saved, so it stays open."))
+                               .arg(productText(document.title()));
+    return vn::appfw::CloseAnswer::refuse(commandText(sentence));
 }
 
 /**
@@ -98,14 +85,14 @@ void reportSaveFailed(const vn::appfw::Document& document)
  *   the shell's save-as command build the same question from the same answer (`G1`, `G6`).
  *
  * @param document The document to write.
- * @return true when the chosen file now holds the document.
+ * @return The write's answer: allowed, refused with its sentence, or cancelled when the user named no file.
  */
-bool saveNewDocument(vn::appfw::Document& document)
+vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
 {
     const std::vector<vn::String> extensions = document.saveExtensions();
     if (extensions.empty()) {
-        warn(productText(vn::appfw::translate(u8"robotstudio", u8"This document cannot be saved to a file.")));
-        return false;
+        return vn::appfw::CloseAnswer::refuse(
+          vn::appfw::translate(u8"robotstudio", u8"This document cannot be saved to a file."));
     }
 
     QString patterns;
@@ -121,31 +108,26 @@ bool saveNewDocument(vn::appfw::Document& document)
       dialogOwner(), productText(vn::appfw::translate(u8"robotstudio", u8"Save the document as")),
       QString::fromUtf8(reinterpret_cast<const char*>(suggested_text.data()), static_cast<int>(suggested_text.size())), patterns);
     if (chosen.isEmpty()) {
-        // No file named is not a failed write: nothing changed, and the close is answered "do not close".
-        return false;
+        // No file named is not a failed write: nothing changed, and nothing has to be said about it.
+        return vn::appfw::CloseAnswer::cancel();
     }
 
     if (document.saveAs(vn::appfw::fileSource(std::filesystem::path(commandText(chosen).as_std_u8str())))) {
-        return true;
+        return vn::appfw::CloseAnswer::allow();
     }
-    reportSaveFailed(document);
-    return false;
+    return refuseSave(document);
 }
 
 /**
  * @brief The write half of the question: a source to write back to, or a new file when there is none.
  *
  * @param document The document to write.
- * @return true when the document's content is now kept somewhere a save would read it.
+ * @return The write's answer (see Save in `CloseQuestion.hpp`).
  */
-bool saveDocument(vn::appfw::Document& document)
+vn::appfw::CloseAnswer saveDocument(vn::appfw::Document& document)
 {
     if (document.source().valid()) {
-        if (document.save()) {
-            return true;
-        }
-        reportSaveFailed(document);
-        return false;
+        return document.save() ? vn::appfw::CloseAnswer::allow() : refuseSave(document);
     }
     return saveNewDocument(document);
 }
@@ -198,18 +180,18 @@ CloseQuestion::CloseQuestion(Ask ask, Save save)
   , save_(std::move(save))
 {}
 
-bool CloseQuestion::resolve(vn::appfw::Document& document) const
+vn::appfw::CloseAnswer CloseQuestion::resolve(vn::appfw::Document& document) const
 {
     switch (ask_(document)) {
         case KeepChangesAnswer::Save:
             return save_(document);
         case KeepChangesAnswer::Discard:
             // The user answered the very question `canClose()` raised: the content may go.
-            return true;
+            return vn::appfw::CloseAnswer::allow();
         case KeepChangesAnswer::Cancel:
             break;
     }
-    return false;
+    return vn::appfw::CloseAnswer::cancel();
 }
 
 const CloseQuestion& closeQuestion()
@@ -266,49 +248,73 @@ vn::appfw::Document* documentById(vn::appfw::DocumentManager& documents, const v
     return nullptr;
 }
 
-} // namespace
-
-vn::appfw::gui::CloseAnswer askToQuit(vn::appfw::DocumentManager& documents,
-                                     vn::appfw::CommandManager& commands,
-                                     const CloseQuestion&    question)
+/**
+ * @brief The open documents' ids, taken now.
+ *
+ * @param documents The open documents.
+ * @return One id per open document.
+ */
+std::vector<vn::appfw::DocumentId> openIds(vn::appfw::DocumentManager& documents)
 {
-    // 1. WORK FIRST, as a document close does (`appfw-close-and-quit.md` 2.14): a save offered while a task acts on a
-    //    document promises content that task may still change, and a quit is what destroys the chains.
-    if (vn::String refusal = busySentence(documents, commands); !refusal.empty()) {
-        return vn::appfw::gui::CloseAnswer::refuse(std::move(refusal));
-    }
-
-    // 2. THE UNSAVED CONTENT, one document at a time, with the same question a document close asks. The set is read by
-    //    ID for every document: the question runs a modal, so a document can close while another one is being asked
-    //    about, and a pointer taken before it would be stale.
     std::vector<vn::appfw::DocumentId> ids;
     for (const vn::appfw::Document* document : documents.documents()) {
         if (document != nullptr) {
             ids.push_back(documents.documentId(document));
         }
     }
+    return ids;
+}
 
-    bool asked = false;
-    for (const vn::appfw::DocumentId id : ids) {
-        vn::appfw::Document* document = documentById(documents, id);
-        if (document == nullptr || document->canClose()) {
-            continue;
-        }
-        asked = true;
-        if (!question.resolve(*document)) {
-            // The user answered "do not close": the person who answered knows why nothing happened, so nothing is said.
-            return vn::appfw::gui::CloseAnswer::cancel();
+} // namespace
+
+vn::appfw::CloseAnswer askToQuit(vn::appfw::DocumentManager& documents,
+                                 vn::appfw::CommandManager& commands,
+                                 const CloseQuestion&      question)
+{
+    // 1. WORK FIRST, as a document close does (`appfw-close-and-quit.md` 2.15): a save offered while a task acts on a
+    //    document promises content that task may still change, and a quit is what destroys the chains.
+    if (vn::String refusal = busySentence(documents, commands); !refusal.empty()) {
+        return vn::appfw::CloseAnswer::refuse(std::move(refusal));
+    }
+
+    // 2. THE UNSAVED CONTENT, with the same question a document close asks. A PASS REPEATS UNTIL IT ASKS NOTHING NEW:
+    //    every question runs a modal, so the open set can change while one is open - a document can close (its id
+    //    stops matching and it is skipped) or a new one can be created and left dirty, and a quit that read the set
+    //    once would discard it. Ids are remembered so no document is asked twice and the walk is finite; a person
+    //    answering each dialog is its natural bound, and an unattended host cancels at the first one.
+    std::vector<vn::appfw::DocumentId> asked;
+    bool                               any_asked = false;
+    for (bool progressed = true; progressed;) {
+        progressed = false;
+        for (const vn::appfw::DocumentId id : openIds(documents)) {
+            if (std::ranges::find(asked, id) != asked.end()) {
+                continue;
+            }
+            vn::appfw::Document* document = documentById(documents, id);
+            if (document == nullptr || document->canClose()) {
+                continue;
+            }
+            asked.push_back(id);
+            any_asked  = true;
+            progressed = true;
+
+            const vn::appfw::CloseAnswer answer = question.resolve(*document);
+            if (!answer.allowed) {
+                // A "do not close" carries nothing to say; a write that failed carries its own sentence. Either way the
+                // answer is passed on unchanged, so the framework presents exactly what the question decided.
+                return answer;
+            }
         }
     }
 
     // 3. WORK AGAIN once a question ran, for the reason a document close re-asks its gate: a dialog leaves the event
     //    loop live, a chain can start acting on a document while the user answers, and quitting destroys the chains.
-    if (asked) {
+    if (any_asked) {
         if (vn::String refusal = busySentence(documents, commands); !refusal.empty()) {
-            return vn::appfw::gui::CloseAnswer::refuse(std::move(refusal));
+            return vn::appfw::CloseAnswer::refuse(std::move(refusal));
         }
     }
-    return vn::appfw::gui::CloseAnswer::allow();
+    return vn::appfw::CloseAnswer::allow();
 }
 
 } // namespace robotstudio

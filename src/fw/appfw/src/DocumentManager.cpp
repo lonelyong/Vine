@@ -504,35 +504,38 @@ CloseResult DocumentManager::close(DocumentId id)
     // committed a change yet - a content-defined canClose() would say "yes". Its answer is only true for the INSTANT it
     // is given, which is why the same probe answers both asks below: once before the document is asked whether it may
     // close, and once after a close question that may have run an event loop.
-    const auto gate_refusal = [&]() -> std::optional<String> {
+    const auto gate_refusal = [&]() -> std::optional<CloseAnswer> {
         if (!d->close_gate) {
             return std::nullopt;
         }
-        String refusal = d->close_gate(document);
-        if (refusal.empty()) {
+        CloseAnswer answer = d->close_gate(document);
+        if (answer.allowed) {
             return std::nullopt;
         }
-        VN_LOGW("document '{}' was not closed: {}", toUtf8View(document->title()), toUtf8View(refusal));
-        return refusal;
+        if (!answer.reason.empty()) {
+            VN_LOGW("document '{}' was not closed: {}", toUtf8View(document->title()), toUtf8View(answer.reason));
+        }
+        return answer;
     };
 
-    if (std::optional<String> refused = gate_refusal(); refused.has_value()) {
-        return CloseResult(false, CloseRefusal::Gate, std::move(*refused));
+    if (std::optional<CloseAnswer> refused = gate_refusal(); refused.has_value()) {
+        return CloseResult(false, CloseRefusal::Gate, std::move(refused->reason));
     }
     if (!document->canClose()) {
         // The document's own rule refused. With no question that refusal is the whole answer (a headless host cannot
-        // ask). With one, the application may settle it - save the document, or let the user discard it - and a true
-        // answer allows the close past the rule it was asked to settle. The gate was asked first on purpose: a save
+        // ask). With one, the application may settle it - save the document, or let the user discard it - and an allow
+        // answer lets the close past the rule it was asked to settle. The gate was asked first on purpose: a save
         // asked while a task is running would write content that task may still change.
         if (!d->close_question) {
             // Refused: the open set and the selection are untouched, so the caller can save and try again. No sentence:
             // the judgement is the document type's own product knowledge, not a sentence this manager invents for it.
             return CloseResult(false, CloseRefusal::Document, String{});
         }
-        if (!d->close_question(*document)) {
-            // The party that asked for the close answered "no" (the user cancelled), so nothing has to be explained
-            // back to them and nothing is said.
-            return CloseResult(false, CloseRefusal::Question, String{});
+        CloseAnswer answer = d->close_question(*document);
+        if (!answer.allowed) {
+            // The answer's own sentence travels: a question that could not settle the refusal (a write that failed)
+            // says why, and a "do not close" carries none - the person who answered needs no explanation.
+            return CloseResult(false, CloseRefusal::Question, std::move(answer.reason));
         }
 
         // THE QUESTION YIELDS: it may run a modal on this thread, so the event loop is live for as long as the answer
@@ -547,8 +550,8 @@ CloseResult DocumentManager::close(DocumentId id)
 
         // The gate's earlier answer is stale by construction, so it is asked again before the document leaves the set:
         // a close must never destroy what a live chain now holds (`P16`).
-        if (std::optional<String> refused = gate_refusal(); refused.has_value()) {
-            return CloseResult(false, CloseRefusal::Gate, std::move(*refused));
+        if (std::optional<CloseAnswer> refused = gate_refusal(); refused.has_value()) {
+            return CloseResult(false, CloseRefusal::Gate, std::move(refused->reason));
         }
     }
 

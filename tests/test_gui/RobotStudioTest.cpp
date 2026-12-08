@@ -1031,7 +1031,7 @@ TEST(RobotStudioTest, ACancelledCloseQuestionLeavesTheDirtyDocumentOpen)
                    [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Cancel; },
                    [&writes](vn::appfw::Document&) {
                        ++writes;
-                       return true;
+                       return vn::appfw::CloseAnswer::allow();
                    }}};
 
     // The refusal that reached the question is the document's own (it is dirty), so the answer decides, and a cancel
@@ -1060,7 +1060,7 @@ TEST(RobotStudioTest, ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWri
                    [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Discard; },
                    [&writes](vn::appfw::Document&) {
                        ++writes;
-                       return true;
+                       return vn::appfw::CloseAnswer::allow();
                    }}};
 
     EXPECT_TRUE(documents.close(document).closed());
@@ -1085,12 +1085,16 @@ TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
         const InstalledCloseQuestion question{
           documents, robotstudio::CloseQuestion{
                        [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Save; },
-                       [](vn::appfw::Document& document) { return document.save(); }}};
+                       [](vn::appfw::Document& document) {
+                           return document.save() ? vn::appfw::CloseAnswer::allow()
+                                                  : vn::appfw::CloseAnswer::refuse(vn::String(u8"could not be written"));
+                       }}};
         EXPECT_TRUE(documents.close(saved).closed()) << "the answered save settled the refusal the document raised";
     }
     EXPECT_TRUE(documents.documents().empty());
 
-    // A write that fails is the answer's own outcome: the document stays open with its content and its dirty flag.
+    // A write that fails is the answer's own outcome: the document stays open with its content, its dirty flag, and the
+    // sentence the question stated - presented by the framework like a gate's, not by a second dialog of the product.
     auto* unsaved = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
     ASSERT_NE(nullptr, unsaved);
     unsaved->commitChange();
@@ -1098,10 +1102,11 @@ TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
         const InstalledCloseQuestion failing{
           documents, robotstudio::CloseQuestion{
                        [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Save; },
-                       [](vn::appfw::Document&) { return false; }}};
+                       [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::refuse(vn::String(u8"could not be written")); }}};
         const vn::appfw::CloseResult outcome = documents.close(unsaved);
         EXPECT_FALSE(outcome.closed()) << "a save that did not happen must not let the content go";
         EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question);
+        EXPECT_EQ(outcome.reason(), vn::String(u8"could not be written")) << "the question's sentence travels with the outcome";
         EXPECT_TRUE(unsaved->isDirty());
     }
 }
@@ -1147,8 +1152,8 @@ class QuitProbeCommand : public vn::appfw::Command {
                   s_asked = true;
                   return robotstudio::KeepChangesAnswer::Discard;
               },
-              [](vn::appfw::Document&) { return true; }};
-            const vn::appfw::gui::CloseAnswer answer = robotstudio::askToQuit(*documents, *commands, question);
+              [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }};
+            const vn::appfw::CloseAnswer answer = robotstudio::askToQuit(*documents, *commands, question);
             s_allowed                               = answer.allowed;
             s_reason                                = answer.reason;
         }
@@ -1181,9 +1186,9 @@ TEST(RobotStudioTest, AQuitAsksEveryDocumentThatCannotCloseSilently)
           ++asked;
           return robotstudio::KeepChangesAnswer::Discard;
       },
-      [](vn::appfw::Document&) { return true; }};
+      [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }};
 
-    const vn::appfw::gui::CloseAnswer answer = robotstudio::askToQuit(documents, commands, question);
+    const vn::appfw::CloseAnswer answer = robotstudio::askToQuit(documents, commands, question);
     EXPECT_TRUE(answer.allowed);
     EXPECT_TRUE(answer.reason.empty()) << "an allowed close has nothing to present";
     EXPECT_EQ(asked, 2) << "one question per unsaved document, and none for the clean one";
@@ -1208,13 +1213,43 @@ TEST(RobotStudioTest, ACancelledQuitQuestionKeepsTheApplicationOpen)
           ++asked;
           return robotstudio::KeepChangesAnswer::Cancel;
       },
-      [](vn::appfw::Document&) { return true; }};
+      [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }};
 
-    const vn::appfw::gui::CloseAnswer answer = robotstudio::askToQuit(documents, commands, question);
+    const vn::appfw::CloseAnswer answer = robotstudio::askToQuit(documents, commands, question);
     EXPECT_FALSE(answer.allowed) << "the application stays open";
     EXPECT_TRUE(answer.reason.empty()) << "the user cancelled: nothing has to be explained back to them";
     EXPECT_EQ(asked, 1) << "the first cancel stops the walk, so the second document is not asked";
     EXPECT_EQ(2u, documents.documents().size()) << "and nothing was written or closed";
+}
+
+TEST(RobotStudioTest, AQuitAsksAboutADocumentCreatedWhileAQuestionWasOpen)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+
+    auto* first = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, first);
+    first->commitChange();
+
+    int asked = 0;
+    const robotstudio::CloseQuestion question{
+      // The question stands for the modal it runs: while it is open the event loop is live, so a command can open
+      // another document and edit it. A quit that read the open set once would discard that one without asking.
+      [&documents, &asked](const vn::appfw::Document&) {
+          ++asked;
+          if (asked == 1) {
+              auto* second = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+              EXPECT_NE(nullptr, second);
+              second->commitChange();
+          }
+          return robotstudio::KeepChangesAnswer::Discard;
+      },
+      [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }};
+
+    const vn::appfw::CloseAnswer answer = robotstudio::askToQuit(documents, commands, question);
+    EXPECT_TRUE(answer.allowed);
+    EXPECT_EQ(asked, 2) << "the document created while the first question was open is asked before the quit";
 }
 
 TEST(RobotStudioTest, AQuitRefusesWhileACommandActsOnADocument)
@@ -1230,7 +1265,7 @@ TEST(RobotStudioTest, AQuitRefusesWhileACommandActsOnADocument)
     const InstalledCloseQuestion cleanup{
       *documents, robotstudio::CloseQuestion{
                     [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Discard; },
-                    [](vn::appfw::Document&) { return true; }}};
+                    [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }}};
 
     for (vn::appfw::Document* open : documents->documents()) {
         ASSERT_TRUE(documents->close(open).closed());

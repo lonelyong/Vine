@@ -162,12 +162,17 @@
 - A deferred step is CONTAINED (an exception is logged, not propagated) and runs whatever the run's outcome was; it is
   NOT ordered against the target's lifetime - a `Document*` captured there may already be closed, and `close()` then
   answers `None`. A stable identity across a close is backlog `T8` (`../backlog/appfw-close-and-quit.md`).
+- **ONE answer type for every close rule** (2026-12-08, `CloseAnswer.hpp`): `CloseAnswer` = `allow()` / `refuse(reason)`
+  / `cancel()`. `DocumentManager::CloseGate` is `CloseAnswer(const Document*)`, `CloseQuestion` is
+  `CloseAnswer(Document&)`, `Window::CloseGate` is `CloseAnswer()`. No more "empty String = allowed" and no more
+  `bool` question: a rule that has nothing to say returns `cancel()`, and a rule's sentence travels in
+  `CloseResult::reason()` regardless of WHICH rule refused (`presentCloseRefusal` presents any of them; a cancelled
+  question prints nothing).
 - **The close path asks three rules, in this order** (2026-12-08): the gate (other work), `canClose()` (the document's
-  own answer), and - only when that refused - the application's close question `setCloseQuestion()`
-  (`bool(Document&)`; it MAY save). `false` = `CloseRefusal::Question`, silent. The framework chooses no dialog; a
-  product installs the question (`robotstudio.md` `F28`), a headless host leaves it unset and keeps the silent
-  `Document` refusal.
-- **A question yields, so the gate is asked AGAIN after it returned true** (`2.14`, `P16`): a modal leaves the event
+  own answer), and - only when that refused - the application's close question `setCloseQuestion()` (it MAY save).
+  The framework chooses no dialog; a product installs the question (`robotstudio.md` `F28`), a headless host leaves it
+  unset and keeps the silent `Document` refusal.
+- **A question yields, so the gate is asked AGAIN after an allowed answer** (`2.14`, `P16`): a modal leaves the event
   loop live, a chain can start acting on the document while the user answers, and closing on the earlier answer would
   destroy what that chain holds. A gate sees up to TWO asks per close. `canClose()` is NOT re-asked (the question
   settled exactly its refusal; re-asking could loop on "discard"). The document is also RE-RESOLVED by id at that
@@ -176,12 +181,11 @@
   caught - that is the named residual cost, and no per-frame work is involved.
 - `suggestedFileName(title, extensions)` sits beside `fileSource()`/`fileSourcePath()` (`Document.hpp`): the name a
   save-as picker starts with, so the shell's save-as command and a product's close question build one suggestion.
-- **窗口手指的是三次回答案，不是 String**（2026-12-08，提交见下）：`gui::Window::setCloseGate` 取
-  `CloseAnswer`（`allow()` / `refuse(reason)` / `cancel()`）。取消不打印任何东西（答的人自己知道），拒绝才把 sentence
-  交给 `UserIO`。第一个消费者是 RobotStudio 的退出提问：`askToQuit()` 按 close 的顺序问——先查每个文档上的
-  `isTargetBusy()`（命名命令），再对每个不能静默关闭的文档问同一个 `CloseQuestion`，问过之后再查一次忙；取消返回
-  `cancel()`。文档在询问期间被关掉 ⇒ 按 id 重读，跳过（`appfw-close-and-quit.md` `2.15`、robotstudio `F29`）。
-  插件在 `unload()` 里把 window gate 与 close question 都清掉（两者都指向模块代码）。
+- **退出提问按同样的顺序，而且会重复扫**（2026-12-08，`2.15`、robotstudio `F29`）：`Window::setCloseGate` 取
+  `CloseAnswer`。`askToQuit()` = 先查每个文档的 `isTargetBusy()`（命名命令）→ 对每个不能静默关闭的文档问同一个
+  `CloseQuestion` → 问过之后再查一次忙。**扫描按“本轮没有新问题”结束**：每次提问都是 modal，期间文档可能被关（id 不再
+  匹配，跳过）或被新建并编辑（下一轮问到），只读一次集合的退出会把它静默丢掉。已问过的 id 记住，不重复问。
+  插件的 `unload()` 把 window gate 与 close question 都清掉（两者都指向模块代码）。
 
 ## Products and plugin deployment (CMake)
 

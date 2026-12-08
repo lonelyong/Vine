@@ -4,7 +4,7 @@
 #include <functional>
 
 #include <vine/String.hpp>
-#include <vine/appfw/gui/Window.hpp>
+#include <vine/appfw/CloseAnswer.hpp>
 
 namespace vn::appfw
 {
@@ -50,8 +50,9 @@ class CloseQuestion {
     /// Asks the user; must not write. Returns what they chose.
     using Ask = std::function<KeepChangesAnswer(const vn::appfw::Document&)>;
 
-    /// Writes the document somewhere a save would keep it; true when it now holds the content.
-    using Save = std::function<bool(vn::appfw::Document&)>;
+    /// Writes the document so a save would keep it, and says what happened: `allow()` = written, `refuse(sentence)` =
+    /// not written and the sentence says why, `cancel()` = the user named no file (nothing changed, nothing to say).
+    using Save = std::function<vn::appfw::CloseAnswer(vn::appfw::Document&)>;
 
     /**
      * @brief Builds one question from its two acts.
@@ -65,14 +66,14 @@ class CloseQuestion {
      * @brief Answers the close question for one document.
      *
      * @details
-     * - Save answers the close with the write's own outcome, so a refused write keeps the document open and reports
-     *   nothing here: the write half reports its own failure.
-     * - Discard allows the close, and Cancel refuses it.
+     * - Save answers with the write's own outcome, so a refused write keeps the document open and says why through the
+     *   framework's one presentation - the product does not draw a second dialog for it (`F2`).
+     * - Discard allows the close and Cancel refuses it silently.
      *
      * @param document The document whose own rule refused the close.
-     * @return true when the close may proceed.
+     * @return The application's answer: allowed, refused with a sentence, or cancelled.
      */
-    [[nodiscard]] bool resolve(vn::appfw::Document& document) const;
+    [[nodiscard]] vn::appfw::CloseAnswer resolve(vn::appfw::Document& document) const;
 
   private:
     Ask  ask_;
@@ -110,8 +111,8 @@ class CloseQuestion {
  * @param question  The question to ask; defaults to this product's wired one.
  * @return Whether the window may close, and what to tell the user when it may not.
  */
-[[nodiscard]] vn::appfw::gui::CloseAnswer askToQuit(vn::appfw::DocumentManager& documents,
-                                                    vn::appfw::CommandManager& commands,
-                                                    const CloseQuestion&    question = closeQuestion());
+[[nodiscard]] vn::appfw::CloseAnswer askToQuit(vn::appfw::DocumentManager& documents,
+                                              vn::appfw::CommandManager& commands,
+                                              const CloseQuestion&      question = closeQuestion());
 
 } // namespace robotstudio

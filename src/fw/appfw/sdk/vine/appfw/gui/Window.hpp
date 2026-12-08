@@ -1,62 +1,14 @@
 ﻿#pragma once
 
 #include <functional>
-#include <utility>
 
 #include <vine/Signal.hpp>
+#include <vine/appfw/CloseAnswer.hpp>
 
 #include "Control.hpp"
 #include "Gui.hpp"
 
 VN_APPFWGUI_NS_BEGIN
-
-/**
- * @brief The answer to one window close request: allowed, refused with a sentence, or cancelled by the user.
- *
- * @details
- * - THREE ANSWERS, NOT TWO: the close may happen; it may be REFUSED with something to tell the user; or the user may
- *   have said "do not close" in the product's own question, which needs no sentence - the person who answered it
- *   knows why nothing happened (`appfw-close-and-quit.md` `F2`, `F8`, the same rule for a document's close).
- * - A `String` could say only the first two, which is why the type grew when the gate gained its first consumer
- *   rather than a product inventing a sentence for a cancel (`4.3`).
- */
-struct VN_APPFW_API CloseAnswer {
-    /// True when the window may close.
-    bool allowed = true;
-    /// What to tell the user when it may not; empty when there is nothing to say (the user cancelled).
-    String reason;
-
-    /**
-     * @brief Allows the close.
-     *
-     * @return The answer that lets the window close.
-     */
-    static CloseAnswer allow()
-    {
-        return {};
-    }
-
-    /**
-     * @brief Refuses the close and states why.
-     *
-     * @param reason What to tell the user; presented through `UserIO`.
-     * @return The answer that keeps the window open.
-     */
-    static CloseAnswer refuse(String reason)
-    {
-        return { false, std::move(reason) };
-    }
-
-    /**
-     * @brief Records that the user answered "do not close".
-     *
-     * @return The answer that keeps the window open and presents nothing.
-     */
-    static CloseAnswer cancel()
-    {
-        return { false, String{} };
-    }
-};
 
 /**
  * @brief Top-level window base class: wraps a native QWidget (top-level

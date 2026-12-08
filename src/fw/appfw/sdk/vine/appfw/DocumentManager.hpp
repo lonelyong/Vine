@@ -11,6 +11,7 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/Type.hpp>
+#include <vine/appfw/CloseAnswer.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/raw_ptr.hpp>
 
@@ -52,8 +53,8 @@ using DocumentId = std::uint64_t;
  * - `Document` is the document's own answer (`canClose()`), which carries no sentence: what refuses and what to say
  *   about it belong to the document type's product.
  * - `Question` is the application's answer: `canClose()` refused, the application installed a close question, and the
- *   answer was "do not close" (the user cancelled). It carries no sentence either: the refusal came from the person
- *   who asked for the close, so there is nothing to explain back to them.
+ *   answer was "do not close". It carries the answer's sentence when the question stated one (a save that failed says
+ *   why) and none when the user cancelled - the person who answered needs no explanation.
  * - `NotOpen` is the manager's answer: it holds no document with the requested id, so no close was attempted and
  *   nothing changed. This is a different outcome from `None`, which means the document did close.
  * - `None` is the only value a successful close reports.
@@ -108,9 +109,10 @@ class VN_APPFW_API CloseResult {
     CloseRefusal refusal() const noexcept;
 
     /**
-     * @brief Returns the close gate's refusal sentence, or an empty string.
+     * @brief Returns the refusing rule's sentence, or an empty string.
      *
-     * @return The gate's sentence; empty for `Document`, `NotOpen` and `None`.
+     * @return The sentence of the rule that refused - the close gate's, or the close question's when it stated one;
+     *         empty for `Document`, `NotOpen`, `None`, and a question the user answered with "do not close".
      */
     const String& reason() const noexcept;
 
@@ -124,14 +126,15 @@ class VN_APPFW_API CloseResult {
  * @brief Presents a close refusal through the current application's `UserIO`, when the outcome carries a sentence.
  *
  * @details
- * - Only a gate refusal carries a sentence, so only that half is shown. A `Document` refusal and `NotOpen` are silent:
- *   the first is the document type's product knowledge, and the second means there is nothing left to close.
+ * - A refusing rule's sentence is shown when it stated one (the close gate always does; a close question does when it
+ *   could not settle the refusal). A `Document` refusal and `NotOpen` are silent, and so is a cancelled question: the
+ *   first two have nothing to say, and the third was answered by the person who asked for the close.
  * - This is the framework's presentation of its own answer, not a dialog: it writes one line through the application's
  *   text channel. A product that wants a modal asks inside its own gate, where the question belongs.
  * - A process with no current application, or one that has no `UserIO`, presents nothing; the outcome is still the
  *   caller's to read.
  *
- * @param result The close outcome to present; only a gate refusal carries a sentence.
+ * @param result The close outcome to present; only a refusal that stated a sentence is written.
  */
 VN_APPFW_API void presentCloseRefusal(const CloseResult& result);
 
@@ -547,8 +550,12 @@ class VN_APPFW_API DocumentManager {
      *    committed a change yet - so the document's own answer would be "clean, may close" and cannot carry that fact;
      * 2. the document's own canClose(), which states whether its content may be dropped silently;
      * 3. the close question the application installed (setCloseQuestion()), asked ONLY when canClose() refused. The
-     *    refused answer is what tells the application there is something to ask about, and a `true` answer allows the
-     *    close because it has settled exactly that refusal (by saving the document, or by the user discarding it).
+     *    refused answer is what tells the application there is something to ask about, and an `allow()` answer lets
+     *    the close proceed because it has settled exactly that refusal (by saving the document, or by the user
+     *    discarding it).
+     *
+     * Every rule answers the one `CloseAnswer` type (`CloseAnswer.hpp`), so there is no second spelling of "may this
+     * be lost?". A rule's sentence travels in `CloseResult::reason()`, and each rule that refused is named.
      *
      * THE GATE IS ASKED AGAIN after the question returned: a question may run a modal, which leaves the event loop
      * live while the user answers, so a chain can start acting on the document meanwhile. The gate's first answer is
@@ -606,16 +613,17 @@ class VN_APPFW_API DocumentManager {
     DocumentId documentId(const Document* document) const;
 
     /**
-     * @brief The rule checked before a document may close: empty = allowed, otherwise the reason it is refused.
+     * @brief The rule checked before a document may close: whether anything OUTSIDE the document forbids its close.
      *
      * @details
      * - The application composes this from the services it owns (`CommandManager::isTargetBusy()`), so every close
      *   caller - the window's tab, the console, a plugin - gets the same answer without knowing who else is using the
      *   document.
-     * - Returning the REASON rather than a bool is what lets the manager log why the close was refused; an unexplained
-     *   "nothing happened" is the failure mode this seam exists to remove.
+     * - It answers `CloseAnswer`, like every close rule: allowed, refused with a sentence, or cancelled. A sentence is
+     *   what lets the user act on the refusal, and an unexplained "nothing happened" is the failure mode this seam
+     *   exists to remove.
      */
-    using CloseGate = std::function<String(const Document*)>;
+    using CloseGate = std::function<CloseAnswer(const Document*)>;
 
     /**
      * @brief Installs the rule asked before a document closes.
@@ -652,13 +660,14 @@ class VN_APPFW_API DocumentManager {
      *   document, and the answer must be true of the content the user was shown.
      * - An empty function means "do not ask": a refused `canClose()` then stays the whole answer, which is what a
      *   headless host and a product with nothing to ask need.
-     * - A `false` answer is reported as `CloseRefusal::Question` and carries no sentence: the answer came from the
-     *   party that asked for the close.
+     * - It answers `CloseAnswer`, like every close rule: `allow()` lets the close proceed (the question settled the
+     *   refusal - it saved the document, or the user discarded it), `cancel()` is the user's "do not close" and
+     *   presents nothing, and `refuse(sentence)` keeps the document open and says why (a save that failed).
      *
      * @param document The document whose own rule refused the close.
-     * @return true to let the close proceed, false to leave the document open.
+     * @return The application's answer.
      */
-    using CloseQuestion = std::function<bool(Document&)>;
+    using CloseQuestion = std::function<CloseAnswer(Document&)>;
 
     /**
      * @brief Installs the application's question, asked when a document's own rule refuses its close.

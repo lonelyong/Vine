@@ -1023,7 +1023,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `GeometryEditForm` | the source (kind, size or file) and placement fields that create one geometry on either page; it states a `GeometrySource` and a `GeometryPlacement`, reads no file and owns no model | plugin-private (`GeometryEditForm.hpp`) |
 | `FactRow` | one read-only caption/value row: create it, show it with a fact (or hide it when the fact is empty), find it by its English caption | plugin-private (`FactRow.hpp`) |
 | `productText` / `commandText` / `jointKindText` / `deviceKindText` | the product's two Qt/`vn::String` spellings and its two label switches - the joint-kind label and the device-kind word the New page and the properties panel share | plugin-private (`ProductText.hpp`) |
-| `CloseQuestion` / `closeQuestion()` / `askToQuit` | the product's answer to a close refusal, and the quit's use of the same question: Save / Discard / Cancel in the product's words, Save writing through `save()` or a save-as; the answer's MEANING is separated from the dialog, so a suite drives every answer without a modal | plugin-private (`CloseQuestion.hpp`) |
+| `CloseQuestion` / `closeQuestion()` / `askToQuit` | the product's answer to a close refusal, and the quit's use of the same question: Save / Discard / Cancel in the product's words, Save writing through `save()` or a save-as; `resolve()` answers the framework's `CloseAnswer` (a failed write states its sentence), and the answer's MEANING is separated from the dialog, so a suite drives every answer without a modal | plugin-private (`CloseQuestion.hpp`) |
 
 ### 4.3 Build contract
 
@@ -1600,10 +1600,10 @@ Batch 44 is landed: a dirty close asks (`2.7`, `F28`, `C10`, `T51`). The family'
 allowed a dirty document with no source to close silently, which stopped being true once every type declares a save
 format (`saveExtensions()`), so a new robot could be lost without a word. The base rule refuses, and the product
 installs the application's close question: `Save` / `Discard` / `Cancel` in the product's words, with a save-as for a
-document that has no source and a "could not be saved" box when the write fails. The framework asks it only after
-its busy gate and its own question about the document; the policy (`CloseQuestion::resolve`) is separate from the
-dialog, so the GUI suite drives all three answers with no modal. The framework re-asks the gate after the question,
-because a modal leaves the event loop live and a chain can start acting on the document while the user answers
+document that has no source and a sentence the framework presents when the write fails. The framework asks it only
+after its busy gate and the document's own rule; the policy (`CloseQuestion::resolve`) is separate from the dialog, so
+the GUI suite drives all three answers with no modal. The framework re-asks the gate after the question, because a
+modal leaves the event loop live and a chain can start acting on the document while the user answers
 (`appfw-close-and-quit.md` `2.14`, `P16`).
 
 Batch 45 is landed: a quit asks too (`2.7`, `F29`, `C37`, `T52`). Closing the window silently discarded every dirty
@@ -1611,8 +1611,11 @@ document, because no product installed the window's close gate. `RobotStudioPlug
 and `askToQuit()` answers in the close's order - work acting on an open document first (naming the command), then the
 same `CloseQuestion` once per document that cannot close silently, then the work again once a question ran - so a save
 is never offered while a task may still change the document, and quitting never destroys a document a chain holds.
-The framework's window gate grew the answer it needed: `CloseAnswer` says allowed / refused-with-a-sentence /
-cancelled-silently, so a cancelled quit presents nothing (`appfw-close-and-quit.md` F5, `2.15`, `4.3`).
+The walk REPEATS until a pass asks nothing new, because every question runs a modal: a document can close (its id
+stops matching and it is skipped) or be created and left dirty while another one is being asked about, and a quit that
+read the set once would discard it. Every close rule now answers the framework's one `CloseAnswer` - allowed /
+refused-with-a-sentence / cancelled - so a cancelled quit presents nothing and a failed save's sentence travels
+(`appfw-close-and-quit.md` F5, `2.15`, `4.3`, `T19`).
 
 ### 9.2 Known Gaps and Backlog
 

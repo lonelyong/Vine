@@ -245,18 +245,18 @@ Application::Application(ApplicationData* data, const AppConfig& config, int arg
     // a chain is acting on one of its documents. Composing them here keeps every close caller - the window's tab, the
     // console, a plugin - from having to know about commands, and it answers before canClose(): a task in progress has
     // not committed a change yet, so the document itself would report "clean, may close" (appfw-command-manager.md 2.8).
-    dptr()->document_manager->setCloseGate([this](const Document* document) -> String {
+    dptr()->document_manager->setCloseGate([this](const Document* document) -> CloseAnswer {
         CommandManager* commands = dptr()->command_manager.get();
         if (commands == nullptr || !commands->isTargetBusy(document)) {
-            return String{};
+            return CloseAnswer::allow();
         }
         // Name the work: a refusal the user cannot act on ("a command") is one step short of the answer the task list
         // already shows. busyCommandName() asks the same chains and the same declaration as isTargetBusy().
         const String command = commands->busyCommandName(document);
         if (!command.empty()) {
-            return formatQt(translate("appfw", "\"%1\" is acting on this document; please wait for it to finish."), command);
+            return CloseAnswer::refuse(formatQt(translate("appfw", "\"%1\" is acting on this document; please wait for it to finish."), command));
         }
-        return translate("appfw", "A command is acting on this document; please wait for it to finish.");
+        return CloseAnswer::refuse(translate("appfw", "A command is acting on this document; please wait for it to finish."));
     });
 
     dptr()->main_dispatcher  = std::make_unique<MainThreadDispatcher>();

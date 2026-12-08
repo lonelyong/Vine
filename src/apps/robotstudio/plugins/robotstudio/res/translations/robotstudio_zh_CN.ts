@@ -192,10 +192,6 @@
         <translation>重新加载</translation>
     </message>
     <message>
-        <source>Could not save</source>
-        <translation>无法保存</translation>
-    </message>
-    <message>
         <source>&quot;%1&quot; could not be saved, so it stays open.</source>
         <translation>“%1”无法保存，因此保持打开。</translation>
     </message>
