@@ -107,6 +107,18 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
   plugin this is, not what a command does - and is out of scope. `scripts/check_icons.py` (CTest `check_icons`) is the
   enforcement point, over every `res/icons/` directory in the tree.
 
+### 2.10 A group with nothing to show is not shown (G1, G11)
+
+- What: `RibbonGroup` follows its own items. It tracks each button's shown state (whatever `CommandRefusalPolicy` the
+  group states, `appfw-command-binding.md` 2.12), hides itself once none is shown, and returns with the first one that
+  comes back. A control added through `addControl()` / `addComboBox()` never hides itself, so a group carrying one
+  stays; a group with no items at all is left alone, because that is its builder's defect and not a document fact.
+- Why: the title band names a subject ("Link", "Object"), and a band whose entries are all gone names a subject that
+  is not on the page. The alternative - every product remembering to hide its own groups - would be a second
+  implementation of one fact, and the first product to forget would ship an empty band.
+- Boundary: `hasShownItems()` is the group's own decision, not `isVisible()`: a group inside a window that is not
+  shown reports its state the same way, which is what lets an offscreen suite pin it.
+
 ## 3. Features
 
 ### 3.1 Feature index

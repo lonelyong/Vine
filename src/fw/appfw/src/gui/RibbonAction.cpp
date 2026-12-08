@@ -61,12 +61,15 @@ RibbonAction::RibbonAction()
         .detach();
 
     // A command action is a view of its command (menu entries and Backstage items included): derive its state here.
+    // `shown` is honoured where the native action controls its row (a menu drops a hidden action); the Backstage builds
+    // its own item widgets, and no Backstage item asks for `CommandRefusalPolicy::Hide` today.
     dptr()->binding.attach(
-        [this](bool enabled, const String& tip, std::optional<bool> checked) {
+        [this](bool shown, bool enabled, const String& tip, std::optional<bool> checked) {
             auto* act = impl<QAction>();
             if (!act) {
                 return;
             }
+            act->setVisible(shown);
             act->setEnabled(enabled);
 
             const QString desired = QString::fromStdU16String(tip.toUtf16());

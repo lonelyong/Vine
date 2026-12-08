@@ -33,6 +33,24 @@ String tooltipText(const String& description, const CommandAvailability& availab
     return description.empty() ? availability.detail : description + u8"\n" + availability.detail;
 }
 
+///
+/// @brief Whether a refusal is a fact the item's current target can never outlive.
+///
+/// @details
+/// - Only these refusals may be hidden: hiding one that a click (or an Open, a selection) can remove would make the
+///   ribbon lose and regain an entry while the user works.
+/// - `WrongDocumentType` is the whole list today. A reason joins it only with a surface that asks for the hiding and a
+///   target whose fact really cannot change (`MissingHostCapability` is the next candidate: a host does not become
+///   graphical while the window lives).
+///
+/// @param reason The availability answer's reason.
+/// @return true when a `Hide` policy may take the item off its surface for this reason.
+///
+bool settledRefusal(CommandAvailabilityReason reason)
+{
+    return reason == CommandAvailabilityReason::WrongDocumentType;
+}
+
 } // namespace
 
 struct CommandBinding::Lifetime {
@@ -77,6 +95,17 @@ void CommandBinding::setCheckedProvider(CheckedProvider provider)
     refresh();
 }
 
+void CommandBinding::setRefusalPolicy(CommandRefusalPolicy policy)
+{
+    if (refusal_policy_ == policy) {
+        return;
+    }
+    refusal_policy_ = policy;
+    // The policy is read while a state is applied, so the current answer has to be applied again to take effect: a
+    // surface that switches to `Hide` while the item already carries a type refusal must not wait for an event.
+    refresh();
+}
+
 void CommandBinding::refresh()
 {
     if (!apply_) {
@@ -102,8 +131,19 @@ void CommandBinding::refresh()
     const CommandAvailabilityContext      context      = makeCommandAvailabilityContext(Application::current(), resolveCommandTarget(MainWindow::current()));
     const CommandAvailability availability = manager->commandAvailability(command_, context);
 
+    // A surface that owns its own state gets nothing written (CommandRefusalPolicy::Ignore).
+    if (refusal_policy_ == CommandRefusalPolicy::Ignore) {
+        return;
+    }
+
+    // Hiding is for a refusal this target cannot outlive: a wrong document type is the one fact a click on the item can
+    // never change, so the entry is absent instead of grey for the document's whole life. Every other refusal can come
+    // back while the user works, and an entry that disappears and returns is worse than a greyed one - so it greys.
+    const bool hidden = refusal_policy_ == CommandRefusalPolicy::Hide && !availability.available
+                        && settledRefusal(availability.reason);
+
     const String description = manager->commandDescription(command_).value_or(String());
-    apply_(availability.available, tooltipFor(tooltipText(description, availability)), checkedNow());
+    apply_(!hidden, availability.available, tooltipFor(tooltipText(description, availability)), checkedNow());
 }
 
 void CommandBinding::subscribeIfNeeded()

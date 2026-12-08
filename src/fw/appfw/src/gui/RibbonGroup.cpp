@@ -2,6 +2,9 @@
 
 #include <QToolButton>
 #include <SARibbon.h>
+#include <algorithm>
+#include <vector>
+
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 #include <vine/appfw/gui/RibbonButton.hpp>
@@ -58,6 +61,14 @@ struct RibbonGroup::Impl : public ControlData {
     bool                    word_wrap   = false;
     RibbonAction*           option_item = nullptr;
     QMetaObject::Connection option_conn; // option-button QAction destruction callback
+    /// The buttons this group added, borrowed: the panel owns their widgets and deletes them on removal.
+    std::vector<RibbonButton*> buttons;
+    /// Controls added by `addControl()` / `addComboBox()`: content that is not a command and never hides itself.
+    int controls = 0;
+    /// How this group's buttons present a refusal; a button added later inherits it (`setRefusalPolicy`).
+    CommandRefusalPolicy refusal_policy = CommandRefusalPolicy::Disable;
+    /// Whether at least one item of this group is on the page.
+    bool shown = true;
 };
 
 RibbonGroup::RibbonGroup()
@@ -105,12 +116,27 @@ void RibbonGroup::addButton(RibbonButton* b)
     auto* pnl = impl<SARibbonPanel>();
     if (w && pnl)
         pnl->addWidget(w, rowProportionFor(b->buttonSize()));
+
+    // The group follows its items: an entry taken off the page (`2.12`) must not leave a titled band with nothing in
+    // it, so the last shown item's departure hides the group and the first one's return brings it back.
+    dptr()->buttons.push_back(b);
+    b->setRefusalPolicy(dptr()->refusal_policy);
+    b->setShownHook([this] { updateShownItems(); });
+    updateShownItems();
 }
 
 void RibbonGroup::removeButton(RibbonButton* b)
 {
     if (!b)
         return;
+
+    const auto found = std::find(dptr()->buttons.begin(), dptr()->buttons.end(), b);
+    if (found != dptr()->buttons.end()) {
+        dptr()->buttons.erase(found);
+        // The widget is released below; the hook must not point back into a group that no longer tracks this button.
+        b->setShownHook({});
+    }
+
     auto* pnl = impl<SARibbonPanel>();
     if (!pnl)
         return;
@@ -135,8 +161,12 @@ void RibbonGroup::addControl(Control* w, RibbonItemSize size)
         return;
     auto  wgt = w->impl<QWidget>();
     auto* pnl = impl<SARibbonPanel>();
-    if (wgt && pnl)
+    if (wgt && pnl) {
         pnl->addWidget(wgt, rowProportionFor(size));
+        // A control is content that never hides itself, so a group carrying one is shown whatever its buttons say.
+        ++dptr()->controls;
+        updateShownItems();
+    }
 }
 
 void RibbonGroup::addComboBox(RibbonComboBox* b, RibbonItemSize size)
@@ -155,6 +185,10 @@ void RibbonGroup::removeControl(Control* w)
     if (!wgt)
         return;
 
+    if (dptr()->controls > 0) {
+        --dptr()->controls;
+    }
+
     auto* action = wgt->findChild<QAction*>(QString(), Qt::FindDirectChildrenOnly);
     if (!action) {
         if (auto* tb = qobject_cast<QToolButton*>(wgt))
@@ -165,6 +199,9 @@ void RibbonGroup::removeControl(Control* w)
 
     wgt->setParent(nullptr);
     wgt->deleteLater();
+
+    // Losing content can leave the group with nothing shown, which is the same fact the buttons report.
+    updateShownItems();
 }
 
 void RibbonGroup::addSeparator()
@@ -172,6 +209,38 @@ void RibbonGroup::addSeparator()
     auto* pnl = impl<SARibbonPanel>();
     if (pnl)
         pnl->addSeparator();
+}
+
+void RibbonGroup::setRefusalPolicy(CommandRefusalPolicy policy)
+{
+    dptr()->refusal_policy = policy;
+    // Existing buttons re-apply their answer; a button added later is told by addButton().
+    for (RibbonButton* button : dptr()->buttons) {
+        button->setRefusalPolicy(policy);
+    }
+    updateShownItems();
+}
+
+bool RibbonGroup::hasShownItems() const
+{
+    return dptr()->shown;
+}
+
+void RibbonGroup::updateShownItems()
+{
+    // An empty group is its builder's defect, not a document-type fact: this rule only takes a group off the page once
+    // it HAS content and none of it is shown.
+    if (dptr()->buttons.empty() && dptr()->controls == 0) {
+        return;
+    }
+
+    bool any = dptr()->controls > 0;
+    for (const RibbonButton* button : dptr()->buttons) {
+        any = any || button->shownByBinding();
+    }
+
+    dptr()->shown = any;
+    setVisible(any);
 }
 
 void RibbonGroup::setLayoutMode(RibbonPanelLayoutMode m)

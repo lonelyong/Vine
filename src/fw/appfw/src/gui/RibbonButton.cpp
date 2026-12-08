@@ -52,6 +52,11 @@ struct RibbonButton::Impl : public ControlData {
     void*          user       = nullptr;
     RibbonItemSize buttonSize = RibbonItemSize::Small;
 
+    /// Whether the binding's last answer leaves the button on its surface.
+    bool shown = true;
+    /// Called by the group that owns the button after its shown state changed.
+    std::function<void()> shown_hook;
+
     /// Keeps the button in step with the command setCommand() names (enabled/tooltip/checked).
     detail::CommandBinding binding;
 
@@ -95,13 +100,20 @@ RibbonButton::RibbonButton()
         })
         .detach();
 
-    // A command button is a view of its command: one place derives enabled/tooltip/checked, shared with RibbonAction.
+    // A command button is a view of its command: one place derives shown/enabled/tooltip/checked, shared with
+    // RibbonAction. `shown` is the binding's answer for this button's `CommandRefusalPolicy` (`appfw-command-binding.md`
+    // 2.12, `robotstudio.md` 2.41): a refusal the document cannot outlive may be hidden, every other one greys.
     dptr()->binding.attach(
-        [this](bool enabled, const String& tip, std::optional<bool> checked) {
+        [this](bool shown, bool enabled, const String& tip, std::optional<bool> checked) {
             auto* btn = impl<SARibbonToolButton>();
             if (!btn) {
                 return;
             }
+
+            const bool shown_changed = dptr()->shown != shown;
+            dptr()->shown            = shown;
+
+            btn->setVisible(shown);
             btn->setEnabled(enabled);
 
             const QString desired = QString::fromStdU16String(tip.toUtf16());
@@ -112,6 +124,11 @@ RibbonButton::RibbonButton()
             if (checked.has_value()) {
                 btn->setCheckable(true);
                 btn->setChecked(*checked);
+            }
+
+            // A group follows its items: hiding the last shown one takes the group's title band with it.
+            if (shown_changed && dptr()->shown_hook) {
+                dptr()->shown_hook();
             }
         },
         [this] { return tooltip(); });
@@ -432,6 +449,21 @@ String RibbonButton::command() const
 void RibbonButton::setCheckedProvider(std::function<bool()> provider)
 {
     dptr()->binding.setCheckedProvider(std::move(provider));
+}
+
+void RibbonButton::setRefusalPolicy(CommandRefusalPolicy policy)
+{
+    dptr()->binding.setRefusalPolicy(policy);
+}
+
+bool RibbonButton::shownByBinding() const
+{
+    return dptr()->shown;
+}
+
+void RibbonButton::setShownHook(std::function<void()> hook)
+{
+    dptr()->shown_hook = std::move(hook);
 }
 
 void RibbonButton::rebuildMenu()

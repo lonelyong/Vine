@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <vine/appfw/Command.hpp>
 #include <vine/raw_ptr.hpp>
 
 #include "Control.hpp"
@@ -94,6 +95,35 @@ class VN_APPFW_API RibbonGroup : public Control {
      */
     void addSeparator();
 
+    /**
+     * @brief States how this group's button entries present a refusal (see `CommandRefusalPolicy`).
+     *
+     * @details
+     * - The group-level spelling of `RibbonButton::setRefusalPolicy()`: a group states its subject once ("the link
+     *   chain", "the workcell's objects") instead of marking each entry, and a button added later inherits the rule.
+     * - `Disable` (the default) greys a refused entry with its reason; `Hide` takes away the entries of a refusal the
+     *   open document cannot outlive, and the group's title band leaves with the last of them (`hasShownItems()`);
+     *   `Ignore` leaves each button as its owner set it.
+     * - The refusal is still the command's own declaration; the group declares no document-type table, so a command
+     *   that learns to accept another type appears again with no edit.
+     *
+     * @param policy How a refusal is presented; `CommandRefusalPolicy::Disable` by default.
+     */
+    void setRefusalPolicy(CommandRefusalPolicy policy);
+
+    /**
+     * @brief Whether the group currently carries at least one shown item.
+     *
+     * @details
+     * - A group that carries nothing shown is hidden, title band included: the band names a subject whose entries are
+     *   not on the page, which is worse than not showing the subject.
+     * - A group with no items at all (no button added, no control) is never hidden by this rule: an empty group is its
+     *   builder's defect, not a document-type fact.
+     *
+     * @return true when at least one button or control of this group is on the page.
+     */
+    bool hasShownItems() const;
+
   public:
     /**
      * @brief Sets the panel layout mode: three rows / two rows / single row.
@@ -164,6 +194,9 @@ class VN_APPFW_API RibbonGroup : public Control {
     raw_ptr<RibbonAction> optionAction() const;
 
   private:
+    /// Recomputes whether any item of this group is shown, and shows/hides the group to match.
+    void updateShownItems();
+
     struct Impl;
     Impl*       dptr();
     const Impl* dptr() const;

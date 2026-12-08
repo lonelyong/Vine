@@ -63,6 +63,18 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
         },
         policy);
 
+    // ONE GROUP NAMES ONE SUBJECT, SO A GROUP THE OPEN DOCUMENT CANNOT USE IS NOT SHOWN (`2.41`): the link verbs act on
+    // a device definition and the two imports on a workcell, and the document's type cannot change while that document
+    // is open. The framework therefore hides an entry whose refusal the open document cannot outlive (never one a click
+    // can remove), and a group's title band leaves with its last shown entry. `Document` binds `reload_document`, which
+    // serves both types, so it keeps the default policy: with no document open it stays and is disabled with the
+    // reason (`R9`).
+    for (auto* group : { link_group, object_group }) {
+        if (group != nullptr) {
+            group->setRefusalPolicy(vn::appfw::CommandRefusalPolicy::Hide);
+        }
+    }
+
     // THE EDITING TAB: what can be done to an open document, and nothing else. Which docks are open is the window's
     // arrangement rather than an edit, so the toggles get a page of their own below (`2.32`, `2.39`).
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();

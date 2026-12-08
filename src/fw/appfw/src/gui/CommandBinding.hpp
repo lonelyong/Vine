@@ -45,7 +45,11 @@ namespace detail
 class CommandBinding {
   public:
     /// Applies the derived state to the native item.
-    using Apply = std::function<void(bool enabled, const String& tooltip, std::optional<bool> checked)>;
+    ///
+    /// `shown` is false only when the owner chose `CommandRefusalPolicy::Hide` and the refusal is one its target cannot
+    /// outlive; `enabled` and the tooltip keep the same meaning for every policy, so a hidden item that comes back is
+    /// correct on arrival.
+    using Apply = std::function<void(bool shown, bool enabled, const String& tooltip, std::optional<bool> checked)>;
 
     /// Reads the tooltip currently on the native item, so a caller-set one can be told apart.
     using ReadTooltip = std::function<String()>;
@@ -100,6 +104,22 @@ class CommandBinding {
     void setCheckedProvider(CheckedProvider provider);
 
     /**
+     * @brief States how this item presents a refusal: greyed, hidden, or not the binding's business.
+     *
+     * @details
+     * - The surface owns this choice (`CommandRefusalPolicy`): a refusal that can never change asks for less room than
+     *   one that can, and only the surface knows what its entry names.
+     * - `Hide` hides only a refusal the current target cannot outlive (`WrongDocumentType` today) - the refusal is read
+     *   from the command's own declaration, not from a table on the item, so a command that accepts another type
+     *   appears again with no edit. Every other refusal keeps greying and keeps its reason in the tooltip.
+     * - `Ignore` makes refresh write nothing at all: the surface keeps whatever state it set itself.
+     * - Changing the policy re-applies the current answer, so the item is correct before the next event.
+     *
+     * @param policy How a refusal is presented; `Disable` (grey with the reason) is the default.
+     */
+    void setRefusalPolicy(CommandRefusalPolicy policy);
+
+    /**
      * @brief Recomputes the state and applies it now; must run on the application thread.
      */
     void refresh();
@@ -119,6 +139,7 @@ class CommandBinding {
     ReadTooltip               read_tooltip_;
     CheckedProvider           checked_provider_;
     String                    last_tooltip_;
+    CommandRefusalPolicy      refusal_policy_{ CommandRefusalPolicy::Disable };
     std::shared_ptr<Lifetime> alive_;
     Connection                commands_changed_;
     Connection                command_executed_;

@@ -45,7 +45,9 @@
 #include "SceneRenderView.hpp"
 #include "WorkcellDocument.hpp"
 #include "commands/AddDeviceCommand.hpp"
+#include "commands/AddLinkCommand.hpp"
 #include "commands/AddRigidObjectCommand.hpp"
+#include "commands/ReloadRoboticsDocumentCommand.hpp"
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
 
@@ -167,11 +169,11 @@ TEST(RobotStudioRibbonTest, TheLinkGroupCreatesAndDoesNotRemove)
     EXPECT_EQ(nullptr, buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Remove link")));
 }
 
-TEST(RobotStudioRibbonTest, ASceneOnlyCommandKeepsItsButtonAndExplainsItselfOnADevice)
+TEST(RobotStudioRibbonTest, ATypeBoundGroupIsHiddenWhileTheOtherDocumentTypeIsOpen)
 {
-    // The buttons follow the CURRENT document (the framework asks the command's declared requirements on every
-    // currentChanged), so the documents have to be the application's manager: a local one fires no event the binding
-    // hears (2.32).
+    // Hiding is derived from the commands' own declarations, so the commands are registered here: an unregistered one
+    // is refused for NotRegistered, which is not a document-type refusal. The documents have to be the application's
+    // manager - a local one fires no event the binding hears (2.32).
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
@@ -180,11 +182,14 @@ TEST(RobotStudioRibbonTest, ASceneOnlyCommandKeepsItsButtonAndExplainsItselfOnAD
 
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    for (const char8_t* name : { u8"add_device", u8"add_rigid_object" }) {
+    for (const char8_t* name : { u8"add_link", u8"add_device", u8"add_rigid_object", u8"reload_document" }) {
         static_cast<void>(commands->unregisterCommand(vn::String(name)));
     }
+    ASSERT_TRUE(commands->registerCommand<robotstudio::AddLinkCommand>(vn::String(u8"add_link")));
     ASSERT_TRUE(commands->registerCommand<robotstudio::AddDeviceCommand>(vn::String(u8"add_device")));
     ASSERT_TRUE(commands->registerCommand<robotstudio::AddRigidObjectCommand>(vn::String(u8"add_rigid_object")));
+    ASSERT_TRUE(
+      commands->registerCommand<robotstudio::ReloadRoboticsDocumentCommand>(vn::String(u8"reload_document")));
 
     auto  wnd   = std::make_unique<guifw::MainWindow>();
     auto* docks = wnd->dockPanelManager();
@@ -195,44 +200,79 @@ TEST(RobotStudioRibbonTest, ASceneOnlyCommandKeepsItsButtonAndExplainsItselfOnAD
 
     auto* tab = installRobotTab(*wnd);
     ASSERT_NE(tab, nullptr);
-    auto* object_group = tab->findGroup(u8"robotstudio.object");
-    ASSERT_NE(object_group, nullptr);
-    QToolButton* import_device = buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import device"));
-    QToolButton* import_rigid  = buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import rigid object"));
-    ASSERT_NE(nullptr, import_device);
-    ASSERT_NE(nullptr, import_rigid);
+    auto* document_group = tab->findGroup(u8"robotstudio.document");
+    auto* link_group     = tab->findGroup(u8"robotstudio.link");
+    auto* object_group   = tab->findGroup(u8"robotstudio.object");
+    ASSERT_NE(nullptr, document_group);
+    ASSERT_NE(nullptr, link_group);
+    ASSERT_NE(nullptr, object_group);
 
-    // A SCENE: assembling the workcell is this document's edit.
-    auto* scene = documents->create(vn::String(robotstudio::WorkcellDocument::kTypeId));
-    ASSERT_NE(nullptr, scene);
-    ASSERT_TRUE(documents->setCurrent(scene));
-    EXPECT_TRUE(import_device->isEnabled());
-    EXPECT_TRUE(import_rigid->isEnabled());
+    // NO DOCUMENT: nothing is refused for its TYPE yet - the commands ask for any document, which the next Open
+    // supplies - so every group is on the page (2.41).
+    EXPECT_TRUE(document_group->hasShownItems());
+    EXPECT_TRUE(link_group->hasShownItems());
+    EXPECT_TRUE(object_group->hasShownItems());
 
-    // A DEVICE: the buttons stay, disabled, and the tooltip says which document type refused them - hiding the group
-    // would leave the user with no answer, and a surface-level type table would be a second answer to the one the
-    // command already declares (2.32, D17).
+    // A DEVICE: the link verbs apply and the workcell's imports cannot, for as long as this document is open - the
+    // Object group leaves the page with its title band instead of greying two buttons that can never wake up.
     auto* device = documents->create(vn::String(robotstudio::DeviceDocument::kTypeId));
     ASSERT_NE(nullptr, device);
     ASSERT_TRUE(documents->setCurrent(device));
-    EXPECT_FALSE(import_device->isEnabled()) << "a scene-only command is not a device command (2.32)";
-    EXPECT_FALSE(import_rigid->isEnabled());
+    EXPECT_TRUE(document_group->hasShownItems()) << "reload serves both document types";
+    EXPECT_TRUE(link_group->hasShownItems());
+    EXPECT_FALSE(object_group->hasShownItems()) << "a group the open document cannot use is not shown (2.41)";
 
-    // What the button does is still stated, and the framework's refusal is appended under it - in the application's
-    // language, naming the type that refused. The description itself contains the word "device", and the sentence is
-    // translated, so the type is looked for in the appended tail only.
-    const std::string description =
-      vn::appfw::translate("robotstudio", "Import a device package as one robot of the scene").as_std_str();
-    const std::string tooltip = import_device->toolTip().toStdString();
-    EXPECT_EQ(0u, tooltip.find(description))
-      << "the description stays, so the button still says what it does: " << tooltip;
-    EXPECT_NE(std::string::npos, tooltip.find("device", description.size()))
-      << "the appended refusal names the document type that refused: " << tooltip;
-
-    // Back to the scene: the same buttons come back on their own, because the state is derived and not stored.
+    // A SCENE: the other way round, by the same rule and with no document-type table on the surface.
+    auto* scene = documents->create(vn::String(robotstudio::WorkcellDocument::kTypeId));
+    ASSERT_NE(nullptr, scene);
     ASSERT_TRUE(documents->setCurrent(scene));
-    EXPECT_TRUE(import_device->isEnabled());
-    EXPECT_TRUE(import_rigid->isEnabled());
+    EXPECT_FALSE(link_group->hasShownItems());
+    EXPECT_TRUE(object_group->hasShownItems());
+
+    // Back to the device: the links return on their own, because the state is derived and not stored.
+    ASSERT_TRUE(documents->setCurrent(device));
+    EXPECT_TRUE(link_group->hasShownItems());
+    EXPECT_FALSE(object_group->hasShownItems());
+}
+
+TEST(RobotStudioRibbonTest, ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplainsItself)
+{
+    auto* documents = vn::appfw::Application::current()->documentManager();
+    ASSERT_NE(nullptr, documents);
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    static_cast<void>(commands->unregisterCommand(vn::String(u8"reload_document")));
+    ASSERT_TRUE(
+      commands->registerCommand<robotstudio::ReloadRoboticsDocumentCommand>(vn::String(u8"reload_document")));
+
+    auto  wnd   = std::make_unique<guifw::MainWindow>();
+    auto* docks = wnd->dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    guifw::DocumentViewRegistry views;
+    ASSERT_TRUE(showDocumentType(*documents, views));
+    guifw::CentralDocumentHost host(*documents, views, *docks);
+
+    auto* tab = installRobotTab(*wnd);
+    ASSERT_NE(tab, nullptr);
+    auto* document_group = tab->findGroup(u8"robotstudio.document");
+    ASSERT_NE(nullptr, document_group);
+    QToolButton* reload = buttonNamed(*document_group, vn::appfw::translate("robotstudio", "Reload"));
+    ASSERT_NE(nullptr, reload);
+
+    // "No document open" is a refusal the next Open removes, so the button stays and is disabled: hiding it would say
+    // the command does not exist for this product, which is not what the refusal says (2.41, R9).
+    EXPECT_TRUE(document_group->hasShownItems()) << "only a document-type refusal takes an entry off the page";
+    EXPECT_FALSE(reload->isEnabled());
+
+    // The reason is the framework's, appended under the command's description. The sentence is translated, so the pin
+    // is that a second line exists rather than what it says.
+    const std::string tooltip = reload->toolTip().toStdString();
+    EXPECT_NE(std::string::npos, tooltip.find('\n'))
+      << "the refusal is appended under the description: " << tooltip;
 }
 
 TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)

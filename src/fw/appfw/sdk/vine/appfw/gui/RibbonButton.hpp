@@ -3,6 +3,8 @@
 #include <functional>
 #include <vector>
 
+#include <vine/appfw/Command.hpp>
+
 #include "Control.hpp"
 #include "Gui.hpp"
 #include "Icon.hpp"
@@ -189,11 +191,37 @@ class VN_APPFW_API RibbonButton : public Control {
      */
     void setCheckedProvider(std::function<bool()> provider);
 
+    /**
+     * @brief States how this button presents a refusal of the bound command: greyed, hidden, or left to its owner.
+     *
+     * @details
+     * - The refusal itself is the command's own declaration (`CommandRequirements::document_types` and the rest); this
+     *   button only says how much room the answer deserves, so a command that learns to accept another document type
+     *   needs no edit here.
+     * - `Disable` (the default) keeps the button greyed with the refusal appended to its tooltip.
+     * - `Hide` takes the button off its surface for a refusal the current target cannot outlive (a wrong document
+     *   type) and keeps it greyed for every refusal a click can remove - see `CommandRefusalPolicy`.
+     * - `Ignore` leaves the button as its owner set it; the owner then owns the divergence from dispatch.
+     * - A button that is not bound to a command is untouched either way: with no command there is nothing to refuse.
+     *
+     * @param policy How a refusal is presented; `CommandRefusalPolicy::Disable` by default.
+     */
+    void setRefusalPolicy(CommandRefusalPolicy policy);
+
   public:
     /// Triggered when the button is clicked.
     Event<RibbonButton, EventArgs> clicked;
 
   private:
+    /// A group follows whether this button is on its surface, so an empty group can hide itself (`RibbonGroup`).
+    friend class RibbonGroup;
+
+    /// Whether the binding's last answer leaves the button shown.
+    bool shownByBinding() const;
+
+    /// Called after every refresh that changed the shown state; `RibbonGroup` installs it.
+    void setShownHook(std::function<void()> hook);
+
     void rebuildMenu();
 
     struct Impl;

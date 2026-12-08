@@ -366,6 +366,27 @@ struct CommandAvailability {
 };
 
 /**
+ * @brief How a command item presents a refusal: greyed with its reason, off the surface, or none of its business.
+ *
+ * @details
+ * - The choice belongs to the surface that shows the command (a ribbon group, a button), because how much room a
+ *   refusal deserves depends on what the entry names: a verb that names an existing row is better greyed than gone,
+ *   while an entry for another document type can never wake up on this page and is better absent.
+ * - `Disable` is the default: the item stays, is greyed, and the refusal is appended under the command's description.
+ * - `Hide` takes the item off its surface, but only for a refusal the current target cannot outlive - today a wrong
+ *   document type. A refusal the next click can remove always greys, because an entry that disappears and returns
+ *   while the user works is worse than a greyed one; a further reason joins the list with the surface that needs it.
+ * - `Ignore` leaves the item exactly as its owner set it: the binding writes nothing, so a surface that paints its own
+ *   state keeps full control - and owns the divergence from what dispatch will answer.
+ */
+enum class CommandRefusalPolicy : std::uint8_t
+{
+    Disable,
+    Hide,
+    Ignore,
+};
+
+/**
  * @brief What an execution acts on: a document, its presentation, or neither.
  *
  * @details

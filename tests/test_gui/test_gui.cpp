@@ -905,6 +905,46 @@ class RibbonStateDocument final : public vn::appfw::Document {
     vn::String type_id_;
 };
 
+// 只接受一种文档类型的命令：隐藏规则读的是命令自己的声明（document_types），条目上不写"命令→类型"的表。
+class TypeBoundCommand final : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"type_bound";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"only one document type";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements requirements;
+        requirements.document_types = { vn::String(kRibbonStateTypeBlind) };
+        return requirements;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(TypeBoundCommand, vn::appfw::Command)
+
 /**
  * @brief 带一块渲染区的用例视图：绑定用例只问“它是不是 `View3D`”，控件本身没有挂进任何控件树。
  */
@@ -1862,6 +1902,105 @@ TEST_F(GuiTest, RibbonItemFollowsTheDynamicAvailability)
 
     cm->unregisterCommand(name);
     DynamicAvailabilityCommand::s_has_target = false;
+}
+
+// 一次拒绝怎么呈现由所在表面说（禁用 / 隐藏 / 不管），而"能不能隐藏"由框架判：文档类型错是这份文档到关闭都不会
+// 变的事实（可以隐藏），其余拒绝下一次点击就能改变（一定灰显，否则条目会在用户干活时忽隐忽现）。两种答案都来自
+// 命令自己的声明，条目上不写表。
+TEST_F(GuiTest, ACommandItemStatesHowARefusalIsPresented)
+{
+    auto* app       = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm        = app->commandManager();
+    auto* documents = app->documentManager();
+    ASSERT_NE(cm, nullptr);
+    ASSERT_NE(documents, nullptr);
+
+    // 共享的管理器里可能留着别的用例的文档：先回到"没有打开文档"，断言才说得清是什么事实造成的。
+    for (auto* open : documents->documents()) {
+        static_cast<void>(documents->close(open));
+    }
+
+    // 共享的管理器不会注销类型：重复登记不是错误。
+    vn::appfw::DocumentTypeRegistration other_type;
+    other_type.type_id = kRibbonStateTypeWithView;
+    other_type.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeWithView); };
+    documents->registerType(other_type);
+
+    vn::appfw::DocumentTypeRegistration bound_type;
+    bound_type.type_id = kRibbonStateTypeBlind;
+    bound_type.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeBlind); };
+    documents->registerType(bound_type);
+
+    const vn::String name(u8"type_bound");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<TypeBoundCommand>(name));
+
+    // 绑定判定看的是窗口解析出的目标：没有 host，当前文档就不在目标里，三种策略都会被算成"缺文档"。
+    auto* docks = wnd->dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    guifw::DocumentViewRegistry views;
+    views.registerView(kRibbonStateTypeWithView,
+                       [](vn::appfw::Document& document) { return new RibbonProbeView(document); });
+    views.registerView(kRibbonStateTypeBlind,
+                       [](vn::appfw::Document& document) { return new RibbonProbeView(document); });
+    guifw::CentralDocumentHost host(*documents, views, *docks);
+
+    // 三个组、各一个条目：同一个命令，三种呈现方式。组的"有没有东西可显示"就是它那一个条目的答案。
+    auto* tab = new guifw::RibbonTab();
+    tab->setId(u8"test.refusal_policy");
+    tab->setTitle(u8"Refusal policy");
+
+    const auto make_group = [tab, name](const char8_t* id, vn::appfw::CommandRefusalPolicy policy) {
+        auto* group = new guifw::RibbonGroup();
+        group->setId(vn::String(id));
+        group->setTitle(vn::String(id));
+        group->setRefusalPolicy(policy);
+
+        auto* button = new guifw::RibbonButton();
+        button->setText(vn::String(id));
+        group->addButton(button);
+        tab->addGroup(group);
+        button->setCommand(name);
+
+        return std::pair{ group, button };
+    };
+
+    const auto [greys, greyed]    = make_group(u8"greys", vn::appfw::CommandRefusalPolicy::Disable);
+    const auto [hides, hidden]    = make_group(u8"hides", vn::appfw::CommandRefusalPolicy::Hide);
+    const auto [ignores, ignored] = make_group(u8"ignores", vn::appfw::CommandRefusalPolicy::Ignore);
+    wnd->ribbonBar()->addTab(tab);
+
+    // 没有文档：三个条目都在（缺文档下一次打开就能改变），隐藏的策略也不能把它拿走。
+    EXPECT_TRUE(greys->hasShownItems());
+    EXPECT_TRUE(hides->hasShownItems()) << "缺文档不是可隐藏的拒绝";
+    EXPECT_TRUE(ignores->hasShownItems());
+    EXPECT_FALSE(greyed->isEnabled());
+    EXPECT_FALSE(hidden->isEnabled()) << "隐藏只决定在不在页上，enabled 仍要正确，回来时才是对的";
+    EXPECT_TRUE(ignored->isEnabled()) << "不管：条目留给它的拥有者";
+
+    // 另一种文档为当前 ⇒ 类型错是这份文档到关闭都不会变的事实。
+    auto* other = documents->create(kRibbonStateTypeWithView);
+    ASSERT_NE(other, nullptr);
+    ASSERT_TRUE(documents->setCurrent(other));
+    EXPECT_TRUE(greys->hasShownItems()) << "默认策略：留下并说明理由";
+    EXPECT_FALSE(hides->hasShownItems()) << "可隐藏的拒绝：条目和组标题一起走";
+    EXPECT_TRUE(ignores->hasShownItems());
+    EXPECT_TRUE(ignored->isEnabled()) << "不管：连类型错也不写";
+
+    // 它声明的类型为当前 ⇒ 不重建地回来，而且是能点的。
+    auto* bound = documents->create(kRibbonStateTypeBlind);
+    ASSERT_NE(bound, nullptr);
+    ASSERT_TRUE(documents->setCurrent(bound));
+    EXPECT_TRUE(hides->hasShownItems());
+    EXPECT_TRUE(hidden->isEnabled());
+
+    // 文档全关 ⇒ 又只剩"缺文档"这一可变拒绝 ⇒ 隐藏的组也回来。
+    ASSERT_TRUE(documents->close(bound).closed());
+    ASSERT_TRUE(documents->close(other).closed());
+    EXPECT_TRUE(hides->hasShownItems());
+
+    cm->unregisterCommand(name);
 }
 
 // 切换当前文档本身就是一次重新求值：currentChanged 是刷新的触发之一，答案按新目标重算（不是缓存的声明，也不是
