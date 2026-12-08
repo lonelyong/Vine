@@ -1,4 +1,4 @@
-// The product's ribbon and Backstage contributions: the Robot tab sits beside the shell's View tab and names the
+// The product's ribbon and Backstage contributions: the Robot tab sits beside the shell's Render page and names the
 // commands the plugin registers, and every entry it builds carries the product's own icon. A command icon is the
 // same kind of thing as the button's label - it says what the command DOES - so a row of blank buttons is a
 // regression this file pins. The palette every icon is drawn in is `scripts/check_icons.py`'s rule, not this
@@ -44,8 +44,8 @@
 #include "RoboticsDocumentTypes.hpp"
 #include "SceneRenderView.hpp"
 #include "WorkcellDocument.hpp"
-#include "commands/AddLinkCommand.hpp"
-#include "commands/RemoveLinkCommand.hpp"
+#include "commands/AddDeviceCommand.hpp"
+#include "commands/AddRigidObjectCommand.hpp"
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
 
@@ -106,8 +106,9 @@ TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
     ASSERT_NE(tab, nullptr);
     EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
     EXPECT_EQ(tab->title(), vn::String(u8"Robot"));
-    ASSERT_EQ(tab->numGroups(), 3)
-      << "Document, Link and Object; the Panels group needs a dock to name, and creation is not a ribbon action";
+    ASSERT_EQ(tab->numGroups(), 2)
+      << "Document and Object; the Panels group needs a dock to name, creation is not a ribbon action, and the link "
+         "verbs belong to the link surfaces (2.40)";
 
     int buttons = 0;
     for (int group = 0; group < tab->numGroups(); ++group) {
@@ -117,7 +118,7 @@ TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
               << "the button '" << button->text().toStdString() << "' states no icon (3.20)";
         }
     }
-    EXPECT_EQ(buttons, 5) << "Reload, Add link, Remove link and the scene's two imports";
+    EXPECT_EQ(buttons, 3) << "Reload and the scene's two imports";
 }
 
 TEST(RobotStudioRibbonTest, TheObjectGroupIsWhereTheSceneIsAssembled)
@@ -153,25 +154,7 @@ TEST(RobotStudioRibbonTest, CreatesAndSavesNothingOnTheRibbon)
     }
 }
 
-TEST(RobotStudioRibbonTest, TheTwoLinkButtonsDoNotShareOneIcon)
-{
-    auto  wnd = std::make_unique<guifw::MainWindow>();
-    auto* tab = installRobotTab(*wnd);
-    ASSERT_NE(tab, nullptr);
-
-    auto* link_group = tab->findGroup(u8"robotstudio.link");
-    ASSERT_NE(link_group, nullptr);
-    const QList<QToolButton*> buttons = buttonsOf(*link_group);
-    ASSERT_EQ(buttons.size(), 2);
-
-    ASSERT_FALSE(buttons[0]->icon().isNull());
-    ASSERT_FALSE(buttons[1]->icon().isNull());
-    // Two commands state two different meanings: one file behind both would make "add" and "remove" one picture,
-    // which is the copy-paste this case exists for.
-    EXPECT_NE(buttons[0]->icon().pixmap(24).toImage(), buttons[1]->icon().pixmap(24).toImage());
-}
-
-TEST(RobotStudioRibbonTest, ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnAScene)
+TEST(RobotStudioRibbonTest, ASceneOnlyCommandKeepsItsButtonAndExplainsItselfOnADevice)
 {
     // The buttons follow the CURRENT document (the framework asks the command's declared requirements on every
     // currentChanged), so the documents have to be the application's manager: a local one fires no event the binding
@@ -184,13 +167,13 @@ TEST(RobotStudioRibbonTest, ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnA
 
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    for (const char8_t* name : { u8"add_link", u8"remove_link" }) {
+    for (const char8_t* name : { u8"add_device", u8"add_rigid_object" }) {
         static_cast<void>(commands->unregisterCommand(vn::String(name)));
     }
-    ASSERT_TRUE(commands->registerCommand<robotstudio::AddLinkCommand>(vn::String(u8"add_link")));
-    ASSERT_TRUE(commands->registerCommand<robotstudio::RemoveLinkCommand>(vn::String(u8"remove_link")));
+    ASSERT_TRUE(commands->registerCommand<robotstudio::AddDeviceCommand>(vn::String(u8"add_device")));
+    ASSERT_TRUE(commands->registerCommand<robotstudio::AddRigidObjectCommand>(vn::String(u8"add_rigid_object")));
 
-    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto  wnd   = std::make_unique<guifw::MainWindow>();
     auto* docks = wnd->dockPanelManager();
     ASSERT_NE(nullptr, docks);
     guifw::DocumentViewRegistry views;
@@ -199,39 +182,44 @@ TEST(RobotStudioRibbonTest, ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnA
 
     auto* tab = installRobotTab(*wnd);
     ASSERT_NE(tab, nullptr);
-    auto* link_group = tab->findGroup(u8"robotstudio.link");
-    ASSERT_NE(link_group, nullptr);
-    QToolButton* add    = buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Add link"));
-    QToolButton* remove = buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Remove link"));
-    ASSERT_NE(nullptr, add);
-    ASSERT_NE(nullptr, remove);
+    auto* object_group = tab->findGroup(u8"robotstudio.object");
+    ASSERT_NE(object_group, nullptr);
+    QToolButton* import_device = buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import device"));
+    QToolButton* import_rigid  = buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import rigid object"));
+    ASSERT_NE(nullptr, import_device);
+    ASSERT_NE(nullptr, import_rigid);
 
-    // A DEVICE: the chain edits are this document's commands.
-    auto* device = documents->create(vn::String(robotstudio::DeviceDocument::kTypeId));
-    ASSERT_NE(nullptr, device);
-    ASSERT_TRUE(documents->setCurrent(device));
-    EXPECT_TRUE(add->isEnabled());
-    EXPECT_TRUE(remove->isEnabled());
-
-    // A SCENE: the buttons stay, disabled, and the tooltip says which document type refused them - hiding the group
-    // would leave the user with no answer, and a surface-level type table would be a second answer to the one the
-    // command already declares (2.32, D17).
+    // A SCENE: assembling the workcell is this document's edit.
     auto* scene = documents->create(vn::String(robotstudio::WorkcellDocument::kTypeId));
     ASSERT_NE(nullptr, scene);
     ASSERT_TRUE(documents->setCurrent(scene));
-    EXPECT_FALSE(add->isEnabled()) << "a device-only command is not a scene command (2.32)";
-    EXPECT_FALSE(remove->isEnabled());
+    EXPECT_TRUE(import_device->isEnabled());
+    EXPECT_TRUE(import_rigid->isEnabled());
 
-    const std::string tooltip = add->toolTip().toStdString();
-    EXPECT_NE(std::string::npos, tooltip.find("scene"))
-      << "the tooltip names the document type the command does not apply to: " << tooltip;
-    EXPECT_NE(std::string::npos, tooltip.find("Append a link to the device definition"))
-      << "the description stays and the reason is appended, so the button still says what it does: " << tooltip;
-
-    // Back to the device: the same buttons come back on their own, because the state is derived and not stored.
+    // A DEVICE: the buttons stay, disabled, and the tooltip says which document type refused them - hiding the group
+    // would leave the user with no answer, and a surface-level type table would be a second answer to the one the
+    // command already declares (2.32, D17).
+    auto* device = documents->create(vn::String(robotstudio::DeviceDocument::kTypeId));
+    ASSERT_NE(nullptr, device);
     ASSERT_TRUE(documents->setCurrent(device));
-    EXPECT_TRUE(add->isEnabled());
-    EXPECT_TRUE(remove->isEnabled());
+    EXPECT_FALSE(import_device->isEnabled()) << "a scene-only command is not a device command (2.32)";
+    EXPECT_FALSE(import_rigid->isEnabled());
+
+    // What the button does is still stated, and the framework's refusal is appended under it - in the application's
+    // language, naming the type that refused. The description itself contains the word "device", and the sentence is
+    // translated, so the type is looked for in the appended tail only.
+    const std::string description =
+      vn::appfw::translate("robotstudio", "Import a device package as one robot of the scene").as_std_str();
+    const std::string tooltip = import_device->toolTip().toStdString();
+    EXPECT_EQ(0u, tooltip.find(description))
+      << "the description stays, so the button still says what it does: " << tooltip;
+    EXPECT_NE(std::string::npos, tooltip.find("device", description.size()))
+      << "the appended refusal names the document type that refused: " << tooltip;
+
+    // Back to the scene: the same buttons come back on their own, because the state is derived and not stored.
+    ASSERT_TRUE(documents->setCurrent(scene));
+    EXPECT_TRUE(import_device->isEnabled());
+    EXPECT_TRUE(import_rigid->isEnabled());
 }
 
 TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
