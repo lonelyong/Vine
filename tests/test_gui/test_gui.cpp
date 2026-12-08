@@ -14069,7 +14069,7 @@ TEST_F(GuiTest, AWindowCloseGateCanRefuseTheCloseAndNamesItsReason)
     int gate_calls = 0;
     window.setCloseGate([&gate_calls] {
         ++gate_calls;
-        return vn::String(u8"the window is busy");
+        return vn::appfw::gui::CloseAnswer::refuse(vn::String(u8"the window is busy"));
     });
 
     EXPECT_FALSE(host.close()) << "a refused close leaves the window open";
@@ -14077,4 +14077,34 @@ TEST_F(GuiTest, AWindowCloseGateCanRefuseTheCloseAndNamesItsReason)
 
     window.setCloseGate({});
     EXPECT_TRUE(host.close()) << "with the gate removed the window closes as it always did";
+}
+
+// A cancelled close is not a refusal: the window stays and nothing is presented, because the person who answered the
+// product's question already knows why nothing happened.
+TEST_F(GuiTest, AWindowCloseGateCanCancelTheCloseSilently)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
+    QWidget host;
+    vn::appfw::gui::Window window(&host, /*owns=*/false);
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
+
+    int gate_calls = 0;
+    window.setCloseGate([&gate_calls] {
+        ++gate_calls;
+        return vn::appfw::gui::CloseAnswer::cancel();
+    });
+
+    EXPECT_FALSE(host.close()) << "a cancelled close leaves the window open";
+    EXPECT_EQ(gate_calls, 1);
+    EXPECT_TRUE(output->toPlainText().isEmpty()) << "a cancel carries no sentence, so none is presented";
+
+    window.setCloseGate({});
+    EXPECT_TRUE(host.close());
+    bindConsole(app, nullptr);
 }

@@ -90,6 +90,20 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
     void installCloseQuestion(vn::appfw::Application& app);
 
     /**
+     * @brief Installs the window's close gate: the same question, asked before the process ends.
+     *
+     * @details
+     * - The window is where a quit is asked (`appfw-close-and-quit.md` F5, 2.15): the last window closing is what ends
+     *   the process, and `askToQuit()` answers in the same order a document close uses - work first, then every
+     *   unsaved document, then work again.
+     * - Installed only where `Widgets` exists, like the document question.
+     *
+     * @param app    The host application.
+     * @param window The current main window.
+     */
+    void installQuitQuestion(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+
+    /**
      * @brief Registers the one 3D view for both document type ids.
      *
      * @param app The host application.

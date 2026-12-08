@@ -232,6 +232,14 @@
         <translation>取消</translation>
     </message>
     <message>
+        <source>A command is still running; wait for it to finish before quitting.</source>
+        <translation>仍有命令在执行；请等它完成后再退出。</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is still running; wait for it to finish before quitting.</source>
+        <translation>“%1”仍在执行；请等它完成后再退出。</translation>
+    </message>
+    <message>
         <source>Save as…</source>
         <translation>另存为…</translation>
     </message>

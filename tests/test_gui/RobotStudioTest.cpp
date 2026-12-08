@@ -1106,6 +1106,163 @@ TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
     }
 }
 
+namespace
+{
+
+/**
+ * @brief Asks the quit question from inside a running command, so the chain acting on the document is what it sees.
+ */
+class QuitProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static bool      s_allowed = true;
+    inline static bool      s_asked   = false;
+    inline static vn::String s_reason;
+
+    vn::String name() const override
+    {
+        return vn::String(u8"robotstudio_quit_probe");
+    }
+
+    vn::String group() const override
+    {
+        return vn::String(u8"Test");
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::NeedsDocument;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        auto* app       = context != nullptr ? context->application() : nullptr;
+        auto* documents = app != nullptr ? app->documentManager() : nullptr;
+        auto* commands  = app != nullptr ? app->commandManager() : nullptr;
+        if (documents != nullptr && commands != nullptr) {
+            // A question that records instead of showing a box: a case must never block on a modal.
+            const robotstudio::CloseQuestion question{
+              [](const vn::appfw::Document&) {
+                  s_asked = true;
+                  return robotstudio::KeepChangesAnswer::Discard;
+              },
+              [](vn::appfw::Document&) { return true; }};
+            const vn::appfw::gui::CloseAnswer answer = robotstudio::askToQuit(*documents, *commands, question);
+            s_allowed                               = answer.allowed;
+            s_reason                                = answer.reason;
+        }
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(QuitProbeCommand, vn::appfw::Command)
+
+} // namespace
+
+TEST(RobotStudioTest, AQuitAsksEveryDocumentThatCannotCloseSilently)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+
+    auto* first = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, first);
+    first->commitChange();
+    auto* second = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, second);
+    second->commitChange();
+    auto* clean = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, clean) << "a document that may close silently is never asked about";
+
+    int asked = 0;
+    const robotstudio::CloseQuestion question{
+      [&asked](const vn::appfw::Document&) {
+          ++asked;
+          return robotstudio::KeepChangesAnswer::Discard;
+      },
+      [](vn::appfw::Document&) { return true; }};
+
+    const vn::appfw::gui::CloseAnswer answer = robotstudio::askToQuit(documents, commands, question);
+    EXPECT_TRUE(answer.allowed);
+    EXPECT_TRUE(answer.reason.empty()) << "an allowed close has nothing to present";
+    EXPECT_EQ(asked, 2) << "one question per unsaved document, and none for the clean one";
+}
+
+TEST(RobotStudioTest, ACancelledQuitQuestionKeepsTheApplicationOpen)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+
+    auto* first = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, first);
+    first->commitChange();
+    auto* second = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, second);
+    second->commitChange();
+
+    int asked = 0;
+    const robotstudio::CloseQuestion question{
+      [&asked](const vn::appfw::Document&) {
+          ++asked;
+          return robotstudio::KeepChangesAnswer::Cancel;
+      },
+      [](vn::appfw::Document&) { return true; }};
+
+    const vn::appfw::gui::CloseAnswer answer = robotstudio::askToQuit(documents, commands, question);
+    EXPECT_FALSE(answer.allowed) << "the application stays open";
+    EXPECT_TRUE(answer.reason.empty()) << "the user cancelled: nothing has to be explained back to them";
+    EXPECT_EQ(asked, 1) << "the first cancel stops the walk, so the second document is not asked";
+    EXPECT_EQ(2u, documents.documents().size()) << "and nothing was written or closed";
+}
+
+TEST(RobotStudioTest, AQuitRefusesWhileACommandActsOnADocument)
+{
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(nullptr, app);
+    auto* documents = app->documentManager();
+    auto* commands  = app->commandManager();
+    ASSERT_NE(nullptr, documents);
+    ASSERT_NE(nullptr, commands);
+
+    // A question that lets a close happen, so this case's cleanup cannot block on a dialog.
+    const InstalledCloseQuestion cleanup{
+      *documents, robotstudio::CloseQuestion{
+                    [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Discard; },
+                    [](vn::appfw::Document&) { return true; }}};
+
+    for (vn::appfw::Document* open : documents->documents()) {
+        ASSERT_TRUE(documents->close(open).closed());
+    }
+    ASSERT_TRUE(registerRobotTypes(*documents));
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents->create(kDeviceType));
+    ASSERT_NE(nullptr, document);
+    document->commitChange();
+
+    ASSERT_TRUE(commands->registerCommand<QuitProbeCommand>(vn::String(u8"robotstudio_quit_probe")));
+    QuitProbeCommand::s_allowed = true;
+    QuitProbeCommand::s_asked   = false;
+    QuitProbeCommand::s_reason.clear();
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    ASSERT_EQ(vn::appfw::CommandStatus::Success,
+              commands->executeCommandAndWait(vn::String(u8"robotstudio_quit_probe"), target).status());
+
+    // The chain that asked declared this document, so the quit is refused BEFORE the user is asked about content: a
+    // save offered now would promise content the command may still change.
+    EXPECT_FALSE(QuitProbeCommand::s_allowed);
+    EXPECT_FALSE(QuitProbeCommand::s_asked) << "work still acting on a document is answered before the content question";
+    EXPECT_NE(vn::String::npos, QuitProbeCommand::s_reason.find(u8"robotstudio_quit_probe"))
+      << "the refusal names the work, so the user knows what to wait for";
+
+    // The case's own question lets it clean up; this manager is the suite's, so a dirty document left open would make
+    // every later case refuse its own cleanup.
+    ASSERT_TRUE(documents->close(document).closed());
+}
+
 TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
 {
     auto* documents = vn::appfw::Application::current()->documentManager();

@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <functional>
+#include <utility>
 
 #include <vine/Signal.hpp>
 
@@ -8,6 +9,54 @@
 #include "Gui.hpp"
 
 VN_APPFWGUI_NS_BEGIN
+
+/**
+ * @brief The answer to one window close request: allowed, refused with a sentence, or cancelled by the user.
+ *
+ * @details
+ * - THREE ANSWERS, NOT TWO: the close may happen; it may be REFUSED with something to tell the user; or the user may
+ *   have said "do not close" in the product's own question, which needs no sentence - the person who answered it
+ *   knows why nothing happened (`appfw-close-and-quit.md` `F2`, `F8`, the same rule for a document's close).
+ * - A `String` could say only the first two, which is why the type grew when the gate gained its first consumer
+ *   rather than a product inventing a sentence for a cancel (`4.3`).
+ */
+struct VN_APPFW_API CloseAnswer {
+    /// True when the window may close.
+    bool allowed = true;
+    /// What to tell the user when it may not; empty when there is nothing to say (the user cancelled).
+    String reason;
+
+    /**
+     * @brief Allows the close.
+     *
+     * @return The answer that lets the window close.
+     */
+    static CloseAnswer allow()
+    {
+        return {};
+    }
+
+    /**
+     * @brief Refuses the close and states why.
+     *
+     * @param reason What to tell the user; presented through `UserIO`.
+     * @return The answer that keeps the window open.
+     */
+    static CloseAnswer refuse(String reason)
+    {
+        return { false, std::move(reason) };
+    }
+
+    /**
+     * @brief Records that the user answered "do not close".
+     *
+     * @return The answer that keeps the window open and presents nothing.
+     */
+    static CloseAnswer cancel()
+    {
+        return { false, String{} };
+    }
+};
 
 /**
  * @brief Top-level window base class: wraps a native QWidget (top-level
@@ -53,20 +102,18 @@ class VN_APPFW_API Window : public Control {
     void close();
 
     /**
-     * @brief The rule asked when this window is about to close: empty = allowed, otherwise the reason it is refused.
+     * @brief The rule asked when this window is about to close.
      *
      * @details
      * - It is asked for EVERY close request - the operating system's decoration, a programmatic close() - so one rule
      *   answers all of them, like DocumentManager's close gate answers every document close.
-     * - Returning the REASON rather than a bool is what lets the framework present it: the window is the party the
-     *   close request reaches, so it shows the sentence through `UserIO` (a console host writes a line).
      * - A window is where a product asks before the PROCESS ends: the last window closing is what quits the
-     *   application, so a product that must not lose unsaved state refuses here, asks its own question and closes
-     *   again. The framework never asks on its own.
+     *   application, so a product that must not lose unsaved state asks here, acts on the answer and answers the
+     *   gate. The framework never asks on its own, and it presents a reason but never invents one.
      * - Asked on the application thread, once per close request; it may show a modal (a click is not a frame). It must
      *   not close the window itself and must be cheap enough for a user's click.
      */
-    using CloseGate = std::function<String()>;
+    using CloseGate = std::function<CloseAnswer()>;
 
     /**
      * @brief Installs the rule asked when this window is about to close.

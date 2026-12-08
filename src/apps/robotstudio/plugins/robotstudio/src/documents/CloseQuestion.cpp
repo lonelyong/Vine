@@ -1,5 +1,6 @@
 #include "CloseQuestion.hpp"
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -13,7 +14,9 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -209,15 +212,103 @@ bool CloseQuestion::resolve(vn::appfw::Document& document) const
     return false;
 }
 
-CloseQuestion makeCloseQuestion()
+const CloseQuestion& closeQuestion()
 {
-    return CloseQuestion{ askInDialog, saveDocument };
+    static const CloseQuestion question{ askInDialog, saveDocument };
+    return question;
 }
 
-bool askToKeepChanges(vn::appfw::Document& document)
+namespace
 {
-    static const CloseQuestion question = makeCloseQuestion();
-    return question.resolve(document);
+
+/**
+ * @brief The sentence for work still acting on one of the open documents, or empty when none is.
+ *
+ * @details
+ * - The product's words, because the framework's close-gate sentence is about closing one document and this one is
+ *   about ending the process; both name the command, which is the fact the task list already shows.
+ *
+ * @param documents The open documents.
+ * @param commands  The command layer, which answers whether a chain acts on one of them.
+ * @return The sentence to present, or an empty string.
+ */
+vn::String busySentence(vn::appfw::DocumentManager& documents, vn::appfw::CommandManager& commands)
+{
+    for (const vn::appfw::Document* document : documents.documents()) {
+        if (document == nullptr || !commands.isTargetBusy(document)) {
+            continue;
+        }
+        const vn::String command = commands.busyCommandName(document);
+        if (command.empty()) {
+            return vn::appfw::translate(u8"robotstudio", u8"A command is still running; wait for it to finish before quitting.");
+        }
+        const QString text = productText(vn::appfw::translate(u8"robotstudio", u8"\"%1\" is still running; wait for it to finish before quitting."))
+                               .arg(productText(command));
+        return commandText(text);
+    }
+    return {};
+}
+
+/**
+ * @brief The open document with this id, or null when it closed while a question was open.
+ *
+ * @param documents The open documents.
+ * @param id        The identity captured before the question ran.
+ * @return The document, or nullptr.
+ */
+vn::appfw::Document* documentById(vn::appfw::DocumentManager& documents, const vn::appfw::DocumentId id)
+{
+    for (vn::appfw::Document* document : documents.documents()) {
+        if (document != nullptr && documents.documentId(document) == id) {
+            return document;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+vn::appfw::gui::CloseAnswer askToQuit(vn::appfw::DocumentManager& documents,
+                                     vn::appfw::CommandManager& commands,
+                                     const CloseQuestion&    question)
+{
+    // 1. WORK FIRST, as a document close does (`appfw-close-and-quit.md` 2.14): a save offered while a task acts on a
+    //    document promises content that task may still change, and a quit is what destroys the chains.
+    if (vn::String refusal = busySentence(documents, commands); !refusal.empty()) {
+        return vn::appfw::gui::CloseAnswer::refuse(std::move(refusal));
+    }
+
+    // 2. THE UNSAVED CONTENT, one document at a time, with the same question a document close asks. The set is read by
+    //    ID for every document: the question runs a modal, so a document can close while another one is being asked
+    //    about, and a pointer taken before it would be stale.
+    std::vector<vn::appfw::DocumentId> ids;
+    for (const vn::appfw::Document* document : documents.documents()) {
+        if (document != nullptr) {
+            ids.push_back(documents.documentId(document));
+        }
+    }
+
+    bool asked = false;
+    for (const vn::appfw::DocumentId id : ids) {
+        vn::appfw::Document* document = documentById(documents, id);
+        if (document == nullptr || document->canClose()) {
+            continue;
+        }
+        asked = true;
+        if (!question.resolve(*document)) {
+            // The user answered "do not close": the person who answered knows why nothing happened, so nothing is said.
+            return vn::appfw::gui::CloseAnswer::cancel();
+        }
+    }
+
+    // 3. WORK AGAIN once a question ran, for the reason a document close re-asks its gate: a dialog leaves the event
+    //    loop live, a chain can start acting on a document while the user answers, and quitting destroys the chains.
+    if (asked) {
+        if (vn::String refusal = busySentence(documents, commands); !refusal.empty()) {
+            return vn::appfw::gui::CloseAnswer::refuse(std::move(refusal));
+        }
+    }
+    return vn::appfw::gui::CloseAnswer::allow();
 }
 
 } // namespace robotstudio

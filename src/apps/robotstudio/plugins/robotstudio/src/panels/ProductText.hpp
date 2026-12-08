@@ -23,14 +23,15 @@ namespace robotstudio
 QString productText(const vn::String& text);
 
 /**
- * @brief The command-argument spelling of a Qt string.
+ * @brief The UTF-8 spelling of a Qt string: a command argument, or a sentence the product hands back to the framework.
  *
  * @details
- * - A form holds what the user typed as a `QString` and a command takes a `vn::String`; this is the ONE conversion
- *   between them, so two forms cannot encode the same text differently (`G6`).
+ * - A form holds what the user typed as a `QString` and a command takes a `vn::String`; a sentence composed with
+ *   `QString::arg` (a catalog `%1` template, as `Qt` spells placeholders) has to come back the same way. This is the ONE
+ *   conversion between the two, so two surfaces cannot encode the same text differently (`G6`).
  *
- * @param text The text a field holds.
- * @return The same text, as the UTF-8 string a command argument carries.
+ * @param text The text a field holds, or a sentence composed in Qt.
+ * @return The same text, as the UTF-8 string the framework takes.
  */
 vn::String commandText(const QString& text);
 

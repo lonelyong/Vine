@@ -4,11 +4,14 @@
 #include <functional>
 
 #include <vine/String.hpp>
+#include <vine/appfw/gui/Window.hpp>
 
 namespace vn::appfw
 {
 
+class CommandManager;
 class Document;
+class DocumentManager;
 
 } // namespace vn::appfw
 
@@ -77,28 +80,38 @@ class CloseQuestion {
 };
 
 /**
- * @brief The question as this product asks it: a modal Save / Discard / Cancel box, then the save it may need.
+ * @brief The one question this product asks, wired to its dialog and its write half.
  *
  * @details
- * - THE PRODUCT OWNS THE DIALOG (`G7`): the framework exposes a seam and never chooses a presentation, so the words,
- *   the buttons and the file picker a save-as needs live here.
- * - A host nobody can answer (a headless run, `--non-interactive`) answers Cancel, because a close must never discard
- *   content by itself (`appfw-close-and-quit.md` 2.12).
+ * - One instance for both entry points - a document's close and the application's quit - so the words, the buttons and
+ *   the save-as are the same wherever the question comes from (`G6`).
+ * - Built on first use and never replaced, so a `std::function` handed out from it stays valid for the process; the
+ *   plugin removes that function from the manager on unload, because the code lives in its module.
  *
- * @return The question, ready to install on a document manager.
+ * @return The question, borrowed.
  */
-[[nodiscard]] CloseQuestion makeCloseQuestion();
+[[nodiscard]] const CloseQuestion& closeQuestion();
 
 /**
- * @brief Answers the close question for one document as the GUI product asks it.
+ * @brief The product's answer to a window close (a quit): may the application end now?
  *
  * @details
- * - The function form `DocumentManager::setCloseQuestion()` takes: a plain function, so the installed callback captures
- *   nothing and cannot outlive what it borrowed.
+ * - THE SAME ORDER AS A DOCUMENT CLOSE (`appfw-close-and-quit.md` `2.14`, `2.15`): work still acting on a document is
+ *   answered first, because a save offered while a task runs promises content that task may still change; then every
+ *   document that cannot close silently asks the question; and the work is checked AGAIN, because those questions run
+ *   modals during which a chain can start - and quitting is what destroys the chains.
+ * - THE OPEN SET IS READ BY ID for every question: the dialog may run an event loop, so a document can close while
+ *   another one is being asked about. An id that stopped matching is a document that is already gone.
+ * - A cancelled question answers `CloseAnswer::cancel()`: the user said "do not quit", and the person who said it needs
+ *   no sentence.
  *
- * @param document The document whose own rule refused the close.
- * @return true when the close may proceed.
+ * @param documents The open documents to ask about.
+ * @param commands  The command layer, which answers whether a chain acts on one of them.
+ * @param question  The question to ask; defaults to this product's wired one.
+ * @return Whether the window may close, and what to tell the user when it may not.
  */
-[[nodiscard]] bool askToKeepChanges(vn::appfw::Document& document);
+[[nodiscard]] vn::appfw::gui::CloseAnswer askToQuit(vn::appfw::DocumentManager& documents,
+                                                    vn::appfw::CommandManager& commands,
+                                                    const CloseQuestion&    question = closeQuestion());
 
 } // namespace robotstudio

@@ -176,6 +176,12 @@
   caught - that is the named residual cost, and no per-frame work is involved.
 - `suggestedFileName(title, extensions)` sits beside `fileSource()`/`fileSourcePath()` (`Document.hpp`): the name a
   save-as picker starts with, so the shell's save-as command and a product's close question build one suggestion.
+- **窗口手指的是三次回答案，不是 String**（2026-12-08，提交见下）：`gui::Window::setCloseGate` 取
+  `CloseAnswer`（`allow()` / `refuse(reason)` / `cancel()`）。取消不打印任何东西（答的人自己知道），拒绝才把 sentence
+  交给 `UserIO`。第一个消费者是 RobotStudio 的退出提问：`askToQuit()` 按 close 的顺序问——先查每个文档上的
+  `isTargetBusy()`（命名命令），再对每个不能静默关闭的文档问同一个 `CloseQuestion`，问过之后再查一次忙；取消返回
+  `cancel()`。文档在询问期间被关掉 ⇒ 按 id 重读，跳过（`appfw-close-and-quit.md` `2.15`、robotstudio `F29`）。
+  插件在 `unload()` 里把 window gate 与 close question 都清掉（两者都指向模块代码）。
 
 ## Products and plugin deployment (CMake)
 

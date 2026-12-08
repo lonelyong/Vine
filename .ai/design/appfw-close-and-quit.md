@@ -87,6 +87,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
   | `shutdown` | the teardown that runs after the loop stopped (`Application::shutdown()`) | quit - shutdown is the consequence, never the request |
   | close gate | the rule asked before a close is allowed | `canClose()` - the document's own answer about its content |
   | close question | the application's answer, asked only when `canClose()` refused and after the gate allowed | the gate - that one reports other work, not a person's choice; a `UserIO` read - this one is synchronous |
+  | quit question | the product's answer asked in the window gate before the process ends | the close question - that one is per document, and the framework asks it |
   | busy | a live chain whose recorded target is that document | `Application::isBusy()` - a wider fact that includes the boot |
   | interaction slot | the one pending user-input read | the foreground command slot - a different resource |
   | drain | request stop on every chain and wait, bounded (`cancelAllAndWait()`) | cancel alone - cancelling without waiting leaves a live frame |
@@ -162,16 +163,17 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 2.7 A quitting product composes its question; the framework does not
 
 - What it is: a product that must ask before quitting installs the window close gate, reads the facts the
-  framework publishes (`documents()` with `isDirty()`, `CommandManager::isTargetBusy()` per document, the task list), asks its own
-  question, performs the chosen action (cancel a task, save a document), and then answers the gate - empty to
-  allow, a reason to refuse.
+  framework publishes (`documents()` with `isDirty()`/`canClose()`, `CommandManager::isTargetBusy()` per document, the
+  task list), asks its own question, performs the chosen action (cancel a task, save a document), and then answers the
+  gate: allowed, refused with a sentence, or cancelled by the user (nothing presented).
 - Why: "wait for it", "cancel it and quit" and "quit anyway" are not framework choices - each is an action on
   product-owned state. An answer type would make the framework perform product actions (`G7`, `G8`).
 - Boundary: meshstudio deliberately does not ask: its documents keep no write-back source, so a dirty document
   may close and the gate stays unset (`meshstudio.md` `N5`). A product with a file-backed document is the
-  consumer that installs the gate. The console REPL already answers this question for dirty documents - `quit` is
-  refused with a reason and `quit!` discards (`app-vntest-cli.md` `F6`) - and that product spelling, not a framework
-  answer type, is the shape a second product copies.
+  consumer that installs the gate - RobotStudio is the first (`robotstudio.md` `F29`), and `2.15` states the order it
+  follows. The console REPL already answers this question for dirty documents - `quit` is refused with a reason and
+  `quit!` discards (`app-vntest-cli.md` `F6`) - and that product spelling, not a framework answer type, is the shape
+  a second product copies.
 
 ### 2.8 Abandonment is bounded, named and warned about
 
@@ -254,6 +256,23 @@ interrupted status, or let the work finish and report its own outcome - while a 
   change that begins AND settles inside the dialog is the answer's own risk (`P16`); a change still being made is
   reported by the second ask, because every content change in this tree is a command.
 
+### 2.15 The quit question follows the close's order and its revalidation
+
+- What it is: a product that installs the window gate asks, in ONE order, the same two facts a document close asks:
+  work still acting on an open document first (refused with a sentence naming the command, before any question), then
+  every document whose own rule refuses a silent close (the same question, once per document), then the work again once
+  a question ran. A cancelled question answers `CloseAnswer::cancel()`, which presents nothing.
+- Why: both acts lose the same state, so a second order would answer one question two ways (`G6`); work first is
+  `2.14`'s reason (a save offered while a task runs promises content that task may still change), and asking again is
+  `2.14`'s reason too - the questions run modals, and quitting is what destroys the chains (`G10`). The open set is
+  read by ID for every question, so a document that closes while another is being asked about is skipped instead of
+  dereferenced (`C17`'s rule, applied to the product's loop).
+- Boundary: the framework does NOT run this sequence - the product composes it inside the gate (`F5`). What the
+  framework owns is the vocabulary (`CloseAnswer` distinguishes allowed / refused / cancelled) and the presentation of a
+  refusal. Work with NO document is not a reason to refuse: the per-document `isTargetBusy()` is the published fact
+  (`2.7`), and the teardown drains the chains; a product that must keep such work states it in its own gate (`N9`).
+  RobotStudio is the first consumer (`robotstudio.md` `F29`), and its suites pin the order (`T18`).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -323,11 +342,13 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 3.1.5 F5 A window close can be refused
 
 - **Behaviour**: `gui::Window::setCloseGate()` installs a rule asked on every close request - the operating system's
-  decoration or `close()` - before the widget acts on it. A non-empty reason ignores the close and is presented through
-  `UserIO`; with no gate the close behaves as it always did. This is where a product asks before the process ends.
-- **Constraints** (`C4`, `C6`, `C7`).
+  decoration or `close()` - before the widget acts on it. It answers one of three things (`CloseAnswer`): allowed;
+  refused with a sentence, which ignores the close and presents the sentence through `UserIO`; or cancelled by the
+  user, which ignores the close and presents nothing. With no gate the close behaves as it always did. This is where a
+  product asks before the process ends, and `2.15` states the order.
+- **Constraints** (`C4`, `C6`, `C7`, `C18`).
 - **Requirements** (`R4`, `R5`).
-- **Acceptance** (`T4`).
+- **Acceptance** (`T4`, `T17`).
 - **Caveats** (`P5`, `P6`).
 
 ### 3.1.6 F6 Quit: request, drain, teardown
@@ -393,8 +414,9 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `close()` | asks the window's gate, then closes | `F5`: a refusal leaves it open and presents the reason |
-| `setCloseGate()` | installs the rule asked when a close is requested; empty removes it | `F5`; the product's quit question lives here |
+| `close()` | asks the window's gate, then closes | `F5`: a refusal leaves it open and presents the reason; a cancel leaves it open silently |
+| `setCloseGate()` | installs the rule asked when a close is requested; empty removes it | `F5`, `2.15`; the product's quit question lives here |
+| `CloseAnswer` | `allowed` / `refuse(reason)` / `cancel()`: the three answers to one close request | `F5`; only a reason is presented |
 
 ### 4.4 `CommandExecutionContext` and `UserIO`
 
@@ -451,6 +473,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | C15 | The three rules are asked in one order: the gate, then `canClose()`, then - only when it refused - the question. A document that may close silently is never questioned. |
 | C16 | The gate is asked AGAIN after a question returned `true`, before the document leaves the set: the manager never closes on an answer that outlived the rule which allowed it. |
 | C17 | After a yield, the document is resolved again by its id: a close delivered from inside the question's event loop can already have ended it, and that request answers `NotOpen` rather than using a stale iterator or pointer. |
+| C18 | The window gate answers allowed, refused-with-a-sentence, or cancelled-silently. The framework presents a reason and never invents one for a cancel. |
 
 ### 5.2 Requirements (R#)
 
@@ -478,6 +501,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | N6 | A signal handler never calls a framework object; it only wakes the application thread. |
 | N7 | A manager never reuses an id; `NotOpen` leaves the open set and the selection untouched. |
 | N8 | A `Question` refusal leaves the open set, the selection and the document exactly as they were, like the gate's and the document's own. |
+| N9 | The quit question covers documents, not work with no document: `isTargetBusy()` is a per-document fact, and the teardown drains a chain that named none. |
 
 ## 6. Caveats and Traps
 
@@ -661,25 +685,26 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T14 | work acting on the document is answered before the question, and work that started while the question was open refuses the close | `DocumentCloseTest.TheGateIsAskedBeforeTheQuestion`, `DocumentCloseTest.AWorkStartedWhileTheQuestionWasOpenRefusesTheClose` (`test_appfw`) |
 | T15 | a robot document's question decides save / discard / cancel, and a failed write keeps the document open | `RobotStudioTest.ACancelledCloseQuestionLeavesTheDirtyDocumentOpen`, `RobotStudioTest.ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting`, `RobotStudioTest.TheSaveAnswerIsTheWritesOwnOutcome` (`test_gui`) |
 | T16 | a close delivered from inside the question's event loop ends the document, and the outer request answers `NotOpen` instead of using what it resolved before | `DocumentCloseTest.ADocumentClosedWhileTheQuestionWasOpenAnswersNotOpen` (`test_appfw`) |
+| T17 | a window gate may refuse with a sentence (which is presented) or cancel silently (which presents nothing) | `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason`, `GuiTest.AWindowCloseGateCanCancelTheCloseSilently` (`test_gui`) |
+| T18 | a quit asks every unsaved document, a cancel leaves the application open, and work acting on a document refuses the quit before the content question | `RobotStudioTest.AQuitAsksEveryDocumentThatCannotCloseSilently`, `RobotStudioTest.ACancelledQuitQuestionKeepsTheApplicationOpen`, `RobotStudioTest.AQuitRefusesWhileACommandActsOnADocument` (`test_gui`) |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
 All eight features are landed and covered: the close gate with its `CloseResult`, the refusal reaching the initiator
-(the tab, the floating window and `close_document`), the post-frame close, the named refusal, the window close gate,
-the teardown, the unattended `QuitPolicy`, and the application's close question with its revalidation. The residual
-gaps are behaviours rather than mechanisms - see 9.2.
+(the tab, the floating window and `close_document`), the post-frame close, the named refusal, the window close gate
+(which has its first consumer, `robotstudio.md` `F29`), the teardown, the unattended `QuitPolicy`, and the
+application's close question with its revalidation. The residual gaps are behaviours rather than mechanisms - see 9.2.
 
 ### 9.2 Known Gaps and Backlog
 
-- The window close gate has no consumer in the tree yet: meshstudio deliberately allows dirty documents to close
-  (`meshstudio.md` `N5`), so the trigger for a product quit question is a file-backed document with a save prompt.
-  The backlog item states which product would install it.
 - A GUI host that is driven without a person still has to call `VisualUserIO::setNonInteractive()` itself; the leaf
   helper lands with the first automated GUI product (`P10`).
 - A command that ignores its stop token can outlive the drain bound; the warning is the only signal, and asserting it
   is a backlog test (`T6`).
+- MeshStudio installs no window gate on purpose: its documents keep no write-back source, so a dirty document may be
+  discarded by a quit (`meshstudio.md` `N5`).
 - Item list and triggers: `../backlog/appfw-close-and-quit.md`.
 
 ### 9.3 Compatibility and Migration
@@ -700,6 +725,10 @@ gaps are behaviours rather than mechanisms - see 9.2.
   additions - no plugin entry point changes - so the plugin ABI stays 27u; a host that installed only a gate keeps
   compiling and keeps today's behaviour (a refused `canClose()` is the whole answer). `suggestedFileName()` joins
   `fileSource()` / `fileSourcePath()` in `Document.hpp` so a save-as suggestion has one implementation.
+- `gui::Window::setCloseGate()` now takes a `CloseAnswer` (`allow()` / `refuse(reason)` / `cancel()`) instead of a
+  `String`: a gate that returned a reason returns `CloseAnswer::refuse(reason)`, and a product that must cancel
+  silently returns `CloseAnswer::cancel()` instead of inventing a sentence. It is a deliberate source break with one
+  consumer in the tree; no plugin entry point changes, so the plugin ABI stays 27u.
 
 ## 10. References
 

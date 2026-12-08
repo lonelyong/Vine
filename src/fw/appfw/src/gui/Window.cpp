@@ -144,17 +144,22 @@ class CloseGateFilter : public QObject {
             return QObject::eventFilter(watched, event);
         }
 
-        const String reason = data_->close_gate();
-        if (reason.empty()) {
+        const CloseAnswer answer = data_->close_gate();
+        if (answer.allowed) {
             return QObject::eventFilter(watched, event);
         }
 
         static_cast<QCloseEvent*>(event)->ignore();
-        // The window is what an operating-system close request reaches, so it is the party that presents the refusal.
+        // The window is what an operating-system close request reaches, so it is the party that presents a refusal.
         // UserIO is the one text channel: a GUI host puts the line in its console panel, a headless host writes it.
+        // A CANCELLED answer carries no reason on purpose - the person who answered the product's question knows why
+        // nothing happened, so nothing is explained back to them.
+        if (answer.reason.empty()) {
+            return true;
+        }
         if (auto* app = vn::appfw::Application::current(); app != nullptr) {
             if (auto* io = app->userIO(); io != nullptr) {
-                io->putString(reason);
+                io->putString(answer.reason);
             }
         }
         return true;

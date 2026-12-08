@@ -21,7 +21,9 @@ write has a visible door again (2.32); batch 42 titled the editing tab `Edit` (`
 edits a device OR a workcell, not the product (2.32); batch 43 grouped the View page's toggles by the subject each
 panel shows - `Document` / `Device` / `Scene` - because a group names its entries' subject (2.26, F23); batch 44 gave
 the product its close question - a dirty document asks save / discard / cancel through the application's seam, after
-the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`))
+the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`); batch 45 asked the
+same question at QUIT - the window's close gate runs work first, then every unsaved document, then work again
+(`2.7`, `F28`, `F29`, `C37`, `T52`))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -131,7 +133,8 @@ flowchart LR
 - **Why**: a save that promises more than the format stores is the defect a user finds after closing. Making "what changed" equal "what a save writes" is one rule read in one place (`G4`), and it follows the formats instead of inventing a policy (`G6`).
 - **Boundary**: dirty and close behaviour are the document's; no command and no panel decides them. The family
   overrides no `canClose()`: a dirty document is refused by the base rule, and that refusal is what asks the product's
-  close question, which turns it into save / discard / cancel (`C10`, `F28`). Undo is not in this round.
+  close question, which turns it into save / discard / cancel (`C10`, `F28`); the same question is asked once per
+  unsaved document when the window closes (`F29`). Undo is not in this round.
 
 ### 2.8 A loaded document keeps the source and nothing else (G1, G4)
 
@@ -662,6 +665,7 @@ flowchart LR
 | F26 | An existing geometry is replaced in place | Selecting a row states its kind, dimensions and placement in the page's form; Replace dispatches `set_collision` / `set_visual` for that row, so it keeps its index and its neighbours, a visual keeps its material, and a form that states what the body holds answers `changed == false`. A kind the table does not hold offers no replacement; a scene instance stays read-only | landed |
 | F27 | A device joins a scene as an instance | `add_device` reads a device package on a worker and installs it through the structure edit, so the cell owns one more object and the state is re-set on the world frame; a taken name is refused with a sentence naming the device. The Edit tab's `Object` group and the structure tree's menu both offer `Import device` beside `Import rigid object` | landed |
 | F28 | A dirty close asks | The product installs the close question: a document the base rule refuses to close silently asks save / discard / cancel in the product's words, and a document with no source saves through a save-as in its own format | landed |
+| F29 | A quit asks too | The window's close gate asks in the close's order - work acting on an open document first, then every unsaved document, then work again - so closing the window cannot discard content or steal work a command still uses | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -936,6 +940,19 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 - **Acceptance**: `T51`.
 - **Caveats**: `N19`.
 
+### 3.30 F29 A quit asks too
+
+- **Behaviour**: `RobotStudioPlugin::installQuitQuestion()` installs the window's close gate (`Window::setCloseGate`) in
+  every host with `Widgets`; `askToQuit()` answers in the close's order: work still acting on an open document first (a
+  refusal naming the command, before any question is asked), then the same `CloseQuestion` once per document that
+  cannot close silently, then the work again once a question ran. A cancelled question leaves the application open and
+  presents nothing. The open set is read by id for every question, because a dialog runs an event loop; a document that
+  closes meanwhile is skipped. The gate is removed in `unload()` together with the document question.
+- **Constraints**: `C37`.
+- **Requirements**: `R30`.
+- **Acceptance**: `T52`.
+- **Caveats**: `N20`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -1006,7 +1023,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `GeometryEditForm` | the source (kind, size or file) and placement fields that create one geometry on either page; it states a `GeometrySource` and a `GeometryPlacement`, reads no file and owns no model | plugin-private (`GeometryEditForm.hpp`) |
 | `FactRow` | one read-only caption/value row: create it, show it with a fact (or hide it when the fact is empty), find it by its English caption | plugin-private (`FactRow.hpp`) |
 | `productText` / `commandText` / `jointKindText` / `deviceKindText` | the product's two Qt/`vn::String` spellings and its two label switches - the joint-kind label and the device-kind word the New page and the properties panel share | plugin-private (`ProductText.hpp`) |
-| `CloseQuestion` / `makeCloseQuestion()` / `askToKeepChanges` | the product's answer to a close refusal: Save / Discard / Cancel in the product's words, Save writing through `save()` or a save-as; the answer's MEANING is separated from the dialog, so a suite drives every answer without a modal | plugin-private (`CloseQuestion.hpp`) |
+| `CloseQuestion` / `closeQuestion()` / `askToQuit` | the product's answer to a close refusal, and the quit's use of the same question: Save / Discard / Cancel in the product's words, Save writing through `save()` or a save-as; the answer's MEANING is separated from the dialog, so a suite drives every answer without a modal | plugin-private (`CloseQuestion.hpp`) |
 
 ### 4.3 Build contract
 
@@ -1060,6 +1077,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | C34 | An existing geometry is replaced by the row a surface lists: the shape and the placement are written into that entry, the body's order and its neighbours are unchanged, a visual keeps its material binding, and a kind `kit::geometryTypes()` does not hold cannot be replaced at all (2.36, 2.37). |
 | C35 | A device joins a workcell through `Workcell::addObject()` like any other scene object, keeps the name its package states, and its frames join the state - so a document installs it through the structure edit, never a content edit (2.19, 2.38). |
 | C36 | The close question is the application's: the product states its words, its buttons and what Save does, while whether a close is safe at all stays the document family's base rule (`C10`). The question never closes the document itself. |
+| C37 | The window's close gate asks in the close's order: work acting on an open document first (with the command named), then every document that cannot close silently, then the work again once a question ran. A cancel leaves the application open and presents nothing. |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -1093,6 +1111,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R27 | `set_collision` / `set_visual` declare both document types and state the create pair's parameters plus the row; the panel's Replace dispatches the row the table shows after the form was filled from it, and a replacement that states what the body holds answers `changed == false` (2.37, `F26`). |
 | R28 | `add_device` is declared for the scene type, reads the package on a worker, resolves `parent` before the read, installs through the structure edit and selects the added device; a taken name, a foreign mount frame and an unreadable package each answer their sentence (2.38, `F27`). |
 | R29 | A dirty document is never discarded silently and never left unclosable: its close asks, offering a save (a save-as when it has no source), a discard and a cancel, and an unattended host refuses rather than discards (`F28`, `appfw-close-and-quit.md` `F8`, `2.12`). |
+| R30 | Closing the window asks the same question for every unsaved document and refuses while a command still acts on one, so neither a quit nor a save can discard or misdescribe work in progress (`F29`, `appfw-close-and-quit.md` `2.15`). |
 
 ### 5.3 Invariants
 
@@ -1117,6 +1136,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | N17 | A stored mesh does not remember the file it came from (2.36), so replacing a mesh states its file again and its placement cannot be changed on its own; the form clears the path field when a mesh row is selected, and moving a stored mesh without re-reading it waits for `RS20`'s trigger (2.37). |
 | N18 | A device in a scene is an INSTANCE: the scene edits rename it, mount it, remove it and edit its bodies through the family (2.33), while its links, joints and materials are its DEFINITION's, which is the `device` document's content - a scene's own surfaces never edit them (2.38). |
 | N19 | The close question runs inside the synchronous close, so its file picker is the product's own modal `QFileDialog` and not the framework's asynchronous `UserIO::getFileAsync` read (which the shell's save-as command keeps using); a host that cannot ask (`isInteractive()` false) answers Cancel, so content is never discarded on the user's behalf (2.9). |
+| N20 | The quit question covers documents, not work that named none: `isTargetBusy()` is a per-document fact, so a command with no document does not refuse a quit - the teardown drains its chain (`appfw-close-and-quit.md` `N9`). |
 
 ## 6. Caveats and Traps
 
@@ -1292,6 +1312,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T49 | The ribbon creates a link but does not remove one: creation has nothing to click yet, while removal names an existing link and stays on the link list's menu and the link information panel | ribbon suite `TheLinkGroupCreatesAndDoesNotRemove` |
 | T50 | A refusal the open document can outlive keeps its entry: with no document, Reload stays on the page, disabled, with the framework's sentence under its description | ribbon suite `ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplainsItself` |
 | T51 | A dirty document's close asks, and the answer decides: cancel keeps it open and dirty, discard closes it without a write, save writes and lets the close happen, and a failed write keeps it open | GUI suite `ACancelledCloseQuestionLeavesTheDirtyDocumentOpen`, `ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting`, `TheSaveAnswerIsTheWritesOwnOutcome` |
+| T52 | A quit asks every unsaved document once and never the clean ones, a cancel keeps the application open, and a command acting on a document refuses the quit before any content question | GUI suite `AQuitAsksEveryDocumentThatCannotCloseSilently`, `ACancelledQuitQuestionKeepsTheApplicationOpen`, `AQuitRefusesWhileACommandActsOnADocument` |
 
 ## 9. Status and Evolution
 
@@ -1584,6 +1605,14 @@ its busy gate and its own question about the document; the policy (`CloseQuestio
 dialog, so the GUI suite drives all three answers with no modal. The framework re-asks the gate after the question,
 because a modal leaves the event loop live and a chain can start acting on the document while the user answers
 (`appfw-close-and-quit.md` `2.14`, `P16`).
+
+Batch 45 is landed: a quit asks too (`2.7`, `F29`, `C37`, `T52`). Closing the window silently discarded every dirty
+document, because no product installed the window's close gate. `RobotStudioPlugin::installQuitQuestion()` now does,
+and `askToQuit()` answers in the close's order - work acting on an open document first (naming the command), then the
+same `CloseQuestion` once per document that cannot close silently, then the work again once a question ran - so a save
+is never offered while a task may still change the document, and quitting never destroys a document a chain holds.
+The framework's window gate grew the answer it needed: `CloseAnswer` says allowed / refused-with-a-sentence /
+cancelled-silently, so a cancelled quit presents nothing (`appfw-close-and-quit.md` F5, `2.15`, `4.3`).
 
 ### 9.2 Known Gaps and Backlog
 

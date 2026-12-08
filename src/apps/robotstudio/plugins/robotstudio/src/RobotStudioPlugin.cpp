@@ -125,14 +125,15 @@ vn::async::Task<void> RobotStudioPlugin::load(vn::appfw::PluginLoadContext* cont
 void RobotStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     static_cast<void>(context);
-    // The installed question names code in this module: an unloaded plugin must leave nothing behind that the manager
-    // could still call (the manager outlives the plugin).
+    // The installed question and the window's quit gate both name code in this module, and the manager and the window
+    // outlive the plugin: an unloaded plugin must leave nothing behind that either could still call.
     if (auto* app = vn::appfw::Application::current(); app != nullptr) {
         if (auto* documents = app->documentManager(); documents != nullptr) {
             documents->setCloseQuestion({});
         }
     }
     if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
+        window->setCloseGate({});
         removeRobotStudioBackstage(*window, backstage_);
     }
     else {
@@ -164,8 +165,21 @@ void RobotStudioPlugin::installCloseQuestion(vn::appfw::Application& app)
     if (documents == nullptr) {
         return;
     }
-    // A plain function, not a closure: it captures nothing, so nothing can be left pointing at state that is gone.
-    documents->setCloseQuestion(&askToKeepChanges);
+    // The one wired question, asked only when a document's own rule refused its close; it captures nothing, so the
+    // manager keeps no state of this module's making (unload clears the callback all the same).
+    documents->setCloseQuestion([](vn::appfw::Document& document) { return closeQuestion().resolve(document); });
+}
+
+void RobotStudioPlugin::installQuitQuestion(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+{
+    auto* documents = app.documentManager();
+    auto* commands  = app.commandManager();
+    if (documents == nullptr || commands == nullptr) {
+        return;
+    }
+    // THE PRODUCT ASKS, THE WINDOW IS THE MOMENT (`appfw-close-and-quit.md` F5, 2.15): the gate is asked for every
+    // close request, and the last window closing is what ends the process.
+    window.setCloseGate([documents, commands] { return askToQuit(*documents, *commands); });
 }
 
 void RobotStudioPlugin::registerView(vn::appfw::Application& app)
@@ -193,6 +207,10 @@ void RobotStudioPlugin::registerView(vn::appfw::Application& app)
 
 void RobotStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
+    // The quit question comes first: it is the one surface that must already be in place when the window is closed,
+    // whatever else failed to install.
+    installQuitQuestion(app, window);
+
     // The panels read the document and the view the ribbon's commands act on, so they are installed beside the tab:
     // every surface here binds a name or reads state, none of them owns content (2.12).
     const PanelGroups panels = installPanels(app, window);
