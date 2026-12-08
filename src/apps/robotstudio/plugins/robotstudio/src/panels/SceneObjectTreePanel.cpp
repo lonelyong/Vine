@@ -331,6 +331,7 @@ void SceneObjectTreePanel::showContextMenu(const QPoint& position)
     const vn::String name = on_object ? found->object->name() : vn::String{};
 
     QMenu menu(tree_);
+    QAction* import_device = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Import device…")));
     QAction* import_object = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Import rigid object…")));
     menu.addSeparator();
     QAction* rename_object = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Rename object…")));
@@ -341,7 +342,10 @@ void SceneObjectTreePanel::showContextMenu(const QPoint& position)
     remove_object->setEnabled(on_object);
 
     QAction* chosen = menu.exec(tree_->viewport()->mapToGlobal(position));
-    if (chosen == import_object) {
+    if (chosen == import_device) {
+        requestImportDevice();
+    }
+    else if (chosen == import_object) {
         requestImportObject();
     }
     else if (chosen == rename_object) {

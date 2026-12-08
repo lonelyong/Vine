@@ -145,6 +145,12 @@ class SceneObjectTreePanel final : public PanelBase {
         runCommandFromUi(u8"add_rigid_object");
     }
 
+    /// The context menu's Import device entry: asks the declared form of `add_device`.
+    void requestImportDevice()
+    {
+        runCommandFromUi(u8"add_device");
+    }
+
     /// The context menu's Rename entry: asks the declared form of `rename_object`.
     void requestRenameObject()
     {

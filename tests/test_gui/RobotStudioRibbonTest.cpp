@@ -105,8 +105,8 @@ TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
     ASSERT_NE(tab, nullptr);
     EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
     EXPECT_EQ(tab->title(), vn::String(u8"Robot"));
-    ASSERT_EQ(tab->numGroups(), 2)
-      << "Document and Link; the Panels group needs a dock to name, and creation is not a ribbon action";
+    ASSERT_EQ(tab->numGroups(), 3)
+      << "Document, Link and Object; the Panels group needs a dock to name, and creation is not a ribbon action";
 
     int buttons = 0;
     for (int group = 0; group < tab->numGroups(); ++group) {
@@ -116,7 +116,21 @@ TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
               << "the button '" << button->text().toStdString() << "' states no icon (3.20)";
         }
     }
-    EXPECT_EQ(buttons, 3) << "Reload, Add link and Remove link";
+    EXPECT_EQ(buttons, 5) << "Reload, Add link, Remove link and the scene's two imports";
+}
+
+TEST(RobotStudioRibbonTest, TheObjectGroupIsWhereTheSceneIsAssembled)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* tab = installRobotTab(*wnd);
+    ASSERT_NE(tab, nullptr);
+
+    // A device and a rigid object are the two things a workcell is assembled from, so both imports sit in one group
+    // rather than one being reachable only from the tree's menu (`2.38`).
+    auto* object_group = tab->findGroup(u8"robotstudio.object");
+    ASSERT_NE(object_group, nullptr);
+    EXPECT_NE(nullptr, buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import device")));
+    EXPECT_NE(nullptr, buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import rigid object")));
 }
 
 TEST(RobotStudioRibbonTest, CreatesAndSavesNothingOnTheRibbon)

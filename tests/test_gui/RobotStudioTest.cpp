@@ -82,6 +82,7 @@
 #include "WorkcellDocument.hpp"
 #include "commands/AddLinkCommand.hpp"
 #include "commands/AddCollisionCommand.hpp"
+#include "commands/AddDeviceCommand.hpp"
 #include "commands/AddVisualCommand.hpp"
 #include "commands/AddMaterialCommand.hpp"
 #include "commands/AddRigidObjectCommand.hpp"
@@ -258,6 +259,7 @@ void registerSceneCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::RenameObjectCommand>(vn::String(u8"rename_object"));
     (void)commands.registerCommand<robotstudio::RemoveObjectCommand>(vn::String(u8"remove_object"));
     (void)commands.registerCommand<robotstudio::MountObjectCommand>(vn::String(u8"mount_object"));
+    (void)commands.registerCommand<robotstudio::AddDeviceCommand>(vn::String(u8"add_device"));
 }
 
 /// Registers the product's material commands on the application's manager: the material panel and the link information
@@ -2485,6 +2487,59 @@ TEST(RobotStudioTest, ImportingAMeshThroughTheCommandAddsOneRigidObject)
     EXPECT_TRUE(document->isDirty());
 
     std::filesystem::remove(mesh_path);
+}
+
+TEST(RobotStudioTest, ImportingADeviceThroughTheCommandAddsOneRobotToTheScene)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto* document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerSceneCommands(*commands);
+
+    const std::filesystem::path asset =
+      std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    ASSERT_TRUE(std::filesystem::exists(asset));
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    target.view     = view;
+
+    // The read hops to a worker, so the task is driven by the dispatcher's pump.
+    const auto imported = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
+      vn::String(u8"add_device"),
+      vn::appfw::CommandArguments::fromValues(
+        { { vn::String(u8"input"), vn::appfw::CommandValue(vn::String::fromLocal8Bit(asset.string().c_str())) },
+          { vn::String(u8"parent"), vn::appfw::CommandValue(vn::String(u8"part")) } }),
+      target));
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, imported.status()) << imported.message().as_std_str();
+
+    // The cell held one part; the device is its second object, mounted on the part and selected by the import.
+    ASSERT_EQ(2u, document->workcell()->objects().size());
+    const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(view->selectedObject());
+    ASSERT_NE(nullptr, device) << "the import selects the device it added";
+    EXPECT_EQ(document->workcell()->findObject(device->name()), device);
+    EXPECT_EQ(document->workcell()->findObject(vn::String(u8"part")), device->parentObject());
+    EXPECT_FALSE(device->links().empty()) << "the definition the package states came with it";
+    EXPECT_TRUE(document->isDirty());
 }
 
 TEST(RobotStudioTest, ASceneStructureEditKeepsThePosedDevice)

@@ -7,7 +7,9 @@ shape and a placement - the kit's `GeometryTypeInfo` / `GeometrySource` / `Geome
 `GeometryEditForm`, and `add_visual` / `remove_visual` join `add_collision` / `remove_collision` (2.33, 2.36, F24/F25);
 batch 32 landed: an existing geometry is replaced at its row - `set_collision` / `set_visual` over the kit's
 `setCollisionBody()` / `setVisualBody()` and the owner verbs, plus the panel's Replace button and its prefill
-(2.37, F26))
+(2.37, F26); batch 33 landed: a workcell is assembled from two kinds of object - `kit::addDevice()` and `add_device`
+place a device definition into a scene through the structure edit, the Robot tab's `Object` group and the tree's menu
+carry both imports (2.38, F27))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -513,6 +515,26 @@ flowchart LR
   dimensions). A kind whose dimensions the table does not state is never "provably the same", so stating a mesh always
   installs.
 
+### 2.38 A workcell is assembled from two kinds of object, and a device joins it as an instance (G1, G12, G14)
+
+- **What**: `kit::addDevice(cell, device, parent)` places a device definition read from its package into a workcell,
+  through the same `Workcell::addObject()` rule a rigid object uses; `add_device` is the command (`input` = the device
+  package, `parent` = the mount object, empty = the world frame), declared for the scene type, `LongRunning` because
+  the read is I/O, and installed through `WorkcellDocument::applyStructureEdit()` so the state is re-set on the world
+  frame. The Robot tab gains an `Object` group with `Import device` and `Import rigid object`, and the structure tree's
+  menu gains `Import device…` beside `Import rigid object…`.
+- **Why**: a scene could import parts but not the robots it exists to assemble - nothing placed a device definition into
+  a workcell, so a cell could only be built by opening a package that already carried one. A device IS a `SceneObject`,
+  so the answer is the part imports' own answer (`G1`): read, then install through the one structure edit; the new
+  command is the missing half of an existing pair, not a second mechanism.
+- **Why the ribbon, and not the Backstage**: importing acts INSIDE the open document, while New and Open decide which
+  document exists (`2.32`). The two imports therefore sit in one `Object` group, where the group is the subject the
+  scene is about, and each button opens its command's declared form, so no surface carries a field of its own (`C8`).
+- **Boundary**: the device keeps the name its package states; a name the cell already uses is refused with a sentence
+  naming the device (`G4`). The instance is what the scene edits - rename, mount, remove, and its bodies through the
+  family (`2.33`) - while its links and joints belong to its DEFINITION, which is the `device` document's content
+  (`N18`).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -526,7 +548,7 @@ flowchart LR
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.view` with the Document and Link groups, a Backstage New page (one entry per device kind, then the workcell) and an Open page, each entry carrying the product's own icon | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.view` with the Document, Link and Object groups, a Backstage New page (one entry per device kind, then the workcell) and an Open page, each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
@@ -534,7 +556,7 @@ flowchart LR
 | F13 | Link information panel | The selected link's identity, its rigid-body counts and materials, and the parent joint's type, axis, limits and current value in the joint's own unit, in General / Collision / Joint / Visual pages (a link that hangs on no joint offers no Joint page); an identity strip above the pages states a new link name and the link's parent, the Joint page carries the joint's form, the Collision and Visual pages each carry the shared `GeometryEditForm`, and the Visual page states which library entry one visual draws with; the verbs dispatch `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` / `add_visual` / `remove_visual` / `add_collision` / `remove_collision` | landed |
 | F14 | Device definition edit | `kit::deviceKinds()` builds a definition's first shape (one base link, the row's kind); `kit::addLink` + the `add_link` command append a link and its joint; a definition edit always installs one complete new definition | landed |
 | F15 | Link-level edit surface | `rename_link`, `remove_link` and `set_joint` edit a complete new definition through the kit's rules; the installed definition carries the surviving joints' pose by name, and the two builder panels state the edit as a command instead of mutating the model | landed |
-| F16 | Scene object edit surface | The structure tree's context menu dispatches `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`; the kit's scene compositions answer `EditResult`, a structure edit rebuilds the state and keeps the surviving devices' pose, and a refused or no-op edit changes nothing | landed |
+| F16 | Scene object edit surface | The structure tree's context menu dispatches `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`; the kit's scene compositions answer `EditResult`, a structure edit rebuilds the state and keeps the surviving devices' pose, and a refused or no-op edit changes nothing | landed |
 | F17 | Material list panel | The builder device's named materials as rows - name, colour swatch, count of link visuals that use each - plus a form that adds a colour material, recolours the selected one and removes an unused one through the kit's rules; a scene shows the selected device's library read-only | landed |
 | F18 | Visual material assignment | The link information panel's Visual tab lists the shown link's visuals and dispatches `assign_visual_material`, which writes the library entry's name and object into one visual through the kit's rules; a scene shows the same table read-only | landed |
 | F19 | Link re-parenting | The link information form's parent row lists the device's links and dispatches `set_link_parent`, which re-points the carrying joint under the chosen parent through the kit's base-link and cycle rules; the subtree moves with the joint's placement | landed |
@@ -545,6 +567,7 @@ flowchart LR
 | F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages share one `GeometryEditForm`, and a scene instance's tables and forms are read-only | landed |
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 | F26 | An existing geometry is replaced in place | Selecting a row states its kind, dimensions and placement in the page's form; Replace dispatches `set_collision` / `set_visual` for that row, so it keeps its index and its neighbours, a visual keeps its material, and a form that states what the body holds answers `changed == false`. A kind the table does not hold offers no replacement; a scene instance stays read-only | landed |
+| F27 | A device joins a scene as an instance | `add_device` reads a device package on a worker and installs it through the structure edit, so the cell owns one more object and the state is re-set on the world frame; a taken name is refused with a sentence naming the device. The Robot tab's `Object` group and the structure tree's menu both offer `Import device` beside `Import rigid object` | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -678,7 +701,7 @@ flowchart LR
 
 ### 3.17 F16 Scene object edit surface
 
-- **Behaviour**: the structure panel's context menu on an object row dispatches `rename_object…`, `mount_object…`, `remove_object`, and `add_rigid_object…` for the document; each command names its object by the `object` argument or the picture's selection, and `parent` names the mount target (empty is the world frame). The kit reads a mesh through `readRigidObject` (optionally on a worker), installs it with `addRigidObject`, renames and removes with `Workcell`'s rules, and mounts through `changeObjectParent`'s cycle check; `WorkcellDocument::applyStructureEdit` rebuilds the state and keeps every surviving device's pose by name, committing once.
+- **Behaviour**: the structure panel's context menu on an object row dispatches `rename_object…`, `mount_object…`, `remove_object`, and `add_rigid_object…` for the document; it also offers `add_device…` for the cell (`2.38`), so a device and a part are imported from the same place. Each command names its object by the `object` argument or the picture's selection, and `parent` names the mount target (empty is the world frame). The kit reads a mesh through `readRigidObject` (optionally on a worker), installs it with `addRigidObject`, renames and removes with `Workcell`'s rules, and mounts through `changeObjectParent`'s cycle check; `WorkcellDocument::applyStructureEdit` rebuilds the state and keeps every surviving device's pose by name, committing once.
 - **Constraints**: `C8`, `C9`, `C12`, `C19`.
 - **Requirements**: `R15`.
 - **Acceptance**: `T19`, `T20`, `T21`.
@@ -791,6 +814,19 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **Acceptance**: `T46`.
 - **Caveats**: `N17`.
 
+### 3.28 F27 A device joins a scene as an instance
+
+- **Behaviour**: `add_device` takes the device package (`input`) and the object to mount on (`parent`, empty = the world
+  frame); the read runs on a worker with the command's progress, and the install is one structure edit, so the workcell
+  owns the device, its link and joint frames join the state, and every surviving device keeps its pose. The added device
+  is selected; a name the cell already uses, a parent that is not this workcell's frame and a path the device door
+  refuses each answer their sentence. The Robot tab's `Object` group offers `Import device` and `Import rigid object`,
+  and the structure tree's menu offers `Import device…` beside `Import rigid object…`.
+- **Constraints**: `C35`.
+- **Requirements**: `R28`.
+- **Acceptance**: `T47`.
+- **Caveats**: `N18`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -831,6 +867,8 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `GeometryTypeInfo` / `geometryTypes` / `geometryTypeOf` / `geometryTypeOfShape` / `geometryTypeFromToken` / `GeometrySource` / `GeometrySpec` / `ShapeBuild` / `buildShape` / `readShapeFile` / `addCollisionBody` / `addVisualBody` / `removeCollisionBody` / `removeVisualBody` / `geometrySize` / `geometryPlacement` | the geometry vocabulary: the create table keyed by the model descriptor with its token, dimensions, file filters and factory; the source/spec a call states; the one builder and the one mesh reader; the append/remove pair over an `IRigidBody` for each slot; and the read half a surface shows | `robotstudio/kit/GeometryEdit.hpp` |
 | `setCollisionBody` / `setVisualBody` | the in-place replacement: one shape and one placement written into the entry at an index, the body's order kept, a visual's material binding untouched | `robotstudio/kit/GeometryEdit.hpp` |
 | `setLinkCollision` / `setLinkVisual` / `setObjectCollision` / `setObjectVisual` | the owner halves of a replacement: resolve a link of a definition or a `RigidObject` of a scene, refuse an index the body lacks, and answer `changed == false` for a geometry the body already states | `robotstudio/kit/DeviceEdit.hpp`, `robotstudio/kit/SceneEdit.hpp` |
+| `addDevice` | places a device definition into a workcell at a mount frame, through the same `addObject()` rule a rigid object uses | `robotstudio/kit/SceneEdit.hpp` |
+| `add_device` | the command: the device package and the mount object, read on a worker and installed through the structure edit | commands (`commands/AddDeviceCommand.hpp`) |
 | `set_collision` / `set_visual` | the two edit commands: the create pair's grammar plus the row, declared for both document types | commands (`commands/SetCollisionCommand.hpp`, ...) |
 | `RoboticsDocument::workcell` | the workcell a document's content IS (null for a device definition); the scene counterpart of `definitionDevice()` | plugin-private (`RoboticsDocument.hpp`) |
 | `MaterialSpec` / `addMaterial` / `removeMaterial` / `setMaterialColor` | the material library's edits: a named colour entry, a removal refused while a visual uses it, and a recolour that replaces the shared object and rebinds its visuals | `robotstudio/kit/DeviceEdit.hpp` |
@@ -910,6 +948,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | C32 | A geometry is created from a built shape and a placement in the owner's base frame; the edit never copies or edits a visual's shape or material, refuses a missing or non-positive dimension the chosen row reads and a file row with no file, and removes a geometry only by the index the panel lists (2.33, 2.36). |
 | C33 | `kit::geometryTypes()` is the only create vocabulary: every row is keyed by a model `vn::Type` descriptor, carries one stable token and one factory, and is the list the commands' `shape` choice and the form's picker read; `buildShape()` refuses a type the table does not hold (2.36). |
 | C34 | An existing geometry is replaced by the row a surface lists: the shape and the placement are written into that entry, the body's order and its neighbours are unchanged, a visual keeps its material binding, and a kind `kit::geometryTypes()` does not hold cannot be replaced at all (2.36, 2.37). |
+| C35 | A device joins a workcell through `Workcell::addObject()` like any other scene object, keeps the name its package states, and its frames join the state - so a document installs it through the structure edit, never a content edit (2.19, 2.38). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -941,6 +980,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | R25 | `add_collision` / `remove_collision` and `add_visual` / `remove_visual` declare both document types and change a rigid body through the document family: a device installs a new definition for a link, a scene commits one content change for a `RigidObject`; an unknown owner / a kind the table does not hold / a missing size or file / an out-of-range index is refused with a sentence, a device name in a scene is refused, and a scene instance's forms change nothing (2.33, `F24`). |
 | R26 | The two add commands declare one parameter set (`shape` + optional `size` / `input` + placement + owner); a mesh source is read on a worker and the shape reaches the document already built; the form, the commands and the builder all read `geometryTypes()` (2.36, `F25`). |
 | R27 | `set_collision` / `set_visual` declare both document types and state the create pair's parameters plus the row; the panel's Replace dispatches the row the table shows after the form was filled from it, and a replacement that states what the body holds answers `changed == false` (2.37, `F26`). |
+| R28 | `add_device` is declared for the scene type, reads the package on a worker, resolves `parent` before the read, installs through the structure edit and selects the added device; a taken name, a foreign mount frame and an unreadable package each answer their sentence (2.38, `F27`). |
 
 ### 5.3 Invariants
 
@@ -963,6 +1003,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | N15 | A hidden panel still follows the document: every panel subscribes in `follow()` at install time, so opening one shows the current document and no re-subscription happens on restore (2.26). |
 | N16 | A row's exact entry is the value a write sends: `JointSlider::value()` is the model's number whether it came from a slider position or from a field, so a typed 123.456 mm reaches the document as 123.456 and no field is quantized by the slider's step (2.29). |
 | N17 | A stored mesh does not remember the file it came from (2.36), so replacing a mesh states its file again and its placement cannot be changed on its own; the form clears the path field when a mesh row is selected, and moving a stored mesh without re-reading it waits for `RS20`'s trigger (2.37). |
+| N18 | A device in a scene is an INSTANCE: the scene edits rename it, mount it, remove it and edit its bodies through the family (2.33), while its links, joints and materials are its DEFINITION's, which is the `device` document's content - a scene's own surfaces never edit them (2.38). |
 
 ## 6. Caveats and Traps
 
@@ -1131,6 +1172,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T44 | A document that draws no geometry (a new device's one base link, an empty scene) still shows its root frame as a view-owned coordinate-frame marker: the marker is the scene root's decoration, `geometryCount()` stays 0, and the document stays clean | GUI suite `ANewDeviceShowsItsBaseFrameInsteadOfABlankPicture`, `AWorkcellWithNoObjectsShowsItsRootFrame` |
 | T45 | Every document's picture declares the axis-gizmo overlay and the default style shows it, so the bottom-left world-orientation gizmo is part of the picture rather than something the host must remember to enable | GUI suite `ThePictureCarriesTheCornerAxisGizmo` |
 | T46 | A replacement rewrites one row of a body and leaves its neighbours in place, a visual keeps its material, the same geometry again answers `changed == false`, and the panel's Replace dispatches the selected row | kit suite `AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial`, `ASceneObjectBodyIsReplacedInPlace`; GUI suite `TheCollisionPageReplacesTheSelectedRowsGeometry` |
+| T47 | A device joins a scene as an object the workcell owns and poses, a taken name is refused without changing the cell, and the command reads the package on a worker, mounts by name and selects what it added | kit suite `ADeviceJoinsASceneAndATakenNameIsRefused`; GUI suite `ImportingADeviceThroughTheCommandAddsOneRobotToTheScene`; ribbon suite `TheObjectGroupIsWhereTheSceneIsAssembled` |
 
 ## 9. Status and Evolution
 
@@ -1337,6 +1379,14 @@ panel composes its argument list at run time through the additive `appfw::Comman
 overload, so it states the one field the chosen row reads. The kit ABI stays `5u`: the batch adds functions, and an old
 consumer never calls one it does not know.
 
+Batch 33 is landed: a workcell is assembled from two kinds of object (`2.38`, `F27`). `kit::addDevice()` places a
+device definition into a workcell through the same `addObject()` rule a rigid object uses, and `add_device` reads its
+package on a worker and installs it through the structure edit, so the added device's frames join the state and every
+surviving device keeps its pose; the added device is selected. The Robot tab gained an `Object` group (`Import device` /
+`Import rigid object`) - importing acts inside the OPEN document, so it is a ribbon entry and not a Backstage page - and
+the structure tree's menu gained `Import device…`. Two icons joined the palette. A device in a scene is an instance:
+its links, joints and materials stay its definition's (`N18`).
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1415,6 +1465,9 @@ consumer never calls one it does not know.
   a consumer of `robotstudio::Kit` recompiles without a source change. `appfw::CommandArguments::fromValues(std::vector<...>)`
   is an additive overload: a call written with a braced list still selects the initializer-list form and produces the
   same canonical record.
+- Batch 33 adds `kit::addDevice()` (a function) and the `add_device` command, plus one ribbon group and one tree entry:
+  the kit ABI stays `5u`, no existing command signature changed, and a device already in a saved workcell round-trips
+  exactly as before - the batch adds a way to put one there.
 
 ## 10. References
 

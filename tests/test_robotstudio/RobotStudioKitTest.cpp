@@ -724,6 +724,44 @@ TEST(RobotStudioKitTest, ASceneObjectBodyIsReplacedInPlace)
     EXPECT_FALSE(out_of_range.ok);
 }
 
+TEST(RobotStudioKitTest, ADeviceJoinsASceneAndATakenNameIsRefused)
+{
+    auto cell = std::make_shared<vn::robotics::workcell::Workcell>();
+    cell->setName(vn::String(u8"cell"));
+
+    const auto added = robotstudio::kit::addDevice(*cell, newRobot(vn::String(u8"robot")));
+    EXPECT_TRUE(added.ok) << added.reason.as_std_str();
+    EXPECT_TRUE(added.changed);
+
+    auto* object = cell->findObject(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, object) << "a device joins the scene as an object";
+    EXPECT_NE(nullptr, dynamic_cast<vn::robotics::workcell::Device*>(object))
+      << "the workcell owns the device instance and its frame tree poses it";
+    EXPECT_EQ(1u, cell->objects().size());
+
+    // A second device of the same name is refused, and the scene keeps what it had.
+    const auto refused = robotstudio::kit::addDevice(*cell, newRobot(vn::String(u8"robot")));
+    EXPECT_FALSE(refused.ok);
+    EXPECT_FALSE(refused.reason.empty());
+    EXPECT_EQ(1u, cell->objects().size());
+
+    // A mount frame places it through the same mount rule a rigid object uses.
+    auto holder = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"));
+    vn::robotics::workcell::Visual holder_visual;
+    holder_visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
+    holder->visuals().push_back(holder_visual);
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(holder)).ok);
+    auto* table = cell->findObject(vn::String(u8"table"));
+    ASSERT_NE(nullptr, table);
+
+    const auto mounted = robotstudio::kit::addDevice(*cell, newRobot(vn::String(u8"mounted")), table->baseFrame());
+    ASSERT_TRUE(mounted.ok) << mounted.reason.as_std_str();
+    EXPECT_EQ(table, cell->findObject(vn::String(u8"mounted"))->parentObject());
+
+    // Nothing to add is refused rather than reported as a change.
+    EXPECT_FALSE(robotstudio::kit::addDevice(*cell, nullptr).ok);
+}
+
 TEST(RobotStudioKitTest, EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity)
 {
     const std::span<const robotstudio::kit::GeometryTypeInfo> rows = robotstudio::kit::geometryTypes();

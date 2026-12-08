@@ -76,12 +76,28 @@
         <translation>对象名称；留空时使用文件名（不含扩展名）</translation>
     </message>
     <message>
+        <source>Import a device package as one robot of the scene</source>
+        <translation>从设备包将一个机器人导入场景</translation>
+    </message>
+    <message>
+        <source>Device package to import</source>
+        <translation>要导入的设备包</translation>
+    </message>
+    <message>
         <source>Object to mount on; empty mounts on the world frame</source>
         <translation>要挂载到的对象；留空时挂载到世界坐标系</translation>
     </message>
     <message>
         <source>The current document is not a scene</source>
         <translation>当前文档不是场景</translation>
+    </message>
+    <message>
+        <source>add_device needs a device package</source>
+        <translation>add_device 需要一个设备包</translation>
+    </message>
+    <message>
+        <source>Reading the device</source>
+        <translation>正在读取设备</translation>
     </message>
     <message>
         <source>add_rigid_object needs a mesh file</source>
@@ -176,6 +192,18 @@
         <translation>重新加载</translation>
     </message>
     <message>
+        <source>Object</source>
+        <translation>对象</translation>
+    </message>
+    <message>
+        <source>Import device</source>
+        <translation>导入设备</translation>
+    </message>
+    <message>
+        <source>Import rigid object</source>
+        <translation>导入刚体</translation>
+    </message>
+    <message>
         <source>Panels</source>
         <translation>面板</translation>
     </message>
@@ -202,6 +230,10 @@
     <message>
         <source>Size</source>
         <translation>尺寸</translation>
+    </message>
+    <message>
+        <source>Import device…</source>
+        <translation>导入设备…</translation>
     </message>
     <message>
         <source>Import rigid object…</source>

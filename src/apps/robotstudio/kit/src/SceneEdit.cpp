@@ -61,6 +61,22 @@ EditResult addRigidObject(vn::robotics::workcell::Workcell& cell, std::unique_pt
     return { true, true, {} };
 }
 
+EditResult addDevice(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn::robotics::workcell::Device> device,
+                     vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+{
+    if (device == nullptr) {
+        return { false, false, vn::String(u8"no device was given") };
+    }
+
+    // The name is captured before the workcell takes ownership, so the refusal can state what it could not add.
+    const vn::String name = device->name();
+    if (cell.addObject(std::move(device), parent) == nullptr) {
+        return { false, false, vn::String(u8"a device named '") + name +
+                               vn::String(u8"' could not be added (its name is taken or the mount frame is invalid)") };
+    }
+    return { true, true, {} };
+}
+
 RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::String& name, vn::progress::ProgressRange progress)
 {
     if (path.empty()) {

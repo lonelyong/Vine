@@ -57,6 +57,27 @@ ROBOTSTUDIO_KIT_API EditResult addRigidObject(vn::robotics::workcell::Workcell& 
                                               vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
 
 /**
+ * @brief Adds one device to a workcell at a mount frame.
+ *
+ * @details
+ * - THE SCENE'S OTHER KIND OF OBJECT: a device read from its package is a `SceneObject` like a rigid object, so a scene
+ *   composes robots the same way it composes parts - the workcell takes the instance and its frame tree poses it
+ *   (`G1`, `2.19`).
+ * - It refuses what `Workcell::addObject()` refuses (a taken name, an object owned elsewhere, a mount frame of another
+ *   workcell or one that would close a cycle), and names the device in the sentence (`G4`).
+ * - The device brings its own frame subtree (links and joints), so a document must install this through its STRUCTURE
+ *   edit, which re-sets the state on the world frame before committing (`2.19`, `P10`).
+ *
+ * @param cell   The workcell to edit.
+ * @param device The device to add; the workcell takes ownership on success.
+ * @param parent The mount frame, or null for the world frame.
+ * @return `changed == true` when the device was added, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult addDevice(vn::robotics::workcell::Workcell& cell,
+                                         std::unique_ptr<vn::robotics::workcell::Device> device,
+                                         vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
+
+/**
  * @brief One rigid object read from a mesh file.
  *
  * @details
