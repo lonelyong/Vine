@@ -220,8 +220,8 @@
         <translation>视图</translation>
     </message>
     <message>
-        <source>Robot</source>
-        <translation>机器人</translation>
+        <source>Edit</source>
+        <translation>编辑</translation>
     </message>
     <message>
         <source>Name</source>

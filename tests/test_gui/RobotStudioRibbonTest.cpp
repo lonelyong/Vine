@@ -1,4 +1,4 @@
-// The product's ribbon and Backstage contributions: the Robot tab sits beside the shell's Render page and names the
+// The product's ribbon and Backstage contributions: the Edit tab sits beside the shell's Render page and names the
 // commands the plugin registers, and every entry it builds carries the product's own icon. A command icon is the
 // same kind of thing as the button's label - it says what the command DOES - so a row of blank buttons is a
 // regression this file pins. The palette every icon is drawn in is `scripts/check_icons.py`'s rule, not this
@@ -96,18 +96,18 @@ guifw::RibbonTab* installRobotTab(guifw::MainWindow& window, std::span<guifw::Do
 
     // No panels by default: this file is about the commands, and a panel toggle names a dock rather than a command.
     static_cast<void>(robotstudio::installRobotStudioRibbon(window, vn::appfw::CommandPolicy{}, panels));
-    return bar->findTab(u8"robotstudio.tab.robot");
+    return bar->findTab(u8"robotstudio.tab.edit");
 }
 
 } // namespace
 
-TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
+TEST(RobotStudioRibbonTest, EveryButtonOnTheEditTabCarriesAnIcon)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* tab = installRobotTab(*wnd);
     ASSERT_NE(tab, nullptr);
     EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
-    EXPECT_EQ(tab->title(), vn::String(u8"Robot"));
+    EXPECT_EQ(tab->title(), vn::String(u8"Edit")) << "the title names the subject: the open document, not the product";
     ASSERT_EQ(tab->numGroups(), 3)
       << "Document, Link and Object; the Panels group needs a dock to name, and creation is not a ribbon action";
 

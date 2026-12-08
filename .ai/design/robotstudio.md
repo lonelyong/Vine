@@ -1,14 +1,14 @@
 # Robot Studio — the device and workcell product
 
-> **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RoboticsDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; batch 10 landed: the joint dock becomes the teaching panel - `robotstudio.dock.teaching`, a scene-only surface that states why a device document has no rows; batch 11 landed: device kinds and creation - `kit::deviceKinds()` as the closed kind table, `create_device` / `create_scene`, the New menu and a create factory for the scene type; batch 12 landed: saving - one write path per document, `saveExtensions()` stating the package, and the shell's `save_document_as` in the Document group; batch 13 landed: one chain walk (`kit::deviceChain` / `carrierJoint`) shared by both chain surfaces, and the framework's one answer to "which document host belongs to this window"; batch 14 landed: the framework docks a panel where it belongs, closing one
-hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog; batch 26 landed: the link information panel's identity strip and page layout, and collision bodies on both document types - one `add_collision` / `remove_collision` pair over `RoboticsDocument::addCollision()` / `removeCollision()`, the owner-agnostic `CollisionSpec` / `addCollisionBody()` rule in `GeometryEdit.hpp`, and the link panel's `CollisionEditForm`; batch 27 landed: the body owner seam - `IRigidBody` implemented by `Link` and `RigidObject`, the `RigidBody` value type and `body()` removed, and the kit's collision verbs stated on the interface (kit ABI `4u`)); batch 29 landed: the plugin's six layer directories and one `.cpp` per class (2.35); batch 30 landed: one edit rule and one collision-shape vocabulary behind the collision verbs - `DeviceDocument::applyDefinitionEdit()`, one kit-result mapping for every edit command, and `collisionShapeName()` / `collisionShapeFromName()` / `collisionShapes()` (2.33)); batch 31 landed: a geometry is a
+> **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Edit tab and the Open Backstage page; batch 2 landed: the document family seam `RoboticsDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; batch 10 landed: the joint dock becomes the teaching panel - `robotstudio.dock.teaching`, a scene-only surface that states why a device document has no rows; batch 11 landed: device kinds and creation - `kit::deviceKinds()` as the closed kind table, `create_device` / `create_scene`, the New menu and a create factory for the scene type; batch 12 landed: saving - one write path per document, `saveExtensions()` stating the package, and the shell's `save_document_as` in the Document group; batch 13 landed: one chain walk (`kit::deviceChain` / `carrierJoint`) shared by both chain surfaces, and the framework's one answer to "which document host belongs to this window"; batch 14 landed: the framework docks a panel where it belongs, closing one
+hides it, and the Edit tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog; batch 26 landed: the link information panel's identity strip and page layout, and collision bodies on both document types - one `add_collision` / `remove_collision` pair over `RoboticsDocument::addCollision()` / `removeCollision()`, the owner-agnostic `CollisionSpec` / `addCollisionBody()` rule in `GeometryEdit.hpp`, and the link panel's `CollisionEditForm`; batch 27 landed: the body owner seam - `IRigidBody` implemented by `Link` and `RigidObject`, the `RigidBody` value type and `body()` removed, and the kit's collision verbs stated on the interface (kit ABI `4u`)); batch 29 landed: the plugin's six layer directories and one `.cpp` per class (2.35); batch 30 landed: one edit rule and one collision-shape vocabulary behind the collision verbs - `DeviceDocument::applyDefinitionEdit()`, one kit-result mapping for every edit command, and `collisionShapeName()` / `collisionShapeFromName()` / `collisionShapes()` (2.33)); batch 31 landed: a geometry is a
 shape and a placement - the kit's `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` /
 `addVisualBody()` replace the collision-only spec (kit ABI `5u`), the Visual and Collision pages share one
 `GeometryEditForm`, and `add_visual` / `remove_visual` join `add_collision` / `remove_collision` (2.33, 2.36, F24/F25);
 batch 32 landed: an existing geometry is replaced at its row - `set_collision` / `set_visual` over the kit's
 `setCollisionBody()` / `setVisualBody()` and the owner verbs, plus the panel's Replace button and its prefill
 (2.37, F26); batch 33 landed: a workcell is assembled from two kinds of object - `kit::addDevice()` and `add_device`
-place a device definition into a scene through the structure edit, the Robot tab's `Object` group and the tree's menu
+place a device definition into a scene through the structure edit, the Edit tab's `Object` group and the tree's menu
 carry both imports (2.38, F27); batch 34 landed: the panel toggles left the editing tab for a page of their own
 (2.39, F23); batch 35 corrected where that page lives - the shell's is the render page, titled Render, and the product
 states its own View page (2.39); batch 37 recorded the entry rule - a command earns a surface entry by its subject, so
@@ -153,7 +153,7 @@ flowchart LR
 
 ### 2.12 Commands are the vocabulary; surfaces bind names (G4, G12)
 
-- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Robot tab's Document group binds `reload_document` only, and the product offers the write on its Backstage Save page (`2.32`, `2.40`), because only its own document types declare a save format.
+- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Edit tab's Document group binds `reload_document` only, and the product offers the write on its Backstage Save page (`2.32`, `2.40`), because only its own document types declare a save format.
 - **Why**: a command name is the identity a ribbon button, a Backstage item and a future script all read; a product-owned "save" would be a second policy over `Document::save()` (`G1`).
 - **Boundary**: no per-command dialog; the declared parameter set is the only form (template 2.11, `appfw-command-arguments.md`). A command that needs a selection declares `needs_view` and answers `NotApplicable` in a host without one. A NEW document starts through `DocumentManager::create`, never through an `open` payload (`2.23`, `2.24`).
 
@@ -354,9 +354,11 @@ flowchart LR
 
 ### 2.32 The ribbon edits an open document; the Backstage decides which one exists (G1, G12)
 
-- **What**: the Robot tab states what can be done to a document that is ALREADY open - `Document` (reload from its
+- **What**: the Edit tab states what can be done to a document that is ALREADY open - `Document` (reload from its
   source), `Link` (create a link) and `Object` (import a device or a rigid object, `2.38`) - and nothing else: the panels
-  group is the window's arrangement and lives on the product's own View page (`2.26`, `2.39`). Creating a
+  group is the window's arrangement and lives on the product's own View page (`2.26`, `2.39`). The page is titled
+  `Edit` (编辑) because its subject is the open document and not the product - the window's title already names the
+  application (`G12`), and it is the word MeshStudio's editing page uses for the same subject (`G6`). Creating a
   document (`create_device` with the kind its entry names, `create_scene`) and opening one (`open_device`,
   `open_scene`) are Backstage pages, ordered by their ROLE (`New` before `Open`), not by an index.
 - **Why**: New and Open answer WHICH document exists and where it lives, and Save writes it out; the tab's verbs
@@ -465,7 +467,7 @@ flowchart LR
 
 - **What**: `plugins/robotstudio/src` is one directory per layer - `documents/` (the document family, its payloads and
   openers), `scene/` (the robotics-to-graphics walk and the one view), `panels/` (the panel base, the shared panel
-  vocabulary and the six docks), `forms/` (the three editor forms), `ribbon/` (the Robot tab and the Backstage pages),
+  vocabulary and the six docks), `forms/` (the three editor forms), `ribbon/` (the Edit tab and the Backstage pages),
   `commands/` (one header/.cpp pair per command and its shared support helpers) - and the plugin's own module stays at
   the root. A header DECLARES: the class, its documentation, its constants and its one-expression accessors; a
   same-named `.cpp` defines everything else. Two files stay header-only, each for a stated reason:
@@ -540,7 +542,7 @@ flowchart LR
   through the same `Workcell::addObject()` rule a rigid object uses; `add_device` is the command (`input` = the device
   package, `parent` = the mount object, empty = the world frame), declared for the scene type, `LongRunning` because
   the read is I/O, and installed through `WorkcellDocument::applyStructureEdit()` so the state is re-set on the world
-  frame. The Robot tab gains an `Object` group with `Import device` and `Import rigid object`, and the structure tree's
+  frame. The Edit tab gains an `Object` group with `Import device` and `Import rigid object`, and the structure tree's
   menu gains `Import device…` beside `Import rigid object…`.
 - **Why**: a scene could import parts but not the robots it exists to assemble - nothing placed a device definition into
   a workcell, so a cell could only be built by opening a package that already carried one. A device IS a `SceneObject`,
@@ -602,7 +604,7 @@ flowchart LR
 
 ### 2.41 A group for another document's subject is not shown; everything else keeps its entry greyed (G1, G11, G12)
 
-- **What**: the Robot tab's groups state the refusal policy that matches what they name. `Link` (`add_link`) and
+- **What**: the Edit tab's groups state the refusal policy that matches what they name. `Link` (`add_link`) and
   `Object` (the two imports) are `CommandRefusalPolicy::Hide`: their verbs act on ONE document type, so they stay away
   while the window is empty and while the other type is open - the group's title band leaves with its last hidden
   entry. `Document` (`reload_document`) keeps the default `Disable`: it serves both types, so it is the one entry the
@@ -631,7 +633,7 @@ flowchart LR
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, an Edit tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
@@ -645,12 +647,12 @@ flowchart LR
 | F19 | Link re-parenting | The link information form's parent row lists the device's links and dispatches `set_link_parent`, which re-points the carrying joint under the chosen parent through the kit's base-link and cycle rules; the subtree moves with the joint's placement | landed |
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
-| F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are the Backstage's Save page (`2.32`), and the Robot tab's Document group binds `reload_document` | landed |
+| F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are the Backstage's Save page (`2.32`), and the Edit tab's Document group binds `reload_document` | landed |
 | F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the product's View page (`robotstudio.tab.view`) carries the `Panels` group that toggles each one and follows a close by the panel itself (`2.39`) | landed |
 | F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages share one `GeometryEditForm`, and a scene instance's tables and forms are read-only | landed |
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 | F26 | An existing geometry is replaced in place | Selecting a row states its kind, dimensions and placement in the page's form; Replace dispatches `set_collision` / `set_visual` for that row, so it keeps its index and its neighbours, a visual keeps its material, and a form that states what the body holds answers `changed == false`. A kind the table does not hold offers no replacement; a scene instance stays read-only | landed |
-| F27 | A device joins a scene as an instance | `add_device` reads a device package on a worker and installs it through the structure edit, so the cell owns one more object and the state is re-set on the world frame; a taken name is refused with a sentence naming the device. The Robot tab's `Object` group and the structure tree's menu both offer `Import device` beside `Import rigid object` | landed |
+| F27 | A device joins a scene as an instance | `add_device` reads a device package on a worker and installs it through the structure edit, so the cell owns one more object and the state is re-set on the world frame; a taken name is refused with a sentence naming the device. The Edit tab's `Object` group and the structure tree's menu both offer `Import device` beside `Import rigid object` | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -710,7 +712,7 @@ flowchart LR
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
-- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.render` with groups `Document` (`reload_document`), `Link` (`add_link`) and `Object` (`add_device`, `add_rigid_object`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`, and a Save page (role `Save`, provider `robotstudio`) with two entries binding the shell's `save_document` and `save_document_as` - the commands are the shell's, the promise that this document can be written is the product's (`2.32`). Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command refused for a fact the open document can outlive stays on the tab and is disabled, its tooltip carrying the framework's sentence; a refusal the document can never satisfy takes its group off the page (`2.41`, `T40`, `T50`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
+- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.edit` (title `Edit`, 编辑) placed after `vine.tab.render` with groups `Document` (`reload_document`), `Link` (`add_link`) and `Object` (`add_device`, `add_rigid_object`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`, and a Save page (role `Save`, provider `robotstudio`) with two entries binding the shell's `save_document` and `save_document_as` - the commands are the shell's, the promise that this document can be written is the product's (`2.32`). Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command refused for a fact the open document can outlive stays on the tab and is disabled, its tooltip carrying the framework's sentence; a refusal the document can never satisfy takes its group off the page (`2.41`, `T40`, `T50`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
 - **Constraints**: `C8`, `C14`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T11`.
@@ -835,7 +837,7 @@ flowchart LR
 - **Behaviour**: `DeviceDocument::saveAs()` writes with `kit::saveDeviceFile` and `WorkcellDocument::saveAs()` with
   `kit::saveWorkcellFile`; each records the source only when the kit accepted the write, and each `save()` is
   `saveAs(source())`, so there is one write path per document. `saveExtensions()` answers the package form the kit's
-  two save lists name. The Robot tab's Document group binds `reload_document`, gated by the command policy;
+  two save lists name. The Edit tab's Document group binds `reload_document`, gated by the command policy;
   `save_document` and `save_document_as` have no button on this product's surfaces, because a write is a file decision
   and the Backstage's Save page states it (`2.32`).
 - **Constraints**: `C25`.
@@ -903,7 +905,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
   frame); the read runs on a worker with the command's progress, and the install is one structure edit, so the workcell
   owns the device, its link and joint frames join the state, and every surviving device keeps its pose. The added device
   is selected; a name the cell already uses, a parent that is not this workcell's frame and a path the device door
-  refuses each answer their sentence. The Robot tab's `Object` group offers `Import device` and `Import rigid object`,
+  refuses each answer their sentence. The Edit tab's `Object` group offers `Import device` and `Import rigid object`,
   and the structure tree's menu offers `Import device…` beside `Import rigid object…`.
 - **Constraints**: `C35`.
 - **Requirements**: `R28`.
@@ -1022,7 +1024,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
 | C23 | A device kind is a creation-time fact: it is chosen from `kit::deviceKinds()` and never edited afterwards; a kind the catalogue does not carry is not offered and not accepted (2.23). |
 | C24 | A new scene is an empty, named workcell with no source; creating it asks for nothing, because a scene grows through its own edits (2.24). |
 | C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the product package the kit's save list names (2.7). |
-| C26 | Every product panel is docked and then collapsed at start, and the Robot tab carries one toggle per panel built by `DockPanelToggles`; a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
+| C26 | Every product panel is docked and then collapsed at start, and the product's View page carries one toggle per panel built by `DockPanelToggles`; a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
 | C27 | A robotics document owns its format rules: the identity, the `State`, `writeSource()`, `saveFormat()` and `reload()` are stated once in `RoboticsDocument` or in the one type that owns the format; a command, panel or script never branches on a document type. `kRoboticsDocumentTypeIds` is the one type list the all-types surfaces read (2.27). |
 | C28 | A joint value is converted and formatted by `JointUnits.hpp` only: a revolute degree of freedom is stated in degrees, a prismatic one in millimetres, and no surface scales or suffixes a number itself (2.29). |
 | C29 | A numeric control edits only on a gesture aimed at it: a wheel over a slider, or over a spin box that does not hold the focus, never changes it, and one gesture is one write - a drag on release, an entry when its field is finished, one keyboard burst (2.30). |
@@ -1248,7 +1250,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
 | T36 | A scene whose motion device states no degree of freedom says there is no movable joint, and has no row | GUI suite `ASceneWithOnlyFixedJointsSaysThereIsNoMovableJoint` |
 | T37 | The link facts and the form state one joint in one unit; an interval stated backwards is stored ordered and stays bounded; an untouched component keeps the definition's exact value; a link with no joint offers no Joint page | GUI suite `TheLinkFactsAndTheLinkFormStateOneJointInOneUnit`, `TheBaseLinkShowsNoBlankJointPage`; headless kit suite `AnInvertedLimitPairIsTheSameIntervalStatedBackwards` |
 | T38 | A typed link name survives another surface's content edit while the fact row still states the definition | GUI suite `TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges` |
-| T39 | Every button on the Robot tab - including one per panel - and every entry on the Backstage New, Open and Save pages carries the product's own icon, and every panel picture resolves in the product's resource; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheRobotTabCarriesAnIcon`, `EveryPanelToggleCarriesItsPanelsPicture`, `EveryPanelPictureResolves`, `CreatesAndSavesNothingOnTheRibbon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon`, `TheSavePageStatesTheWriteHalfAfterOpen`, `AHiddenWriteCommandLeavesNoSavePage` |
+| T39 | Every button on the Edit tab - including one per panel - and every entry on the Backstage New, Open and Save pages carries the product's own icon, and every panel picture resolves in the product's resource; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheEditTabCarriesAnIcon`, `EveryPanelToggleCarriesItsPanelsPicture`, `EveryPanelPictureResolves`, `CreatesAndSavesNothingOnTheRibbon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon`, `TheSavePageStatesTheWriteHalfAfterOpen`, `AHiddenWriteCommandLeavesNoSavePage` |
 | T40 | The Link and Object groups are absent while no document is open and while the other document type is open, present for their own type, and come back when it is current again; the Document group stays in every state | ribbon suite `ATypeBoundGroupIsHiddenUnlessItsOwnDocumentIsOpen` |
 | T41 | A link's collision geometry is appended from a built shape and an extrinsic-XYZ placement, the live definition is untouched, the read half states what the create wrote, a missing/non-positive dimension / unknown link / out-of-range removal is refused, and removal drops exactly that index; a scene rigid object takes a geometry through the same rule and a device name is refused; the same shape appended to the visual slot and removed leaves the collision list alone | headless kit suite `ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedByIndex`, `ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefused` |
 | T43 | The create table's rows are keyed by their model descriptors and each answers its own token, builder and shape; a stored `TriangleMesh` is the mesh row, a table row with no dimensions states no size, and a model class the table does not offer has no row or token | headless kit suite `EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity` |
@@ -1331,7 +1333,7 @@ defaults, and the New menu binds one entry per catalogue row with its kind fixed
 
 Batch 12 is landed: saving (`2.7`, `F22`). Each document has one write path - `save()` is `saveAs(source())` - and
 `saveExtensions()` states the package the kit's two new save lists name, so a save-as picker and the kit's writer
-cannot disagree. The Robot tab's Document group binds the shell's `save_document`, `save_document_as` and
+cannot disagree. The Edit tab's Document group binds the shell's `save_document`, `save_document_as` and
 `reload_document`, which is the last leg of the create → open → edit → render → save chain the product exists for. The
 kit's ABI stays `3u`: `deviceSaveExtensions()` / `workcellSaveExtensions()` are additive functions.
 
@@ -1351,7 +1353,7 @@ of floating boxes; `addPanel()` now decides the position and the neighbour befor
 one rule, closing a panel HIDES it (`collapse()`, keeping identity, content and side) and `expand()` docks it back into
 its side's tab group, `isOnScreen()` / `dockArea()` / `onScreenChanged` state the pane's visibility, and
 `DockPanelToggles` is the one toggle-per-panel surface (`appfw-dock-panels.md`). This product docks its six panels and
-collapses them all, and the Robot tab's Panels group is the way back.
+collapses them all, and the Edit tab's Panels group is the way back.
 
 Batch 18 is landed: the document family owns its format rules (`2.27`). `RoboticsDocument` now states the identity
 (name, type id), the one `State` and the one save/reload contract once; `DeviceDocument` and `WorkcellDocument`
@@ -1395,7 +1397,7 @@ and `offset` are gone, and a script that stated them states them with a `set_joi
 signature or enum width moved, so the ABI stays `3u`.
 
 Batch 22 is landed: the file surface and the product's icons (`2.32`, `3.9`). New left the ribbon for a Backstage
-page of its own (role `New`, one entry per catalogue kind, then the workcell), and the Robot tab is now only what an
+page of its own (role `New`, one entry per catalogue kind, then the workcell), and the Edit tab is now only what an
 open document can be told - reload it, add or remove a link, bring a panel back; `save_document` and
 `save_document_as` left the ribbon, and the write is the Backstage's Save page today (batch 41). The product gained
 its own icon set (`res/robotstudio.qrc`, `/robotstudio/icons`), one picture per command, and the GUI suite pins that
@@ -1470,12 +1472,12 @@ consumer never calls one it does not know.
 Batch 33 is landed: a workcell is assembled from two kinds of object (`2.38`, `F27`). `kit::addDevice()` places a
 device definition into a workcell through the same `addObject()` rule a rigid object uses, and `add_device` reads its
 package on a worker and installs it through the structure edit, so the added device's frames join the state and every
-surviving device keeps its pose; the added device is selected. The Robot tab gained an `Object` group (`Import device` /
+surviving device keeps its pose; the added device is selected. The Edit tab gained an `Object` group (`Import device` /
 `Import rigid object`) - importing acts inside the OPEN document, so it is a ribbon entry and not a Backstage page - and
 the structure tree's menu gained `Import device…`. Two icons joined the palette. A device in a scene is an instance:
 its links, joints and materials stay its definition's (`N18`).
 
-Batch 34 is landed: the `Panels` group left the Robot tab (`2.39`, `F23`) and moved to a page of its own, so the editing
+Batch 34 is landed: the `Panels` group left the Edit tab (`2.39`, `F23`) and moved to a page of its own, so the editing
 tab carries Document / Link / Object only. Its first form contributed the group to the shell's `vine.tab.render` page,
 which batch 35 corrected: that page is the render pipeline and its shading switches, and the window's arrangement is a
 different subject.
@@ -1516,7 +1518,7 @@ type named" now pins both sides: a group that leaves and an entry that stays.
 
 Batch 39 is landed: creation is put back where it belongs (`2.40`, `T49`). Batch 38 read "an entry only when the
 command has no clickable subject" as a duty to remove the link verbs, but the link chain's only control was a right-click
-on a row that must already exist - so creating a link had no visible door at all. `add_link` is back on the Robot tab
+on a row that must already exist - so creating a link had no visible door at all. `add_link` is back on the Edit tab
 (the `Link` group, one entry) beside the other creates of an open document, while `remove_link` and the link's other
 verbs stay on the row's menu and in the link information panel. The rule now states the condition it always meant: a
 create verb never depends on a menu of the thing it must first create; the other creates state theirs in a visible form

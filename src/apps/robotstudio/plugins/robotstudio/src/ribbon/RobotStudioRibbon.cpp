@@ -77,10 +77,14 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
 
     // THE EDITING TAB: what can be done to an open document, and nothing else. Which docks are open is the window's
     // arrangement rather than an edit, so the toggles get a page of their own below (`2.32`, `2.39`).
+    //
+    // THE TITLE NAMES THE SUBJECT, NOT THE PRODUCT (`G12`): the tab edits a device definition or a workcell, and "Robot"
+    // names the application - the window's title already says it - so the page reads "Edit", the word MeshStudio's
+    // editing page uses for the same subject (`G6`).
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();
-    tab->setId(u8"robotstudio.tab.robot");
+    tab->setId(u8"robotstudio.tab.edit");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
-    tab->setTitle(vn::appfw::translate("robotstudio", "Robot"));
+    tab->setTitle(vn::appfw::translate("robotstudio", "Edit"));
     if (document_group != nullptr) {
         tab->addGroup(document_group);
     }
@@ -110,7 +114,7 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
         view_tab->setTitle(vn::appfw::translate("robotstudio", "View"));
         view_tab->addGroup(panels_group);
         // A missing editing tab falls back to the end of the bar's non-terminal block, so one call covers both cases.
-        bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"robotstudio.tab.robot"));
+        bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"robotstudio.tab.edit"));
     }
 
     return toggles;
