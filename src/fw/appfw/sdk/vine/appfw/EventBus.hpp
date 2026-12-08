@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -21,8 +22,11 @@ class MainThreadDispatcher;
  *
  * Declared per subscription; different subscribers of the same event may use
  * different modes. Aligned with greenrobot ThreadMode / Qt ConnectionType.
+ *
+ * @note The underlying type is stated because the value is part of `EventBusError`'s layout, which crosses the plugin
+ *       boundary: letting the implementation pick the width makes a rebuild the only way to notice it change.
  */
-enum class SubscriptionThreadMode
+enum class SubscriptionThreadMode : std::uint8_t
 {
     Current, // Call synchronously on the publishing thread (POSTING / DirectConnection).
     Main,    // Post to the main event loop so it runs on the main thread (MAIN / QueuedConnection).

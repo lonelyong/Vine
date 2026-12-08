@@ -178,6 +178,16 @@
  * is released, which may be before or after the parent finishes, so the same call would answer differently depending on
  * whether the parent happened to suspend. Every plugin is rebuilt.
  *
+ * 27u: a close that outlives its frame names the document by id. `DocumentManager` gained `documentId()` and
+ * `close(DocumentId)`, `CloseRefusal` gained `NotOpen`, and `presentCloseRefusal()` joined the close vocabulary; the
+ * outcome value itself is the 25u change above. Every plugin is rebuilt with the header.
+ *
+ * 28u: an availability answer is its reason. `CommandAvailability` drops the `available` flag - the same fact as
+ * `reason == None`, which a caller could set apart - and answers `isAvailable()` from the stored reason. The value is
+ * returned across the plugin boundary by `Command::availability()`, and `SubscriptionThreadMode` states `std::uint8_t`
+ * (its width is part of `EventBusError`'s layout; the backlog parked that change on the next ABI batch), so both layout
+ * changes rebuild every plugin.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -187,7 +197,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 27u
+#define VN_APPFW_PLUGIN_ABI_VERSION 28u
 
 VN_APPFW_NS_BEGIN
 

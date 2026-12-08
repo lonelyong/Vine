@@ -679,3 +679,17 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   window carried its own inline `putString` - a second presentation the design page already claimed did not exist.
 - Trap: `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason` binds a console to assert the sentence;
   `Application::current()` is set by the Application constructor, so it works without `run()`.
+
+## Command availability: one fact (2026-12-08)
+
+- **`CommandAvailability` stores only the reason**: `None` is available and `isAvailable()` is
+  `reason == CommandAvailabilityReason::None`. The old `available` bool was the same fact spelled twice, and a caller
+  could set the two apart. Build one as `{reason, detail}` (that is the aggregate order now); read it through
+  `isAvailable()`.
+- Plugin ABI is **28u** (`Plugin.hpp`): the value is returned across the plugin boundary by `Command::availability()`,
+  so dropping the bool rebuilds every plugin. The same 28u carries `SubscriptionThreadMode : std::uint8_t` (its width is
+  part of `EventBusError`'s layout, which crossed the boundary; the backlog's T2 rode this batch). `Plugin.hpp` now also
+  records 27u (the close vocabulary: `documentId()` / `close(DocumentId)` / `presentCloseRefusal()`,
+  `CloseRefusal::NotOpen`).
+- The CLI's JSON keeps its `"available"` key (computed from `isAvailable()`), so `--list-commands --json` keeps its
+  shape.

@@ -551,8 +551,8 @@ class DynamicAvailabilityCommand : public vn::appfw::Command {
     vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override
     {
         vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-        if (answer.available && !s_has_target) {
-            return { false, vn::appfw::CommandAvailabilityReason::NotApplicable, vn::String(u8"nothing is selected") };
+        if (answer.isAvailable() && !s_has_target) {
+            return { vn::appfw::CommandAvailabilityReason::NotApplicable, vn::String(u8"nothing is selected") };
         }
         return answer;
     }
@@ -1760,7 +1760,7 @@ TEST_F(GuiTest, DeclaredDocumentTypeImpliesTheDocumentRequirement)
 
     // 没有文档时必须是 NeedsDocument：派生之前这里会拿空类型名回答 WrongDocumentType（一个误导人的拒绝理由）。
     const auto answer = effective.evaluate(vn::appfw::makeCommandAvailabilityContext(nullptr, vn::appfw::CommandTarget()));
-    EXPECT_FALSE(answer.available);
+    EXPECT_FALSE(answer.isAvailable());
     EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NeedsDocument);
 }
 
@@ -1817,9 +1817,9 @@ TEST_F(GuiTest, CommandAvailabilityAsksTheCommandItself)
     const vn::appfw::CommandAvailabilityContext context = vn::appfw::makeCommandAvailabilityContext(app, vn::appfw::CommandTarget());
 
     // 声明的一半满足；动态的一半由命令自己拒绝 —— 这正是"点击前灰显"要问的那个答案。
-    EXPECT_TRUE(cm->declaredCommandAvailability(name, context).available);
+    EXPECT_TRUE(cm->declaredCommandAvailability(name, context).isAvailable());
     const vn::appfw::CommandAvailability refused = cm->commandAvailability(name, context);
-    EXPECT_FALSE(refused.available);
+    EXPECT_FALSE(refused.isAvailable());
     EXPECT_EQ(refused.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
     EXPECT_EQ(refused.detail, vn::String(u8"nothing is selected"));
     EXPECT_EQ(DynamicAvailabilityCommand::s_live, 0) << "查询用完即毁";
@@ -1827,7 +1827,7 @@ TEST_F(GuiTest, CommandAvailabilityAsksTheCommandItself)
 
     // 事实翻转：同一问法给出新答案（查询不缓存）。
     DynamicAvailabilityCommand::s_has_target = true;
-    EXPECT_TRUE(cm->commandAvailability(name, context).available);
+    EXPECT_TRUE(cm->commandAvailability(name, context).isAvailable());
     EXPECT_EQ(DynamicAvailabilityCommand::s_live, 0);
 
     // 未注册 / 被禁用各有理由，且都在造实例之前被拒绝。
@@ -1857,7 +1857,7 @@ TEST_F(GuiTest, CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable)
 
     const vn::appfw::CommandAvailabilityContext      context = vn::appfw::makeCommandAvailabilityContext(app, vn::appfw::CommandTarget());
     const vn::appfw::CommandAvailability answer  = cm->commandAvailability(name, context);
-    EXPECT_FALSE(answer.available);
+    EXPECT_FALSE(answer.isAvailable());
     EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::Unavailable);
     EXPECT_FALSE(answer.detail.empty()) << "拒绝要带一句可显示的理由";
 
@@ -8351,9 +8351,9 @@ TEST_F(GuiTest, CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld)
     // The same question the ribbon asks gets the same answer, so a bound item is greyed for the gate's reason.
     const vn::appfw::CommandAvailabilityContext context = vn::appfw::makeCommandAvailabilityContext(app, vn::appfw::CommandTarget{ document });
     const auto                      answer  = cm->commandAvailability(waiter_name, context);
-    EXPECT_FALSE(answer.available);
+    EXPECT_FALSE(answer.isAvailable());
     EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
-    EXPECT_TRUE(cm->commandAvailability(free_name, context).available) << "a command with no document target still runs";
+    EXPECT_TRUE(cm->commandAvailability(free_name, context).isAvailable()) << "a command with no document target still runs";
 
     // A command without a document target is admitted while the slot is held.
     EXPECT_EQ(cm->executeCommandAndWait(free_name).status(), vn::appfw::CommandStatus::Success);
@@ -8695,14 +8695,14 @@ TEST_F(GuiTest, CommandItemsRecoverWhenTheBootHostLeavesTheForeground)
     auto*                         item      = new guifw::RibbonAction(); // Backstage 条目就是 RibbonAction
     item->setCommand(name);
     EXPECT_FALSE(item->isEnabled()) << "启动期间每一条顶层命令都被拒";
-    EXPECT_FALSE(cm->commandAvailability(name, context).available);
+    EXPECT_FALSE(cm->commandAvailability(name, context).isAvailable());
 
     int  fired      = 0;
     auto connection = cm->availabilityChanged.connect([&fired](vn::appfw::CommandManager&, vn::EventArgs&) { ++fired; });
 
     boot.reset(); // 上报口被销毁：前台宿主离开栈（endStartupProgress() 走的就是这一步）
     EXPECT_EQ(fired, 1) << "启动那一半的变化只宣布一次";
-    EXPECT_TRUE(cm->commandAvailability(name, context).available);
+    EXPECT_TRUE(cm->commandAvailability(name, context).isAvailable());
     EXPECT_TRUE(item->isEnabled()) << "启动时建出来的条目应当恢复，而不是一直灰着";
 
     connection.disconnect();

@@ -333,9 +333,10 @@ class VN_APPFW_API CommandResult {
  * @details
  * - One reason per check, in the evaluator's fixed order (document, type, view, host capability, interactive), so the
  *   refusal text a user sees is deterministic rather than "whichever check happened to run first".
- * - `None` accompanies `available = true`. The values up to `NotInteractive` are the refusals the DECLARED half can
- *   produce; `NotApplicable` is the command's own dynamic judgement and `Unavailable` is the manager failing to obtain
- *   an instance, so a listing (declared answers only) never reports either of those two.
+ * - `None` is the available answer, and `CommandAvailability::isAvailable()` derives from it. The values up to
+ *   `NotInteractive` are the refusals the DECLARED half can produce; `NotApplicable` is the command's own dynamic
+ *   judgement and `Unavailable` is the manager failing to obtain an instance, so a listing (declared answers only)
+ *   never reports either of those two.
  */
 enum class CommandAvailabilityReason : std::uint8_t
 {
@@ -353,16 +354,28 @@ enum class CommandAvailabilityReason : std::uint8_t
 
 /**
  * @brief The answer `CommandRequirements::evaluate()` gives for one context.
+ *
+ * @details
+ * - ONE FACT, HELD ONCE: the reason is the whole answer, and `None` is "available" - `isAvailable()` derives from it,
+ *   so an answer cannot say "available" and name a refusing check at the same time (`G1`, `G4`). `detail` is what a
+ *   surface shows when the reason is a refusal.
  */
 struct CommandAvailability {
-    /// Whether the command may run in the context the answer was computed for.
-    bool available = true;
-
-    /// Which check refused it; `None` when available.
+    /// Which check refused it; `None` when the command is available.
     CommandAvailabilityReason reason = CommandAvailabilityReason::None;
 
     /// Human-readable explanation for the UI tooltip and the CLI listing; empty when available.
     String detail;
+
+    /**
+     * @brief Reports whether the command may run in the context the answer was computed for.
+     *
+     * @return true exactly when reason is `None`.
+     */
+    bool isAvailable() const noexcept
+    {
+        return reason == CommandAvailabilityReason::None;
+    }
 };
 
 /**
@@ -536,7 +549,7 @@ struct VN_APPFW_API CommandRequirements {
      *   `Command::availability()` or the body and is reported separately.
      *
      * @param context The facts of one dispatch or one listing row.
-     * @return The answer; `available` is true when every declared fact is satisfied.
+     * @return The answer; `isAvailable()` is true when every declared fact is satisfied.
      */
     CommandAvailability evaluate(const CommandAvailabilityContext& context) const;
 };

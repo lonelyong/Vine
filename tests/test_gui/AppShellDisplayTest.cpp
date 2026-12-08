@@ -250,7 +250,7 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     const auto greyed_mode = commands.commandAvailability(
         vn::String(vn::app_shell::kShadingModeFlatCommand),
         vn::appfw::makeCommandAvailabilityContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
-    EXPECT_FALSE(greyed_mode.available) << "the same chain answer greys the mode button";
+    EXPECT_FALSE(greyed_mode.isAvailable()) << "the same chain answer greys the mode button";
 
     // Presence: with no current document there is no shown view, so the dispatch resolves an empty target and the
     // framework refuses with NeedsView before the body runs.
@@ -318,7 +318,7 @@ TEST(AppShellDisplayTest, ARecipeButtonIsGreyedWhileTheHostOwnsThePicture)
         const vn::appfw::CommandAvailability answer = commands.commandAvailability(
             vn::String(name), vn::appfw::makeCommandAvailabilityContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
         const std::string label = vn::String(name).as_std_str();
-        EXPECT_FALSE(answer.available) << label;
+        EXPECT_FALSE(answer.isAvailable()) << label;
         EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NotApplicable) << label;
         EXPECT_FALSE(answer.detail.empty()) << label;
     }
@@ -427,14 +427,14 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
     const auto greyed_flat = commands.commandAvailability(
         vn::String(vn::app_shell::kShadingModeFlatCommand),
         vn::appfw::makeCommandAvailabilityContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
-    EXPECT_FALSE(greyed_flat.available) << "the button is greyed before the click";
+    EXPECT_FALSE(greyed_flat.isAvailable()) << "the button is greyed before the click";
     EXPECT_EQ(greyed_flat.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
 
     // ANTI-ALIASING IS A FORWARD FEATURE AND THE BUTTON SAYS SO (its field's own precondition, read by the command).
     const auto greyed_aa = commands.commandAvailability(
         vn::String(vn::app_shell::kAntiAliasingCommand),
         vn::appfw::makeCommandAvailabilityContext(vn::appfw::Application::current(), vn::appfw::gui::resolveCommandTarget(&window)));
-    EXPECT_FALSE(greyed_aa.available) << "a deferred picture cannot be multisampled";
+    EXPECT_FALSE(greyed_aa.isAvailable()) << "a deferred picture cannot be multisampled";
 
     // Back to Forward: the style group becomes expressible again, and both feature buttons WORK.
     const auto to_forward = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineForwardCommand), vn::appfw::gui::resolveCommandTarget(&window));

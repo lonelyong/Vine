@@ -107,31 +107,30 @@ CommandAvailability CommandRequirements::evaluate(const CommandAvailabilityConte
     // command that sets only document_types is still refused with NeedsDocument rather than with an empty type name.
     const bool requires_document = needs_document || !document_types.empty();
     if (requires_document && context.target.document == nullptr) {
-        return { false, CommandAvailabilityReason::NeedsDocument, translate("appfw", "This command needs an open document.") };
+        return { CommandAvailabilityReason::NeedsDocument, translate("appfw", "This command needs an open document.") };
     }
 
     if (!document_types.empty()) {
         const String type = context.documentTypeId();
         if (std::find(document_types.begin(), document_types.end(), type) == document_types.end()) {
-            return { false,
-                     CommandAvailabilityReason::WrongDocumentType,
+            return { CommandAvailabilityReason::WrongDocumentType,
                      formatQt(translate("appfw", "This command does not apply to a \"%1\" document."), type) };
         }
     }
 
     if (needs_view && context.target.view == nullptr) {
-        return { false, CommandAvailabilityReason::NeedsView, translate("appfw", "This command needs a view.") };
+        return { CommandAvailabilityReason::NeedsView, translate("appfw", "This command needs a view.") };
     }
 
     if (host_capabilities != HostCapability::None && (context.host_capabilities & host_capabilities) != host_capabilities) {
         const String detail = testFlag(host_capabilities, HostCapability::Widgets)
                                   ? translate("appfw", "This command needs a graphical host.")
                                   : translate("appfw", "This command needs a render host.");
-        return { false, CommandAvailabilityReason::MissingHostCapability, detail };
+        return { CommandAvailabilityReason::MissingHostCapability, detail };
     }
 
     if (interactive && !context.interactive) {
-        return { false, CommandAvailabilityReason::NotInteractive, translate("appfw", "This command needs interactive input.") };
+        return { CommandAvailabilityReason::NotInteractive, translate("appfw", "This command needs interactive input.") };
     }
 
     return {};

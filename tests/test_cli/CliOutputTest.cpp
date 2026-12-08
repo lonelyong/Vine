@@ -141,7 +141,7 @@ TEST(CliOutputTest, CommandTextShowsRequirementsAndTheRefusalReason)
     CliCommandRow row;
     row.info         = info;
     row.flags        = CommandFlags::NeedsDocument;
-    row.availability = CommandAvailability{ false, CommandAvailabilityReason::MissingHostCapability, String(u8"This command needs a graphical host.") };
+    row.availability = CommandAvailability{ CommandAvailabilityReason::MissingHostCapability, String(u8"This command needs a graphical host.") };
 
     const CliCommandRow rows[]{ row };
     const std::string   text = vn::appfw::cliCommandListText(context(), rows).as_std_str();
@@ -166,7 +166,7 @@ TEST(CliOutputTest, CommandJsonCarriesRequirementsAndAvailability)
     CliCommandRow row;
     row.info         = info;
     row.flags        = CommandFlags::NeedsView;
-    row.availability = CommandAvailability{ false, CommandAvailabilityReason::NeedsDocument, String(u8"This command needs an open document.") };
+    row.availability = CommandAvailability{ CommandAvailabilityReason::NeedsDocument, String(u8"This command needs an open document.") };
 
     const CliCommandRow rows[]{ row };
     const QJsonObject   root = parseObject(vn::appfw::cliCommandListJson(context(), rows));

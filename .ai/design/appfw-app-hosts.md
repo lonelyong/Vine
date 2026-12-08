@@ -234,7 +234,7 @@ The resolved profiles today and next:
 
 ### 3.1.2 F2 Command requirements
 
-- **Behaviour**: a command declares `CommandRequirements`; `Command::requirements()` defaults from `NeedsDocument` / `NeedsView`; `Command::availability(context)` defaults to evaluating the requirements; `CommandManager` pre-checks before the body; `CommandBinding` and `--list-commands` use the same answer.
+- **Behaviour**: a command declares `CommandRequirements`; `Command::requirements()` defaults from `NeedsDocument` / `NeedsView`; `Command::availability(context)` defaults to evaluating the requirements; `CommandManager` pre-checks before the body; `CommandBinding` and `--list-commands` use the same answer. The answer is ONE fact: its reason (`None` = available), with `isAvailable()` derived from it.
 - **Constraints** (C2, C3, C11, C12): requirements are typed data; a static failure returns `NotApplicable` before `execute()`; a dynamic condition is command-owned and returns a reason.
 - **Requirements** (R12, R15, R16, R17, R18): document type must be in the declared set (and implies a document); the target must carry a view when `needs_view` is set; host capabilities must be a subset; a target ability is the command's own interface check.
 - **Acceptance** (T2, T7, T17, T18, T19): GUI-only commands refuse in the CLI with the Widgets reason; `app_shell` shading declares `NeedsView` only and refuses on a view without a 3D area (the command's own `NotApplicable`); the binding and the CLI agree.
@@ -407,9 +407,9 @@ enum class CommandAvailabilityReason : std::uint8_t {
 };
 
 struct CommandAvailability {
-    bool                      available = true;
-    CommandAvailabilityReason reason = CommandAvailabilityReason::None;
+    CommandAvailabilityReason reason = CommandAvailabilityReason::None; // None = available
     String                    detail; // human-readable; empty when available
+    bool isAvailable() const noexcept; // true exactly when reason == None
 };
 
 struct CommandTarget {
@@ -798,7 +798,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 ### 9.1 Current Status
 
-Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9) and the shared/product domains (F10) are implemented, with the plugin ABI at 18u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `meshstudio`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
+Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9) and the shared/product domains (F10) are implemented, with the plugin ABI at 28u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `meshstudio`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
 
 The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` - sharing `AppConfig::name = "Vine"` (data directory, registrations, user preference). The two `vntest` front ends declare `product_id = "vntest"` and scan the shared domain plus `plugins/vine/vntest`, which is where the product's own content (`demo_plugin`, `test_plugin`) lives; `meshstudio` declares `meshstudio` and scans the shared domain plus `plugins/vine/meshstudio`, which is where its `meshstudio` plugin lives. `vn_add_product` writes each executable's subsystem, name, folder and install rule; `vn_add_plugin` derives the plugin roots from the runtime/install layout, and the shared identity unit under `src/apps/common` carries the facts every front end shares. The source tree states the same split as the installed one: each product is one root (`src/apps/<id>/`) holding its front ends and its own plugins, with the id written once by `vn_begin_product` (§2.16), so a product plugin no longer names its product. The CLI's SIGINT cancellation (`app-vntest-cli.md` F8) is implemented by the CLI's own watcher, not by the framework: the handler only wakes the application thread, which cancels the live chains, unblocks a pending read and exits 130.
 
@@ -827,6 +827,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 - `AppConfig::load_plugins` is replaced by `plugins.load`; `persist_config` is replaced by `config_persistence` (`false` → `None`, `true` → `ReadWrite`).
 - `VN_APP_TARGET` is removed from `cmake/VinePluginHelper.cmake`; a build cache that still defines it is ignored (nothing reads it), and no plugin target depends on a product target.
 - No plugin split happens in this batch. If `meshstudio` / `demo_plugin` are split later, their names, dependencies, registrations and `plugins.disabled` keys change in that batch.
+- Plugin ABI is **28u**; `Plugin.hpp` carries the full revision list. 28u: `CommandAvailability` stores the reason only, with `isAvailable()` derived - the value is returned across the plugin boundary by `Command::availability()`, so the layout change rebuilds every plugin. 27u marked the close vocabulary (`DocumentId` / `close(DocumentId)` / `presentCloseRefusal()`, `CloseRefusal::NotOpen`); the outcome value itself arrived with 25u.
 
 ## 10. References
 

@@ -244,7 +244,7 @@ std::string requirementsText(const CommandRequirements& requirements)
  */
 std::string availabilityText(const CommandAvailability& availability)
 {
-    if (availability.available) {
+    if (availability.isAvailable()) {
         return "yes";
     }
 
@@ -527,7 +527,7 @@ String cliCommandListJson(const CliListingContext& context, std::span<const CliC
         command.insert(QStringLiteral("requirements"), requirements);
 
         QJsonObject availability;
-        availability.insert(QStringLiteral("available"), row.availability.available);
+        availability.insert(QStringLiteral("available"), row.availability.isAvailable());
         availability.insert(QStringLiteral("reason"), QString::fromStdString(reasonName(row.availability.reason)));
         availability.insert(QStringLiteral("detail"), toQString(row.availability.detail));
         command.insert(QStringLiteral("availability"), availability);

@@ -27,7 +27,7 @@ namespace
  */
 String tooltipText(const String& description, const CommandAvailability& availability)
 {
-    if (availability.available || availability.detail.empty()) {
+    if (availability.isAvailable() || availability.detail.empty()) {
         return description;
     }
     return description.empty() ? availability.detail : description + u8"\n" + availability.detail;
@@ -142,11 +142,11 @@ void CommandBinding::refresh()
     // settles it, so the entry appears as the ribbon follows the document that was chosen. Every other refusal is about
     // the moment - busy, a selection, a view - and an entry that disappears and returns while the user works is worse
     // than a greyed one, so those stay greyed.
-    const bool hidden = refusal_policy_ == CommandRefusalPolicy::Hide && !availability.available
+    const bool hidden = refusal_policy_ == CommandRefusalPolicy::Hide && !availability.isAvailable()
                         && documentScopeRefusal(availability.reason);
 
     const String description = manager->commandDescription(command_).value_or(String());
-    apply_(!hidden, availability.available, tooltipFor(tooltipText(description, availability)), checkedNow());
+    apply_(!hidden, availability.isAvailable(), tooltipFor(tooltipText(description, availability)), checkedNow());
 }
 
 void CommandBinding::subscribeIfNeeded()

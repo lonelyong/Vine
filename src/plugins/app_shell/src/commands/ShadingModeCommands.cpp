@@ -129,28 +129,25 @@ bool isAntiAliasingEnabled()
 vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
     vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.available) {
+    if (!answer.isAvailable()) {
         return answer;
     }
     auto* viewer = viewerOf(context.target);
     if (viewer == nullptr) {
-        answer.available = false;
-        answer.reason    = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail    = noAreaDetail();
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = noAreaDetail();
         return answer;
     }
     // A RECIPE VERB REBUILDS THE CHAIN, so it needs a picture the viewer owns: a host's pass or chain is not ours to
     // replace. Asked before the field's own rule, so the greyed tooltip names the real reason.
     if (changesRecipe() && !viewer->ownsPicture()) {
-        answer.available = false;
-        answer.reason    = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail    = pictureNotMineDetail();
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = pictureNotMineDetail();
         return answer;
     }
     if (!availableOn(*viewer)) {
-        answer.available = false;
-        answer.reason    = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail    = unavailableDetail();
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = unavailableDetail();
     }
     return answer;
 }

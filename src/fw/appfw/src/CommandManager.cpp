@@ -2891,7 +2891,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     // host, not a broken one. A command that overrides availability() adds its dynamic half in the same call.
     const CommandAvailabilityContext command_context = makeCommandAvailabilityContext(d->app, target);
     const CommandAvailability        availability    = command->availability(command_context);
-    if (!availability.available) {
+    if (!availability.isAvailable()) {
         VN_LOGI("Command '{}' is not applicable: {}", toUtf8View(command->name()), toUtf8View(availability.detail));
         co_return CommandResult(CommandStatus::NotApplicable, availability.detail);
     }
@@ -3473,10 +3473,10 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
         std::lock_guard<std::mutex> lock(d->registry_mutex);
         const auto                  it = d->registry.find(d->resolveName(name));
         if (it == d->registry.end()) {
-            return { false, CommandAvailabilityReason::NotRegistered, translate("appfw", "No such command.") };
+            return { CommandAvailabilityReason::NotRegistered, translate("appfw", "No such command.") };
         }
         if (!it->second.enabled) {
-            return { false, CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
+            return { CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
         }
         factory      = it->second.factory;
         requirements = it->second.requirements;
@@ -3493,10 +3493,10 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
     if (gate.boot_host) {
         // The boot half refuses every command; it is reported with the same text the command half uses, because to the
         // user both mean "wait until the operation in progress is done".
-        return { false, CommandAvailabilityReason::NotApplicable, translate("appfw", "Another operation is in progress; please wait.") };
+        return { CommandAvailabilityReason::NotApplicable, translate("appfw", "Another operation is in progress; please wait.") };
     }
     if (gate.slot_held && !testFlag(flags, CommandFlags::Exclusive) && requirements.declaresDocumentTarget()) {
-        return { false, CommandAvailabilityReason::NotApplicable, translate("appfw", "Another operation is in progress; please wait.") };
+        return { CommandAvailabilityReason::NotApplicable, translate("appfw", "Another operation is in progress; please wait.") };
     }
 
     // Outside the registry lock: the factory and availability() are user code, and a factory may register commands
@@ -3505,7 +3505,7 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
         const std::unique_ptr<Command> command(factory());
         if (!command) {
             VN_LOGW("Command '{}' produced no instance for an availability query", toUtf8View(name));
-            return { false, CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not be created.") };
+            return { CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not be created.") };
         }
         return command->availability(context);
     }
@@ -3513,11 +3513,11 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
         // A refresh runs inside an event handler: a command that cannot answer loses its item, it does not take the
         // process down. Dispatch reports the same defect as a failed run.
         VN_LOGW("Command '{}' threw while answering its availability: {}", toUtf8View(name), e.what());
-        return { false, CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not answer.") };
+        return { CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not answer.") };
     }
     catch (...) {
         VN_LOGW("Command '{}' threw while answering its availability", toUtf8View(name));
-        return { false, CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not answer.") };
+        return { CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not answer.") };
     }
 }
 
@@ -3526,10 +3526,10 @@ CommandAvailability CommandManager::declaredCommandAvailability(const String& na
     std::lock_guard<std::mutex> lock(d->registry_mutex);
     const auto                  it = d->registry.find(d->resolveName(name));
     if (it == d->registry.end()) {
-        return { false, CommandAvailabilityReason::NotRegistered, translate("appfw", "No such command.") };
+        return { CommandAvailabilityReason::NotRegistered, translate("appfw", "No such command.") };
     }
     if (!it->second.enabled) {
-        return { false, CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
+        return { CommandAvailabilityReason::Disabled, translate("appfw", "This command is disabled.") };
     }
     return it->second.requirements.evaluate(context);
 }

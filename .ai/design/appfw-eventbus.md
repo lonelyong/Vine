@@ -237,7 +237,7 @@ Subscription, dispatch, queueing, shutdown and exception observation are all in 
 ### 9.2 Known gaps / backlog
 
 - If the event loop stalls for a long time with tens of thousands of Main deliveries pending at once, `remove` on the drain path is O(N²); the registry changes if that happens (see D1 and `../backlog/appfw-eventbus.md` T1).
-- `SubscriptionThreadMode` states no underlying type although it appears in the public `EventBusError` value; declaring it `: std::uint8_t` changes that struct's layout, so it rides the next plugin-ABI batch instead of a stand-alone edit (`../backlog/appfw-eventbus.md` T2).
+- `SubscriptionThreadMode` states `std::uint8_t`, because the value is part of `EventBusError`'s layout and that struct crosses the plugin boundary (`Plugin.hpp` 28u; the backlog's T2 rode that batch, as its trigger said).
 - LeakSanitizer's 15 reports / 5864 bytes all pass through `GuiTest::SetUp`; they are held by the test fixture / `QApplication`, not by the bus.
 
 ### 9.3 Compatibility / migration
