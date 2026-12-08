@@ -41,10 +41,10 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 #include <robotstudio/kit/Chain.hpp>
-#include <robotstudio/kit/CollisionEdit.hpp>
+#include <robotstudio/kit/GeometryEdit.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
-#include "CollisionEditForm.hpp"
+#include "GeometryEditForm.hpp"
 #include "FactRow.hpp"
 #include "JointEditForm.hpp"
 #include "JointUnits.hpp"
@@ -82,33 +82,36 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
                        Field::Virtual });
     tabs->addTab(general, productText(vn::appfw::translate(u8"robotstudio", u8"General")));
 
-    // Geometry states what the rigid body carries AND the verbs that change it: the collision table is a fact of
-    // the link, so the form that adds a body belongs on the same page (`2.33`, `2.34`).
-    auto* geometry     = new QWidget(tabs);
-    auto* geometry_col = new QVBoxLayout(geometry);
-    geometry_col->setContentsMargins(8, 8, 8, 8);
-    geometry_col->setSpacing(6);
-    auto* geometry_facts = new QWidget(geometry);
-    new QGridLayout(geometry_facts);
-    addPage(geometry_facts, { Field::Visuals, Field::Collisions, Field::Materials });
-    geometry_col->addWidget(geometry_facts);
+    // Collision: the link's collision geometries and the form that appends one (`2.33`, `2.34`). The page is named for
+    // the slot it shows; the editor is the same `GeometryEditForm` the Visual page uses.
+    auto* collision_page  = new QWidget(tabs);
+    auto* collision_col   = new QVBoxLayout(collision_page);
+    collision_col->setContentsMargins(8, 8, 8, 8);
+    collision_col->setSpacing(6);
+    auto* collision_facts = new QWidget(collision_page);
+    new QGridLayout(collision_facts);
+    addPage(collision_facts, { Field::Collisions });
+    collision_col->addWidget(collision_facts);
 
-    geometry_col->addWidget(makeSectionLabel(vn::appfw::translate(u8"robotstudio", u8"Collision bodies"), geometry));
-    collision_empty_ = makeEmptyLabel(geometry);
-    geometry_col->addWidget(collision_empty_);
+    collision_col->addWidget(
+      makeSectionLabel(vn::appfw::translate(u8"robotstudio", u8"Collision bodies"), collision_page));
+    collision_empty_ = makeEmptyLabel(collision_page);
+    collision_col->addWidget(collision_empty_);
 
     // The verbs sit above the table they act on, so a box that grows with the dock never separates a control from
     // its subject (`2.34`).
-    collision_form_ = new CollisionEditForm(geometry);
-    geometry_col->addWidget(collision_form_);
+    collision_form_ = new GeometryEditForm(collision_page);
+    collision_form_->setAddText(vn::appfw::translate(u8"robotstudio", u8"Add collision body"));
+    collision_col->addWidget(collision_form_);
 
-    remove_collision_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Remove body")), geometry);
-    auto* remove_row  = new QHBoxLayout();
+    remove_collision_ = new QPushButton(
+      productText(vn::appfw::translate(u8"robotstudio", u8"Remove collision body")), collision_page);
+    auto* remove_row = new QHBoxLayout();
     remove_row->addStretch(1);
     remove_row->addWidget(remove_collision_);
-    geometry_col->addLayout(remove_row);
+    collision_col->addLayout(remove_row);
 
-    collisions_ = new QTreeWidget(geometry);
+    collisions_ = new QTreeWidget(collision_page);
     collisions_->setColumnCount(5);
     collisions_->setHeaderLabels({ QStringLiteral("#"),
                                    productText(vn::appfw::translate(u8"robotstudio", u8"Shape")),
@@ -123,8 +126,8 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
     collisions_->header()->setSectionResizeMode(4, QHeaderView::Stretch);
     collisions_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     collisions_->setMinimumHeight(140);
-    geometry_col->addWidget(collisions_, 1);
-    tabs->addTab(geometry, productText(vn::appfw::translate(u8"robotstudio", u8"Geometry")));
+    collision_col->addWidget(collisions_, 1);
+    tabs->addTab(collision_page, productText(vn::appfw::translate(u8"robotstudio", u8"Collision")));
 
     // Joint: the facts and the form that edits them, on one page (`2.34`).
     auto* joint      = new QWidget(tabs);
@@ -139,13 +142,16 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
     joint_col->addWidget(joint_form_, 1);
     tabs->addTab(joint, productText(vn::appfw::translate(u8"robotstudio", u8"Joint")));
 
-    // Visual: one row per visual of the shown link, with the library entry it draws with, and the one edit the Vine
-    // model allows there - which entry that is (`2.21`). The geometry edit the reference also offers (shape class,
-    // parameters, path) has no model support yet, so it is not invented.
+    // Visual: the link's visual geometries, the library entry each draws with, and the same geometry form the
+    // Collision page uses (`2.21`, `2.33`).
     auto* visual_page   = new QWidget(tabs);
     auto* visual_layout = new QVBoxLayout(visual_page);
     visual_layout->setContentsMargins(8, 8, 8, 8);
     visual_layout->setSpacing(6);
+    auto* visual_facts = new QWidget(visual_page);
+    new QGridLayout(visual_facts);
+    addPage(visual_facts, { Field::Visuals, Field::Materials });
+    visual_layout->addWidget(visual_facts);
     visual_layout->addWidget(makeSectionLabel(vn::appfw::translate(u8"robotstudio", u8"Visuals"), visual_page));
     visual_empty_ = makeEmptyLabel(visual_page);
     visual_layout->addWidget(visual_empty_);
@@ -169,8 +175,18 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
     visuals_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     visuals_->header()->setSectionResizeMode(2, QHeaderView::Stretch);
     visuals_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    visuals_->setMinimumHeight(140);
+    visuals_->setMinimumHeight(120);
     visual_layout->addWidget(visuals_, 1);
+
+    visual_form_ = new GeometryEditForm(visual_page);
+    visual_form_->setAddText(vn::appfw::translate(u8"robotstudio", u8"Add visual"));
+    visual_layout->addWidget(visual_form_);
+    remove_visual_ = new QPushButton(
+      productText(vn::appfw::translate(u8"robotstudio", u8"Remove visual")), visual_page);
+    auto* remove_visual_row = new QHBoxLayout();
+    remove_visual_row->addStretch(1);
+    remove_visual_row->addWidget(remove_visual_);
+    visual_layout->addLayout(remove_visual_row);
     tabs->addTab(visual_page, productText(vn::appfw::translate(u8"robotstudio", u8"Visual")));
 
     QObject::connect(visuals_, &QTreeWidget::currentItemChanged, visuals_,
@@ -178,12 +194,14 @@ LinkInfoPanel::LinkInfoPanel(QWidget* parent)
     QObject::connect(collisions_, &QTreeWidget::currentItemChanged, collisions_,
                      [this](QTreeWidgetItem* current, QTreeWidgetItem*) { onCollisionSelectionChanged(current); });
     QObject::connect(assign_, &QPushButton::clicked, assign_, [this] { applyVisualMaterial(); });
+    QObject::connect(remove_visual_, &QPushButton::clicked, remove_visual_, [this] { removeSelectedVisual(); });
     QObject::connect(remove_collision_, &QPushButton::clicked, remove_collision_,
                      [this] { removeSelectedCollision(); });
 
     identity_->on_rename       = [this]() { commitName(); };
     identity_->on_apply_parent = [this]() { commitParent(); };
     joint_form_->on_apply      = [this]() { commitJoint(); };
+    visual_form_->on_add       = [this]() { addVisual(); };
     collision_form_->on_add    = [this]() { addCollision(); };
 
     root->addWidget(tabs, 1);
@@ -213,20 +231,74 @@ bool LinkInfoPanel::addCollision()
     if (!collision_editable_ || shown_link_name_.isEmpty()) {
         return false;
     }
-    const robotstudio::kit::CollisionSpec spec  = collision_form_->spec();
-    const vn::String                    shape = robotstudio::kit::collisionShapeName(spec.shape);
 
-    // The body is appended, so the new row is the last one; naming it before the edit lets the refresh that follows
+    // The geometry is appended, so the new row is the last one; naming it before the edit lets the refresh that follows
     // the install select what was just created.
     selected_collision_ = collisions_->topLevelItemCount();
-    return runEdit(u8"add_collision",
+    return dispatchGeometryAdd(u8"add_collision", collision_form_->spec());
+}
+
+bool LinkInfoPanel::addVisual()
+{
+    if (!visual_editable_ || shown_link_name_.isEmpty()) {
+        return false;
+    }
+
+    selected_visual_ = visuals_->topLevelItemCount();
+    return dispatchGeometryAdd(u8"add_visual", visual_form_->spec());
+}
+
+bool LinkInfoPanel::dispatchGeometryAdd(const vn::String& command, const robotstudio::kit::GeometrySpec& spec)
+{
+    if (shown_link_name_.isEmpty() || spec.source.type == nullptr) {
+        return false;
+    }
+    const robotstudio::kit::GeometryTypeInfo* const row = robotstudio::kit::geometryTypeOf(spec.source.type);
+    if (row == nullptr) {
+        return false;
+    }
+
+    const vn::appfw::CommandValue shape(row->token);
+    const vn::appfw::CommandValue offset(
+      vn::math::Point3d(spec.placement.offset_mm.x, spec.placement.offset_mm.y, spec.placement.offset_mm.z));
+    const vn::appfw::CommandValue rotation(
+      vn::math::Point3d(spec.placement.rotation_deg.x, spec.placement.rotation_deg.y, spec.placement.rotation_deg.z));
+    const vn::appfw::CommandValue owner(commandText(shown_link_name_));
+
+    // The declaration cannot express "size for a primitive, file for a mesh", so the panel states the one the row
+    // reads and the command answers `InvalidArguments` if it is missing (`G4`).
+    if (!row->file_extensions.empty()) {
+        runCommandDetached(command, vn::appfw::CommandArguments::fromValues(
+                                      { { u8"shape", shape },
+                                        { u8"input", vn::appfw::CommandValue(spec.source.file) },
+                                        { u8"offset", offset },
+                                        { u8"rotation", rotation },
+                                        { u8"owner", owner } }));
+    }
+    else {
+        runCommandDetached(command, vn::appfw::CommandArguments::fromValues(
+                                      { { u8"shape", shape },
+                                        { u8"size",
+                                          vn::appfw::CommandValue(vn::math::Point3d(spec.source.size_mm.x,
+                                                                                   spec.source.size_mm.y,
+                                                                                   spec.source.size_mm.z)) },
+                                        { u8"offset", offset },
+                                        { u8"rotation", rotation },
+                                        { u8"owner", owner } }));
+    }
+    return true;
+}
+
+bool LinkInfoPanel::removeSelectedVisual()
+{
+    const int row = visuals_->indexOfTopLevelItem(visuals_->currentItem());
+    if (!visual_editable_ || row < 0 || shown_link_name_.isEmpty()) {
+        return false;
+    }
+    selected_visual_ = row;
+    return runEdit(u8"remove_visual",
                    vn::appfw::CommandArguments::fromValues(
-                     { { u8"shape", vn::appfw::CommandValue(shape) },
-                       { u8"size", vn::appfw::CommandValue(vn::math::Point3d(spec.size.x, spec.size.y, spec.size.z)) },
-                       { u8"offset",
-                         vn::appfw::CommandValue(vn::math::Point3d(spec.offset.x, spec.offset.y, spec.offset.z)) },
-                       { u8"rotation",
-                         vn::appfw::CommandValue(vn::math::Point3d(spec.rotation.x, spec.rotation.y, spec.rotation.z)) },
+                     { { u8"visual", vn::appfw::CommandValue(row) },
                        { u8"owner", vn::appfw::CommandValue(commandText(shown_link_name_)) } }));
 }
 
@@ -343,23 +415,30 @@ QString LinkInfoPanel::shapeText(const vn::robotics::workcell::Visual& visual)
 
 QString LinkInfoPanel::collisionShapeText(const vn::robotics::workcell::Collision& collision)
 {
-    if (const std::optional<robotstudio::kit::CollisionSpec> spec = robotstudio::kit::collisionSpec(collision);
-        spec.has_value()) {
-        switch (spec->shape) {
-            case robotstudio::kit::CollisionShape::Cylinder:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Cylinder"));
-            case robotstudio::kit::CollisionShape::Sphere:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Sphere"));
-            case robotstudio::kit::CollisionShape::Box:
-            default:
-                return productText(vn::appfw::translate(u8"robotstudio", u8"Box"));
-        }
-    }
-
     const vn::intrusive_ptr<vn::models::Shape>& shape = collision.shape();
     if (shape == nullptr) {
         return QStringLiteral("—");
     }
+
+    // A row this build can create is named by its own translated word; a kind the table does not offer (a BREP, a point
+    // cloud a package carries) is named by its family, because pretending it is a box would misreport the geometry
+    // (`G4`). The token is the stable identity; the words are the surface's.
+    if (const robotstudio::kit::GeometryTypeInfo* const row = robotstudio::kit::geometryTypeOfShape(*shape);
+        row != nullptr) {
+        if (row->token == u8"box") {
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Box"));
+        }
+        if (row->token == u8"cylinder") {
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Cylinder"));
+        }
+        if (row->token == u8"sphere") {
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Sphere"));
+        }
+        if (row->token == u8"mesh") {
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Mesh"));
+        }
+    }
+
     switch (shape->shapeType()) {
         case vn::models::ShapeType::TriangleMesh:
         case vn::models::ShapeType::QuadMesh:
@@ -369,6 +448,10 @@ QString LinkInfoPanel::collisionShapeText(const vn::robotics::workcell::Collisio
             return productText(vn::appfw::translate(u8"robotstudio", u8"BREP"));
         case vn::models::ShapeType::PointCloud:
             return productText(vn::appfw::translate(u8"robotstudio", u8"Point cloud"));
+        case vn::models::ShapeType::Cone:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Cone"));
+        case vn::models::ShapeType::Ellipsoid:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Ellipsoid"));
         default:
             return QStringLiteral("—");
     }
@@ -376,32 +459,39 @@ QString LinkInfoPanel::collisionShapeText(const vn::robotics::workcell::Collisio
 
 QString LinkInfoPanel::collisionSizeText(const vn::robotics::workcell::Collision& collision)
 {
-    const std::optional<robotstudio::kit::CollisionSpec> spec = robotstudio::kit::collisionSpec(collision);
-    if (!spec.has_value()) {
+    const vn::intrusive_ptr<vn::models::Shape>& shape = collision.shape();
+    if (shape == nullptr) {
         return QStringLiteral("—");
     }
+    const std::optional<vn::math::Vec3d> size = robotstudio::kit::geometrySize(*shape);
+    if (!size.has_value()) {
+        return QStringLiteral("—");
+    }
+
+    const robotstudio::kit::GeometryTypeInfo* const row = robotstudio::kit::geometryTypeOfShape(*shape);
+    const bool box      = row != nullptr && row->token == u8"box";
+    const bool cylinder = row != nullptr && row->token == u8"cylinder";
+
     const QLocale locale;
     const auto    number = [&locale](double value) { return locale.toString(value, 'g', 4); };
-    switch (spec->shape) {
-        case robotstudio::kit::CollisionShape::Cylinder:
-            return QStringLiteral("r %1, h %2").arg(number(spec->size.x), number(spec->size.y));
-        case robotstudio::kit::CollisionShape::Sphere:
-            return QStringLiteral("r %1").arg(number(spec->size.x));
-        case robotstudio::kit::CollisionShape::Box:
-        default:
-            return QStringLiteral("%1 × %2 × %3").arg(number(spec->size.x), number(spec->size.y), number(spec->size.z));
+    if (box) {
+        return QStringLiteral("%1 × %2 × %3").arg(number(size->x), number(size->y), number(size->z));
     }
+    if (cylinder) {
+        return QStringLiteral("r %1, h %2").arg(number(size->x), number(size->y));
+    }
+    return QStringLiteral("r %1").arg(number(size->x));
 }
 
 QString LinkInfoPanel::collisionPoseText(const vn::robotics::workcell::Collision& collision, bool rotation)
 {
-    const std::optional<robotstudio::kit::CollisionSpec> spec = robotstudio::kit::collisionSpec(collision);
-    if (!spec.has_value()) {
-        return QStringLiteral("—");
-    }
-    const QLocale          locale;
-    const auto             number = [&locale](double value) { return locale.toString(value, 'g', 4); };
-    const vn::math::Vec3d& value  = rotation ? spec->rotation : spec->offset;
+    // THE POSE IS THE BODY'S, NOT THE SHAPE'S: every kind carries a tf, so a mesh or a BREP body states its offset and
+    // rotation like a primitive does. Asking a primitive spec would hide the pose of a kind no primitive states (`G4`).
+    const robotstudio::kit::GeometryPlacement placement = robotstudio::kit::geometryPlacement(collision.tf());
+    const vn::math::Vec3d&              value = rotation ? placement.rotation_deg : placement.offset_mm;
+
+    const QLocale locale;
+    const auto    number = [&locale](double component) { return locale.toString(component, 'g', 4); };
     return QStringLiteral("%1, %2, %3").arg(number(value.x), number(value.y), number(value.z));
 }
 
@@ -825,6 +915,8 @@ void LinkInfoPanel::updateAssignState()
     const bool has_choice = material_choice_->count() > 0 && material_choice_->currentIndex() >= 0;
     material_choice_->setEnabled(visual_editable_ && has_choice);
     assign_->setEnabled(visual_editable_ && has_choice && visuals_->currentItem() != nullptr);
+    remove_visual_->setEnabled(visual_editable_ && visuals_->currentItem() != nullptr);
+    visual_form_->setEditable(visual_editable_);
 }
 
 void LinkInfoPanel::updateCollisionState()

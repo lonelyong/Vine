@@ -404,6 +404,10 @@
         <translation>几何</translation>
     </message>
     <message>
+        <source>Add a collision geometry to a link or a rigid object</source>
+        <translation>向连杆或刚体添加碰撞几何</translation>
+    </message>
+    <message>
         <source>Visual</source>
         <translation>可视形状</translation>
     </message>
@@ -412,8 +416,24 @@
         <translation>形状</translation>
     </message>
     <message>
+        <source>Remove collision body</source>
+        <translation>移除碰撞体</translation>
+    </message>
+    <message>
+        <source>Collision</source>
+        <translation>碰撞</translation>
+    </message>
+    <message>
         <source>Apply material</source>
         <translation>应用材质</translation>
+    </message>
+    <message>
+        <source>Add visual</source>
+        <translation>添加可视形状</translation>
+    </message>
+    <message>
+        <source>Remove visual</source>
+        <translation>移除可视形状</translation>
     </message>
     <message>
         <source>Base frame</source>
@@ -450,6 +470,14 @@
     <message>
         <source>Current value</source>
         <translation>当前值</translation>
+    </message>
+    <message>
+        <source>Cone</source>
+        <translation>圆锥</translation>
+    </message>
+    <message>
+        <source>Ellipsoid</source>
+        <translation>椭球</translation>
     </message>
     <message>
         <source>unbounded</source>
@@ -760,32 +788,28 @@
         <translation>新建一个空场景</translation>
     </message>
     <message>
-        <source>Add a collision body to a link or a rigid object</source>
-        <translation>向连杆或刚体对象添加碰撞体</translation>
-    </message>
-    <message>
-        <source>Remove a collision body from a link or a rigid object</source>
-        <translation>从连杆或刚体对象移除碰撞体</translation>
-    </message>
-    <message>
         <source>The current document is not a robot document</source>
         <translation>当前文档不是机器人文档</translation>
     </message>
     <message>
-        <source>Select a link or a rigid object to add a collision body to</source>
-        <translation>选择要添加碰撞体的连杆或刚体对象</translation>
+        <source>Remove a collision geometry from a link or a rigid object</source>
+        <translation>从连杆或刚体移除碰撞几何</translation>
     </message>
     <message>
         <source>Select a link or a rigid object to remove a collision body from</source>
         <translation>选择要移除碰撞体的连杆或刚体对象</translation>
     </message>
     <message>
-        <source>Primitive the collision body is made of</source>
-        <translation>碰撞体使用的几何体</translation>
+        <source>Geometry kind: a primitive or a mesh file</source>
+        <translation>几何类型：基本体或网格文件</translation>
     </message>
     <message>
         <source>Shape size in millimetres: box width/height/depth, cylinder radius/height, sphere radius</source>
         <translation>形状尺寸（毫米）：长方体为宽/高/深，圆柱为半径/高，球为半径</translation>
+    </message>
+    <message>
+        <source>Mesh file the geometry is read from</source>
+        <translation>读取几何所用的网格文件</translation>
     </message>
     <message>
         <source>Placement in the owner&apos;s base frame (mm)</source>
@@ -796,8 +820,24 @@
         <translation>在主体基坐标系中的姿态（度，XYZ）</translation>
     </message>
     <message>
-        <source>Link (a device) or scene object (a scene) that receives the body; empty uses the selection</source>
-        <translation>接收碰撞体的连杆（设备文档）或场景对象（场景文档）；留空则使用当前选择</translation>
+        <source>Link (a device) or scene object (a scene) that receives the geometry; empty uses the selection</source>
+        <translation>接收几何的连杆（设备）或场景对象（场景）；留空则使用选中项</translation>
+    </message>
+    <message>
+        <source>Select a link or a rigid object to add geometry to</source>
+        <translation>请选择要添加几何的连杆或刚体</translation>
+    </message>
+    <message>
+        <source>The call needs a geometry kind</source>
+        <translation>该调用需要一个几何类型</translation>
+    </message>
+    <message>
+        <source>A primitive geometry needs a size</source>
+        <translation>基本体几何需要尺寸</translation>
+    </message>
+    <message>
+        <source>A mesh geometry needs a mesh file</source>
+        <translation>网格几何需要网格文件</translation>
     </message>
     <message>
         <source>Link (a device) or scene object (a scene) that loses the body; empty uses the selection</source>
@@ -808,20 +848,12 @@
         <translation>碰撞体在主体中的序号（0 为第一个）</translation>
     </message>
     <message>
-        <source>add_collision needs a size</source>
-        <translation>add_collision 需要尺寸</translation>
-    </message>
-    <message>
         <source>remove_collision needs a collision body index</source>
         <translation>remove_collision 需要碰撞体序号</translation>
     </message>
     <message>
         <source>Collision bodies</source>
         <translation>碰撞体</translation>
-    </message>
-    <message>
-        <source>Remove body</source>
-        <translation>移除碰撞体</translation>
     </message>
     <message>
         <source>Add collision body</source>
@@ -840,12 +872,28 @@
         <translation>球</translation>
     </message>
     <message>
+        <source>Browse…</source>
+        <translation>浏览…</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>文件</translation>
+    </message>
+    <message>
         <source>Offset</source>
         <translation>偏移</translation>
     </message>
     <message>
         <source>Rotation</source>
         <translation>旋转</translation>
+    </message>
+    <message>
+        <source>Geometry files</source>
+        <translation>几何文件</translation>
+    </message>
+    <message>
+        <source>Select a geometry file</source>
+        <translation>选择几何文件</translation>
     </message>
     <message>
         <source>Size (mm)</source>
@@ -872,8 +920,16 @@
         <translation>宽度（毫米）</translation>
     </message>
     <message>
+        <source>Add geometry</source>
+        <translation>添加几何</translation>
+    </message>
+    <message>
         <source>Depth (mm)</source>
         <translation>深度（毫米）</translation>
+    </message>
+    <message>
+        <source>Mesh: read from the file</source>
+        <translation>网格：从文件读取</translation>
     </message>
     <message>
         <source>Box: width × height × depth</source>
@@ -914,6 +970,30 @@
     <message>
         <source>Point cloud</source>
         <translation>点云</translation>
+    </message>
+    <message>
+        <source>Add a visual geometry to a link or a rigid object</source>
+        <translation>向连杆或刚体添加可视几何</translation>
+    </message>
+    <message>
+        <source>Remove a visual geometry from a link or a rigid object</source>
+        <translation>从连杆或刚体移除可视几何</translation>
+    </message>
+    <message>
+        <source>Visual geometry index in the owner (0 is the first)</source>
+        <translation>所属对象中的可视几何索引（0 为第一个）</translation>
+    </message>
+    <message>
+        <source>Link (a device) or scene object (a scene) that loses the geometry; empty uses the selection</source>
+        <translation>失去几何的连杆（设备）或场景对象（场景）；留空则使用选中项</translation>
+    </message>
+    <message>
+        <source>remove_visual needs a visual geometry index</source>
+        <translation>remove_visual 需要一个可视几何索引</translation>
+    </message>
+    <message>
+        <source>Select a link or a rigid object to remove a visual geometry from</source>
+        <translation>请选择要移除可视几何的连杆或刚体</translation>
     </message>
 </context>
 </TS>

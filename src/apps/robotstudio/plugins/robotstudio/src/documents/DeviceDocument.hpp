@@ -138,28 +138,51 @@ class DeviceDocument final : public RoboticsDocument {
     }
 
     /**
-     * @brief Appends one collision body to a LINK of this document's definition and installs the result.
+     * @brief Appends one collision geometry to a LINK of this document's definition and installs the result.
      *
      * @details
      * - A link's body is part of the definition, so the edit is `kit::addLinkCollision()` applied through
      *   `applyDefinitionEdit()`: a complete new definition replaces the live one and the document announces one
-     *  ()` and then the one install path:
-     *   a complete new definition replaces the live one and the document announces one content change (`2.16`, `2.33`).
+     *   content change (`2.16`, `2.33`).
      *
-     * @param owner The link that receives the body; unknown names are refused by the kit.
-     * @param spec  The primitive and its placement in the link's base frame.
+     * @param owner     The link that receives the geometry; unknown names are refused by the kit.
+     * @param shape     The built shape; null is refused.
+     * @param placement Where it sits in the link's base frame.
      * @return Whether the definition was installed, and why not.
      */
-    [[nodiscard]] kit::EditResult addCollision(const vn::String& owner, const kit::CollisionSpec& spec) override;
+    [[nodiscard]] kit::EditResult addCollision(const vn::String& owner,
+                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const kit::GeometryPlacement& placement) override;
 
     /**
-     * @brief Removes one collision body from a LINK of this document's definition and installs the result.
+     * @brief Appends one visual geometry to a LINK of this document's definition and installs the result.
      *
-     * @param owner           The link that loses the body.
-     * @param collision_index The body's index in the link's collision list.
+     * @param owner     The link that receives the geometry.
+     * @param shape     The built shape; null is refused.
+     * @param placement Where it sits in the link's base frame.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult addVisual(const vn::String& owner,
+                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const kit::GeometryPlacement& placement) override;
+
+    /**
+     * @brief Removes one collision geometry from a LINK of this document's definition and installs the result.
+     *
+     * @param owner           The link that loses the geometry.
+     * @param collision_index The geometry's index in the link's collision list.
      * @return Whether the definition was installed, and why not.
      */
     [[nodiscard]] kit::EditResult removeCollision(const vn::String& owner, std::size_t collision_index) override;
+
+    /**
+     * @brief Removes one visual geometry from a LINK of this document's definition and installs the result.
+     *
+     * @param owner        The link that loses the geometry.
+     * @param visual_index The geometry's index in the link's visual list.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult removeVisual(const vn::String& owner, std::size_t visual_index) override;
 
     /**
      * @brief Installs a complete definition, re-poses the state and announces one content change.

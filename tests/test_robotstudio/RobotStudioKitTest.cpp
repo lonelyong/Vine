@@ -16,7 +16,11 @@
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/ColorMaterial.hpp>
+#include <vine/models/Cone.hpp>
+#include <vine/models/Cylinder.hpp>
 #include <vine/models/PhongMaterial.hpp>
+#include <vine/models/Sphere.hpp>
+#include <vine/models/TriangleMesh.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
@@ -26,7 +30,7 @@
 #include <vine/robotics/workcell/Visual.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/Chain.hpp>
-#include <robotstudio/kit/CollisionEdit.hpp>
+#include <robotstudio/kit/GeometryEdit.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/DeviceKinds.hpp>
 #include <robotstudio/kit/Load.hpp>
@@ -52,6 +56,23 @@ std::unique_ptr<vn::robotics::workcell::Device> newRobot(const vn::String& name)
     const robotstudio::kit::DeviceKindInfo* manipulator =
       robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
     return manipulator != nullptr ? manipulator->create(name) : nullptr;
+}
+
+/**
+ * @brief Builds one primitive through the kit's table.
+ *
+ * @param type The model class (`Box::desc()`, ...).
+ * @param x    Width or radius.
+ * @param y    Height; ignored by a sphere.
+ * @param z    Depth; ignored by a cylinder or a sphere.
+ * @return The build; a rejected dimension leaves no shape.
+ */
+robotstudio::kit::ShapeBuild primitiveShape(const vn::Type* type, double x, double y = 0.0, double z = 0.0)
+{
+    robotstudio::kit::GeometrySource source;
+    source.type    = type;
+    source.size_mm = { x, y, z };
+    return robotstudio::kit::buildShape(source);
 }
 
 /**
@@ -442,59 +463,72 @@ TEST(RobotStudioKitTest, ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedBy
 {
     auto device = newRobot(vn::String(u8"robot"));
 
-    auto box = robotstudio::kit::addLinkCollision(
-      *device, vn::String(u8"base"),
-      { .shape    = robotstudio::kit::CollisionShape::Box,
-        .size     = vn::math::Vec3d(120.0, 60.0, 30.0),
-        .offset   = vn::math::Vec3d(5.0, 0.0, -2.0),
-        .rotation = vn::math::Vec3d(0.0, 90.0, 0.0) });
-    ASSERT_NE(nullptr, box.definition.get()) << box.reason.as_std_str();
-    EXPECT_TRUE(box.changed);
+    const robotstudio::kit::ShapeBuild box = primitiveShape(vn::models::Box::desc(), 120.0, 60.0, 30.0);
+    ASSERT_TRUE(box) << box.reason.as_std_str();
+
+    robotstudio::kit::GeometryPlacement placement;
+    placement.offset_mm    = vn::math::Vec3d(5.0, 0.0, -2.0);
+    placement.rotation_deg = vn::math::Vec3d(0.0, 90.0, 0.0);
+
+    auto box_edit = robotstudio::kit::addLinkCollision(*device, vn::String(u8"base"), box.shape, placement);
+    ASSERT_NE(nullptr, box_edit.definition.get()) << box_edit.reason.as_std_str();
+    EXPECT_TRUE(box_edit.changed);
     ASSERT_FALSE(device->links().empty());
     EXPECT_EQ(0u, device->links().front()->collisions().size())
       << "the edit produces a new definition; the live one is untouched";
 
-    device->init(std::move(box.definition));
+    device->init(std::move(box_edit.definition));
     ASSERT_EQ(1u, device->links().front()->collisions().size());
     const vn::robotics::workcell::Collision& collision = device->links().front()->collisions().front();
     ASSERT_NE(nullptr, collision.shape().get());
     EXPECT_EQ(vn::models::ShapeType::Box, collision.shape()->shapeType());
 
-    const auto spec = robotstudio::kit::collisionSpec(collision);
-    ASSERT_TRUE(spec.has_value()) << "the read half states the body the create wrote";
-    EXPECT_EQ(robotstudio::kit::CollisionShape::Box, spec->shape);
-    EXPECT_NEAR(120.0, spec->size.x, 1.0e-6);
-    EXPECT_NEAR(60.0, spec->size.y, 1.0e-6);
-    EXPECT_NEAR(30.0, spec->size.z, 1.0e-6);
-    EXPECT_NEAR(5.0, spec->offset.x, 1.0e-6);
-    EXPECT_NEAR(-2.0, spec->offset.z, 1.0e-6);
-    EXPECT_NEAR(90.0, spec->rotation.y, 1.0e-6) << "the placement is the joint form's extrinsic-XYZ convention";
+    const std::optional<vn::math::Vec3d> size = robotstudio::kit::geometrySize(*collision.shape());
+    ASSERT_TRUE(size.has_value()) << "the read half states the geometry the create wrote";
+    EXPECT_NEAR(120.0, size->x, 1.0e-6);
+    EXPECT_NEAR(60.0, size->y, 1.0e-6);
+    EXPECT_NEAR(30.0, size->z, 1.0e-6);
 
-    auto cylinder = robotstudio::kit::addLinkCollision(
-      *device, vn::String(u8"base"),
-      { .shape = robotstudio::kit::CollisionShape::Cylinder, .size = vn::math::Vec3d(30.0, 200.0, 0.0) });
-    ASSERT_NE(nullptr, cylinder.definition.get()) << cylinder.reason.as_std_str();
-    device->init(std::move(cylinder.definition));
+    const robotstudio::kit::GeometryPlacement read = robotstudio::kit::geometryPlacement(collision.tf());
+    EXPECT_NEAR(5.0, read.offset_mm.x, 1.0e-6);
+    EXPECT_NEAR(-2.0, read.offset_mm.z, 1.0e-6);
+    EXPECT_NEAR(90.0, read.rotation_deg.y, 1.0e-6) << "the placement is the joint form's extrinsic-XYZ convention";
 
-    auto sphere = robotstudio::kit::addLinkCollision(
-      *device, vn::String(u8"base"),
-      { .shape = robotstudio::kit::CollisionShape::Sphere, .size = vn::math::Vec3d(25.0, 0.0, 0.0) });
-    ASSERT_NE(nullptr, sphere.definition.get()) << sphere.reason.as_std_str();
-    device->init(std::move(sphere.definition));
+    // THE SAME SHAPE AND PLACEMENT IN THE OTHER SLOT: visual creation is the collision rule with a different list.
+    auto visual_edit = robotstudio::kit::addLinkVisual(*device, vn::String(u8"base"), box.shape, placement);
+    ASSERT_NE(nullptr, visual_edit.definition.get()) << visual_edit.reason.as_std_str();
+    device->init(std::move(visual_edit.definition));
+    ASSERT_EQ(1u, device->links().front()->visuals().size());
+    EXPECT_EQ(vn::models::ShapeType::Box, device->links().front()->visuals().front().shape()->shapeType());
+    auto removed_visual = robotstudio::kit::removeLinkVisual(*device, vn::String(u8"base"), 0);
+    ASSERT_NE(nullptr, removed_visual.definition.get()) << removed_visual.reason.as_std_str();
+    device->init(std::move(removed_visual.definition));
+    EXPECT_TRUE(device->links().front()->visuals().empty());
+
+    const robotstudio::kit::ShapeBuild cylinder = primitiveShape(vn::models::Cylinder::desc(), 30.0, 200.0);
+    ASSERT_TRUE(cylinder) << cylinder.reason.as_std_str();
+    auto cylinder_edit = robotstudio::kit::addLinkCollision(*device, vn::String(u8"base"), cylinder.shape, {});
+    ASSERT_NE(nullptr, cylinder_edit.definition.get()) << cylinder_edit.reason.as_std_str();
+    device->init(std::move(cylinder_edit.definition));
+
+    const robotstudio::kit::ShapeBuild sphere = primitiveShape(vn::models::Sphere::desc(), 25.0);
+    ASSERT_TRUE(sphere) << sphere.reason.as_std_str();
+    auto sphere_edit = robotstudio::kit::addLinkCollision(*device, vn::String(u8"base"), sphere.shape, {});
+    ASSERT_NE(nullptr, sphere_edit.definition.get()) << sphere_edit.reason.as_std_str();
+    device->init(std::move(sphere_edit.definition));
     ASSERT_EQ(3u, device->links().front()->collisions().size());
     EXPECT_EQ(vn::models::ShapeType::Cylinder, device->links().front()->collisions()[1].shape()->shapeType());
     EXPECT_EQ(vn::models::ShapeType::Sphere, device->links().front()->collisions()[2].shape()->shapeType());
 
     // A refusal answers its sentence and leaves the live definition as it was.
-    const auto unknown = robotstudio::kit::addLinkCollision(*device, vn::String(u8"nope"),
-                                                            { .size = vn::math::Vec3d(10.0, 10.0, 10.0) });
+    const auto unknown =
+      robotstudio::kit::addLinkCollision(*device, vn::String(u8"nope"), box.shape, {});
     EXPECT_EQ(nullptr, unknown.definition.get());
     EXPECT_FALSE(unknown.reason.empty());
 
-    const auto flat = robotstudio::kit::addLinkCollision(
-      *device, vn::String(u8"base"),
-      { .shape = robotstudio::kit::CollisionShape::Box, .size = vn::math::Vec3d(10.0, 0.0, 10.0) });
-    EXPECT_EQ(nullptr, flat.definition.get()) << "a dimension the shape reads must be positive";
+    // A dimension the row reads must be positive; the build is the one place that refuses it.
+    const robotstudio::kit::ShapeBuild flat = primitiveShape(vn::models::Box::desc(), 10.0, 0.0, 10.0);
+    EXPECT_FALSE(flat) << "a dimension the shape reads must be positive";
     EXPECT_FALSE(flat.reason.empty());
 
     const auto out_of_range = robotstudio::kit::removeLinkCollision(*device, vn::String(u8"base"), 7);
@@ -524,9 +558,11 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
     part->visuals().push_back(visual);
     ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(part)).ok);
 
-    const auto added = robotstudio::kit::addObjectCollision(
-      *cell, vn::String(u8"part"),
-      { .shape = robotstudio::kit::CollisionShape::Cylinder, .size = vn::math::Vec3d(20.0, 100.0, 0.0) });
+    const robotstudio::kit::ShapeBuild cylinder = primitiveShape(vn::models::Cylinder::desc(), 20.0, 100.0);
+    ASSERT_TRUE(cylinder) << cylinder.reason.as_std_str();
+
+    const auto added =
+      robotstudio::kit::addObjectCollision(*cell, vn::String(u8"part"), cylinder.shape, {});
     ASSERT_TRUE(added.ok) << added.reason.as_std_str();
     EXPECT_TRUE(added.changed);
 
@@ -535,6 +571,16 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
     ASSERT_EQ(1u, object->collisions().size());
     EXPECT_EQ(vn::models::ShapeType::Cylinder, object->collisions().front().shape()->shapeType());
 
+    // The visual slot is the same rule: one shape and placement, appended to the other list.
+    const robotstudio::kit::ShapeBuild box = primitiveShape(vn::models::Box::desc(), 50.0, 50.0, 50.0);
+    ASSERT_TRUE(box) << box.reason.as_std_str();
+    const auto visual_added = robotstudio::kit::addObjectVisual(*cell, vn::String(u8"part"), box.shape, {});
+    ASSERT_TRUE(visual_added.ok) << visual_added.reason.as_std_str();
+    ASSERT_EQ(2u, object->visuals().size());
+    const auto visual_removed = robotstudio::kit::removeObjectVisual(*cell, vn::String(u8"part"), 1);
+    EXPECT_TRUE(visual_removed.ok);
+    EXPECT_EQ(1u, object->visuals().size());
+
     // A device is a scene object, but its links' bodies are its definition's: the scene verb refuses it.
     const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
     ASSERT_NE(nullptr, kind);
@@ -542,13 +588,12 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
     ASSERT_NE(nullptr, device.get());
     ASSERT_NE(nullptr, cell->addObject(std::move(device)));
 
-    const auto refused = robotstudio::kit::addObjectCollision(
-      *cell, vn::String(u8"robot"), { .size = vn::math::Vec3d(10.0, 10.0, 10.0) });
+    const auto refused = robotstudio::kit::addObjectCollision(*cell, vn::String(u8"robot"), box.shape, {});
     EXPECT_FALSE(refused.ok);
     EXPECT_FALSE(refused.reason.empty());
 
     const auto unknown =
-      robotstudio::kit::addObjectCollision(*cell, vn::String(u8"nope"), { .size = vn::math::Vec3d(10.0, 10.0, 10.0) });
+      robotstudio::kit::addObjectCollision(*cell, vn::String(u8"nope"), box.shape, {});
     EXPECT_FALSE(unknown.ok);
 
     // Removal addresses the index a surface lists.
@@ -561,26 +606,35 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
     EXPECT_FALSE(out_of_range.ok);
 }
 
-TEST(RobotStudioKitTest, EveryPrimitiveStatesOneTokenAndOneOrder)
+TEST(RobotStudioKitTest, EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity)
 {
-    const std::span<const robotstudio::kit::CollisionShape> shapes = robotstudio::kit::collisionShapes();
-    ASSERT_EQ(3u, shapes.size());
+    const std::span<const robotstudio::kit::GeometryTypeInfo> rows = robotstudio::kit::geometryTypes();
+    ASSERT_EQ(4u, rows.size());
 
-    std::vector<vn::String> tokens;
-    for (const robotstudio::kit::CollisionShape shape : shapes) {
-        const vn::String token = robotstudio::kit::collisionShapeName(shape);
-        ASSERT_FALSE(token.empty()) << "a primitive a surface may offer has one token";
-        EXPECT_EQ(std::optional<robotstudio::kit::CollisionShape>(shape),
-                  robotstudio::kit::collisionShapeFromName(token))
-          << "the token and the primitive are one fact, stated in one home";
-        tokens.push_back(token);
+    for (const robotstudio::kit::GeometryTypeInfo& row : rows) {
+        EXPECT_NE(nullptr, row.type) << "a row is keyed by the model's own descriptor";
+        EXPECT_FALSE(row.token.empty()) << "a row a surface may offer has one token";
+        EXPECT_NE(nullptr, row.create);
+        EXPECT_EQ(&row, robotstudio::kit::geometryTypeOf(row.type))
+          << "the descriptor and the row are one fact, stated in one home";
+        EXPECT_EQ(&row, robotstudio::kit::geometryTypeFromToken(row.token));
     }
 
-    EXPECT_TRUE(tokens[0] == vn::String(u8"box"));
-    EXPECT_TRUE(tokens[1] == vn::String(u8"cylinder"));
-    EXPECT_TRUE(tokens[2] == vn::String(u8"sphere"));
-    EXPECT_FALSE(robotstudio::kit::collisionShapeFromName(vn::String(u8"cone")).has_value())
-      << "a token the vocabulary does not hold names no primitive";
+    EXPECT_TRUE(rows[0].token == vn::String(u8"box"));
+    EXPECT_TRUE(rows[1].token == vn::String(u8"cylinder"));
+    EXPECT_TRUE(rows[2].token == vn::String(u8"sphere"));
+    EXPECT_TRUE(rows[3].token == vn::String(u8"mesh"));
+    EXPECT_FALSE(rows[3].file_extensions.empty()) << "a file row states the picker's extensions";
+    EXPECT_EQ(0u, rows[3].dimensions) << "a file row reads no size";
+
+    // A stored TriangleMesh belongs to the Mesh row; a row with no dimensions states no size.
+    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    EXPECT_EQ(&rows[3], robotstudio::kit::geometryTypeOfShape(*mesh));
+    EXPECT_FALSE(robotstudio::kit::geometrySize(*mesh).has_value());
+
+    // The table is the CREATE vocabulary, not the model family: a class it cannot make has no row.
+    EXPECT_EQ(nullptr, robotstudio::kit::geometryTypeOf(vn::models::Cone::desc()));
+    EXPECT_EQ(nullptr, robotstudio::kit::geometryTypeFromToken(vn::String(u8"cone")));
 }
 
 TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)

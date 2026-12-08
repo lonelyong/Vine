@@ -79,6 +79,7 @@
 #include "WorkcellDocument.hpp"
 #include "commands/AddLinkCommand.hpp"
 #include "commands/AddCollisionCommand.hpp"
+#include "commands/AddVisualCommand.hpp"
 #include "commands/AddMaterialCommand.hpp"
 #include "commands/AddRigidObjectCommand.hpp"
 #include "commands/AssignVisualMaterialCommand.hpp"
@@ -88,6 +89,7 @@
 #include "commands/ReloadRoboticsDocumentCommand.hpp"
 #include "commands/RemoveLinkCommand.hpp"
 #include "commands/RemoveCollisionCommand.hpp"
+#include "commands/RemoveVisualCommand.hpp"
 #include "commands/RemoveMaterialCommand.hpp"
 #include "commands/RemoveObjectCommand.hpp"
 #include "commands/RenameLinkCommand.hpp"
@@ -238,6 +240,8 @@ void registerDefinitionCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::SetLinkParentCommand>(vn::String(u8"set_link_parent"));
     (void)commands.registerCommand<robotstudio::AddCollisionCommand>(vn::String(u8"add_collision"));
     (void)commands.registerCommand<robotstudio::RemoveCollisionCommand>(vn::String(u8"remove_collision"));
+    (void)commands.registerCommand<robotstudio::AddVisualCommand>(vn::String(u8"add_visual"));
+    (void)commands.registerCommand<robotstudio::RemoveVisualCommand>(vn::String(u8"remove_visual"));
 }
 
 /// Registers the product's scene commands on the application's manager: the structure panel dispatches through it.
@@ -2747,7 +2751,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelCreatesAndRemovesCollisionBodies)
     ASSERT_TRUE(info.collisionEditable()) << "a device document is the definition";
 
     const int before = info.collisionRowCount();
-    info.setCollisionShape(robotstudio::kit::CollisionShape::Box);
+    info.setCollisionSource(vn::String(u8"box"));
     info.putCollisionSize(120.0, 60.0, 30.0);
     info.putCollisionPose(5.0, 0.0, -2.0, 0.0, 0.0, 90.0);
     ASSERT_TRUE(info.addCollision());
@@ -2767,6 +2771,55 @@ TEST(RobotStudioTest, TheLinkInfoPanelCreatesAndRemovesCollisionBodies)
     EXPECT_EQ(static_cast<std::size_t>(before), device->links()[2]->collisions().size());
     EXPECT_EQ(before, info.collisionRowCount());
     EXPECT_EQ(QString::number(before), info.valueText("Collisions"));
+}
+
+TEST(RobotStudioTest, TheVisualPageAddsAndRemovesAGeometryThroughTheSameForm)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openFixtureDevice(documents, "robotstudio-link-info-edit.rsdev");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerDefinitionCommands(*commands);
+
+    robotstudio::LinkInfoPanel info;
+    info.follow(documents, window);
+
+    auto* device = document->device();
+    ASSERT_GT(device->links().size(), 2u);
+    view->selectLink(device, 2);
+    ASSERT_TRUE(info.visualEditable());
+
+    const int before = info.visualRowCount();
+    info.setVisualSource(vn::String(u8"box"));
+    info.putVisualSize(80.0, 40.0, 20.0);
+    info.putVisualPose(1.0, 2.0, 3.0, 0.0, 0.0, 90.0);
+    ASSERT_TRUE(info.addVisual()) << "the Visual page states its geometry through the same form the Collision page uses";
+
+    EXPECT_TRUE(document->isDirty());
+    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->visuals().size());
+    EXPECT_EQ(before + 1, info.visualRowCount());
+
+    info.selectVisualRow(before);
+    ASSERT_TRUE(info.removeSelectedVisual());
+    EXPECT_EQ(static_cast<std::size_t>(before), device->links()[2]->visuals().size());
+    EXPECT_EQ(before, info.visualRowCount());
 }
 
 TEST(RobotStudioTest, TheCollisionCommandEditsBothDocumentTypes)

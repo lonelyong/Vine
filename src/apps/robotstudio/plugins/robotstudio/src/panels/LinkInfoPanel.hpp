@@ -42,7 +42,7 @@
 #include <robotstudio/kit/Chain.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
-#include "CollisionEditForm.hpp"
+#include "GeometryEditForm.hpp"
 #include "FactRow.hpp"
 #include "JointEditForm.hpp"
 #include "JointUnits.hpp"
@@ -64,15 +64,15 @@ namespace robotstudio
  * - IDENTITY STAYS ABOVE THE PAGES: a link's name and the link it hangs from are what every other surface addresses,
  *   so they sit in one strip that is always visible, not in a page or a form at the bottom (`2.34`, `G3`, `G12`).
  * - THE PAGES ARE THE SUBJECTS, AND EACH EDIT SITS BESIDE ITS FACTS: General (identity and the chain around the
- *   link), Geometry (what the rigid body carries, and the verbs that add or remove a collision body), Joint (the
- *   joint's facts and the form that edits them), Visual (the link's visuals and the library entry each draws with).
- *   The joint form is ON the Joint page rather than under every page, so a field and the fact it changes are read
- *   together (`2.34`).
+ *   link), Joint (the joint's facts and the form that edits them), Visual (the link's visual geometries, the library
+ *   entry each draws with, and the form that appends one) and Collision (the link's collision geometries and the form
+ *   that appends one). A page is named for the SLOT it shows; the editor is the same `GeometryEditForm` on both,
+ *   because a visual and a collision are the same geometry in two slots (`2.33`, `G1`).
  * - THE FACTS ARE READ-ONLY; THE FORMS ARE THE EDIT: `LinkIdentityForm` states a name and a parent, `JointEditForm`
- *   states the joint's axis, limits and pose, `CollisionEditForm` states a new body, and the Visual tab states which
- *   library entry one visual draws with. Each verb dispatches `rename_link` / `set_link_parent` / `set_joint` /
- *   `assign_visual_material` / `add_collision` / `remove_collision` with those values, so the definition is still still
- *   written by one command path and never by a widget (`C8`, `2.17`, `2.21`, `2.33`).
+ *   states the joint's axis, limits and pose, `GeometryEditForm` states a new geometry, and the Visual page states
+ *   which library entry one visual draws with. Each verb dispatches `rename_link` / `set_link_parent` / `set_joint` /
+ *   `assign_visual_material` / `add_visual` / `remove_visual` / `add_collision` / `remove_collision` with those values,
+ *   so the definition is still written by one command path and never by a widget (`C8`, `2.17`, `2.21`, `2.33`).
  * - ONLY A DEFINITION IS EDITABLE: a scene document shows a device it does not own, so every form is disabled and the
  *   panel says why once, above the pages (`2.34`).
  * - A REFRESH HAS TWO REASONS AND ONE FORM: `rebuild()` (the document's content changed) restates the facts and moves
@@ -280,10 +280,20 @@ class LinkInfoPanel final : public PanelBase {
         collisions_->setCurrentItem(collisions_->topLevelItem(row));
     }
 
-    /// Chooses the primitive the creation form states.
-    void setCollisionShape(robotstudio::kit::CollisionShape shape)
+    /// Chooses the geometry source the collision form states.
+    void setCollisionSource(const vn::String& token)
     {
-        collision_form_->setShape(shape);
+        collision_form_->setSource(token);
+    }
+
+    /**
+     * @brief Puts the new body's file path into the form without committing it.
+     *
+     * @param file The path the command will read.
+     */
+    void setCollisionFile(const vn::String& file)
+    {
+        collision_form_->setFile(file);
     }
 
     /**
@@ -320,11 +330,61 @@ class LinkInfoPanel final : public PanelBase {
         return collision_editable_;
     }
 
-    /// The Add body button's action: `add_collision` with the form's primitive and placement.
+    /// The Add body button's action: `add_collision` with the form's source and placement.
     bool addCollision();
 
     /// The Remove body button's action: `remove_collision` for the selected row.
     bool removeSelectedCollision();
+
+    /// The Visual page's Add action: `add_visual` with the form's source and placement.
+    bool addVisual();
+
+    /// The Visual page's Remove action: `remove_visual` for the selected row.
+    bool removeSelectedVisual();
+
+    /// Chooses the geometry source the visual form states.
+    void setVisualSource(const vn::String& token)
+    {
+        visual_form_->setSource(token);
+    }
+
+    /**
+     * @brief Puts the new visual's file path into the form without committing it.
+     *
+     * @param file The path the command will read.
+     */
+    void setVisualFile(const vn::String& file)
+    {
+        visual_form_->setFile(file);
+    }
+
+    /**
+     * @brief Puts the new visual's dimensions into the form without committing them.
+     *
+     * @param x Width (a box), radius (a cylinder or a sphere).
+     * @param y Height (a box or a cylinder).
+     * @param z Depth (a box).
+     */
+    void putVisualSize(double x, double y, double z)
+    {
+        visual_form_->setSize(x, y, z);
+    }
+
+    /**
+     * @brief Puts the new visual's placement into the form without committing it.
+     *
+     * @param ox Offset x, millimetres.
+     * @param oy Offset y, millimetres.
+     * @param oz Offset z, millimetres.
+     * @param rx Rotation about X, degrees.
+     * @param ry Rotation about Y, degrees.
+     * @param rz Rotation about Z, degrees.
+     */
+    void putVisualPose(double ox, double oy, double oz, double rx, double ry, double rz)
+    {
+        visual_form_->setOffset(ox, oy, oz);
+        visual_form_->setRotation(rx, ry, rz);
+    }
 
   protected:
     void rebuild() override;
@@ -475,6 +535,21 @@ class LinkInfoPanel final : public PanelBase {
     void refreshCollisions(const vn::robotics::workcell::Device& device, const vn::robotics::workcell::Link& link,
                            bool editable);
 
+    /**
+     * @brief Dispatches one geometry add, naming the shown link as the owner.
+     *
+     * @details
+     * - ONE DISPATCH FOR BOTH SLOTS: `add_collision` and `add_visual` state the same arguments, so the values a form
+     *   produces are turned into one call here (`G1`).
+     * - A FILE SOURCE IS DISPATCHED DETACHED: the command reads it on a worker, and waiting on the application thread
+     *   would deadlock the main-thread hop; a primitive completes without suspension, so its row appears at once.
+     *
+     * @param command The command name (`add_collision` / `add_visual`).
+     * @param spec    The geometry the form states.
+     * @return true when a call was dispatched; false when nothing could name an owner or a source.
+     */
+    bool dispatchGeometryAdd(const vn::String& command, const robotstudio::kit::GeometrySpec& spec);
+
     /// Empties the Visual tab: there is no link to show.
     void clearVisuals();
 
@@ -607,7 +682,9 @@ class LinkInfoPanel final : public PanelBase {
     QTreeWidget*                                                      collisions_{ nullptr };
     QLabel*                                                           collision_empty_{ nullptr };
     QPushButton*                                                      remove_collision_{ nullptr };
-    CollisionEditForm*                                                collision_form_{ nullptr };
+    QPushButton*                                                      remove_visual_{ nullptr };
+    GeometryEditForm*                                                 visual_form_{ nullptr };
+    GeometryEditForm*                                                 collision_form_{ nullptr };
     JointEditForm*                                                    joint_form_{ nullptr };
     std::array<FactRow, static_cast<std::size_t>(Field::Count)>       fields_{};
 

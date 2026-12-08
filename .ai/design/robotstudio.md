@@ -1,7 +1,10 @@
 # Robot Studio — the device and workcell product
 
 > **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RoboticsDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; batch 10 landed: the joint dock becomes the teaching panel - `robotstudio.dock.teaching`, a scene-only surface that states why a device document has no rows; batch 11 landed: device kinds and creation - `kit::deviceKinds()` as the closed kind table, `create_device` / `create_scene`, the New menu and a create factory for the scene type; batch 12 landed: saving - one write path per document, `saveExtensions()` stating the package, and the shell's `save_document_as` in the Document group; batch 13 landed: one chain walk (`kit::deviceChain` / `carrierJoint`) shared by both chain surfaces, and the framework's one answer to "which document host belongs to this window"; batch 14 landed: the framework docks a panel where it belongs, closing one
-hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog; batch 26 landed: the link information panel's identity strip and page layout, and collision bodies on both document types - one `add_collision` / `remove_collision` pair over `RoboticsDocument::addCollision()` / `removeCollision()`, the owner-agnostic `CollisionSpec` / `addCollisionBody()` rule in `CollisionEdit.hpp`, and the link panel's `CollisionEditForm`; batch 27 landed: the body owner seam - `IRigidBody` implemented by `Link` and `RigidObject`, the `RigidBody` value type and `body()` removed, and the kit's collision verbs stated on the interface (kit ABI `4u`)); batch 29 landed: the plugin's six layer directories and one `.cpp` per class (2.35); batch 30 landed: one edit rule and one collision-shape vocabulary behind the collision verbs - `DeviceDocument::applyDefinitionEdit()`, one kit-result mapping for every edit command, and `collisionShapeName()` / `collisionShapeFromName()` / `collisionShapes()` (2.33))
+hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog; batch 26 landed: the link information panel's identity strip and page layout, and collision bodies on both document types - one `add_collision` / `remove_collision` pair over `RoboticsDocument::addCollision()` / `removeCollision()`, the owner-agnostic `CollisionSpec` / `addCollisionBody()` rule in `GeometryEdit.hpp`, and the link panel's `CollisionEditForm`; batch 27 landed: the body owner seam - `IRigidBody` implemented by `Link` and `RigidObject`, the `RigidBody` value type and `body()` removed, and the kit's collision verbs stated on the interface (kit ABI `4u`)); batch 29 landed: the plugin's six layer directories and one `.cpp` per class (2.35); batch 30 landed: one edit rule and one collision-shape vocabulary behind the collision verbs - `DeviceDocument::applyDefinitionEdit()`, one kit-result mapping for every edit command, and `collisionShapeName()` / `collisionShapeFromName()` / `collisionShapes()` (2.33)); batch 31 landed: a geometry is a
+shape and a placement - the kit's `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` /
+`addVisualBody()` replace the collision-only spec (kit ABI `5u`), the Visual and Collision pages share one
+`GeometryEditForm`, and `add_visual` / `remove_visual` join `add_collision` / `remove_collision` (2.33, 2.36, F24/F25))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -268,7 +271,7 @@ flowchart LR
   and the copy that changes last is the one a user sees (`G1`, `G6`).
 - **Boundary**: the helper owns the ROW, not the vocabulary: each panel keeps its own `Field` enum and `captionOf()`
   switch, because those are the facts that panel reports on. A widget with its own contract gets its own header: the
-  link panel's forms live in `LinkIdentityForm.hpp`, `JointEditForm.hpp` and `CollisionEditForm.hpp`, one class per
+  link panel's forms live in `LinkIdentityForm.hpp`, `JointEditForm.hpp` and `GeometryEditForm.hpp`, one class per
   header (`G12`), and the string spellings (`productText`, `commandText`, `jointKindText`, and later `deviceKindText`)
   moved out of `PanelBase` into `ProductText.hpp`, so the panel base is the follow/resolve/run plumbing and nothing
   else. A form gets no new base class: it needs none (`G8`).
@@ -352,36 +355,38 @@ flowchart LR
 ### 2.33 A link and a rigid object share the BODY, not their identity; one command, two answers (G1, G4, G10, G13)
 
 - **What**: three layers, one subject each.
-  1. **The body rule** (`kit/CollisionEdit.hpp`): `CollisionShape` (`Box` / `Cylinder` / `Sphere`), `CollisionSpec` (the
-     full dimensions in millimetres - box width/height/depth, cylinder radius and height, sphere radius - plus offset in
-     millimetres and an extrinsic-XYZ rotation in degrees, the convention `JointSpec` states),
-     `addCollisionBody(IRigidBody&, spec)` / `removeCollisionBody(IRigidBody&, index)` and `collisionSpec(collision)` as
-     the read half. It validates the spec (finite, positive extent for every dimension the primitive reads), builds the
-     primitive, composes the placement and answers a sentence instead of throwing; it knows no link, object, device or
-     document - only a body.
-  2. **The owner wrappers** (kit): `addLinkCollision` / `removeLinkCollision` (a device DEFINITION: clone, resolve the
-     link, call the body rule, answer the new definition) and `addObjectCollision` / `removeObjectCollision` (a scene
-     WORKCELL: resolve a `RigidObject`, call the body rule, answer the content change; a device name is refused because a
-     device's link bodies are its definition's).
-  3. **The command** (`add_collision` / `remove_collision`): ONE command declared for BOTH document types
-     (`kRoboticsDocumentTypeIds`). It states `owner` (a link name in a device, a scene object name in a scene; empty
-     means the picture's selection), `shape`, `size`, `offset` and `rotation`, and calls
-     `RoboticsDocument::addCollision(owner, spec)` / `removeCollision(owner, index)` - the family's two virtuals, which
-     `DeviceDocument` and `WorkcellDocument` implement.
-- **Why**: A LINK IS A RIGID BODY WORKCELL-WISE, NOT SCENE-WISE. Both ARE `vn::robotics::workcell::IRigidBody`: each
-  owns the same pair of geometry lists (visuals + collisions, no identity, no pose), so the body and the edit OF a body
-  have one home - `IRigidBody` for the body itself, `CollisionEdit.hpp` for its edits (`G13`: geometry belongs to the
-  geometry side). Their identity and lifetime are not shared: a link is a member of a device DEFINITION and hangs in a
-  kinematic chain - the model deliberately keeps it out of `SceneObject` - while a rigid object is a scene INSTANCE
-  mounted in the workcell tree. Unifying the owners would have to invent one parent relation and one lifetime for two
-  different facts (`G14`), which is why the shared type is the `IRigidBody` seam, not `Link` / `RigidObject`.
-- **WHY ONE COMMAND IS RIGHT HERE, AND WHY IT DOES NOT BRANCH**: the two documents share one family in one module, and
-  the family already answers type-specific edits without the caller naming a type (`reload()`, `applyJointValues()`).
-  The collision command is the same shape: the FAMILY decides what "add a body to this owner" means for its own content
-  (`C27`, `G9`), and the command never inspects a type. A command that did inspect the type would be the rejected option
-  (`D18`). The `owner` parameter is honest because its vocabulary is the CURRENT document's, which the framework already
-  says through `document_types`; and the family, not the command, refuses an owner its content cannot edit (a device name
-  in a scene, a link name in a device) with the sentence that says why.
+  1. **The geometry rule** (`kit/GeometryEdit.hpp`): a geometry is a `Shape` plus a `GeometryPlacement` - offset in
+     millimetres and an extrinsic-XYZ rotation in degrees, the convention `JointSpec` states. `GeometryTypeInfo` is the
+     create vocabulary: one row per kind this build can make, keyed by the model's own `vn::Type` descriptor
+     (`vn::models::Box::desc()`, ...), carrying the stable token, the dimensions it reads, its file filters and a
+     factory. `addCollisionBody(IRigidBody&, shape, placement)` / `addVisualBody(...)` and their remove pair append to
+     one of the body's two lists; `geometryTypeOfShape()` / `geometrySize()` / `geometryPlacement()` are the read half.
+     The rule knows no link, object, device or document - only a body.
+  2. **The owner wrappers** (kit): `addLinkCollision` / `addLinkVisual` / `removeLinkCollision` / `removeLinkVisual` (a
+     device DEFINITION: clone, resolve the link, call the body rule, answer the new definition) and
+     `addObjectCollision` / `addObjectVisual` / `removeObjectCollision` / `removeObjectVisual` (a scene WORKCELL: resolve
+     a `RigidObject`, call the body rule, answer the content change; a device name is refused because a device's link
+     bodies are its definition's). A shape arrives already built, so a definition clone never pays for a file read.
+  3. **The commands** (`add_collision` / `remove_collision` / `add_visual` / `remove_visual`): each pair is ONE command
+     declared for BOTH document types (`kRoboticsDocumentTypeIds`). It states `owner` (a link name in a device, a scene
+     object name in a scene; empty means the picture's selection) and the geometry - `shape` names a row, a primitive
+     reads `size`, a mesh reads `input` - and calls the family's two virtuals, which `DeviceDocument` and
+     `WorkcellDocument` implement.
+- **Why**: A LINK IS A RIGID BODY WORKCELL-WISE, NOT SCENE-WISE. Both ARE `vn::robotics::workcell::IRigidBody` (the
+  model's `Link` and `RigidObject`): each owns the same pair of geometry lists (visuals + collisions), so the body and
+  the edit OF a body have one home - `IRigidBody` for the body itself, `GeometryEdit.hpp` for its geometry (`G13`:
+  geometry belongs to the geometry side). Their identity and lifetime are not shared: a link is a member of a device
+  DEFINITION and hangs in a kinematic chain - the model deliberately keeps it out of `SceneObject` - while a rigid
+  object is a scene INSTANCE mounted in the workcell tree. Unifying the owners would have to invent one parent relation
+  and one lifetime for two different facts (`G14`), which is why the shared type is the `IRigidBody` seam, not `Link` /
+  `RigidObject`.
+- **WHY ONE COMMAND PAIR PER SLOT IS RIGHT HERE, AND WHY IT DOES NOT BRANCH**: the two documents share one family in one
+  module, and the family already answers type-specific edits without the caller naming a type (`reload()`,
+  `applyJointValues()`). A geometry command is the same shape: the FAMILY decides what "add a geometry to this owner"
+  means for its own content (`C27`, `G9`), and the command never inspects a type. A command that did inspect the type
+  would be the rejected option (`D18`). The `owner` parameter is honest because its vocabulary is the CURRENT document's,
+  which the framework already says through `document_types`; and the family, not the command, refuses an owner its
+  content cannot edit (a device name in a scene, a link name in a device) with the sentence that says why.
 - **THE COMMON SEAM IS A PURE INTERFACE, NOT A BASE CLASS, AND IT IS LANDED**: both types carry a name, a base frame
   and their geometry, which is tempting as a parent. A parent over `vn::Object` is not available: `SceneObject` already
   derives `vn::Object` (one `getType()` per class, the metatype model `obj_cast` relies on), so a second `Object` base
@@ -392,40 +397,44 @@ flowchart LR
   and the `RigidBody` value type and the owners' `body()` accessor are deleted, so there is one way to reach geometry,
   not two. It unifies READING and EDITING a body, never identity, lifetime or the parent relation - exactly what the two
   documents still answer differently. Its first consumers are the kit's body verbs (`addCollisionBody` /
-  `removeCollisionBody` now take an `IRigidBody&`), `SceneBuild`'s visual walk and the panels' fact rows; the base-frame
-  accessor a posed-body consumer needs joins with `RS5`'s collision query (`G8`: today every caller holds the concrete
-  owner and reads `FramedObject::baseFrame()` itself). The cost is the one a second polymorphic base always pays: `Link`
-  and `RigidObject` each gain a vtable pointer, so the class layout moves in one batch (`G10`).
+  `addVisualBody` / their removals take an `IRigidBody&`), `SceneBuild`'s visual walk and the panels' fact rows; the
+  base-frame accessor a posed-body consumer needs joins with `RS5`'s collision query (`G8`: today every caller holds the
+  concrete owner and reads `FramedObject::baseFrame()` itself). The cost is the one a second polymorphic base always
+  pays: `Link` and `RigidObject` each gain a vtable pointer, so the class layout moves in one batch (`G10`).
 - **Boundary**: the kit does not decide the body's presentation - a surface names the shape and formats the numbers - and
-  it never edits a visual. Editing an EXISTING body's primitive or placement is not this edit; it stays `RS1`. A surface
-  that lists a scene object's bodies (an object panel's Geometry section) is `RS18`; the verbs it will dispatch already
-  exist.
-- **THE TRANSACTION AND THE VOCABULARY HAVE ONE HOME EACH**: the family's two verbs are the OWNER half only. A device
+  it never edits a visual's material. Editing an EXISTING geometry's shape or placement is not this edit; it stays
+  `RS1`. A surface that lists a scene object's geometries (an object panel's Geometry section) is `RS18`; the verbs it
+  will dispatch already exist.
+- **THE TRANSACTION AND THE VOCABULARY HAVE ONE HOME EACH**: the family's verbs are the OWNER half only. A device
   document applies the edit through `DeviceDocument::applyDefinitionEdit()` - the counterpart of the scene's
   `applyContentEdit()`: the kit call runs against the definition the document holds, a refusal answers the kit's
   sentence, a no-op installs nothing, and a change goes through `installDefinition()` (`2.16`) - and a scene document
-  through `applyContentEdit()`. So the command layer keeps ONE kit-result mapping (`commands/EditSupport.hpp`) instead
-  of one per command family, and the eight definition commands plus the two collision verbs share it. The primitive's
-  TOKEN (`box` / `cylinder` / `sphere`) is stated once too, by `collisionShapeName()` / `collisionShapeFromName()` /
-  `collisionShapes()`: the command's `shape` choice list, its default and the form that dispatches it read that one
-  spelling, so a primitive added to the vocabulary is offered everywhere without a second table (`G1`, `G6`). The
-  translated word a surface shows (`Box`) is the surface's own text and is not that token.
+  through `applyContentEdit()`. So the command layer keeps ONE kit-result mapping (`commands/EditSupport.hpp`) for every
+  edit command, and the two add commands keep ONE argument-to-geometry implementation
+  (`commands/GeometrySupport.cpp`'s `addGeometryFromArguments()`), so the visual and collision slots cannot answer a
+  read or a refusal differently (`G1`, `G6`). The kinds themselves are `2.36`'s table; the translated word a surface
+  shows (`Box`) is the surface's own text and is not the token.
 
 ### 2.34 A panel keeps its subject's identity above the pages, and puts each edit beside its facts (G1, G3, G6, G12)
 
 - **What**: `LinkInfoPanel` is one identity strip and four pages. `LinkIdentityForm` (name, parent) is always visible;
-  General states the identity and the chain around the link; Geometry states the rigid-body counts and the collision
-  table, with the Remove verb and `CollisionEditForm` that creates a body; Joint states the joint's facts and carries
-  `JointEditForm` on the same page; Visual states the visuals and the library assignment. A scene instance disables
-  every form and says why once (`Read-only: ...`), and an empty table shows a sentence instead of a blank frame.
+  General states the identity and the chain around the link; Collision states the rigid body's collision count, the
+  collision table and the shared `GeometryEditForm` that appends one; Joint states the joint's facts and carries
+  `JointEditForm` on the same page; Visual states the visual count and materials, the visual table, the library
+  assignment and the same `GeometryEditForm` for the visual slot. A scene instance disables every form and says why once
+  (`Read-only: ...`), and an empty table shows a sentence instead of a blank frame.
 - **Why**: the panel used to end in one form that spanned two pages' subjects (a name, a parent and a joint), which put
   the joint's fields a page away from the joint's facts and left a base link's form half-disabled below a page it could
   not open. Splitting the form by subject and placing each half on the page that states that subject is the same rule
   the panel already followed for facts (`G1`, `G12`), and it keeps one fact one home: the name/parent fields are the
-  identity strip's, the joint fields the Joint page's, the collision fields the Geometry page's (`G6`).
+  identity strip's, the joint fields the Joint page's, the geometry fields the page whose list they append to (`G6`).
+  The two geometry pages share ONE form class because a visual and a collision are the same geometry in two slots
+  (`2.36`); the pages stay separate because their facts differ (a collision is an approximation, a visual draws and
+  carries a material).
 - **Boundary**: the redesign changes no seam - the same facts (`valueText` / `fieldVisible`), the same verbs and the
-  same refresh rule (`2.31`) - and adds one table and one form for collision bodies. The pages are the panel's
-  presentation choice, not a framework contract: the dock id, the title and the four tab words stay as they were.
+  same refresh rule (`2.31`) - and adds one form per slot and a Remove verb for each. The pages are the panel's
+  presentation choice, not a framework contract: the dock id and the title stay as they were; the page names are
+  `General` / `Collision` / `Joint` / `Visual`.
 
 ### 2.35 The plugin is six layers, and an implementation lives in a `.cpp` (G5, G10, G11, G12)
 
@@ -450,6 +459,31 @@ flowchart LR
   the module's own TU, whose plugin metadata must exist once per process), so a new file is compiled by both without a
   second list to edit (`G10`: the omission used to surface as an undefined symbol at link time).
 
+### 2.36 A geometry is a shape and a placement, and one table states the kinds (G1, G9, G12, G14)
+
+- **What**: `GeometrySource` names a row of `kit::geometryTypes()` plus the values that row reads (`size_mm` for a
+  primitive, `file` for a mesh); `GeometryPlacement` is the offset/rotation pair; `GeometrySpec` is the two. The table
+  is keyed by the MODEL's `vn::Type` descriptor - `Box::desc()`, `Mesh::desc()` - not by a second enumeration, and each
+  row carries its stable token, the `kDimension*` bits it reads, the file extensions its picker offers and its factory.
+  `buildShape()` resolves the row and delegates; `readShapeFile()` is the one mesh door (`readRigidObject()` calls it
+  too); `geometryTypeOfShape()` / `geometrySize()` / `geometryPlacement()` are the read half. BREP and a point cloud are
+  model classes the table does not offer yet: their shapes still show their own `ShapeType`, but no row creates one.
+- **Why**: a visual and a collision are the same shape and placement in two slots, so one vocabulary states both and the
+  form, the commands and the builder read one list (`G1`, `G13`). Keying by the model's descriptor means a kind is named
+  once: `vn::Type::obtain()` gives one process-wide descriptor per C++ type even across images, so the kit's table, a
+  plugin and a third-party consumer agree (`G9`). The table is a CREATE vocabulary, not a shape taxonomy: a stored mesh,
+  BREP or point cloud is shown by its `ShapeType`, and adding a kind is one row plus one factory, not a branch in the
+  form or the command (`G9`).
+- **Boundary**: a file is a SOURCE, not a shape field: Vine's `Mesh` carries no path, so a stored shape does not
+  remember the file it came from; the path lives in the draft and the IO owns it afterwards (`G14`). The table holds no
+  translated word (a token is ASCII; the surface owns the words, `2.23`). A typed call cannot select a non-default
+  parameter set, so `add_collision` / `add_visual` state ONE set whose `shape` names the row and whose `size` / `input`
+  are both optional; the body answers `InvalidArguments` for the field the chosen row needs (`G4`).
+- **Rejected**: a second `PrimitiveKind` enumeration (two names for one kind); `std::variant` in the public value (ABI
+  layout and access noise); storing the file path on `Visual` / `Collision` (a second truth beside the package's IO,
+  `G1`); a mode switch inside one set (a typed call cannot select it). Full argument:
+  `../decisions/ADR-2026-12-08-a-geometry-is-a-shape-and-a-placement.md`.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -468,7 +502,7 @@ flowchart LR
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
 | F12 | Link list panel | One device's chain as rows - the base link at the root, each joint as the edge to the link it carries, and the visual/collision counts - plus the chain readout; a row click selects the link; the row's context menu dispatches Add link and Remove link | landed |
-| F13 | Link information panel | The selected link's identity, its rigid-body counts and materials, and the parent joint's type, axis, limits and current value in the joint's own unit, in General / Geometry / Joint / Visual pages (a link that hangs on no joint offers no Joint page); an identity strip above the pages states a new link name and the link's parent, the Joint page carries the joint's form, the Geometry page lists and creates collision bodies, and the Visual tab states which library entry one visual draws with; the verbs dispatch `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` / `add_collision` / `remove_collision` | landed |
+| F13 | Link information panel | The selected link's identity, its rigid-body counts and materials, and the parent joint's type, axis, limits and current value in the joint's own unit, in General / Collision / Joint / Visual pages (a link that hangs on no joint offers no Joint page); an identity strip above the pages states a new link name and the link's parent, the Joint page carries the joint's form, the Collision and Visual pages each carry the shared `GeometryEditForm`, and the Visual page states which library entry one visual draws with; the verbs dispatch `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` / `add_visual` / `remove_visual` / `add_collision` / `remove_collision` | landed |
 | F14 | Device definition edit | `kit::deviceKinds()` builds a definition's first shape (one base link, the row's kind); `kit::addLink` + the `add_link` command append a link and its joint; a definition edit always installs one complete new definition | landed |
 | F15 | Link-level edit surface | `rename_link`, `remove_link` and `set_joint` edit a complete new definition through the kit's rules; the installed definition carries the surviving joints' pose by name, and the two builder panels state the edit as a command instead of mutating the model | landed |
 | F16 | Scene object edit surface | The structure tree's context menu dispatches `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`; the kit's scene compositions answer `EditResult`, a structure edit rebuilds the state and keeps the surviving devices' pose, and a refused or no-op edit changes nothing | landed |
@@ -479,7 +513,8 @@ flowchart LR
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
 | F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are registered and reachable from the palette, and the Robot tab's Document group binds `reload_document` (a write has no button yet, `RS17`) | landed |
 | F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the Robot tab's Panels group toggles each one and follows a close by the panel itself | landed |
-| F24 | Collision bodies | The body rule (`CollisionSpec`, `addCollisionBody` / `removeCollisionBody`, `collisionSpec`) is stated against the `IRigidBody` seam, and ONE command pair (`add_collision` / `remove_collision`) declared for both document types edits a link of a device or a rigid object of a scene through `RoboticsDocument::addCollision()` / `removeCollision()`, with the owner named by `owner` or the selection; the link information panel's Geometry page lists and creates a link's bodies, and a scene instance's table and form are read-only | landed |
+| F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages share one `GeometryEditForm`, and a scene instance's tables and forms are read-only | landed |
+| F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -685,18 +720,32 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **Acceptance**: `T33`.
 - **Caveats**: `N15`.
 
-### 3.25 F24 Link collision bodies
+### 3.25 F24 Collision and visual geometries
 
-- **Behaviour**: the link information panel's Geometry page lists `builderLink()`'s collision bodies with their index,
-  shape, size, offset and rotation; the creation form states a box / cylinder / sphere (the size fields the primitive
-  does not read are disabled and the ones it does are named), its dimensions in millimetres and its placement in the
-  link's base frame; Add dispatches `add_collision` with those values and, on success, the appended row is selected.
-  Remove body dispatches `remove_collision` for the selected row. The kit refuses an unknown link, a non-positive
-  dimension and an index outside the list; a scene instance shows the table and the form read-only.
+- **Behaviour**: the link information panel's Collision page lists `builderLink()`'s collision bodies with their index,
+  shape, size, offset and rotation; the Visual page lists its visuals and the library entry each draws with. Both pages
+  carry the same `GeometryEditForm`: `shape` names a row of `kit::geometryTypes()`; a primitive row enables only the
+  dimensions it reads, a mesh row shows the file field, and the placement is stated in the link's base frame. Add
+  dispatches `add_collision` / `add_visual` and, on success, the appended row is selected; Remove dispatches the matching
+  remove command for the selected row. A mesh read runs on a worker (`LongRunning`), a primitive completes without
+  suspension. The kit refuses an unknown link, a kind the table does not hold, a missing or non-positive dimension and
+  an index outside the list; a scene instance shows the tables and forms read-only.
 - **Constraints**: `C8`, `C9`, `C18`, `C32`.
 - **Requirements**: `R25`.
 - **Acceptance**: `T41`, `T42`.
 - **Caveats**: `P15`.
+
+### 3.26 F25 One table states the geometry kinds
+
+- **Behaviour**: `kit::geometryTypes()` returns the rows in surface order: `box`, `cylinder`, `sphere` (each with the
+  `kDimension*` bits it reads) and `mesh` (with the loader's extensions). `geometryTypeOf()` / `geometryTypeFromToken()`
+  / `geometryTypeOfShape()` answer the row for a model descriptor, a token and a stored shape;
+  `geometrySize()` / `geometryPlacement()` are the read half a table shows; `buildShape()` resolves the row and calls
+  its factory, and a File row reads through `readShapeFile()` (the same mesh door `readRigidObject()` uses).
+- **Constraints**: `C33`.
+- **Requirements**: `R26`.
+- **Acceptance**: `T43`.
+- **Caveats**: `P16`.
 
 ## 4. Public Interface
 
@@ -735,7 +784,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `applyDefinitionEdit` | a device definition edit's document entry: the kit call runs against the definition the document owns; a refusal answers the kit's sentence, a no-op installs nothing, a change installs one complete definition | plugin-private (`DeviceDocument.hpp`) |
 | `EditSupport` | the one `kit::EditResult` -> command result mapping every edit command shares: a refusal is `Failed` with the kit's sentence, a no-op is `Success` with it, a change is `Success` | plugin-private (`commands/EditSupport.hpp`) |
 | `SceneEditSupport` | the one "which object does an argument name" and "which frame does `parent` name" resolution the four scene commands share | plugin-private (`commands/SceneEditSupport.hpp`) |
-| `CollisionShape` / `CollisionSpec` / `collisionShapeName` / `collisionShapeFromName` / `collisionShapes` / `addCollisionBody` / `removeCollisionBody` / `collisionSpec` | the body rule and its one vocabulary: the primitives in listing order with the token an argument carries, the spec a create takes, the create/remove pair over an `IRigidBody`, and the read half a table shows | `robotstudio/kit/CollisionEdit.hpp` |
+| `GeometryTypeInfo` / `geometryTypes` / `geometryTypeOf` / `geometryTypeOfShape` / `geometryTypeFromToken` / `GeometrySource` / `GeometrySpec` / `ShapeBuild` / `buildShape` / `readShapeFile` / `addCollisionBody` / `addVisualBody` / `removeCollisionBody` / `removeVisualBody` / `geometrySize` / `geometryPlacement` | the geometry vocabulary: the create table keyed by the model descriptor with its token, dimensions, file filters and factory; the source/spec a call states; the one builder and the one mesh reader; the append/remove pair over an `IRigidBody` for each slot; and the read half a surface shows | `robotstudio/kit/GeometryEdit.hpp` |
 | `RoboticsDocument::workcell` | the workcell a document's content IS (null for a device definition); the scene counterpart of `definitionDevice()` | plugin-private (`RoboticsDocument.hpp`) |
 | `MaterialSpec` / `addMaterial` / `removeMaterial` / `setMaterialColor` | the material library's edits: a named colour entry, a removal refused while a visual uses it, and a recolour that replaces the shared object and rebinds its visuals | `robotstudio/kit/DeviceEdit.hpp` |
 | `materialUseCount` | how many link visuals reference a library entry (by pointer or by name) - the one usage predicate the removal rule and the panel share | `robotstudio/kit/DeviceEdit.hpp` |
@@ -760,7 +809,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `PanelBase::runEdit` | a builder panel's one commit path: dispatch a named edit command with the values its fields state; the panel never mutates a definition | plugin-private (`PanelBase.hpp`) |
 | `LinkIdentityForm` | the link's name and parent-link rows of the information panel's identity strip; it states values and dispatches, it owns no model | plugin-private (`LinkIdentityForm.hpp`) |
 | `JointEditForm` | the joint's axis, limits and pose fields on the information panel's Joint page; it states values and dispatches, it owns no model | plugin-private (`JointEditForm.hpp`) |
-| `CollisionEditForm` | the primitive, size and placement fields that create one collision body on the Geometry page; it states a `CollisionSpec` and owns no model | plugin-private (`CollisionEditForm.hpp`) |
+| `GeometryEditForm` | the source (kind, size or file) and placement fields that create one geometry on either page; it states a `GeometrySource` and a `GeometryPlacement`, reads no file and owns no model | plugin-private (`GeometryEditForm.hpp`) |
 | `FactRow` | one read-only caption/value row: create it, show it with a fact (or hide it when the fact is empty), find it by its English caption | plugin-private (`FactRow.hpp`) |
 | `productText` / `commandText` / `jointKindText` / `deviceKindText` | the product's two Qt/`vn::String` spellings and its two label switches - the joint-kind label and the device-kind word the New page and the properties panel share | plugin-private (`ProductText.hpp`) |
 
@@ -811,7 +860,8 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | C29 | A numeric control edits only on a gesture aimed at it: a wheel over a slider, or over a spin box that does not hold the focus, never changes it, and one gesture is one write - a drag on release, an entry when its field is finished, one keyboard burst (2.30). |
 | C30 | A refresh caused by a view-state signal rewrites facts only. Only a content change moves an edit form's baseline (keeping a field the user changed) and only a different subject fills it again (2.31). |
 | C31 | A stated joint limit pair is stored ordered, because `lower >= upper` is the model's unbounded sentinel: `(0, 0)` is the only spelling of an unbounded joint, so an inverted pair can never silently become "unbounded" (2.18). |
-| C32 | A collision body is created from one primitive spec in the link's base frame; the edit never copies or edits a visual's shape, refuses a non-positive dimension, and removes a body only by the index the panel lists (2.33). |
+| C32 | A geometry is created from a built shape and a placement in the owner's base frame; the edit never copies or edits a visual's shape or material, refuses a missing or non-positive dimension the chosen row reads and a file row with no file, and removes a geometry only by the index the panel lists (2.33, 2.36). |
+| C33 | `kit::geometryTypes()` is the only create vocabulary: every row is keyed by a model `vn::Type` descriptor, carries one stable token and one factory, and is the list the commands' `shape` choice and the form's picker read; `buildShape()` refuses a type the table does not hold (2.36). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -840,7 +890,8 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | R22 | The Panels group names every docked panel with its title, its checkbox answers `isOnScreen()`, and a click hides, restores or unpins that panel - including a panel the user closed with its own X (2.26, `F23`). |
 | R23 | Opening and reloading are type-free at the command layer: `open_device` and `open_scene` share one read/install recipe and keep only their words and their payload construction, and `reload_document` adopts a device's or a workcell's source through `RoboticsDocument::reload()` and answers `NotApplicable` when there is no source or the target is not a robotics document (2.27). |
 | R24 | The link information panel states one joint in one unit in its facts and its form, keeps a draft across a content change, writes back only what the user changed, and offers no Joint page for a link that hangs on no joint (2.29, 2.31). |
-| R25 | `add_collision` and `remove_collision` declare both document types and change a rigid body through the document family: a device installs a new definition for a link, a scene commits one content change for a `RigidObject`; an unknown owner / a non-positive dimension / an out-of-range index is refused with a sentence, a device name in a scene is refused, and a scene instance's form changes nothing (2.33, `F24`). |
+| R25 | `add_collision` / `remove_collision` and `add_visual` / `remove_visual` declare both document types and change a rigid body through the document family: a device installs a new definition for a link, a scene commits one content change for a `RigidObject`; an unknown owner / a kind the table does not hold / a missing size or file / an out-of-range index is refused with a sentence, a device name in a scene is refused, and a scene instance's forms change nothing (2.33, `F24`). |
+| R26 | The two add commands declare one parameter set (`shape` + optional `size` / `input` + placement + owner); a mesh source is read on a worker and the shape reaches the document already built; the form, the commands and the builder all read `geometryTypes()` (2.36, `F25`). |
 
 ### 5.3 Invariants
 
@@ -1023,7 +1074,8 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T38 | A typed link name survives another surface's content edit while the fact row still states the definition | GUI suite `TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges` |
 | T39 | Every button on the Robot tab - including one per panel - and every entry on the Backstage New and Open pages carries the product's own icon, and every panel picture resolves in the product's resource; the two link actions are two different pictures; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheRobotTabCarriesAnIcon`, `EveryPanelToggleCarriesItsPanelsPicture`, `EveryPanelPictureResolves`, `CreatesAndSavesNothingOnTheRibbon`, `TheTwoLinkButtonsDoNotShareOneIcon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon` |
 | T40 | A device-only command keeps its button while a scene is current: it is disabled, its tooltip carries the framework's refusal (naming the document type) under the command's description, and it comes back when the device is current again | GUI suite `RobotStudioRibbonTest.ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnAScene` |
-| T41 | A link's collision body is appended from one primitive spec with its dimensions and extrinsic-XYZ placement, the live definition is untouched, the read half states what the create wrote, a non-positive dimension / unknown link / out-of-range removal is refused, and removal drops exactly that index; a scene rigid object takes a body through the same rule and a device name is refused | headless kit suite `ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedByIndex`, `ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefused` |
+| T41 | A link's collision geometry is appended from a built shape and an extrinsic-XYZ placement, the live definition is untouched, the read half states what the create wrote, a missing/non-positive dimension / unknown link / out-of-range removal is refused, and removal drops exactly that index; a scene rigid object takes a geometry through the same rule and a device name is refused; the same shape appended to the visual slot and removed leaves the collision list alone | headless kit suite `ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedByIndex`, `ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefused` |
+| T43 | The create table's rows are keyed by their model descriptors and each answers its own token, builder and shape; a stored `TriangleMesh` is the mesh row, a table row with no dimensions states no size, and a model class the table does not offer has no row or token | headless kit suite `EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity` |
 | T42 | The link information panel creates a collision body through the command, dirties the document once, shows its shape / size / offset / rotation in the table, selects the created row and removes it again; a scene instance's table and form are read-only | GUI suite `TheLinkInfoPanelCreatesAndRemovesCollisionBodies`, `TheMaterialPanelsAreReadOnlyForASceneInstance` |
 | T43 | One `add_collision` / `remove_collision` serves both document types: on a scene the selected rigid object receives the body, the document dirties once and the body is removed by index; a selected device is refused with a sentence instead of editing geometry its definition owns | GUI suite `TheCollisionCommandEditsBothDocumentTypes` |
 | T44 | A document that draws no geometry (a new device's one base link, an empty scene) still shows its root frame as a view-owned coordinate-frame marker: the marker is the scene root's decoration, `geometryCount()` stays 0, and the document stays clean | GUI suite `ANewDeviceShowsItsBaseFrameInsteadOfABlankPicture`, `AWorkcellWithNoObjectsShowsItsRootFrame` |
@@ -1215,11 +1267,19 @@ now shares. The primitive's token moved into the kit (`collisionShapeName()` / `
 that one spelling instead of restating "box" / "cylinder" / "sphere". Adding functions does not bump the kit ABI, which
 stays `4u`; no behaviour changed.
 
+Batch 31 is landed: a geometry is a shape and a placement (`2.33`, `2.36`, `F24`, `F25`).
+`{CollisionShape, CollisionSpec, collisionSpec()}` became `{GeometryTypeInfo, GeometrySource, GeometrySpec,
+buildShape(), geometrySize(), geometryPlacement()}`, keyed by the model's `vn::Type` descriptor; `addVisualBody()` /
+`removeVisualBody()` and `add_visual` / `remove_visual` join the collision pair, and both add commands state one set whose
+`shape` names the row and whose `size` / `input` are optional. The Visual and Collision pages share `GeometryEditForm`; a
+mesh source is read on a worker before the document transaction; the collision table's pose reads `tf()` for every shape
+kind; and `readRigidObject()` reuses the one mesh reader. Kit ABI `5u`; the collision-only vocabulary is gone.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
 |---|---|---|
-| `RS1` | The rest of device-definition editing: edit a visual's shape, edit an EXISTING collision body's primitive or placement (creating and removing one has landed, `F24`), the device metadata (including `revision`), and a multi-DoF joint's per-degree-of-freedom state, each through the same new-definition install path (`2.16`, `2.18`, `2.21`, `2.33`) | a user needs to repair or reshape a robot, not only rename/remove/append/re-parent a link, edit one joint, manage the material library, assign a visual's material or create a collision body |
+| `RS1` | The rest of device-definition editing: edit a visual's geometry, edit an EXISTING geometry's shape or placement (creating and removing one has landed, `F24`/`F25`), the device metadata (including `revision`), and a multi-DoF joint's per-degree-of-freedom state, each through the same new-definition install path (`2.16`, `2.18`, `2.21`, `2.33`) | a user needs to repair or reshape a robot, not only rename/remove/append/re-parent a link, edit one joint, manage the material library, assign a visual's material or create a visual / collision geometry |
 | `RS2` | Multi-selection and a transform gizmo (move/rotate a rigid object or a frame) | a user asks to place an object by dragging it |
 | `RS3` | Undo for both documents (snapshot shape and cost to be measured) | a user asks to undo an edit after a save-less session |
 | `RS4` | IK-by-dragging a TCP, with solver choice | a user asks to pose the robot by its tool |
@@ -1236,7 +1296,8 @@ stays `4u`; no behaviour changed.
 | `RS15` | A device picker or filter in the teaching dock | The rejected `D13`: a combo that focuses one device of the scene; the rows scroll today, so the dock stays usable until a workcell's device count makes the list hard to read (`3.8`) | a user asks to focus one device among many |
 | `RS16` | Link roles (camera / projector) on a link | The subject of the link list's kind column (`3.13`): a role the model carries and `DeviceIO` round-trips, then the column and the information panel's facts state it. The model has no such field today - `ScannerData` carries cameras and projectors as its own objects (`RS10`) - so the column states an ordinary link until it exists | a definition carries a camera or a projector link, or `RS10` lands and its builder states them |
 | `RS17` | A Save button on the Backstage | The rejected `D16`: `save_document` / `save_document_as` are registered and the Backstage is the product's file surface (`2.32`), so what is missing is a placement (a page of its own, or an entry beside Open) and the sentence a dirty document needs first (`RS9`) | a user asks where Save is, or Ctrl+S has no visible counterpart |
-| `RS18` | A scene object's collision bodies in a panel | The verbs are landed (`2.33`): `add_collision` / `remove_collision` edit a rigid object of a scene through the family. What is missing is the surface - a Geometry section on the object panel that lists a rigid object's bodies (shape, size, offset, rotation), creates one and removes a row, read-only like the link panel's for a document that is not the definition | a user asks to approximate a part for collision checking without a script, or `RS5` lands and a body has to be authored before it can be checked |
+| `RS18` | A scene object's geometries in a panel | The verbs are landed (`2.33`): `add_collision` / `remove_collision` / `add_visual` / `remove_visual` edit a rigid object of a scene through the family. What is missing is the surface - a Geometry section on the object panel that lists a rigid object's geometries (shape, size, offset, rotation), creates one and removes a row, read-only like the link panel's for a document that is not the definition | a user asks to approximate a part for collision checking without a script, or `RS5` lands and a geometry has to be authored before it can be checked |
+| `RS19` | BREP and point-cloud geometry sources | The table offers `box` / `cylinder` / `sphere` / `mesh`; a BREP or point cloud is a model class without a create row because the workcell IO reads primitives and triangle meshes only. Add the row and the reader branch when a loader can create one from a file; the form, the commands and `GeometrySource` do not change (`2.36`) | the workcell IO (or a kit-callable loader) can create a `BrepShape` / `PointCloud` from a file, or a package carries one that must be authored |
 
 ### 9.3 Compatibility and Migration
 
@@ -1259,7 +1320,7 @@ stays `4u`; no behaviour changed.
   workcell, so the word no longer names two things.
 - Batch 19 splits plugin-private widgets and helpers into their own headers (`FactRow.hpp`, `ProductText.hpp`, and
   the link panel's form headers - one per subject since batch 26: `LinkIdentityForm.hpp`, `JointEditForm.hpp`,
-  `CollisionEditForm.hpp`); no SDK type, command name or dock id changes, so the kit ABI stays `3u`.
+  `GeometryEditForm.hpp`); no SDK type, command name or dock id changes, so the kit ABI stays `3u`.
 - Batch 20 changes no SDK layout, signature or enum width: `setJoint` now stores an inverted limit pair ordered (the
   struct has always carried two `double`s), and `JointUnits.hpp` / `JointSlider.hpp` / `WheelGuard.hpp` are
   plugin-private. The kit ABI stays `3u`. A caller that relied on `setJoint` storing `[10, -10]` verbatim would now read
@@ -1302,7 +1363,7 @@ stays `4u`; no behaviour changed.
   `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`), `scene/` (`SceneBuild`, `SceneRenderView`),
   `panels/` (`PanelBase`, `FactRow`, `ProductText`, `JointUnits`, `PanelIcons`, `JointSlider`, `WheelGuard`,
   `SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`),
-  `forms/` (`LinkIdentityForm`, `JointEditForm`, `CollisionEditForm`), `ribbon/` (`RobotStudioRibbon`,
+  `forms/` (`LinkIdentityForm`, `JointEditForm`, `GeometryEditForm`), `ribbon/` (`RobotStudioRibbon`,
   `RobotStudioBackstage`) - the six docks, their one subscription and selection rule, the one fact row they are built
   from, the one unit vocabulary a joint value is stated in, the one picture each panel offers its toggle and the one
   wheel rule their numeric controls share; every class declares in a header and defines in its same-named `.cpp` (2.35),

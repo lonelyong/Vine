@@ -1,0 +1,92 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include <vine/String.hpp>
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/Translation.hpp>
+#include <vine/robotics/workcell/Device.hpp>
+#include <vine/robotics/workcell/Link.hpp>
+#include <vine/robotics/workcell/RigidObject.hpp>
+#include <vine/robotics/workcell/SceneObject.hpp>
+#include <vine/robotics/workcell/Workcell.hpp>
+#include <robotstudio/kit/SceneEdit.hpp>
+
+#include "RoboticsDocument.hpp"
+#include "SceneRenderView.hpp"
+
+namespace robotstudio::detail
+{
+
+/**
+ * @brief The robot document family a geometry edit acts on, or null.
+ *
+ * @details
+ * - THE GEOMETRY COMMANDS ASK THE FAMILY, NOT THE TYPE: `add_collision` / `remove_collision` / `add_visual` /
+ *   `remove_visual` declare both document types and call the family's own verb, so each document answers what a
+ *   geometry means for its own content (`2.33`, `2.27`, `C27`).
+ *
+ * @param context The execution context; may be null.
+ * @return The document, or null when the target is not a robot document.
+ */
+RoboticsDocument* roboticsDocumentOf(vn::appfw::CommandExecutionContext* context);
+
+/**
+ * @brief The rigid body's owner a geometry command addresses, in the current document's vocabulary.
+ *
+ * @details
+ * - AN EXPLICIT NAME WINS; otherwise the picture's selection decides, because that is the owner the user is looking at.
+ *   The fallback is asked of the DOCUMENT FAMILY, never of a concrete type: a device answers its selected link, else
+ *   its base link (a definition always has one to grow); a scene answers the selected object only when it is a
+ *   `RigidObject` of that workcell - there is no "default object" (`G1`, `G4`).
+ * - A selection left over from another document names nothing, so a stale pick can never edit the wrong body.
+ *
+ * @param context  The execution context; may be null.
+ * @param document The robot document being edited.
+ * @param argument The optional `owner` argument the caller supplied.
+ * @return The owner's name, or nothing when neither the argument nor the selection names a rigid body.
+ */
+std::optional<vn::String> geometryOwnerOf(vn::appfw::CommandExecutionContext* context,
+                                          const RoboticsDocument& document,
+                                          const std::optional<vn::String>& argument);
+
+/**
+ * @brief The one parameter declaration `add_collision` and `add_visual` both state.
+ *
+ * @details
+ * - ONE GRAMMAR FOR TWO SLOTS: both commands create the same geometry and differ only in which list it lands in, so
+ *   the declaration, the `Choice` order and the file filters are written once (`G1`, `G6`).
+ * - `shape` names a row of `kit::geometryTypes()` and carries that table's order; `size` and `input` are both optional
+ *   because which one a call reads depends on the row, and the body answers `InvalidArguments` for the missing one
+ *   (`G4`).
+ *
+ * @param description The command's description, used as the set's text.
+ * @return One default set: shape / size / input / offset / rotation / owner.
+ */
+std::vector<vn::appfw::CommandParameterSet> geometryParameterSets(const vn::String& description);
+
+/**
+ * @brief Builds one geometry from the current call's arguments and appends it to its owner.
+ *
+ * @details
+ * - ONE IMPLEMENTATION FOR BOTH SLOTS: `add_collision` and `add_visual` state the same geometry and differ only in which
+ *   list receives it, so the read, the worker hop, the failure mapping and the document call are written once (`G1`).
+ * - THE SHAPE IS BUILT BEFORE THE TRANSACTION: a primitive is built in the body; a file row is read on a worker
+ *   (`buildShape()`), and only the built shape reaches the document, so a definition clone never pays for IO (`G3`,
+ *   `G10`).
+ * - A MISSING SIZE OR FILE IS `InvalidArguments` (the invocation does not state what the row reads); a read failure or
+ *   a refused edit is `Failed` with the kit's sentence; a wrong target or no owner is `NotApplicable`.
+ * - The parameter names (`shape`, `size`, `input`, `offset`, `rotation`, `owner`) are the two commands' one spelling;
+ *   both declare the same set, so this helper reads one grammar.
+ *
+ * @param context The execution context; may be null.
+ * @param visual  true appends to `IRigidBody::visuals()`, false to `IRigidBody::collisions()`.
+ * @return The command result.
+ */
+vn::async::Task<vn::appfw::CommandResult> addGeometryFromArguments(vn::appfw::CommandExecutionContext* context,
+                                                                   bool visual);
+
+} // namespace robotstudio::detail

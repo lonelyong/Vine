@@ -1,29 +1,24 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Isometry3.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/models/Box.hpp>
-#include <vine/models/Cylinder.hpp>
-#include <vine/models/Sphere.hpp>
-#include <vine/robotics/workcell/Collision.hpp>
-#include <robotstudio/kit/CollisionEdit.hpp>
+#include <robotstudio/kit/GeometryEdit.hpp>
 
 /**
- * @brief The kit's private half of a collision body: the spec's validation, its shape and its placement.
+ * @brief The kit's private geometry helpers: pose composition and dimension validation.
  *
  * @details
- * - ONE RULE FOR TWO OWNERS: a device link and a scene rigid object are both `IRigidBody`, so the
- *   device edit (`DeviceEdit.cpp`) and the scene edit (`SceneEdit.cpp`) build a body here instead of each spelling
- *   "which dimensions must be positive, how a primitive is made, how its placement is composed" (`G1`).
- * - The pose composition is the one a joint's fixed transform uses, so a body and a joint cannot read the same
- *   millimetre/degree vectors differently (`G6`).
+ * - ONE POSE CONVENTION: `poseTransform()` is the one place offset millimetres + extrinsic-XYZ degrees become a `tf`,
+ *   so a geometry and a joint cannot read the same numbers differently (`G6`).
+ * - ONE DIMENSION RULE: `dimensionsPositive()` is what a primitive row's factory calls; the row states which
+ *   components it reads, and a component it does not read is ignored exactly as the shape ignores it (`G1`).
  * - Nothing here is installed in the SDK: this header sits beside the kit's sources, not under `sdk/`, because it is
- *   the two edits' shared body, not a capability a consumer states.
+ *   the factories' shared half, not a capability a consumer states.
  */
 namespace robotstudio::kit::detail
 {
@@ -100,46 +95,31 @@ inline vn::math::Vec3d rotationOfPose(const vn::math::Isometry3d& pose)
 }
 
 /**
- * @brief Builds one collision body from a spec, or answers why it cannot.
+ * @brief Whether every dimension a row reads is finite and positive.
  *
  * @details
- * - Only the dimensions the primitive reads have to be positive; the rest are ignored, exactly as the shape ignores
- *   them. A zero or negative extent is the one way a primitive becomes geometry no collision check can use.
+ * - Only the components the row states are checked; a component the shape does not read is ignored, exactly as the
+ *   shape ignores it. A zero or negative extent is the one way a primitive becomes geometry no check can use.
  *
- * @param spec      The primitive and its placement.
- * @param collision Receives the body; unchanged when the function refuses.
- * @return An empty sentence on success, or why the spec cannot state a body.
+ * @param size       The full dimensions in millimetres.
+ * @param dimensions The `kDimensionX` / `kDimensionY` / `kDimensionZ` bits the row reads.
+ * @return true when the read components are finite and greater than zero.
  */
-inline vn::String makeCollision(const CollisionSpec& spec, vn::robotics::workcell::Collision& collision)
+inline bool dimensionsPositive(const vn::math::Vec3d& size, std::uint8_t dimensions)
 {
-    if (!isFinite(spec.size) || !isFinite(spec.offset) || !isFinite(spec.rotation)) {
-        return vn::String(u8"the collision body is not a finite value");
+    if (!isFinite(size)) {
+        return false;
     }
-    const bool needs_y = spec.shape == CollisionShape::Box || spec.shape == CollisionShape::Cylinder;
-    const bool needs_z = spec.shape == CollisionShape::Box;
-    if (spec.size.x <= 0.0 || (needs_y && spec.size.y <= 0.0) || (needs_z && spec.size.z <= 0.0)) {
-        return vn::String(u8"a collision body needs positive dimensions");
+    if ((dimensions & kDimensionX) != 0u && size.x <= 0.0) {
+        return false;
     }
-
-    vn::intrusive_ptr<vn::models::Shape> shape;
-    switch (spec.shape) {
-        case CollisionShape::Cylinder:
-            shape = vn::make_intrusive<vn::models::Cylinder>(static_cast<float>(spec.size.x),
-                                                             static_cast<float>(spec.size.y));
-            break;
-        case CollisionShape::Sphere:
-            shape = vn::make_intrusive<vn::models::Sphere>(static_cast<float>(spec.size.x));
-            break;
-        case CollisionShape::Box:
-        default:
-            shape = vn::make_intrusive<vn::models::Box>(static_cast<float>(spec.size.x), static_cast<float>(spec.size.y),
-                                                        static_cast<float>(spec.size.z));
-            break;
+    if ((dimensions & kDimensionY) != 0u && size.y <= 0.0) {
+        return false;
     }
-
-    collision.setShape(shape);
-    collision.setTf(poseTransform(spec.offset, spec.rotation));
-    return {};
+    if ((dimensions & kDimensionZ) != 0u && size.z <= 0.0) {
+        return false;
+    }
+    return true;
 }
 
 } // namespace robotstudio::kit::detail

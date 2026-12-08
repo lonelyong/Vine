@@ -3,9 +3,6 @@
 #include <exception>
 #include <utility>
 
-#include <vine/meshio/MeshLoader.hpp>
-#include <vine/models/Mesh.hpp>
-#include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 
 namespace robotstudio::kit
@@ -66,18 +63,18 @@ RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::Str
         return { nullptr, vn::String(u8"no mesh file was named") };
     }
 
-    vn::meshio::MeshLoader loader;
-    auto                   loaded = loader.loadMerged(path, std::move(progress));
-    if (!loaded) {
-        return { nullptr, vn::String(u8"could not read the mesh (") + vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")") };
+    // ONE MESH DOOR: the geometry row and this reader ask the same function, so the formats, the unit scaling and the
+    // error sentence are stated once (`G1`).
+    const ShapeBuild built = readShapeFile(vn::String(path.u8string()), std::move(progress));
+    if (!built) {
+        return { nullptr, built.reason };
     }
 
-    auto mesh = loaded.take();
     const vn::String object_name = name.empty() ? vn::String::fromLocal8Bit(path.stem().string().c_str()) : name;
 
     auto object = std::make_unique<vn::robotics::workcell::RigidObject>(object_name);
     vn::robotics::workcell::Visual visual;
-    visual.setShape(mesh);
+    visual.setShape(built.shape);
     object->setVisuals({ visual });
     return { std::move(object), {} };
 }
@@ -159,7 +156,8 @@ EditResult applyHome(vn::robotics::workcell::MotionDevice& device, vn::robotics:
 }
 
 EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                              const CollisionSpec& spec)
+                              const vn::intrusive_ptr<vn::models::Shape>& shape,
+                              const GeometryPlacement& placement)
 {
     vn::String                      reason;
     vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
@@ -168,7 +166,22 @@ EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::
     }
 
     // The body rule is the kit's one (`addCollisionBody`): this function only decides which body of this WORKCELL it is.
-    if (vn::String refused = addCollisionBody(*rigid, spec); !refused.empty()) {
+    if (vn::String refused = addCollisionBody(*rigid, shape, placement); !refused.empty()) {
+        return { false, false, std::move(refused) };
+    }
+    return { true, true, {} };
+}
+
+EditResult addObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                           const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+{
+    vn::String                      reason;
+    vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
+    if (rigid == nullptr) {
+        return { false, false, std::move(reason) };
+    }
+
+    if (vn::String refused = addVisualBody(*rigid, shape, placement); !refused.empty()) {
         return { false, false, std::move(refused) };
     }
     return { true, true, {} };
@@ -184,6 +197,22 @@ EditResult removeObjectCollision(vn::robotics::workcell::Workcell& cell, const v
     }
 
     if (vn::String refused = removeCollisionBody(*rigid, collision_index); !refused.empty()) {
+        return { false, false,
+                 vn::String(u8"object '") + object_name + vn::String(u8"' ") + std::move(refused) };
+    }
+    return { true, true, {} };
+}
+
+EditResult removeObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                              std::size_t visual_index)
+{
+    vn::String                      reason;
+    vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
+    if (rigid == nullptr) {
+        return { false, false, std::move(reason) };
+    }
+
+    if (vn::String refused = removeVisualBody(*rigid, visual_index); !refused.empty()) {
         return { false, false,
                  vn::String(u8"object '") + object_name + vn::String(u8"' ") + std::move(refused) };
     }

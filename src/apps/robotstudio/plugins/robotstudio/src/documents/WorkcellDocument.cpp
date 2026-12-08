@@ -76,10 +76,20 @@ kit::EditResult WorkcellDocument::applyJointValues(const vn::robotics::workcell:
     return { false, false, vn::String(u8"the device is not part of this workcell") };
 }
 
-kit::EditResult WorkcellDocument::addCollision(const vn::String& owner, const kit::CollisionSpec& spec)
+kit::EditResult WorkcellDocument::addCollision(const vn::String& owner,
+                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const kit::GeometryPlacement& placement)
 {
-    return applyContentEdit([this, &owner, &spec](vn::robotics::workcell::Workcell& cell) {
-        return kit::addObjectCollision(cell, owner, spec);
+    return applyContentEdit([this, &owner, &shape, &placement](vn::robotics::workcell::Workcell& cell) {
+        return kit::addObjectCollision(cell, owner, shape, placement);
+    });
+}
+
+kit::EditResult WorkcellDocument::addVisual(const vn::String& owner, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const kit::GeometryPlacement& placement)
+{
+    return applyContentEdit([this, &owner, &shape, &placement](vn::robotics::workcell::Workcell& cell) {
+        return kit::addObjectVisual(cell, owner, shape, placement);
     });
 }
 
@@ -87,6 +97,13 @@ kit::EditResult WorkcellDocument::removeCollision(const vn::String& owner, std::
 {
     return applyContentEdit([this, &owner, collision_index](vn::robotics::workcell::Workcell& cell) {
         return kit::removeObjectCollision(cell, owner, collision_index);
+    });
+}
+
+kit::EditResult WorkcellDocument::removeVisual(const vn::String& owner, std::size_t visual_index)
+{
+    return applyContentEdit([this, &owner, visual_index](vn::robotics::workcell::Workcell& cell) {
+        return kit::removeObjectVisual(cell, owner, visual_index);
     });
 }
 

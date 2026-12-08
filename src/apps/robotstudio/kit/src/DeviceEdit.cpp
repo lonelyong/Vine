@@ -21,7 +21,7 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
 
-#include "CollisionBuild.hpp"
+#include "GeometryBuild.hpp"
 
 namespace robotstudio::kit
 {
@@ -41,7 +41,7 @@ DefinitionEdit refuse(vn::String reason)
 }
 
 /// The conversion between the UI's degrees and the model's radians, the pose tolerance and the finiteness checks are
-/// the shared private half of a body edit (`CollisionBuild.hpp`): a joint and a collision body read one set of them.
+/// the shared private half of a body edit (`GeometryBuild.hpp`): a joint and a geometry read one set of them.
 using detail::isFinite;
 
 /**
@@ -735,7 +735,8 @@ DefinitionEdit assignVisualMaterial(const vn::robotics::workcell::Device& device
 }
 
 DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
-                                const CollisionSpec& spec)
+                                const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                const GeometryPlacement& placement)
 {
     Draft draft(device);
     vn::robotics::workcell::Link* const link = draft.link(link_name);
@@ -745,7 +746,22 @@ DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device, co
 
     // The body rule is the kit's one (`addCollisionBody`): this function only decides which DEFINITION the edited body
     // is installed through.
-    if (vn::String reason = addCollisionBody(*link, spec); !reason.empty()) {
+    if (vn::String reason = addCollisionBody(*link, shape, placement); !reason.empty()) {
+        return refuse(std::move(reason));
+    }
+    return draft.take();
+}
+
+DefinitionEdit addLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                             const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+{
+    Draft draft(device);
+    vn::robotics::workcell::Link* const link = draft.link(link_name);
+    if (link == nullptr) {
+        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
+    }
+
+    if (vn::String reason = addVisualBody(*link, shape, placement); !reason.empty()) {
         return refuse(std::move(reason));
     }
     return draft.take();
@@ -761,6 +777,21 @@ DefinitionEdit removeLinkCollision(const vn::robotics::workcell::Device& device,
     }
 
     if (vn::String reason = removeCollisionBody(*link, collision_index); !reason.empty()) {
+        return refuse(vn::String(u8"link '") + link_name + vn::String(u8"' ") + std::move(reason));
+    }
+    return draft.take();
+}
+
+DefinitionEdit removeLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+                                std::size_t visual_index)
+{
+    Draft draft(device);
+    vn::robotics::workcell::Link* const link = draft.link(link_name);
+    if (link == nullptr) {
+        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
+    }
+
+    if (vn::String reason = removeVisualBody(*link, visual_index); !reason.empty()) {
         return refuse(vn::String(u8"link '") + link_name + vn::String(u8"' ") + std::move(reason));
     }
     return draft.take();

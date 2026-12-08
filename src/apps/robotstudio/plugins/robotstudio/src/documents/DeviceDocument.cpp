@@ -68,10 +68,19 @@ kit::EditResult DeviceDocument::applyJointValues(const vn::robotics::workcell::M
     return result;
 }
 
-kit::EditResult DeviceDocument::addCollision(const vn::String& owner, const kit::CollisionSpec& spec)
+kit::EditResult DeviceDocument::addCollision(const vn::String& owner, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const kit::GeometryPlacement& placement)
 {
     return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
-        return kit::addLinkCollision(definition, owner, spec);
+        return kit::addLinkCollision(definition, owner, shape, placement);
+    });
+}
+
+kit::EditResult DeviceDocument::addVisual(const vn::String& owner, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                          const kit::GeometryPlacement& placement)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::addLinkVisual(definition, owner, shape, placement);
     });
 }
 
@@ -79,6 +88,13 @@ kit::EditResult DeviceDocument::removeCollision(const vn::String& owner, std::si
 {
     return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
         return kit::removeLinkCollision(definition, owner, collision_index);
+    });
+}
+
+kit::EditResult DeviceDocument::removeVisual(const vn::String& owner, std::size_t visual_index)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::removeLinkVisual(definition, owner, visual_index);
     });
 }
 

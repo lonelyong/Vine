@@ -125,24 +125,56 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *   `DeviceDocument::applyDefinitionEdit()` or `WorkcellDocument::applyContentEdit()` - so the two answers differ
      *   only in which body they address and how a change is announced.
      *
-     * @param owner The rigid body's owner, in this document's vocabulary (a link name or a scene object name).
-     * @param spec  The primitive and its placement in the owner's base frame.
-     * @return Whether the body was appended, and the sentence to show when it was not.
+     * @param owner     The rigid body's owner, in this document's vocabulary (a link name or a scene object name).
+     * @param shape     The built shape; null is refused.
+     * @param placement Where it sits in the owner's base frame.
+     * @return Whether the geometry was appended, and the sentence to show when it was not.
      */
-    [[nodiscard]] virtual kit::EditResult addCollision(const vn::String& owner, const kit::CollisionSpec& spec) = 0;
+    [[nodiscard]] virtual kit::EditResult addCollision(const vn::String& owner,
+                                                       const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                       const kit::GeometryPlacement& placement) = 0;
 
     /**
-     * @brief Removes one collision body from a rigid-body owner of THIS document.
+     * @brief Appends one visual geometry to a rigid-body owner of THIS document.
+     *
+     * @details
+     * - The visual counterpart of `addCollision()`: the same owner vocabulary and the same per-document commit rule,
+     *   appending to `IRigidBody::visuals()`.
+     * - It states no material: binding a library entry is `assign_visual_material`'s separate edit.
+     *
+     * @param owner     The rigid body's owner, in this document's vocabulary.
+     * @param shape     The built shape; null is refused.
+     * @param placement Where it sits in the owner's base frame.
+     * @return Whether the geometry was appended, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult addVisual(const vn::String& owner,
+                                                   const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                   const kit::GeometryPlacement& placement) = 0;
+
+    /**
+     * @brief Removes one collision geometry from a rigid-body owner of THIS document.
      *
      * @details
      * - The same owner vocabulary and the same per-document commit rule as `addCollision()`; the body is addressed by
      *   its index in the owner's collision list, the order a surface lists.
      *
      * @param owner           The rigid body's owner, in this document's vocabulary.
-     * @param collision_index The body's index in the owner's collision list.
-     * @return Whether the body was removed, and the sentence to show when it was not.
+     * @param collision_index The geometry's index in the owner's collision list.
+     * @return Whether the geometry was removed, and the sentence to show when it was not.
      */
     [[nodiscard]] virtual kit::EditResult removeCollision(const vn::String& owner, std::size_t collision_index) = 0;
+
+    /**
+     * @brief Removes one visual geometry from a rigid-body owner of THIS document.
+     *
+     * @details
+     * - The visual counterpart of `removeCollision()`: the index is the order the owner's visual list shows.
+     *
+     * @param owner        The rigid body's owner, in this document's vocabulary.
+     * @param visual_index The geometry's index in the owner's visual list.
+     * @return Whether the geometry was removed, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult removeVisual(const vn::String& owner, std::size_t visual_index) = 0;
 
     /// Fired when the drawn pose changed but the content did not: a subscriber re-poses, it does not rebuild.
     vn::Signal<RoboticsDocument&> poseChanged;

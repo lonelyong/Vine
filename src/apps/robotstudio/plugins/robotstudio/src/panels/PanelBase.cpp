@@ -74,6 +74,16 @@ bool PanelBase::runEdit(const vn::String& command, const vn::appfw::CommandArgum
     return result.succeeded();
 }
 
+void PanelBase::runCommandDetached(const vn::String& command, const vn::appfw::CommandArguments& arguments)
+{
+    auto* app      = vn::appfw::Application::current();
+    auto* commands = app != nullptr ? app->commandManager() : nullptr;
+    if (commands == nullptr) {
+        return;
+    }
+    commands->executeDetached(command, arguments, vn::appfw::gui::resolveCommandTarget(window_));
+}
+
 void PanelBase::report(const vn::String& sentence)
 {
     auto* app = vn::appfw::Application::current();

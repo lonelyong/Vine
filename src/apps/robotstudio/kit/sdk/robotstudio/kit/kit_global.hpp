@@ -24,7 +24,10 @@
  *   a definition's kind is a creation-time fact, so the one function that built a manipulator could not state it.
  * - 4u moved `addCollisionBody` / `removeCollisionBody` from `RigidBody&` to `IRigidBody&`: `RigidBody` and the
  *   owners' `body()` accessor are gone, because a link and a rigid object ARE their body now.
+ * - 5u replaced the collision-only `CollisionShape` / `CollisionSpec` / `collisionSpec()` with the geometry vocabulary
+ *   (`GeometryTypeInfo`, `GeometrySource`, `GeometrySpec`, `addVisualBody()`): a visual and a collision are the same
+ *   shape and placement in two slots, and a stored shape's dimensions are read on its own row.
  * - The package's `RobotStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number states
  *   the binary contract a plugin and its host share.
  */
-#define ROBOTSTUDIO_KIT_ABI_VERSION 4u
+#define ROBOTSTUDIO_KIT_ABI_VERSION 5u

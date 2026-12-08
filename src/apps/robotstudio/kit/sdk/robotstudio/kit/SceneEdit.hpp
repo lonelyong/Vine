@@ -15,7 +15,7 @@
 #include <vine/robotics/workcell/RigidObject.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
-#include <robotstudio/kit/CollisionEdit.hpp>
+#include <robotstudio/kit/GeometryEdit.hpp>
 
 /**
  * @brief The kit's scene edits: one composition over `Workcell`, each answering what it did.
@@ -140,7 +140,7 @@ ROBOTSTUDIO_KIT_API EditResult mountObject(vn::robotics::workcell::Workcell& cel
                                            vn::raw_ptr<vn::robotics::kinematics::Frame> parent);
 
 /**
- * @brief Appends one collision body to a scene rigid object's body.
+ * @brief Appends one collision geometry to a scene rigid object's body.
  *
  * @details
  * - The scene counterpart of `addLinkCollision()`: the owner is a SCENE OBJECT name, and it must name a `RigidObject`.
@@ -148,19 +148,37 @@ ROBOTSTUDIO_KIT_API EditResult mountObject(vn::robotics::workcell::Workcell& cel
  *   definition edit (`2.33`), never through the scene.
  * - A body changes no frame, so the state still fits the tree; the document that owns the workcell commits one content
  *   change (`2.19`).
- * - The body itself is built by the kit's one rule (`makeCollision()`), so a scene body and a link body validate the
- *   same way.
+ * - The shape is already built: a file-backed geometry was read before this call, so a scene edit never pays for IO.
  *
  * @param cell        The workcell to edit.
- * @param object_name The rigid object that receives the body; must exist and be a `RigidObject`.
- * @param spec        The primitive and its placement, in the object's base frame.
- * @return `changed == true` when the body was appended, or the sentence that refused it.
+ * @param object_name The rigid object that receives the geometry; must exist and be a `RigidObject`.
+ * @param shape       The built shape; null is refused.
+ * @param placement   Where it sits in the object's base frame.
+ * @return `changed == true` when the geometry was appended, or the sentence that refused it.
  */
 ROBOTSTUDIO_KIT_API EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                                                  const CollisionSpec& spec);
+                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                  const GeometryPlacement& placement);
 
 /**
- * @brief Removes one collision body from a scene rigid object's body.
+ * @brief Appends one visual geometry to a scene rigid object's body.
+ *
+ * @details
+ * - The visual counterpart of `addObjectCollision()`: the same owner rule, appending to `IRigidBody::visuals()`.
+ * - It states no material; binding one is `assignVisualMaterial()`'s separate edit.
+ *
+ * @param cell        The workcell to edit.
+ * @param object_name The rigid object that receives the geometry; must exist and be a `RigidObject`.
+ * @param shape       The built shape; null is refused.
+ * @param placement   Where it sits in the object's base frame.
+ * @return `changed == true` when the geometry was appended, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult addObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const GeometryPlacement& placement);
+
+/**
+ * @brief Removes one collision geometry from a scene rigid object's body.
  *
  * @details
  * - The body is addressed by its index in the object's collision list, the order a surface lists.
@@ -168,12 +186,26 @@ ROBOTSTUDIO_KIT_API EditResult addObjectCollision(vn::robotics::workcell::Workce
  *   index outside the list; nothing else changes.
  *
  * @param cell            The workcell to edit.
- * @param object_name     The rigid object that loses the body; must exist and be a `RigidObject`.
- * @param collision_index The body's index in the object's collision list.
- * @return `changed == true` when the body was removed, or the sentence that refused it.
+ * @param object_name     The rigid object that loses the geometry; must exist and be a `RigidObject`.
+ * @param collision_index The geometry's index in the object's collision list.
+ * @return `changed == true` when the geometry was removed, or the sentence that refused it.
  */
 ROBOTSTUDIO_KIT_API EditResult removeObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
                                                      std::size_t collision_index);
+
+/**
+ * @brief Removes one visual geometry from a scene rigid object's body.
+ *
+ * @details
+ * - The visual counterpart of `removeObjectCollision()`: the index is the order `RigidObject::visuals()` lists.
+ *
+ * @param cell         The workcell to edit.
+ * @param object_name  The rigid object that loses the geometry; must exist and be a `RigidObject`.
+ * @param visual_index The geometry's index in the object's visual list.
+ * @return `changed == true` when the geometry was removed, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult removeObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                                  std::size_t visual_index);
 
 /**
  * @brief Writes a joint configuration into a scene state.

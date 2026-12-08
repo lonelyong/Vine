@@ -164,6 +164,22 @@ class PanelBase : public vn::appfw::gui::Control {
     [[nodiscard]] bool runEdit(const vn::String& command, const vn::appfw::CommandArguments& arguments);
 
     /**
+     * @brief Dispatches one command without waiting for it, against this panel's window target.
+     *
+     * @details
+     * - CREATION CANNOT BE WAITED FOR: a geometry add may read a mesh on a worker (`LongRunning`), and waiting on the
+     *   application thread would deadlock the main-thread hop; a panel that created a geometry with `runEdit()` would
+     *   freeze on its first mesh. The detached entry takes the panel's window target, so the command acts on the
+     *   document this panel shows (`2.11`).
+     * - A refusal reaches the user through the command layer, exactly like a detached command anywhere else; the
+     *   caller does not get a synchronous answer because the work may not have happened yet (`G4`).
+     *
+     * @param command   Registered command name.
+     * @param arguments The values the panel's fields state.
+     */
+    void runCommandDetached(const vn::String& command, const vn::appfw::CommandArguments& arguments);
+
+    /**
      * @brief Shows one sentence to the user through the application's user I/O.
      *
      * @details

@@ -94,27 +94,51 @@ class WorkcellDocument final : public RoboticsDocument {
                                                    const vn::robotics::kinematics::Q& q) override;
 
     /**
-     * @brief Appends one collision body to a rigid object of this scene, committing one content change.
+     * @brief Appends one collision geometry to a rigid object of this scene, committing one content change.
      *
      * @details
      * - The owner is a SCENE OBJECT name; a device is refused by the kit, because its link bodies belong to its
      *   definition (`2.33`). A body changes no frame, so this is a content edit - the state still fits the tree - and the
      *   commit is one (`2.19`).
      *
-     * @param owner The rigid object that receives the body.
-     * @param spec  The primitive and its placement in the object's base frame.
+     * @param owner     The rigid object that receives the geometry.
+     * @param shape     The built shape; null is refused.
+     * @param placement Where it sits in the object's base frame.
      * @return The kit's answer; a change commits once.
      */
-    [[nodiscard]] kit::EditResult addCollision(const vn::String& owner, const kit::CollisionSpec& spec) override;
+    [[nodiscard]] kit::EditResult addCollision(const vn::String& owner,
+                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const kit::GeometryPlacement& placement) override;
 
     /**
-     * @brief Removes one collision body from a rigid object of this scene, committing one content change.
+     * @brief Appends one visual geometry to a rigid object of this scene, committing one content change.
      *
-     * @param owner           The rigid object that loses the body.
-     * @param collision_index The body's index in the object's collision list.
+     * @param owner     The rigid object that receives the geometry.
+     * @param shape     The built shape; null is refused.
+     * @param placement Where it sits in the object's base frame.
+     * @return The kit's answer; a change commits once.
+     */
+    [[nodiscard]] kit::EditResult addVisual(const vn::String& owner,
+                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const kit::GeometryPlacement& placement) override;
+
+    /**
+     * @brief Removes one collision geometry from a rigid object of this scene, committing one content change.
+     *
+     * @param owner           The rigid object that loses the geometry.
+     * @param collision_index The geometry's index in the object's collision list.
      * @return The kit's answer; a change commits once.
      */
     [[nodiscard]] kit::EditResult removeCollision(const vn::String& owner, std::size_t collision_index) override;
+
+    /**
+     * @brief Removes one visual geometry from a rigid object of this scene, committing one content change.
+     *
+     * @param owner        The rigid object that loses the geometry.
+     * @param visual_index The geometry's index in the object's visual list.
+     * @return The kit's answer; a change commits once.
+     */
+    [[nodiscard]] kit::EditResult removeVisual(const vn::String& owner, std::size_t visual_index) override;
 
     /**
      * @brief Applies one kit scene edit that does not change the frame tree, and commits one content change.

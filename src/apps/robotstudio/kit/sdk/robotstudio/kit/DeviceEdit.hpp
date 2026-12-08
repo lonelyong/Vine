@@ -11,7 +11,7 @@
 #include <vine/math/Vector3.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 
-#include "CollisionEdit.hpp"
+#include "GeometryEdit.hpp"
 
 /**
  * @brief The kit's device-definition edits: build a definition, append a link, hand the result to the device.
@@ -231,43 +231,80 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setLinkParent(const vn::robotics::workcell::D
                                                  const vn::String& parent_name);
 
 /**
- * @brief Appends one collision body to a link's rigid body.
+ * @brief Appends one collision geometry to a link's rigid body.
  *
  * @details
- * - The same rule as every other definition edit: the live definition is cloned, the spec is validated, and only a
- *   complete valid definition is returned; a refusal leaves the live device untouched (`G10`, `G11`).
- * - The BODY edit itself is `addCollisionBody()`'s (`CollisionEdit.hpp`): this function is the owner half - it resolves
- *   the link, edits the clone and answers the install, so a link body and a scene object body validate the same way
+ * - The same rule as every other definition edit: the live definition is cloned, the body rule runs on the clone, and
+ *   only a complete valid definition is returned; a refusal leaves the live device untouched (`G10`, `G11`).
+ * - The BODY edit itself is `addCollisionBody()`'s (`GeometryEdit.hpp`): this function is the owner half - it resolves
+ *   the link, edits the clone and answers the install, so a link body and a scene object body append the same way
  *   (`G1`).
- * - Every dimension the shape uses must be positive: a zero or negative extent is the one way a primitive becomes
- *   unusable geometry, and storing it would produce a collision body that can never be checked.
+ * - The shape is already built: a file-backed geometry was read before this call, so a definition clone never pays for
+ *   IO (`G3`, `G10`).
  * - The edit never touches the link's visuals: a collision body is geometry of its own, and sharing a visual's shape
  *   would let one edit restate the other (`G1`, `G13`).
  *
  * @param device    The device whose definition is edited; borrowed and never modified.
- * @param link_name The link that receives the body; must exist in the definition.
- * @param spec      The primitive and its placement.
+ * @param link_name The link that receives the geometry; must exist in the definition.
+ * @param shape     The built shape; null is refused.
+ * @param placement Where it sits in the link's base frame.
  * @return The new definition, or the sentence that refused the edit.
  */
 ROBOTSTUDIO_KIT_API DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device,
-                                                    const vn::String& link_name, const CollisionSpec& spec);
+                                                    const vn::String& link_name,
+                                                    const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                    const GeometryPlacement& placement);
 
 /**
- * @brief Removes one collision body from a link's rigid body.
+ * @brief Appends one visual geometry to a link's rigid body.
+ *
+ * @details
+ * - The visual counterpart of `addLinkCollision()`: the same clone-and-install rule, appending to
+ *   `IRigidBody::visuals()` instead of `collisions()`.
+ * - It states no material: binding a library entry is `assignVisualMaterial()`'s separate edit, with its own
+ *   usage rule (`G1`, `G6`).
+ *
+ * @param device    The device whose definition is edited; borrowed and never modified.
+ * @param link_name The link that receives the geometry; must exist in the definition.
+ * @param shape     The built shape; null is refused.
+ * @param placement Where it sits in the link's base frame.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit addLinkVisual(const vn::robotics::workcell::Device& device,
+                                                 const vn::String& link_name,
+                                                 const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                 const GeometryPlacement& placement);
+
+/**
+ * @brief Removes one collision geometry from a link's rigid body.
  *
  * @details
  * - The body is addressed by its index in `Link::collisions()`, the order the link information panel lists, so
  *   the panel's selected row and the edit name the same body.
  * - An index outside the link's list is refused; the edit touches no other body and no visual. The body half is
- *   `removeCollisionBody()`'s (`CollisionEdit.hpp`).
+ *   `removeCollisionBody()`'s (`GeometryEdit.hpp`).
  *
  * @param device          The device whose definition is edited; borrowed and never modified.
- * @param link_name       The link that loses the body; must exist in the definition.
- * @param collision_index The body's index in the link's collision list.
+ * @param link_name       The link that loses the geometry; must exist in the definition.
+ * @param collision_index The geometry's index in the link's collision list.
  * @return The new definition, or the sentence that refused the edit.
  */
 ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkCollision(const vn::robotics::workcell::Device& device,
                                                        const vn::String& link_name, std::size_t collision_index);
+
+/**
+ * @brief Removes one visual geometry from a link's rigid body.
+ *
+ * @details
+ * - The visual counterpart of `removeLinkCollision()`: the index is the order `Link::visuals()` lists.
+ *
+ * @param device       The device whose definition is edited; borrowed and never modified.
+ * @param link_name    The link that loses the geometry; must exist in the definition.
+ * @param visual_index The geometry's index in the link's visual list.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkVisual(const vn::robotics::workcell::Device& device,
+                                                    const vn::String& link_name, std::size_t visual_index);
 
 /**
  * @brief One entry of a device's material library, as an edit states it.

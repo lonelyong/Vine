@@ -7,7 +7,7 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/Translation.hpp>
 
-#include "CollisionSupport.hpp"
+#include "GeometrySupport.hpp"
 #include "EditSupport.hpp"
 #include "RoboticsDocumentTypes.hpp"
 
@@ -18,12 +18,12 @@ VN_OBJECT_META_IMPL(RemoveCollisionCommand, vn::appfw::Command)
 
 vn::String RemoveCollisionCommand::group() const
 {
-    return vn::appfw::translate(u8"robotstudio", u8"Link");
+    return vn::appfw::translate(u8"robotstudio", u8"Geometry");
 }
 
 vn::String RemoveCollisionCommand::description() const
 {
-    return vn::appfw::translate(u8"robotstudio", u8"Remove a collision body from a link or a rigid object");
+    return vn::appfw::translate(u8"robotstudio", u8"Remove a collision geometry from a link or a rigid object");
 }
 
 vn::appfw::CommandRequirements RemoveCollisionCommand::requirements() const
@@ -78,7 +78,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveCollisionCommand::execute(vn::ap
     }
 
     const std::optional<vn::String> owner =
-      detail::collisionOwnerOf(context, *document, context->arguments().value<vn::String>(u8"owner"));
+      detail::geometryOwnerOf(context, *document, context->arguments().value<vn::String>(u8"owner"));
     if (!owner.has_value()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link or a rigid object to remove a collision body from"));
