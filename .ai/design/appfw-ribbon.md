@@ -1,7 +1,7 @@
 # Ribbon identity, roles and placement
 
 > **Status**: current
-> **Last verified**: 2026-12-01
+> **Last verified**: 2026-12-08
 > **Scope**: the identity (id), semantic role, placement, terminal zone and order resolution of ribbon tabs and groups, and the `RibbonComboBox` value-picker control; the display state of command items is in `appfw-command-binding.md`; user-defined layout and contextual tabs are not covered.
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/gui/RibbonPlacement.hpp`, `RibbonBar.hpp`, `RibbonTab.hpp`, `RibbonGroup.hpp`, `RibbonComboBox.hpp`; the cases in `tests/test_gui/` (`test_gui.cpp`, `RibbonComboBoxTest.cpp`).
 > **Backlog**: `../backlog/appfw-ribbon.md`
@@ -118,6 +118,22 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
   implementation of one fact, and the first product to forget would ship an empty band.
 - Boundary: `hasShownItems()` is the group's own decision, not `isVisible()`: a group inside a window that is not
   shown reports its state the same way, which is what lets an offscreen suite pin it.
+
+### 2.11 A control shows itself where it lives, never as its own window (G1, G10, G11)
+
+- **What**: `Control::setVisible(true)` while the wrapped widget has no parent shows it under
+  `Qt::WA_DontShowOnScreen` and drops that attribute on the widget's first `ParentChange`, re-showing it as the ordinary
+  child it has become. A detached control is therefore visible to itself and to its children while the window system
+  never sees it.
+- **Why**: the wrappers are built DETACHED by design - a command button reads its command's `shown` state, and a group
+  shows its panel when its first entry arrives, both before a panel or a tab owns the widget. A plain `show()` there
+  makes the widget a top-level window, and Qt maps a widget the moment it becomes visible as one: the frame dies when
+  the control is inserted and is never painted, which is the black box a startup flashed (the same Qt rule on the
+  docking side is `appfw-dock-panels.md` 2.9). The attribute is what lets both halves be true at once.
+- **Boundary**: it is a rule about a CHILD widget, so it lives in `Control` and not in `Window`: `Window::show()` still
+  opens a window, and a control that were meant to be a top-level would have to be a `Window`. "Visible" therefore
+  keeps its Qt meaning for the widget (a presenter no host has placed yet still answers for its own parts), and only
+  the window is withheld.
 
 ## 3. Features
 
@@ -333,6 +349,7 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 | T8 | an item's identity is its command name | a design review (F6) |
 | T9 | a combo entry carries a stable id, a user pick raises the event, a mirror write does not, and a group places the control | `RibbonComboBoxTest.ItemsCarryAStableIdAndOnlyAUserPickRaisesTheEvent`, `RibbonComboBoxTest.AGroupPlacesItAsAControl` |
 | T10 | every command icon carries the one palette (six root attributes, no `<g>` wrapper) | CTest `check_icons` (`scripts/check_icons.py`) |
+| T11 | a control configured before its panel owns it is never mapped as a window, and the request still takes effect once attached | `RobotStudioRibbonTest.AControlConfiguredBeforeItsPanelIsNeverShownAsAWindow` |
 
 ## 9. Status and Evolution
 

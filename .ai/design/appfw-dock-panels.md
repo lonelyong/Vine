@@ -168,7 +168,9 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 - **Boundary**: creating a pane IS a top-level construction - the library builds it as a window and docks it right
   after, while it is hidden - so the pane's own `setWindowFlags()` call is the one allowed transition. Closing still
   detaches the pane (a `QSplitter` has no remove), which is why the hide comes first: a hidden widget can become a
-  window without anything being mapped, and `expand()` re-adds and shows it.
+  window without anything being mapped, and `expand()` re-adds and shows it. The framework states the same rule for the
+  controls it builds detached: `Control::setVisible()` shows a parentless control WITHOUT a window and hands it back on
+  attachment (`appfw-ribbon.md` 2.11).
 
 ## 3. Features
 

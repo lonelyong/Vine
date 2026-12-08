@@ -113,7 +113,9 @@ RibbonButton::RibbonButton()
             const bool shown_changed = dptr()->shown != shown;
             dptr()->shown            = shown;
 
-            btn->setVisible(shown);
+            // Through the control, not the widget: a button whose command settles before its panel owns it must not be
+            // shown as a window (`Control::setVisible` keeps the request until the button is attached).
+            setVisible(shown);
             btn->setEnabled(enabled);
 
             const QString desired = QString::fromStdU16String(tip.toUtf16());

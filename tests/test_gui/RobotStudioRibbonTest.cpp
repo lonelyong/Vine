@@ -12,6 +12,8 @@
 #include <memory>
 #include <vector>
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QIcon>
 #include <QString>
 #include <QToolButton>
@@ -513,4 +515,50 @@ TEST(RobotStudioBackstageTest, AHiddenWriteCommandLeavesNoSavePage)
     const auto pages = robotstudio::installRobotStudioBackstage(*wnd, policy);
     EXPECT_EQ(pages.save, nullptr);
     EXPECT_EQ(backstage->findPage(u8"robotstudio.backstage.save"), nullptr);
+}
+
+// A CONTROL CONFIGURED BEFORE ITS PANEL NEVER GETS SHOWN AS A WINDOW: the wrappers are built detached - a command button
+// reads its command's `shown` state, and a group shows its panel when its first entry arrives, both before a panel or a
+// tab owns the widget. Showing a parentless widget maps it as a black top-level window for one turn, so the request
+// waits for the widget's attachment (`Control::setVisible`, `appfw-dock-panels.md` 2.9).
+TEST(RobotStudioRibbonTest, AControlConfiguredBeforeItsPanelIsNeverShownAsAWindow)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    wnd->show();
+    QCoreApplication::processEvents();
+
+    struct WindowWatch : QObject {
+        QStringList shown;
+
+        bool eventFilter(QObject* watched, QEvent* event) override
+        {
+            auto* w = qobject_cast<QWidget*>(watched);
+            // A control shown without a window (`Qt::WA_DontShowOnScreen`) is not a flash: nothing was mapped.
+            if (w != nullptr && event->type() == QEvent::Show && w->isWindow() && w->parentWidget() == nullptr &&
+                !w->testAttribute(Qt::WA_DontShowOnScreen)) {
+                shown << QStringLiteral("%1 \"%2\"").arg(QString::fromLatin1(w->metaObject()->className()), w->windowTitle());
+            }
+            return QObject::eventFilter(watched, event);
+        }
+    } watch;
+
+    qApp->installEventFilter(&watch);
+
+    auto* group  = new guifw::RibbonGroup();
+    group->setTitle(u8"Detached");
+    auto* button = new guifw::RibbonButton();
+    button->setText(u8"Entry");
+    button->setVisible(true); // a detached control asking to be shown must not open a window
+    group->addButton(button);
+
+    auto* tab = new guifw::RibbonTab();
+    tab->setTitle(u8"Detached");
+    tab->addGroup(group);
+    wnd->ribbonBar()->addTab(tab);
+    QCoreApplication::processEvents();
+
+    qApp->removeEventFilter(&watch);
+    EXPECT_TRUE(watch.shown.isEmpty()) << "configuring a detached control showed " << watch.shown.size()
+                                       << " window(s): " << watch.shown.join(QStringLiteral(", ")).toStdString();
+    EXPECT_TRUE(button->isVisible()) << "the request still applies once the panel owns the button";
 }

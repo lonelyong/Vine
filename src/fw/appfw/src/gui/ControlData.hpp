@@ -18,6 +18,10 @@ VN_APPFWGUI_NS_BEGIN
  *
  * This is a private header: only the class implementations in this directory include it.
  */
-struct ControlData : public UIElementData {};
+struct ControlData : public UIElementData {
+    /// The one-shot watcher that takes a detached control off "shown without a window" when it is attached. Null once
+    /// nothing waits; owning it is the widget's (the watcher is its child). See `Control::setVisible()`.
+    QObject* deferred_visibility = nullptr;
+};
 
 VN_APPFWGUI_NS_END
