@@ -65,8 +65,9 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
     // THE RENDER PAGE: how the picture is made - the `Pipeline` and `Features` groups below. It is titled Render and
     // not View because the page holds rendering only: the camera metaphor it once carried was withdrawn
     // (`graphics-navigation.md` D8 - a preference is not a ribbon state), and the window's own arrangement (which docks
-    // are open) is a PRODUCT's View page, so the two pages do not share a name. The id and role `vine.tab.view` /
-    // RibbonTabRole::View stay: they name the page's place in the bar, which other products anchor to.
+    // are open) is a PRODUCT's View page, so the two pages do not share a name. The ID says what the page IS - `vine.tab.render`,
+    // which other products anchor to - while the role stays `RibbonTabRole::View`: the role is the conventional
+    // placement category (Home / View / Tools / Plugins / Help), not the page's name.
     //
     // A shading mode is a base capability of any presentation with a 3D area (gui::View3D), not a document type's
     // feature: the commands live in this shared plugin, and a target without an area refuses at dispatch (with no
@@ -79,7 +80,7 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
     // isCurrentRenderPath / isShadowsEnabled / isAntiAliasingEnabled), so switching documents or running a command
     // moves the highlight instead of the button remembering a stale state.
     auto* pipeline_group = vn::appfw::gui::buildCommandGroup(
-        u8"view.pipeline",
+        u8"render.pipeline",
         vn::appfw::translate("app_shell", "Pipeline"),
         {
             { vn::appfw::translate("app_shell", "Forward"), u8":/icons/pipeline_forward.svg", kPipelineForwardCommand,
@@ -90,7 +91,7 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
         policy);
 
     auto* feature_group = vn::appfw::gui::buildCommandGroup(
-        u8"view.features",
+        u8"render.features",
         vn::appfw::translate("app_shell", "Features"),
         {
             { vn::appfw::translate("app_shell", "Lit"), u8":/icons/shading_lit.svg", kShadingModeLitCommand,
@@ -117,17 +118,17 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
     // it is not a ribbon state, it needs no document, and a page built only from commands is a page the product's
     // policy may take away - which is exactly what "every group here is a command" should mean.
     if (pipeline_group != nullptr || feature_group != nullptr) {
-        auto* view_tab = new vn::appfw::gui::RibbonTab();
-        view_tab->setId(u8"vine.tab.view");
-        view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
-        view_tab->setTitle(vn::appfw::translate("app_shell", "Render"));
+        auto* render_tab = new vn::appfw::gui::RibbonTab();
+        render_tab->setId(u8"vine.tab.render");
+        render_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
+        render_tab->setTitle(vn::appfw::translate("app_shell", "Render"));
         if (pipeline_group != nullptr) {
-            view_tab->addGroup(pipeline_group);
+            render_tab->addGroup(pipeline_group);
         }
         if (feature_group != nullptr) {
-            view_tab->addGroup(feature_group);
+            render_tab->addGroup(feature_group);
         }
-        bar->addTab(view_tab);
+        bar->addTab(render_tab);
     }
 
     auto* plugin_group = vn::appfw::gui::buildCommandGroup(

@@ -65,9 +65,9 @@ void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
         return;
     }
 
-    // Content work belongs beside the shell's View tab, before plugin management and help. A missing anchor
-    // (a shell that built no View tab) falls back to the end of the non-terminal block, which is still correct.
-    bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.view"));
+    // Content work belongs beside the shell's render page, before plugin management and help. A missing anchor
+    // (a shell that built no render page) falls back to the end of the non-terminal block, which is still correct.
+    bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.render"));
 }
 
 } // namespace meshstudio

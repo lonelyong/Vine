@@ -77,7 +77,7 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
         tab->addGroup(object_group);
     }
     if (tab->numGroups() > 0) {
-        bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.view"));
+        bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.render"));
     }
 
     // THE WINDOW'S OWN PAGE IS THE PRODUCT'S: the shell's page of that name holds the render pipeline and the shading

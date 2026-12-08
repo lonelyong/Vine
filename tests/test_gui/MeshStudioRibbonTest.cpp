@@ -55,7 +55,7 @@ TEST(MeshStudioRibbonTest, AddsTheEditTabAfterTheShellsViewTab)
 
     // The shell's View tab, as app_shell builds it: it is the anchor the product's tab names.
     auto* view_tab = new guifw::RibbonTab();
-    view_tab->setId(u8"vine.tab.view");
+    view_tab->setId(u8"vine.tab.render");
     view_tab->setRole(guifw::RibbonTabRole::View);
     view_tab->setTitle(u8"View");
     bar->addTab(view_tab);

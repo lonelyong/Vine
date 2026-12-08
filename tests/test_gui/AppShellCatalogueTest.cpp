@@ -54,10 +54,10 @@ TEST(AppShellCatalogueTest, HiddenAndExcludedCommandsGetNoButton)
 
     vn::app_shell::buildAppShellRibbon(wnd.get(), policy);
 
-    auto* view_tab = bar->findTab(u8"vine.tab.view");
-    ASSERT_NE(view_tab, nullptr);
-    auto* pipeline_group = view_tab->findGroup(u8"view.pipeline");
-    auto* feature_group  = view_tab->findGroup(u8"view.features");
+    auto* render_tab = bar->findTab(u8"vine.tab.render");
+    ASSERT_NE(render_tab, nullptr);
+    auto* pipeline_group = render_tab->findGroup(u8"render.pipeline");
+    auto* feature_group  = render_tab->findGroup(u8"render.features");
     ASSERT_NE(pipeline_group, nullptr);
     ASSERT_NE(feature_group, nullptr);
 
@@ -76,10 +76,10 @@ TEST(AppShellCatalogueTest, AGroupWithNothingShownIsNotAdded)
 
     vn::app_shell::buildAppShellRibbon(wnd.get(), policy);
 
-    auto* view_tab = bar->findTab(u8"vine.tab.view");
-    ASSERT_NE(view_tab, nullptr) << "the features group still has entries";
-    EXPECT_EQ(view_tab->findGroup(u8"view.pipeline"), nullptr) << "a group left with no entry is not added";
-    EXPECT_NE(view_tab->findGroup(u8"view.features"), nullptr);
+    auto* render_tab = bar->findTab(u8"vine.tab.render");
+    ASSERT_NE(render_tab, nullptr) << "the features group still has entries";
+    EXPECT_EQ(render_tab->findGroup(u8"render.pipeline"), nullptr) << "a group left with no entry is not added";
+    EXPECT_NE(render_tab->findGroup(u8"render.features"), nullptr);
 }
 
 TEST(AppShellCatalogueTest, ATabWithNothingShownIsNotAdded)
@@ -99,7 +99,7 @@ TEST(AppShellCatalogueTest, ATabWithNothingShownIsNotAdded)
 
     vn::app_shell::buildAppShellRibbon(wnd.get(), policy);
 
-    EXPECT_EQ(bar->findTab(u8"vine.tab.view"), nullptr) << "a tab left with no group is not added";
+    EXPECT_EQ(bar->findTab(u8"vine.tab.render"), nullptr) << "a tab left with no group is not added";
     EXPECT_NE(bar->findTab(u8"vine.tab.plugins"), nullptr);
     EXPECT_NE(bar->findTab(u8"vine.tab.help"), nullptr);
 }

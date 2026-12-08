@@ -544,8 +544,8 @@ flowchart LR
 
 ### 2.39 Two pages, two subjects: the shell RENDERS, the product shows the WINDOW (G1, G12)
 
-- **What**: the shell's `vine.tab.view` page is the RENDER page - `Pipeline` (Forward / Deferred) and `Features` (the
-  shading modes, Shadows, Anti-aliasing) - and its title now says so (`Render`). The product's `Panels` group - one
+- **What**: the shell's `vine.tab.render` page is the RENDER page - `Pipeline` (Forward / Deferred) and `Features` (the
+  shading modes, Shadows, Anti-aliasing) - and its title says so (`Render`). The product's `Panels` group - one
   checked toggle per product dock - lives on a page of its own, `robotstudio.tab.view`, titled `View` (视图) and placed
   after the editing tab.
 - **Why**: both pages answer "what do I see", at two different levels - rendering decides how the picture is MADE, a dock
@@ -553,10 +553,10 @@ flowchart LR
   read that page as "the window's arrangement", which it is not: it is the render pipeline and its switches, and a
   product's dock has no place among them (`G1`). Two pages named View left one name meaning two things; one subject per
   page is what lets a reader find "where do I get the teaching panel back" on the page named after the window (`G12`).
-- **Boundary**: the render page keeps its id and role (`vine.tab.view` / `RibbonTabRole::View`) because products anchor
-  to them - only its title changed. The product's page is a product contribution in full: its id, its title, its group
-  id, the toggle labels and the icons. Two tabs may carry role `View`: the role is a placement vocabulary, and a product
-  anchors by id, so no lookup becomes ambiguous for anything that exists.
+- **Boundary**: the render page's ID says what the page IS - `vine.tab.render` - because products anchor to it by id;
+  its role stays `RibbonTabRole::View`, the conventional placement category (Home / View / Tools / Plugins / Help),
+  which says only where the page sits and which a product's own View page shares. The product's page is a product
+  contribution in full: its id, its title, its group id, the toggle labels and the icons.
 
 ## 3. Features
 
@@ -571,7 +571,7 @@ flowchart LR
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.view` with the Document, Link and Object groups, a Backstage New page (one entry per device kind, then the workcell) and an Open page, each entry carrying the product's own icon | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.render` with the Document, Link and Object groups, a Backstage New page (one entry per device kind, then the workcell) and an Open page, each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
@@ -650,7 +650,7 @@ flowchart LR
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
-- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.view` with groups `Document` (`reload_document`) and `Link` (`add_link`, `remove_link`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command that does not apply to the current document stays on the tab and is disabled, its tooltip carrying the framework's sentence (`T40`, `2.32`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
+- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.render` with groups `Document` (`reload_document`) and `Link` (`add_link`, `remove_link`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command that does not apply to the current document stays on the tab and is disabled, its tooltip carrying the framework's sentence (`T40`, `2.32`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
 - **Constraints**: `C8`, `C14`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T11`.
@@ -786,12 +786,11 @@ flowchart LR
 ### 3.24 F23 Panels start hidden, with a way back
 
 - **Behaviour**: `installPanels()` docks the six panels on the right and then collapses them all, so the window opens with
-the picture alone; `installRobotStudioRibbon()` contributes a `Panels` group to the window's View page (the shell's
-`vine.tab.view`, after its Features group; the product states that page itself only when the host built none, `2.39`)
-whose toggles are built by `appfw::gui::DockPanelToggles` - one large checkable button per panel, labelled with the
-panel's title and carrying the panel's own icon (`PanelIcons.hpp`, `DockPanel::setIcon()`), checked while
-the panel is on screen. A click hides an on-screen panel, restores a hidden one into the right side's tab group, and
-unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
+the picture alone; `installRobotStudioRibbon()` gives the `Panels` group a page of its own - `robotstudio.tab.view`,
+titled `View`, placed after the editing tab (`2.39`) - and builds its toggles with `appfw::gui::DockPanelToggles`: one
+large checkable button per panel, labelled with the panel's title and carrying the panel's own icon (`PanelIcons.hpp`,
+`DockPanel::setIcon()`), checked while the panel is on screen. A click hides an on-screen panel, restores a hidden one
+into the right side's tab group, and unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **Constraints**: `C26`.
 - **Requirements**: `R22`.
 - **Acceptance**: `T33`.
@@ -1414,14 +1413,19 @@ the structure tree's menu gained `Import device…`. Two icons joined the palett
 its links, joints and materials stay its definition's (`N18`).
 
 Batch 34 is landed: the `Panels` group left the Robot tab (`2.39`, `F23`) and moved to a page of its own, so the editing
-tab carries Document / Link / Object only. Its first form contributed the group to the shell's `vine.tab.view` page,
+tab carries Document / Link / Object only. Its first form contributed the group to the shell's `vine.tab.render` page,
 which batch 35 corrected: that page is the render pipeline and its shading switches, and the window's arrangement is a
 different subject.
 
-Batch 35 is landed: two pages, two subjects (`2.39`). The shell's `vine.tab.view` page is titled `Render` (渲染) - it
+Batch 35 is landed: two pages, two subjects (`2.39`). The shell's `vine.tab.render` page is titled `Render` (渲染) - it
 holds `Pipeline` and `Features`, nothing else - and the product's `robotstudio.tab.view` page (title `View`, role `View`)
 carries the `Panels` group after the editing tab. No other tab holds the group. The render page keeps its id and role,
 because products anchor to them; only its title changed.
+
+Batch 36 is landed: the render page's id says what it is (`2.39`). `vine.tab.view` became `vine.tab.render`, and its
+groups `view.pipeline` / `view.features` became `render.pipeline` / `render.features`, so the page, its title and its
+anchor are one word. Its role stays `RibbonTabRole::View`: that is the conventional placement category, not the page's
+name.
 
 ### 9.2 Known Gaps and Backlog
 
@@ -1507,8 +1511,13 @@ because products anchor to them; only its title changed.
 - Batch 34 moves the product's `Panels` group from its own tab to a page of its own (2.39): a surface placement only -
   no command, dock id, group id, icon, translation context or kit signature changed. Batch 35 gives that page its own
   name by titling the shell's page `Render`, so one name states one subject; the render page keeps its id and role
-  (`vine.tab.view`, `RibbonTabRole::View`) because products anchor to them, and a host that hides every display group
+  (`vine.tab.render`, `RibbonTabRole::View`) because products anchor to them, and a host that hides every display group
   still gets the product's page, which then is the window's only View page.
+- Batch 36 renames the render page's id and group ids (`vine.tab.view` -> `vine.tab.render`, `view.pipeline` /
+  `view.features` -> `render.pipeline` / `render.features`) so the page's identity states what it is; the role stays
+  `RibbonTabRole::View` (the placement category). A product that anchors `after("vine.tab.view")` must use
+  `vine.tab.render`: an unknown anchor places the tab at the end of the non-terminal block, without an error - so the
+  one thing to check after migrating is where the tab landed.
 
 ## 10. References
 

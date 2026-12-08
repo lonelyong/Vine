@@ -34,7 +34,7 @@ namespace meshstudio
  *   2.17).
  * - File commands that choose a FILE are not here: `open_mesh` and `export` belong to the shell's file Backstage
  *   (see MeshStudioBackstage.hpp), so the ribbon tab names what it edits rather than how a document got there.
- * - The Edit tab is placed after the shell's View tab (`vine.tab.view`), so content work lands before the Plugins
+ * - The Edit tab is placed after the shell's render page (`vine.tab.render`), so content work lands before the Plugins
  *   and Help tabs; the placement falls back to the end of the block if that anchor does not exist.
  * - Nothing is built in a host without widgets: the caller only calls this once it has a main window, and the
  *   plugin declares `app_shell` as a dependency so the shell's tabs exist first.

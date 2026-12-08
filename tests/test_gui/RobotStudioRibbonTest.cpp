@@ -85,12 +85,12 @@ bool showDocumentType(vn::appfw::DocumentManager& documents, guifw::DocumentView
 guifw::RibbonTab* installRobotTab(guifw::MainWindow& window, std::span<guifw::DockPanel* const> panels = {})
 {
     auto* bar = window.ribbonBar();
-    auto* view_tab = new guifw::RibbonTab();
-    view_tab->setId(u8"vine.tab.view");
-    view_tab->setRole(guifw::RibbonTabRole::View);
+    auto* render_tab = new guifw::RibbonTab();
+    render_tab->setId(u8"vine.tab.render");
+    render_tab->setRole(guifw::RibbonTabRole::View);
     // The shell's page is the RENDER page: the title is what tells the two apart (2.39).
-    view_tab->setTitle(u8"Render");
-    bar->addTab(view_tab);
+    render_tab->setTitle(u8"Render");
+    bar->addTab(render_tab);
 
     // No panels by default: this file is about the commands, and a panel toggle names a dock rather than a command.
     static_cast<void>(robotstudio::installRobotStudioRibbon(window, vn::appfw::CommandPolicy{}, panels));
@@ -268,7 +268,7 @@ TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
     ASSERT_NE(group, nullptr) << "the panels group is the way back from hidden (2.26)";
     EXPECT_EQ(tab->findGroup(u8"robotstudio.panels"), nullptr)
       << "the editing tab carries no view concern (2.32)";
-    EXPECT_EQ(wnd->ribbonBar()->findTab(u8"vine.tab.view")->findGroup(u8"robotstudio.panels"), nullptr)
+    EXPECT_EQ(wnd->ribbonBar()->findTab(u8"vine.tab.render")->findGroup(u8"robotstudio.panels"), nullptr)
       << "the shell's page of that name renders; it carries no product dock (2.39)";
 
     const QList<QToolButton*> buttons = buttonsOf(*group);
@@ -294,7 +294,7 @@ TEST(RobotStudioRibbonTest, TheProductStatesItsOwnViewPageAfterTheEditingTab)
     auto toggles = robotstudio::installRobotStudioRibbon(*wnd, vn::appfw::CommandPolicy{}, panels);
     ASSERT_NE(nullptr, toggles.get());
 
-    // The page is the product's own, whatever the host built: the shell's `vine.tab.view` is the render page, and a
+    // The page is the product's own, whatever the host built: the shell's `vine.tab.render` is the render page, and a
     // window never states one name twice (2.39).
     auto* view_page = wnd->ribbonBar()->findTab(u8"robotstudio.tab.view");
     ASSERT_NE(view_page, nullptr);

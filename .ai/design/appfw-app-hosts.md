@@ -182,7 +182,7 @@ The resolved profiles today and next:
 - What: `app_shell` is the product's base application. It owns the standard command catalogue (document, display,
   console and information commands), the standard UI and the bindings from commands to Ribbon/Backstage entries, and
   the startup beats (which backend the process names, which document `--open` shows). The standard Ribbon catalogue is
-  `Render` / `Plugins` / `Help`; the Render page (`vine.tab.view`, role `View`) holds the display groups (`Pipeline`,
+  `Render` / `Plugins` / `Help`; the Render page (`vine.tab.render`, role `View`) holds the display groups (`Pipeline`,
   `Features`), because "how the picture is drawn" is the shell's base vocabulary for any presentation with a 3D area.
   A product's WINDOW arrangement (which of its docks are open) is that product's own page, not this one: one name, one
   subject (`robotstudio.md` 2.39).

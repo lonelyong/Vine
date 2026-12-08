@@ -163,7 +163,7 @@ src/apps/<id>/
 
 - **What**: `app_shell` builds the main window, the shell's Render/Plugins/Help tabs, the Backstage, the console dock and
   the open/save/close document commands. A product declares `app_shell` as a plugin dependency and contributes:
-  a ribbon tab placed after `vine.tab.view`, and Backstage pages with a role (`Open`, `Export`) and a provider name so
+  a ribbon tab placed after `vine.tab.render`, and Backstage pages with a role (`Open`, `Export`) and a provider name so
   `removePages(provider)` withdraws exactly its own pages.
 - **Why**: the shell is the frame every product shares; copying it would fork the menu, the document host and the
   command UI. Placement by id/role means a product never depends on load order, and a page's provider is the identity a
@@ -334,7 +334,7 @@ src/apps/<id>/
 
 ### 3.6 F6 Shell contributions
 
-- **Behaviour**: the Edit tab is placed after `vine.tab.view`; the Open and Export pages carry a role and the provider
+- **Behaviour**: the Edit tab is placed after `vine.tab.render`; the Open and Export pages carry a role and the provider
   `meshstudio`, and their entries bind command names. The shell still owns the Render/Plugins/Help tabs, the About page
   and the console dock.
 - **Constraints**: `C7`, `C8`.
@@ -494,7 +494,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 - `R5` A new operation is one library function plus one command class; no surface, dispatch table or CLI grammar is
   edited.
 - `R6` `MeshStudioPlugin` builds no view, panel, tab or page in a console host; it registers the same commands there.
-- `R7` The Edit tab is placed after `vine.tab.view`; the Open/Export pages are role-ordered and withdrawn by the
+- `R7` The Edit tab is placed after `vine.tab.render`; the Open/Export pages are role-ordered and withdrawn by the
   `meshstudio` provider.
 - `R8` `open_mesh` opens a `model` document; `simplify` and `generate_normals` announce one change; `export` writes a
   new file without changing the source. Save, undo and a refusing close are `M5`.

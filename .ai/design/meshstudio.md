@@ -653,7 +653,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.view`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
+| `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.render`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | add Open/Export role pages, one command-bound entry each; withdraw them by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the pages before releasing them |
 | `StructurePanel` | the current document's node tree, per-part visibility, size and selection readouts | a `Control`; resolves the current view through the window, owns no state |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
@@ -680,7 +680,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   and leaves a mesh untouched when its grid cannot remove a triangle without destroying it.
 - `C10` A path the command WRITES is declared `CommandParameterKind::File` with `require_existing = false`: the token
   needs no pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
-- `C11` The product's ribbon contribution is placed by id after `vine.tab.view` and the plugin declares
+- `C11` The product's ribbon contribution is placed by id after `vine.tab.render` and the plugin declares
   `app_shell` as a dependency; a command button binds a command name and carries no logic of its own.
 - `C12` A selection is a MODEL node index held by the view, never a scene-node pointer: the view re-resolves it
   after every rebuild and clears it when that part is gone (`SceneBuild::nodes` is the table it resolves through).
