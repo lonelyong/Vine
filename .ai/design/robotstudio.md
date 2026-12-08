@@ -17,7 +17,9 @@ which left a create verb with no visible door; batch 39 corrected it: `add_link`
 the row's verbs stay on the row (2.40, T49); batch 40 gave the surface a refusal policy - a refusal about which document
 is open hides its group, everything the moment can remove keeps its greyed entry (2.41, T40/T50, `ADR-2026-12-08`);
 batch 41 gave the Backstage its Save page - `save_document` / `save_document_as`, ordered after Open by role - so a
-write has a visible door again (2.32))
+write has a visible door again (2.32); batch 42 titled the editing tab `Edit` (`robotstudio.tab.edit`) because it
+edits a device OR a workcell, not the product (2.32); batch 43 grouped the View page's toggles by the subject each
+panel shows - `Document` / `Device` / `Scene` - because a group names its entries' subject (2.26, F23))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -240,13 +242,15 @@ flowchart LR
 ### 2.26 A panel's subject is the document, so the window opens with them hidden (G4, G7, G14)
 
 - **What**: every product panel is docked and then collapsed at start (`installPanels()`), and the product's own View
-  page (`robotstudio.tab.view`, `2.39`) carries a `Panels` group built with `DockPanelToggles` (`appfw-dock-panels.md`
-  2.6) - one checked toggle per panel, checked while the panel is on screen, labelled with the panel's title and showing
-  the panel's own picture (`DockPanel::setIcon()`; the six paths are `PanelIcons.hpp`). Closing a panel with its X hides
-  it too, and the toggle follows, so a panel is never lost. Neither the product's editing tab nor the shell's render page
-  carries the group (`2.32`, `2.39`).
+  page (`robotstudio.tab.view`, `2.39`) carries the toggles built with `DockPanelToggles` (`appfw-dock-panels.md`
+  2.6) - one checked toggle per panel, checked while the panel is on screen, labelled with the panel's title and
+  showing the panel's own picture (`DockPanel::setIcon()`; the six paths are `PanelIcons.hpp`). THE TOGGLES ARE GROUPED
+  BY WHAT THE PANEL SHOWS (`PanelGroups`): `Document` (Structure, Properties), `Device` (Link List, Link Information,
+  Materials) and `Scene` (Teaching) - a group names its entries' subject (`2.32`, `2.41`), and a subject with no panel
+  gets no group. Closing a panel with its X hides it too, and the toggle follows, so a panel is never lost. Neither the
+  product's editing tab nor the shell's render page carries a group (`2.32`, `2.39`).
 - **Why**: the panels are surfaces OF a document (2.10). With none open each of them shows the same sentence as the others ("no current document"), which is six empty docks taking the picture's width - the one thing a start has no document for. The start state is therefore the hidden one, and the way back is asked for by name (`G7`: the window does not guess which panel the user wants next).
-- **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule). The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
+- **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule), and the grouping is the panel's SUBJECT, never its document type: five of the six panels serve a device document AND a scene, so a type-based split would be a surface table (`D17`) the panels do not hold. The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
 
 ### 2.27 A document type owns its format rules; the product's type set is one list (G1, G5, G9, G12)
 
@@ -559,9 +563,9 @@ flowchart LR
 ### 2.39 Two pages, two subjects: the shell RENDERS, the product shows the WINDOW (G1, G12)
 
 - **What**: the shell's `vine.tab.render` page is the RENDER page - `Pipeline` (Forward / Deferred) and `Features` (the
-  shading modes, Shadows, Anti-aliasing) - and its title says so (`Render`). The product's `Panels` group - one
-  checked toggle per product dock - lives on a page of its own, `robotstudio.tab.view`, titled `View` (视图) and placed
-  after the editing tab.
+  shading modes, Shadows, Anti-aliasing) - and its title says so (`Render`). The product's panel toggles - one
+  checked toggle per product dock, grouped by the subject each panel shows (`2.26`) - live on a page of their own,
+  `robotstudio.tab.view`, titled `View` (视图) and placed after the editing tab.
 - **Why**: both pages answer "what do I see", at two different levels - rendering decides how the picture is MADE, a dock
   toggle decides what the WINDOW shows beside it. Putting the toggles on the shell's page (the first form of this batch)
   read that page as "the window's arrangement", which it is not: it is the render pipeline and its switches, and a
@@ -648,7 +652,7 @@ flowchart LR
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
 | F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are the Backstage's Save page (`2.32`), and the Edit tab's Document group binds `reload_document` | landed |
-| F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the product's View page (`robotstudio.tab.view`) carries the `Panels` group that toggles each one and follows a close by the panel itself (`2.39`) | landed |
+| F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the product's View page (`robotstudio.tab.view`) carries one toggle group per panel subject (`Document` / `Device` / `Scene`) that toggles each panel and follows a close by the panel itself (`2.26`, `2.39`) | landed |
 | F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages share one `GeometryEditForm`, and a scene instance's tables and forms are read-only | landed |
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 | F26 | An existing geometry is replaced in place | Selecting a row states its kind, dimensions and placement in the page's form; Replace dispatches `set_collision` / `set_visual` for that row, so it keeps its index and its neighbours, a visual keeps its material, and a form that states what the body holds answers `changed == false`. A kind the table does not hold offers no replacement; a scene instance stays read-only | landed |
@@ -848,11 +852,12 @@ flowchart LR
 ### 3.24 F23 Panels start hidden, with a way back
 
 - **Behaviour**: `installPanels()` docks the six panels on the right and then collapses them all, so the window opens with
-the picture alone; `installRobotStudioRibbon()` gives the `Panels` group a page of its own - `robotstudio.tab.view`,
-titled `View`, placed after the editing tab (`2.39`) - and builds its toggles with `appfw::gui::DockPanelToggles`: one
-large checkable button per panel, labelled with the panel's title and carrying the panel's own icon (`PanelIcons.hpp`,
-`DockPanel::setIcon()`), checked while the panel is on screen. A click hides an on-screen panel, restores a hidden one
-into the right side's tab group, and unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
+the picture alone; `installRobotStudioRibbon()` gives the toggles a page of their own - `robotstudio.tab.view`, titled
+`View`, placed after the editing tab (`2.39`) - and builds one toggle group per panel subject (`Document` / `Device` /
+`Scene`, `2.26`) with `appfw::gui::DockPanelToggles`: one large checkable button per panel, labelled with the panel's
+title and carrying the panel's own icon (`PanelIcons.hpp`, `DockPanel::setIcon()`), checked while the panel is on
+screen. A subject with no panel gets no group. A click hides an on-screen panel, restores a hidden one into the right
+side's tab group, and unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **Constraints**: `C26`.
 - **Requirements**: `R22`.
 - **Acceptance**: `T33`.
@@ -1024,7 +1029,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
 | C23 | A device kind is a creation-time fact: it is chosen from `kit::deviceKinds()` and never edited afterwards; a kind the catalogue does not carry is not offered and not accepted (2.23). |
 | C24 | A new scene is an empty, named workcell with no source; creating it asks for nothing, because a scene grows through its own edits (2.24). |
 | C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the product package the kit's save list names (2.7). |
-| C26 | Every product panel is docked and then collapsed at start, and the product's View page carries one toggle per panel built by `DockPanelToggles`; a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
+| C26 | Every product panel is docked and then collapsed at start, and the product's View page carries one toggle per panel built by `DockPanelToggles`, grouped by the subject each panel shows (2.26); a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
 | C27 | A robotics document owns its format rules: the identity, the `State`, `writeSource()`, `saveFormat()` and `reload()` are stated once in `RoboticsDocument` or in the one type that owns the format; a command, panel or script never branches on a document type. `kRoboticsDocumentTypeIds` is the one type list the all-types surfaces read (2.27). |
 | C28 | A joint value is converted and formatted by `JointUnits.hpp` only: a revolute degree of freedom is stated in degrees, a prismatic one in millimetres, and no surface scales or suffixes a number itself (2.29). |
 | C29 | A numeric control edits only on a gesture aimed at it: a wheel over a slider, or over a spin box that does not hold the focus, never changes it, and one gesture is one write - a drag on release, an entry when its field is finished, one keyboard burst (2.30). |
@@ -1059,7 +1064,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
 | R19 | `create_device` states one kind the catalogue carries, creates that definition through the `device` type's creation declaration, selects the document, and answers the refusal sentence for a kind the catalogue does not carry (2.23, `F20`). |
 | R20 | `create_scene` creates an empty scene through the `scene` type's factory and selects it (2.24, `F21`). |
 | R21 | Both documents answer `saveExtensions()` with the kit's package list, write through `saveAs()` in one call to the kit, keep the source and dirty flag on a refused write, the Document group binds `reload_document` under the command policy, and the write itself is the Backstage's Save page (`2.32`, `F22`). |
-| R22 | The Panels group names every docked panel with its title, its checkbox answers `isOnScreen()`, and a click hides, restores or unpins that panel - including a panel the user closed with its own X (2.26, `F23`). |
+| R22 | The View page's panel groups name every docked panel with its title, in one group per panel subject, its checkbox answers `isOnScreen()`, and a click hides, restores or unpins that panel - including a panel the user closed with its own X (2.26, `F23`). |
 | R23 | Opening and reloading are type-free at the command layer: `open_device` and `open_scene` share one read/install recipe and keep only their words and their payload construction, and `reload_document` adopts a device's or a workcell's source through `RoboticsDocument::reload()` and answers `NotApplicable` when there is no source or the target is not a robotics document (2.27). |
 | R24 | The link information panel states one joint in one unit in its facts and its form, keeps a draft across a content change, writes back only what the user changed, and offers no Joint page for a link that hangs on no joint (2.29, 2.31). |
 | R25 | `add_collision` / `remove_collision` and `add_visual` / `remove_visual` declare both document types and change a rigid body through the document family: a device installs a new definition for a link, a scene commits one content change for a `RigidObject`; an unknown owner / a kind the table does not hold / a missing size or file / an out-of-range index is refused with a sentence, a device name in a scene is refused, and a scene instance's forms change nothing (2.33, `F24`). |
@@ -1260,7 +1265,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
 | T45 | Every document's picture declares the axis-gizmo overlay and the default style shows it, so the bottom-left world-orientation gizmo is part of the picture rather than something the host must remember to enable | GUI suite `ThePictureCarriesTheCornerAxisGizmo` |
 | T46 | A replacement rewrites one row of a body and leaves its neighbours in place, a visual keeps its material, the same geometry again answers `changed == false`, and the panel's Replace dispatches the selected row | kit suite `AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial`, `ASceneObjectBodyIsReplacedInPlace`; GUI suite `TheCollisionPageReplacesTheSelectedRowsGeometry` |
 | T47 | A device joins a scene as an object the workcell owns and poses, a taken name is refused without changing the cell, and the command reads the package on a worker, mounts by name and selects what it added | kit suite `ADeviceJoinsASceneAndATakenNameIsRefused`; GUI suite `ImportingADeviceThroughTheCommandAddsOneRobotToTheScene`; ribbon suite `TheObjectGroupIsWhereTheSceneIsAssembled` |
-| T48 | The panel toggles live on the product's own View page, which follows the editing tab; neither the editing tab nor the shell's render page carries them | ribbon suite `EveryPanelToggleCarriesItsPanelsPicture`, `TheProductStatesItsOwnViewPageAfterTheEditingTab` |
+| T48 | The panel toggles live on the product's own View page, in one group per panel subject, which follows the editing tab; neither the editing tab nor the shell's render page carries them | ribbon suite `EveryPanelToggleCarriesItsPanelsPicture`, `APanelGroupWithNoPanelIsNotAdded`, `TheProductStatesItsOwnViewPageAfterTheEditingTab` |
 | T49 | The ribbon creates a link but does not remove one: creation has nothing to click yet, while removal names an existing link and stays on the link list's menu and the link information panel | ribbon suite `TheLinkGroupCreatesAndDoesNotRemove` |
 | T50 | A refusal the open document can outlive keeps its entry: with no document, Reload stays on the page, disabled, with the framework's sentence under its description | ribbon suite `ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplainsItself` |
 
@@ -1531,6 +1536,20 @@ built by the shell would offer a write a product cannot keep. The page uses the 
 orders it after Open without a position being stated. Two icons (`save.svg`, `save_as.svg`) joined the product's
 resource, and `RobotStudioBackstageTest` pins the page's role, its two commands, its icons, its place after Open and
 that a product hiding both commands gets no page.
+
+Batch 42 is landed: the editing tab is titled `Edit` (`2.32`). `robotstudio.tab.robot` / `Robot` became
+`robotstudio.tab.edit` / `Edit` (编辑): the tab edits a device definition OR a workcell, so "Robot" named the
+application - the window's title already says which one this is - and MeshStudio's editing page has carried `Edit` for
+the same subject. The product's View page anchors after the new id, and the ribbon comment states why the title names
+the subject (`G6`, `G12`).
+
+Batch 43 is landed: the View page groups its toggles by subject (`2.26`, `F23`, `T48`). One `Panels` band of six
+buttons put a document tree, a link table and a teaching slider under one title. The panels do not split by DOCUMENT
+TYPE - five of the six serve both types and `TeachingPanel` is the only scene-only one, which is why a type-based
+table would be the surface table `D17` rejects - they split by what they SHOW: `Document` (Structure, Properties),
+`Device` (Link List, Link Information, Materials) and `Scene` (Teaching). `PanelGroups` states that split where the
+panels are named, and `installRobotStudioRibbon()` builds one `RibbonGroup` plus one `DockPanelToggles` per list,
+skipping a list whose panels all failed to dock so no band stands empty (the `Panels` string left the catalogue).
 
 ### 9.2 Known Gaps and Backlog
 

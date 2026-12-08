@@ -10,7 +10,6 @@
 #include <gtest/gtest.h>
 
 #include <memory>
-#include <span>
 #include <vector>
 
 #include <QIcon>
@@ -43,6 +42,7 @@
 #include "PanelIcons.hpp"
 #include "RoboticsDocumentTypes.hpp"
 #include "SceneRenderView.hpp"
+#include "TeachingPanel.hpp"
 #include "WorkcellDocument.hpp"
 #include "commands/AddDeviceCommand.hpp"
 #include "commands/AddLinkCommand.hpp"
@@ -84,7 +84,7 @@ bool showDocumentType(vn::appfw::DocumentManager& documents, guifw::DocumentView
 }
 
 /// The tab the product adds, built the way the plugin builds it at load time.
-guifw::RibbonTab* installRobotTab(guifw::MainWindow& window, std::span<guifw::DockPanel* const> panels = {})
+guifw::RibbonTab* installRobotTab(guifw::MainWindow& window, const robotstudio::PanelGroups& panels = {})
 {
     auto* bar = window.ribbonBar();
     auto* render_tab = new guifw::RibbonTab();
@@ -277,26 +277,34 @@ TEST(RobotStudioRibbonTest, ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplai
 
 TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
 {
-    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto  wnd   = std::make_unique<guifw::MainWindow>();
     auto* docks = wnd->dockPanelManager();
     ASSERT_NE(nullptr, docks);
 
-    // Two of the product's own panels, docked the way the plugin docks them and given the picture the plugin sets, so
-    // the Panels group is built by the same call the product makes.
-    std::vector<guifw::DockPanel*> panels;
+    // One panel per subject, docked the way the plugin docks them and given the picture the plugin sets, so the View
+    // page is built by the same call the product makes.
     auto* structure = docks->createPanel(u8"robotstudio.dock.test.structure",
                                          vn::appfw::translate("robotstudio", "Structure"),
                                          new robotstudio::LinkListPanel(), guifw::DockAreas::Right);
     ASSERT_NE(nullptr, structure);
     structure->setIcon(guifw::Icon(robotstudio::kStructurePanelIcon));
-    panels.push_back(structure);
 
     auto* materials = docks->createPanel(u8"robotstudio.dock.test.materials",
                                          vn::appfw::translate("robotstudio", "Materials"),
                                          new robotstudio::MaterialListPanel(), guifw::DockAreas::Right);
     ASSERT_NE(nullptr, materials);
     materials->setIcon(guifw::Icon(robotstudio::kMaterialListPanelIcon));
-    panels.push_back(materials);
+
+    auto* teaching = docks->createPanel(u8"robotstudio.dock.test.teaching",
+                                        vn::appfw::translate("robotstudio", "Teaching"),
+                                        new robotstudio::TeachingPanel(), guifw::DockAreas::Right);
+    ASSERT_NE(nullptr, teaching);
+    teaching->setIcon(guifw::Icon(robotstudio::kTeachingPanelIcon));
+
+    robotstudio::PanelGroups panels;
+    panels.document.push_back(structure);
+    panels.device.push_back(materials);
+    panels.scene.push_back(teaching);
 
     auto* tab = installRobotTab(*wnd, panels);
     ASSERT_NE(tab, nullptr);
@@ -305,18 +313,56 @@ TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
     EXPECT_EQ(view_page->role(), guifw::RibbonTabRole::View);
     EXPECT_EQ(view_page->title(), vn::appfw::translate("robotstudio", "View"));
 
-    auto* group = view_page->findGroup(u8"robotstudio.panels");
-    ASSERT_NE(group, nullptr) << "the panels group is the way back from hidden (2.26)";
-    EXPECT_EQ(tab->findGroup(u8"robotstudio.panels"), nullptr)
-      << "the editing tab carries no view concern (2.32)";
-    EXPECT_EQ(wnd->ribbonBar()->findTab(u8"vine.tab.render")->findGroup(u8"robotstudio.panels"), nullptr)
-      << "the shell's page of that name renders; it carries no product dock (2.39)";
+    // One group per SUBJECT (2.26, 2.32): the document's panels, one device's, the scene's - not one band of six.
+    auto* document_group = view_page->findGroup(u8"robotstudio.panels.document");
+    auto* device_group   = view_page->findGroup(u8"robotstudio.panels.device");
+    auto* scene_group    = view_page->findGroup(u8"robotstudio.panels.scene");
+    ASSERT_NE(document_group, nullptr) << "the panels are the way back from hidden (2.26)";
+    ASSERT_NE(device_group, nullptr);
+    ASSERT_NE(scene_group, nullptr);
+    EXPECT_EQ(view_page->numGroups(), 3);
+    EXPECT_EQ(document_group->title(), vn::appfw::translate("robotstudio", "Document"));
+    EXPECT_EQ(device_group->title(), vn::appfw::translate("robotstudio", "Device"));
+    EXPECT_EQ(scene_group->title(), vn::appfw::translate("robotstudio", "Scene"));
 
-    const QList<QToolButton*> buttons = buttonsOf(*group);
-    ASSERT_EQ(buttons.size(), 2);
-    for (QToolButton* button : buttons) {
-        EXPECT_FALSE(button->icon().isNull()) << "the toggle of '" << button->text().toStdString() << "' has no icon";
+    for (const char8_t* id : { u8"robotstudio.panels.document", u8"robotstudio.panels.device",
+                               u8"robotstudio.panels.scene" }) {
+        EXPECT_EQ(tab->findGroup(id), nullptr) << "the editing tab carries no view concern (2.32)";
+        EXPECT_EQ(wnd->ribbonBar()->findTab(u8"vine.tab.render")->findGroup(id), nullptr)
+          << "the shell's page of that name renders; it carries no product dock (2.39)";
     }
+
+    for (guifw::RibbonGroup* group : { document_group, device_group, scene_group }) {
+        const QList<QToolButton*> buttons = buttonsOf(*group);
+        ASSERT_EQ(buttons.size(), 1) << "one panel was given to this group";
+        EXPECT_FALSE(buttons.front()->icon().isNull())
+          << "the toggle of '" << buttons.front()->text().toStdString() << "' has no icon";
+    }
+}
+
+TEST(RobotStudioRibbonTest, APanelGroupWithNoPanelIsNotAdded)
+{
+    auto  wnd   = std::make_unique<guifw::MainWindow>();
+    auto* docks = wnd->dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+
+    // Only the device list: a page that stated Document or Scene would carry a band with no button in it.
+    auto* materials = docks->createPanel(u8"robotstudio.dock.test.materials",
+                                         vn::appfw::translate("robotstudio", "Materials"),
+                                         new robotstudio::MaterialListPanel(), guifw::DockAreas::Right);
+    ASSERT_NE(nullptr, materials);
+
+    robotstudio::PanelGroups panels;
+    panels.device.push_back(materials);
+
+    auto* tab = installRobotTab(*wnd, panels);
+    ASSERT_NE(tab, nullptr);
+    auto* view_page = wnd->ribbonBar()->findTab(u8"robotstudio.tab.view");
+    ASSERT_NE(view_page, nullptr);
+    EXPECT_EQ(view_page->numGroups(), 1);
+    EXPECT_NE(view_page->findGroup(u8"robotstudio.panels.device"), nullptr);
+    EXPECT_EQ(view_page->findGroup(u8"robotstudio.panels.document"), nullptr);
+    EXPECT_EQ(view_page->findGroup(u8"robotstudio.panels.scene"), nullptr);
 }
 
 TEST(RobotStudioRibbonTest, TheProductStatesItsOwnViewPageAfterTheEditingTab)
@@ -325,15 +371,15 @@ TEST(RobotStudioRibbonTest, TheProductStatesItsOwnViewPageAfterTheEditingTab)
     auto* docks = wnd->dockPanelManager();
     ASSERT_NE(nullptr, docks);
 
-    std::vector<guifw::DockPanel*> panels;
-    auto*                          structure = docks->createPanel(u8"robotstudio.dock.test.structure",
-                                                                 vn::appfw::translate("robotstudio", "Structure"),
-                                                                 new robotstudio::LinkListPanel(), guifw::DockAreas::Right);
+    robotstudio::PanelGroups panels;
+    auto*                  structure = docks->createPanel(u8"robotstudio.dock.test.structure",
+                                                          vn::appfw::translate("robotstudio", "Structure"),
+                                                          new robotstudio::LinkListPanel(), guifw::DockAreas::Right);
     ASSERT_NE(nullptr, structure);
-    panels.push_back(structure);
+    panels.document.push_back(structure);
 
-    auto toggles = robotstudio::installRobotStudioRibbon(*wnd, vn::appfw::CommandPolicy{}, panels);
-    ASSERT_NE(nullptr, toggles.get());
+    const auto toggles = robotstudio::installRobotStudioRibbon(*wnd, vn::appfw::CommandPolicy{}, panels);
+    ASSERT_EQ(toggles.size(), 1) << "one toggle owner per group that was built";
 
     // The page is the product's own, whatever the host built: the shell's `vine.tab.render` is the render page, and a
     // window never states one name twice (2.39).
@@ -341,7 +387,7 @@ TEST(RobotStudioRibbonTest, TheProductStatesItsOwnViewPageAfterTheEditingTab)
     ASSERT_NE(view_page, nullptr);
     EXPECT_EQ(view_page->role(), guifw::RibbonTabRole::View);
     EXPECT_EQ(view_page->title(), vn::appfw::translate("robotstudio", "View"));
-    ASSERT_NE(view_page->findGroup(u8"robotstudio.panels"), nullptr);
+    ASSERT_NE(view_page->findGroup(u8"robotstudio.panels.document"), nullptr);
 }
 
 TEST(RobotStudioRibbonTest, EveryPanelPictureResolves)

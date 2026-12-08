@@ -174,60 +174,64 @@ void RobotStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn:
 {
     // The panels read the document and the view the ribbon's commands act on, so they are installed beside the tab:
     // every surface here binds a name or reads state, none of them owns content (2.12).
-    const std::vector<vn::appfw::gui::DockPanel*> panels = installPanels(app, window);
-    panel_toggles_ = installRobotStudioRibbon(window, app.commandPolicy(), panels);
-    backstage_     = installRobotStudioBackstage(window, app.commandPolicy());
+    const PanelGroups panels = installPanels(app, window);
+    panel_toggles_           = installRobotStudioRibbon(window, app.commandPolicy(), panels);
+    backstage_               = installRobotStudioBackstage(window, app.commandPolicy());
 }
 
-std::vector<vn::appfw::gui::DockPanel*> RobotStudioPlugin::installPanels(vn::appfw::Application& app,
-                                                                         vn::appfw::gui::MainWindow& window)
+PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
-    std::vector<vn::appfw::gui::DockPanel*> panels;
+    PanelGroups groups;
 
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
         VN_LOGW("robotstudio: the main window has no dock panel manager; the panels are not installed");
-        return panels;
+        return groups;
     }
     auto* documents = app.documentManager();
     if (documents == nullptr) {
-        return panels;
+        return groups;
     }
 
-    panels.push_back(installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
-                                                        vn::appfw::translate(u8"robotstudio", u8"Structure"),
-                                                        kStructurePanelIcon));
-    panels.push_back(installPanel<SceneObjectInfoPanel>(*docks, *documents, window, kSceneObjectInfoPanelId,
-                                                   vn::appfw::translate(u8"robotstudio", u8"Properties"),
-                                                   kPropertiesPanelIcon));
-    panels.push_back(installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
-                                                 vn::appfw::translate(u8"robotstudio", u8"Teaching"),
-                                                 kTeachingPanelIcon));
+    // THE LISTS ARE THE PANEL'S SUBJECT, which is what the View page's groups name (2.26): the first two report the
+    // open document itself, the next three show ONE device (a definition, or a scene's selected instance), and
+    // Teaching poses the scene's motion. A document type does not decide the list - five panels serve both types.
+    groups.document.push_back(installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
+                                                                 vn::appfw::translate(u8"robotstudio", u8"Structure"),
+                                                                 kStructurePanelIcon));
+    groups.document.push_back(installPanel<SceneObjectInfoPanel>(*docks, *documents, window, kSceneObjectInfoPanelId,
+                                                           vn::appfw::translate(u8"robotstudio", u8"Properties"),
+                                                           kPropertiesPanelIcon));
+    groups.scene.push_back(installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
+                                                       vn::appfw::translate(u8"robotstudio", u8"Teaching"),
+                                                       kTeachingPanelIcon));
     // The builder's two surfaces: the chain it grows and the facts of the link it names. They read the same document
     // and the same view selection as the other panels, so a link picked in the picture moves all three. The titles are
     // the reference tool's own words for these two surfaces: a link list, and one link's information.
-    panels.push_back(installPanel<LinkListPanel>(*docks, *documents, window, kLinkListPanelId,
-                                                 vn::appfw::translate(u8"robotstudio", u8"Link List"),
-                                                 kLinkListPanelIcon));
-    panels.push_back(installPanel<LinkInfoPanel>(*docks, *documents, window, kLinkInfoPanelId,
-                                                 vn::appfw::translate(u8"robotstudio", u8"Link Information"),
-                                                 kLinkInfoPanelIcon));
+    groups.device.push_back(installPanel<LinkListPanel>(*docks, *documents, window, kLinkListPanelId,
+                                                        vn::appfw::translate(u8"robotstudio", u8"Link List"),
+                                                        kLinkListPanelIcon));
+    groups.device.push_back(installPanel<LinkInfoPanel>(*docks, *documents, window, kLinkInfoPanelId,
+                                                        vn::appfw::translate(u8"robotstudio", u8"Link Information"),
+                                                        kLinkInfoPanelIcon));
     // The material library the builder edits: a device's named materials, their colours and how many link visuals use
     // each. It is a definition surface, so it is read-only for a scene instance (2.20).
-    panels.push_back(installPanel<MaterialListPanel>(*docks, *documents, window, kMaterialListPanelId,
-                                                     vn::appfw::translate(u8"robotstudio", u8"Materials"),
-                                                     kMaterialListPanelIcon));
+    groups.device.push_back(installPanel<MaterialListPanel>(*docks, *documents, window, kMaterialListPanelId,
+                                                            vn::appfw::translate(u8"robotstudio", u8"Materials"),
+                                                            kMaterialListPanelIcon));
 
     // EVERY PANEL STARTS HIDDEN, and they are hidden together: a panel's subject is the current document, so with none
     // open it has nothing to show (2.26). Docking first and hiding afterwards keeps the one tab group the side holds -
     // hiding each panel as it arrived would build a splitter per panel and remove it again.
-    for (vn::appfw::gui::DockPanel* panel : panels) {
-        if (panel != nullptr) {
-            panel->collapse();
+    for (const std::vector<vn::appfw::gui::DockPanel*>* const row : { &groups.document, &groups.device, &groups.scene }) {
+        for (vn::appfw::gui::DockPanel* panel : *row) {
+            if (panel != nullptr) {
+                panel->collapse();
+            }
         }
     }
 
-    return panels;
+    return groups;
 }
 
 } // namespace robotstudio

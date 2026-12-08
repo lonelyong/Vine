@@ -1,7 +1,8 @@
 #include "RobotStudioRibbon.hpp"
 
 #include <memory>
-#include <span>
+#include <utility>
+#include <vector>
 
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandItems.hpp>
@@ -15,13 +16,15 @@
 namespace robotstudio
 {
 
-std::unique_ptr<vn::appfw::gui::DockPanelToggles>
+std::vector<std::unique_ptr<vn::appfw::gui::DockPanelToggles>>
 installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy,
-                         std::span<vn::appfw::gui::DockPanel* const> panels)
+                         const PanelGroups& panels)
 {
+    std::vector<std::unique_ptr<vn::appfw::gui::DockPanelToggles>> toggles;
+
     auto* bar = window.ribbonBar();
     if (bar == nullptr) {
-        return nullptr;
+        return toggles;
     }
 
     // THE RIBBON IS THE EDITING SURFACE. Creating a document and writing it to a file are file-like decisions, so
@@ -101,18 +104,34 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
     // THE WINDOW'S OWN PAGE IS THE PRODUCT'S: the shell's page of that name holds the render pipeline and the shading
     // modes, so the toggles get a page of their own, after the editing tab. Every product panel starts collapsed
     // (`2.26`), so this page is the one place a panel is asked for.
-    std::unique_ptr<vn::appfw::gui::DockPanelToggles> toggles;
-    if (!panels.empty()) {
-        auto* panels_group = new vn::appfw::gui::RibbonGroup();
-        panels_group->setId(u8"robotstudio.panels");
-        panels_group->setTitle(vn::appfw::translate("robotstudio", "Panels"));
-        toggles = std::make_unique<vn::appfw::gui::DockPanelToggles>(*panels_group, panels);
-
+    //
+    // ONE GROUP NAMES ONE SUBJECT (`2.32`, `2.41`): the six panels do not show the same thing - Structure and
+    // Properties report the open document, the three device panels show ONE device, Teaching poses the scene's motion -
+    // so the page reads Document / Device / Scene instead of one band of six buttons whose subjects differ (`G12`).
+    // A group whose panels all failed to dock is not added: docking refuses a taken id or a window without a dock area.
+    if (!panels.document.empty() || !panels.device.empty() || !panels.scene.empty()) {
         auto view_tab = std::make_unique<vn::appfw::gui::RibbonTab>();
         view_tab->setId(u8"robotstudio.tab.view");
         view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
         view_tab->setTitle(vn::appfw::translate("robotstudio", "View"));
-        view_tab->addGroup(panels_group);
+
+        const auto add_group = [&](const char8_t* id, const vn::String& title,
+                                   const std::vector<vn::appfw::gui::DockPanel*>& group_panels) {
+            auto* group = new vn::appfw::gui::RibbonGroup();
+            group->setId(id);
+            group->setTitle(title);
+            auto owned = std::make_unique<vn::appfw::gui::DockPanelToggles>(*group, group_panels);
+            if (owned->buttons().empty()) {
+                delete group; // every panel of that subject failed to dock: a band with no button is not added
+                return;
+            }
+            view_tab->addGroup(group);
+            toggles.push_back(std::move(owned));
+        };
+        add_group(u8"robotstudio.panels.document", vn::appfw::translate("robotstudio", "Document"), panels.document);
+        add_group(u8"robotstudio.panels.device", vn::appfw::translate("robotstudio", "Device"), panels.device);
+        add_group(u8"robotstudio.panels.scene", vn::appfw::translate("robotstudio", "Scene"), panels.scene);
+
         // A missing editing tab falls back to the end of the bar's non-terminal block, so one call covers both cases.
         bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"robotstudio.tab.edit"));
     }

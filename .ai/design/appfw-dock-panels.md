@@ -405,8 +405,8 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 
 Landed 2026-12-07: panes are created at their place, a side's second panel joins its tab group, closing collapses a
 panel and keeps it, `expand()` rejoins the group, `isOnScreen()` / `dockArea()` / `onScreenChanged` state the pane's
-visibility, and `DockPanelToggles` is the surface that follows it. RobotStudio docks its six panels and starts them
-hidden (`robotstudio.md` 2.26).
+visibility, and `DockPanelToggles` is the surface that follows it. RobotStudio docks its six panels, starts them
+hidden and offers them in one toggle group per panel subject (`robotstudio.md` 2.26).
 
 The review batch that followed gave the panel one presence value (`state()`), moved the home side from a Qt property on
 the pane into the panel itself, made the neighbour rule read the live tree, reduced placement to one recipe

@@ -212,10 +212,6 @@
         <translation>导入刚体</translation>
     </message>
     <message>
-        <source>Panels</source>
-        <translation>面板</translation>
-    </message>
-    <message>
         <source>View</source>
         <translation>视图</translation>
     </message>

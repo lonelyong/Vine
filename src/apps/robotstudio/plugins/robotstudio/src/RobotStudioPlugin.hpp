@@ -6,6 +6,7 @@
 #include <vine/appfw/Plugin.hpp>
 
 #include "RobotStudioBackstage.hpp"
+#include "RobotStudioRibbon.hpp"
 
 namespace vn::appfw
 {
@@ -96,20 +97,20 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
      *        following the current document by itself, and starts every one of them hidden.
      *
      * @details A panel's subject is the current document: with none open it has nothing to show, so the window opens
-     * with the picture alone and the ribbon's Panels group brings a panel back when it is asked for (`2.26`).
+     * with the picture alone and the View page's panel groups bring a panel back when it is asked for (`2.26`). The
+     * panels come back grouped by the subject each one shows (`PanelGroups`), because that is what the page names.
      *
      * @param app    The host application.
      * @param window The current main window.
-     * @return The panels that were docked, in ribbon order; borrowed, owned by the window's dock manager.
+     * @return The panels that were docked, one list per subject; borrowed, owned by the window's dock manager.
      */
-    std::vector<vn::appfw::gui::DockPanel*> installPanels(vn::appfw::Application& app,
-                                                          vn::appfw::gui::MainWindow& window);
+    PanelGroups installPanels(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
   private:
     RobotStudioBackstage backstage_;
 
-    /// The ribbon toggles that bring the hidden panels back; they follow the panes, so they are kept for the window.
-    std::unique_ptr<vn::appfw::gui::DockPanelToggles> panel_toggles_;
+    /// One toggle owner per panel group (they follow the panes), so the window keeps them alive.
+    std::vector<std::unique_ptr<vn::appfw::gui::DockPanelToggles>> panel_toggles_;
 };
 
 } // namespace robotstudio
