@@ -26,10 +26,13 @@ namespace robotstudio
  * @brief Adds the product's Robot tab after the shell's View tab, with a toggle per panel in it.
  *
  * @details
- * - The tab carries the product's own surfaces (Document / Link / Object) and a Panels group: the panels start hidden,
- *   so the group is the one place a panel is asked for (`2.26`).
- * - The Object group imports a device or a rigid object into the open document: assembling a workcell is an edit of the
- *   document that is open, not a decision about which document exists (`2.32`, `2.38`).
+ * - The Robot tab edits an open document (Document / Link / Object); the Object group imports a device or a rigid object
+ *   into the open document, because assembling a workcell is an edit of the document that is open and not a decision
+ *   about which document exists (`2.32`, `2.38`).
+ * - The `Panels` group - one toggle per product dock - goes to the window's View page: what a toggle answers is what you
+ *   SEE, the subject that page already owns, so the product contributes the group there instead of keeping a view
+ *   concern on the editing tab (`2.26`, `2.32`, `2.39`). A host that built no View page gets one from the product, which
+ *   is then the window's only one.
  * - The toggles follow the panes (`DockPanelToggles`), so the caller has to keep the returned object for as long as
  *   the window lives.
  *

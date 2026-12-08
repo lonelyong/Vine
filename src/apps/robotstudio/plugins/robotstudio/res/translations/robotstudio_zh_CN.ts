@@ -208,6 +208,10 @@
         <translation>面板</translation>
     </message>
     <message>
+        <source>View</source>
+        <translation>视图</translation>
+    </message>
+    <message>
         <source>Robot</source>
         <translation>机器人</translation>
     </message>

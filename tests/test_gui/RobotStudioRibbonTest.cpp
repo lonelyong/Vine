@@ -258,14 +258,43 @@ TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
 
     auto* tab = installRobotTab(*wnd, panels);
     ASSERT_NE(tab, nullptr);
-    auto* group = tab->findGroup(u8"robotstudio.panels");
-    ASSERT_NE(group, nullptr) << "the panels group is the way back from hidden (2.26)";
+    auto* view_page = wnd->ribbonBar()->findTab(u8"vine.tab.view");
+    ASSERT_NE(view_page, nullptr);
+    auto* group = view_page->findGroup(u8"robotstudio.panels");
+    ASSERT_NE(group, nullptr) << "the panels group is the way back from hidden (2.26), on the page that owns what you see";
+    EXPECT_EQ(tab->findGroup(u8"robotstudio.panels"), nullptr)
+      << "the editing tab carries no view concern (2.39)";
 
     const QList<QToolButton*> buttons = buttonsOf(*group);
     ASSERT_EQ(buttons.size(), 2);
     for (QToolButton* button : buttons) {
         EXPECT_FALSE(button->icon().isNull()) << "the toggle of '" << button->text().toStdString() << "' has no icon";
     }
+}
+
+TEST(RobotStudioRibbonTest, AHostWithoutAViewPageGetsOneFromTheProduct)
+{
+    auto  wnd   = std::make_unique<guifw::MainWindow>();
+    auto* docks = wnd->dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+
+    std::vector<guifw::DockPanel*> panels;
+    auto*                          structure = docks->createPanel(u8"robotstudio.dock.test.structure",
+                                                                 vn::appfw::translate("robotstudio", "Structure"),
+                                                                 new robotstudio::LinkListPanel(), guifw::DockAreas::Right);
+    ASSERT_NE(nullptr, structure);
+    panels.push_back(structure);
+
+    // No `vine.tab.view` exists: the product states the page itself, and it is the window's only View page - so the
+    // toggles have a home in either configuration (2.39).
+    ASSERT_EQ(wnd->ribbonBar()->findTab(u8"vine.tab.view"), nullptr);
+    auto toggles = robotstudio::installRobotStudioRibbon(*wnd, vn::appfw::CommandPolicy{}, panels);
+    ASSERT_NE(nullptr, toggles.get());
+
+    auto* view_page = wnd->ribbonBar()->findTab(u8"robotstudio.tab.view");
+    ASSERT_NE(view_page, nullptr) << "the product states the page its toggles need";
+    EXPECT_EQ(view_page->role(), guifw::RibbonTabRole::View);
+    ASSERT_NE(view_page->findGroup(u8"robotstudio.panels"), nullptr);
 }
 
 TEST(RobotStudioRibbonTest, EveryPanelPictureResolves)

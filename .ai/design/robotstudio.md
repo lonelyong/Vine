@@ -9,7 +9,8 @@ batch 32 landed: an existing geometry is replaced at its row - `set_collision` /
 `setCollisionBody()` / `setVisualBody()` and the owner verbs, plus the panel's Replace button and its prefill
 (2.37, F26); batch 33 landed: a workcell is assembled from two kinds of object - `kit::addDevice()` and `add_device`
 place a device definition into a scene through the structure edit, the Robot tab's `Object` group and the tree's menu
-carry both imports (2.38, F27))
+carry both imports (2.38, F27); batch 34 landed: the panel toggles moved to the window's View page, so the editing tab
+carries edits only (2.39, F23))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -342,9 +343,10 @@ flowchart LR
 ### 2.32 The ribbon edits an open document; the Backstage decides which one exists (G1, G12)
 
 - **What**: the Robot tab states what can be done to a document that is ALREADY open - `Document` (reload from its
-  source) and `Link` (append a link, remove one) - plus the `Panels` group that names every dock (`2.26`). Creating a
-  document (`create_device` with the kind its entry names, `create_scene`) and opening one (`open_device`,
-  `open_scene`) are Backstage pages, ordered by their ROLE (`New` before `Open`), not by an index.
+  source), `Link` (append a link, remove one) and `Object` (import a device or a rigid object, `2.38`) - and nothing
+  else: the panels group is a view concern and lives on the window's View page (`2.26`, `2.39`). Creating a document
+  (`create_device` with the kind its entry names, `create_scene`) and opening one (`open_device`, `open_scene`) are
+  Backstage pages, ordered by their ROLE (`New` before `Open`), not by an index.
 - **Why**: New and Open answer WHICH document exists and where it lives, and Save writes it out; the tab's verbs
   answer what happens INSIDE one. On one surface a click's subject is ambiguous - does this button act on the open
   document, or replace it - and the file surface is what says so. The roles also order the pages without the product
@@ -490,7 +492,6 @@ flowchart LR
   `../decisions/ADR-2026-12-08-a-geometry-is-a-shape-and-a-placement.md`.
 
 ### 2.37 An existing geometry is replaced at its row, and a visual keeps its material (G1, G4, G6, G13)
-
 - **What**: `setCollisionBody()` / `setVisualBody()` (`kit/GeometryEdit.hpp`) write one shape and one placement into the
   entry at an index, keeping the body's list order; the owner wrappers `setLinkCollision()` / `setLinkVisual()` (a device
   DEFINITION) and `setObjectCollision()` / `setObjectVisual()` (a scene WORKCELL) resolve the owner, refuse an index the
@@ -535,6 +536,26 @@ flowchart LR
   family (`2.33`) - while its links and joints belong to its DEFINITION, which is the `device` document's content
   (`N18`).
 
+### 2.39 What you SEE is the View page; what you EDIT is the product's tab (G1, G5, G12)
+
+- **What**: the `Panels` group - one checked toggle per product dock - is contributed to the shell's `vine.tab.view`
+  page, placed after its `view.features` group, so it sits beside Pipeline / Features / Navigation: the page's subject
+  is looking at the picture, and "which docks are open" is the same subject. The product's own tab keeps only the edits
+  of an open document. A host that built no View page (a policy that hid every display group) gets one from the
+  product, id `robotstudio.tab.view`, role `View`, titled `View` - and in that configuration it is the window's only
+  one.
+- **Why**: a `Panels` group on the editing tab made one page carry two subjects - the document's edits and the window's
+  arrangement - so a reader asking "where do I get the teaching panel back" had to look at the tab named after robots.
+  The shell's page is already the one the window states as view (`RibbonTabRole::View`) and already receives a
+  product's viewing groups, so the toggle belongs there by the rule that gives a group ONE subject (`G1`, `G12`); the
+  contribution uses the bar's own `findTab` + `addGroup` with an anchor id, so no new framework surface is involved
+  (`G5`: the change stays inside the product).
+- **Boundary**: the group's identity, its text and its icons stay the product's (`robotstudio.panels`,
+  `PanelIcons.hpp`); the page's title and its other groups stay the shell's. `addGroup()` falls back to the end of the
+  page when the anchor group is absent, so a host with fewer display groups needs no branch. The fallback page is stated
+  only when the host built none: the product never creates a second page beside an existing View page, which is what
+  would make the window state "View" twice (`D20`).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -563,7 +584,7 @@ flowchart LR
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
 | F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are registered and reachable from the palette, and the Robot tab's Document group binds `reload_document` (a write has no button yet, `RS17`) | landed |
-| F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the Robot tab's Panels group toggles each one and follows a close by the panel itself | landed |
+| F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the View page carries the `Panels` group that toggles each one and follows a close by the panel itself (`2.39`) | landed |
 | F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages share one `GeometryEditForm`, and a scene instance's tables and forms are read-only | landed |
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 | F26 | An existing geometry is replaced in place | Selecting a row states its kind, dimensions and placement in the page's form; Replace dispatches `set_collision` / `set_visual` for that row, so it keeps its index and its neighbours, a visual keeps its material, and a form that states what the body holds answers `changed == false`. A kind the table does not hold offers no replacement; a scene instance stays read-only | landed |
@@ -763,9 +784,10 @@ flowchart LR
 ### 3.24 F23 Panels start hidden, with a way back
 
 - **Behaviour**: `installPanels()` docks the six panels on the right and then collapses them all, so the window opens with
-the picture alone; `installRobotStudioRibbon()` adds a `Panels` group to the Robot tab whose toggles are built by
-`appfw::gui::DockPanelToggles` - one large checkable button per panel, labelled with the panel's title and carrying the
-panel's own icon (`PanelIcons.hpp`, `DockPanel::setIcon()`), checked while
+the picture alone; `installRobotStudioRibbon()` contributes a `Panels` group to the window's View page (the shell's
+`vine.tab.view`, after its Features group; the product states that page itself only when the host built none, `2.39`)
+whose toggles are built by `appfw::gui::DockPanelToggles` - one large checkable button per panel, labelled with the
+panel's title and carrying the panel's own icon (`PanelIcons.hpp`, `DockPanel::setIcon()`), checked while
 the panel is on screen. A click hides an on-screen panel, restores a hidden one into the right side's tab group, and
 unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 - **Constraints**: `C26`.
@@ -1120,6 +1142,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | D17 | Hiding a device-only group while another document type is current, or giving each document type its own tab | `document_types` already answers what applies and `CommandBinding` already disables the entry and appends the reason; a surface-level table drifts the first time a command accepts another type, hiding removes the only explanation the user has, and a tab per type rebuilds the device/scene boundary the one-front-end ADR merged (`G1`, `G5`, `G7`, `G11`) | `2.32` |
 | D18 | One `add_collision` that inspects the current document type and picks the owner semantics and the transaction inside the command | The adopted shape is one command for both types too, but the TYPE must not be read: the two documents share `RoboticsDocument`, and the family already answers type-specific edits without the caller naming one (`reload()`, `applyJointValues()`). A command that `dynamic_cast`s to a concrete document would branch on a type (`C27`), and it would duplicate the family answer the next time an owner joins (`G9`). The adopted form is in `2.33`: the command states `owner` in the current document's vocabulary and calls the family virtual | `2.33`, `C27` |
 | D19 | A common base class over `vn::Object` for `Link` and `RigidObject`, holding the name, the base frame and the `RigidBody` | `SceneObject` already derives `vn::Object`, so a second `Object` base under `Link`/`RigidObject` is a diamond with two subobjects and an ambiguous `getType()` - the metatype model `obj_cast` relies on one; virtual inheritance would move layout and ABI (`G10`). The class would also have to invent ONE parent relation and ONE lifetime for two different facts (a definition member in a kinematic chain vs a scene instance in the workcell tree), which `G14` forbids. The admissible form is a pure interface without an `Object` base, which landed as `workcell/IRigidBody.hpp` (`2.33`) | `2.33` |
+| D20 | A second View tab of the product's own beside the shell's, or keeping the `Panels` group on the editing tab | Two pages titled View make the window state one subject twice, and the shell's page is already the one the role names (`RibbonTabRole::View`) and the one a product's viewing groups are contributed to; keeping the group on the editing tab leaves one page carrying two subjects. The adopted form contributes the group to the shell's page with an anchor id, and states that page itself only when the host built none (`2.39`) | `2.39` |
 
 ## 8. Tests and Acceptance
 
@@ -1173,6 +1196,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T45 | Every document's picture declares the axis-gizmo overlay and the default style shows it, so the bottom-left world-orientation gizmo is part of the picture rather than something the host must remember to enable | GUI suite `ThePictureCarriesTheCornerAxisGizmo` |
 | T46 | A replacement rewrites one row of a body and leaves its neighbours in place, a visual keeps its material, the same geometry again answers `changed == false`, and the panel's Replace dispatches the selected row | kit suite `AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial`, `ASceneObjectBodyIsReplacedInPlace`; GUI suite `TheCollisionPageReplacesTheSelectedRowsGeometry` |
 | T47 | A device joins a scene as an object the workcell owns and poses, a taken name is refused without changing the cell, and the command reads the package on a worker, mounts by name and selects what it added | kit suite `ADeviceJoinsASceneAndATakenNameIsRefused`; GUI suite `ImportingADeviceThroughTheCommandAddsOneRobotToTheScene`; ribbon suite `TheObjectGroupIsWhereTheSceneIsAssembled` |
+| T48 | The panel toggles live on the window's View page and the editing tab carries none; a host that built no View page gets the product's own, with the same group | ribbon suite `EveryPanelToggleCarriesItsPanelsPicture`, `AHostWithoutAViewPageGetsOneFromTheProduct` |
 
 ## 9. Status and Evolution
 
@@ -1387,6 +1411,12 @@ surviving device keeps its pose; the added device is selected. The Robot tab gai
 the structure tree's menu gained `Import device…`. Two icons joined the palette. A device in a scene is an instance:
 its links, joints and materials stay its definition's (`N18`).
 
+Batch 34 is landed: what you see is the View page (`2.39`, `F23`). The `Panels` group left the Robot tab for the
+shell's `vine.tab.view` page, placed after its `Features` group, so the editing tab carries Document / Link / Object
+only; a host that built no View page gets one from the product (`robotstudio.tab.view`, role `View`), which is then the
+window's only one. The group's id, text and icons stay the product's; the page's title and other groups stay the
+shell's.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1468,6 +1498,9 @@ its links, joints and materials stay its definition's (`N18`).
 - Batch 33 adds `kit::addDevice()` (a function) and the `add_device` command, plus one ribbon group and one tree entry:
   the kit ABI stays `5u`, no existing command signature changed, and a device already in a saved workcell round-trips
   exactly as before - the batch adds a way to put one there.
+- Batch 34 moves the product's `Panels` group from its own tab to the shell's `vine.tab.view` page (2.39): a surface
+  placement only - no command, dock id, group id, icon, translation context or kit signature changed, so nothing a
+  consumer names has moved. The group is still `robotstudio.panels`, and a host that built no View page still gets one.
 
 ## 10. References
 
