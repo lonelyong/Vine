@@ -192,8 +192,44 @@
         <translation>重新加载</translation>
     </message>
     <message>
+        <source>Could not save</source>
+        <translation>无法保存</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; could not be saved, so it stays open.</source>
+        <translation>“%1”无法保存，因此保持打开。</translation>
+    </message>
+    <message>
+        <source>This document cannot be saved to a file.</source>
+        <translation>此文档无法保存到文件。</translation>
+    </message>
+    <message>
+        <source>Save the document as</source>
+        <translation>将文档另存为</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>未保存的修改</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; has unsaved changes.</source>
+        <translation>“%1”有未保存的修改。</translation>
+    </message>
+    <message>
+        <source>Do you want to save them before closing?</source>
+        <translation>关闭前要保存这些修改吗？</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>保存</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>放弃</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
     </message>
     <message>
         <source>Save as…</source>

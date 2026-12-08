@@ -297,24 +297,6 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
         return state_;
     }
 
-  public:
-    /**
-     * @brief Whether this document may close now.
-     *
-     * @details
-     * - The rule is `C10`'s and lives here once for both document types: a dirty document is refused only when it has
-     *   a source a save could write. A new definition with no source has nothing a save would keep, so refusing it
-     *   would trap the user in a document that cannot be written (`G3`); a dirty opened document is refused until the
-     *   user saves, so a close cannot discard work silently.
-     * - Asking the user is the application's job (backlog `RS9`); this answer only states whether closing is safe.
-     *
-     * @return true when the document is clean or has no source; false for a dirty document with a source.
-     */
-    bool canClose() const override
-    {
-        return !isDirty() || !source().valid();
-    }
-
   protected:
     /**
      * @brief Builds the identity every robot document has: its name, its type and where its content came from.

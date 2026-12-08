@@ -153,7 +153,7 @@
   work finish, exit with its own code; a second request escalates). CLI: `--on-quit=cancel|wait`, product default
   `AppConfig::quit_policy`. A REPL parked on its own prompt is released by a wait stop; a command's read is not.
   `vntest_cli_stop_policies` covers wait, escalation and SIGTERM. `DocumentManager::close()` now returns
-  `CloseResult{closed, refusal(Gate|Document), reason}`, `Window` has a close gate, `CommandExecutionContext` has
+  `CloseResult{closed, refusal(Gate|Document|Question|NotOpen), reason}`, `Window` has a close gate, `CommandExecutionContext` has
   `afterExecution()` (plugin ABI 25u) and `CommandManager::busyCommandName()` names the blocking command.
 - `afterExecution()` is ordered against THIS run only, and its step is queued: a nested step may run before or after its
   parent finishes. A command whose action must observe the end of the chain therefore declares
@@ -162,6 +162,20 @@
 - A deferred step is CONTAINED (an exception is logged, not propagated) and runs whatever the run's outcome was; it is
   NOT ordered against the target's lifetime - a `Document*` captured there may already be closed, and `close()` then
   answers `None`. A stable identity across a close is backlog `T8` (`../backlog/appfw-close-and-quit.md`).
+- **The close path asks three rules, in this order** (2026-12-08): the gate (other work), `canClose()` (the document's
+  own answer), and - only when that refused - the application's close question `setCloseQuestion()`
+  (`bool(Document&)`; it MAY save). `false` = `CloseRefusal::Question`, silent. The framework chooses no dialog; a
+  product installs the question (`robotstudio.md` `F28`), a headless host leaves it unset and keeps the silent
+  `Document` refusal.
+- **A question yields, so the gate is asked AGAIN after it returned true** (`2.14`, `P16`): a modal leaves the event
+  loop live, a chain can start acting on the document while the user answers, and closing on the earlier answer would
+  destroy what that chain holds. A gate sees up to TWO asks per close. `canClose()` is NOT re-asked (the question
+  settled exactly its refusal; re-asking could loop on "discard"). The document is also RE-RESOLVED by id at that
+  point: a second close delivered from inside the dialog may have ended it, and the outer request then answers
+  `NotOpen` instead of using a stale iterator/pointer. A chain that starts AND finishes inside the dialog is not
+  caught - that is the named residual cost, and no per-frame work is involved.
+- `suggestedFileName(title, extensions)` sits beside `fileSource()`/`fileSourcePath()` (`Document.hpp`): the name a
+  save-as picker starts with, so the shell's save-as command and a product's close question build one suggestion.
 
 ## Products and plugin deployment (CMake)
 

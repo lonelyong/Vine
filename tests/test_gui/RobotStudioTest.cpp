@@ -74,6 +74,7 @@
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
 #include "MaterialListPanel.hpp"
+#include "CloseQuestion.hpp"
 #include "DocumentOpeners.hpp"
 #include "DocumentPayloads.hpp"
 #include "SceneObjectInfoPanel.hpp"
@@ -980,6 +981,131 @@ TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
     std::filesystem::remove(package);
 }
 
+namespace
+{
+
+/**
+ * @brief Installs the product's close question for the length of one case and removes it again.
+ *
+ * @details
+ * - A case installs it on its OWN manager, so nothing here reaches the suite's shared application; the guard still
+ *   removes the callback before the closure that names itself dies, which is what keeps the two lifetimes in order.
+ */
+class InstalledCloseQuestion {
+  public:
+    InstalledCloseQuestion(vn::appfw::DocumentManager& documents, robotstudio::CloseQuestion question)
+      : documents_(documents)
+      , question_(std::move(question))
+    {
+        documents_.setCloseQuestion([this](vn::appfw::Document& asked) { return question_.resolve(asked); });
+    }
+
+    ~InstalledCloseQuestion()
+    {
+        documents_.setCloseQuestion({});
+    }
+
+    InstalledCloseQuestion(const InstalledCloseQuestion&)            = delete;
+    InstalledCloseQuestion& operator=(const InstalledCloseQuestion&) = delete;
+
+  private:
+    vn::appfw::DocumentManager& documents_;
+    robotstudio::CloseQuestion  question_;
+};
+
+} // namespace
+
+TEST(RobotStudioTest, ACancelledCloseQuestionLeavesTheDirtyDocumentOpen)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, document);
+    document->commitChange();
+    ASSERT_TRUE(document->isDirty());
+
+    int writes = 0;
+    const InstalledCloseQuestion question{
+      documents, robotstudio::CloseQuestion{
+                   [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Cancel; },
+                   [&writes](vn::appfw::Document&) {
+                       ++writes;
+                       return true;
+                   }}};
+
+    // The refusal that reached the question is the document's own (it is dirty), so the answer decides, and a cancel
+    // is the party that asked for the close saying no - nothing is written and nothing is explained back.
+    const vn::appfw::CloseResult outcome = documents.close(document);
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question);
+    EXPECT_TRUE(outcome.reason().empty());
+    EXPECT_EQ(writes, 0);
+    EXPECT_EQ(1u, documents.documents().size()) << "a refusal changes nothing";
+    EXPECT_TRUE(document->isDirty()) << "the content is still unsaved";
+}
+
+TEST(RobotStudioTest, ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, document);
+    document->commitChange();
+
+    int writes = 0;
+    const InstalledCloseQuestion question{
+      documents, robotstudio::CloseQuestion{
+                   [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Discard; },
+                   [&writes](vn::appfw::Document&) {
+                       ++writes;
+                       return true;
+                   }}};
+
+    EXPECT_TRUE(documents.close(document).closed());
+    EXPECT_EQ(writes, 0) << "the user answered the very question canClose() raised: nothing has to be written";
+    EXPECT_TRUE(documents.documents().empty());
+}
+
+TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+
+    // A document with a source: the write half is the type's own save(), and a successful write is what lets the close
+    // happen - which is the whole point of asking before the content goes.
+    auto* saved = openFixtureDevice(documents, "robotstudio-close-save.rsdev");
+    ASSERT_NE(nullptr, saved);
+    saved->commitChange();
+    ASSERT_TRUE(saved->isDirty());
+
+    {
+        const InstalledCloseQuestion question{
+          documents, robotstudio::CloseQuestion{
+                       [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Save; },
+                       [](vn::appfw::Document& document) { return document.save(); }}};
+        EXPECT_TRUE(documents.close(saved).closed()) << "the answered save settled the refusal the document raised";
+    }
+    EXPECT_TRUE(documents.documents().empty());
+
+    // A write that fails is the answer's own outcome: the document stays open with its content and its dirty flag.
+    auto* unsaved = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, unsaved);
+    unsaved->commitChange();
+    {
+        const InstalledCloseQuestion failing{
+          documents, robotstudio::CloseQuestion{
+                       [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Save; },
+                       [](vn::appfw::Document&) { return false; }}};
+        const vn::appfw::CloseResult outcome = documents.close(unsaved);
+        EXPECT_FALSE(outcome.closed()) << "a save that did not happen must not let the content go";
+        EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question);
+        EXPECT_TRUE(unsaved->isDirty());
+    }
+}
+
 TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
 {
     auto* documents = vn::appfw::Application::current()->documentManager();
@@ -1421,8 +1547,9 @@ TEST(RobotStudioTest, TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLi
 
     ASSERT_EQ(2u, document->device()->links().size());
     EXPECT_TRUE(document->isDirty()) << "a definition edit is content, and a save writes it (2.7)";
-    EXPECT_TRUE(document->canClose())
-      << "a dirty document with NO source has nothing a save would keep, so closing it cannot lose written work (C10)";
+    EXPECT_FALSE(document->canClose())
+      << "a dirty document never closes silently: its type can always write it (a source, or a save-as in its own "
+         "format), so the close question turns this refusal into save / discard / cancel (C10)";
 
     // One row per link: the joint that carries the new link is the edge between the two rows, not a row of its own.
     ASSERT_EQ(2, list.rowCount());

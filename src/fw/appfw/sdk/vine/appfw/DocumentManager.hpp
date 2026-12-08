@@ -44,16 +44,21 @@ concept DocumentPayload = ObjectBased<T> && TypeDescribed<T> && (&T::desc != &Ob
 using DocumentId = std::uint64_t;
 
 /**
- * @brief Why a close request did not close the document.
+ * @brief Which rule refused a close request.
  *
  * @details
- * - `Gate` is the framework's answer (a live command declared this document, so the close gate refused); the gate's
+ * - `Gate` is the framework's answer: a live command declared this document, so the close gate refused. The gate's
  *   sentence is `CloseResult::reason()`.
  * - `Document` is the document's own answer (`canClose()`), which carries no sentence: what refuses and what to say
  *   about it belong to the document type's product.
+ * - `Question` is the application's answer: `canClose()` refused, the application installed a close question, and the
+ *   answer was "do not close" (the user cancelled). It carries no sentence either: the refusal came from the person
+ *   who asked for the close, so there is nothing to explain back to them.
  * - `NotOpen` is the manager's answer: it holds no document with the requested id, so no close was attempted and
  *   nothing changed. This is a different outcome from `None`, which means the document did close.
  * - `None` is the only value a successful close reports.
+ *
+ * The values are APPENDED, never reordered: a plugin compares them across the module boundary.
  */
 enum class CloseRefusal : std::uint8_t
 {
@@ -61,6 +66,7 @@ enum class CloseRefusal : std::uint8_t
     Gate,     // The close gate refused; reason() carries its sentence.
     Document, // The document's canClose() refused.
     NotOpen,  // No open document has the requested id; nothing was attempted.
+    Question, // canClose() refused and the application's close question did not allow the close.
 };
 
 /**
@@ -533,16 +539,31 @@ class VN_APPFW_API DocumentManager {
     /**
      * @brief Closes a document: asks it first, removes it, and destroys it.
      *
-     * The document is asked through canClose() and a refusal changes NOTHING - it stays open, and current() stays
-     * what it was, so a host can let the user save and try again. When it accepts, it leaves the open set before the
-     * events fire (a handler that walks documents() sees the set as it is now), is still alive during them (a handler
-     * may read it - this is where a host saves what it needs from the document), and is destroyed when close()
-     * returns unless the caller kept it alive some other way.
+     * THREE RULES ANSWER, IN THIS ORDER, and each refusal changes NOTHING - the document stays open and current()
+     * stays what it was, so a host can resolve the refusal and try again:
      *
-     * The close gate the application installed (setCloseGate()) is asked BEFORE canClose(): while a command is acting
-     * on the document, closing it would destroy what the command holds a borrowed pointer to, and a task in progress
-     * has not committed a change yet - so the document's own answer would be "clean, may close" and cannot carry this
-     * fact. A gate that refuses leaves everything as it was, exactly like a canClose() refusal.
+     * 1. the close gate the application installed (setCloseGate()), because while a command is acting on the document
+     *    closing it would destroy what the command holds a borrowed pointer to, and a task in progress has not
+     *    committed a change yet - so the document's own answer would be "clean, may close" and cannot carry that fact;
+     * 2. the document's own canClose(), which states whether its content may be dropped silently;
+     * 3. the close question the application installed (setCloseQuestion()), asked ONLY when canClose() refused. The
+     *    refused answer is what tells the application there is something to ask about, and a `true` answer allows the
+     *    close because it has settled exactly that refusal (by saving the document, or by the user discarding it).
+     *
+     * THE GATE IS ASKED AGAIN after the question returned: a question may run a modal, which leaves the event loop
+     * live while the user answers, so a chain can start acting on the document meanwhile. The gate's first answer is
+     * stale by then, and a close must never destroy what a live chain holds - so the same gate decides a second time
+     * before the document leaves the set (`P16` of `appfw-close-and-quit.md`). The document is resolved again by its id
+     * at that moment too: a second close delivered from inside the dialog may already have ended it, and this request
+     * then answers `NotOpen` instead of touching what it resolved before the question.
+     *
+     * The order is the framework's, and it is the reason this is one path and not three: work still acting on the
+     * document is answered before content the user can keep, because a save asked while a task is running promises
+     * content that task may still change. A document whose canClose() allows the close is never questioned.
+     *
+     * When the document accepts, it leaves the open set before the events fire (a handler that walks documents() sees
+     * the set as it is now), is still alive during them (a handler may read it - this is where a host saves what it
+     * needs from the document), and is destroyed when close() returns unless the caller kept it alive some other way.
      *
      * A closed document that was current leaves NO current document, and `currentChanged` fires BEFORE `closed`: a
      * host that wants "the next one" as its new current does that in its `closed` handler, and firing it first is what
@@ -602,12 +623,58 @@ class VN_APPFW_API DocumentManager {
      * @details
      * - The gate runs on the thread that asks to close, BEFORE canClose() and outside every manager lock; it must be
      *   cheap and must not close documents itself.
+     * - It is asked ONCE per close request, and a SECOND time when the close question runs - the question may show a
+     *   modal, so work can start or change the document while it is open, and the answer given before it is stale. A
+     *   gate implementation therefore sees up to two asks for one close, and answers about the document as it is now.
      * - An empty function removes the gate. The default is "no gate": a DocumentManager used without an application
      *   closes exactly as it did before this seam existed.
+     * - It answers about OTHER WORK, which is why it is not where a user is asked: the question has its own seam
+     *   (`setCloseQuestion()`), asked after the document refused and so ordered behind this gate by the framework.
      *
      * @param gate Rule to consult; may be empty.
      */
     void setCloseGate(CloseGate gate);
+
+    /**
+     * @brief The application's answer when a document's own rule refuses its close: may the close proceed now?
+     *
+     * @details
+     * - Asked ONLY when `canClose()` refused - a document that allows the close is never questioned - and after the
+     *   close gate, which reports other work still acting on the document. Both are the framework's order, because a
+     *   save asked while a task is running would write content that task may still change.
+     * - It MAY ACT before answering: this is where the application performs whatever the refusal needs - save the
+     *   document, or ask the user and act on the answer - and `true` then allows the close, because it has settled
+     *   exactly the refusal `canClose()` raised.
+     * - It runs on the thread that asks to close, outside every manager lock, once per close request (a click is not a
+     *   frame): it may show a modal dialog. It must not close the document itself.
+     * - The gate is asked AGAIN once it answered `true`, because a modal leaves the event loop live and a chain can
+     *   start acting on the document while the user answers - a `true` here therefore does not by itself close the
+     *   document, and the answer must be true of the content the user was shown.
+     * - An empty function means "do not ask": a refused `canClose()` then stays the whole answer, which is what a
+     *   headless host and a product with nothing to ask need.
+     * - A `false` answer is reported as `CloseRefusal::Question` and carries no sentence: the answer came from the
+     *   party that asked for the close.
+     *
+     * @param document The document whose own rule refused the close.
+     * @return true to let the close proceed, false to leave the document open.
+     */
+    using CloseQuestion = std::function<bool(Document&)>;
+
+    /**
+     * @brief Installs the application's question, asked when a document's own rule refuses its close.
+     *
+     * @details
+     * - The framework never asks on its own: a dirty document is the document's `canClose()` fact, and asking a user
+     *   is the application's business (it is the half that has a user interface). This seam is where that question is
+     *   handed in, so every close caller - the window's tab, a floating window, the console command - gets it without
+     *   knowing that an answer exists.
+     * - An empty function removes the question.
+     * - It must not REPLACE itself: it runs from the manager's own storage, so calling `setCloseQuestion()` from inside
+     *   the callback destroys the function object that is executing (the same rule a signal handler follows).
+     *
+     * @param question Question to ask; may be empty.
+     */
+    void setCloseQuestion(CloseQuestion question);
 
   private:
     /**

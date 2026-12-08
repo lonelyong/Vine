@@ -31,6 +31,17 @@ std::filesystem::path fileSourcePath(const DocumentSource& source)
     return std::filesystem::path(source.address.as_std_u8str());
 }
 
+std::filesystem::path suggestedFileName(const String& title, const std::vector<String>& extensions)
+{
+    if (title.empty() || extensions.empty()) {
+        return {};
+    }
+
+    std::filesystem::path name(title.as_std_u8str());
+    name.replace_extension(std::u8string(u8".") + extensions.front().as_std_u8str());
+    return name;
+}
+
 bool Document::save()
 {
     // No source and no writer: a type that can be saved overrides this (see the header).

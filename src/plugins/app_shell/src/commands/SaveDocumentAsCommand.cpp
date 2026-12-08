@@ -13,35 +13,6 @@ namespace vn::app_shell
 
 VN_OBJECT_META_IMPL(SaveDocumentAsCommand, vn::appfw::Command)
 
-namespace
-{
-
-/**
- * @brief The name a save dialog starts with: the document's title carrying the type's preferred suffix.
- *
- * @details
- * - A title is a document's name, not a path: an opened document is titled with its file name (suffix included), so
- *   replacing the suffix rather than appending one gives `robot.rsdev` for both `robot` and `robot.vdev`.
- * - A title that is empty suggests nothing: a host that pre-fills an empty name would show a path the user has to
- *   clear first.
- *
- * @param title      The document title.
- * @param extensions The type's save suffixes, most preferred first; must not be empty.
- * @return The suggested path, or an empty path when there is no title to build one from.
- */
-std::filesystem::path suggestedName(const String& title, const std::vector<String>& extensions)
-{
-    if (title.empty() || extensions.empty()) {
-        return {};
-    }
-
-    std::filesystem::path name = std::filesystem::path(title.as_std_u8str());
-    name.replace_extension(std::filesystem::path(std::u8string(u8".") + extensions.front().as_std_u8str()));
-    return name;
-}
-
-} // namespace
-
 vn::async::Task<vn::appfw::CommandResult> SaveDocumentAsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     vn::appfw::Document* const document = context != nullptr ? context->target().document : nullptr;
@@ -68,7 +39,7 @@ vn::async::Task<vn::appfw::CommandResult> SaveDocumentAsCommand::execute(vn::app
     vn::appfw::UserIO::FileReadOptions options;
     options.extensions       = extensions;
     options.require_existing = false; // a save-as names a file that does not have to be there yet
-    options.suggested_path   = suggestedName(document->title(), extensions);
+    options.suggested_path   = vn::appfw::suggestedFileName(document->title(), extensions);
 
     const std::optional<std::filesystem::path> chosen =
       co_await io->getFileAsync(vn::appfw::translate("app_shell", "Save the document as"), options);

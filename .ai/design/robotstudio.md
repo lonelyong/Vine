@@ -19,7 +19,9 @@ is open hides its group, everything the moment can remove keeps its greyed entry
 batch 41 gave the Backstage its Save page - `save_document` / `save_document_as`, ordered after Open by role - so a
 write has a visible door again (2.32); batch 42 titled the editing tab `Edit` (`robotstudio.tab.edit`) because it
 edits a device OR a workcell, not the product (2.32); batch 43 grouped the View page's toggles by the subject each
-panel shows - `Document` / `Device` / `Scene` - because a group names its entries' subject (2.26, F23))
+panel shows - `Document` / `Device` / `Scene` - because a group names its entries' subject (2.26, F23); batch 44 gave
+the product its close question - a dirty document asks save / discard / cancel through the application's seam, after
+the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -127,7 +129,9 @@ flowchart LR
 - **Boundary**: the kit accepts only the product packages (`.rsdev` / `.rspkg`); a loose `.vdev` / `.vcell` path is not a product door. `robotics::io` keeps its loose-XML seam (`WorkcellIO::loadXml` and `DeviceIO::parseDeviceXml`) for legacy content, but the kit does not expose it, and a save to any non-package path is refused.
 - **Save as**: each document has ONE write path. `saveAs(source)` writes the package at `source` and records it on success; `save()` is `saveAs(source())`, so writing back and writing elsewhere cannot diverge. `saveExtensions()` answers `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()` - the product package forms - which is the list the shell's save-as picker filters with and the list `saveDeviceFile()` / `saveWorkcellFile()` enforce (`appfw-document-model.md` 2.6). The kit gained those two lists so the suffix is stated once instead of in the writer and again in a picker.
 - **Why**: a save that promises more than the format stores is the defect a user finds after closing. Making "what changed" equal "what a save writes" is one rule read in one place (`G4`), and it follows the formats instead of inventing a policy (`G6`).
-- **Boundary**: dirty and close behaviour are the document's; no command and no panel decides them. Undo is not in this round, so `canClose()` refuses exactly a dirty document that has a source (`C10`).
+- **Boundary**: dirty and close behaviour are the document's; no command and no panel decides them. The family
+  overrides no `canClose()`: a dirty document is refused by the base rule, and that refusal is what asks the product's
+  close question, which turns it into save / discard / cancel (`C10`, `F28`). Undo is not in this round.
 
 ### 2.8 A loaded document keeps the source and nothing else (G1, G4)
 
@@ -657,6 +661,7 @@ flowchart LR
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 | F26 | An existing geometry is replaced in place | Selecting a row states its kind, dimensions and placement in the page's form; Replace dispatches `set_collision` / `set_visual` for that row, so it keeps its index and its neighbours, a visual keeps its material, and a form that states what the body holds answers `changed == false`. A kind the table does not hold offers no replacement; a scene instance stays read-only | landed |
 | F27 | A device joins a scene as an instance | `add_device` reads a device package on a worker and installs it through the structure edit, so the cell owns one more object and the state is re-set on the world frame; a taken name is refused with a sentence naming the device. The Edit tab's `Object` group and the structure tree's menu both offer `Import device` beside `Import rigid object` | landed |
+| F28 | A dirty close asks | The product installs the close question: a document the base rule refuses to close silently asks save / discard / cancel in the product's words, and a document with no source saves through a save-as in its own format | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -917,6 +922,20 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 - **Acceptance**: `T47`.
 - **Caveats**: `N18`.
 
+### 3.29 F28 A dirty close asks
+
+- **Behaviour**: `RobotStudioPlugin::load()` installs `robotstudio::askToKeepChanges` on the document manager
+  (`CloseQuestion.hpp`) in every host with `Widgets`. The framework asks it only when a document's own `canClose()`
+  refused - which, since the family overrides no close rule, is every dirty document - and after its busy gate. The
+  question shows `Save` / `Discard` / `Cancel` in the product's words: Save writes back through `save()` when the
+  document has a source, and through a `QFileDialog` + `saveAs()` when it has none (the type's `saveExtensions()` and
+  `suggestedFileName()` build the picker); Discard allows the close; Cancel leaves the document open and dirty. A
+  failed write keeps it open and says so, and a host nobody can answer answers Cancel.
+- **Constraints**: `C36`.
+- **Requirements**: `R29`.
+- **Acceptance**: `T51`.
+- **Caveats**: `N19`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -987,6 +1006,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `GeometryEditForm` | the source (kind, size or file) and placement fields that create one geometry on either page; it states a `GeometrySource` and a `GeometryPlacement`, reads no file and owns no model | plugin-private (`GeometryEditForm.hpp`) |
 | `FactRow` | one read-only caption/value row: create it, show it with a fact (or hide it when the fact is empty), find it by its English caption | plugin-private (`FactRow.hpp`) |
 | `productText` / `commandText` / `jointKindText` / `deviceKindText` | the product's two Qt/`vn::String` spellings and its two label switches - the joint-kind label and the device-kind word the New page and the properties panel share | plugin-private (`ProductText.hpp`) |
+| `CloseQuestion` / `makeCloseQuestion()` / `askToKeepChanges` | the product's answer to a close refusal: Save / Discard / Cancel in the product's words, Save writing through `save()` or a save-as; the answer's MEANING is separated from the dialog, so a suite drives every answer without a modal | plugin-private (`CloseQuestion.hpp`) |
 
 ### 4.3 Build contract
 
@@ -1013,7 +1033,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | C7 | A scene node is built only by `SceneBuild`; no other unit maps a robotics type to a graphics type. |
 | C8 | A panel, ribbon button or Backstage item binds a command name or calls a kit summary. A builder panel may state the values its fields carry and dispatch the edit command with them (`PanelBase::runEdit`), but it never mutates a definition or a document itself. |
 | C9 | One in-place edit announces one content change; a command or a panel never calls `commitChange()` twice for one act. |
-| C10 | `canClose()` refuses exactly a dirty document that has a valid source (`RoboticsDocument::canClose`); a dirty document with no source closes, because nothing a save would keep can be lost; undo is absent and is stated as absent. |
+| C10 | The document family overrides no close rule: a dirty document is refused by `Document::canClose()` (the base rule), and the product's close question (`F28`) turns that refusal into save / discard / cancel. A robot document can always be written - the source it came from, or a save-as in the format its type states - so no dirty state is trapped in an unclosable document; undo is absent and is stated as absent. |
 | C11 | `save()` writes only through the source the opener recorded and the format that source names; a failed save keeps the document dirty. |
 | C12 | Scene edits are kit compositions over `Workcell`; a command or panel never re-implements a name check, a cycle check or a mount rule. |
 | C13 | Selection is view state (an object pointer plus an optional link/visual pair); it is never stored on a document, never saved and never dirties. |
@@ -1039,6 +1059,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | C33 | `kit::geometryTypes()` is the only create vocabulary: every row is keyed by a model `vn::Type` descriptor, carries one stable token and one factory, and is the list the commands' `shape` choice and the form's picker read; `buildShape()` refuses a type the table does not hold (2.36). |
 | C34 | An existing geometry is replaced by the row a surface lists: the shape and the placement are written into that entry, the body's order and its neighbours are unchanged, a visual keeps its material binding, and a kind `kit::geometryTypes()` does not hold cannot be replaced at all (2.36, 2.37). |
 | C35 | A device joins a workcell through `Workcell::addObject()` like any other scene object, keeps the name its package states, and its frames join the state - so a document installs it through the structure edit, never a content edit (2.19, 2.38). |
+| C36 | The close question is the application's: the product states its words, its buttons and what Save does, while whether a close is safe at all stays the document family's base rule (`C10`). The question never closes the document itself. |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -1071,6 +1092,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R26 | The two add commands declare one parameter set (`shape` + optional `size` / `input` + placement + owner); a mesh source is read on a worker and the shape reaches the document already built; the form, the commands and the builder all read `geometryTypes()` (2.36, `F25`). |
 | R27 | `set_collision` / `set_visual` declare both document types and state the create pair's parameters plus the row; the panel's Replace dispatches the row the table shows after the form was filled from it, and a replacement that states what the body holds answers `changed == false` (2.37, `F26`). |
 | R28 | `add_device` is declared for the scene type, reads the package on a worker, resolves `parent` before the read, installs through the structure edit and selects the added device; a taken name, a foreign mount frame and an unreadable package each answer their sentence (2.38, `F27`). |
+| R29 | A dirty document is never discarded silently and never left unclosable: its close asks, offering a save (a save-as when it has no source), a discard and a cancel, and an unattended host refuses rather than discards (`F28`, `appfw-close-and-quit.md` `F8`, `2.12`). |
 
 ### 5.3 Invariants
 
@@ -1088,12 +1110,13 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | N10 | A material object in a library is shared by every visual that references it; an edit replaces the object instead of mutating it, and the installed definition is the only one that names the replacement (2.20). |
 | N11 | A joint's fixed transform is expressed in its parent link's base frame; re-parenting does not restate it, so the same numbers describe a different world pose after the move (2.22). |
 | N12 | The kit carries no UI text: a catalogue row's id is resolved to a title by the surface's switch, and `EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` fails when a row has none (2.23). |
-| N13 | A new document has no source: saving it must choose one, and a close before that keeps no content (2.24, `C10`). |
+| N13 | A new document has no source: saving it must choose one, so `Save` in its close question is a save-as in the type's own format, and cancelling that picker keeps the document open (2.24, `C10`, `F28`). |
 | N14 | `save_document_as` asks through the command layer's `UserIO` read, not a declared parameter, because the filter and the suggested name are per document type; a host that cannot ask answers `Cancelled` and writes nothing (`appfw-document-model.md` `N10`, `RS8`). |
 | N15 | A hidden panel still follows the document: every panel subscribes in `follow()` at install time, so opening one shows the current document and no re-subscription happens on restore (2.26). |
 | N16 | A row's exact entry is the value a write sends: `JointSlider::value()` is the model's number whether it came from a slider position or from a field, so a typed 123.456 mm reaches the document as 123.456 and no field is quantized by the slider's step (2.29). |
 | N17 | A stored mesh does not remember the file it came from (2.36), so replacing a mesh states its file again and its placement cannot be changed on its own; the form clears the path field when a mesh row is selected, and moving a stored mesh without re-reading it waits for `RS20`'s trigger (2.37). |
 | N18 | A device in a scene is an INSTANCE: the scene edits rename it, mount it, remove it and edit its bodies through the family (2.33), while its links, joints and materials are its DEFINITION's, which is the `device` document's content - a scene's own surfaces never edit them (2.38). |
+| N19 | The close question runs inside the synchronous close, so its file picker is the product's own modal `QFileDialog` and not the framework's asynchronous `UserIO::getFileAsync` read (which the shell's save-as command keeps using); a host that cannot ask (`isInteractive()` false) answers Cancel, so content is never discarded on the user's behalf (2.9). |
 
 ## 6. Caveats and Traps
 
@@ -1268,6 +1291,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T48 | The panel toggles live on the product's own View page, in one group per panel subject, which follows the editing tab; neither the editing tab nor the shell's render page carries them | ribbon suite `EveryPanelToggleCarriesItsPanelsPicture`, `APanelGroupWithNoPanelIsNotAdded`, `TheProductStatesItsOwnViewPageAfterTheEditingTab` |
 | T49 | The ribbon creates a link but does not remove one: creation has nothing to click yet, while removal names an existing link and stays on the link list's menu and the link information panel | ribbon suite `TheLinkGroupCreatesAndDoesNotRemove` |
 | T50 | A refusal the open document can outlive keeps its entry: with no document, Reload stays on the page, disabled, with the framework's sentence under its description | ribbon suite `ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplainsItself` |
+| T51 | A dirty document's close asks, and the answer decides: cancel keeps it open and dirty, discard closes it without a write, save writes and lets the close happen, and a failed write keeps it open | GUI suite `ACancelledCloseQuestionLeavesTheDirtyDocumentOpen`, `ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting`, `TheSaveAnswerIsTheWritesOwnOutcome` |
 
 ## 9. Status and Evolution
 
@@ -1551,6 +1575,16 @@ table would be the surface table `D17` rejects - they split by what they SHOW: `
 panels are named, and `installRobotStudioRibbon()` builds one `RibbonGroup` plus one `DockPanelToggles` per list,
 skipping a list whose panels all failed to dock so no band stands empty (the `Panels` string left the catalogue).
 
+Batch 44 is landed: a dirty close asks (`2.7`, `F28`, `C10`, `T51`). The family's own `canClose()` is gone - it
+allowed a dirty document with no source to close silently, which stopped being true once every type declares a save
+format (`saveExtensions()`), so a new robot could be lost without a word. The base rule refuses, and the product
+installs the application's close question: `Save` / `Discard` / `Cancel` in the product's words, with a save-as for a
+document that has no source and a "could not be saved" box when the write fails. The framework asks it only after
+its busy gate and its own question about the document; the policy (`CloseQuestion::resolve`) is separate from the
+dialog, so the GUI suite drives all three answers with no modal. The framework re-asks the gate after the question,
+because a modal leaves the event loop live and a chain can start acting on the document while the user answers
+(`appfw-close-and-quit.md` `2.14`, `P16`).
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1563,7 +1597,6 @@ skipping a list whose panels all failed to dock so no band stands empty (the `Pa
 | `RS6` | A rigid-object role in the model (part / fixture / attachment), if the model gains it | a consumer needs the classification in the package |
 | `RS7` | Incremental scene updates instead of a full rebuild | a measured rebuild cost on a large workcell becomes visible |
 | `RS8` | A batch/script front end over the same commands | a scripting or automation consumer exists |
-| `RS9` | A save prompt in front of the close | a user asks to keep a dirty edit, or closes a dirty document and expects a question (today `canClose()` refuses a dirty document that has a source, and the refusal is the whole answer: no surface offers to save first) |
 | `RS10` | The scanner kind and its builder (`2.23`) | a user needs to build a scanner definition instead of opening one |
 | `RS11` | Branched device definitions | A second end / multi-chain kinematics: `MotionDevice` builds one `SerialKinematics` from the base to the first end, and a teaching row now reads its own joint's bounds, but a definition with two ends still has no kinematics that poses it; decide multi-chain support or a builder refusal (`add_link` accepts any parent link today) (`2.31`) | a definition needs two ends - a dual-arm cell, a gantry with two carried axes |
 | `RS12` | Velocity and acceleration limits | `DofInfo` carries `velocity_limit` / `acceleration_limit` and no surface states them: `JointSpec` plus `set_joint`, the form's fields and the Joint page's rows, all through the same install path (`2.16`, `2.18`) | a consumer - a motion planner, a cycle-time tool - needs the values, or a user needs to state them inside a package |
@@ -1654,7 +1687,7 @@ skipping a list whose panels all failed to dock so no band stands empty (the `Pa
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceEdit.hpp` — `LinkSpec`, `addLink`, `DefinitionEdit`: the builder's one edit (2.16).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/Chain.hpp` — `ChainLink`, `deviceChain()`, `carrierJoint()`: the chain as the builder's surfaces show it, walked once (2.25).
 - `src/apps/robotstudio/plugins/robotstudio/src/documents/` (`RoboticsDocument`, `DeviceDocument`, `WorkcellDocument`,
-  `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`), `scene/` (`SceneBuild`, `SceneRenderView`),
+  `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`, `CloseQuestion`), `scene/` (`SceneBuild`, `SceneRenderView`),
   `panels/` (`PanelBase`, `FactRow`, `ProductText`, `JointUnits`, `PanelIcons`, `JointSlider`, `WheelGuard`,
   `SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`),
   `forms/` (`LinkIdentityForm`, `JointEditForm`, `GeometryEditForm`), `ribbon/` (`RobotStudioRibbon`,

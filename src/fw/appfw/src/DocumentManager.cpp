@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -120,6 +121,9 @@ struct DocumentManager::Impl {
     /// The application-composed rule consulted before a close; empty when none is installed.
     DocumentManager::CloseGate close_gate;
 
+    /// The application's question, asked when a document's own rule refuses its close; empty when none is installed.
+    DocumentManager::CloseQuestion close_question;
+
     auto find(Document* document)
     {
         return std::find_if(documents.begin(), documents.end(), [document](const Entry& held) { return held.document.get() == document; });
@@ -206,6 +210,11 @@ bool DocumentManager::isTypeRegistered(const String& type_id) const
 void DocumentManager::setCloseGate(CloseGate gate)
 {
     d->close_gate = std::move(gate);
+}
+
+void DocumentManager::setCloseQuestion(CloseQuestion question)
+{
+    d->close_question = std::move(question);
 }
 
 std::vector<DocumentTypeInfo> DocumentManager::types() const
@@ -478,25 +487,69 @@ CloseResult DocumentManager::close(Document* document)
 
 CloseResult DocumentManager::close(DocumentId id)
 {
-    const auto held = std::find_if(d->documents.begin(), d->documents.end(), [id](const Impl::Entry& entry) { return entry.id == id; });
+    // The one lookup, used twice: the question may run an event loop, and a close delivered from inside it can end this
+    // document's life - the id still identifies it afterwards, the iterator and the pointer do not.
+    const auto find_held = [this, id]() {
+        return std::find_if(d->documents.begin(), d->documents.end(), [id](const Impl::Entry& entry) { return entry.id == id; });
+    };
+
+    auto held = find_held();
     if (held == d->documents.end()) {
         return CloseResult(false, CloseRefusal::NotOpen, String{});
     }
 
-    Document* const document = held->document.get();
-    if (d->close_gate) {
-        // Asked before canClose(): the gate names a fact the document cannot see (a command acting on it right now),
-        // and a task in progress has not committed a change yet, so a content-defined canClose() would say yes.
-        String refusal = d->close_gate(document);
-        if (!refusal.empty()) {
-            VN_LOGW("document '{}' was not closed: {}", toUtf8View(document->title()), toUtf8View(refusal));
-            return CloseResult(false, CloseRefusal::Gate, std::move(refusal));
+    Document* document = held->document.get();
+
+    // The gate names a fact the document cannot see (a command acting on it right now), and a task in progress has not
+    // committed a change yet - a content-defined canClose() would say "yes". Its answer is only true for the INSTANT it
+    // is given, which is why the same probe answers both asks below: once before the document is asked whether it may
+    // close, and once after a close question that may have run an event loop.
+    const auto gate_refusal = [&]() -> std::optional<String> {
+        if (!d->close_gate) {
+            return std::nullopt;
         }
+        String refusal = d->close_gate(document);
+        if (refusal.empty()) {
+            return std::nullopt;
+        }
+        VN_LOGW("document '{}' was not closed: {}", toUtf8View(document->title()), toUtf8View(refusal));
+        return refusal;
+    };
+
+    if (std::optional<String> refused = gate_refusal(); refused.has_value()) {
+        return CloseResult(false, CloseRefusal::Gate, std::move(*refused));
     }
     if (!document->canClose()) {
-        // Refused: the open set and the selection are untouched, so the caller can save and try again. No sentence:
-        // the judgement is the document type's own product knowledge, not a sentence this manager invents for it.
-        return CloseResult(false, CloseRefusal::Document, String{});
+        // The document's own rule refused. With no question that refusal is the whole answer (a headless host cannot
+        // ask). With one, the application may settle it - save the document, or let the user discard it - and a true
+        // answer allows the close past the rule it was asked to settle. The gate was asked first on purpose: a save
+        // asked while a task is running would write content that task may still change.
+        if (!d->close_question) {
+            // Refused: the open set and the selection are untouched, so the caller can save and try again. No sentence:
+            // the judgement is the document type's own product knowledge, not a sentence this manager invents for it.
+            return CloseResult(false, CloseRefusal::Document, String{});
+        }
+        if (!d->close_question(*document)) {
+            // The party that asked for the close answered "no" (the user cancelled), so nothing has to be explained
+            // back to them and nothing is said.
+            return CloseResult(false, CloseRefusal::Question, String{});
+        }
+
+        // THE QUESTION YIELDS: it may run a modal on this thread, so the event loop is live for as long as the answer
+        // is outstanding - a chain can start, or one that was scheduled can act on this document, WHILE the user is
+        // answering, and a second close delivered from inside the dialog may already have ended this one. Both the
+        // iterator and the pointer are stale; the id is not, and an id that stopped matching is exactly `NotOpen`.
+        held = find_held();
+        if (held == d->documents.end()) {
+            return CloseResult(false, CloseRefusal::NotOpen, String{});
+        }
+        document = held->document.get();
+
+        // The gate's earlier answer is stale by construction, so it is asked again before the document leaves the set:
+        // a close must never destroy what a live chain now holds (`P16`).
+        if (std::optional<String> refused = gate_refusal(); refused.has_value()) {
+            return CloseResult(false, CloseRefusal::Gate, std::move(*refused));
+        }
     }
 
     // Out of the set FIRST (a handler that walks documents() sees the set as it is now), but alive until the end of

@@ -5,8 +5,9 @@
 //   ① 类型注册：一个 id 一个类型，重名拒绝（不悄悄换工厂）；空 id / 空工厂拒绝。
 //   ② 创建：注册过的 id 能建；未注册、工厂返回空、工厂返回的文档报的是别的类型 —— 一律拒；**创建不动 current**。
 //   ③ 当前切换：只接受本管理器拥有的文档（nullptr = 没有）；值没变就不发事件。
-//   ④ 关闭：先问 close gate、再问 canClose()；拒绝返回 CloseResult（closed() == false），且集合与 current 都不动
-//      （宿主可以存了再关）；覆写 canClose() 的类型脏也能关（"问不问用户"是宿主的事，不是框架的）。
+//   ④ 关闭：先问 close gate、再问 canClose()；canClose() 拒绝时，应用安装的 close 问题（setCloseQuestion）可以
+//      把它变成"存/放弃/取消"——问题与对话框都在宿主一侧。拒绝返回 CloseResult（closed() == false），且集合与
+//      current 都不动（宿主可以存了再关）；覆写 canClose() 的类型脏也能关（"问不问用户"是宿主的事，不是框架的）。
 //   ⑤ 关闭的次序与所有权：先出集合、再发事件（事件处理函数走 documents() 看到的是当下的集合）；事件期间对象
 //      **还活着**（能读它的 typeId()/title()）；close() 返回时销毁。当前文档被关 ⇒ current 为空，且
 //      currentChanged(null) **先于** closed —— 宿主在 closed 里挑下一个当前文档，不会被随后那次通知覆盖。
@@ -730,6 +731,20 @@ TEST(DocumentTest, AFileSourceRoundTripsThePathsUtf8Text)
     EXPECT_TRUE(source.scheme == vn::String(u8"file"));
     EXPECT_TRUE(source.address == vn::String(path.u8string()));
     EXPECT_TRUE(vn::appfw::fileSourcePath(source) == path) << "非 ASCII 文件名往返一次仍是同一个路径";
+}
+
+TEST(DocumentTest, ASaveSuggestsTheTitleUnderThePreferredSuffix)
+{
+    const std::vector<vn::String> extensions{ vn::String(u8"rsdev"), vn::String(u8"vdevpkg") };
+
+    // The suffix is REPLACED, not appended: an opened document is titled after its file, so a title that already names
+    // a format must not gain a second one.
+    EXPECT_EQ(vn::appfw::suggestedFileName(vn::String(u8"robot"), extensions).u8string(), std::u8string(u8"robot.rsdev"));
+    EXPECT_EQ(vn::appfw::suggestedFileName(vn::String(u8"robot.vdev"), extensions).u8string(), std::u8string(u8"robot.rsdev"));
+
+    // Nothing to build a suggestion from answers nothing, so a picker starts empty instead of being handed a guess.
+    EXPECT_TRUE(vn::appfw::suggestedFileName({}, extensions).empty());
+    EXPECT_TRUE(vn::appfw::suggestedFileName(vn::String(u8"robot"), {}).empty());
 }
 
 TEST(DocumentTest, AnOpenerForAnUnregisteredTypeIsRefused)

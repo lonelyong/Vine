@@ -76,7 +76,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Boundary**: the type still owns its content, its source, `save()` and `canClose()`. The base imposes NO close
   policy: refusing a dirty close is the product's decision (`C12` of `apps-product-template.md`), and a product that
   has no save yet may keep accepting the close. `adoptContent()` is protected because "content now equals its
-  source" is a fact only the type can establish.
+  source" is a fact only the type can establish. A type that wants the USER's answer does not override `canClose()`:
+  the application installs `DocumentManager::setCloseQuestion()`, which the framework asks only when `canClose()`
+  refused (`appfw-close-and-quit.md` `F8`, `2.14`).
 
 ### 2.5 A type declares what a new one may be told (G1, G4, G6)
 
@@ -108,6 +110,8 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   itself (a suffix hardcoded in the command, then a second copy in the picker). The type owns the format because it
   owns the writer (`G1`), and the host asks it instead of learning a product's extension (`G7`). The dirty flag
   follows the save that actually happened, so a refused save-as never claims to have written anything (`G4`).
+  The NAME a picker starts with is `suggestedFileName(title, saveExtensions())` - one implementation for the two hosts
+  that ask (the shell's save-as command and a product's close question).
 - **Boundary**: asking is the application's business, exactly as it is for `canClose()`: `saveAs()` takes a source
   and never opens a dialog, and `Document` still has no path (`fileSource()` / `fileSourcePath()` are the one
   spelling of "a document that came from this file"). What a type ACCEPTS stays its own rule - this tree's kit
@@ -133,7 +137,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 - **Behaviour**: `Document` has `typeId/title/isDirty/canClose` + `source()` / `save()`; `DocumentManager` has `create`/`open`/`close`/`current`, `findByTitleOrTypeId()` (title first, returning every match) and the three events.
 - **Constraints** (C1): `create` does not touch `current`; `setCurrent` accepts only a document this manager owns; no event when the value does not change.
-- **Requirements** (R1): `close(doc)` asks the close gate and then `canClose()`; a refusal returns its `CloseResult` and leaves the set and `current` alone (the gate is the application's composition, see `appfw-close-and-quit.md` `F1`).
+- **Requirements** (R1): `close(doc)` asks the close gate, then `canClose()`, then - only when that refused - the
+  application's close question; a refusal returns its `CloseResult` and leaves the set and `current` alone (the gate
+  and the question are the application's composition, see `appfw-close-and-quit.md` `F1`, `F8`).
 - **Acceptance** (T1): `tests/test_appfw/DocumentTest.cpp`.
 - **Caveat** (N1): a closing document leaves the set before the event fires; the object is still alive during the event; `currentChanged(null)` comes before `closed`.
 
@@ -229,6 +235,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `Document` | `typeId/title/isDirty/canClose` + `source()` / `save()` / `saveAs()` / `saveExtensions()` | pure data + lifetime; the base refuses both save verbs |
+| `suggestedFileName()` | a title + a type's formats -> the name a save-as picker starts with | free function beside `fileSource()` / `fileSourcePath()` (`2.6`) |
 | `fileSource` / `fileSourcePath` | the `file` scheme's one spelling: `{u8"file", <the path's UTF-8 text>}` and the path back | so two products cannot disagree about what a file source holds |
 | `ContentDocument` | `changed` + final `isDirty()` + `commitChange` / `adoptContent` / `markClean` | an editable type's base; save and close stay the type's |
 | `DocumentManager::registerType` | one type per id, with its creation declaration | a duplicate / empty id / empty factory is refused |

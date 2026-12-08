@@ -78,6 +78,18 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
     void registerDocumentSurface(vn::appfw::Application& app);
 
     /**
+     * @brief Installs the product's question asked when a document's own rule refuses its close.
+     *
+     * @details
+     * - The framework asks it only after the close gate reported work still acting on the document and the document's
+     *   own `canClose()` refused, so the order is `appfw-close-and-quit.md` 2.14 and not this product's choice.
+     * - Installed only where `Widgets` exists: a question needs somebody to answer it.
+     *
+     * @param app The host application.
+     */
+    void installCloseQuestion(vn::appfw::Application& app);
+
+    /**
      * @brief Registers the one 3D view for both document type ids.
      *
      * @param app The host application.

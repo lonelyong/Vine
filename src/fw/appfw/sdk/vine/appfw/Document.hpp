@@ -79,6 +79,25 @@ VN_APPFW_API DocumentSource fileSource(const std::filesystem::path& path);
 VN_APPFW_API std::filesystem::path fileSourcePath(const DocumentSource& source);
 
 /**
+ * @brief The name a save-as picker starts with: the document's title carrying the type's preferred suffix.
+ *
+ * @details
+ * - THE THIRD PIECE OF THE FILE-SOURCE VOCABULARY, beside fileSource() and fileSourcePath(): a title is a document's
+ *   name, not a path, and `saveExtensions()` says which formats the type writes, so the suggestion is a fact of those
+ *   two values rather than a decision either caller makes. Two hosts that each build one disagree the moment a title
+ *   carries a suffix (an opened document is titled with its file name) or a type lists more than one format (`G1`).
+ * - It REPLACES the suffix rather than appending one, so a document titled `robot.rsdev` suggests `robot.rsdev` and
+ *   not `robot.rsdev.rsdev`.
+ * - An empty title or an empty extension list suggests nothing (an empty path): a picker then starts empty, which is
+ *   the honest answer - this code cannot invent a name out of nothing.
+ *
+ * @param title      The document's title.
+ * @param extensions The type's save suffixes, most preferred first (see saveExtensions()).
+ * @return The suggested path, or an empty path when there is nothing to build one from.
+ */
+VN_APPFW_API std::filesystem::path suggestedFileName(const String& title, const std::vector<String>& extensions);
+
+/**
  * @brief One open document: its type, its title and its lifecycle - never its presentation.
  *
  * A document is the half of "what the application works on" that does not depend on how it is shown: the
@@ -148,6 +167,11 @@ class VN_APPFW_API Document : public Object {
      * manager reports that by returning false from close() and leaving the document open (and current) for the
      * application to deal with. A type that may close while dirty (it auto-saves, or its changes are disposable)
      * overrides this; a type that wants the user's answer does NOT override it (asking is the application's job).
+     *
+     * A REFUSAL IS WHAT ASKS THE APPLICATION: `DocumentManager::setCloseQuestion()` is the seam the application installs
+     * its question in (save / discard / cancel), asked only when this answer refused, and a "yes" there allows the
+     * close past the refusal it settled. So this answers "may the content be dropped SILENTLY", and the question
+     * answers "the caller has now settled it" - which is why a type states the first and never the second.
      *
      * @return true to let close() drop the document, false to refuse it.
      */

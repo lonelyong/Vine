@@ -1,9 +1,11 @@
 // The close/quit rules that live in the framework:
 //   1. the busy predicate reads the DECLARATION a chain was admitted under, not only the document its dispatch resolved;
 //   2. a refusal comes back with the outcome, and a gate's sentence travels with it;
-//   3. a command closes its own target after its execution, because the execution's own chain is what would refuse it.
+//   3. a command closes its own target after its execution, because the execution's own chain is what would refuse it;
+//   4. the application's close question is asked only after the gate and the document's own rule refused, and its
+//      answer is what turns that refusal into a close.
 //
-// See .ai/design/appfw-close-and-quit.md F1-F3 and .ai/design/appfw-command-manager.md 2.8.
+// See .ai/design/appfw-close-and-quit.md F1-F3, F8 and .ai/design/appfw-command-manager.md 2.8.
 
 #include <gtest/gtest.h>
 
@@ -516,6 +518,174 @@ TEST(DocumentCloseTest, ADocumentVetoCarriesNoFrameworkSentence)
     EXPECT_FALSE(outcome.closed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Document);
     EXPECT_TRUE(outcome.reason().empty()) << "what to say about its own veto is the document type's business";
+}
+
+namespace
+{
+
+/**
+ * @brief A document whose own rule refuses a close: the base rule sees a dirty document and says no.
+ */
+class DirtyDocument : public vn::appfw::Document {
+  public:
+    vn::String typeId() const override
+    {
+        return u8"dirty";
+    }
+
+    vn::String title() const override
+    {
+        return u8"dirty document";
+    }
+
+    bool isDirty() const override
+    {
+        return true;
+    }
+};
+
+vn::appfw::DocumentTypeRegistration dirtyType()
+{
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = u8"dirty";
+    registration.create  = [](const vn::appfw::CommandArguments&) { return new DirtyDocument(); };
+    return registration;
+}
+
+} // namespace
+
+TEST(DocumentCloseTest, ACleanDocumentIsNeverQuestioned)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(probeType()));
+    vn::appfw::Document* document = manager.create(u8"probe");
+    ASSERT_NE(document, nullptr);
+
+    int asked = 0;
+    manager.setCloseQuestion([&asked](vn::appfw::Document&) {
+        ++asked;
+        return true;
+    });
+
+    EXPECT_TRUE(manager.close(document).closed());
+    EXPECT_EQ(asked, 0) << "a document that may close silently has nothing to ask about";
+}
+
+TEST(DocumentCloseTest, TheQuestionAnswersTheDocumentsOwnRefusal)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(dirtyType()));
+    vn::appfw::Document* document = manager.create(u8"dirty");
+    ASSERT_NE(document, nullptr);
+
+    int         asked = 0;
+    vn::String  about;
+    manager.setCloseQuestion([&asked, &about](vn::appfw::Document& asked_about) {
+        ++asked;
+        about = asked_about.title();
+        return true; // the application settled the refusal: it saved the document, or the user discarded it
+    });
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_TRUE(outcome.closed());
+    EXPECT_EQ(asked, 1) << "one close request asks once";
+    EXPECT_EQ(about, vn::String(u8"dirty document")) << "the question is asked about the document that refused";
+    EXPECT_TRUE(outcome.reason().empty()) << "a question's answer carries no sentence";
+}
+
+TEST(DocumentCloseTest, ACancelledQuestionLeavesTheDocumentOpenAndSaysNothing)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(dirtyType()));
+    vn::appfw::Document* document = manager.create(u8"dirty");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(manager.setCurrent(document));
+
+    manager.setCloseQuestion([](vn::appfw::Document&) { return false; });
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question)
+      << "the refusal came from the question, not from the document's own rule";
+    EXPECT_TRUE(outcome.reason().empty()) << "the party that asked for the close answered it; nothing to explain";
+    EXPECT_EQ(manager.documents().size(), 1u) << "a refusal changes nothing";
+    EXPECT_EQ(manager.current(), document) << "and the selection stays what it was";
+}
+
+TEST(DocumentCloseTest, TheGateIsAskedBeforeTheQuestion)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(dirtyType()));
+    vn::appfw::Document* document = manager.create(u8"dirty");
+    ASSERT_NE(document, nullptr);
+
+    int asked = 0;
+    manager.setCloseGate([](const vn::appfw::Document*) { return vn::String(u8"a command is acting on this document"); });
+    manager.setCloseQuestion([&asked](vn::appfw::Document&) {
+        ++asked;
+        return true;
+    });
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate) << "work still acting on the document is answered first";
+    EXPECT_EQ(outcome.reason(), vn::String(u8"a command is acting on this document"));
+    EXPECT_EQ(asked, 0) << "a save asked now would promise content that command may still change";
+}
+
+TEST(DocumentCloseTest, AWorkStartedWhileTheQuestionWasOpenRefusesTheClose)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(dirtyType()));
+    vn::appfw::Document* document = manager.create(u8"dirty");
+    ASSERT_NE(document, nullptr);
+
+    // The question stands for the modal it runs: while the user answers, the event loop is live, so a chain can start
+    // acting on this document. The gate reads that same fact both times, and its SECOND answer is what stops the close
+    // - destroying what the new chain holds is the lifetime defect the gate exists to prevent.
+    bool busy  = false;
+    int  asked = 0;
+    manager.setCloseGate([&busy](const vn::appfw::Document*) {
+        return busy ? vn::String(u8"a command is acting on this document") : vn::String{};
+    });
+    manager.setCloseQuestion([&busy, &asked](vn::appfw::Document&) {
+        ++asked;
+        busy = true; // a chain was dispatched while the dialog was open
+        return true; // and the user's Save answer itself succeeded
+    });
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_FALSE(outcome.closed()) << "the gate's answer from before the question is stale by construction";
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate);
+    EXPECT_EQ(outcome.reason(), vn::String(u8"a command is acting on this document"));
+    EXPECT_EQ(asked, 1) << "the question is asked once; the gate is what is asked again";
+    EXPECT_EQ(manager.documents().size(), 1u) << "a refusal changes nothing";
+}
+
+TEST(DocumentCloseTest, ADocumentClosedWhileTheQuestionWasOpenAnswersNotOpen)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(manager.registerType(dirtyType()));
+    vn::appfw::Document* document = manager.create(u8"dirty");
+    ASSERT_NE(document, nullptr);
+
+    // A close delivered from the question's own event loop: it re-enters the question, answers it, and ends the
+    // document. The outer request is still holding what it resolved before the question, so it must not use it after.
+    int  nested       = 0;
+    bool inner_closed = false;
+    manager.setCloseQuestion([&manager, &nested, &inner_closed, document](vn::appfw::Document&) {
+        if (nested++ == 0) {
+            inner_closed = manager.close(document).closed();
+        }
+        return true;
+    });
+
+    const vn::appfw::CloseResult outcome = manager.close(document);
+    EXPECT_TRUE(inner_closed) << "the nested request closed the document";
+    EXPECT_FALSE(outcome.closed());
+    EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::NotOpen)
+      << "the document this request was asking about is gone; the id stops matching instead of naming a later one";
+    EXPECT_TRUE(manager.documents().empty());
 }
 
 /**

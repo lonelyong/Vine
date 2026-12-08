@@ -30,6 +30,7 @@
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
 #include "TeachingPanel.hpp"
+#include "CloseQuestion.hpp"
 
 namespace robotstudio
 {
@@ -107,6 +108,9 @@ vn::async::Task<void> RobotStudioPlugin::load(vn::appfw::PluginLoadContext* cont
     }
 
     if (app->hasCapability(vn::appfw::HostCapability::Widgets)) {
+        // ONE install for the whole product: the question is the application's answer to a document's close veto, and
+        // only a host with a user interface has somebody to ask (2.7).
+        installCloseQuestion(*app);
         if (app->hasCapability(vn::appfw::HostCapability::Render)) {
             registerView(*app);
         }
@@ -121,6 +125,13 @@ vn::async::Task<void> RobotStudioPlugin::load(vn::appfw::PluginLoadContext* cont
 void RobotStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     static_cast<void>(context);
+    // The installed question names code in this module: an unloaded plugin must leave nothing behind that the manager
+    // could still call (the manager outlives the plugin).
+    if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+        if (auto* documents = app->documentManager(); documents != nullptr) {
+            documents->setCloseQuestion({});
+        }
+    }
     if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
         removeRobotStudioBackstage(*window, backstage_);
     }
@@ -145,6 +156,16 @@ void RobotStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     // exactly what load() installs.
     installRobotStudioDocumentTypes(*documents);
     installRobotStudioOpeners(*documents);
+}
+
+void RobotStudioPlugin::installCloseQuestion(vn::appfw::Application& app)
+{
+    auto* documents = app.documentManager();
+    if (documents == nullptr) {
+        return;
+    }
+    // A plain function, not a closure: it captures nothing, so nothing can be left pointing at state that is gone.
+    documents->setCloseQuestion(&askToKeepChanges);
 }
 
 void RobotStudioPlugin::registerView(vn::appfw::Application& app)
