@@ -104,6 +104,10 @@
         <translation>抗锯齿</translation>
     </message>
     <message>
+        <source>Render</source>
+        <translation>渲染</translation>
+    </message>
+    <message>
         <source>Display</source>
         <translation>显示</translation>
     </message>
@@ -330,10 +334,6 @@
     <message>
         <source>User I/O is not ready</source>
         <translation>用户 I/O 未就绪</translation>
-    </message>
-    <message>
-        <source>View</source>
-        <translation>视图</translation>
     </message>
     <message>
         <source>Vine help</source>

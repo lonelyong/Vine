@@ -193,7 +193,7 @@ the headless `convert` chain - run the same operations.**
   rather than a file operation (`meshstudio-reload.md` 2.6). A button that CHOOSES a file is a file operation, which
   is what the Backstage is for (`.ai/design/appfw-backstage.md` roles `Open`/`Export`). Nothing about the camera is
   here: "turntable or trackball" is an application PREFERENCE (`graphics-navigation.md` 2.13) that the shell states
-  on the View page, so a product with a 3D area contributes no camera control (`appfw-app-hosts.md` 2.17).
+  in the configuration window, so a product with a 3D area contributes no camera control (`appfw-app-hosts.md` 2.17).
 - **Boundary**: the plugin declares `app_shell` as a dependency, so the shell's tabs and Backstage exist before the
   product contributes to them; a host without a main window (the console) builds neither and reaches the same
   commands through `CommandManager`. A host whose shell builds no Backstage gets no pages (the installer returns

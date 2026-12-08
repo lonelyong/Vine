@@ -88,7 +88,8 @@ guifw::RibbonTab* installRobotTab(guifw::MainWindow& window, std::span<guifw::Do
     auto* view_tab = new guifw::RibbonTab();
     view_tab->setId(u8"vine.tab.view");
     view_tab->setRole(guifw::RibbonTabRole::View);
-    view_tab->setTitle(u8"View");
+    // The shell's page is the RENDER page: the title is what tells the two apart (2.39).
+    view_tab->setTitle(u8"Render");
     bar->addTab(view_tab);
 
     // No panels by default: this file is about the commands, and a panel toggle names a dock rather than a command.
@@ -258,12 +259,17 @@ TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
 
     auto* tab = installRobotTab(*wnd, panels);
     ASSERT_NE(tab, nullptr);
-    auto* view_page = wnd->ribbonBar()->findTab(u8"vine.tab.view");
-    ASSERT_NE(view_page, nullptr);
+    auto* view_page = wnd->ribbonBar()->findTab(u8"robotstudio.tab.view");
+    ASSERT_NE(view_page, nullptr) << "the window's own page is the product's (2.39)";
+    EXPECT_EQ(view_page->role(), guifw::RibbonTabRole::View);
+    EXPECT_EQ(view_page->title(), vn::appfw::translate("robotstudio", "View"));
+
     auto* group = view_page->findGroup(u8"robotstudio.panels");
-    ASSERT_NE(group, nullptr) << "the panels group is the way back from hidden (2.26), on the page that owns what you see";
+    ASSERT_NE(group, nullptr) << "the panels group is the way back from hidden (2.26)";
     EXPECT_EQ(tab->findGroup(u8"robotstudio.panels"), nullptr)
-      << "the editing tab carries no view concern (2.39)";
+      << "the editing tab carries no view concern (2.32)";
+    EXPECT_EQ(wnd->ribbonBar()->findTab(u8"vine.tab.view")->findGroup(u8"robotstudio.panels"), nullptr)
+      << "the shell's page of that name renders; it carries no product dock (2.39)";
 
     const QList<QToolButton*> buttons = buttonsOf(*group);
     ASSERT_EQ(buttons.size(), 2);
@@ -272,7 +278,7 @@ TEST(RobotStudioRibbonTest, EveryPanelToggleCarriesItsPanelsPicture)
     }
 }
 
-TEST(RobotStudioRibbonTest, AHostWithoutAViewPageGetsOneFromTheProduct)
+TEST(RobotStudioRibbonTest, TheProductStatesItsOwnViewPageAfterTheEditingTab)
 {
     auto  wnd   = std::make_unique<guifw::MainWindow>();
     auto* docks = wnd->dockPanelManager();
@@ -285,15 +291,15 @@ TEST(RobotStudioRibbonTest, AHostWithoutAViewPageGetsOneFromTheProduct)
     ASSERT_NE(nullptr, structure);
     panels.push_back(structure);
 
-    // No `vine.tab.view` exists: the product states the page itself, and it is the window's only View page - so the
-    // toggles have a home in either configuration (2.39).
-    ASSERT_EQ(wnd->ribbonBar()->findTab(u8"vine.tab.view"), nullptr);
     auto toggles = robotstudio::installRobotStudioRibbon(*wnd, vn::appfw::CommandPolicy{}, panels);
     ASSERT_NE(nullptr, toggles.get());
 
+    // The page is the product's own, whatever the host built: the shell's `vine.tab.view` is the render page, and a
+    // window never states one name twice (2.39).
     auto* view_page = wnd->ribbonBar()->findTab(u8"robotstudio.tab.view");
-    ASSERT_NE(view_page, nullptr) << "the product states the page its toggles need";
+    ASSERT_NE(view_page, nullptr);
     EXPECT_EQ(view_page->role(), guifw::RibbonTabRole::View);
+    EXPECT_EQ(view_page->title(), vn::appfw::translate("robotstudio", "View"));
     ASSERT_NE(view_page->findGroup(u8"robotstudio.panels"), nullptr);
 }
 

@@ -165,7 +165,7 @@ lifetime calls `setMode()` on that manipulator - an explicit act, not a second s
 preference change still reaches it, because the preference is the owner. The value is atomic (a loader may build a
 view while the window's thread picks a mode); the signal and the reaction to it stay on the main thread.
 WHERE IT IS STATED: the configuration window (`General / Behavior`), not the ribbon - a picker control was built and
-removed again because a preference is not a ribbon state and the View page keeps only commands (D8).
+removed again because a preference is not a ribbon state and the shell's render page keeps only commands (D8).
 
 ## 3. Features
 

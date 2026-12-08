@@ -61,33 +61,8 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
         },
         policy);
 
-    // THE PANELS GROUP IS THE WAY BACK FROM HIDDEN: every product panel starts collapsed (2.26), so one surface has to
-    // name every panel the product docks. That surface is the shell's View page and not this tab: what a toggle answers
-    // is what you SEE, which is the page's subject (Pipeline / Features / Navigation), while this tab edits the open
-    // document (2.32, 2.39). `addGroup()` falls back to the end of the page when the anchor group is absent, so a host
-    // with fewer display groups needs no branch here.
-    std::unique_ptr<vn::appfw::gui::DockPanelToggles> toggles;
-    if (!panels.empty()) {
-        auto* panels_group = new vn::appfw::gui::RibbonGroup();
-        panels_group->setId(u8"robotstudio.panels");
-        panels_group->setTitle(vn::appfw::translate("robotstudio", "Panels"));
-        toggles = std::make_unique<vn::appfw::gui::DockPanelToggles>(*panels_group, panels);
-
-        if (vn::appfw::gui::RibbonTab* const view_page = bar->findTab(u8"vine.tab.view"); view_page != nullptr) {
-            view_page->addGroup(panels_group, vn::appfw::gui::RibbonPlacement::after(u8"view.features"));
-        }
-        else {
-            // A host that built no display page still owes the user one place to ask for a panel, so the product states
-            // that page itself - and in that configuration it is the window's only View page.
-            auto view_tab = std::make_unique<vn::appfw::gui::RibbonTab>();
-            view_tab->setId(u8"robotstudio.tab.view");
-            view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
-            view_tab->setTitle(vn::appfw::translate("robotstudio", "View"));
-            view_tab->addGroup(panels_group);
-            bar->addTab(view_tab.release());
-        }
-    }
-
+    // THE EDITING TAB: what can be done to an open document, and nothing else. Which docks are open is the window's
+    // arrangement rather than an edit, so the toggles get a page of their own below (`2.32`, `2.39`).
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();
     tab->setId(u8"robotstudio.tab.robot");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
@@ -101,12 +76,28 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
     if (object_group != nullptr) {
         tab->addGroup(object_group);
     }
-    if (tab->numGroups() == 0) {
-        // Nothing left to edit; the View page may still carry the toggles, so the caller keeps them.
-        return toggles;
+    if (tab->numGroups() > 0) {
+        bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.view"));
     }
 
-    bar->addTab(tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.view"));
+    // THE WINDOW'S OWN PAGE IS THE PRODUCT'S: the shell's page of that name holds the render pipeline and the shading
+    // modes, so the toggles get a page of their own, after the editing tab. Every product panel starts collapsed
+    // (`2.26`), so this page is the one place a panel is asked for.
+    std::unique_ptr<vn::appfw::gui::DockPanelToggles> toggles;
+    if (!panels.empty()) {
+        auto* panels_group = new vn::appfw::gui::RibbonGroup();
+        panels_group->setId(u8"robotstudio.panels");
+        panels_group->setTitle(vn::appfw::translate("robotstudio", "Panels"));
+        toggles = std::make_unique<vn::appfw::gui::DockPanelToggles>(*panels_group, panels);
+
+        auto view_tab = std::make_unique<vn::appfw::gui::RibbonTab>();
+        view_tab->setId(u8"robotstudio.tab.view");
+        view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
+        view_tab->setTitle(vn::appfw::translate("robotstudio", "View"));
+        view_tab->addGroup(panels_group);
+        // A missing editing tab falls back to the end of the bar's non-terminal block, so one call covers both cases.
+        bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"robotstudio.tab.robot"));
+    }
 
     return toggles;
 }

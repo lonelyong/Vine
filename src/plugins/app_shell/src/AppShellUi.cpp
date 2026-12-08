@@ -62,13 +62,11 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
 {
     auto* bar = wnd->ribbonBar();
 
-    // THE VIEW PAGE IS BOTH HALVES OF LOOKING AT A PICTURE: how it is drawn (the `Pipeline` and `Features` groups
-    // below) and where the camera is (the navigation metaphor a product contributes beside them - meshstudio's
-    // `Navigation` group). That is why the page is titled View and not Render: a shading mode changes the pixels, a
-    // camera metaphor changes only the viewpoint, and the editors that have a ribbon keep the two on one page
-    // (AutoCAD's View tab holds Navigate beside Visual Styles; Blender puts its navigation gizmo in the 3D Viewport
-    // header, next to the shading modes). The id and role `vine.tab.view` / RibbonTabRole::View always named this
-    // page; the title now says the same word.
+    // THE RENDER PAGE: how the picture is made - the `Pipeline` and `Features` groups below. It is titled Render and
+    // not View because the page holds rendering only: the camera metaphor it once carried was withdrawn
+    // (`graphics-navigation.md` D8 - a preference is not a ribbon state), and the window's own arrangement (which docks
+    // are open) is a PRODUCT's View page, so the two pages do not share a name. The id and role `vine.tab.view` /
+    // RibbonTabRole::View stay: they name the page's place in the bar, which other products anchor to.
     //
     // A shading mode is a base capability of any presentation with a 3D area (gui::View3D), not a document type's
     // feature: the commands live in this shared plugin, and a target without an area refuses at dispatch (with no
@@ -122,7 +120,7 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
         auto* view_tab = new vn::appfw::gui::RibbonTab();
         view_tab->setId(u8"vine.tab.view");
         view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
-        view_tab->setTitle(vn::appfw::translate("app_shell", "View"));
+        view_tab->setTitle(vn::appfw::translate("app_shell", "Render"));
         if (pipeline_group != nullptr) {
             view_tab->addGroup(pipeline_group);
         }
