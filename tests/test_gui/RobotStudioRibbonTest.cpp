@@ -44,6 +44,7 @@
 #include "SceneRenderView.hpp"
 #include "TeachingPanel.hpp"
 #include "WorkcellDocument.hpp"
+#include "commands/AddCoordinateCommand.hpp"
 #include "commands/AddDeviceCommand.hpp"
 #include "commands/AddLinkCommand.hpp"
 #include "commands/AddRigidObjectCommand.hpp"
@@ -119,7 +120,7 @@ TEST(RobotStudioRibbonTest, EveryButtonOnTheEditTabCarriesAnIcon)
               << "the button '" << button->text().toStdString() << "' states no icon (3.20)";
         }
     }
-    EXPECT_EQ(buttons, 4) << "Reload, Add link and the scene's two imports";
+    EXPECT_EQ(buttons, 5) << "Reload, Add link and the scene's three creations";
 }
 
 TEST(RobotStudioRibbonTest, TheObjectGroupIsWhereTheSceneIsAssembled)
@@ -128,12 +129,13 @@ TEST(RobotStudioRibbonTest, TheObjectGroupIsWhereTheSceneIsAssembled)
     auto* tab = installRobotTab(*wnd);
     ASSERT_NE(tab, nullptr);
 
-    // A device and a rigid object are the two things a workcell is assembled from, so both imports sit in one group
-    // rather than one being reachable only from the tree's menu (`2.38`).
+    // A device and a rigid object are the bodies a workcell is assembled from, and a coordinate is a pose the scene
+    // states on purpose; all three sit in one group rather than one being reachable only from the tree's menu (`2.38`).
     auto* object_group = tab->findGroup(u8"robotstudio.object");
     ASSERT_NE(object_group, nullptr);
     EXPECT_NE(nullptr, buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import device")));
     EXPECT_NE(nullptr, buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Import rigid object")));
+    EXPECT_NE(nullptr, buttonNamed(*object_group, vn::appfw::translate("robotstudio", "Add coordinate")));
 }
 
 TEST(RobotStudioRibbonTest, CreatesAndSavesNothingOnTheRibbon)
@@ -182,12 +184,13 @@ TEST(RobotStudioRibbonTest, ATypeBoundGroupIsHiddenUnlessItsOwnDocumentIsOpen)
 
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    for (const char8_t* name : { u8"add_link", u8"add_device", u8"add_rigid_object", u8"reload_document" }) {
+    for (const char8_t* name : { u8"add_link", u8"add_device", u8"add_rigid_object", u8"add_coordinate", u8"reload_document" }) {
         static_cast<void>(commands->unregisterCommand(vn::String(name)));
     }
     ASSERT_TRUE(commands->registerCommand<robotstudio::AddLinkCommand>(vn::String(u8"add_link")));
     ASSERT_TRUE(commands->registerCommand<robotstudio::AddDeviceCommand>(vn::String(u8"add_device")));
     ASSERT_TRUE(commands->registerCommand<robotstudio::AddRigidObjectCommand>(vn::String(u8"add_rigid_object")));
+    ASSERT_TRUE(commands->registerCommand<robotstudio::AddCoordinateCommand>(vn::String(u8"add_coordinate")));
     ASSERT_TRUE(
       commands->registerCommand<robotstudio::ReloadRoboticsDocumentCommand>(vn::String(u8"reload_document")));
 

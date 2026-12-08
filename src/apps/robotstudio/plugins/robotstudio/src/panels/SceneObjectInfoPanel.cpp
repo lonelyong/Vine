@@ -62,6 +62,8 @@ vn::String SceneObjectInfoPanel::captionOf(Field field)
             return vn::appfw::translate(u8"robotstudio", u8"Devices");
         case Field::RigidObjects:
             return vn::appfw::translate(u8"robotstudio", u8"Rigid objects");
+        case Field::Coordinates:
+            return vn::appfw::translate(u8"robotstudio", u8"Coordinates");
         case Field::Frames:
             return vn::appfw::translate(u8"robotstudio", u8"Frames");
         case Field::Name:
@@ -125,23 +127,31 @@ void SceneObjectInfoPanel::rebuild()
     setField(Field::Title, productText(document->title()));
     setField(Field::Objects, source.objects.size());
 
-    std::size_t devices = 0;
-    std::size_t rigid   = 0;
-    std::size_t frames  = source.root != nullptr ? 1 : 0; // the root frame is part of the document, not of an object
+    std::size_t devices     = 0;
+    std::size_t rigid       = 0;
+    std::size_t coordinates = 0;
+    std::size_t frames      = source.root != nullptr ? 1 : 0; // the root frame is part of the document, not of an object
     for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
         if (object == nullptr) {
             continue;
         }
-        if (object->kind() == vn::robotics::workcell::SceneObjectKind::Device) {
-            ++devices;
-        }
-        else {
-            ++rigid;
+        // One row per kind: a count that lumps two kinds together states a number no surface can explain (`G1`).
+        switch (object->kind()) {
+            case vn::robotics::workcell::SceneObjectKind::Device:
+                ++devices;
+                break;
+            case vn::robotics::workcell::SceneObjectKind::RigidObject:
+                ++rigid;
+                break;
+            case vn::robotics::workcell::SceneObjectKind::Coordinate:
+                ++coordinates;
+                break;
         }
         frames += object->frames().size();
     }
     setField(Field::Devices, devices);
     setField(Field::RigidObjects, rigid);
+    setField(Field::Coordinates, coordinates);
     setField(Field::Frames, frames);
 
     // The selection block: the object the picture selected, never a stale copy of it.
@@ -150,6 +160,13 @@ void SceneObjectInfoPanel::rebuild()
         return;
     }
     setField(Field::Name, productText(object->name()));
+
+    // A coordinate has no body to count: its own kind is the whole answer, so no Visuals/Collisions row is invented
+    // for it (`G4`).
+    if (object->kind() == vn::robotics::workcell::SceneObjectKind::Coordinate) {
+        setField(Field::Kind, productText(vn::appfw::translate(u8"robotstudio", u8"Coordinate")));
+        return;
+    }
 
     if (const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object)) {
         const kit::DeviceSummary summary = kit::deviceSummary(*device);

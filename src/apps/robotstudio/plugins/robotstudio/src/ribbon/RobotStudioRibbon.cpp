@@ -52,9 +52,10 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
         },
         policy);
 
-    // The scene's two imports: importing into an ALREADY OPEN document is an edit of it, so these are ribbon entries and
-    // not Backstage pages (`2.32`) - a device and a rigid object are the two things a workcell is assembled from
-    // (`2.38`). The buttons open the declarations' own forms, so the panel carries no field of its own (`C8`).
+    // The scene's three creations: importing into an ALREADY OPEN document is an edit of it, so these are ribbon
+    // entries and not Backstage pages (`2.32`) - a device and a rigid object are the bodies a workcell is assembled
+    // from, and a coordinate is a pose the cell states on purpose, with no body standing in for it (`2.38`, `2.19`).
+    // The buttons open the declarations' own forms, so the panel carries no field of its own (`C8`).
     auto* object_group = vn::appfw::gui::buildCommandGroup(
         u8"robotstudio.object",
         vn::appfw::translate("robotstudio", "Object"),
@@ -63,6 +64,8 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
               u8"add_device" },
             { vn::appfw::translate("robotstudio", "Import rigid object"), u8":/robotstudio/icons/import_object.svg",
               u8"add_rigid_object" },
+            { vn::appfw::translate("robotstudio", "Add coordinate"), u8":/robotstudio/icons/coordinate.svg",
+              u8"add_coordinate" },
         },
         policy);
 

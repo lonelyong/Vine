@@ -90,6 +90,7 @@ class SceneObjectInfoPanel final : public PanelBase {
         Objects,
         Devices,
         RigidObjects,
+        Coordinates,
         Frames,
         Name,
         Kind,

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <vine/robotics/workcell/Collision.hpp>
+#include <vine/robotics/workcell/Coordinate.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 
 #include "GeometryBuild.hpp"
@@ -72,6 +73,22 @@ EditResult addDevice(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn:
     const vn::String name = device->name();
     if (cell.addObject(std::move(device), parent) == nullptr) {
         return { false, false, vn::String(u8"a device named '") + name +
+                               vn::String(u8"' could not be added (its name is taken or the mount frame is invalid)") };
+    }
+    return { true, true, {} };
+}
+
+EditResult addCoordinate(vn::robotics::workcell::Workcell& cell, const vn::String& name,
+                         vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+{
+    // A coordinate's name is its whole identity, and the workcell would accept an unnamed object: refusing here is what
+    // keeps a scene free of an object that cannot be selected, saved or created again.
+    if (name.empty()) {
+        return { false, false, vn::String(u8"a coordinate needs a name") };
+    }
+
+    if (cell.addObject(std::make_unique<vn::robotics::workcell::Coordinate>(name), parent) == nullptr) {
+        return { false, false, vn::String(u8"a coordinate named '") + name +
                                vn::String(u8"' could not be added (its name is taken or the mount frame is invalid)") };
     }
     return { true, true, {} };

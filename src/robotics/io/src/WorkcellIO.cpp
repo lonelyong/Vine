@@ -12,6 +12,7 @@
 #include <vine/io/ZipArchive.hpp>
 #include <vine/robotics/io/DeviceIO.hpp>
 #include <vine/robotics/io/robot_io_global.hpp>
+#include <vine/robotics/workcell/Coordinate.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
 
@@ -163,13 +164,21 @@ void WorkcellIO::exportObject(ExportContext& ctx, const workcell::SceneObject& o
     auto xe_obj = xe_parent->GetDocument()->NewElement("obj");
     xe_obj->SetAttribute("name", toCStr(obj.name()));
 
-    if (obj.kind() == workcell::SceneObjectKind::Device) {
-        xe_obj->SetAttribute("type", "device");
-        exportDevice(ctx, static_cast<const workcell::Device&>(obj), xe_obj);
-    }
-    else {
-        xe_obj->SetAttribute("type", "rigid_object");
-        exportRigidObject(ctx, static_cast<const workcell::RigidObject&>(obj), xe_obj);
+    // THE KIND STATES THE TYPE, and every branch casts to the class that kind names: a kind added beside these two needs
+    // its branch here too, or the writer would name it with another kind's body. A coordinate HAS no body - its name
+    // and the <origin> written below are the whole object.
+    switch (obj.kind()) {
+        case workcell::SceneObjectKind::Device:
+            xe_obj->SetAttribute("type", "device");
+            exportDevice(ctx, static_cast<const workcell::Device&>(obj), xe_obj);
+            break;
+        case workcell::SceneObjectKind::RigidObject:
+            xe_obj->SetAttribute("type", "rigid_object");
+            exportRigidObject(ctx, static_cast<const workcell::RigidObject&>(obj), xe_obj);
+            break;
+        case workcell::SceneObjectKind::Coordinate:
+            xe_obj->SetAttribute("type", "coordinate");
+            break;
     }
 
     exportPose(ctx, obj.baseFrame()->fixedTransform(), xe_obj);
@@ -276,6 +285,11 @@ void WorkcellIO::parseObject(ParseContext& ctx, raw_ptr<workcell::SceneObject> p
         auto rigid = std::make_unique<workcell::RigidObject>(name);
         parseRigidObject(ctx, *rigid, xe);
         object = std::move(rigid);
+    }
+    else if (type == u8"coordinate") {
+        // A coordinate states nothing but its name and its pose; the pose and the mount are read by
+        // parseObjectCommon()/the parent resolution below, like every other object's.
+        object = std::make_unique<workcell::Coordinate>(name);
     }
     else {
         throw std::runtime_error("WorkcellIO::parseObject, unknown object type: " + type.as_std_str());

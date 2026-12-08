@@ -43,12 +43,14 @@ struct ROBOTSTUDIO_KIT_API DeviceSummary {
  * @brief What a properties panel shows for one workcell.
  */
 struct ROBOTSTUDIO_KIT_API SceneSummary {
-    /// Scene objects (devices and rigid objects).
+    /// Scene objects (devices, rigid objects and coordinates).
     std::size_t object_count{ 0 };
     /// Objects whose kind is `Device`.
     std::size_t device_count{ 0 };
     /// Objects whose kind is `RigidObject`.
     std::size_t rigid_count{ 0 };
+    /// Objects whose kind is `Coordinate`: a reference frame with no body.
+    std::size_t coordinate_count{ 0 };
     /// Every frame in the workcell, the world frame included.
     std::size_t frame_count{ 0 };
 };

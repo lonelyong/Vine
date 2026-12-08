@@ -78,6 +78,26 @@ ROBOTSTUDIO_KIT_API EditResult addDevice(vn::robotics::workcell::Workcell& cell,
                                          vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
 
 /**
+ * @brief Adds one coordinate (reference frame) to a workcell at a mount frame.
+ *
+ * @details
+ * - A COORDINATE IS ITS NAME AND ITS POSE: it carries no body and no attributes, so the scene can hold a pose that
+ *   matters without geometry standing in for it (`G1`, `G8`). Its frame joins the frame tree like any other object's, so
+ *   a document installs it through its STRUCTURE edit (`2.19`).
+ * - An EMPTY NAME is refused here, not by the workcell: the workcell accepts an unnamed object, but a coordinate's name
+ *   is its whole identity - an unnamed one cannot be selected, written to a package or created again.
+ * - A name the scene already uses, an object owned by another workcell and a mount frame that belongs elsewhere or
+ *   would close a cycle are refused with the same sentence `Workcell::addObject()` answers (`G4`).
+ *
+ * @param cell   The workcell to edit.
+ * @param name   The coordinate's name; must not be empty, and must be unused in @p cell.
+ * @param parent The mount frame, or null for the world frame.
+ * @return `changed == true` when the coordinate was added, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult addCoordinate(vn::robotics::workcell::Workcell& cell, const vn::String& name,
+                                             vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
+
+/**
  * @brief One rigid object read from a mesh file.
  *
  * @details

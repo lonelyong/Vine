@@ -23,7 +23,8 @@ panel shows - `Document` / `Device` / `Scene` - because a group names its entrie
 the product its close question - a dirty document asks save / discard / cancel through the application's seam, after
 the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`); batch 45 asked the
 same question at QUIT - the window's close gate runs work first, then every unsaved document, then work again
-(`2.7`, `F28`, `F29`, `C37`, `T52`); batch 49 gives every picture its frame-rate readout (`F4`, `T53`))
+(`2.7`, `F28`, `F29`, `C37`, `T52`); batch 49 gives every picture its frame-rate readout (`F4`, `T53`); batch 50
+added the scene's third object kind, a coordinate (`2.42`, `F30`, `T54`))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -118,6 +119,7 @@ flowchart LR
 - **What**: `robotstudio::Kit` (`kit/sdk/robotstudio/kit/`, implementation in `kit/src/`) holds:
   - reading and saving rules with a reason (`DeviceRead`, `WorkcellRead`, `readDeviceFile`, `readWorkcellFile`, `saveDeviceFile`, `saveWorkcellFile`) and the supported-extension lists the file parameters use;
   - scene-edit compositions: `addRigidObject`, `addRigidObjectFromFile`, `removeObject`, `renameObject`, `mountObject`, `applyHome`, `applyQ`, each answering an `EditResult {ok, changed, reason}`;
+  - the scene's third kind of object: `addCoordinate(cell, name, parent)` creates a coordinate - a reference frame the cell states on purpose, with no body and no attributes - and refuses an empty name, a taken one and a mount frame of another workcell (`2.42`);
   - creation: `deviceKinds()` / `findDeviceKind()` / `DeviceKindInfo` (the closed kind table a new device states its kind from) and `kBaseLinkName`;
   - definition edits: `addLink`, `renameLink`, `removeLink`, `setLinkParent`, `setJoint`, and the read side `jointSpec`; each edit answers a complete `DefinitionEdit {definition, changed, reason}` and never mutates the live definition (`2.16`, `2.18`);
   - read-only summaries the panels display (`deviceSummary`, `sceneSummary`).
@@ -162,7 +164,7 @@ flowchart LR
 
 ### 2.12 Commands are the vocabulary; surfaces bind names (G4, G12)
 
-- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Edit tab's Document group binds `reload_document` only, and the product offers the write on its Backstage Save page (`2.32`, `2.40`), because only its own document types declare a save format.
+- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `add_coordinate` (a name plus an optional parent: a reference frame with no body, `2.42`), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Edit tab's Document group binds `reload_document` only, and the product offers the write on its Backstage Save page (`2.32`, `2.40`), because only its own document types declare a save format.
 - **Why**: a command name is the identity a ribbon button, a Backstage item and a future script all read; a product-owned "save" would be a second policy over `Document::save()` (`G1`).
 - **Boundary**: no per-command dialog; the declared parameter set is the only form (template 2.11, `appfw-command-arguments.md`). A command that needs a selection declares `needs_view` and answers `NotApplicable` in a host without one. A NEW document starts through `DocumentManager::create`, never through an `open` payload (`2.23`, `2.24`).
 
@@ -547,14 +549,14 @@ flowchart LR
   dimensions). A kind whose dimensions the table does not state is never "provably the same", so stating a mesh always
   installs.
 
-### 2.38 A workcell is assembled from two kinds of object, and a device joins it as an instance (G1, G12, G14)
+### 2.38 A workcell is assembled from three kinds of object, and a device joins it as an instance (G1, G12, G14)
 
 - **What**: `kit::addDevice(cell, device, parent)` places a device definition read from its package into a workcell,
   through the same `Workcell::addObject()` rule a rigid object uses; `add_device` is the command (`input` = the device
   package, `parent` = the mount object, empty = the world frame), declared for the scene type, `LongRunning` because
   the read is I/O, and installed through `WorkcellDocument::applyStructureEdit()` so the state is re-set on the world
-  frame. The Edit tab gains an `Object` group with `Import device` and `Import rigid object`, and the structure tree's
-  menu gains `Import device…` beside `Import rigid object…`.
+  frame. The Edit tab's `Object` group carries the scene's three creations - `Import device`, `Import rigid object` and
+  `Add coordinate` (`2.42`) - and the structure tree's menu gains `Import device…` beside `Import rigid object…`.
 - **Why**: a scene could import parts but not the robots it exists to assemble - nothing placed a device definition into
   a workcell, so a cell could only be built by opening a package that already carried one. A device IS a `SceneObject`,
   so the answer is the part imports' own answer (`G1`): read, then install through the one structure edit; the new
@@ -631,6 +633,31 @@ flowchart LR
   user who looks for `add_link` with no device open finds it in `show_commands`, where the refusal is stated - the
   palette is the complete catalogue (`2.32`).
 
+### 2.42 A coordinate is a kind of scene object, not a rigid object with an empty body (G1, G8, G12, G13)
+
+- **What**: `vn::robotics::workcell::Coordinate` derives from `SceneObject` and adds exactly one thing - `kind()`
+  answers `SceneObjectKind::Coordinate` (`SceneObjectKind` now names `Device` / `RigidObject` / `Coordinate`). It owns
+  no body, no joints and no attributes: its name and its base frame's pose ARE the object, and mounting, renaming,
+  removing, the parent/child tree and the workcell's unique-name and cycle rules come from `SceneObject` unchanged.
+  `kit::addCoordinate(cell, name, parent)` is the edit (an empty name, a taken name and a foreign mount frame each
+  answer a sentence) and `add_coordinate` is the command; the Edit tab's `Object` group and the structure tree's menu
+  both offer it.
+- **Why a class and not a flag on a rigid object**: a rigid object is an `IRigidBody` whose two geometry lists are the
+  point of it, and an empty `visuals()` / `collisions()` is a valid STATE of that class, not a second kind of thing -
+  a reader could never tell "a part that has no geometry yet" from "a reference frame", and every surface that lists
+  bodies would have to special-case the empty one (`G1`). A coordinate is the one scene object whose subject is the
+  frame itself, and `G13` places it on the geometry side of the model, which is where a frame lives.
+- **Why it earns its existence**: a cell needs poses that matter - a pedestal, a tool position, a measuring point - and
+  without this kind the only way to state one is to attach geometry that does not exist, which then leaks into counts,
+  picks and the properties panel (`G8` is about ignoring imagined consumers, not about refusing a fact of the domain).
+- **Boundary**: the format writes `<obj type="coordinate">` with the shared `<origin>` and `parent_frame` and no body,
+  so a coordinate already in a saved package round-trips (`robotics-io-design.md` 2.2); `WorkcellIO::exportObject()`
+  switches on `kind()` and casts per branch, so a fourth kind cannot be written with a third kind's body. The name is
+  REQUIRED (a coordinate has no other identity) while the workcell itself accepts an unnamed object - the kit is what
+  states that rule, in the same place it states every other scene refusal (`2.19`). Nothing is drawn for a coordinate:
+  the scene walk still gives it a node (so the nesting and a future frame gizmo have one place to hang from), its box is
+  empty and a pick cannot hit it - that is the honest consequence of a body-less object (`N21`).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -644,7 +671,7 @@ flowchart LR
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, an Edit tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `add_coordinate` / `rename_object` / `mount_object` / `remove_object`, an Edit tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
@@ -666,6 +693,7 @@ flowchart LR
 | F27 | A device joins a scene as an instance | `add_device` reads a device package on a worker and installs it through the structure edit, so the cell owns one more object and the state is re-set on the world frame; a taken name is refused with a sentence naming the device. The Edit tab's `Object` group and the structure tree's menu both offer `Import device` beside `Import rigid object` | landed |
 | F28 | A dirty close asks | The product installs the close question: a document the base rule refuses to close silently asks save / discard / cancel in the product's words, and a document with no source saves through a save-as in its own format | landed |
 | F29 | A quit asks too | The window's close gate asks in the close's order - work acting on an open document first, then every unsaved document, then work again - so closing the window cannot discard content or steal work a command still uses | landed |
+| F30 | A coordinate is a scene object with no body | `Coordinate` derives from `SceneObject` and answers `SceneObjectKind::Coordinate`; `add_coordinate` (name required, parent optional) creates one through `kit::addCoordinate` and the structure edit, the tree lists it with its own kind word, and the properties panel counts it beside the rigid objects (`2.42`) | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -725,7 +753,7 @@ flowchart LR
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
-- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.edit` (title `Edit`, 编辑) placed after `vine.tab.render` with groups `Document` (`reload_document`), `Link` (`add_link`) and `Object` (`add_device`, `add_rigid_object`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`, and a Save page (role `Save`, provider `robotstudio`) with two entries binding the shell's `save_document` and `save_document_as` - the commands are the shell's, the promise that this document can be written is the product's (`2.32`). Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command refused for a fact the open document can outlive stays on the tab and is disabled, its tooltip carrying the framework's sentence; a refusal the document can never satisfy takes its group off the page (`2.41`, `T40`, `T50`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
+- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.edit` (title `Edit`, 编辑) placed after `vine.tab.render` with groups `Document` (`reload_document`), `Link` (`add_link`) and `Object` (`add_device`, `add_rigid_object`, `add_coordinate`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`, and a Save page (role `Save`, provider `robotstudio`) with two entries binding the shell's `save_document` and `save_document_as` - the commands are the shell's, the promise that this document can be written is the product's (`2.32`). Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command refused for a fact the open document can outlive stays on the tab and is disabled, its tooltip carrying the framework's sentence; a refusal the document can never satisfy takes its group off the page (`2.41`, `T40`, `T50`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
 - **Constraints**: `C8`, `C14`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T11`.
@@ -799,7 +827,7 @@ flowchart LR
 
 ### 3.17 F16 Scene object edit surface
 
-- **Behaviour**: the structure panel's context menu on an object row dispatches `rename_object…`, `mount_object…`, `remove_object`, and `add_rigid_object…` for the document; it also offers `add_device…` for the cell (`2.38`), so a device and a part are imported from the same place. Each command names its object by the `object` argument or the picture's selection, and `parent` names the mount target (empty is the world frame). The kit reads a mesh through `readRigidObject` (optionally on a worker), installs it with `addRigidObject`, renames and removes with `Workcell`'s rules, and mounts through `changeObjectParent`'s cycle check; `WorkcellDocument::applyStructureEdit` rebuilds the state and keeps every surviving device's pose by name, committing once.
+- **Behaviour**: the structure panel's context menu on an object row dispatches `rename_object…`, `mount_object…`, `remove_object`, and `add_rigid_object…` for the document; it also offers `add_device…` for the cell (`2.38`) and `add_coordinate…` for a reference frame (`2.42`), so a device, a part and a coordinate are created from the same place. Each command names its object by the `object` argument or the picture's selection, and `parent` names the mount target (empty is the world frame). The kit reads a mesh through `readRigidObject` (optionally on a worker), installs it with `addRigidObject`, renames and removes with `Workcell`'s rules, and mounts through `changeObjectParent`'s cycle check; `WorkcellDocument::applyStructureEdit` rebuilds the state and keeps every surviving device's pose by name, committing once.
 - **Constraints**: `C8`, `C9`, `C12`, `C19`.
 - **Requirements**: `R15`.
 - **Acceptance**: `T19`, `T20`, `T21`.
@@ -953,6 +981,14 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 - **Acceptance**: `T52`.
 - **Caveats**: `N20`.
 
+### 3.31 F30 A coordinate is a scene object with no body
+
+- **Behaviour**: `vn::robotics::workcell::Coordinate` derives from `SceneObject`, and its `kind()` is the whole of it - `SceneObjectKind::Coordinate`, a third value beside `Device` and `RigidObject` (`2.42`). `add_coordinate` declares `name` (required, the object's identity) and `parent` (optional, empty = the world frame), calls `kit::addCoordinate` through the document's structure edit, commits one change and selects the new object. The structure tree lists it with the kind word `Coordinate`, and the properties panel counts it in its own `Coordinates` row and names its kind when it is selected, with no Visuals or Collisions row invented for it.
+- **Constraints**: `C8`, `C9`, `C12`, `C19`.
+- **Requirements**: `R31`.
+- **Acceptance**: `T54`.
+- **Caveats**: `N21`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -964,6 +1000,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `MotionDevice` | home, joint bounds and limits; `kinematics()` -> `SerialKinematics` | same directory |
 | `IRigidBody` | the body seam: `visuals()` / `setVisuals()` and `collisions()` / `setCollisions()`, implemented by `Link` and `RigidObject` | same directory |
 | `RigidObject` | an `IRigidBody` (visuals + collisions), no joints | same directory |
+| `Coordinate` | a scene object that is only its name and its pose: no body, no joints; `kind()` is `SceneObjectKind::Coordinate` | same directory |
 | `Frame` | the pose carrier; `frameInWorld(frame, state)` is the only world-pose query | `kinematics/Frame.hpp` |
 | `State` | one `QState` per frame tree, keyed by the tree root | `kinematics/State.hpp` |
 | `SerialKinematics` | `solveIK(pose, guess)` and the `setIKSolverType` choice | `kinematics/SerialKinematics.hpp` |
@@ -994,7 +1031,9 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `setCollisionBody` / `setVisualBody` | the in-place replacement: one shape and one placement written into the entry at an index, the body's order kept, a visual's material binding untouched | `robotstudio/kit/GeometryEdit.hpp` |
 | `setLinkCollision` / `setLinkVisual` / `setObjectCollision` / `setObjectVisual` | the owner halves of a replacement: resolve a link of a definition or a `RigidObject` of a scene, refuse an index the body lacks, and answer `changed == false` for a geometry the body already states | `robotstudio/kit/DeviceEdit.hpp`, `robotstudio/kit/SceneEdit.hpp` |
 | `addDevice` | places a device definition into a workcell at a mount frame, through the same `addObject()` rule a rigid object uses | `robotstudio/kit/SceneEdit.hpp` |
+| `addCoordinate` | creates a coordinate (a reference frame with no body) at a mount frame; an empty or taken name and a foreign frame are refused | `robotstudio/kit/SceneEdit.hpp` |
 | `add_device` | the command: the device package and the mount object, read on a worker and installed through the structure edit | commands (`commands/AddDeviceCommand.hpp`) |
+| `add_coordinate` | the command: a required name and an optional parent, installed through the structure edit and selected | commands (`commands/AddCoordinateCommand.hpp`) |
 | `set_collision` / `set_visual` | the two edit commands: the create pair's grammar plus the row, declared for both document types | commands (`commands/SetCollisionCommand.hpp`, ...) |
 | `RoboticsDocument::workcell` | the workcell a document's content IS (null for a device definition); the scene counterpart of `definitionDevice()` | plugin-private (`RoboticsDocument.hpp`) |
 | `MaterialSpec` / `addMaterial` / `removeMaterial` / `setMaterialColor` | the material library's edits: a named colour entry, a removal refused while a visual uses it, and a recolour that replaces the shared object and rebinds its visuals | `robotstudio/kit/DeviceEdit.hpp` |
@@ -1112,6 +1151,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R28 | `add_device` is declared for the scene type, reads the package on a worker, resolves `parent` before the read, installs through the structure edit and selects the added device; a taken name, a foreign mount frame and an unreadable package each answer their sentence (2.38, `F27`). |
 | R29 | A dirty document is never discarded silently and never left unclosable: its close asks, offering a save (a save-as when it has no source), a discard and a cancel, and an unattended host refuses rather than discards (`F28`, `appfw-close-and-quit.md` `F8`, `2.12`). |
 | R30 | Closing the window asks the same question for every unsaved document and refuses while a command still acts on one, so neither a quit nor a save can discard or misdescribe work in progress (`F29`, `appfw-close-and-quit.md` `2.15`). |
+| R31 | `add_coordinate` creates one coordinate in the open scene through `kit::addCoordinate` and the structure edit, selects it and dirties the document once; an empty name, a name the scene uses and a foreign mount frame are each refused with a sentence and change nothing, and the tree and properties panel state the object as its own kind (`2.42`, `F30`). |
 
 ### 5.3 Invariants
 
@@ -1137,6 +1177,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | N18 | A device in a scene is an INSTANCE: the scene edits rename it, mount it, remove it and edit its bodies through the family (2.33), while its links, joints and materials are its DEFINITION's, which is the `device` document's content - a scene's own surfaces never edit them (2.38). |
 | N19 | The close question runs inside the synchronous close, so its file picker is the product's own modal `QFileDialog` and not the framework's asynchronous `UserIO::getFileAsync` read (which the shell's save-as command keeps using); a host that cannot ask (`isInteractive()` false) answers Cancel, so content is never discarded on the user's behalf (2.9). |
 | N20 | The quit question covers documents, not work that named none: `isTargetBusy()` is a per-document fact, so a command with no document does not refuse a quit - the teardown drains its chain (`appfw-close-and-quit.md` `N9`). |
+| N21 | A coordinate draws nothing: the scene walk gives it a node (so the nesting and a later frame gizmo have one place to hang from), its box is empty and a pick cannot hit it - a body-less object is selectable from the tree, not from the picture (`2.42`). |
 
 ## 6. Caveats and Traps
 
@@ -1314,6 +1355,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T51 | A dirty document's close asks, and the answer decides: cancel keeps it open and dirty, discard closes it without a write, save writes and lets the close happen, and a failed write keeps it open | GUI suite `ACancelledCloseQuestionLeavesTheDirtyDocumentOpen`, `ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting`, `TheSaveAnswerIsTheWritesOwnOutcome` |
 | T52 | A quit asks every unsaved document once and never the clean ones, a cancel keeps the application open, and a command acting on a document refuses the quit before any content question | GUI suite `AQuitAsksEveryDocumentThatCannotCloseSilently`, `ACancelledQuitQuestionKeepsTheApplicationOpen`, `AQuitRefusesWhileACommandActsOnADocument` |
 | T53 | Every document's picture declares the frame-rate readout and the default style shows it, and the chain the control builds carries that pass enabled - so the number is part of the picture, drawn per area | GUI suite `ThePictureCarriesAFrameRateReadout` |
+| T54 | A coordinate is a scene object of its own kind: `addCoordinate` mounts it on a frame, the workcell's tree answers its parent, and an empty name, a taken name and a foreign mount frame are refused without changing the scene; the command adds one, selects it, dirties the document once and the tree and properties panel state its kind; a saved workcell round-trips it through `<obj type="coordinate">` | headless kit suite `ACoordinateIsASceneObjectWithOnlyItsNameAndPose`, `ACoordinateRefusesAnEmptyNameATakenNameAndAForeignMount`; IO suite `ACoordinateRoundTripsAsASceneObjectWithNoBody`; GUI suite `CreatingACoordinateThroughTheCommandAddsAReferenceFrameToTheScene` |
 
 ## 9. Status and Evolution
 
@@ -1626,6 +1668,17 @@ fact (does the area HAVE the readout) and their visibility is the style's (`show
 without rebuilding the chain. Nothing in the framework changed: the two toggles are already the recipe/style split of
 `appfw-render-view.md` 2.6, and each document's area measures its own frames, so two open windows report two numbers.
 
+Batch 50 is landed: a coordinate is a kind of scene object (`2.42`, `F30`, `T54`).
+`vn::robotics::workcell::Coordinate` derives from `SceneObject` and states `SceneObjectKind::Coordinate`; it carries no
+body and no attributes, because a cell needs poses beside the bodies it holds (a pedestal, a tool position, a measuring
+point) and an empty-bodied `RigidObject` would put "a part with no geometry yet" and "a frame" into one class.
+`kit::addCoordinate()` refuses an empty name (the workcell would accept one, and the name is the whole identity), a taken
+name and a foreign mount frame, and `add_coordinate` installs the object through the structure edit and selects it.
+`WorkcellIO` writes `<obj type="coordinate">` and now switches on `kind()`, so the writer cannot name a kind with
+another kind's body. The Edit tab's `Object` group and the tree's menu gained the entry, the tree prints the kind's own
+word, and the properties panel counts coordinates in their own row. `SceneSummary` gained `coordinate_count`, which
+moves the kit ABI to `6u`; two kit cases, the package round trip and the GUI case pin the whole path.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1715,12 +1768,18 @@ without rebuilding the chain. Nothing in the framework changed: the two toggles 
   `RibbonTabRole::View` (the placement category). A product that anchors `after("vine.tab.view")` must use
   `vine.tab.render`: an unknown anchor places the tab at the end of the non-terminal block, without an error - so the
   one thing to check after migrating is where the tab landed.
+- Batch 50 adds a scene object kind and one kit function: `Coordinate` (a new class in `vn::robotics::core`, additive),
+  `kit::addCoordinate()` and the `add_coordinate` command, plus one `SceneSummary` field. `ROBOTSTUDIO_KIT_ABI_VERSION`
+  moves to `6u` because `SceneSummary` is returned by value - a consumer compiled against `5u` must be rebuilt, which
+  is the rule the kit's global header states for a struct's layout. A workcell package that holds no coordinate loads
+  and writes exactly as before; an older reader refuses `type="coordinate"` with its unknown-type sentence instead of
+  dropping the object, which is the one direction the new kind could not be made invisible in.
 
 ## 10. References
 
 ### 10.1 Code
 
-- `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `Device.hpp`, `MotionDevice.hpp`, `RigidObject.hpp`, `SceneObject.hpp`, `Visual.hpp`, `IRigidBody.hpp` — the model the documents own.
+- `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `Device.hpp`, `MotionDevice.hpp`, `RigidObject.hpp`, `Coordinate.hpp`, `SceneObject.hpp`, `Visual.hpp`, `IRigidBody.hpp` — the model the documents own.
 - `src/robotics/core/sdk/vine/robotics/kinematics/Frame.hpp`, `State.hpp`, `Q.hpp`, `SerialKinematics.hpp`, `KinematicsBase.hpp` — poses, state and IK.
 - `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `WorkcellIO.hpp` — the two file formats and their VFS packaging.
 - `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `SceneBuild.hpp`, `Scene.hpp`, `Group.hpp`, `StateNode.hpp` — what the view builds.

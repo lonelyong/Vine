@@ -57,6 +57,7 @@
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
 #include <vine/robotics/workcell/Collision.hpp>
+#include <vine/robotics/workcell/Coordinate.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
@@ -82,6 +83,7 @@
 #include "SceneRenderView.hpp"
 #include "SceneObjectTreePanel.hpp"
 #include "WorkcellDocument.hpp"
+#include "commands/AddCoordinateCommand.hpp"
 #include "commands/AddLinkCommand.hpp"
 #include "commands/AddCollisionCommand.hpp"
 #include "commands/AddDeviceCommand.hpp"
@@ -262,6 +264,7 @@ void registerSceneCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::RemoveObjectCommand>(vn::String(u8"remove_object"));
     (void)commands.registerCommand<robotstudio::MountObjectCommand>(vn::String(u8"mount_object"));
     (void)commands.registerCommand<robotstudio::AddDeviceCommand>(vn::String(u8"add_device"));
+    (void)commands.registerCommand<robotstudio::AddCoordinateCommand>(vn::String(u8"add_coordinate"));
 }
 
 /// Registers the product's material commands on the application's manager: the material panel and the link information
@@ -2899,6 +2902,72 @@ TEST(RobotStudioTest, ImportingADeviceThroughTheCommandAddsOneRobotToTheScene)
     EXPECT_EQ(document->workcell()->findObject(vn::String(u8"part")), device->parentObject());
     EXPECT_FALSE(device->links().empty()) << "the definition the package states came with it";
     EXPECT_TRUE(document->isDirty());
+}
+
+TEST(RobotStudioTest, CreatingACoordinateThroughTheCommandAddsAReferenceFrameToTheScene)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::SceneObjectTreePanel panel;
+    panel.follow(documents, window);
+
+    auto* document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerSceneCommands(*commands);
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    target.view     = view;
+
+    const auto created = commands->executeCommandAndWait(
+      vn::String(u8"add_coordinate"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"name"), vn::appfw::CommandValue(u8"pedestal") },
+                                                { vn::String(u8"parent"), vn::appfw::CommandValue(u8"part") } }),
+      target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, created.status()) << created.message().as_std_str();
+
+    // A coordinate is a scene object of its own kind: named, mounted on the frame tree and selected by the creation.
+    auto* coordinate =
+      dynamic_cast<vn::robotics::workcell::Coordinate*>(document->workcell()->findObject(vn::String(u8"pedestal")));
+    ASSERT_NE(nullptr, coordinate);
+    EXPECT_EQ(document->workcell()->findObject(vn::String(u8"part")), coordinate->parentObject());
+    EXPECT_EQ(coordinate, view->selectedObject()) << "the creation selects what it added";
+    EXPECT_TRUE(document->isDirty()) << "a coordinate's frame is scene content";
+    ASSERT_EQ(2, panel.rowCount());
+    EXPECT_EQ(QStringLiteral("pedestal"), panel.rowText(1));
+    EXPECT_EQ(QStringLiteral("Coordinate"), panel.rowKind(1)) << "the row names its own kind (G12)";
+
+    // A name the scene already uses is refused, and nothing is added.
+    const auto refused = commands->executeCommandAndWait(
+      vn::String(u8"add_coordinate"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"name"), vn::appfw::CommandValue(u8"pedestal") } }),
+      target);
+    EXPECT_EQ(vn::appfw::CommandStatus::Failed, refused.status());
+    EXPECT_FALSE(refused.message().empty());
+    EXPECT_EQ(2u, document->workcell()->objects().size());
+
+    // The name is required: a coordinate has no other identity.
+    const auto unnamed =
+      commands->executeCommandAndWait(vn::String(u8"add_coordinate"), vn::appfw::CommandArguments::fromValues({}), target);
+    EXPECT_EQ(vn::appfw::CommandStatus::InvalidArguments, unnamed.status());
 }
 
 TEST(RobotStudioTest, ASceneStructureEditKeepsThePosedDevice)

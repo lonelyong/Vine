@@ -27,7 +27,9 @@
  * - 5u replaced the collision-only `CollisionShape` / `CollisionSpec` / `collisionSpec()` with the geometry vocabulary
  *   (`GeometryTypeInfo`, `GeometrySource`, `GeometrySpec`, `addVisualBody()`): a visual and a collision are the same
  *   shape and placement in two slots, and a stored shape's dimensions are read on its own row.
+ * - 6u added `SceneSummary::coordinate_count`: a workcell now holds three kinds of object (device, rigid object,
+ *   coordinate), and `rigid_count` states one kind, so the count of a coordinate needed its own field.
  * - The package's `RobotStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number states
  *   the binary contract a plugin and its host share.
  */
-#define ROBOTSTUDIO_KIT_ABI_VERSION 5u
+#define ROBOTSTUDIO_KIT_ABI_VERSION 6u

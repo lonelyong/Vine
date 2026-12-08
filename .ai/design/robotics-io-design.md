@@ -51,7 +51,9 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
   states the written one, so the tag and the numbers always agree. A mesh vertex follows the same rule.
 - A joint `type` = `fixed/revolute/prismatic/planar`; one `<dof>` per DoF (planar = 3).
 - Shapes: box/sphere/cylinder/cone/ellipsoid/triangle_mesh/indexed_triangle_mesh; `<brep>` is reserved.
-- A workcell holds `<obj type="device|rigid_object">`; a device reference `file` may be a loose `.vdev` XML or a `.rsdev` package.
+- A workcell holds `<obj type="device|rigid_object|coordinate">`; a device reference `file` may be a loose `.vdev` XML or a `.rsdev` package.
+- A `coordinate` writes its type, its name, its `<origin>` and its `parent_frame` and nothing else: it has no body, so
+the writer's branch for that kind adds no element. Every other type is described by its own element set.
 
 ### 2.3 VFS and packages
 
@@ -76,6 +78,7 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 | `Scanner::Camera` / `Scanner::Projector` | `<camera>` / `<projector>` with `frame`, `width`, `height`, `near`, `far`, and the children `<design>` / `<calibrated>` carrying `focal_x`, `focal_y`, `center_x`, `center_y` |
 | `Scanner::MeasurementParameters` | `<measurement_parameters origin>` with `<near_plane>` / `<best_plane>` / `<far_plane>`, each carrying `width`, `height`, `distance` |
 | `SceneObject` / `RigidObject` | `<obj type>` |
+| `Coordinate` | `<obj type="coordinate">` plus `name` / `<origin>` / `parent_frame` only |
 | `Workcell::name` | `<workcell name>` |
 
 ## 3. Features
@@ -109,7 +112,9 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
   The name is resolved against the enclosing object's frames first, then against every frame of the workcell (world
   included); a name that resolves to no frame is a load failure, never a silent mount on the world frame. Because the
   format references a mount frame by name, an object mounted on an unnamed frame refuses the export instead of
-  reloading on the parent's base frame (a silent pose change).
+  reloading on the parent's base frame (a silent pose change). The `<obj type>` is written from the object's own
+  `SceneObjectKind` and each branch casts to the class that kind names, so a kind the writer does not know cannot be
+  written with another kind's body; a `coordinate` carries no body element at all.
 - **Constraints** (C2): a device reference `file` may be a loose `.vdev` XML or a `.rsdev` package; one `file` may have several instances while the definition is written once.
 - **Requirements** (R2): `home`/`q`/`resolutions` are instance attributes and do not enter the device definition.
 - **Acceptance** (T2): the workcell / suite cases in `tests/test_robotics_io`.

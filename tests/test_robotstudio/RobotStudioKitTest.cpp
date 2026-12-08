@@ -23,6 +23,7 @@
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/State.hpp>
+#include <vine/robotics/workcell/Coordinate.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
@@ -243,6 +244,57 @@ TEST(RobotStudioKitTest, ARepeatedNameIsRefusedAndChangesNothing)
     EXPECT_FALSE(duplicate.changed);
     EXPECT_FALSE(duplicate.reason.empty());
     EXPECT_EQ(1u, robotstudio::kit::sceneSummary(cell).object_count);
+}
+
+TEST(RobotStudioKitTest, ACoordinateIsASceneObjectWithOnlyItsNameAndPose)
+{
+    vn::robotics::workcell::Workcell cell;
+
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"))).ok);
+    auto* const table = cell.findObject(vn::String(u8"table"));
+    ASSERT_NE(nullptr, table);
+
+    const auto added = robotstudio::kit::addCoordinate(cell, vn::String(u8"pedestal"), table->baseFrame());
+    EXPECT_TRUE(added.ok);
+    EXPECT_TRUE(added.changed);
+
+    auto* const coordinate = dynamic_cast<vn::robotics::workcell::Coordinate*>(cell.findObject(vn::String(u8"pedestal")));
+    ASSERT_NE(nullptr, coordinate) << "a coordinate is a scene object of its own kind";
+    EXPECT_EQ(vn::robotics::workcell::SceneObjectKind::Coordinate, coordinate->kind());
+    EXPECT_EQ(table, coordinate->parentObject()) << "the mount is the frame tree's, not a stored pointer";
+
+    // It carries no body, so it is counted beside the rigid objects rather than as one.
+    const auto summary = robotstudio::kit::sceneSummary(cell);
+    EXPECT_EQ(2u, summary.object_count);
+    EXPECT_EQ(1u, summary.rigid_count);
+    EXPECT_EQ(1u, summary.coordinate_count);
+}
+
+TEST(RobotStudioKitTest, ACoordinateRefusesAnEmptyNameATakenNameAndAForeignMount)
+{
+    vn::robotics::workcell::Workcell cell;
+    ASSERT_TRUE(robotstudio::kit::addCoordinate(cell, vn::String(u8"P1")).ok);
+
+    // An empty name is refused here: the name is the whole identity, and the workcell would have accepted it.
+    const auto unnamed = robotstudio::kit::addCoordinate(cell, {});
+    EXPECT_FALSE(unnamed.ok);
+    EXPECT_FALSE(unnamed.reason.empty());
+
+    const auto taken = robotstudio::kit::addCoordinate(cell, vn::String(u8"P1"));
+    EXPECT_FALSE(taken.ok);
+    EXPECT_FALSE(taken.changed);
+    EXPECT_FALSE(taken.reason.empty());
+
+    // A frame of ANOTHER workcell is not a mount point this workcell can see.
+    vn::robotics::workcell::Workcell other;
+    ASSERT_TRUE(robotstudio::kit::addCoordinate(other, vn::String(u8"foreign")).ok);
+    const auto foreign = robotstudio::kit::addCoordinate(cell, vn::String(u8"P2"), other.findObject(vn::String(u8"foreign"))->baseFrame());
+    EXPECT_FALSE(foreign.ok);
+    EXPECT_FALSE(foreign.reason.empty());
+
+    const auto summary = robotstudio::kit::sceneSummary(cell);
+    EXPECT_EQ(1u, summary.object_count) << "each refusal added nothing";
+    EXPECT_EQ(1u, summary.coordinate_count);
 }
 
 TEST(RobotStudioKitTest, RenamingAnswersWhatChanged)

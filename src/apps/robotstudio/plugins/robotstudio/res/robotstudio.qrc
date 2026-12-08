@@ -13,6 +13,7 @@
         <file alias="add_link.svg">icons/add_link.svg</file>
         <file alias="import_device.svg">icons/import_device.svg</file>
         <file alias="import_object.svg">icons/import_object.svg</file>
+        <file alias="coordinate.svg">icons/coordinate.svg</file>
         <file alias="structure.svg">icons/structure.svg</file>
         <file alias="properties.svg">icons/properties.svg</file>
         <file alias="teaching.svg">icons/teaching.svg</file>

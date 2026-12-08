@@ -18,6 +18,7 @@
 #include <vine/robotics/io/WorkcellIO.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
+#include <vine/robotics/workcell/Coordinate.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
@@ -440,6 +441,39 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
     // Hierarchy preserved.
     EXPECT_EQ(r->parentObject(), nullptr);
     EXPECT_EQ(c->parentObject(), static_cast<SceneObject*>(r));
+}
+
+TEST(PkgIOTest, ACoordinateRoundTripsAsASceneObjectWithNoBody)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "cell.rspkg";
+
+    auto cell = std::make_unique<Workcell>();
+    cell->setName(u8"demo");
+
+    auto* const table = cell->addObject(std::make_unique<RigidObject>(u8"table"));
+    ASSERT_NE(nullptr, table);
+
+    auto coordinate = std::make_unique<Coordinate>(u8"pedestal");
+    vn::math::Isometry3d pose;
+    pose.translation = vn::math::Point3d(120.0, 40.0, 0.0);
+    coordinate->setBaseTransform(pose);
+    ASSERT_NE(nullptr, cell->addObject(std::move(coordinate), table->baseFrame()));
+
+    WorkcellIO io;
+    io.savePkg(*cell, file);
+
+    auto loaded = io.loadPkg(file);
+    ASSERT_NE(loaded, nullptr);
+
+    // A coordinate has no body, so the ONLY things the format can write are its type, its name, its pose and its
+    // mount - and all four have to come back.
+    auto* const pedestal = dynamic_cast<Coordinate*>(loaded->findObject(u8"pedestal"));
+    ASSERT_NE(nullptr, pedestal) << "the <obj type=\"coordinate\"> entry came back as another kind";
+    EXPECT_EQ(SceneObjectKind::Coordinate, pedestal->kind());
+    EXPECT_EQ(loaded->findObject(u8"table"), pedestal->parentObject());
+    EXPECT_NEAR(120.0, pedestal->baseFrame()->fixedTransform().translation.x, 1.0e-9);
+    EXPECT_NEAR(40.0, pedestal->baseFrame()->fixedTransform().translation.y, 1.0e-9);
 }
 
 TEST(PkgIOTest, WorkcellPkgInternalPathsAndMemory)

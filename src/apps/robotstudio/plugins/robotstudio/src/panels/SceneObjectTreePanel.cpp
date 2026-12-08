@@ -82,9 +82,17 @@ void SceneObjectTreePanel::onViewStateChanged()
 
 QString SceneObjectTreePanel::objectKindText(const vn::robotics::workcell::SceneObject& object)
 {
-    return object.kind() == vn::robotics::workcell::SceneObjectKind::Device
-             ? productText(vn::appfw::translate(u8"robotstudio", u8"Device"))
-             : productText(vn::appfw::translate(u8"robotstudio", u8"Rigid object"));
+    // THE KIND SAYS WHAT THE ROW IS, so a kind that gets its own class gets its own word here (`G1`, `G12`): a
+    // coordinate would otherwise be listed as a rigid object it has no body for.
+    switch (object.kind()) {
+        case vn::robotics::workcell::SceneObjectKind::Device:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Device"));
+        case vn::robotics::workcell::SceneObjectKind::RigidObject:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Rigid object"));
+        case vn::robotics::workcell::SceneObjectKind::Coordinate:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Coordinate"));
+    }
+    return {};
 }
 
 QString SceneObjectTreePanel::tripleText(double x, double y, double z)
@@ -331,8 +339,9 @@ void SceneObjectTreePanel::showContextMenu(const QPoint& position)
     const vn::String name = on_object ? found->object->name() : vn::String{};
 
     QMenu menu(tree_);
-    QAction* import_device = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Import device…")));
-    QAction* import_object = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Import rigid object…")));
+    QAction* import_device  = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Import device…")));
+    QAction* import_object  = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Import rigid object…")));
+    QAction* add_coordinate = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Add coordinate…")));
     menu.addSeparator();
     QAction* rename_object = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Rename object…")));
     QAction* mount_object  = menu.addAction(productText(vn::appfw::translate(u8"robotstudio", u8"Mount on…")));
@@ -347,6 +356,9 @@ void SceneObjectTreePanel::showContextMenu(const QPoint& position)
     }
     else if (chosen == import_object) {
         requestImportObject();
+    }
+    else if (chosen == add_coordinate) {
+        requestAddCoordinate();
     }
     else if (chosen == rename_object) {
         requestRenameObject();

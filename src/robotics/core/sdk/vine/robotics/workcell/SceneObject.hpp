@@ -20,11 +20,19 @@ class Workcell;
 
 /**
  * @brief Kind of a scene object.
+ *
+ * @details
+ * - The kind is the ONE discriminator a reader branches on (a tree's kind column, a properties row, the writer that
+ *   has to name the object's XML type); the concrete class is what a caller that needs its behaviour casts to.
+ * - `Coordinate` is a scene object that carries no body and no attributes: it exists so a cell can state a pose that
+ *   matters (a pedestal, a tool position, a measurement point) without inventing geometry for it, which is why it is
+ *   not a `RigidObject` with an empty body (`G1`, `G8`).
  */
 enum class SceneObjectKind
 {
     Device,
     RigidObject,
+    Coordinate,
 };
 
 /**

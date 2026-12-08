@@ -43,6 +43,9 @@ SceneSummary sceneSummary(const vn::robotics::workcell::Workcell& cell)
         if (object->kind() == vn::robotics::workcell::SceneObjectKind::Device) {
             ++summary.device_count;
         }
+        else if (object->kind() == vn::robotics::workcell::SceneObjectKind::Coordinate) {
+            ++summary.coordinate_count;
+        }
         else {
             ++summary.rigid_count;
         }

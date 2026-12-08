@@ -52,10 +52,10 @@ namespace robotstudio
  *   readout - it never rebuilds rows, so the user's expanded branches survive.
  * - The readout answers in the document's frame: the pose comes from `Frame::frameInFrame(object, source.root, state)`
  *   and the size from the box the view itself would frame, so the numbers match what is on screen.
- * - The row's context menu is the scene's edit surface, and it binds names only: Import, Rename, Mount and Remove
- *   dispatch `add_rigid_object`, `rename_object`, `mount_object` and `remove_object`, so the panel has one writer and
- *   every surface (a future ribbon, a script) reaches the same rule (`2.12`, `C8`). The verbs exist only for a scene
- *   document, because a device definition owns no workcell to edit.
+ * - The row's context menu is the scene's edit surface, and it binds names only: Import, Add coordinate, Rename, Mount
+ *   and Remove dispatch `add_rigid_object`, `add_device`, `add_coordinate`, `rename_object`, `mount_object` and
+ *   `remove_object`, so the panel has one writer and every surface (the ribbon, a script) reaches the same rule
+ *   (`2.12`, `C8`). The verbs exist only for a scene document, because a device definition owns no workcell to edit.
  */
 class SceneObjectTreePanel final : public PanelBase {
   public:
@@ -149,6 +149,12 @@ class SceneObjectTreePanel final : public PanelBase {
     void requestImportDevice()
     {
         runCommandFromUi(u8"add_device");
+    }
+
+    /// The context menu's Add coordinate entry: asks the declared form of `add_coordinate`.
+    void requestAddCoordinate()
+    {
+        runCommandFromUi(u8"add_coordinate");
     }
 
     /// The context menu's Rename entry: asks the declared form of `rename_object`.

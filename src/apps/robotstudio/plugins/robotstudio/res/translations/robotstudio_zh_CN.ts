@@ -84,12 +84,24 @@
         <translation>要导入的设备包</translation>
     </message>
     <message>
+        <source>Create a coordinate (a reference frame) in the scene</source>
+        <translation>在场景中创建一个坐标系（参考系）</translation>
+    </message>
+    <message>
+        <source>Name of the coordinate; it is the object&apos;s identity</source>
+        <translation>坐标系的名称；它就是该对象的身份</translation>
+    </message>
+    <message>
         <source>Object to mount on; empty mounts on the world frame</source>
         <translation>要挂载到的对象；留空时挂载到世界坐标系</translation>
     </message>
     <message>
         <source>The current document is not a scene</source>
         <translation>当前文档不是场景</translation>
+    </message>
+    <message>
+        <source>add_coordinate needs a name</source>
+        <translation>add_coordinate 需要一个名称</translation>
     </message>
     <message>
         <source>add_device needs a device package</source>
@@ -252,6 +264,10 @@
         <translation>导入刚体</translation>
     </message>
     <message>
+        <source>Add coordinate</source>
+        <translation>添加坐标系</translation>
+    </message>
+    <message>
         <source>View</source>
         <translation>视图</translation>
     </message>
@@ -286,6 +302,10 @@
     <message>
         <source>Import rigid object…</source>
         <translation>导入刚体对象…</translation>
+    </message>
+    <message>
+        <source>Add coordinate…</source>
+        <translation>添加坐标系…</translation>
     </message>
     <message>
         <source>Rename object…</source>
@@ -364,6 +384,10 @@
         <translation>设备</translation>
     </message>
     <message>
+        <source>Coordinates</source>
+        <translation>坐标系</translation>
+    </message>
+    <message>
         <source>Frames</source>
         <translation>坐标系</translation>
     </message>
@@ -386,6 +410,10 @@
     <message>
         <source>Version</source>
         <translation>版本</translation>
+    </message>
+    <message>
+        <source>Coordinate</source>
+        <translation>坐标系</translation>
     </message>
     <message>
         <source>Degrees of freedom</source>
