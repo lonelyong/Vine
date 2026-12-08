@@ -43,6 +43,7 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
@@ -491,6 +492,45 @@ TEST(RobotStudioTest, ThePictureCarriesTheCornerAxisGizmo)
     const vn::appfw::gui::ViewerOptions options = view->renderControl()->viewerOptions();
     EXPECT_TRUE(options.recipe.gizmo_overlay) << "the recipe declares the corner axis HUD";
     EXPECT_TRUE(options.style.show_gizmo) << "the declared overlay is shown, not merely present";
+}
+
+TEST(RobotStudioTest, ThePictureCarriesAFrameRateReadout)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto* document = openWorkcellDocument(documents, std::make_shared<vn::robotics::workcell::Workcell>(), vn::String(u8"empty"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    auto* control = view->renderControl();
+    ASSERT_NE(nullptr, control);
+
+    // The readout is a RECIPE fact (the area HAS it) and its visibility a STYLE one, exactly like the corner gizmo - so
+    // the product states both at construction and a host may hide it later without rebuilding the chain.
+    const vn::appfw::gui::ViewerOptions options = control->viewerOptions();
+    EXPECT_TRUE(options.recipe.stats_overlay) << "the recipe declares the frame-rate readout";
+    EXPECT_TRUE(options.style.show_stats) << "the declared readout is shown, not merely present";
+
+    // And it reaches the picture: the chain the control built carries the readout's pass under the recipe's role name,
+    // which is the only way to address it (an overlay has no accessor of its own).
+    const vn::String stats_role(vn::graphics::BuiltinPipeline::kStatsRole);
+    auto*            scene_view = control->view();
+    ASSERT_NE(nullptr, scene_view);
+    auto* pipeline = scene_view->chain();
+    ASSERT_NE(nullptr, pipeline) << "a displayed document has its chain";
+    EXPECT_TRUE(pipeline->isPassEnabled(stats_role)) << "the frame rate is drawn, not only declared";
 }
 
 TEST(RobotStudioTest, ADeviceReachesTheSceneAsLinksPosedByItsState)

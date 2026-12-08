@@ -119,9 +119,11 @@ class RobotPickTool final : public vn::graphics::Tool {
  *   with no visuals; a new scene has no object) shows the root frame of its scene as a coordinate-frame marker.
  *   The marker is view-owned decoration - it is not in the leaf table, so a click cannot select it, and it never
  *   dirties the document. Without it an empty document is a blank area that reads as a failed render.
- * - THE CORNER GIZMO IS PART OF THE PICTURE: the view declares the recipe's axis-gizmo overlay, so every document's
- *   picture carries the bottom-left world-orientation gizmo; it mirrors this view's camera, so two open documents
- *   each turn their own.
+ * - THE HUD READOUTS ARE PART OF THE PICTURE: the view declares the recipe's axis-gizmo overlay and its frame-rate
+ *   readout, so every document's picture carries the bottom-left world-orientation gizmo and the frame rate. The gizmo
+ *   mirrors this view's camera, so two open documents each turn their own; the rate is measured per area, so two open
+ *   documents each report their own. Whether either is SHOWN is the style's `show_gizmo` / `show_stats`, which a host
+ *   may switch without rebuilding the chain.
  * - It answers `gui::View3D`, so a command reaches the picture through the view's `viewer()` and asks for a frame
  *   without knowing a control type.
  *

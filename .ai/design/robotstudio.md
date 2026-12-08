@@ -23,7 +23,7 @@ panel shows - `Document` / `Device` / `Scene` - because a group names its entrie
 the product its close question - a dirty document asks save / discard / cancel through the application's seam, after
 the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`); batch 45 asked the
 same question at QUIT - the window's close gate runs work first, then every unsaved document, then work again
-(`2.7`, `F28`, `F29`, `C37`, `T52`))
+(`2.7`, `F28`, `F29`, `C37`, `T52`); batch 49 gives every picture its frame-rate readout (`F4`, `T53`))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -693,10 +693,10 @@ flowchart LR
 
 ### 3.5 F4 Scene source and the shared view
 
-- **Behaviour**: `SceneRenderView` is a `DocumentView` over a `RenderControl` and its `SceneView`; it builds the scene from the document's `SceneSource` through `sceneFromSource`, keeps the object/leaf tables, installs the pick tool (navigation keeps its unclaimed presses), draws the selected object by swapping its leaves to the view's one highlight material - each leaf gets its OWN material back on deselect - and frames a selection. It declares the recipe's axis-gizmo overlay, so every document's picture carries the bottom-left orientation gizmo. It is registered for `device` and `scene`; a build that draws no geometry (a new device's one base link, an empty scene) still shows the document's root frame as a view-owned coordinate-frame marker - decoration rather than content, kept out of the leaf table, so it is not pickable and dirties nothing. Without it an empty document is a blank area that reads as a failed render.
+- **Behaviour**: `SceneRenderView` is a `DocumentView` over a `RenderControl` and its `SceneView`; it builds the scene from the document's `SceneSource` through `sceneFromSource`, keeps the object/leaf tables, installs the pick tool (navigation keeps its unclaimed presses), draws the selected object by swapping its leaves to the view's one highlight material - each leaf gets its OWN material back on deselect - and frames a selection. It declares the recipe's axis-gizmo overlay and its frame-rate readout, so every document's picture carries the bottom-left orientation gizmo and the number, each measured on that area's own frames. It is registered for `device` and `scene`; a build that draws no geometry (a new device's one base link, an empty scene) still shows the document's root frame as a view-owned coordinate-frame marker - decoration rather than content, kept out of the leaf table, so it is not pickable and dirties nothing. Without it an empty document is a blank area that reads as a failed render.
 - **Constraints**: `C6`, `C7`, `C13`.
 - **Requirements**: `R5`, `R6`, `R7`.
-- **Acceptance**: `T7`, `T8`, `T44`, `T45`.
+- **Acceptance**: `T7`, `T8`, `T44`, `T45`, `T53`.
 - **Caveats**: `N1`, `P5`.
 
 ### 3.6 F5 Structure panel
@@ -1313,6 +1313,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T50 | A refusal the open document can outlive keeps its entry: with no document, Reload stays on the page, disabled, with the framework's sentence under its description | ribbon suite `ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplainsItself` |
 | T51 | A dirty document's close asks, and the answer decides: cancel keeps it open and dirty, discard closes it without a write, save writes and lets the close happen, and a failed write keeps it open | GUI suite `ACancelledCloseQuestionLeavesTheDirtyDocumentOpen`, `ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting`, `TheSaveAnswerIsTheWritesOwnOutcome` |
 | T52 | A quit asks every unsaved document once and never the clean ones, a cancel keeps the application open, and a command acting on a document refuses the quit before any content question | GUI suite `AQuitAsksEveryDocumentThatCannotCloseSilently`, `ACancelledQuitQuestionKeepsTheApplicationOpen`, `AQuitRefusesWhileACommandActsOnADocument` |
+| T53 | Every document's picture declares the frame-rate readout and the default style shows it, and the chain the control builds carries that pass enabled - so the number is part of the picture, drawn per area | GUI suite `ThePictureCarriesAFrameRateReadout` |
 
 ## 9. Status and Evolution
 
@@ -1616,6 +1617,14 @@ stops matching and it is skipped) or be created and left dirty while another one
 read the set once would discard it. Every close rule now answers the framework's one `CloseAnswer` - allowed /
 refused-with-a-sentence / cancelled - so a cancelled quit presents nothing and a failed save's sentence travels
 (`appfw-close-and-quit.md` F5, `2.15`, `4.3`, `T19`).
+
+Batch 49 is landed: the picture states its frame rate (`F4`, `T53`). The readout already existed in the graphics
+module (`FpsOverlay`, a HUD content object the recipe declares and the style shows), and MeshStudio had been declaring
+it since its own first batch - RobotStudio had not, so its render area said nothing about the frame it was drawing. The
+view now declares `stats_overlay` beside `gizmo_overlay` in ONE recipe write, because the two are the same kind of
+fact (does the area HAVE the readout) and their visibility is the style's (`show_stats`), which a host may switch
+without rebuilding the chain. Nothing in the framework changed: the two toggles are already the recipe/style split of
+`appfw-render-view.md` 2.6, and each document's area measures its own frames, so two open windows report two numbers.
 
 ### 9.2 Known Gaps and Backlog
 
