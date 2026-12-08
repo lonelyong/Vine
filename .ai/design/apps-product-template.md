@@ -1,7 +1,7 @@
 # The product template: how a Vine application is composed
 
 > **Status**: living
-> **Last verified**: 2026-12-02
+> **Last verified**: 2026-12-08
 > **Scope**: the composition contract for a product root under `src/apps/<id>/` - its declaration, its front ends, the product library, the content plugin, the contributions it makes to the shared shell and the test seams it must provide. This page is the norm: a product follows it, and MeshStudio is the reference implementation that proves the rules compose (`vntest` is the second consumer). It excludes the framework's host contract (`appfw-app-hosts.md`), each product's business and algorithms (`meshstudio.md`), and the inner design of the shell's components.
 > **Sources**: `src/apps/common`, `src/apps/meshstudio/`, `src/apps/vntest/`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
 > **Backlog**: `../backlog/meshstudio.md` (M5, the editing session), `../backlog/appfw-*.md`
@@ -156,7 +156,8 @@ src/apps/<id>/
   is already its identity, its enabled state comes from its requirements, and its parameters come from its declaration,
   so a button, a Backstage item and a CLI argument all read the same fact (`appfw-command-arguments.md`).
 - **Boundary**: a new operation is one function in the library plus one command class; no central list is edited. The
-  plugin registers; it does not own the operation.
+  plugin registers; it does not own the operation. The general rule and the test that proves the split are
+  `appfw-command-manager.md` 2.10.
 
 ### 2.6 The shared shell owns the frame; the product contributes by id and role (G2, G4, G6)
 

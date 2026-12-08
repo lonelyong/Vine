@@ -1,8 +1,8 @@
 # appfw's CommandManager
 
 > **Status**: current
-> **Last verified**: 2026-12-05
-> **Scope**: command registration, the execution chain, the serialisation gate and the busy policy (a foreground slot, the background role, the close/quit guard and the worker rule), history, disabling, the result status and carrying arguments; the dialog and the input / output are in `appfw-userio.md`.
+> **Last verified**: 2026-12-08
+> **Scope**: command registration, the execution chain, the serialisation gate and the busy policy (a foreground slot, the background role, the close/quit guard and the worker rule), history, disabling, the result status, carrying arguments, and the boundary between a command and the library that owns its domain work; the dialog and the input / output are in `appfw-userio.md`.
 > **Sources**: `CommandManager.hpp`, `Command.hpp`, `CommandArguments.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`.
 > **Backlog**: `../backlog/appfw-command-manager.md`
 
@@ -226,6 +226,33 @@ The system in one table - the four questions a command name can answer, and who 
   and hands the host's reporting surface to the execution as `CommandExecutionContext::progress()`; choosing a pool
   and the hop belongs to the command. The framework cannot detect a body that blocks the
   application thread; the acceptance test is that the bar advances while the command runs.
+
+### 2.10 A command is an entry point; the domain work is a linkable library (G2, G5, G9, G12)
+
+- **What**: a command owns the facts only the command layer can state - its declaration (`parameterSets()`,
+  `requirements()`, `outputs()`; the grammar is registration data, not a parser), its identity (name, group,
+  description, history and cancellation), the host words its execution needs (progress, the worker hop, `UserIO`,
+  the resolved target, `executeChild()`) and the mapping from the operation's result to `CommandResult`. The
+  operation itself - an algorithm, a format rule, an edit rule - lives in an image every consumer can link: a
+  framework module, or a product library under `src/apps/<id>/kit/` published as the product's own package
+  (`apps-product-template.md` 2.4). It does not live in a command body alone, because a plugin is a `MODULE`
+  (`vn_add_plugin`): no other image can link it, so the work would be reachable only through plugin registration.
+- **Why**: `G2`/`G5` (one direction, one owner), `G9` (a second front end, a suite, a tool or a third-party
+  plugin calls the same operation and composes its OWN commands without loading this plugin), `G10` (one compiled
+  image, one copy, one ABI instead of a header compiled into every consumer) and `G12` (the domain is product
+  vocabulary; a plugin is where third parties add behaviour, not where a product hides its own policy). Rejected
+  alternatives: `../decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
+- **Boundary**: domain *workflow* composition (load -> process -> write) belongs to the library
+  (`kit::runOperations`), while host orchestration (stages, cancellation, the thread hop, opening and selecting a
+  document, prompting) stays in the command (`OpenRobotFile.hpp`). A second "action" or "use case" layer above
+  `Command` is not introduced: it would duplicate dispatch, validation, help, prompts and exit codes
+  (`ADR-2026-12-01`, option D). The library's own boundary is the test of the split: it links no `vn::Appfw` and no
+  `vn::Graphics`, and a suite drives it with no document and no window (`test_meshstudio`, `test_robotstudio`); if
+  the operation needs an `Application`, a widget or a dialog, the rule being moved is the host's, not the domain's.
+  A bound stated by the declaration may still be enforced in the body when only dispatch can answer
+  `InvalidArguments` (`meshstudio.md` 2.14); the library refuses invalid input with a reason of its own either
+  way. A command whose whole work is one library call is the correct shape, and a host-only command (`about`,
+  `clear`, `show_help`) has no domain to move.
 
 ## 3. Features
 

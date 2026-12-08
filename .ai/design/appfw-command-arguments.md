@@ -53,7 +53,7 @@ Why: G4 (one carrier, one lifetime) and G10 (nothing outlives its frame). Paying
 Boundary: it carries no command name, no type information beyond `CommandValue`, and no reference into the declaration.
 
 2.3 **Passing happens once, at dispatch**: all entries funnel into one dispatch that resolves the name, the declaration, the parameter set and the target; text tokens and typed values are validated by the same function; only that function fills defaults and produces the canonical form.
-Why: G3 (one readable flow) and G1 (one validator). Paying: G7 - dispatch absorbs work the command used to do; the command body becomes business logic only.
+Why: G3 (one readable flow) and G1 (one validator). Paying: G7 - dispatch absorbs work the command used to do; the command body keeps the operation's own work - host orchestration and the call into the business layer - never argument parsing (`appfw-command-manager.md` 2.10).
 Boundary: the instance entry takes an already-built command and does not parse (§2.7).
 
 2.4 **A record is a replay**: `toString()` is the canonical form - the parameter-set discriminant first when it is not the default set, then `--name value` in declaration order, enum values in their declared spelling - and `tokenizeCommandLine(toString())` followed by parsing yields the same values. An undeclared command's canonical form stays its original tokens.
