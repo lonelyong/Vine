@@ -8,7 +8,9 @@ that design's feature index (`F1`–`F14`); it is not listed here, because a pla
 
 ## 1. Actionable Now (No Trigger)
 
-(none)
+| # | Item | What | Trigger | Source |
+|---|---|---|---|---|
+| RS21 | Retire the ribbon's `Link` group | `2.40` says an entry belongs to a surface whose subject it names, and Add link / Remove link are already on the link list's context menu and in the link information panel, so the group is a second path to one act. Retire the group, then re-point the ribbon case that pins availability (`ADeviceOnlyCommandKeepsItsButtonAndExplainsItselfOnAScene`) at a SCENE command on a device document, so "disabled with the reason in the tooltip" stays pinned; the ribbon's entry count in `EveryButtonOnTheRobotTabCarriesAnIcon` follows. | none - the rule is decided | `../design/robotstudio.md` 2.40 |
 
 ## 2. Trigger-gated
 

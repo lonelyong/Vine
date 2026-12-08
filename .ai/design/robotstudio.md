@@ -11,7 +11,8 @@ batch 32 landed: an existing geometry is replaced at its row - `set_collision` /
 place a device definition into a scene through the structure edit, the Robot tab's `Object` group and the tree's menu
 carry both imports (2.38, F27); batch 34 landed: the panel toggles left the editing tab for a page of their own
 (2.39, F23); batch 35 corrected where that page lives - the shell's is the render page, titled Render, and the product
-states its own View page (2.39))
+states its own View page (2.39); batch 37 recorded the entry rule - a command earns a surface entry by its subject, so
+the ribbon carries what has none (2.40, D21, RS21))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -358,12 +359,13 @@ flowchart LR
   document, or replace it - and the file surface is what says so. The roles also order the pages without the product
   stating a position, so a second product's page lands beside it by rule (`G1`, `G12`).
 - **Boundary**: every entry is a command binding and carries no logic (`C8`); a page or group whose entries the
-  policy hides is not added (`2.8`). A surface also never restates WHICH DOCUMENT TYPES a command applies to: the entry
-  exists on every document, and the framework's availability disables it and appends its refusal to the tooltip
-  (`CommandRequirements::document_types`), because a per-type table or a tab split by document type is a second answer
-  to the question the declaration already owns (`D17`, `R9`). Saving has no button on either surface yet: `save_document` /
-  `save_document_as` stay registered and reachable from the palette, and where a write belongs on the Backstage is
-  `RS17` rather than a placement invented here.
+  policy hides is not added (`2.8`). WHICH commands earn an entry at all is `2.40`'s rule: a surface states the entries
+  its subject needs, not the registered command list. A surface also never restates WHICH DOCUMENT TYPES a command
+  applies to: the entry exists on every document, and the framework's availability disables it and appends its refusal
+  to the tooltip (`CommandRequirements::document_types`), because a per-type table or a tab split by document type is a
+  second answer to the question the declaration already owns (`D17`, `R9`). Saving has no button on either surface yet:
+  `save_document` / `save_document_as` stay registered and reachable from the palette, and where a write belongs on the
+  Backstage is `RS17` rather than a placement invented here.
 
 ### 2.33 A link and a rigid object share the BODY, not their identity; one command, two answers (G1, G4, G10, G13)
 
@@ -557,6 +559,32 @@ flowchart LR
   its role stays `RibbonTabRole::View`, the conventional placement category (Home / View / Tools / Plugins / Help),
   which says only where the page sits and which a product's own View page shares. The product's page is a product
   contribution in full: its id, its title, its group id, the toggle labels and the icons.
+
+### 2.40 A command earns a surface entry by its subject, not by existing (G1, G4, G8, G12)
+
+- **What**: a command gets a ribbon entry only when one of two holds - it has NO clickable subject (reload the open
+  document, import into an empty workcell, toggle a panel, switch the render path), or it belongs to the document's
+  LIFETIME (new / open / save), which is the Backstage's subject (`2.32`). Every other command lives on its subject's
+  surface, and the palette (`show_commands`) lists the whole registered catalogue, so an entry is never the only door.
+  Applied to this product's commands: Backstage = `create_device` / `create_scene` / `open_device` / `open_scene` (and
+  `save_document` / `save_document_as`, whose place on the Backstage is `RS17` - today they are palette-reachable only);
+  ribbon = `reload_document`, `add_device`, `add_rigid_object`; subject surfaces =
+  `add_link` / `remove_link` / `rename_link` / `set_joint` / `set_link_parent` (the link list's menu and the link
+  information panel), the four material verbs (the materials list and the Visual page), the six geometry verbs (the
+  Collision and Visual pages), `rename_object` / `mount_object` / `remove_object` (the object tree's menu); the product's
+  View page = the six panel toggles; the shell's Render page = pipeline and shading (`2.39`).
+- **Why**: an entry is a claim - "you can do this, here" - so a second entry for a command whose subject already offers
+  it is a second path to one act (`G1`), and a button standing on a page that names no subject is one a reader has to
+  guess about (`G12`). The registered command list is the palette's subject, not a checklist a surface must cover
+  (`G8`: the question is whether an entry should exist, not whether the command does): this product's editing page holds
+  three entries under the rule, not twenty-five. That is also what makes "the page cannot hold them" a non-argument -
+  the argument another page was built on, whose tab-per-document-type form `D17` already rejects.
+- **Boundary**: the rule is about the ENTRY, never the command: a command exists once, may have zero entries, stays
+  registered and palette-reachable, and its availability is still the command's own fact (`document_types`, disabled
+  with the refusal in the tooltip, `R9`); a surface never hides an entry by document type (`D17`). One deviation is
+  named so it cannot hide: the ribbon's `Link` group still carries `add_link` / `remove_link` although the link list's
+  menu already states them; retiring it is `RS21` (no trigger needed), and until then it is the one stated exception -
+  "add a link when nothing is selected".
 
 ## 3. Features
 
@@ -1144,6 +1172,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
 | D18 | One `add_collision` that inspects the current document type and picks the owner semantics and the transaction inside the command | The adopted shape is one command for both types too, but the TYPE must not be read: the two documents share `RoboticsDocument`, and the family already answers type-specific edits without the caller naming one (`reload()`, `applyJointValues()`). A command that `dynamic_cast`s to a concrete document would branch on a type (`C27`), and it would duplicate the family answer the next time an owner joins (`G9`). The adopted form is in `2.33`: the command states `owner` in the current document's vocabulary and calls the family virtual | `2.33`, `C27` |
 | D19 | A common base class over `vn::Object` for `Link` and `RigidObject`, holding the name, the base frame and the `RigidBody` | `SceneObject` already derives `vn::Object`, so a second `Object` base under `Link`/`RigidObject` is a diamond with two subobjects and an ambiguous `getType()` - the metatype model `obj_cast` relies on one; virtual inheritance would move layout and ABI (`G10`). The class would also have to invent ONE parent relation and ONE lifetime for two different facts (a definition member in a kinematic chain vs a scene instance in the workcell tree), which `G14` forbids. The admissible form is a pure interface without an `Object` base, which landed as `workcell/IRigidBody.hpp` (`2.33`) | `2.33` |
 | D20 | Putting the product's dock toggles on the shell's page of that name, or giving the window two pages with one name | The shell's page is the render pipeline and its shading switches, so a product's dock among them reads one page as two subjects - which is what the first form of `2.39` did and what the correction undid; two pages stating "View" make the window name one word twice. The adopted form gives each page one subject: the shell's is titled `Render`, the product's `robotstudio.tab.view` is titled `View` (`2.39`) | `2.39` |
+| D21 | Giving every registered command a ribbon entry, and building another page because the entries do not fit | The registered list is the palette's subject; a surface states the entries its SUBJECT needs, so an entry for a command whose subject already offers it is a second path to one act (`G1`), and every entry is a promise the page can keep (`G12`). Under the rule this product's editing page holds three entries, so "the page is full" cannot justify another page - the argument a tab per document type was built on, which `D17` already rejects (`2.40`) | `2.40` |
 
 ## 8. Tests and Acceptance
 
@@ -1426,6 +1455,13 @@ Batch 36 is landed: the render page's id says what it is (`2.39`). `vine.tab.vie
 groups `view.pipeline` / `view.features` became `render.pipeline` / `render.features`, so the page, its title and its
 anchor are one word. Its role stays `RibbonTabRole::View`: that is the conventional placement category, not the page's
 name.
+
+Batch 37 is landed as design only: a command earns a surface entry by its subject (`2.40`, `D21`). The registered
+command list is the palette's subject; a surface states the entries its subject needs, so a command with a clickable
+subject lives on that subject's surface and the ribbon carries only what has none or belongs to the document's
+lifetime. Under the rule this product's editing page holds three entries, which retires "the page cannot hold them" as
+an argument for another page. One deviation is named in `2.40` and opened as `RS21`: the ribbon's `Link` group still
+carries the two link verbs the link list already offers.
 
 ### 9.2 Known Gaps and Backlog
 
