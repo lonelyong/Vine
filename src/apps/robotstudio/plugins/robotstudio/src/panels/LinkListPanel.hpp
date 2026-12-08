@@ -47,10 +47,12 @@ namespace robotstudio
  *   selected in a scene. Nothing is cached; the next event re-asks.
  * - WHICH LINK is `PanelBase::builderLink()`: the picked link, else the base link. A row click writes that selection
  *   into the view, so the picture, this list and the info panel name one link (`2.9`).
- * - A ROW'S CONTEXT MENU IS THE BUILDER'S ACTION SURFACE: Add link opens the declared form (the parent falls back to
- *   the selection the click set) and Remove link dispatches `remove_link` with the row's link. Both are commands; this
+ * - A ROW'S CONTEXT MENU STATES THE BUILDER'S EDITS: Remove link dispatches `remove_link` with the row's link and Add
+ *   link opens the declared form with the parent falling back to the selection the click set. Both are commands; this
  *   panel writes nothing (`C8`, `2.17`). The actions exist only for a document that IS a definition, because a scene
- *   shows devices it does not own.
+ *   shows devices it does not own. Creating a link is not ONLY here: a create verb cannot depend on a menu of the thing
+ *   it must first create, so `add_link` also has a ribbon entry while removal - which names an existing row - has this
+ *   menu as its home (`2.40`).
  * - A REFRESH FROM THE VIEW ONLY MOVES THE MARKER: `onViewStateChanged()` never replaces the rows, because a pose
  *   change arrives inside a slider's signal and re-building the tree there would delete a widget mid-handler (`C17`).
  */

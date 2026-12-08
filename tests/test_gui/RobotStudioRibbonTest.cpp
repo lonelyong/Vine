@@ -106,9 +106,8 @@ TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
     ASSERT_NE(tab, nullptr);
     EXPECT_EQ(tab->role(), guifw::RibbonTabRole::Tools);
     EXPECT_EQ(tab->title(), vn::String(u8"Robot"));
-    ASSERT_EQ(tab->numGroups(), 2)
-      << "Document and Object; the Panels group needs a dock to name, creation is not a ribbon action, and the link "
-         "verbs belong to the link surfaces (2.40)";
+    ASSERT_EQ(tab->numGroups(), 3)
+      << "Document, Link and Object; the Panels group needs a dock to name, and creation is not a ribbon action";
 
     int buttons = 0;
     for (int group = 0; group < tab->numGroups(); ++group) {
@@ -118,7 +117,7 @@ TEST(RobotStudioRibbonTest, EveryButtonOnTheRobotTabCarriesAnIcon)
               << "the button '" << button->text().toStdString() << "' states no icon (3.20)";
         }
     }
-    EXPECT_EQ(buttons, 3) << "Reload and the scene's two imports";
+    EXPECT_EQ(buttons, 4) << "Reload, Add link and the scene's two imports";
 }
 
 TEST(RobotStudioRibbonTest, TheObjectGroupIsWhereTheSceneIsAssembled)
@@ -152,6 +151,20 @@ TEST(RobotStudioRibbonTest, CreatesAndSavesNothingOnTheRibbon)
             EXPECT_NE(text, vn::appfw::translate("robotstudio", "New").as_std_str());
         }
     }
+}
+
+TEST(RobotStudioRibbonTest, TheLinkGroupCreatesAndDoesNotRemove)
+{
+    auto  wnd = std::make_unique<guifw::MainWindow>();
+    auto* tab = installRobotTab(*wnd);
+    ASSERT_NE(tab, nullptr);
+
+    // Creating a link has no row to click, so it earns an entry beside the two imports; removing one names an existing
+    // link, so its home is that link's own surfaces - the link list's menu and the link information panel (2.40).
+    auto* link_group = tab->findGroup(u8"robotstudio.link");
+    ASSERT_NE(link_group, nullptr);
+    EXPECT_NE(nullptr, buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Add link")));
+    EXPECT_EQ(nullptr, buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Remove link")));
 }
 
 TEST(RobotStudioRibbonTest, ASceneOnlyCommandKeepsItsButtonAndExplainsItselfOnADevice)

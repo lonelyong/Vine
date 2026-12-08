@@ -38,6 +38,17 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
     // The builder's own actions: binding a name opens the declared parameter form or acts on the selection, so the
     // ribbon carries no field and no edit logic of its own (C8).
 
+    // CREATION HAS NO ROW TO CLICK: `add_link` grows the definition the open document states, so it sits here with the
+    // two imports - while the verbs that NAME an existing link (remove, rename, re-parent, the joint's values) stay on
+    // the row's own surfaces (`2.40`).
+    auto* link_group = vn::appfw::gui::buildCommandGroup(
+        u8"robotstudio.link",
+        vn::appfw::translate("robotstudio", "Link"),
+        {
+            { vn::appfw::translate("robotstudio", "Add link"), u8":/robotstudio/icons/add_link.svg", u8"add_link" },
+        },
+        policy);
+
     // The scene's two imports: importing into an ALREADY OPEN document is an edit of it, so these are ribbon entries and
     // not Backstage pages (`2.32`) - a device and a rigid object are the two things a workcell is assembled from
     // (`2.38`). The buttons open the declarations' own forms, so the panel carries no field of its own (`C8`).
@@ -60,6 +71,9 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
     tab->setTitle(vn::appfw::translate("robotstudio", "Robot"));
     if (document_group != nullptr) {
         tab->addGroup(document_group);
+    }
+    if (link_group != nullptr) {
+        tab->addGroup(link_group);
     }
     if (object_group != nullptr) {
         tab->addGroup(object_group);

@@ -8,6 +8,7 @@
         <file alias="device.svg">icons/device.svg</file>
         <file alias="workcell.svg">icons/workcell.svg</file>
         <file alias="reload.svg">icons/reload.svg</file>
+        <file alias="add_link.svg">icons/add_link.svg</file>
         <file alias="import_device.svg">icons/import_device.svg</file>
         <file alias="import_object.svg">icons/import_object.svg</file>
         <file alias="structure.svg">icons/structure.svg</file>

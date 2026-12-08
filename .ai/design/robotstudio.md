@@ -12,8 +12,9 @@ place a device definition into a scene through the structure edit, the Robot tab
 carry both imports (2.38, F27); batch 34 landed: the panel toggles left the editing tab for a page of their own
 (2.39, F23); batch 35 corrected where that page lives - the shell's is the render page, titled Render, and the product
 states its own View page (2.39); batch 37 recorded the entry rule - a command earns a surface entry by its subject, so
-the ribbon carries what has none (2.40, D21); batch 38 applied that rule's first consequence - the ribbon's `Link` group
-and its two icons are gone, so the editing tab is Document + Object (2.40, F8, T39))
+the ribbon carries what has none (2.40, D21); batch 38 applied that rule too broadly - the ribbon's `Link` group went,
+which left a create verb with no visible door; batch 39 corrected it: `add_link` is back beside the other creates, and
+the row's verbs stay on the row (2.40, T49))
 > **Last verified**: 2026-12-08
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -351,8 +352,8 @@ flowchart LR
 ### 2.32 The ribbon edits an open document; the Backstage decides which one exists (G1, G12)
 
 - **What**: the Robot tab states what can be done to a document that is ALREADY open - `Document` (reload from its
-  source) and `Object` (import a device or a rigid object, `2.38`) - and nothing else: the panels group is the window's
-  arrangement and lives on the product's own View page (`2.26`, `2.39`). Creating a
+  source), `Link` (create a link) and `Object` (import a device or a rigid object, `2.38`) - and nothing else: the panels
+  group is the window's arrangement and lives on the product's own View page (`2.26`, `2.39`). Creating a
   document (`create_device` with the kind its entry names, `create_scene`) and opening one (`open_device`,
   `open_scene`) are Backstage pages, ordered by their ROLE (`New` before `Open`), not by an index.
 - **Why**: New and Open answer WHICH document exists and where it lives, and Save writes it out; the tab's verbs
@@ -564,13 +565,15 @@ flowchart LR
 ### 2.40 A command earns a surface entry by its subject, not by existing (G1, G4, G8, G12)
 
 - **What**: a command gets a ribbon entry only when one of two holds - it has NO clickable subject (reload the open
-  document, import into an empty workcell, toggle a panel, switch the render path), or it belongs to the document's
-  LIFETIME (new / open / save), which is the Backstage's subject (`2.32`). Every other command lives on its subject's
-  surface, and the palette (`show_commands`) lists the whole registered catalogue, so an entry is never the only door.
+  document, CREATE something that does not exist yet, toggle a panel, switch the render path), or it belongs to the
+  document's LIFETIME (new / open / save), which is the Backstage's subject (`2.32`). A verb that names an EXISTING row
+  (remove / rename / re-parent / set a value / assign) lives on that row's surfaces, and the palette (`show_commands`)
+  lists the whole registered catalogue, so an entry is never the only door.
   Applied to this product's commands: Backstage = `create_device` / `create_scene` / `open_device` / `open_scene` (and
   `save_document` / `save_document_as`, whose place on the Backstage is `RS17` - today they are palette-reachable only);
-  ribbon = `reload_document`, `add_device`, `add_rigid_object`; subject surfaces =
-  `add_link` / `remove_link` / `rename_link` / `set_joint` / `set_link_parent` (the link list's menu and the link
+  ribbon = `reload_document` and the three creates of an open document - `add_link`, `add_device`, `add_rigid_object` -
+  because there is nothing of theirs to click yet; subject surfaces =
+  `remove_link` / `rename_link` / `set_joint` / `set_link_parent` (the link list's menu and the link
   information panel), the four material verbs (the materials list and the Visual page), the six geometry verbs (the
   Collision and Visual pages), `rename_object` / `mount_object` / `remove_object` (the object tree's menu); the product's
   View page = the six panel toggles; the shell's Render page = pipeline and shading (`2.39`).
@@ -578,13 +581,15 @@ flowchart LR
   it is a second path to one act (`G1`), and a button standing on a page that names no subject is one a reader has to
   guess about (`G12`). The registered command list is the palette's subject, not a checklist a surface must cover
   (`G8`: the question is whether an entry should exist, not whether the command does): this product's editing page holds
-  three entries under the rule, not twenty-five. That is also what makes "the page cannot hold them" a non-argument -
+  four entries under the rule, not twenty-five. That is also what makes "the page cannot hold them" a non-argument -
   the argument another page was built on, whose tab-per-document-type form `D17` already rejects.
 - **Boundary**: the rule is about the ENTRY, never the command: a command exists once, may have zero entries, stays
   registered and palette-reachable, and its availability is still the command's own fact (`document_types`, disabled
-  with the refusal in the tooltip, `R9`); a surface never hides an entry by document type (`D17`). Where the rule first
-  bit: the ribbon's `Link` group is gone, so the two link verbs have exactly one home each - the link list's menu and
-  the link information panel - and the editing page carries the three entries its subject needs.
+  with the refusal in the tooltip, `R9`); a surface never hides an entry by document type (`D17`). "Only when" states a
+  necessary condition, not an obligation: `add_material`, `add_collision` and `add_visual` have no entry because their
+  list surfaces state them in a visible form beside the rows. What a create verb may never do is depend on a menu of the
+  thing it must first create - the link chain's only control was a right-click on an existing row, so `add_link` is on
+  the ribbon while `remove_link` stays on that row's menu (`T49`).
 
 ## 3. Features
 
@@ -599,7 +604,7 @@ flowchart LR
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.render` with the Document and Object groups, a Backstage New page (one entry per device kind, then the workcell) and an Open page, each entry carrying the product's own icon | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`, a Robot tab after `vine.tab.render` with the Document, Link and Object groups, a Backstage New page (one entry per device kind, then the workcell) and an Open page, each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
@@ -678,7 +683,7 @@ flowchart LR
 
 ### 3.9 F8 Commands, ribbon and Backstage
 
-- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.render` with groups `Document` (`reload_document`) and `Object` (`add_device`, `add_rigid_object`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command that does not apply to the current document stays on the tab and is disabled, its tooltip carrying the framework's sentence (`T40`, `2.32`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
+- **Behaviour**: the commands of 2.12 registered with `VN_DECLARE_COMMAND`; a tab `robotstudio.tab.robot` placed after `vine.tab.render` with groups `Document` (`reload_document`), `Link` (`add_link`) and `Object` (`add_device`, `add_rigid_object`); a Backstage New page (role `New`, provider `robotstudio`) with one entry per buildable device kind (each binding `create_device` with its kind) and one binding `create_scene`, and a Backstage Open page (role `Open`, provider `robotstudio`) with two entries binding `open_device` and `open_scene`. Creating and opening are pages, not buttons, because they decide which document exists (`2.32`). Every button and entry binds a name, carries no logic, and carries the product's own icon from `/robotstudio/icons` (`C14`). A command that does not apply to the current document stays on the tab and is disabled, its tooltip carrying the framework's sentence (`T40`, `2.32`). The `device` type registers a create factory, so the shell's `open_document` builds a new robot from it.
 - **Constraints**: `C8`, `C14`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T11`.
@@ -1227,6 +1232,7 @@ into the right side's tab group, and unpins an auto-hidden one; a panel closed w
 | T46 | A replacement rewrites one row of a body and leaves its neighbours in place, a visual keeps its material, the same geometry again answers `changed == false`, and the panel's Replace dispatches the selected row | kit suite `AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial`, `ASceneObjectBodyIsReplacedInPlace`; GUI suite `TheCollisionPageReplacesTheSelectedRowsGeometry` |
 | T47 | A device joins a scene as an object the workcell owns and poses, a taken name is refused without changing the cell, and the command reads the package on a worker, mounts by name and selects what it added | kit suite `ADeviceJoinsASceneAndATakenNameIsRefused`; GUI suite `ImportingADeviceThroughTheCommandAddsOneRobotToTheScene`; ribbon suite `TheObjectGroupIsWhereTheSceneIsAssembled` |
 | T48 | The panel toggles live on the product's own View page, which follows the editing tab; neither the editing tab nor the shell's render page carries them | ribbon suite `EveryPanelToggleCarriesItsPanelsPicture`, `TheProductStatesItsOwnViewPageAfterTheEditingTab` |
+| T49 | The ribbon creates a link but does not remove one: creation has nothing to click yet, while removal names an existing link and stays on the link list's menu and the link information panel | ribbon suite `TheLinkGroupCreatesAndDoesNotRemove` |
 
 ## 9. Status and Evolution
 
@@ -1469,6 +1475,14 @@ path to each act and the editing page is Document + Object (reload, then the two
 the resource with it, because a picture no button names is the same dead weight as the button. The case that pins
 availability now asks the opposite direction: a SCENE command on a device document, where the button stays, disabled,
 and the tooltip names the `device` type under the command's description (`T40`).
+
+Batch 39 is landed: creation is put back where it belongs (`2.40`, `T49`). Batch 38 read "an entry only when the
+command has no clickable subject" as a duty to remove the link verbs, but the link chain's only control was a right-click
+on a row that must already exist - so creating a link had no visible door at all. `add_link` is back on the Robot tab
+(the `Link` group, one entry) beside the other creates of an open document, while `remove_link` and the link's other
+verbs stay on the row's menu and in the link information panel. The rule now states the condition it always meant: a
+create verb never depends on a menu of the thing it must first create; the other creates state theirs in a visible form
+(the materials list, the Collision and Visual pages).
 
 ### 9.2 Known Gaps and Backlog
 
