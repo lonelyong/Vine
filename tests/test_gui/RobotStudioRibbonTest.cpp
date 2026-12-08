@@ -403,3 +403,65 @@ TEST(RobotStudioBackstageTest, EveryEntryOnTheOpenPageCarriesAnIcon)
     EXPECT_NE(pages.device_item->icon().value().pixmap(24).toImage(),
               pages.scene_item->icon().value().pixmap(24).toImage());
 }
+
+TEST(RobotStudioBackstageTest, TheSavePageStatesTheWriteHalfAfterOpen)
+{
+    auto  wnd       = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    const auto pages = robotstudio::installRobotStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
+    ASSERT_NE(pages.save, nullptr);
+    ASSERT_NE(pages.save_item, nullptr);
+    ASSERT_NE(pages.save_as_item, nullptr);
+
+    EXPECT_EQ(pages.save->id(), vn::String(u8"robotstudio.backstage.save"));
+    EXPECT_EQ(pages.save->role(), guifw::BackstagePageRole::Save);
+    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Save), pages.save.get());
+    EXPECT_EQ(pages.save->provider(), vn::String(u8"robotstudio"));
+
+    // The commands are the shell's - they act on whatever document the dispatch resolved - but the promise "this
+    // document can be written" is the product's, so the product's Backstage is where the write is offered (2.32).
+    EXPECT_EQ(pages.save_item->command(), vn::String(u8"save_document"));
+    EXPECT_EQ(pages.save_as_item->command(), vn::String(u8"save_document_as"));
+    EXPECT_FALSE(pages.save->icon().isNull()) << "the page states an icon like the entries it holds";
+    ASSERT_FALSE(pages.save_item->icon().isNull());
+    ASSERT_FALSE(pages.save_as_item->icon().isNull());
+    EXPECT_NE(pages.save_item->icon().value().pixmap(24).toImage(),
+              pages.save_as_item->icon().value().pixmap(24).toImage())
+      << "writing back and writing elsewhere are two entries, not one picture twice";
+
+    // New -> Open -> Save is the ROLE order, not the order the pages were added in.
+    auto index_of = [backstage](const guifw::BackstagePage* page) {
+        for (int index = 0; index < backstage->numPages(); ++index) {
+            if (backstage->pageAt(index) == page) {
+                return index;
+            }
+        }
+        return -1;
+    };
+    const int new_index  = index_of(pages.new_page.get());
+    const int open_index = index_of(pages.open.get());
+    const int save_index = index_of(pages.save.get());
+    ASSERT_GE(new_index, 0);
+    ASSERT_GE(open_index, 0);
+    ASSERT_GE(save_index, 0);
+    EXPECT_LT(new_index, open_index);
+    EXPECT_LT(open_index, save_index) << "the write half follows the pages a document is chosen on";
+}
+
+TEST(RobotStudioBackstageTest, AHiddenWriteCommandLeavesNoSavePage)
+{
+    auto  wnd       = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    // The page follows its entries, like every generated container: a product that keeps saving off its surface gets
+    // no navigation row whose entries are all gone.
+    vn::appfw::CommandPolicy policy;
+    policy.hidden = { vn::String(u8"save_document"), vn::String(u8"save_document_as") };
+
+    const auto pages = robotstudio::installRobotStudioBackstage(*wnd, policy);
+    EXPECT_EQ(pages.save, nullptr);
+    EXPECT_EQ(backstage->findPage(u8"robotstudio.backstage.save"), nullptr);
+}

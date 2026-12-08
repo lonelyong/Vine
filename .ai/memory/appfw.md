@@ -303,6 +303,11 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - A command started from the UI (`executeCommandFromUi`) closes the window's Backstage before dispatch, so the
   command's own form/picker is not left under the overlay. Navigation rows and page bodies do not; a command that
   opens the Backstage (About) runs after the close and wins.
+- Backstage page order comes from the ROLE, not the load order: `appendIndexForRole` inserts an appended role-bearing
+  page before the first page whose role value is HIGHER, so a product's `New` (110) / `Open` (120) / `Save` (130)
+  pages read in that order although `app_shell` added `Plugins` (400) / `Help` (500) first. An explicit
+  `before/after(anchor)` only looks BACKWARDS through pages already placed, so a host that loads first cannot anchor
+  on a product's page - the role is the only order that works across load order.
 - `CommandManager::commandFlags()` / `commandDescription()` read the cache made at registration; aliases
   resolve the same way as the execution entry.
 - Do not leave row height to the style sheet: `min-height` constrains the content box only, so a 1 px bottom

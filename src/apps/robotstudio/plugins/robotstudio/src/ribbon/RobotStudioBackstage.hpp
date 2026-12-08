@@ -32,10 +32,13 @@ struct RobotStudioBackstage {
     std::unique_ptr<vn::appfw::gui::BackstagePage>              open;      ///< Page with role Open.
     std::unique_ptr<vn::appfw::gui::RibbonAction>               device_item; ///< `open_device`.
     std::unique_ptr<vn::appfw::gui::RibbonAction>               scene_item;  ///< `open_scene`.
+    std::unique_ptr<vn::appfw::gui::BackstagePage>              save;      ///< Page with role Save.
+    std::unique_ptr<vn::appfw::gui::RibbonAction>               save_item;    ///< `save_document`.
+    std::unique_ptr<vn::appfw::gui::RibbonAction>               save_as_item; ///< `save_document_as`.
 };
 
 /**
- * @brief Adds the New page (one entry per buildable kind, then the empty scene) and the Open page.
+ * @brief Adds the New page (one entry per buildable kind, then the empty scene), the Open page and the Save page.
  *
  * @details
  * - CREATING A DOCUMENT IS A FILE-LIKE DECISION, so it lives where opening one does: the Backstage, not a ribbon
@@ -43,6 +46,10 @@ struct RobotStudioBackstage {
  *   kit and one entry here, with nothing else to edit (`G9`, `2.23`).
  * - An entry is one call: it binds `create_device` with the kind it means (or `create_scene`), so a click creates
  *   that document without a form. The commands still open their declared forms when invoked from the palette.
+ * - THE THREE PAGES ARE THE DOCUMENT'S LIFETIME, ordered by role (New, then Open, then Save): the commands are the
+ *   shell's (`save_document` / `save_document_as` act on whatever document the dispatch resolved), but the PROMISE
+ *   belongs to this product - only its types declare a save format - so its Backstage is where a write is offered
+ *   (`2.32`).
  * - The entries obey the command policy exactly like a ribbon button: a hidden command contributes no entry, and a
  *   page with no entry is not added (`2.8`).
  *

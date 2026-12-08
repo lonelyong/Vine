@@ -115,6 +115,29 @@ RobotStudioBackstage installRobotStudioBackstage(vn::appfw::gui::MainWindow& win
         backstage->addPage(pages.open.get());
     }
 
+    // THE WRITE HALF OF THE LIFETIME: the commands are the shell's (`save_document` / `save_document_as` act on
+    // whatever document the dispatch resolved), but the PROMISE "this document can be written" belongs to this
+    // product - only its types declare a save format - so its own Backstage is where a write is offered (`2.32`).
+    // The role puts the page after Open without stating a position, so the file surface reads New -> Open -> Save
+    // next to the shell's Plugins / Help pages whatever the load order is (`appfw-backstage.md` 2.9).
+    auto save_page = std::make_unique<vn::appfw::gui::BackstagePage>();
+    save_page->setId(u8"robotstudio.backstage.save");
+    save_page->setTitle(vn::appfw::translate("robotstudio", "Save"));
+    save_page->setRole(vn::appfw::gui::BackstagePageRole::Save);
+    save_page->setProvider(vn::String(kProvider));
+    save_page->setIcon(vn::appfw::gui::Icon(u8":/robotstudio/icons/save.svg"));
+    const vn::String save_text    = vn::appfw::translate("robotstudio", "Save");
+    const vn::String save_as_text = vn::appfw::translate("robotstudio", "Save as…");
+    pages.save_item.reset(vn::appfw::gui::addBackstageCommand(*save_page, save_text, u8":/robotstudio/icons/save.svg",
+                                                              u8"save_document", policy));
+    pages.save_as_item.reset(vn::appfw::gui::addBackstageCommand(*save_page, save_as_text,
+                                                                 u8":/robotstudio/icons/save_as.svg",
+                                                                 u8"save_document_as", policy));
+    if (pages.save_item != nullptr || pages.save_as_item != nullptr) {
+        pages.save = std::move(save_page);
+        backstage->addPage(pages.save.get());
+    }
+
     return pages;
 }
 
@@ -128,6 +151,9 @@ void removeRobotStudioBackstage(vn::appfw::gui::MainWindow& window, RobotStudioB
     pages.open.reset();
     pages.device_item.reset();
     pages.scene_item.reset();
+    pages.save.reset();
+    pages.save_item.reset();
+    pages.save_as_item.reset();
 }
 
 } // namespace robotstudio

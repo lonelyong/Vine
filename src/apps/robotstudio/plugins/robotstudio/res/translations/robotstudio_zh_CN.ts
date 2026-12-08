@@ -192,6 +192,14 @@
         <translation>重新加载</translation>
     </message>
     <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Save as…</source>
+        <translation>另存为…</translation>
+    </message>
+    <message>
         <source>Object</source>
         <translation>对象</translation>
     </message>

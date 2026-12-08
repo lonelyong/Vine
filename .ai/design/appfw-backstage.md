@@ -83,7 +83,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 
 ### 2.9 Pages and tabs are isomorphic: id is identity, role is the semantic anchor, placement is intent (G1, G6, G9)
 
-- What: `BackstagePageRole` (Home / New / Open / Info / Print / Export / Plugins / Help / Account / Options / Close / UserRole) + `BackstagePlacement` (append / before / after, anchored by id or by role) + `BackstagePlaceResult`, the same shape and meaning as `RibbonTabRole` / `RibbonPlacement` / `RibbonPlaceResult`; `addPage(page)` is still the append form.
+- What: `BackstagePageRole` (Home / New / Open / Save / Info / Print / Export / Plugins / Help / Account / Options / Close / UserRole) + `BackstagePlacement` (append / before / after, anchored by id or by role) + `BackstagePageResult`, the same shape and meaning as `RibbonTabRole` / `RibbonPlacement` / `RibbonPlaceResult`; `addPage(page)` is still the append form.
 - Why: page order used to equal the order of addition (that is, of loading), so a plugin could not say "put mine after Info". Sharing one vocabulary with tabs means a plugin learns it once and uses it in two places, and the resolution rules are the same table too — the terminal zone (`BackstagePagePolicy::Terminal`, used by `Close`) + role order + a single anchor + clamping back into range.
 - Cost and boundary: the resolver exists once in `Backstage.cpp` and once in `RibbonBar.cpp` (same decision table, isomorphic cases on both sides, a fork is a bug); it is not extracted into a template because a template instantiated by two enums is harder to read than two isomorphic copies (G11).
 
@@ -295,6 +295,9 @@ F1–F6 are the base layer; F9/F10 add page and item visibility.
 The first real consumer of F7 is the same shell's About page (`setBody(AboutPanel)`, see `appfw-app-info.md`).
 `meshstudio` is the first product contributor of file pages: `Open` and `Export` pages tagged with provider
 `meshstudio` and withdrawn by `removePages("meshstudio")` on unload (see `meshstudio.md` §2.10); this is the group-removal rule (F13) used outside the shell for the first time.
+`robotstudio` adds a `Save` page (role `Save`, between `Open` and `Info`) carrying the shell's `save_document` /
+`save_document_as`: the commands are the shell's, but a document type is the one that says whether it can be written,
+so the page that offers a write belongs to the product that has one (`robotstudio.md` §2.32).
 An item is a `RibbonAction`, so the enabled state, the tooltip and the check state follow the command (see `appfw-command-binding.md`) and the page does not write a second copy. Running an item's command closes the Backstage first (§2.10, C16), which is what makes the file pages usable: the form the command opens is no longer left under the overlay. `About` is a navigation page, not an item: its command (also on the ribbon's Help tab) opens that page, and it runs after the close, so it wins.
 
 ### 9.2 Known gaps / backlog

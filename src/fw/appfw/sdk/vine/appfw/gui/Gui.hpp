@@ -107,6 +107,8 @@ enum class PlacementWhere
  * - The page order is still decided by placement; a role only orders role-bearing pages among themselves.
  * - Plugins and Help mirror the ribbon's tab roles: the shell's own pages use them, so a plugin can anchor
  *   next to "before the help page" without knowing its id.
+ * - New, Open and Save are the document's lifetime in the order a user meets it; Save sorts after Open, so the write
+ *   half of a file surface keeps its place whichever plugin contributes each page.
  */
 enum class BackstagePageRole : std::uint16_t
 {
@@ -114,6 +116,7 @@ enum class BackstagePageRole : std::uint16_t
     Home     = 100,
     New      = 110,
     Open     = 120,
+    Save     = 130,
     Info     = 200,
     Print    = 300,
     Export   = 310,
