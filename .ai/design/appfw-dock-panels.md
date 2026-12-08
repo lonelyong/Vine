@@ -1,7 +1,7 @@
 # Dock panels: a place that hides, not a window that dies
 
 > **Status**: living
-> **Last verified**: 2026-12-07
+> **Last verified**: 2026-12-08
 > **Scope**: the framework's dock-panel vocabulary - how a panel is placed, what its states are, what closing one
 > does, how a hidden one comes back and how a surface follows it. It does not cover a product's choice of panels or
 > their content (`robotstudio.md`, `meshstudio.md`), the ribbon that hosts the toggles (`appfw-ribbon.md`), or layout
@@ -155,6 +155,21 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
   names none: the close-request hook is declared there by name only and defined in the private
   `DockPanelRequest.hpp` (`C10`).
 
+### 2.9 A pane is MOVED, and the one detach happens off screen (G1, G10, G11)
+
+- **What**: a docking step never makes a widget a top-level window unless it is already hidden. `dockPane()` hands the
+  neighbour it is splitting to the new splitter (`setParent(newSplitter->m_splitterWidget)`) instead of detaching it to
+  `nullptr` first; `closePane()` hides the pane before taking it out of its splitter.
+- **Why**: Qt maps a widget the moment it becomes a top-level one while it is on screen, and the frame created that way
+  is destroyed again inside the same event-loop turn - it is never painted, so a user sees a black box. What flashed at
+  a startup was exactly that: the docking widget's client area, an untitled `QWidget` still at Qt's default 640x480, so
+  its title bar read the application name (`Vine`) rather than a panel's. The window is the library's, the rule is ours
+  to state because nothing in the framework may hand a visible widget to `setParent(nullptr)` (`G10`, `G11`).
+- **Boundary**: creating a pane IS a top-level construction - the library builds it as a window and docks it right
+  after, while it is hidden - so the pane's own `setWindowFlags()` call is the one allowed transition. Closing still
+  detaches the pane (a `QSplitter` has no remove), which is why the hide comes first: a hidden widget can become a
+  window without anything being mapped, and `expand()` re-adds and shows it.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -170,6 +185,7 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 | F7 | Start hidden | a product's installer collapses what it docked; nothing in the framework decides it | landed |
 | F8 | Commands never ask to close | `collapse()`, `setFloating()`, `pin()` mute the close request handler | landed |
 | F9 | State reaches the pane | features applied at registration; a tab member's content swapped through its group | landed |
+| F10 | Move, never detach on screen | a side split hands the neighbour to the new splitter; a close hides the pane before the detach, so no docking step maps a window that was on screen | landed |
 
 ### 3.2 F1 Create at the place
 
@@ -255,6 +271,16 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 - **Constraints**: `C4`, `C10`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T10`, `T11`.
+- **Caveats**: `P6`.
+
+### 3.11 F10 Move, never detach on screen
+
+- **Behaviour**: `DockingPaneManager::dockPane()` reparents the split neighbour into the new splitter, and
+  `closePane()` hides a docked pane before `setParent(nullptr)`. The dock area's client widget, a splitter and a pane
+  wrapper therefore never become top-level windows; a pane's own construction is the only one.
+- **Constraints**: `C4`.
+- **Requirements**: `R9`.
+- **Acceptance**: `T12`.
 - **Caveats**: `P6`.
 
 ## 4. Public Interface
@@ -398,6 +424,7 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 | T9 | Removal asks `onClosing()` once for a docked panel, and a veto keeps it | `DockPanelLifetimeTest.RemoveAsksToCloseWhateverTheState` |
 | T10 | Features set before registration reach the pane, and a panel that states none has no close button | `GuiTest.DockPanel_FeaturesReachThePane` |
 | T11 | A tab member's content swap lands on its tab page | `GuiTest.DockPanel_ContentCanBeReplacedAfterRegistration` |
+| T12 | A side split and a collapse never turn a client area, splitter or wrapper into a top-level window, and nothing that was on screen is shown as one | `GuiTest.DockPanel_DockingNeverShowsAPaneAsItsOwnWindow` |
 
 ## 9. Status and Evolution
 
@@ -414,6 +441,14 @@ the pane into the panel itself, made the neighbour rule read the live tree, redu
 framework command" - which removed the re-entry flag and the spurious prompt on floating a tab. Its second half gave the
 panel the same answer the pane has for features (applied at registration, `All` by default) and for content (a tab
 member's page is swapped through its group), and took the docking library's type out of the public header.
+
+2026-12-08: a startup flashed a black window titled with the application name (`Vine`). It was the docking widget's
+client area: `dockPane()` detached the neighbour with `setParent(nullptr)` while it was on screen, and Qt maps a widget
+that is visible when it becomes a top-level one - then the next statement put it back and the window died unpainted
+(`2.9`). A side split now hands the neighbour straight to the splitter that will hold it, and a close hides the pane
+before the detach, which is what "closed" means; `DockPanel::collapse()` no longer relies on a `hide()` that ran after
+the library had already made the pane a window. The GUI suite gained `DockPanel_DockingNeverShowsAPaneAsItsOwnWindow`
+(`T12`), which fails if a client area, a splitter or a wrapper is ever turned into a window again.
 
 The vocabulary batch renamed the public verbs so one concept keeps one word: `DockPanel::restore()` became `expand()`
 (the counterword of `collapse()`; "restore" is layout persistence's word in every docking library, and the vendored one

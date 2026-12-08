@@ -4838,6 +4838,128 @@ TEST_F(GuiTest, DockPanel_ASecondPanelOnASideJoinsTheTabGroup)
     EXPECT_TRUE(panelBottom2->isOnScreen());
 }
 
+namespace
+{
+
+/**
+ * @brief Records the widgets a docking step turned into top-level windows.
+ *
+ * @details
+ * - `setParent(nullptr)` makes a widget a top-level one, and Qt keeps a widget that is on screen visible when it
+ *   becomes one: a docking step that detached a visible widget therefore mapped it as a real window, destroyed again
+ *   inside the same turn and never painted - the black box a startup flashed (its title was the application name,
+ *   because an untitled Qt window takes it).
+ * - THE PANE'S OWN CONSTRUCTION IS NOT A DETACH: the library creates a pane as a top-level widget (its constructor sets
+ *   the window flags) and docks it right after, while it is hidden. A ``DockingPaneContainer`` therefore may appear as
+ *   a window once, at creation; every OTHER widget that becomes one was taken out of the dock tree, which is what the
+ *   gate forbids.
+ * - Qt sends `ParentChange` after the reparent, so the record states the window the widget actually became; a widget
+ *   that was on screen keeps that visibility (`isHidden()` false), and that is the case that flashes.
+ * - Installed on the application object, whose event filters see every event before it is delivered.
+ */
+class PaneWindowWatch : public QObject {
+  public:
+    /// One widget that became a top-level window: its type and its title (empty when untitled).
+    struct Flash {
+        QString type;
+        QString title;
+    };
+
+    /// Widgets taken out of the dock tree - every one of them is a finding.
+    QList<Flash> detaches;
+    /// Detaches that could have been painted (`!isHidden()`), the ones that would flash on screen.
+    QList<Flash> flashes;
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::ParentChange) {
+            auto* widget = qobject_cast<QWidget*>(watched);
+            if (widget == nullptr || !widget->isWindow() || widget->parentWidget() != nullptr) {
+                return QObject::eventFilter(watched, event);
+            }
+
+            const Flash record{ QString::fromLatin1(widget->metaObject()->className()), widget->windowTitle() };
+            if (!widget->inherits("DockingPaneContainer")) {
+                detaches.append(record); // a client area, a splitter or a wrapper left the tree
+            }
+            if (!widget->isHidden()) {
+                flashes.append(record);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+    /**
+     * @brief Names what was recorded, for a failure message.
+     *
+     * @param records The records to name.
+     * @return One "Type \"title\"" line per record, empty when there are none.
+     */
+    static QString text(const QList<Flash>& records)
+    {
+        QStringList lines;
+        for (const Flash& record : records) {
+            lines << QStringLiteral("%1 \"%2\"").arg(record.type, record.title);
+        }
+        return lines.join(QStringLiteral(", "));
+    }
+};
+
+} // namespace
+
+// DOCKING MUST MOVE A PANE, NOT DETACH IT INTO A WINDOW: a side split hands the neighbour straight to the splitter that
+// will hold it, and a close hides the pane BEFORE taking it out of its splitter - only a widget that is already hidden
+// can become a window without ever being painted (`2.9`).
+TEST_F(GuiTest, DockPanel_DockingNeverShowsAPaneAsItsOwnWindow)
+{
+    // The dock area is the window's central widget from construction, so the client area is on screen once the window
+    // is - which is the state a startup docking meets.
+    guifw::MainWindow window;
+    auto*             docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    window.show();
+    QCoreApplication::processEvents();
+
+    PaneWindowWatch watch;
+    qApp->installEventFilter(&watch);
+
+    // One panel on an empty side splits the client area: the neighbour is handed to the new splitter, never detached.
+    auto* first = new guifw::DockPanel();
+    first->setTitle(u8"First");
+    first->setId(u8"dock_window_watch_first");
+    ASSERT_TRUE(docks->addPanel(first, guifw::DockAreas::Right));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(watch.detaches.isEmpty()) << "splitting a side turned " << watch.detaches.size()
+                                          << " widget(s) into a window: " << PaneWindowWatch::text(watch.detaches).toStdString();
+    EXPECT_TRUE(watch.flashes.isEmpty()) << "splitting a side showed " << watch.flashes.size()
+                                         << " window(s): " << PaneWindowWatch::text(watch.flashes).toStdString();
+
+    // Collapsing the side's ONLY panel takes it out of the splitter while it is docked - the detach a close really does.
+    // It must already be hidden when it leaves, or the window system paints it for the turn it is a window.
+    first->collapse();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(watch.flashes.isEmpty()) << "a collapse showed " << watch.flashes.size()
+                                         << " window(s): " << PaneWindowWatch::text(watch.flashes).toStdString();
+
+    // A second panel rejoins the (now empty) side and a third turns the pair into a tab group: both use the other dock
+    // path, and neither may show a window of its own.
+    auto* second = new guifw::DockPanel();
+    second->setTitle(u8"Second");
+    second->setId(u8"dock_window_watch_second");
+    ASSERT_TRUE(docks->addPanel(second, guifw::DockAreas::Right));
+    auto* third = new guifw::DockPanel();
+    third->setTitle(u8"Third");
+    third->setId(u8"dock_window_watch_third");
+    ASSERT_TRUE(docks->addPanel(third, guifw::DockAreas::Right));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(watch.detaches.isEmpty()) << "a tab group turned " << watch.detaches.size()
+                                          << " widget(s) into a window: " << PaneWindowWatch::text(watch.detaches).toStdString();
+    EXPECT_TRUE(watch.flashes.isEmpty()) << "a tab group showed " << watch.flashes.size()
+                                         << " window(s): " << PaneWindowWatch::text(watch.flashes).toStdString();
+
+    qApp->removeEventFilter(&watch);
+}
+
 // 关闭是隐藏：面板保留身份、内容和侧别，restore 把它放回同侧的页签组。
 TEST_F(GuiTest, DockPanel_ClosingHidesItAndExpandRejoinsTheGroup)
 {

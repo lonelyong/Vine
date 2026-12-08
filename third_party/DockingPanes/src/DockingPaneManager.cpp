@@ -329,6 +329,12 @@ void DockingPaneManager::closePane(DockingPaneBase* dockingPane)
     }
 
     if (parentSplitter) {
+        // A PANE LEAVING THE DOCK TREE IS NOT A WINDOW. `setParent(nullptr)` makes a widget a top-level one, and Qt
+        // keeps a widget that is on screen visible when it becomes one - so a pane closed while it was docked flashed
+        // as a black top-level window for one turn (the frame is destroyed right after by replacePane()/deletePane()).
+        // "Closed" already means invisible, so it is hidden before the detach; an expand()/addPane() path that re-adds
+        // it shows it again.
+        dockingPane->hide();
         dockingPane->setParent(nullptr);
 
         if (parentSplitter->m_splitterWidget->count() == 1) {
@@ -852,7 +858,12 @@ DockingPaneBase* DockingPaneManager::dockPane(DockingPaneBase* paneToDock, DockP
         sizes = parentSplitter->m_splitterWidget->sizes();
     }
 
-    neighbourPane->setParent(nullptr);
+    // MOVE THE PANE INTO ITS NEXT PARENT; DO NOT DETACH IT. `setParent(nullptr)` turns the neighbour into a top-level
+    // window, and Qt keeps a widget that is on screen visible when it becomes one - at startup that neighbour is the
+    // docking widget's client area (an untitled QWidget still at Qt's default 640x480), which flashed as a black
+    // window until the next statement put it back into this splitter. Handing it to the splitter that will hold it
+    // takes it out of the old parent without ever being a window of its own.
+    neighbourPane->setParent(newSplitter->m_splitterWidget);
 
     if ((dockPosition == dockLeft) || (dockPosition == dockTop)) {
         if (direction == DockingPaneSplitterContainer::splitHorizontal) {
