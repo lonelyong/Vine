@@ -27,7 +27,7 @@ namespace robotstudio
  * @details
  * - The document owns the device and the scene state that poses it; the state is set up on the device's base frame, so
  *   `Device::getQ(state)` / `setQ(q, state)` address one tree.
- * - Posing the device is VIEW state: a `.vdevpkg` stores the definition, not a joint configuration, so only a
+ * - Posing the device is VIEW state: an `.rsdev` stores the definition, not a joint configuration, so only a
  *   definition edit (a later capability) dirties this document.
  * - Saving writes the definition back through the source the opener recorded.
  */
@@ -122,7 +122,7 @@ class DeviceDocument final : public RoboticsDocument {
      * @brief Poses the device and announces a POSE change only: the definition is untouched (2.7).
      *
      * @details
-     * - `.vdevpkg` stores the definition, not a joint configuration, so a pose is view state: it fires `poseChanged`
+     * - `.rsdev` stores the definition, not a joint configuration, so a pose is view state: it fires `poseChanged`
      *   and never `changed`, and the document stays clean.
      *
      * @param device The device to pose; must be this document's own device.

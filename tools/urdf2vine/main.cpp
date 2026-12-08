@@ -1,6 +1,6 @@
 /**
  * @file main.cpp
- * @brief Converts a URDF device (with STL meshes) into a Vine .vdevpkg.
+ * @brief Converts a URDF device (with STL meshes) into a RobotStudio .rsdev.
  *
  * Reads a URDF resource folder, builds an in-memory workcell::MotionDevice
  * (joints/links from URDF, meshes loaded via vn::meshio::MeshLoader,
@@ -9,7 +9,7 @@
  * for verification.
  *
  * Usage:
- *   urdf2vine <device.urdf> [output.vdevpkg]
+ *   urdf2vine <device.urdf> [output.rsdev]
  */
 
 #include <cstdlib>
@@ -248,7 +248,7 @@ void parseCollision(vn::meshio::MeshLoader& loader, const tinyxml2::XMLElement* 
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::cerr << "usage: urdf2vine <device.urdf> [output.vdevpkg]\n";
+        std::cerr << "usage: urdf2vine <device.urdf> [output.rsdev]\n";
         return 1;
     }
     const std::filesystem::path urdf_path = argv[1];
@@ -377,7 +377,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    const std::filesystem::path out_path = argc >= 3 ? std::filesystem::path(argv[2]) : base_dir / (robot_name.as_std_str() + ".vdevpkg");
+    const std::filesystem::path out_path = argc >= 3 ? std::filesystem::path(argv[2]) : base_dir / (robot_name.as_std_str() + ".rsdev");
 
     vn::robotics::io::DeviceIO io;
     io.savePkg(*device, out_path);

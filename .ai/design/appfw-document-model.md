@@ -111,7 +111,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Boundary**: asking is the application's business, exactly as it is for `canClose()`: `saveAs()` takes a source
   and never opens a dialog, and `Document` still has no path (`fileSource()` / `fileSourcePath()` are the one
   spelling of "a document that came from this file"). What a type ACCEPTS stays its own rule - this tree's kit
-  refuses a package written under a loose `.vdev` name - so a host may always hand over a path the document then
+  refuses a device written under any name but `.rsdev` - so a host may always hand over a path the document then
   rejects, with the type's own sentence carrying the reason.
 
 ## 3. Features

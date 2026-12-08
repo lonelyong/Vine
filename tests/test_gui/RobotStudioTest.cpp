@@ -266,10 +266,11 @@ void registerCreationCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::CreateSceneCommand>(vn::String(u8"create_scene"));
 }
 
-/// Opens the committed IRB fixture as a device document (the asset is a package with a `.vdev` name).
+/// Opens the committed IRB fixture as a device document (an `.rsdev` package copied to a temp file, so nothing in a
+/// case can write to the committed asset).
 robotstudio::DeviceDocument* openFixtureDevice(vn::appfw::DocumentManager& documents, const char* temp_name)
 {
-    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
+    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
     const std::filesystem::path package = std::filesystem::temp_directory_path() / temp_name;
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
@@ -366,7 +367,7 @@ TEST(RobotStudioTest, AWorkcellReachesTheSceneAsOneNodePerObjectAndOneLeafPerVis
     EXPECT_FALSE(document->isDirty()) << "building a picture is not an edit";
 }
 
-TEST(RobotStudioTest, AWorkcellWithNoObjectsDrawsNothing)
+TEST(RobotStudioTest, AWorkcellWithNoObjectsShowsItsRootFrame)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -389,15 +390,93 @@ TEST(RobotStudioTest, AWorkcellWithNoObjectsDrawsNothing)
     view->activate();
 
     EXPECT_EQ(0u, view->objectCount());
-    EXPECT_EQ(0u, view->geometryCount());
+    EXPECT_EQ(0u, view->geometryCount()) << "the marker is decoration, not a document visual";
     ASSERT_NE(nullptr, view->renderControl());
     ASSERT_NE(nullptr, view->renderControl()->view());
     const auto root = view->renderControl()->view()->scene()->root();
-    if (root != nullptr) {
-        const auto* group = dynamic_cast<const vn::graphics::Group*>(root.get());
-        ASSERT_NE(nullptr, group);
-        EXPECT_TRUE(group->children().empty()) << "nothing is drawn, so the tree has no object nodes";
+    ASSERT_NE(nullptr, root) << "an empty document still has a picture: its root frame";
+    const auto* group = dynamic_cast<const vn::graphics::Group*>(root.get());
+    ASSERT_NE(nullptr, group);
+    ASSERT_EQ(1u, group->children().size()) << "the only child is the view's decoration, not an object node";
+    EXPECT_TRUE(group->children()[0]->name() == vn::String(robotstudio::SceneRenderView::kRootFrameMarkerName));
+    EXPECT_NE(nullptr, dynamic_cast<const vn::graphics::Geometry*>(group->children()[0].get()))
+      << "the root frame is one coordinate-frame geometry";
+}
+
+TEST(RobotStudioTest, ANewDeviceShowsItsBaseFrameInsteadOfABlankPicture)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    ASSERT_NE(nullptr, kind);
+    robotstudio::LoadedDevicePayload payload;
+    payload.display_name = vn::String(u8"Untitled manipulator");
+    payload.device       = std::shared_ptr<vn::robotics::workcell::Device>(kind->create(payload.display_name));
+    ASSERT_NE(nullptr, payload.device.get());
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents.open(&payload));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    EXPECT_EQ(1u, view->objectCount()) << "the device is one object";
+    EXPECT_EQ(0u, view->geometryCount()) << "a new device is one base link and no visual";
+
+    const auto scene = view->renderControl()->view()->scene();
+    ASSERT_NE(nullptr, scene);
+    const auto root = scene->root();
+    ASSERT_NE(nullptr, root) << "an empty device still has a picture: its base frame";
+    const auto* group = dynamic_cast<const vn::graphics::Group*>(root.get());
+    ASSERT_NE(nullptr, group);
+
+    bool frame_found = false;
+    for (const auto& child : group->children()) {
+        ASSERT_NE(nullptr, child);
+        if (child->name() == vn::String(robotstudio::SceneRenderView::kRootFrameMarkerName)) {
+            frame_found = true;
+            EXPECT_NE(nullptr, dynamic_cast<const vn::graphics::Geometry*>(child.get()))
+              << "the base frame is one coordinate-frame geometry";
+        }
     }
+    EXPECT_TRUE(frame_found) << "a new device draws its base frame instead of a blank picture";
+}
+
+TEST(RobotStudioTest, ThePictureCarriesTheCornerAxisGizmo)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto* document = openWorkcellDocument(documents, std::make_shared<vn::robotics::workcell::Workcell>(), vn::String(u8"empty"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    const vn::appfw::gui::ViewerOptions options = view->renderControl()->viewerOptions();
+    EXPECT_TRUE(options.recipe.gizmo_overlay) << "the recipe declares the corner axis HUD";
+    EXPECT_TRUE(options.style.show_gizmo) << "the declared overlay is shown, not merely present";
 }
 
 TEST(RobotStudioTest, ADeviceReachesTheSceneAsLinksPosedByItsState)
@@ -413,10 +492,10 @@ TEST(RobotStudioTest, ADeviceReachesTheSceneAsLinksPosedByItsState)
     ASSERT_TRUE(registerDocumentOpeners(documents));
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
-    // The committed asset is a PACKAGE that happens to carry a `.vdev` name (the io test opens it with loadPkg), so
-    // the case copies it to the extension the product's package door is named after and reads it the real way.
-    const std::filesystem::path asset = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-posed-device.vdevpkg";
+    // The committed fixture is an `.rsdev` package; the case copies it to a temp file so nothing here can write to
+    // the committed asset.
+    const std::filesystem::path asset = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-posed-device.rsdev";
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
     auto read = robotstudio::kit::readDeviceFile(package);
@@ -860,10 +939,10 @@ TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
     ASSERT_NE(nullptr, document);
     ASSERT_FALSE(document->source().valid()) << "a new document has nowhere to be written back to";
 
-    // The type states the package as the format a save writes - not the read-only loose form the opener also reads.
+    // The type states its own package - the only format a save writes.
     const std::vector<vn::String> extensions = document->saveExtensions();
     ASSERT_EQ(1u, extensions.size());
-    EXPECT_TRUE(vn::String(u8"vdevpkg") == extensions.front());
+    EXPECT_TRUE(vn::String(u8"rsdev") == extensions.front()) << "a device is saved as its .rsdev package";
 
     const std::filesystem::path loose = std::filesystem::temp_directory_path() / "robotstudio-loose-save.vdev";
     std::filesystem::remove(loose);
@@ -873,7 +952,7 @@ TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
 
     // A save-as to a package writes it, records it as the source, and leaves the document clean; save() then writes
     // back to that same file.
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-saved-as.vdevpkg";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-saved-as.rsdev";
     std::filesystem::remove(package);
     document->commitChange();
     EXPECT_TRUE(document->isDirty());
@@ -902,8 +981,8 @@ TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
     ASSERT_NE(nullptr, commands);
     (void)commands->registerCommand<robotstudio::OpenDeviceCommand>(vn::String(u8"open_device"));
 
-    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-device.vdevpkg";
+    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-device.rsdev";
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
     vn::appfw::CommandTarget target;
@@ -920,7 +999,7 @@ TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
     ASSERT_NE(nullptr, document->device());
     EXPECT_TRUE(document->source() == vn::appfw::fileSource(package))
       << "the document saves back to the file it was opened from";
-    EXPECT_EQ(QStringLiteral("robotstudio-open-device.vdevpkg"), robotstudio::productText(document->title()));
+    EXPECT_EQ(QStringLiteral("robotstudio-open-device.rsdev"), robotstudio::productText(document->title()));
     EXPECT_FALSE(document->isDirty());
 
     std::filesystem::remove(package);
@@ -940,7 +1019,7 @@ TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
     ASSERT_NE(nullptr, commands);
     (void)commands->registerCommand<robotstudio::OpenSceneCommand>(vn::String(u8"open_scene"));
 
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-scene.vwspkg";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-scene.rspkg";
     const auto                  saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), package);
     ASSERT_TRUE(saved.ok) << saved.reason.as_std_str();
 
@@ -979,7 +1058,7 @@ TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
     vn::appfw::CommandTarget target;
 
     // A DEVICE: a library entry added in memory is not in the file, so the device's own read must drop it.
-    auto* device_document = openFixtureDevice(*documents, "robotstudio-reload.vdevpkg");
+    auto* device_document = openFixtureDevice(*documents, "robotstudio-reload.rsdev");
     ASSERT_NE(nullptr, device_document);
     ASSERT_TRUE(documents->setCurrent(device_document));
 
@@ -1000,7 +1079,7 @@ TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
     EXPECT_EQ(materials_in_file, device_document->device()->materials().size()) << "the file, not the unsaved edit, is adopted";
 
     // A SCENE: the same command answers its own format, so an object added in memory disappears too.
-    const std::filesystem::path scene_package = std::filesystem::temp_directory_path() / "robotstudio-reload.vwspkg";
+    const std::filesystem::path scene_package = std::filesystem::temp_directory_path() / "robotstudio-reload.rspkg";
     const auto                  scene_saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), scene_package);
     ASSERT_TRUE(scene_saved.ok) << scene_saved.reason.as_std_str();
 
@@ -1091,8 +1170,8 @@ TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    const std::filesystem::path asset = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-joint-device.vdevpkg";
+    const std::filesystem::path asset = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-joint-device.rsdev";
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
     auto read = robotstudio::kit::readDeviceFile(package);
@@ -1115,7 +1194,7 @@ TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
     ASSERT_GT(dof, 0u);
 
     // A device document has no teaching surface (3.8); the write is stated here as the document family's contract:
-    // `.vdevpkg` stores the definition and no joint values, so a pose is view state and the document stays clean.
+    // `.rsdev` stores the definition and no joint values, so a pose is view state and the document stays clean.
     vn::robotics::kinematics::Q q = motion->lowerBounds();
     for (std::size_t joint = 0; joint < q.size(); ++joint) {
         q[joint] = motion->lowerBounds()[joint] + 0.37 * (motion->upperBounds()[joint] - motion->lowerBounds()[joint]);
@@ -1127,7 +1206,7 @@ TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
     const vn::robotics::kinematics::Q posed = motion->getQ(document->state());
     ASSERT_EQ(dof, posed.size());
     EXPECT_NE(0.0, posed[0]) << "the bounds are +-2*pi, so a real move cannot land on the current value";
-    EXPECT_FALSE(document->isDirty()) << "`.vdevpkg` stores the definition: a pose is view state (2.7)";
+    EXPECT_FALSE(document->isDirty()) << "`.rsdev` stores the definition: a pose is view state (2.7)";
 
     // The view re-posed the nodes it already had: every link node still IS its link's pose in the base frame.
     const auto scene = view->renderControl()->view()->scene();
@@ -1174,7 +1253,7 @@ TEST(RobotStudioTest, TheTeachingPanelTeachesOnlyAScene)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    auto* document = openFixtureDevice(documents, "robotstudio-teaching-device.vdevpkg");
+    auto* document = openFixtureDevice(documents, "robotstudio-teaching-device.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -1204,8 +1283,8 @@ TEST(RobotStudioTest, TheTeachingPanelDirtiesASceneBecauseItsPackageStoresThePos
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    const std::filesystem::path asset = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-joint-scene.vdevpkg";
+    const std::filesystem::path asset = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-joint-scene.rsdev";
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
     auto read = robotstudio::kit::readDeviceFile(package);
@@ -1365,8 +1444,8 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-link-panels.vdevpkg";
+    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-link-panels.rsdev";
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
     auto read = robotstudio::kit::readDeviceFile(package);
@@ -1423,7 +1502,7 @@ TEST(RobotStudioTest, RenamingALinkKeepsThePosedJoints)
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-rename-pose.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-rename-pose.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -1488,7 +1567,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelRenamesThroughTheCommandAndRevertsARefusal
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-link-info-edit.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-link-info-edit.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -1533,7 +1612,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-reparent.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-reparent.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -1938,7 +2017,7 @@ TEST(RobotStudioTest, TheBaseLinkShowsNoBlankJointPage)
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-page.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-page.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -1972,7 +2051,7 @@ TEST(RobotStudioTest, TheLinkFactsAndTheLinkFormStateOneJointInOneUnit)
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-units.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-units.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -2033,7 +2112,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges)
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-draft.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-joint-draft.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -2083,7 +2162,7 @@ TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-remove-link.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-remove-link.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -2411,8 +2490,8 @@ TEST(RobotStudioTest, ASceneStructureEditKeepsThePosedDevice)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-structure-pose.vdevpkg";
+    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-structure-pose.rsdev";
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
     auto read = robotstudio::kit::readDeviceFile(package);
@@ -2482,7 +2561,7 @@ TEST(RobotStudioTest, TheMaterialPanelAddsRecoloursAndRemovesThroughTheCommands)
     panel.follow(documents, window);
     EXPECT_EQ(0, panel.rowCount()) << "no current document, no rows";
 
-    auto* document = openFixtureDevice(documents, "robotstudio-material-panel.vdevpkg");
+    auto* document = openFixtureDevice(documents, "robotstudio-material-panel.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -2584,7 +2663,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelAssignsAMaterialToALinkVisual)
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-visual-material.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-visual-material.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -2647,7 +2726,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelCreatesAndRemovesCollisionBodies)
     ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
-    auto*                               document = openFixtureDevice(documents, "robotstudio-collision.vdevpkg");
+    auto*                               document = openFixtureDevice(documents, "robotstudio-collision.rsdev");
     ASSERT_NE(nullptr, document);
     ASSERT_TRUE(documents.setCurrent(document));
 
@@ -2775,8 +2854,8 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.vdev";
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-material-scene.vdevpkg";
+    const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-material-scene.rsdev";
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
     auto read = robotstudio::kit::readDeviceFile(package);

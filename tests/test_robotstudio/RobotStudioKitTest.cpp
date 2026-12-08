@@ -126,36 +126,33 @@ const vn::robotics::workcell::Joint* carrierOf(const vn::robotics::workcell::Dev
 TEST(RobotStudioKitTest, TheSupportedExtensionsNameTheTwoDoors)
 {
     const auto device = robotstudio::kit::deviceExtensions();
-    ASSERT_EQ(2u, device.size());
-    EXPECT_TRUE(vn::String(u8"vdevpkg") == device[0]);
-    EXPECT_TRUE(vn::String(u8"vdev") == device[1]);
+    ASSERT_EQ(1u, device.size());
+    EXPECT_TRUE(vn::String(u8"rsdev") == device[0]) << "the product's device package is the only device door";
 
     const auto workcell = robotstudio::kit::workcellExtensions();
-    ASSERT_EQ(2u, workcell.size());
-    EXPECT_TRUE(vn::String(u8"vwspkg") == workcell[0]);
-    EXPECT_TRUE(vn::String(u8"vcell") == workcell[1]);
+    ASSERT_EQ(1u, workcell.size());
+    EXPECT_TRUE(vn::String(u8"rspkg") == workcell[0]) << "the product's workcell package is the only scene door";
 }
 
 TEST(RobotStudioKitTest, TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm)
 {
-    // A save produces the package only, and both the writer and the save-as picker read this one list: the loose
-    // forms stay openable but are never a save target (`2.7`).
+    // A save produces the product package only, and both the writer and the save-as picker read this one list.
     const auto device = robotstudio::kit::deviceSaveExtensions();
     ASSERT_EQ(1u, device.size());
-    EXPECT_TRUE(vn::String(u8"vdevpkg") == device[0]);
+    EXPECT_TRUE(vn::String(u8"rsdev") == device[0]);
 
     const auto workcell = robotstudio::kit::workcellSaveExtensions();
     ASSERT_EQ(1u, workcell.size());
-    EXPECT_TRUE(vn::String(u8"vwspkg") == workcell[0]);
+    EXPECT_TRUE(vn::String(u8"rspkg") == workcell[0]);
 }
 
 TEST(RobotStudioKitTest, ReadingAMissingFileAnswersAReason)
 {
-    const auto read = robotstudio::kit::readDeviceFile(std::filesystem::temp_directory_path() / "robotstudio-missing.vdevpkg");
+    const auto read = robotstudio::kit::readDeviceFile(std::filesystem::temp_directory_path() / "robotstudio-missing.rsdev");
     EXPECT_EQ(nullptr, read.device.get());
     EXPECT_FALSE(read.reason.empty());
 
-    const auto scene = robotstudio::kit::readWorkcellFile(std::filesystem::temp_directory_path() / "robotstudio-missing.vwspkg");
+    const auto scene = robotstudio::kit::readWorkcellFile(std::filesystem::temp_directory_path() / "robotstudio-missing.rspkg");
     EXPECT_EQ(nullptr, scene.workcell.get());
     EXPECT_FALSE(scene.reason.empty());
 }
@@ -169,7 +166,7 @@ TEST(RobotStudioKitTest, AnUnsupportedExtensionIsRefusedRatherThanGuessed)
 
 TEST(RobotStudioKitTest, AnEmptyWorkcellRoundTripsThroughAPackage)
 {
-    const std::filesystem::path path = tempFile("robotstudio-empty.vwspkg");
+    const std::filesystem::path path = tempFile("robotstudio-empty.rspkg");
 
     vn::robotics::workcell::Workcell cell;
     cell.setName(vn::String(u8"planned_cell"));

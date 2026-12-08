@@ -99,7 +99,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      * @details
      * - A SCENE'S JOINT VALUES ARE CONTENT: its package stores home and current q, so the write marks the scene dirty
      *   and fires `changed` once - "what changed is what a save writes" decided in one place (2.7).
-     * - A STANDALONE DEVICE'S JOINT VALUES ARE VIEW STATE: `.vdevpkg` stores the definition only, so the write leaves
+     * - A STANDALONE DEVICE'S JOINT VALUES ARE VIEW STATE: `.rsdev` stores the definition only, so the write leaves
      *   the document clean and fires `poseChanged` instead. A view answers that by re-posing the nodes it already
      *   built (`reposeScene`), which is what makes dragging a slider cheap (`G10`).
      * - The count check, the bounds and the "same values" answer belong to `kit::applyQ`; this class only decides what

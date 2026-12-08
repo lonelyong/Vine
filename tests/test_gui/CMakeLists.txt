@@ -146,7 +146,7 @@ target_link_libraries(${TEST_NAME}
     # as the plugin links it (its include root is what makes meshstudio/kit/*.hpp resolvable).
     meshstudio::Kit
     # The RobotStudio cases drive the product's real view over the product's real file rules: the device case opens
-    # the shared .vdev fixture through the kit, so the suite needs exactly what the plugin links.
+    # the shared .rsdev fixture through the kit, so the suite needs exactly what the plugin links.
     robotstudio::Kit)
 
 # Plugins that a current host must refuse, to test the ABI guard end to end: one

@@ -1,11 +1,12 @@
 # test_data/robots
 
-## irb_1600_10_145.vdev
+## irb_1600_10_145.rsdev
 
 ABB IRB 1600-10/1.45 six-axis manipulator, 8 links, `length_unit="mm"`.
 
-It is a **device package** (a ZIP holding `device.xml` plus the geometry), loaded with
-`DeviceIO::loadPkg()` - not with `loadXml()`, which reads a bare XML file.
+It is a **device package** (`.rsdev`, a ZIP holding `device.xml` plus the geometry), read with
+`DeviceIO::loadPkg()`. The extension is the door the kit reads: `readDeviceFile()` accepts only `.rsdev`; the container
+is the package `robotics::io` writes.
 
 Each mesh is **one binary STL file** (`geoms/meshN.stl`), and the description points at it with
 `geometry=`. 14 mesh elements reference 13 files (`mesh12` is shared by a visual and a collision),

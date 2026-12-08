@@ -21,7 +21,7 @@ namespace
  *
  * @details
  * - A title is a document's name, not a path: an opened document is titled with its file name (suffix included), so
- *   replacing the suffix rather than appending one gives `robot.vdevpkg` for both `robot` and `robot.vdev`.
+ *   replacing the suffix rather than appending one gives `robot.rsdev` for both `robot` and `robot.vdev`.
  * - A title that is empty suggests nothing: a host that pre-fills an empty name would show a path the user has to
  *   clear first.
  *

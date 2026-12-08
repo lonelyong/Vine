@@ -132,19 +132,7 @@ String attr(const tinyxml2::XMLElement* xe, const char* name)
 
 } // namespace
 
-std::unique_ptr<workcell::Device> DeviceIO::loadXml(const std::filesystem::path& file_path, const LoadOptions& options)
-{
-    std::filesystem::path dir = file_path.parent_path();
-    if (dir.empty()) {
-        dir = std::filesystem::path(".");
-    }
-    vn::io::DirectoryVfs vfs(dir);
-    auto                 dev = loadXmlFromVfs(vfs, detail::pathLeafName(file_path), options);
-    dev->setFilePath(file_path);
-    return dev;
-}
-
-std::unique_ptr<workcell::Device> DeviceIO::loadXmlFromVfs(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options)
+std::unique_ptr<workcell::Device> DeviceIO::parseDeviceXml(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options)
 {
     (void)options;
     ParseOptions opts;
@@ -152,7 +140,7 @@ std::unique_ptr<workcell::Device> DeviceIO::loadXmlFromVfs(vn::io::Vfs& vfs, con
     ctx.vfs        = &vfs;
     const auto xml = detail::readText(vfs, vfs_path);
     if (!xml) {
-        throw std::runtime_error("DeviceIO::loadXml, failed to read vfs file: " + vfs_path.generic_string());
+        throw std::runtime_error("DeviceIO::parseDeviceXml, failed to read vfs file: " + vfs_path.generic_string());
     }
     return parseDoc(xml.value(), ctx);
 }
@@ -162,11 +150,11 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDoc(const String& xml_str, Pars
     tinyxml2::XMLDocument doc;
     doc.Parse(toCStr(xml_str));
     if (doc.Error()) {
-        throw std::runtime_error(std::string("DeviceIO::loadXml, failed to parse device xml: ") + doc.ErrorStr());
+        throw std::runtime_error(std::string("DeviceIO::parseDeviceXml, failed to parse device xml: ") + doc.ErrorStr());
     }
     auto* const xe_device = doc.FirstChildElement("device");
     if (xe_device == nullptr) {
-        throw std::runtime_error("DeviceIO::loadXml, no <device> root element found.");
+        throw std::runtime_error("DeviceIO::parseDeviceXml, no <device> root element found.");
     }
     return parseDeviceInternal(ctx, xe_device);
 }
@@ -313,7 +301,7 @@ std::unique_ptr<workcell::Device> DeviceIO::loadPkg(const std::filesystem::path&
 
 std::unique_ptr<workcell::Device> DeviceIO::loadPkg(vn::io::Vfs& vfs, const LoadOptions& options)
 {
-    return loadXmlFromVfs(vfs, std::filesystem::path(u8"device.xml"), options);
+    return parseDeviceXml(vfs, std::filesystem::path(u8"device.xml"), options);
 }
 
 void DeviceIO::savePkg(const workcell::Device& dev, const std::filesystem::path& pkg_path, const SaveOptions& options)

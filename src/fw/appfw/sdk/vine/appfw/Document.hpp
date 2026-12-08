@@ -210,8 +210,8 @@ class VN_APPFW_API Document : public Object {
      *   "no restriction" - a type that writes files knows the suffixes it writes.
      * - The spelling is the one `CommandParameter::extensions` and `UserIO::FileReadOptions::extensions` take (`stl`,
      *   not `.stl`), because those are the two places the answer is handed to (`G6`).
-     * - It may be NARROWER than what the type opens: this framework's own product reads a loose `.vdev` beside its
-     *   `.vdevpkg` package, and only the package is a save target (`appfw-document-model.md` 2.6).
+     * - It may be NARROWER than what the type opens, but the framework's own product opens only its `.rsdev` / `.rspkg`
+     *   packages, so its open and save lists agree (`appfw-document-model.md` 2.6).
      *
      * @return The suffixes, most preferred first; empty when this document has no writable format.
      */

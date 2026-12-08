@@ -210,7 +210,7 @@ std::unique_ptr<RigidObject> makeTableWithMesh()
 TEST(PkgIOTest, DevicePkgRoundTrip)
 {
     const TempDir temp;
-    const auto    file = temp.path() / "robot.vdevpkg";
+    const auto    file = temp.path() / "robot.rsdev";
 
     auto     robot = makeRobot();
     DeviceIO io;
@@ -231,7 +231,7 @@ TEST(PkgIOTest, DevicePkgRoundTrip)
 TEST(PkgIOTest, DevicePkgPrimitiveRoundTrip)
 {
     const TempDir temp;
-    const auto    file = temp.path() / "robot.vdevpkg";
+    const auto    file = temp.path() / "robot.rsdev";
 
     auto robot = makeRobot();
     robot->baseLink()->visuals().resize(1);
@@ -255,7 +255,7 @@ TEST(PkgIOTest, DevicePkgPrimitiveRoundTrip)
 TEST(PkgIOTest, DevicePkgWithMeshRoundTrip)
 {
     const TempDir temp;
-    const auto    file = temp.path() / "robot.vdevpkg";
+    const auto    file = temp.path() / "robot.rsdev";
 
     auto     robot = makeRobotWithMesh();
     DeviceIO io;
@@ -277,7 +277,7 @@ TEST(PkgIOTest, DevicePkgWithMeshRoundTrip)
 TEST(PkgIOTest, APreparedTriangleTreeTravelsWithThePackage)
 {
     const TempDir temp;
-    const auto    file = temp.path() / "robot.vdevpkg";
+    const auto    file = temp.path() / "robot.rsdev";
 
     auto robot = makeRobot();
     // A grid, so the stored tree really has nodes to restore (a one-triangle mesh is one leaf).
@@ -386,7 +386,7 @@ TEST(PkgIOTest, TheStoredDeviceXmlIsExactlyTheDocument)
 TEST(PkgIOTest, WorkcellPkgRoundTrip)
 {
     const TempDir temp;
-    const auto    file = temp.path() / "cell.vwspkg";
+    const auto    file = temp.path() / "cell.rspkg";
 
     auto cell = std::make_unique<Workcell>();
     cell->setName(u8"demo");
@@ -455,7 +455,7 @@ TEST(PkgIOTest, WorkcellPkgInternalPathsAndMemory)
     WorkcellIO         io;
     io.savePkg(*cell, vfs);
     ASSERT_TRUE(vfs.isFile(std::filesystem::path(u8"workcell.xml")));
-    ASSERT_TRUE(vfs.isFile(std::filesystem::path(u8"devices/robot1.vdevpkg")));
+    ASSERT_TRUE(vfs.isFile(std::filesystem::path(u8"devices/robot1.rsdev")));
     // Mesh files live under geoms/ inside the package, one file per mesh.
     ASSERT_TRUE(vfs.isDirectory(std::filesystem::path(u8"geoms")));
     ASSERT_TRUE(vfs.exists(std::filesystem::path(u8"geoms/mesh0.stl")));
@@ -482,12 +482,12 @@ TEST(PkgIOTest, NestedDevicePackage)
     cell->addObject(std::move(robot));
     cell->addObject(makeTableWithMesh());
 
-    // Devices are always stored as nested .vdevpkg zip entries inside a package.
+    // Devices are always stored as nested .rsdev zip entries inside a package.
     vn::io::ZipArchive vfs;
     WorkcellIO         io;
     io.savePkg(*cell, vfs);
     ASSERT_TRUE(vfs.isFile(std::filesystem::path(u8"workcell.xml")));
-    ASSERT_TRUE(vfs.isFile(std::filesystem::path(u8"devices/robot1.vdevpkg")));
+    ASSERT_TRUE(vfs.isFile(std::filesystem::path(u8"devices/robot1.rsdev")));
     EXPECT_FALSE(vfs.exists(std::filesystem::path(u8"devices/robot1.vdev")));
 
     std::vector<unsigned char> zip_bytes;
@@ -499,7 +499,7 @@ TEST(PkgIOTest, NestedDevicePackage)
     auto opened = vn::io::ZipArchive::open(std::move(zip_bytes), vn::io::ZipArchive::OpenMode::ReadOnly);
     ASSERT_TRUE(opened.ok());
 
-    // The loader dispatches by extension: .vdevpkg opens a nested VFS and the
+    // The loader dispatches by extension: .rsdev opens a nested VFS and the
     // device's geoms resolve relative to the nested package root.
     auto loaded = io.loadPkg(*opened);
     ASSERT_NE(loaded, nullptr);

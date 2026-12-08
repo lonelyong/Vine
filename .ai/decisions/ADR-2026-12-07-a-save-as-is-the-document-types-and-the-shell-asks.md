@@ -73,3 +73,8 @@ Adopt **A**, plus the one-spelling helper that F rejects:
   on Windows; no persisted document stores a `DocumentSource`, so nothing has to migrate.
 - Cost accepted: `save_document_as` is not scriptable (no path parameter). The trigger for adding a parameter set is a
   script consumer (`RS8` in `../backlog/robotstudio.md`), which is exactly the test `G8` asks for.
+
+## Amendment (2026-12-08)
+
+The decision is unchanged; the suffixes it names were later rebranded: a device saves as `.rsdev` and a scene as
+`.rspkg` (`../design/robotstudio.md` 2.7). The rest of the record is unaffected.

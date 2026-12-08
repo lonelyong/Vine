@@ -16,6 +16,7 @@
 #include <vine/models/Box.hpp>
 #include <vine/models/Sphere.hpp>
 #include <vine/models/TriangleMesh.hpp>
+#include <vine/io/DirectoryVfs.hpp>
 #include <vine/io/ZipArchive.hpp>
 #include <vine/robotics/io/DeviceIO.hpp>
 #include <vine/robotics/workcell/Device.hpp>
@@ -69,6 +70,21 @@ void writeText(const std::filesystem::path& path, const std::string& text)
     std::ofstream out(path, std::ios::binary);
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
     ASSERT_TRUE(out.good());
+}
+
+/// Parses a device XML from a folder through the VFS seam (the loose-workcell door uses the same one).
+std::unique_ptr<Device> parseLooseDevice(DeviceIO& io, const std::filesystem::path& file)
+{
+    std::filesystem::path dir = file.parent_path();
+    if (dir.empty()) {
+        dir = std::filesystem::path(".");
+    }
+    vn::io::DirectoryVfs vfs(dir);
+    auto                   device = io.parseDeviceXml(vfs, file.filename());
+    if (device != nullptr) {
+        device->setFilePath(file);
+    }
+    return device;
 }
 
 /**
@@ -343,7 +359,7 @@ TEST(DeviceIOTest, LoadXmlFromFolder)
     writeText(file, kRobotVdev);
 
     DeviceIO io;
-    auto     loaded = io.loadXml(file);
+    auto     loaded = parseLooseDevice(io, file);
     ASSERT_NE(loaded, nullptr);
     EXPECT_EQ(loaded->filePath(), file);
 
@@ -381,7 +397,7 @@ TEST(DeviceIOTest, LoadXmlFromFolderWithMesh)
     writeBinaryStl(temp.path() / "geoms" / "mesh0.stl", { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f });
 
     DeviceIO io;
-    auto     loaded = io.loadXml(file);
+    auto     loaded = parseLooseDevice(io, file);
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
     ASSERT_NE(r, nullptr);
@@ -409,7 +425,7 @@ TEST(DeviceIOTest, ADamagedTreeCacheIsIgnoredAndAValidOneIsRestored)
     // loading normally and only lose the tree.
     const auto mesh_has_tree = [&]() -> std::optional<bool> {
         DeviceIO io;
-        auto     loaded = io.loadXml(file);
+        auto     loaded = parseLooseDevice(io, file);
         EXPECT_NE(loaded, nullptr);
         if (loaded == nullptr) {
             return std::nullopt;
@@ -470,7 +486,7 @@ TEST(DeviceIOTest, MaterialLibraryRoundTrip)
     writeText(file, kRobotVdevMaterials);
 
     DeviceIO io;
-    auto     loaded = io.loadXml(file);
+    auto     loaded = parseLooseDevice(io, file);
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
     ASSERT_NE(r, nullptr);
@@ -491,7 +507,7 @@ TEST(DeviceIOTest, MaterialLibraryRoundTrip)
     EXPECT_FLOAT_EQ(vis_color->color().b, 0.0f);
 
     // Round-trips through a package preserving library + reference.
-    const auto pkg = temp.path() / "robot.vdevpkg";
+    const auto pkg = temp.path() / "robot.rsdev";
     io.savePkg(*loaded, pkg);
     auto reloaded = io.loadPkg(pkg);
     ASSERT_NE(reloaded, nullptr);
@@ -510,22 +526,22 @@ TEST(DeviceIOTest, MissingLinksThrows)
 
     DeviceIO io;
     writeText(file, R"(<device name="x" kind="Manipulator" version="1.0"><metadata/></device>)");
-    EXPECT_THROW(io.loadXml(file), std::runtime_error);
+    EXPECT_THROW(parseLooseDevice(io, file), std::runtime_error);
 
     writeText(file, R"(<notdevice/>)");
-    EXPECT_THROW(io.loadXml(file), std::runtime_error);
+    EXPECT_THROW(parseLooseDevice(io, file), std::runtime_error);
 
     writeText(file, R"(<device name="x" kind="Manipulator" version="9.9"><link name="a"/></device>)");
-    EXPECT_THROW(io.loadXml(file), std::runtime_error);
+    EXPECT_THROW(parseLooseDevice(io, file), std::runtime_error);
 
-    EXPECT_THROW(io.loadXml(temp.path() / "missing.vdev"), std::runtime_error);
+    EXPECT_THROW(parseLooseDevice(io, temp.path() / "missing.vdev"), std::runtime_error);
 }
 
 TEST(DeviceIOTest, LoadsCommittedPackage)
 {
     // The asset holds one binary STL file per mesh; a single refused entry would show up as a missing shape below.
     DeviceIO   io;
-    const auto dev = io.loadPkg(assetPath("robots/irb_1600_10_145.vdev"));
+    const auto dev = io.loadPkg(assetPath("robots/irb_1600_10_145.rsdev"));
     ASSERT_NE(dev, nullptr);
     EXPECT_EQ(dev->name(), u8"机械臂1");
 
@@ -562,7 +578,7 @@ TEST(DeviceIOTest, ResavingTheCommittedPackageMatchesItByteForByte)
 {
     // The asset is what this writer produces: load it, write it out again, and each mesh file comes back identical. That
     // holds only because the facet normals of the file are kept rather than worked out from the winding.
-    const auto path   = assetPath("robots/irb_1600_10_145.vdev");
+    const auto path   = assetPath("robots/irb_1600_10_145.rsdev");
     auto       opened = vn::io::ZipArchive::open(path, vn::io::ZipArchive::OpenMode::ReadOnly);
     ASSERT_TRUE(opened.ok());
     auto&      source = opened.value();
@@ -593,7 +609,7 @@ TEST(DeviceIOTest, MetreFileLoadsInMillimetresAndWritesTheUnitItStates)
     writeText(file, kMetreVdev);
 
     DeviceIO io;
-    auto     loaded = io.loadXml(file);
+    auto     loaded = parseLooseDevice(io, file);
     ASSERT_NE(loaded, nullptr);
     auto* const r = dynamic_cast<MotionDevice*>(loaded.get());
     ASSERT_NE(r, nullptr);
@@ -653,7 +669,7 @@ TEST(DeviceIOTest, MetreMeshFollowsTheUnitOnLoadAndExport)
     writeBinaryStl(temp.path() / "geoms" / "mesh0.stl", { 0.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 2.0f, 0.0f }, { 0.0f, 0.0f, 3.0f });
 
     DeviceIO io;
-    auto     loaded = io.loadXml(file);
+    auto     loaded = parseLooseDevice(io, file);
     ASSERT_NE(loaded, nullptr);
     const auto* const mesh = dynamic_cast<const vn::models::TriangleMesh*>(loaded->baseLink()->visuals()[0].shape().get());
     ASSERT_NE(mesh, nullptr);
@@ -687,7 +703,7 @@ TEST(DeviceIOTest, PrismaticLimitsFollowTheFileUnit)
     writeText(file, kMetrePrismaticVdev);
 
     DeviceIO io;
-    auto     loaded = io.loadXml(file);
+    auto     loaded = parseLooseDevice(io, file);
     ASSERT_NE(loaded, nullptr);
     ASSERT_EQ(loaded->joints().size(), 2u);
 

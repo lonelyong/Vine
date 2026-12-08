@@ -57,26 +57,12 @@ class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
 
   public:
     /**
-     * @brief Loads a device from an unpacked folder.
-     *
-     * Reads a .vdev XML file; mesh bins referenced by the XML are resolved
-     * relative to the file's directory. No packaging is involved: this is
-     * the loader for loose, unpacked resources.
-     *
-     * @param file_path The .vdev file path.
-     * @param options Load options.
-     * @return The device, owned by the caller.
-     * @throws std::runtime_error on failure.
-     */
-    std::unique_ptr<workcell::Device> loadXml(const std::filesystem::path& file_path, const LoadOptions& options = {});
-
-    /**
-     * @brief Loads a device from a device package (.vdevpkg).
+     * @brief Loads a device from a device package (.rsdev).
      *
      * The package is a zip holding a device.xml (and optional geoms bins);
      * it is opened in memory, never extracted to disk.
      *
-     * @param pkg_path The .vdevpkg file path.
+     * @param pkg_path The .rsdev file path.
      * @param options Load options.
      * @return The device, owned by the caller.
      * @throws std::runtime_error on failure.
@@ -96,13 +82,27 @@ class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
     std::unique_ptr<workcell::Device> loadPkg(vn::io::Vfs& vfs, const LoadOptions& options = {});
 
     /**
-     * @brief Exports a device as a device package (.vdevpkg).
+     * @brief Parses a device's XML and its geoms bins from a VFS.
+     *
+     * Internal seam: shared with WorkcellIO's loose-workcell loader, which
+     * reads a device XML entry from a workcell folder/package tree. It is not
+     * one of the file/pkg serialization entry points.
+     *
+     * @param vfs The virtual file system.
+     * @param vfs_path The virtual path of the device.xml entry.
+     * @param options Load options.
+     * @return The device, owned by the caller.
+     */
+    std::unique_ptr<workcell::Device> parseDeviceXml(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options = {});
+
+    /**
+     * @brief Exports a device as a device package (.rsdev).
      *
      * The package is a zip holding a device.xml (and optional geoms bins),
      * written directly, without any temporary directory.
      *
      * @param dev The device to save.
-     * @param pkg_path The output .vdevpkg file path.
+     * @param pkg_path The output .rsdev file path.
      * @param options Save options.
      * @throws std::runtime_error on failure.
      */
@@ -121,20 +121,6 @@ class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
      * @throws std::runtime_error on failure.
      */
     void savePkg(const workcell::Device& dev, vn::io::Vfs& vfs, const SaveOptions& options = {});
-
-    /**
-     * @brief Loads a device from a .vdev XML entry inside a VFS.
-     *
-     * Internal: shared by the folder loader (DirectoryVfs) and WorkcellIO,
-     * which loads loose device files from a workcell's folder/package tree.
-     * Not one of the public file/pkg serialization entry points.
-     *
-     * @param vfs The virtual file system.
-     * @param vfs_path The virtual path of the .vdev file.
-     * @param options Load options.
-     * @return The device, owned by the caller.
-     */
-    std::unique_ptr<workcell::Device> loadXmlFromVfs(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options = {});
 
   private:
     /**

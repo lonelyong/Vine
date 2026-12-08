@@ -64,7 +64,7 @@ std::unique_ptr<workcell::Workcell> WorkcellIO::loadVfs(vn::io::Vfs& vfs, const 
 {
     const auto xml = detail::readText(vfs, vfs_path);
     if (!xml) {
-        throw std::runtime_error("WorkcellIO::loadXml, failed to read vfs file: " + vfs_path.generic_string());
+        throw std::runtime_error("WorkcellIO::loadVfs, failed to read vfs file: " + vfs_path.generic_string());
     }
 
     ParseOptions opts;
@@ -73,17 +73,17 @@ std::unique_ptr<workcell::Workcell> WorkcellIO::loadVfs(vn::io::Vfs& vfs, const 
     tinyxml2::XMLDocument doc;
     doc.Parse(toCStr(xml.value()));
     if (doc.Error()) {
-        throw std::runtime_error(std::string("WorkcellIO::loadXml, failed to parse workcell xml: ") + doc.ErrorStr());
+        throw std::runtime_error(std::string("WorkcellIO::loadVfs, failed to parse workcell xml: ") + doc.ErrorStr());
     }
     auto* const xe_cell = doc.FirstChildElement("workcell");
     if (xe_cell == nullptr) {
-        throw std::runtime_error("WorkcellIO::loadXml, no <workcell> root element found.");
+        throw std::runtime_error("WorkcellIO::loadVfs, no <workcell> root element found.");
     }
 
     uint16_t major = 0, minor = 0;
     parseVersion(ctx, major, minor, xe_cell);
     if (major != VN_ROBOTICS_IO_VERSION_MAJOR || minor != VN_ROBOTICS_IO_VERSION_MINOR) {
-        throw std::runtime_error("WorkcellIO::loadXml, unsupported version: " + std::to_string(major) + "." + std::to_string(minor));
+        throw std::runtime_error("WorkcellIO::loadVfs, unsupported version: " + std::to_string(major) + "." + std::to_string(minor));
     }
 
     ctx.vfs_dir = detail::vfsParentDir(vfs_path);
@@ -221,12 +221,12 @@ void WorkcellIO::exportDevice(ExportContext& ctx, const workcell::Device& dev, t
         // The first instance names the package; a name already taken by a DIFFERENT definition gets a suffix instead
         // of colliding with the entry addFile() refuses to replace.
         const String base = !dev.name().empty() ? dev.name() : String(u8"device");
-        rel               = String(u8"devices/") + base + String(u8".vdevpkg");
+        rel               = String(u8"devices/") + base + String(u8".rsdev");
         auto taken        = [&ctx](const String& candidate) {
             return ctx.vfs->exists(ctx.vfs_dir.empty() ? detail::vfsPath(candidate) : ctx.vfs_dir / detail::vfsPath(candidate));
         };
         for (int suffix = 1; taken(rel); ++suffix) {
-            rel = String(u8"devices/") + base + String(u8"-") + String::fromUtf8(std::to_string(suffix)) + String(u8".vdevpkg");
+            rel = String(u8"devices/") + base + String(u8"-") + String::fromUtf8(std::to_string(suffix)) + String(u8".rsdev");
         }
         const std::filesystem::path dev_path = ctx.vfs_dir.empty() ? detail::vfsPath(rel) : ctx.vfs_dir / detail::vfsPath(rel);
         if (ctx.vfs->addFile(dev_path, bytes) != vn::io::IoError::Ok) {
@@ -342,7 +342,7 @@ std::unique_ptr<workcell::SceneObject> WorkcellIO::parseDevice(ParseContext& ctx
     const std::filesystem::path       dev_path = ctx.vfs_dir.empty() ? detail::vfsPath(file) : ctx.vfs_dir / detail::vfsPath(file);
     DeviceIO                          device_io;
     std::unique_ptr<workcell::Device> dev;
-    if (detail::endsWith(file, ".vdevpkg")) {
+    if (detail::endsWith(file, ".rsdev")) {
         auto bytes = ctx.vfs->read(dev_path);
         if (!bytes) {
             throw std::runtime_error("WorkcellIO::parseDevice, failed to read device package: " + dev_path.generic_string());
@@ -356,11 +356,10 @@ std::unique_ptr<workcell::SceneObject> WorkcellIO::parseDevice(ParseContext& ctx
         dev = device_io.loadPkg(*pkg);
     }
     else {
-        dev = device_io.loadXmlFromVfs(*ctx.vfs, dev_path);
+        dev = device_io.parseDeviceXml(*ctx.vfs, dev_path);
     }
 
-    if (auto* const motion = dynamic_cast<workcell::MotionDevice*>(dev.get())) {
-        const String home = attr(xe, "home");
+    if (auto* const motion = dynamic_cast<workcell::MotionDevice*>(dev.get())) {        const String home = attr(xe, "home");
         if (!home.empty()) {
             kinematics::Q q;
             if (detail::strToQ(home, q)) {

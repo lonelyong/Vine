@@ -16,14 +16,14 @@ The reference tool this product follows ships **two separate applications** — 
 This tree already owns that business in the robotics module:
 
 - `vn::robotics::workcell` — `Workcell` (unique owner of every scene object), `Device` / `MotionDevice` (links, joints, DoF limits, home, IK), `RigidObject` (visuals + collisions), `Scanner`, and the `kinematics::Frame` / `kinematics::State` tree that poses all of them.
-- `vn::robotics::io` — `DeviceIO` (`.vdevpkg`, loose `.vdev`) and `WorkcellIO` (`.vwspkg`, loose `.vcell`), over `vn::io::Vfs`, with no temporary directory.
+- `vn::robotics::io` — `DeviceIO` (`.rsdev` package; an internal XML seam remains for the loose-workcell loader) and `WorkcellIO` (`.rspkg` package, with a loose `.vcell` loader the product does not expose), over `vn::io::Vfs`, with no temporary directory.
 
 What is missing is the product: `src/apps/robotstudio/` is an empty root. MeshStudio already proves the composition contract (`apps-product-template.md` 2.1–2.11): one product root, one product library, one content plugin, contributions by id and role, and test seams that split "business without a window" from "shell with widgets". RobotStudio is the second product to use that contract and differs from MeshStudio in exactly two facts: it has **one front end**, and it has **two document types**.
 
 ### 1.2 Goals
 
 - One executable (`RobotStudio`, GUI), one content plugin and one product library (`RobotStudioKit`, SDK package `RobotStudio`).
-- Two document types: `device` — one `Device` definition, opened from `.vdevpkg` / `.vdev`; `scene` — one `Workcell`, opened from `.vwspkg` / `.vcell`.
+- Two document types: `device` — one `Device` definition, opened from its `.rsdev` package; `scene` — one `Workcell`, opened from its `.rspkg` package.
 - Both documents open, edit in memory, announce one change, save back to the source they were opened from, and state truthfully what a save writes.
 - One 3D view for both documents that draws the actual link geometry, picks an object and frames it.
 - A structure panel, a properties panel, a teaching panel, a link list, a link's information panel and a material list; the builder surfaces rename/remove/append/re-parent a link and edit a joint through commands, the link information panel binds a library material to one of a link's visuals, the structure tree adds, renames, mounts and removes scene objects through commands, and the material list adds/recolours/removes a device's named materials; a Robot ribbon tab; an Open Backstage page; every surface binds a command name.
@@ -105,9 +105,9 @@ flowchart LR
 
 ### 2.7 Save means what the file format stores (G4, G6)
 
-- **What**: `DeviceDocument::save()` writes the definition through `DeviceIO::savePkg` to the recorded source; `WorkcellDocument::save()` writes through `WorkcellIO::savePkg`. Joint values in a **scene** are document content (the package stores home and current q, `robotics-io-design.md` 2.3 / 3.1.2), so posing a scene device dirties the scene and the save writes it. Joint values of a **standalone device** are not part of `.vdevpkg`, so posing a device document is view state: it refreshes the view, announces no content change and never dirties the definition. The teaching panel is a scene surface (3.8), so that is the document family's answer rather than a surface today.
-- **Boundary**: the loose forms (`.vdev`, `.vcell`) are READ-ONLY doors: `robotics::io` has a package writer only, so the kit refuses to write a loose path rather than putting a zip under a `.vdev` name. A document opened from one records its source and can be reloaded, but `save()` answers false and the content stays dirty.
-- **Save as**: each document has ONE write path. `saveAs(source)` writes the package at `source` and records it on success; `save()` is `saveAs(source())`, so writing back and writing elsewhere cannot diverge. `saveExtensions()` answers `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()` - the package form only - which is the list the shell's save-as picker filters with and the list `saveDeviceFile()` / `saveWorkcellFile()` enforce (`appfw-document-model.md` 2.6). The kit gained those two lists so the suffix is stated once instead of in the writer and again in a picker.
+- **What**: `DeviceDocument::save()` writes the definition through `DeviceIO::savePkg` to the recorded source; `WorkcellDocument::save()` writes through `WorkcellIO::savePkg`. Joint values in a **scene** are document content (the package stores home and current q, `robotics-io-design.md` 2.3 / 3.1.2), so posing a scene device dirties the scene and the save writes it. Joint values of a **standalone device** are not part of `.rsdev`, so posing a device document is view state: it refreshes the view, announces no content change and never dirties the definition. The teaching panel is a scene surface (3.8), so that is the document family's answer rather than a surface today.
+- **Boundary**: the kit accepts only the product packages (`.rsdev` / `.rspkg`); a loose `.vdev` / `.vcell` path is not a product door. `robotics::io` keeps its loose-XML seam (`WorkcellIO::loadXml` and `DeviceIO::parseDeviceXml`) for legacy content, but the kit does not expose it, and a save to any non-package path is refused.
+- **Save as**: each document has ONE write path. `saveAs(source)` writes the package at `source` and records it on success; `save()` is `saveAs(source())`, so writing back and writing elsewhere cannot diverge. `saveExtensions()` answers `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()` - the product package forms - which is the list the shell's save-as picker filters with and the list `saveDeviceFile()` / `saveWorkcellFile()` enforce (`appfw-document-model.md` 2.6). The kit gained those two lists so the suffix is stated once instead of in the writer and again in a picker.
 - **Why**: a save that promises more than the format stores is the defect a user finds after closing. Making "what changed" equal "what a save writes" is one rule read in one place (`G4`), and it follows the formats instead of inventing a policy (`G6`).
 - **Boundary**: dirty and close behaviour are the document's; no command and no panel decides them. Undo is not in this round, so `canClose()` refuses exactly a dirty document that has a source (`C10`).
 
@@ -131,9 +131,9 @@ flowchart LR
 
 ### 2.11 The teaching panel poses a scene, and one save rule follows (G3, G6, G10)
 
-- **What**: `RoboticsDocument::applyJointValues(device, q)` is the ONE pose write; the two documents decide what it means for their format: a scene commits one content change (its package stores joint values, 2.7), a standalone device fires `poseChanged` and stays clean. THE TEACHING PANEL IS A SCENE SURFACE: a `.vdevpkg` stores a definition and no joint values, so building a device never jogs it, and a device document states that reason instead of offering sliders (`3.8`). The panel writes at the END of a gesture - a drag on release, an entry when its field is finished, a keyboard burst once, a step button once - and never per drag tick or per scroll (`2.30`). A scene's write is content, so the view rebuilds; the panel's own `changed` refresh keeps the rows whose devices are unchanged and only rewrites their values (`C17`, `P8`). `SceneRenderView` answers the other arm, `poseChanged`, with `reposeScene(build, state)`: the build records every node whose pose comes from the state, so the refresh rewrites those transforms and draws one frame, with no geometry, no rebuild and no selection loss.
+- **What**: `RoboticsDocument::applyJointValues(device, q)` is the ONE pose write; the two documents decide what it means for their format: a scene commits one content change (its package stores joint values, 2.7), a standalone device fires `poseChanged` and stays clean. THE TEACHING PANEL IS A SCENE SURFACE: an `.rsdev` stores a definition and no joint values, so building a device never jogs it, and a device document states that reason instead of offering sliders (`3.8`). The panel writes at the END of a gesture - a drag on release, an entry when its field is finished, a keyboard burst once, a step button once - and never per drag tick or per scroll (`2.30`). A scene's write is content, so the view rebuilds; the panel's own `changed` refresh keeps the rows whose devices are unchanged and only rewrites their values (`C17`, `P8`). `SceneRenderView` answers the other arm, `poseChanged`, with `reposeScene(build, state)`: the build records every node whose pose comes from the state, so the refresh rewrites those transforms and draws one frame, with no geometry, no rebuild and no selection loss.
 - **Why**: a robot tool that cannot pose a joint is a viewer, and the teaching panel is the surface that proves the state plumbing works before IK arrives. What each format stores is what decides the cost and the save rule, stated once in 2.7 rather than twice in the panel (`G3`, `G6`): a scene's per-gesture cost is one committed edit and one rebuild, not one per mouse move (`G10`).
-- **Boundary**: no per-slider command and no slider-owned undo; a future `set_joint_values` command uses the same kit helper when a script consumer exists (`RS8`). A panel never writes the state directly - it asks the document, which is what keeps the dirty rule out of the panel. The device arm (`DeviceDocument::applyJointValues` -> `poseChanged` -> the view's re-pose) stays the document family's answer to what a joint write would mean for a `.vdevpkg`, covered by the document's own test; no product surface writes one, because teaching belongs to the scene.
+- **Boundary**: no per-slider command and no slider-owned undo; a future `set_joint_values` command uses the same kit helper when a script consumer exists (`RS8`). A panel never writes the state directly - it asks the document, which is what keeps the dirty rule out of the panel. The device arm (`DeviceDocument::applyJointValues` -> `poseChanged` -> the view's re-pose) stays the document family's answer to what a joint write would mean for an `.rsdev`, covered by the document's own test; no product surface writes one, because teaching belongs to the scene.
 
 ### 2.12 Commands are the vocabulary; surfaces bind names (G4, G12)
 
@@ -424,8 +424,8 @@ flowchart LR
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
 | F1 | One executable and the standard boot | `RobotStudio` builds `AppConfig` from `src/apps/common`, declares splash and `Render`, and calls `runGuiFrontEnd` | landed |
-| F2 | `device` document | One `Device` from `.vdevpkg` / `.vdev`, its own `State`, change signal and save back to a package source | landed |
-| F3 | `scene` document | One `Workcell` from `.vwspkg` / `.vcell`, its own `State`, change signal and save back to a package source | landed |
+| F2 | `device` document | One `Device` from its `.rsdev` package, its own `State`, change signal and save back to that package | landed |
+| F3 | `scene` document | One `Workcell` from its `.rspkg` package, its own `State`, change signal and save back to that package | landed |
 | F4 | Scene source and the shared view | One `SceneRenderView` registered for both type ids; pose walk, geometry, picking, highlight and framing | landed |
 | F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
@@ -474,10 +474,10 @@ flowchart LR
 
 ### 3.5 F4 Scene source and the shared view
 
-- **Behaviour**: `SceneRenderView` is a `DocumentView` over a `RenderControl` and its `SceneView`; it builds the scene from the document's `SceneSource` through `sceneFromSource`, keeps the object/leaf tables, installs the pick tool (navigation keeps its unclaimed presses), draws the selected object by swapping its leaves to the view's one highlight material - each leaf gets its OWN material back on deselect - and frames a selection. It is registered for `device` and `scene`; a build with no objects leaves the scene blank.
+- **Behaviour**: `SceneRenderView` is a `DocumentView` over a `RenderControl` and its `SceneView`; it builds the scene from the document's `SceneSource` through `sceneFromSource`, keeps the object/leaf tables, installs the pick tool (navigation keeps its unclaimed presses), draws the selected object by swapping its leaves to the view's one highlight material - each leaf gets its OWN material back on deselect - and frames a selection. It declares the recipe's axis-gizmo overlay, so every document's picture carries the bottom-left orientation gizmo. It is registered for `device` and `scene`; a build that draws no geometry (a new device's one base link, an empty scene) still shows the document's root frame as a view-owned coordinate-frame marker - decoration rather than content, kept out of the leaf table, so it is not pickable and dirties nothing. Without it an empty document is a blank area that reads as a failed render.
 - **Constraints**: `C6`, `C7`, `C13`.
 - **Requirements**: `R5`, `R6`, `R7`.
-- **Acceptance**: `T7`, `T8`.
+- **Acceptance**: `T7`, `T8`, `T44`, `T45`.
 - **Caveats**: `N1`, `P5`.
 
 ### 3.6 F5 Structure panel
@@ -514,7 +514,7 @@ flowchart LR
 
 ### 3.10 F9 Kit
 
-- **Behaviour**: the kit API of 2.6, one header per topic (`Load`, `SceneEdit`, `Summaries`), implementation split per topic. `readDeviceFile` / `readWorkcellFile` choose the loose-XML or package door by extension and return a reason on failure; `saveDeviceFile` / `saveWorkcellFile` write to the given path; `addRigidObject` reads the mesh through `vn::MeshIO` and builds a `RigidObject`; `mountObject` validates against `Workcell::changeObjectParent`; `applyHome` / `applyQ` write the `State`.
+- **Behaviour**: the kit API of 2.6, one header per topic (`Load`, `SceneEdit`, `Summaries`), implementation split per topic. `readDeviceFile` / `readWorkcellFile` dispatch the product packages (`.rsdev` / `.rspkg`) and return a reason on failure; `saveDeviceFile` / `saveWorkcellFile` write to the given path; `addRigidObject` reads the mesh through `vn::MeshIO` and builds a `RigidObject`; `mountObject` validates against `Workcell::changeObjectParent`; `applyHome` / `applyQ` write the `State`.
 - **Constraints**: `C4`, `C12`, `C15`.
 - **Requirements**: `R10`, `R11`.
 - **Acceptance**: `T2`, `T5`, `T6`.
@@ -679,8 +679,8 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | `Frame` | the pose carrier; `frameInWorld(frame, state)` is the only world-pose query | `kinematics/Frame.hpp` |
 | `State` | one `QState` per frame tree, keyed by the tree root | `kinematics/State.hpp` |
 | `SerialKinematics` | `solveIK(pose, guess)` and the `setIKSolverType` choice | `kinematics/SerialKinematics.hpp` |
-| `DeviceIO` | `.vdevpkg` / `.vdev` load and save over a path or a `Vfs` | `robotics-io-design.md` 3.1.1 |
-| `WorkcellIO` | `.vwspkg` / `.vcell` load and save over a path or a `Vfs` | `robotics-io-design.md` 3.1.2 |
+| `DeviceIO` | `.rsdev` package load and save over a path or a `Vfs` | `robotics-io-design.md` 3.1.1 |
+| `WorkcellIO` | `.rspkg` package load and save over a path or a `Vfs` | `robotics-io-design.md` 3.1.2 |
 | `Document` | `typeId` / `title` / `isDirty` / `canClose` / `source` / `save` | `appfw-document-model.md` |
 | `DocumentManager` | `registerType`, `registerOpener`, `open`, `create`, `currentChanged` | same page |
 | `Scene` | the graphics scene the view fills | `graphics-scene.md` |
@@ -768,7 +768,7 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | C22 | A re-parented link keeps its carrier joint: the edit re-points that joint's parent and does not recompose its placement, so the subtree moves with the numbers read in the new parent's frame (2.22). |
 | C23 | A device kind is a creation-time fact: it is chosen from `kit::deviceKinds()` and never edited afterwards; a kind the catalogue does not carry is not offered and not accepted (2.23). |
 | C24 | A new scene is an empty, named workcell with no source; creating it asks for nothing, because a scene grows through its own edits (2.24). |
-| C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the package the kit's save list names - never the read-only loose form (2.7). |
+| C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the product package the kit's save list names (2.7). |
 | C26 | Every product panel is docked and then collapsed at start, and the Robot tab carries one toggle per panel built by `DockPanelToggles`; a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
 | C27 | A robotics document owns its format rules: the identity, the `State`, `writeSource()`, `saveFormat()` and `reload()` are stated once in `RoboticsDocument` or in the one type that owns the format; a command, panel or script never branches on a document type. `kRoboticsDocumentTypeIds` is the one type list the all-types surfaces read (2.27). |
 | C28 | A joint value is converted and formatted by `JointUnits.hpp` only: a revolute degree of freedom is stated in degrees, a prismatic one in millimetres, and no surface scales or suffixes a number itself (2.29). |
@@ -976,8 +976,8 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T27 | The link information form shows the shown link's parent, refuses a descendant without dirtying the document, installs a legal move once and disables the row for the base link | GUI suite `TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle` |
 | T28 | Every catalogue row builds the kind it states (one base link, no joints), ids and kinds are unique, an unbuildable kind is absent, and `create_device kind=<id>` creates and selects a document of that kind with no source; a kind outside the declaration is `InvalidArguments` | kit suite `EveryBuildableKindIsOneCatalogueRow`; GUI suite `CreatingADeviceStatesItsKind`, `EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` |
 | T29 | `create_scene` creates and selects an empty, unnamed-source scene whose workcell has no objects, and the removed scene has no source until it is saved | GUI suite `CreatingASceneStartsAnEmptyWorkcell` |
-| T30 | Both documents state the package as their only save format; a save-as to a loose form is refused and records nothing; a save-as to a package writes it, records it and clears dirty; `save()` then writes back to that file | GUI suite `ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource` |
-| T31 | The kit's two save lists name exactly the package form, so the writer and a save-as picker read one answer | headless kit suite `TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm` |
+| T30 | A device states `.rsdev` as its only save format and a scene `.rspkg`; a save-as to a loose form is refused and records nothing; a save-as to the package writes it, records it and clears dirty; `save()` then writes back to that file | GUI suite `ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource` |
+| T31 | The kit's two save lists name only the product packages (`.rsdev` for a device, `.rspkg` for a scene), so the writer and a save-as picker read one answer | headless kit suite `TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm` |
 | T32 | The chain walk answers the base first with no carrier, then each link with the joint that carries it and the index of the link that joint hangs from; a branch renders each subtree before its next sibling; a link no joint carries answers null from `carrierJoint` | headless kit suite `TheChainNamesEachLinkWithTheJointThatCarriesIt`, `AChainShowsEachLinkSubtreeBeforeItsNextSibling` |
 | T33 | A docked panel is not floating and a second panel on a side is a tab; closing hides a panel and keeps its side; restoring both rebuilds the group; a toggle follows its panel both ways | `GuiTest.DockPanel*`, `GuiTest.DockPanelToggles_FollowThePanelTheyToggle` (`appfw-dock-panels.md` 8) |
 | T34 | Both open verbs read their file on a worker, open through the payload registry and select the document; `reload_document` adopts each type's source, clears dirty, keeps the same document, and answers `NotApplicable` without a source or for a foreign document | GUI suite `OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt`, `OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt`, `ReloadingADocumentAdoptsItsSourceForBothTypes`, `ReloadingADocumentWithoutASourceIsNotApplicable` |
@@ -990,6 +990,8 @@ unpins an auto-hidden one; a panel closed with its own X unchecks its toggle.
 | T41 | A link's collision body is appended from one primitive spec with its dimensions and extrinsic-XYZ placement, the live definition is untouched, the read half states what the create wrote, a non-positive dimension / unknown link / out-of-range removal is refused, and removal drops exactly that index; a scene rigid object takes a body through the same rule and a device name is refused | headless kit suite `ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedByIndex`, `ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefused` |
 | T42 | The link information panel creates a collision body through the command, dirties the document once, shows its shape / size / offset / rotation in the table, selects the created row and removes it again; a scene instance's table and form are read-only | GUI suite `TheLinkInfoPanelCreatesAndRemovesCollisionBodies`, `TheMaterialPanelsAreReadOnlyForASceneInstance` |
 | T43 | One `add_collision` / `remove_collision` serves both document types: on a scene the selected rigid object receives the body, the document dirties once and the body is removed by index; a selected device is refused with a sentence instead of editing geometry its definition owns | GUI suite `TheCollisionCommandEditsBothDocumentTypes` |
+| T44 | A document that draws no geometry (a new device's one base link, an empty scene) still shows its root frame as a view-owned coordinate-frame marker: the marker is the scene root's decoration, `geometryCount()` stays 0, and the document stays clean | GUI suite `ANewDeviceShowsItsBaseFrameInsteadOfABlankPicture`, `AWorkcellWithNoObjectsShowsItsRootFrame` |
+| T45 | Every document's picture declares the axis-gizmo overlay and the default style shows it, so the bottom-left world-orientation gizmo is part of the picture rather than something the host must remember to enable | GUI suite `ThePictureCarriesTheCornerAxisGizmo` |
 
 ## 9. Status and Evolution
 
@@ -1227,6 +1229,12 @@ consumer.
   migrates by passing the owner itself (`addCollisionBody(*link, spec)`) and by reading `owner.visuals()` /
   `owner.collisions()` instead of `owner.body().…`; `Link` and `RigidObject` also gain the interface base, so a consumer
   of `vn::RoboticsCore` recompiles with this batch.
+- Batch 28 renames the product's file doors: a device opens and saves only as `.rsdev`, a scene only as `.rspkg`; a
+  `.vdevpkg` / `.vwspkg` path is no longer accepted, and the loose `.vdev` / `.vcell` forms are not product doors. The
+  IO module keeps its loose-workcell seam (`WorkcellIO::loadXml` / `DeviceIO::parseDeviceXml`), but `DeviceIO::loadXml`
+  is removed, so `DeviceIO::loadPkg` is the only device entry point. The containers did not change, so an existing
+  `.vdevpkg` / `.vwspkg` file migrates by renaming it to the new extension; no kit signature or layout changed, so the
+  kit ABI stays `4u`.
 
 ## 10. References
 

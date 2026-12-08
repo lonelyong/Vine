@@ -48,22 +48,22 @@ bool namesOneOf(const std::filesystem::path& path, const std::vector<vn::String>
 
 std::vector<vn::String> deviceExtensions()
 {
-    return { vn::String(u8"vdevpkg"), vn::String(u8"vdev") };
+    return { vn::String(u8"rsdev") };
 }
 
 std::vector<vn::String> workcellExtensions()
 {
-    return { vn::String(u8"vwspkg"), vn::String(u8"vcell") };
+    return { vn::String(u8"rspkg") };
 }
 
 std::vector<vn::String> deviceSaveExtensions()
 {
-    return { vn::String(u8"vdevpkg") };
+    return { vn::String(u8"rsdev") };
 }
 
 std::vector<vn::String> workcellSaveExtensions()
 {
-    return { vn::String(u8"vwspkg") };
+    return { vn::String(u8"rspkg") };
 }
 
 DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
@@ -79,11 +79,8 @@ DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::Progr
         vn::robotics::io::DeviceIO io;
         std::unique_ptr<vn::robotics::workcell::Device> device;
         const std::string extension = extensionOf(path);
-        if (extension == ".vdevpkg") {
+        if (extension == ".rsdev") {
             device = io.loadPkg(path);
-        }
-        else if (extension == ".vdev") {
-            device = io.loadXml(path);
         }
         else {
             return { {}, vn::String(u8"unsupported device file type: ") + vn::String::fromLocal8Bit(extension.c_str()) };
@@ -115,11 +112,8 @@ WorkcellRead readWorkcellFile(const std::filesystem::path& path, vn::progress::P
         vn::robotics::io::WorkcellIO io;
         std::unique_ptr<vn::robotics::workcell::Workcell> cell;
         const std::string extension = extensionOf(path);
-        if (extension == ".vwspkg") {
+        if (extension == ".rspkg") {
             cell = io.loadPkg(path);
-        }
-        else if (extension == ".vcell") {
-            cell = io.loadXml(path);
         }
         else {
             return { {}, vn::String(u8"unsupported workcell file type: ") + vn::String::fromLocal8Bit(extension.c_str()) };
@@ -141,7 +135,7 @@ WorkcellRead readWorkcellFile(const std::filesystem::path& path, vn::progress::P
 SaveResult saveDeviceFile(const vn::robotics::workcell::Device& device, const std::filesystem::path& path)
 {
     if (!namesOneOf(path, deviceSaveExtensions())) {
-        return { false, vn::String(u8"a device is saved as a .vdevpkg package; a loose .vdev file cannot be written") };
+        return { false, vn::String(u8"a device is saved as a .rsdev package") };
     }
 
     try {
@@ -160,7 +154,7 @@ SaveResult saveDeviceFile(const vn::robotics::workcell::Device& device, const st
 SaveResult saveWorkcellFile(const vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path)
 {
     if (!namesOneOf(path, workcellSaveExtensions())) {
-        return { false, vn::String(u8"a workcell is saved as a .vwspkg package; a loose .vcell file cannot be written") };
+        return { false, vn::String(u8"a workcell is saved as a .rspkg package") };
     }
 
     try {

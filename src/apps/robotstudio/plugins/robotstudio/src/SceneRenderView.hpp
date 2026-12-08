@@ -24,6 +24,7 @@
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/View3D.hpp>
 
+#include <vine/graphics/AxesMarker.hpp>
 #include <vine/graphics/CameraManipulator.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -137,6 +138,13 @@ class RobotPickTool final : public vn::graphics::Tool {
  *   then the objects themselves may differ.
  * - VISIBILITY IS VIEW STATE TOO: hiding an object hides its subtree in the picture and leaves the document clean
  *   (`G13` - that is "how it is looked at", not "what the model is").
+ * - AN EMPTY PICTURE STILL HAS A ROOT FRAME: a document that draws no geometry yet (a new device is one base link
+ *   with no visuals; a new scene has no object) shows the root frame of its scene as a coordinate-frame marker.
+ *   The marker is view-owned decoration - it is not in the leaf table, so a click cannot select it, and it never
+ *   dirties the document. Without it an empty document is a blank area that reads as a failed render.
+ * - THE CORNER GIZMO IS PART OF THE PICTURE: the view declares the recipe's axis-gizmo overlay, so every document's
+ *   picture carries the bottom-left world-orientation gizmo; it mirrors this view's camera, so two open documents
+ *   each turn their own.
  * - It answers `gui::View3D`, so a command reaches the picture through the view's `viewer()` and asks for a frame
  *   without knowing a control type.
  *
@@ -147,6 +155,9 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
   public:
     /// `selectedLink()` / `indexOf()`: "this is not inside any link".
     static constexpr std::uint32_t kNoLink = robotstudio::kNoLink;
+
+    /// The name of the view-owned root-frame marker a geometry-less picture shows.
+    static constexpr const char8_t* kRootFrameMarkerName = u8"root frame";
 
     /**
      * @brief Builds one document's view, with its own render control.
@@ -165,6 +176,13 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         auto* layout = new QVBoxLayout(impl<QWidget>());
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(control_->impl<QWidget>());
+
+        // THE PICTURE HAS THE CORNER ORIENTATION GIZMO: the HUD pass is a RECIPE fact (`gizmo_overlay`), and the
+        // style's default `show_gizmo` is what shows it. Stated here - construction gives a host the window before
+        // the first attach (see RenderControl) - so the first frame is already drawn with it.
+        vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
+        recipe.gizmo_overlay                  = true;
+        (void)control_->setRecipe(recipe);
 
         // A content change invalidates the whole build: the subtree, the address tables and every pointer in them.
         content_connection_ = document_->changed.connect([this](vn::appfw::ContentDocument&) { onContentChanged(); });
@@ -478,9 +496,23 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      */
     static void applyDefaultMaterials(vn::graphics::Node& node, const vn::intrusive_ptr<vn::graphics::Material>& shared);
 
+    /**
+     * @brief Adds the document's root frame as a coordinate-frame marker.
+     *
+     * @details
+     * - It is the whole picture of a document with no geometry yet (see the class note): three arrows at the source's
+     *   root frame, so an empty document reads as an empty scene and the camera has something to frame.
+     * - The marker is decoration, not content: it is not added to the leaf table, so a hit on it selects nothing.
+     *
+     * @param root The built tree's root, which stands at the document's root frame.
+     */
+    static void addRootFrame(vn::graphics::Group& root);
+
   private:
     /// `indexOf()`'s "not part of the current build".
     static constexpr std::size_t kNoObject = static_cast<std::size_t>(-1);
+    /// Arrow length of the empty picture's root-frame marker, in millimetres (the in-memory length unit).
+    static constexpr double kRootFrameLength = 100.0;
 
     RoboticsDocument*                 document_{ nullptr };
     vn::appfw::gui::RenderControl* control_{ nullptr };
@@ -534,6 +566,15 @@ inline void SceneRenderView::applyDefaultMaterials(vn::graphics::Node& node,
             }
         }
     }
+}
+
+inline void SceneRenderView::addRootFrame(vn::graphics::Group& root)
+{
+    vn::graphics::AxesStyle style;
+    style.length = kRootFrameLength;
+    vn::intrusive_ptr<vn::graphics::Geometry> marker = vn::graphics::makeAxesMarker(style);
+    marker->setName(vn::String(kRootFrameMarkerName));
+    root.addChild(std::move(marker));
 }
 
 inline std::size_t SceneRenderView::indexOf(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object) const
@@ -802,6 +843,14 @@ inline void SceneRenderView::buildScene()
         fallback->setBaseColor(vn::Colorf(0.72f, 0.74f, 0.78f, 1.0f));
         fallback->setRoughness(0.2f);
         applyDefaultMaterials(*build_.root, fallback);
+    }
+
+    // AN EMPTY PICTURE STILL SHOWS WHERE THE DOCUMENT IS (see the class note): a new device is one base link with no
+    // visuals and a new scene has no object, so there would be nothing at all to draw - and a blank area reads as a
+    // failed render. The marker is decoration, not content: it is not in the leaf table, so it cannot be picked into a
+    // document address, and no document is marked dirty by a frame.
+    if (build_.root != nullptr && build_.leaves.empty()) {
+        addRootFrame(*build_.root);
     }
 
     auto scene = view_->scene();

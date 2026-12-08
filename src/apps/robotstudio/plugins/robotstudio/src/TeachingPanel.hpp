@@ -37,7 +37,7 @@ namespace robotstudio
  *
  * @details
  * - A SCENE IS THE ONLY DOCUMENT THIS PANEL TEACHES: a scene's package stores joint values (2.7), so a row writes
- *   content the document can save; a `.vdevpkg` stores a definition and no joint values, so building a device never
+ *   content the document can save; an `.rsdev` stores a definition and no joint values, so building a device never
  *   jogs it. A device document states that reason instead of showing rows, because a dock the user opens always says
  *   what it is for (`G4`).
  * - THE PANEL WRITES THE STATE AND NOTHING ELSE: a row's commit calls `RoboticsDocument::applyJointValues`, which is

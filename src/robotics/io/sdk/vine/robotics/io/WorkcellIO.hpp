@@ -25,7 +25,7 @@ VN_ROBOTICS_IO_NS_BEGIN
 /**
  * @brief Serializes and deserializes a workcell as XML.
  *
- * The root element is <workcell>. Devices are stored as nested .vdevpkg
+ * The root element is <workcell>. Devices are stored as nested .rsdev
  * packages under a "devices" directory and referenced by a relative file
  * attribute; rigid objects are inlined with their visuals and collisions.
  *
@@ -62,13 +62,13 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
     std::unique_ptr<workcell::Workcell> loadXml(const std::filesystem::path& file_path);
 
     /**
-     * @brief Loads a workcell from a workcell package (.vwspkg).
+     * @brief Loads a workcell from a workcell package (.rspkg).
      *
      * The package is a zip holding a workcell.xml, nested device packages
      * and optional geoms bins; it is opened in memory and never extracted to
      * disk.
      *
-     * @param pkg_path The .vwspkg file path.
+     * @param pkg_path The .rspkg file path.
      * @return The workcell, owned by the caller.
      * @throws std::runtime_error on failure.
      */
@@ -78,7 +78,7 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
      * @brief Loads a workcell from a workcell package held in a VFS.
      *
      * Reads workcell.xml from the VFS root, then the referenced device
-     * packages (*.vdevpkg) and geoms bins from the same VFS.
+     * packages (*.rsdev) and geoms bins from the same VFS.
      *
      * @param vfs The virtual file system holding the workcell resources.
      * @return The workcell, owned by the caller.
@@ -87,14 +87,14 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
     std::unique_ptr<workcell::Workcell> loadPkg(vn::io::Vfs& vfs);
 
     /**
-     * @brief Exports a workcell as a workcell package (.vwspkg).
+     * @brief Exports a workcell as a workcell package (.rspkg).
      *
-     * The package is a zip holding a workcell.xml, nested device .vdevpkg
+     * The package is a zip holding a workcell.xml, nested device .rsdev
      * files and optional geoms bins, written directly without any temporary
      * directory.
      *
      * @param cell The workcell.
-     * @param pkg_path The output .vwspkg file path.
+     * @param pkg_path The output .rspkg file path.
      * @param options Save options.
      * @throws std::runtime_error on failure.
      */
@@ -103,7 +103,7 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
     /**
      * @brief Exports a workcell's resources into a VFS.
      *
-     * Writes workcell.xml into the VFS root, plus the nested device .vdevpkg
+     * Writes workcell.xml into the VFS root, plus the nested device .rsdev
      * files under devices/ and the geoms bins. The entries are added, never
      * replaced, so the target must not hold them yet (an existing entry fails
      * the export with IoError::AlreadyExists).
@@ -117,20 +117,20 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
 
   private:
     /**
-     * @brief Shared load body: reads the .vcell and referenced entries from a VFS.
+     * @brief Shared load body: reads workcell.xml and its referenced entries from a VFS.
      *
-     * @param vfs The virtual file system (DirectoryVfs for folders, ZipArchive for packages).
-     * @param vfs_path The virtual path of the .vcell file.
+     * @param vfs The virtual file system (a ZipArchive for packages).
+     * @param vfs_path The virtual path of the workcell.xml entry.
      * @return The workcell, owned by the caller.
      */
     std::unique_ptr<workcell::Workcell> loadVfs(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path);
 
     /**
-     * @brief Shared export body: writes the .vcell and device files into a VFS.
+     * @brief Shared export body: writes workcell.xml and the device files into a VFS.
      *
      * @param cell The workcell.
      * @param vfs The virtual file system.
-     * @param vfs_path The virtual path of the .vcell file.
+     * @param vfs_path The virtual path of the workcell.xml entry (a loose .vcell path for the folder loader).
      */
     void exportToVfs(const workcell::Workcell& cell, vn::io::Vfs& vfs, const std::filesystem::path& vfs_path);
 

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include <vine/io/DirectoryVfs.hpp>
 #include <vine/io/ZipArchive.hpp>
 #include <vine/models/Primitive.hpp>
 #include <vine/robotics/io/DeviceIO.hpp>
@@ -66,6 +67,21 @@ void writeText(const std::filesystem::path& path, const std::string& text)
     std::ofstream out(path, std::ios::binary);
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
     ASSERT_TRUE(out.good());
+}
+
+/// Parses a device XML from a folder through the VFS seam (the loose-workcell door uses the same one).
+std::unique_ptr<Device> parseLooseDevice(DeviceIO& io, const std::filesystem::path& file)
+{
+    std::filesystem::path dir = file.parent_path();
+    if (dir.empty()) {
+        dir = std::filesystem::path(".");
+    }
+    vn::io::DirectoryVfs vfs(dir);
+    auto                   device = io.parseDeviceXml(vfs, file.filename());
+    if (device != nullptr) {
+        device->setFilePath(file);
+    }
+    return device;
 }
 
 /**
@@ -153,7 +169,7 @@ const char* const kCellVcell = R"(<workcell name="demo" version="1.0">
 )";
 
 /**
- * @brief Builds a 2-revolute-joint motion device (used for a .vdevpkg entry).
+ * @brief Builds a 2-revolute-joint motion device (used for a .rsdev entry).
  */
 std::unique_ptr<MotionDevice> makeRobot()
 {
@@ -281,7 +297,7 @@ TEST(WorkcellIOTest, AScannerWrittenBeforeThePartTreeStillLoads)
     writeText(file, kLegacyScannerVdev);
 
     DeviceIO io;
-    auto     loaded = io.loadXml(file);
+    auto     loaded = parseLooseDevice(io, file);
     ASSERT_NE(loaded, nullptr);
 
     auto* const scanner = dynamic_cast<Scanner*>(loaded.get());
@@ -343,10 +359,10 @@ TEST(WorkcellIOTest, LoadXmlFromFolderWithDevicePkg)
     auto robot = makeRobot();
     robot->setName(u8"robot2");
     DeviceIO device_io;
-    device_io.savePkg(*robot, temp.path() / "devices" / "robot2.vdevpkg");
+    device_io.savePkg(*robot, temp.path() / "devices" / "robot2.rsdev");
 
     const std::string cell_xml = "<workcell name=\"pkg\" version=\"1.0\">"
-                                 "  <obj name=\"robot2\" type=\"device\" file=\"devices/robot2.vdevpkg\">"
+                                 "  <obj name=\"robot2\" type=\"device\" file=\"devices/robot2.rsdev\">"
                                  "    <origin xyz=\"0 0 0\" quat=\"0 0 0 1\"/>"
                                  "  </obj>"
                                  "</workcell>";
@@ -448,10 +464,10 @@ TEST(WorkcellIOTest, TwoInstancesShareOneDeviceDefinitionPackage)
     WorkcellIO          io;
     io.savePkg(*cell, package);
 
-    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot1.vdevpkg")));
-    EXPECT_FALSE(package.exists(std::filesystem::path(u8"devices/robot2.vdevpkg")));
+    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot1.rsdev")));
+    EXPECT_FALSE(package.exists(std::filesystem::path(u8"devices/robot2.rsdev")));
     const std::string xml = readEntry(package, std::filesystem::path(u8"workcell.xml"));
-    EXPECT_EQ(countText(xml, "file=\"devices/robot1.vdevpkg\""), 2u);
+    EXPECT_EQ(countText(xml, "file=\"devices/robot1.rsdev\""), 2u);
 
     // Both instances keep their own instance state (the home pose is an <obj> attribute, not part of the definition).
     auto loaded = io.loadPkg(package);
@@ -478,15 +494,15 @@ TEST(WorkcellIOTest, TwoDifferentDefinitionsWriteTwoPackages)
 
     // A second, genuinely different definition under another instance name gets its own package.
     DeviceIO device_io;
-    auto     other_definition = device_io.loadXml(device_file);
+    auto     other_definition = parseLooseDevice(device_io, device_file);
     other_definition->setName(u8"robot2");
     cell->addObject(std::move(other_definition));
 
     vn::io::ZipArchive package;
     WorkcellIO          io;
     io.savePkg(*cell, package);
-    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot1.vdevpkg")));
-    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot2.vdevpkg")));
+    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot1.rsdev")));
+    ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot2.rsdev")));
 }
 
 TEST(WorkcellIOTest, AnUnnamedMountFrameIsRefusedInsteadOfLost)

@@ -18,7 +18,7 @@ material libraries, packages inside packages), so the format is the in-house `<d
 
 - `RoboticsIO` as its own module: `XmlIOBase` / `DeviceIO` / `WorkcellIO`.
 - XML covers devices, workcells, materials, shapes, joints/DoF, the device-level misc parameters, and a scanner's optical parts (cameras, projectors) with its one measurement volume.
-- A location is `vn::io::Vfs + a virtual path`; a package is `.vdevpkg` / `.vwspkg` (zip).
+- A location is `vn::io::Vfs + a virtual path`; a package is `.rsdev` / `.rspkg` (zip).
 - A mesh is a native bin plus an XML description; a shared mesh is de-duplicated.
 
 ### 1.3 Non-goals
@@ -51,13 +51,13 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
   states the written one, so the tag and the numbers always agree. A mesh vertex follows the same rule.
 - A joint `type` = `fixed/revolute/prismatic/planar`; one `<dof>` per DoF (planar = 3).
 - Shapes: box/sphere/cylinder/cone/ellipsoid/triangle_mesh/indexed_triangle_mesh; `<brep>` is reserved.
-- A workcell holds `<obj type="device|rigid_object">`; a device reference `file` may be `.vdev` or `.vdevpkg`.
+- A workcell holds `<obj type="device|rigid_object">`; a device reference `file` may be a loose `.vdev` XML or a `.rsdev` package.
 
 ### 2.3 VFS and packages
 
 - A location is not a bare path but `vn::io::Vfs + a virtual path`; `DirectoryVfs` for debugging, `ZipArchive` for a package.
 - `loadPkg(path)` reads lazily through `open(..., ReadOnly)`; `savePkg(cell, Vfs&, options)` writes with no source tree + `saveAs`.
-- A package inside a package: the `.vdevpkg` entry of a scene package is read into bytes and opened as a nested `ZipArchive`.
+- A package inside a package: the `.rsdev` entry of a scene package is read into bytes and opened as a nested `ZipArchive`.
 - Mesh storage: `geoms/*.bin` (positions/normals/indices) plus an XML `indexed_triangle_mesh` reference;
   a shared mesh is written once (`mesh_paths` de-duplication).
 - Triangle-tree cache: a `.vbtp` next to the mesh file (`geoms/mesh3.vmesh` → `geoms/mesh3.vbtp`), storing the topology and the primitive order only,
@@ -84,17 +84,17 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
-| F1 | device XML | `DeviceIO::loadXml/savePkg`, with link/joint/DoF/material/shape | landed |
+| F1 | device XML | `DeviceIO::loadPkg/savePkg`, with link/joint/DoF/material/shape | landed |
 | F2 | workcell XML | `WorkcellIO::loadXml/savePkg`, with obj/children/parent_frame | landed |
 | F3 | data mapping | the model ↔ XML fields correspond one to one | landed |
-| F4 | VFS / packaging | `loadPkg/savePkg`, `.vdevpkg`/`.vwspkg`, a package inside a package | landed |
+| F4 | VFS / packaging | `loadPkg/savePkg`, `.rsdev`/`.rspkg`, a package inside a package | landed |
 | F5 | mesh storage | a native bin + an XML reference; shared meshes de-duplicated | landed |
 | F6 | BRep/STEP | `<brep>` is reserved, not implemented here | not done |
 | F7 | triangle-tree cache | a `.vbtp` travels with the package: written when a tree exists at export, restored transparently at load; a bad file counts as none | landed |
 
 ### 3.1.1 F1 device XML
 
-- **Behaviour**: `DeviceIO::loadXml(path|string|Vfs, dir)` / `savePkg(...)`; parses metadata, materials, links,
+- **Behaviour**: `DeviceIO::loadPkg(path)` / `savePkg(...)`; a package holds `device.xml` plus its geometry; parses metadata, materials, links,
   joints、DoF、camera/projector、parameters。
 - **Constraints** (C1): the root is `<device>`; a pose is a quaternion; a length is scaled by the metadata `length_unit`.
   A prismatic DoF's `lower`/`upper`/`velocity`/`acceleration` are lengths (velocity: length/second), so they follow the
@@ -110,10 +110,10 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
   included); a name that resolves to no frame is a load failure, never a silent mount on the world frame. Because the
   format references a mount frame by name, an object mounted on an unnamed frame refuses the export instead of
   reloading on the parent's base frame (a silent pose change).
-- **Constraints** (C2): a device reference `file` may be `.vdev` or `.vdevpkg`; one `file` may have several instances while the definition is written once.
+- **Constraints** (C2): a device reference `file` may be a loose `.vdev` XML or a `.rsdev` package; one `file` may have several instances while the definition is written once.
 - **Requirements** (R2): `home`/`q`/`resolutions` are instance attributes and do not enter the device definition.
 - **Acceptance** (T2): the workcell / suite cases in `tests/test_robotics_io`.
-- **Caveats** (N2): a `.vdevpkg` is a package inside a package, dispatched by extension.
+- **Caveats** (N2): a `.rsdev` is a package inside a package, dispatched by extension.
 
 ### 3.1.3 F3 data mapping
 
@@ -180,8 +180,8 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `loadXml(path, LoadOptions)` | loads a device from a file | a failure throws `runtime_error` |
-| `loadXml(string, ...)` / `loadXml(Vfs&, dir, ...)` | loads from a string / a VFS | a location is a VFS + path |
+| `loadPkg(path, LoadOptions)` | loads a device from its `.rsdev` package | a failure throws `runtime_error` |
+| `parseDeviceXml(Vfs&, path, ...)` | parses `device.xml` inside a package | internal seam for `WorkcellIO`'s loose-workcell loader |
 | `savePkg(...)` | exports a device | units follow `SaveOptions` |
 | `LoadOptions` | empty by design | the file's metadata `length_unit` is the source of truth; memory is mm |
 | `SaveOptions` | `target_len_unit` | the unit the numbers AND the metadata tag are written in; default mm |
@@ -190,7 +190,7 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `loadXml(path|Vfs, ...)` | loads a workcell | a device reference is `.vdev`/`.vdevpkg` |
+| `loadXml(path|Vfs, ...)` | loads a loose workcell | a device reference is `.vdev`/`.rsdev` |
 | `savePkg(...)` | exports a workcell | a device definition is written once |
 | `loadPkg(path)` / `savePkg(cell, Vfs&, options)` | packaging | zip, no temporary directory |
 
@@ -210,7 +210,7 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 | # | Constraint |
 | --- | --- |
 | C1 | the root is `<device>` / `<workcell>`; a pose is a quaternion; a length is scaled by the metadata. |
-| C2 | a device reference is `.vdev`/`.vdevpkg`; one file may have several instances while its definition is written once. |
+| C2 | a device reference is `.vdev`/`.rsdev`; one file may have several instances while its definition is written once. |
 | C3 | the data mapping table is the contract; a new field has a default or a version rule. |
 | C4 | no temporary directory; a package reads lazily and `saveAs` needs no source tree. |
 | C5 | a mesh bin is native binary; the counts match the bin. |
@@ -259,7 +259,7 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 
 ### 6.3 A package inside a package
 
-- How it fails: a `.vdevpkg` is parsed as ordinary XML.
+- How it fails: a `.rsdev` is parsed as ordinary XML.
 - How to detect it: dispatch by extension; the scene package's bytes are read out and opened as a nested `ZipArchive`.
 - How to prevent it: dispatch by extension, never guess from the content.
 
