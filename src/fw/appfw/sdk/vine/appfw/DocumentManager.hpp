@@ -78,7 +78,7 @@ enum class CloseRefusal : std::uint8_t
  *   present it: the window's tab, a floating window, the console command. A close that reports only "no" is the
  *   failure mode this type exists to remove.
  * - THE OUTCOME IS ONE FACT, HELD ONCE: the refusal kind is the whole answer, and `None` means the document closed -
- *   `closed()` derives from it, so an outcome cannot say "closed" and name a refusing rule at the same time (`G1`,
+ *   `isClosed()` derives from it, so an outcome cannot say "closed" and name a refusing rule at the same time (`G1`,
  *   `G4`). A second `bool` member would be the same fact spelled twice, and its default would be a contradiction.
  * - `refusal()` says WHICH rule answered, because they answer to different owners: the gate's sentence is the
  *   framework's to show, while the document's veto is product knowledge with no framework sentence.
@@ -101,7 +101,7 @@ class VN_APPFW_API CloseResult {
      *
      * @return true exactly when refusal() is `None`; there is no other state it can report.
      */
-    bool closed() const noexcept;
+    bool isClosed() const noexcept;
 
     /**
      * @brief Returns which rule answered the close.

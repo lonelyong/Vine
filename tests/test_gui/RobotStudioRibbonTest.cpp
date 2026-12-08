@@ -177,7 +177,7 @@ TEST(RobotStudioRibbonTest, ATypeBoundGroupIsHiddenUnlessItsOwnDocumentIsOpen)
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
 
     auto* commands = vn::appfw::Application::current()->commandManager();
@@ -240,7 +240,7 @@ TEST(RobotStudioRibbonTest, ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplai
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
 
     auto* commands = vn::appfw::Application::current()->commandManager();

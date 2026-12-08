@@ -1735,13 +1735,13 @@ TEST_F(GuiTest, RibbonItemsFollowTheResolvedTarget)
     EXPECT_FALSE(view_item->isEnabled());
 
     // 关掉当前文档：宿主要求剩下的那个 tab 接替 ⇒ 当前文档变回 shown，要求再次满足。
-    ASSERT_TRUE(documents->close(no_view).closed());
+    ASSERT_TRUE(documents->close(no_view).isClosed());
     EXPECT_EQ(documents->current(), shown) << "中央区宿主把接替的 tab 请求为当前文档";
     EXPECT_TRUE(document_item->isEnabled());
     EXPECT_TRUE(view_item->isEnabled());
 
     // 最后一份也关掉：没有当前文档，也没有目标。
-    ASSERT_TRUE(documents->close(shown).closed());
+    ASSERT_TRUE(documents->close(shown).isClosed());
     EXPECT_EQ(documents->current(), nullptr);
     EXPECT_FALSE(document_item->isEnabled());
     EXPECT_FALSE(view_item->isEnabled());
@@ -1997,8 +1997,8 @@ TEST_F(GuiTest, ACommandItemStatesHowARefusalIsPresented)
     EXPECT_TRUE(hidden->isEnabled());
 
     // 文档全关 ⇒ 又回到"没有文档"这一文档范围的拒绝 ⇒ 隐藏的组也离开。
-    ASSERT_TRUE(documents->close(bound).closed());
-    ASSERT_TRUE(documents->close(other).closed());
+    ASSERT_TRUE(documents->close(bound).isClosed());
+    ASSERT_TRUE(documents->close(other).isClosed());
     EXPECT_FALSE(hides->hasShownItems());
 
     cm->unregisterCommand(name);
@@ -2045,7 +2045,7 @@ TEST_F(GuiTest, CurrentDocumentChangeReasksTheDynamicAvailability)
 
     // 关掉当前文档（没有接替者）⇒ 又是一次目标变化。
     const int after_switch = DynamicAvailabilityCommand::s_created;
-    ASSERT_TRUE(documents->close(document).closed());
+    ASSERT_TRUE(documents->close(document).isClosed());
     EXPECT_GT(DynamicAvailabilityCommand::s_created, after_switch) << "没有当前文档也是一次目标变化";
 
     cm->unregisterCommand(name);
@@ -8252,7 +8252,7 @@ TEST_F(GuiTest, CommandManager_TopLevelCallInsideLongRunningParentIsRefused)
 
     cm->unregisterCommand(parent_name);
     cm->unregisterCommand(child_name);
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // 组合标志：`Undoable | LongRunning` 的命令必须**两条**特性同时生效
@@ -8301,7 +8301,7 @@ TEST_F(GuiTest, CommandManager_CombinedFlagsAreHonoured)
     cm->unregisterCommand(name);
     cm->unregisterCommand(other);
     cm->clearHistory();
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // The busy policy, end to end: while a document-target LongRunning command holds the slot, another document command
@@ -8365,16 +8365,16 @@ TEST_F(GuiTest, CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld)
 
     // The application's close gate refuses the held document - canClose() alone would say yes, because the task has not
     // committed a change yet - and leaves the open set untouched.
-    EXPECT_FALSE(documents->close(document).closed());
+    EXPECT_FALSE(documents->close(document).isClosed());
     const auto open = documents->documents();
     EXPECT_NE(std::find(open.begin(), open.end(), document), open.end());
-    EXPECT_TRUE(documents->close(other).closed()) << "a document no chain targets still closes";
+    EXPECT_TRUE(documents->close(other).isClosed()) << "a document no chain targets still closes";
 
     DocumentSlotHoldCommand::s_release.set();
     ASSERT_TRUE(pumpUntil([cm, document] { return !cm->isTargetBusy(document); }, 4000));
     EXPECT_EQ(DocumentSlotHoldCommand::s_runs.load(), 1);
     EXPECT_GE(availability_changes, 2) << "releasing the slot announces availability again";
-    EXPECT_TRUE(documents->close(document).closed()) << "once the chain drained the document closes";
+    EXPECT_TRUE(documents->close(document).isClosed()) << "once the chain drained the document closes";
 
     connection.disconnect();
     cm->unregisterCommand(holder_name);
@@ -8444,7 +8444,7 @@ TEST_F(GuiTest, CommandManager_NonDocumentLongRunningRunsAsBackgroundTask)
 
     cm->unregisterCommand(holder_name);
     cm->unregisterCommand(probe_name);
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // 后台链里的阶段子命令不碰主条：限制它的不是 presenter 的规则，而是“它没有宿主”这个结构。
@@ -8491,7 +8491,7 @@ TEST_F(GuiTest, CommandManager_AStageChildOfABackgroundChainNeverTouchesTheBar)
     cm->unregisterCommand(u8"stage_parent");
     cm->unregisterCommand(u8"stage_child");
     cm->unregisterCommand(holder_name);
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // 一次点击不需要输入的命令，不该被"有命令在跑"挡下：串行门才是数据安全的答案，交互槽只保护表单。
@@ -8529,7 +8529,7 @@ TEST_F(GuiTest, UiEntryRunsACommandThatNeedsNoInputWhileAnotherRuns)
     connection.disconnect();
     cm->unregisterCommand(free_name);
     cm->unregisterCommand(holder_name);
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // 条目是命令状态的视图：点击被拒（这里由串行门拒绝，所以没有 executed 事件）之后，勾选态必须回到 provider 的
@@ -8576,7 +8576,7 @@ TEST_F(GuiTest, RibbonButtonRevertsItsToggleWhenTheCommandIsRefused)
     ASSERT_TRUE(pumpUntil([cm, document] { return !cm->isTargetBusy(document); }, 4000));
     cm->unregisterCommand(needs_name);
     cm->unregisterCommand(holder_name);
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // A nested LongRunning child inherits its CHAIN's role: beside a held bar the parent is a background task, so the child
@@ -8649,7 +8649,7 @@ TEST_F(GuiTest, CommandManager_NestedLongRunningChildInheritsItsChainsRole)
     cm->unregisterCommand(holder_name);
     cm->unregisterCommand(parent_name);
     cm->unregisterCommand(child_name);
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // The announcement brackets the busy interval exactly: one fire when the slot is claimed, one when it is released.
@@ -9363,7 +9363,7 @@ TEST_F(GuiTest, CommandManager_GateAdmitsAtMostOneTopLevelLongRunningCommand)
     EXPECT_FALSE(vn::appfw::ProgressHost::hasActiveHosts());
     EXPECT_EQ(cm->runningCount(), 0);
     cm->unregisterCommand(name);
-    EXPECT_TRUE(app->documentManager()->close(document).closed());
+    EXPECT_TRUE(app->documentManager()->close(document).isClosed());
 }
 
 // 注册表在并发访问下保持可用（注册/注销/列举/按名创建同时进行）。

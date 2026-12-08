@@ -103,7 +103,7 @@ class DeclaredProbe : public vn::appfw::Command {
         s_observation.busy_name  = manager != nullptr ? manager->busyCommandName(document) : vn::String{};
         if (documents != nullptr && document != nullptr) {
             const vn::appfw::CloseResult outcome = documents->close(document);
-            s_observation.closed_inside = outcome.closed();
+            s_observation.closed_inside = outcome.isClosed();
             s_observation.gate_refused  = outcome.refusal() == vn::appfw::CloseRefusal::Gate;
             s_observation.reason        = outcome.reason();
         }
@@ -184,7 +184,7 @@ class AfterExecutionProbe : public vn::appfw::Command {
             const vn::appfw::DocumentId id = documents->documentId(document);
             context->afterExecution([documents, id] {
                 s_observation.after_ran    = true;
-                s_observation.after_closed = documents->close(id).closed();
+                s_observation.after_closed = documents->close(id).isClosed();
             });
         }
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
@@ -398,14 +398,14 @@ TEST_F(CloseAndQuitTest, AStaleIdNeverClosesAnotherDocument)
     ASSERT_NE(first, nullptr);
     const vn::appfw::DocumentId first_id = documents->documentId(first);
     ASSERT_NE(first_id, 0u);
-    ASSERT_TRUE(documents->close(first).closed());
+    ASSERT_TRUE(documents->close(first).isClosed());
 
     // A deferred step carries the id, not the pointer. The allocator may hand the first address to the next document,
     // and closing that address later would destroy a document the caller never named.
     vn::appfw::Document* second = documents->create(u8"probe");
     ASSERT_NE(second, nullptr);
     const vn::appfw::CloseResult stale = documents->close(first_id);
-    EXPECT_FALSE(stale.closed()) << "an id issued to a closed document names nothing";
+    EXPECT_FALSE(stale.isClosed()) << "an id issued to a closed document names nothing";
     EXPECT_EQ(stale.refusal(), vn::appfw::CloseRefusal::NotOpen);
     ASSERT_EQ(documents->documents().size(), 1u);
     EXPECT_EQ(documents->documents().front(), second) << "the new document stays open";
@@ -418,7 +418,7 @@ TEST_F(CloseAndQuitTest, AnIdThatWasNeverIssuedIsNotOpen)
     ASSERT_NE(document, nullptr);
 
     const vn::appfw::CloseResult outcome = documents->close(vn::appfw::DocumentId{ 0x7FFFFFFF'FFFFFFFFull });
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::NotOpen);
     ASSERT_EQ(documents->documents().size(), 1u);
     EXPECT_EQ(documents->documents().front(), document);
@@ -463,7 +463,7 @@ TEST(DocumentCloseTest, ASuccessfulCloseCarriesNoReason)
     ASSERT_NE(document, nullptr);
 
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_TRUE(outcome.closed());
+    EXPECT_TRUE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::None);
     EXPECT_TRUE(outcome.reason().empty());
 }
@@ -479,7 +479,7 @@ TEST(DocumentCloseTest, AGateRefusalCarriesItsSentence)
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate);
     EXPECT_EQ(outcome.reason(), vn::String(u8"a command is acting on this document"));
     EXPECT_EQ(manager.documents().size(), 1u) << "a refusal changes nothing";
@@ -496,7 +496,7 @@ TEST(DocumentCloseTest, AGateMayRefuseSilently)
     // One answer type for every close rule: a rule that has nothing to say refuses silently, which a `String` whose
     // empty value meant "allowed" could not express.
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate);
     EXPECT_TRUE(outcome.reason().empty());
 }
@@ -533,7 +533,7 @@ TEST(DocumentCloseTest, ADocumentVetoCarriesNoFrameworkSentence)
     ASSERT_NE(vetoed, nullptr);
 
     const vn::appfw::CloseResult outcome = manager.close(vetoed);
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Document);
     EXPECT_TRUE(outcome.reason().empty()) << "what to say about its own veto is the document type's business";
 }
@@ -585,7 +585,7 @@ TEST(DocumentCloseTest, ACleanDocumentIsNeverQuestioned)
         return vn::appfw::CloseAnswer::allow();
     });
 
-    EXPECT_TRUE(manager.close(document).closed());
+    EXPECT_TRUE(manager.close(document).isClosed());
     EXPECT_EQ(asked, 0) << "a document that may close silently has nothing to ask about";
 }
 
@@ -606,7 +606,7 @@ TEST(DocumentCloseTest, TheQuestionAnswersTheDocumentsOwnRefusal)
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_TRUE(outcome.closed());
+    EXPECT_TRUE(outcome.isClosed());
     EXPECT_EQ(asked, 1) << "one close request asks once";
     EXPECT_EQ(about, vn::String(u8"dirty document")) << "the question is asked about the document that refused";
     EXPECT_TRUE(outcome.reason().empty()) << "a question's answer carries no sentence";
@@ -623,7 +623,7 @@ TEST(DocumentCloseTest, ACancelledQuestionLeavesTheDocumentOpenAndSaysNothing)
     manager.setCloseQuestion([](vn::appfw::Document&) { return vn::appfw::CloseAnswer::cancel(); });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question)
       << "the refusal came from the question, not from the document's own rule";
     EXPECT_TRUE(outcome.reason().empty()) << "the user cancelled: nothing to explain";
@@ -645,7 +645,7 @@ TEST(DocumentCloseTest, AQuestionThatStatesAReasonCarriesIt)
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question);
     EXPECT_EQ(outcome.reason(), vn::String(u8"the file could not be written"))
       << "a rule's sentence travels in the outcome, whichever rule refused";
@@ -668,7 +668,7 @@ TEST(DocumentCloseTest, TheGateIsAskedBeforeTheQuestion)
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate) << "work still acting on the document is answered first";
     EXPECT_EQ(outcome.reason(), vn::String(u8"a command is acting on this document"));
     EXPECT_EQ(asked, 0) << "a save asked now would promise content that command may still change";
@@ -697,7 +697,7 @@ TEST(DocumentCloseTest, AWorkStartedWhileTheQuestionWasOpenRefusesTheClose)
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
-    EXPECT_FALSE(outcome.closed()) << "the gate's answer from before the question is stale by construction";
+    EXPECT_FALSE(outcome.isClosed()) << "the gate's answer from before the question is stale by construction";
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Gate);
     EXPECT_EQ(outcome.reason(), vn::String(u8"a command is acting on this document"));
     EXPECT_EQ(asked, 1) << "the question is asked once; the gate is what is asked again";
@@ -717,14 +717,14 @@ TEST(DocumentCloseTest, ADocumentClosedWhileTheQuestionWasOpenAnswersNotOpen)
     bool inner_closed = false;
     manager.setCloseQuestion([&manager, &nested, &inner_closed, document](vn::appfw::Document&) {
         if (nested++ == 0) {
-            inner_closed = manager.close(document).closed();
+            inner_closed = manager.close(document).isClosed();
         }
         return vn::appfw::CloseAnswer::allow();
     });
 
     const vn::appfw::CloseResult outcome = manager.close(document);
     EXPECT_TRUE(inner_closed) << "the nested request closed the document";
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::NotOpen)
       << "the document this request was asking about is gone; the id stops matching instead of naming a later one";
     EXPECT_TRUE(manager.documents().empty());

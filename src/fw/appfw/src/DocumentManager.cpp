@@ -458,7 +458,7 @@ CloseResult::CloseResult(CloseRefusal refusal, String reason)
   , reason_(std::move(reason))
 {}
 
-bool CloseResult::closed() const noexcept
+bool CloseResult::isClosed() const noexcept
 {
     return refusal_ == CloseRefusal::None;
 }
@@ -612,7 +612,7 @@ void presentSentence(const String& sentence)
 
 void presentCloseRefusal(const CloseResult& result)
 {
-    if (result.closed()) {
+    if (result.isClosed()) {
         return;
     }
     presentSentence(result.reason());

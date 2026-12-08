@@ -138,8 +138,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
 - Why: a close that reports only "no" is the failure mode this value exists to remove - the tab and the floating
   window showed nothing at all, and the console command substituted a sentence of its own (`G4`, `G11`).
 - Boundary: THE OUTCOME IS ONE FACT, HELD ONCE. `CloseResult` stores the answering rule, and `None` is the close
-  itself, so `closed()` derives from it: an outcome cannot say "closed" and name a refusing rule at the same time, and
-  there is no default value that would spell that impossible pair (`G1`, `G4`). The manager returns the outcome and
+  itself, so `isClosed()` derives from it: an outcome cannot say "closed" and name a refusing rule at the same time,
+  and there is no default value that would spell that impossible pair (`G1`, `G4`). The manager returns the outcome and
   never presents it; the console command turns the sentence into its output, and the GUI host writes one `UserIO` line
   through the same `presentCloseRefusal()` the window's gate uses (`4.7`).
 
@@ -405,7 +405,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | `CloseGate` | `CloseAnswer(const Document*)` | the type of the rule; one answer type for every close rule (`CloseAnswer.hpp`) |
 | `setCloseQuestion()` | installs the application's question, asked only when `canClose()` refused; empty removes it | `F8`; the product asks, the framework orders |
 | `CloseQuestion` | `CloseAnswer(Document&)`; it may save the document. `allow()` = the refusal is settled, `cancel()` = the user said no, `refuse(sentence)` = it could not settle it | `F8`; the sentence travels in `CloseResult::reason()` and reaches the user like a gate's |
-| `CloseResult` | `closed()` / `refusal()` / `reason()`: the outcome of one close request; the answering rule is the one stored fact (`None` = closed) and `closed()` derives from it | `F2`, `2.4` |
+| `CloseResult` | `isClosed()` / `refusal()` / `reason()`: the outcome of one close request; the answering rule is the one stored fact (`None` = closed) and `isClosed()` derives from it | `F2`, `2.4` |
 | `CloseRefusal` | `None` / `Gate` / `Document` / `NotOpen` / `Question`: which rule refused, or that nothing was open | `F2`; `None` exactly when the document closed |
 
 ### 4.2 `CommandManager`
@@ -705,7 +705,7 @@ All eight features are landed and covered: the close gate with its `CloseResult`
 (the tab, the floating window and `close_document`), the post-frame close, the named refusal, the window close gate
 (which has its first consumer, `robotstudio.md` `F29`), the teardown, the unattended `QuitPolicy`, and the
 application's close question with its revalidation. The close vocabulary holds each fact once: `CloseResult` stores
-the answering rule with `closed()` derived from it, and `presentCloseRefusal()` has one implementation with two
+the answering rule with `isClosed()` derived from it, and `presentCloseRefusal()` has one implementation with two
 entry forms (`CloseAnswer` / `CloseResult`), so a window refusal and a document refusal cannot drift apart. The
 residual gaps are behaviours rather than mechanisms - see 9.2.
 
@@ -722,7 +722,7 @@ residual gaps are behaviours rather than mechanisms - see 9.2.
 ### 9.3 Compatibility and Migration
 
 - `DocumentManager::close()` returns `CloseResult` instead of `bool`. It is a deliberate source break: a caller writes
-  `.closed()` (and reads `refusal()` / `reason()`); a caller that ignored the result keeps compiling if it discards
+  `.isClosed()` (and reads `refusal()` / `reason()`); a caller that ignored the result keeps compiling if it discards
   the value explicitly.
 - `afterExecution()`, the window gate, `busyCommandName()` and the quit policy append to public headers; plugin ABI 25u
   marks the batch, and every plugin is rebuilt. `CommandRequirements::top_level_only` is a value returned across the
@@ -731,8 +731,8 @@ residual gaps are behaviours rather than mechanisms - see 9.2.
   number and delivers every request so a second one can escalate.
 - `DocumentId`, `close(DocumentId)`, `documentId()` and `presentCloseRefusal()` append to the public close vocabulary;
   `CloseRefusal` gains `NotOpen`. Plugin ABI 27u marks the batch. `close(Document*)` now answers `NotOpen` for a
-  pointer the manager does not hold (it used to answer `None` with `closed() == false`): a caller that branches on
-  `closed()` is unaffected, while a caller that read `refusal() == None` as "closed" must use `closed()`.
+  pointer the manager does not hold (it used to answer `None` with `isClosed() == false`): a caller that branches on
+  `isClosed()` is unaffected, while a caller that read `refusal() == None` as "closed" must use `isClosed()`.
 - `setCloseQuestion()`, `CloseQuestion` and `CloseRefusal::Question` append to the same vocabulary. They are host-level
   additions - no plugin entry point changes - so the plugin ABI stays 27u; a host that installed only a gate keeps
   compiling after the type change below (a gate returns `CloseAnswer::refuse(sentence)`).
@@ -745,9 +745,9 @@ residual gaps are behaviours rather than mechanisms - see 9.2.
   window gate does for a cancelled quit instead of the product inventing a sentence. Deliberate source breaks with the
   gate's one consumer in the tree; no plugin entry point changes, so the plugin ABI stays 27u.
 - `CloseResult` now takes `(CloseRefusal, String)` instead of `(bool, CloseRefusal, String)`: the answering rule is
-  the stored fact and `closed()` derives from it, so the two answers cannot disagree, and the default constructor -
+  the stored fact and `isClosed()` derives from it, so the two answers cannot disagree, and the default constructor -
   the one value that spelled "not closed, and the kind that means it closed" - is deleted. A caller that reads
-  `closed()` / `refusal()` / `reason()` is unaffected; a caller that CONSTRUCTED one moves to the two-argument form,
+  `isClosed()` / `refusal()` / `reason()` is unaffected; a caller that CONSTRUCTED one moves to the two-argument form,
   which the manager's own calls already use. `presentCloseRefusal(const CloseAnswer&)` is appended beside the outcome
   form. No plugin entry point changes, so the plugin ABI stays 27u.
 

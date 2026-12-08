@@ -861,7 +861,7 @@ TEST(RobotStudioTest, CreatingADeviceStatesItsKind)
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
     ASSERT_TRUE(registerRobotTypes(*documents));
 
@@ -907,7 +907,7 @@ TEST(RobotStudioTest, CreatingASceneStartsAnEmptyWorkcell)
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
     ASSERT_TRUE(registerRobotTypes(*documents));
 
@@ -933,7 +933,7 @@ TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
     ASSERT_TRUE(registerRobotTypes(*documents));
 
@@ -1037,7 +1037,7 @@ TEST(RobotStudioTest, ACancelledCloseQuestionLeavesTheDirtyDocumentOpen)
     // The refusal that reached the question is the document's own (it is dirty), so the answer decides, and a cancel
     // is the party that asked for the close saying no - nothing is written and nothing is explained back.
     const vn::appfw::CloseResult outcome = documents.close(document);
-    EXPECT_FALSE(outcome.closed());
+    EXPECT_FALSE(outcome.isClosed());
     EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question);
     EXPECT_TRUE(outcome.reason().empty());
     EXPECT_EQ(writes, 0);
@@ -1063,7 +1063,7 @@ TEST(RobotStudioTest, ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWri
                        return vn::appfw::CloseAnswer::allow();
                    }}};
 
-    EXPECT_TRUE(documents.close(document).closed());
+    EXPECT_TRUE(documents.close(document).isClosed());
     EXPECT_EQ(writes, 0) << "the user answered the very question canClose() raised: nothing has to be written";
     EXPECT_TRUE(documents.documents().empty());
 }
@@ -1089,7 +1089,7 @@ TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
                            return document.save() ? vn::appfw::CloseAnswer::allow()
                                                   : vn::appfw::CloseAnswer::refuse(vn::String(u8"could not be written"));
                        }}};
-        EXPECT_TRUE(documents.close(saved).closed()) << "the answered save settled the refusal the document raised";
+        EXPECT_TRUE(documents.close(saved).isClosed()) << "the answered save settled the refusal the document raised";
     }
     EXPECT_TRUE(documents.documents().empty());
 
@@ -1104,7 +1104,7 @@ TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
                        [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Save; },
                        [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::refuse(vn::String(u8"could not be written")); }}};
         const vn::appfw::CloseResult outcome = documents.close(unsaved);
-        EXPECT_FALSE(outcome.closed()) << "a save that did not happen must not let the content go";
+        EXPECT_FALSE(outcome.isClosed()) << "a save that did not happen must not let the content go";
         EXPECT_EQ(outcome.refusal(), vn::appfw::CloseRefusal::Question);
         EXPECT_EQ(outcome.reason(), vn::String(u8"could not be written")) << "the question's sentence travels with the outcome";
         EXPECT_TRUE(unsaved->isDirty());
@@ -1268,7 +1268,7 @@ TEST(RobotStudioTest, AQuitRefusesWhileACommandActsOnADocument)
                     [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }}};
 
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
     ASSERT_TRUE(registerRobotTypes(*documents));
 
@@ -1295,7 +1295,7 @@ TEST(RobotStudioTest, AQuitRefusesWhileACommandActsOnADocument)
 
     // The case's own question lets it clean up; this manager is the suite's, so a dirty document left open would make
     // every later case refuse its own cleanup.
-    ASSERT_TRUE(documents->close(document).closed());
+    ASSERT_TRUE(documents->close(document).isClosed());
 }
 
 TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
@@ -1303,7 +1303,7 @@ TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
     ASSERT_TRUE(registerRobotTypes(*documents));
     ASSERT_TRUE(registerDocumentOpeners(*documents));
@@ -1341,7 +1341,7 @@ TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
     ASSERT_TRUE(registerRobotTypes(*documents));
     ASSERT_TRUE(registerDocumentOpeners(*documents));
@@ -1377,7 +1377,7 @@ TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
     auto* documents = vn::appfw::Application::current()->documentManager();
     ASSERT_NE(nullptr, documents);
     for (vn::appfw::Document* open : documents->documents()) {
-        ASSERT_TRUE(documents->close(open).closed());
+        ASSERT_TRUE(documents->close(open).isClosed());
     }
     ASSERT_TRUE(registerRobotTypes(*documents));
     ASSERT_TRUE(registerDocumentOpeners(*documents));

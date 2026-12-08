@@ -61,7 +61,7 @@ vn::appfw::CommandResult createAndSelect(const vn::String& type_id, const vn::ap
     if (!documents->setCurrent(created.document)) {
         // A document nobody has touched has no sentence to add, so a refusal of this close is logged rather than
         // presented; the Failed answer already says the selection failed.
-        if (const vn::appfw::CloseResult outcome = documents->close(created.document); !outcome.closed()) {
+        if (const vn::appfw::CloseResult outcome = documents->close(created.document); !outcome.isClosed()) {
             VN_LOGW("the new '{}' document could not be made current, and closing it again was refused",
                     type_id.as_std_str());
         }

@@ -672,7 +672,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 ## Close vocabulary: one fact, one presentation (2026-12-08)
 
 - **`CloseResult` stores ONE fact**: the answering rule (`CloseRefusal`, `None` = closed) plus its sentence, and
-  `closed()` is `refusal() == CloseRefusal::None`. The constructor is `(CloseRefusal, String = {})`; the default
+  `isClosed()` is `refusal() == CloseRefusal::None`. The constructor is `(CloseRefusal, String = {})`; the default
   constructor is deleted - it used to spell `{closed=false, refusal=None}`, a pair that cannot exist.
 - **`presentCloseRefusal()` has two entry forms over one implementation**: `(const CloseResult&)` for a close that
   returned, `(const CloseAnswer&)` for a party that holds the answer (the window's `CloseGateFilter`). Before this the
