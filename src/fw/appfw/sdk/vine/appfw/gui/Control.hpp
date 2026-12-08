@@ -43,14 +43,26 @@ class VN_APPFW_API Control : public UIElement {
     bool isEnabled() const;
 
     /**
-     * @brief Whether the control is visible.
+     * @brief Shows or hides the control.
+     *
+     * @details
+     * - While the wrapped widget has a parent, the request goes straight to Qt.
+     * - A control with NO parent is being built (`appfw-ribbon.md` 2.11): the request is honoured without a window - the
+     *   widget and its children report themselves visible, but `Qt::WA_DontShowOnScreen` keeps the window system from
+     *   mapping it - and the request is applied as the ordinary child it becomes once a parent gives it a place.
+     *
+     * @note
+     * - A top-level is a `Window`, whose `show()` opens the window. This method never maps a parentless control itself.
+     *
+     * @param on true to show the control, false to hide it.
      */
     void setVisible(bool on);
 
     /**
      * @brief Gets whether the control is shown.
      *
-     * @return true when the native control is visible.
+     * @return true when the native control is visible; a control being built answers for what it was asked, while the
+     *         window system has not seen it yet.
      */
     bool isVisible() const;
     /**

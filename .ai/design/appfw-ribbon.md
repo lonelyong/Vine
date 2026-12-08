@@ -121,10 +121,12 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
 
 ### 2.11 A control shows itself where it lives, never as its own window (G1, G10, G11)
 
-- **What**: `Control::setVisible(true)` while the wrapped widget has no parent shows it under
-  `Qt::WA_DontShowOnScreen` and drops that attribute on the widget's first `ParentChange`, re-showing it as the ordinary
-  child it has become. A detached control is therefore visible to itself and to its children while the window system
-  never sees it.
+- **What**: `Control::setVisible()` on a widget that has no parent sets `Qt::WA_DontShowOnScreen` and only toggles
+  `setVisible()`; a one-shot guard drops that attribute on the widget's first `ParentChange` and re-shows it as the
+  ordinary child it has become. A detached control is therefore visible to itself and to its children while the window
+  system never sees it. The attribute holds for the WHOLE detached period, not only for the calls that ask for `true`:
+  the invariant is "a detached control never maps", so a library calling `show()` on the wrapper's widget cannot flash
+  it either.
 - **Why**: the wrappers are built DETACHED by design - a command button reads its command's `shown` state, and a group
   shows its panel when its first entry arrives, both before a panel or a tab owns the widget. A plain `show()` there
   makes the widget a top-level window, and Qt maps a widget the moment it becomes visible as one: the frame dies when

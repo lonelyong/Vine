@@ -11,30 +11,30 @@ namespace
 {
 
 /**
- * @brief Takes a control off "shown without a window" when its parent arrives.
+ * @brief Hands a control that was shown while detached over to the window system once a parent gives it a place.
  *
  * @details
- * - A CONTROL IS A CHILD WIDGET, so a parentless one is still being built: the ribbon wrappers read a command's `shown`
- *   state, and a group shows its panel when its first entry arrives, both before a panel or a tab owns the widget. A
- *   plain `show()` there makes the widget a top-level window, and Qt maps a widget the moment it becomes visible as
- *   one - the frame dies as soon as the control is inserted and is never painted, so what a user sees is a black box
- *   (the startup flash `appfw-dock-panels.md` 2.9).
- * - The request is therefore honoured WITHOUT a window: `Control::setVisible(true)` shows the widget under
- *   `Qt::WA_DontShowOnScreen`, which keeps it and its children "visible" (a presenter no host has placed yet still
- *   answers for its own parts) while the window system never sees it. This watcher clears the attribute on
- *   `ParentChange`, so the widget becomes an ordinary child of its new parent, and drops itself.
+ * - The rule this guard ends lives in `Control::setVisible()`: while a control has no parent it is being built and has
+ *   no place yet, so it must not map - a parentless `show()` makes the widget a top-level window, and Qt maps it the
+ *   moment it becomes visible as one, so the frame dies as soon as the control is inserted and is never painted
+ *   (`appfw-dock-panels.md` 2.9).
+ * - Until then the widget carries `Qt::WA_DontShowOnScreen`, which keeps it and its children reporting themselves
+ *   visible (a presenter no host has placed yet still answers for its own parts) while the window system never sees it.
+ * - This guard is what ends that period: on the widget's first `ParentChange` with a parent it remembers whether the
+ *   widget was shown, releases itself, clears the attribute and re-shows the widget as the ordinary child it has
+ *   become. One guard serves every `setVisible()` call made while the control is detached.
  * - It is a child of the widget, so the widget's destruction takes it; `release()` also clears the data block's
  *   pointer.
  */
-class DetachedVisibility : public QObject {
+class DetachedShowGuard : public QObject {
   public:
     /**
-     * @brief Starts watching one widget.
+     * @brief Starts guarding one widget.
      *
-     * @param data   The control's data block, whose pointer is cleared when the watcher is done.
+     * @param data   The control's data block, whose guard pointer is cleared when the guard is done.
      * @param widget The widget being built without a parent.
      */
-    DetachedVisibility(ControlData& data, QWidget& widget)
+    DetachedShowGuard(ControlData& data, QWidget& widget)
       : QObject(&widget)
       , data_(data)
       , widget_(widget)
@@ -54,11 +54,11 @@ class DetachedVisibility : public QObject {
     }
 
   private:
-    /// Takes the watcher off the widget and out of the data block.
+    /// Takes the guard off the widget and out of the data block.
     void release()
     {
         widget_.removeEventFilter(this);
-        data_.deferred_visibility = nullptr;
+        data_.show_guard = nullptr;
         deleteLater();
     }
 
@@ -105,15 +105,19 @@ void Control::setVisible(bool on)
         return;
     }
 
-    // A CONTROL IS A CHILD WIDGET, so a parentless one is still being built (`G1`, `G10`). A plain show() here makes it
-    // a top-level window, and Qt maps a widget the moment it becomes visible as one: the frame dies when the control is
-    // inserted and is never painted, which is the black box a startup flashed (`appfw-dock-panels.md` 2.9). It is shown
-    // WITHOUT a window instead, and the watcher hands it back to the window system when its parent arrives.
-    w->setAttribute(Qt::WA_DontShowOnScreen, on);
+    // A CONTROL IS A CHILD WIDGET, so a parentless one is still being built (`G1`, `G10`): the ribbon wrappers read a
+    // command's `shown` state, and a group shows its panel before a panel or a tab owns the widget. A plain show() there
+    // makes the widget a top-level window, and Qt maps a widget the moment it becomes visible as one - the frame dies
+    // when the control is inserted and is never painted, the black box a startup flashed (`appfw-dock-panels.md` 2.9).
+    // The invariant is therefore "a detached control NEVER maps", not "this request does not": the attribute holds for
+    // the whole detached period, so a library calling show() on the widget cannot flash it either, and only the guard
+    // clears it once a parent gives the widget a place.
+    w->setAttribute(Qt::WA_DontShowOnScreen, true);
     w->setVisible(on);
 
-    if (auto* data = static_cast<ControlData*>(d); data->deferred_visibility == nullptr) {
-        data->deferred_visibility = new DetachedVisibility(*data, *w);
+    auto* data = static_cast<ControlData*>(d);
+    if (data->show_guard == nullptr) {
+        data->show_guard = new DetachedShowGuard(*data, *w);
     }
 }
 
