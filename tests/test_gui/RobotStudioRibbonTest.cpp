@@ -169,7 +169,7 @@ TEST(RobotStudioRibbonTest, TheLinkGroupCreatesAndDoesNotRemove)
     EXPECT_EQ(nullptr, buttonNamed(*link_group, vn::appfw::translate("robotstudio", "Remove link")));
 }
 
-TEST(RobotStudioRibbonTest, ATypeBoundGroupIsHiddenWhileTheOtherDocumentTypeIsOpen)
+TEST(RobotStudioRibbonTest, ATypeBoundGroupIsHiddenUnlessItsOwnDocumentIsOpen)
 {
     // Hiding is derived from the commands' own declarations, so the commands are registered here: an unregistered one
     // is refused for NotRegistered, which is not a document-type refusal. The documents have to be the application's
@@ -207,11 +207,11 @@ TEST(RobotStudioRibbonTest, ATypeBoundGroupIsHiddenWhileTheOtherDocumentTypeIsOp
     ASSERT_NE(nullptr, link_group);
     ASSERT_NE(nullptr, object_group);
 
-    // NO DOCUMENT: nothing is refused for its TYPE yet - the commands ask for any document, which the next Open
-    // supplies - so every group is on the page (2.41).
+    // NO DOCUMENT: the two type-bound groups are gone as well - "no document is open" is the same kind of fact as
+    // "the wrong document is open", settled by the next New/Open - so the page states only what survives that: reload.
     EXPECT_TRUE(document_group->hasShownItems());
-    EXPECT_TRUE(link_group->hasShownItems());
-    EXPECT_TRUE(object_group->hasShownItems());
+    EXPECT_FALSE(link_group->hasShownItems()) << "a group that needs a document is not shown before one is open (2.41)";
+    EXPECT_FALSE(object_group->hasShownItems());
 
     // A DEVICE: the link verbs apply and the workcell's imports cannot, for as long as this document is open - the
     // Object group leaves the page with its title band instead of greying two buttons that can never wake up.
@@ -263,9 +263,9 @@ TEST(RobotStudioRibbonTest, ARefusalTheDocumentCanOutliveKeepsItsButtonAndExplai
     QToolButton* reload = buttonNamed(*document_group, vn::appfw::translate("robotstudio", "Reload"));
     ASSERT_NE(nullptr, reload);
 
-    // "No document open" is a refusal the next Open removes, so the button stays and is disabled: hiding it would say
-    // the command does not exist for this product, which is not what the refusal says (2.41, R9).
-    EXPECT_TRUE(document_group->hasShownItems()) << "only a document-type refusal takes an entry off the page";
+    // "No document open" is a refusal the next Open removes, so the entry stays and is disabled rather than taking the
+    // whole page away: the reload button is the one thing the tab keeps saying before a document exists (2.41, R9).
+    EXPECT_TRUE(document_group->hasShownItems()) << "the default policy greys a document-scope refusal";
     EXPECT_FALSE(reload->isEnabled());
 
     // The reason is the framework's, appended under the command's description. The sentence is translated, so the pin

@@ -102,21 +102,23 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - Why: a floating palette or a child dialog is a TOOL of the main window and acts on that window's current document, so the main window's target is correct for it. An independent document window (a second `MainWindow` with its own central host) must resolve its own target, or a button in window B would edit window A's document (`G4`).
 - Boundary: the per-window resolution is backlog `T9` (`../backlog/appfw-ribbon.md`) - the function already accepts a window, so the change is confined to the item's window source and adds no public API; `CommandBinding` is an internal `src/` type.
 
-### 2.12 A refusal the item cannot outlive may be hidden; the surface says which (G1, G4, G12)
+### 2.12 A refusal about which document is open may be hidden; the surface says which (G1, G4, G12)
 
 - **What**: an item states how a refusal is presented - `CommandRefusalPolicy::Disable` (grey, with the reason under
   the description; the default), `Hide` (off the surface), `Ignore` (the surface owns its state and nothing is written).
-  The framework decides WHICH refusals may be hidden: only those the item's current target cannot outlive. That list is
-  `WrongDocumentType` today.
-- **Why**: an entry refused for a fact that cannot change occupies the page for the document's whole life and reads as
-  "this could work if...", while an entry that disappears and returns with the busy gate, a selection or a view is
-  worse than a greyed one. The judgement is the command's own declaration (`CommandRequirements`), so a surface states
-  a presentation, never a document-type table of its own (ADR-2026-12-08; `robotstudio.md` `D17` / `2.41`).
+  The framework decides WHICH refusals may be hidden: only those about WHICH DOCUMENT is open - no document, or the
+  wrong type - because the user's next New / Open / switch settles those, and the entry then appears as the ribbon
+  follows the chosen document.
+- **Why**: an entry refused for a document fact is noise in both directions - greyed for the life of a document that can
+  never use it, or greyed on an empty window that has nothing to act on - while an entry that disappears and returns
+  with the busy gate, a selection or a view is worse than a greyed one. The judgement is the command's own declaration
+  (`CommandRequirements`), so a surface states a presentation, never a document-type table of its own
+  (ADR-2026-12-08; `robotstudio.md` `D17` / `2.41`).
 - **Boundary**: `Hide` still writes enabled and tooltip, so an entry that comes back is correct on arrival; a group
   whose every item is hidden hides itself (`RibbonGroup::hasShownItems()`), so a title band never outlives its entries.
   `Ignore` is the escape hatch for a surface that paints its own state - and it owns the divergence from what dispatch
-  will answer. A reason joins the "cannot outlive" list only with a surface that asks for it
-  (`MissingHostCapability` is the next candidate: a host does not become graphical while the window lives).
+  will answer. A reason joins the hidable pair only with a surface that asks for it, and only if a deliberate act of the
+  user settles it (`MissingHostCapability` is the next candidate, not a selection or a busy task).
 
 ## 3. Features
 
@@ -132,7 +134,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | F6 | A dynamic condition greys before the click | the command's own `availability()` is asked on every refresh, and one notification makes every item re-ask | landed |
 | F7 | A hidden command has no item | the catalogue builder asks the policy before it creates an item; empty groups, tabs and pages are not added | landed |
 | F8 | A busy operation greys exactly what it refuses | `commandAvailability()` includes the busy fact for document-target commands; one `availabilityChanged` at claim and release - and when the ambient host the gate reads comes or goes - flips every item in every window | landed |
-| F9 | A surface states how a refusal is presented | `Disable` greys with the reason, `Hide` takes the entry off the surface for a refusal its target cannot outlive, `Ignore` leaves the item to its owner | landed |
+| F9 | A surface states how a refusal is presented | `Disable` greys with the reason, `Hide` takes the entry off the surface for a refusal about which document is open, `Ignore` leaves the item to its owner | landed |
 
 ### 3.1.1 F1 The enabled state follows the command
 
@@ -202,8 +204,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 - **Behaviour**: `CommandRefusalPolicy` on `RibbonButton::setRefusalPolicy()` and, as the group-level spelling,
   `RibbonGroup::setRefusalPolicy()` (a button added later inherits it). `Disable` greys with the reason, `Hide` takes
-  the entry off the surface for a refusal its target cannot outlive (`WrongDocumentType` today), and `Ignore` leaves
-  the item to its owner. Changing the policy re-applies the current answer at once.
+  the entry off the surface for a refusal about which document is open (`NeedsDocument`, `WrongDocumentType`), and
+  `Ignore` leaves the item to its owner. Changing the policy re-applies the current answer at once.
 - **Constraints** (C9): the choice is presentation only - dispatch answers what it always answered - and `Ignore`
   writes nothing at all.
 - **Requirements** (R9): the reason comes from the command's own declaration through the binding's one answer; no
@@ -351,7 +353,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T6 | a menu shows its items' tooltips | `GuiTest.RibbonMenusShowCommandTooltips` |
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 | T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
-| T13 | the surface chooses disable / hide / ignore; only a refusal the target cannot outlive is hidden, a group goes with its last hidden item, and `Ignore` writes nothing | `GuiTest.ACommandItemStatesHowARefusalIsPresented` |
+| T13 | the surface chooses disable / hide / ignore; only a refusal about which document is open is hidden (none, or another type), a group goes with its last hidden item, and `Ignore` writes nothing | `GuiTest.ACommandItemStatesHowARefusalIsPresented` |
 | T9 | a hidden command has no item, and an empty container is not added | `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` |
 | T10 | a document command greys at slot claim and recovers at release; a view command stays enabled; an item created during the task starts greyed; an item created while the boot host is current recovers when the boot ends | the query half of `GuiTest.CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (a document command answers NotApplicable while a document task runs, a command with no document target answers available); `GuiTest.CommandManager_AvailabilityChangedBracketsTheBusyInterval` is the announcement the bound items listen to; `GuiTest.CommandItemsRecoverWhenTheBootHostLeavesTheForeground` is the boot half |
 | T11 | an item in another window follows the same busy fact, and a refresh may arrive from another thread | the busy fact is process-global (`CommandManager`), so every binding asks the same manager; the cross-thread path is the existing `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |

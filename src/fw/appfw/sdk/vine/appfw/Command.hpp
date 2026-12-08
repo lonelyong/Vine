@@ -373,9 +373,11 @@ struct CommandAvailability {
  *   refusal deserves depends on what the entry names: a verb that names an existing row is better greyed than gone,
  *   while an entry for another document type can never wake up on this page and is better absent.
  * - `Disable` is the default: the item stays, is greyed, and the refusal is appended under the command's description.
- * - `Hide` takes the item off its surface, but only for a refusal the current target cannot outlive - today a wrong
- *   document type. A refusal the next click can remove always greys, because an entry that disappears and returns
- *   while the user works is worse than a greyed one; a further reason joins the list with the surface that needs it.
+ * - `Hide` takes the item off its surface for a refusal about WHICH document is open - none, or another type. The user's
+ *   next New / Open / switch settles those, so the entry appears as the ribbon follows the document that was chosen.
+ *   Every refusal about the MOMENT (a busy gate, an empty selection, a missing view, the user's own preference) keeps
+ *   greying, because an entry that disappears and returns while the user works is worse than a greyed one; a further
+ *   reason joins the hidable pair only with the surface that needs it.
  * - `Ignore` leaves the item exactly as its owner set it: the binding writes nothing, so a surface that paints its own
  *   state keeps full control - and owns the divergence from what dispatch will answer.
  */

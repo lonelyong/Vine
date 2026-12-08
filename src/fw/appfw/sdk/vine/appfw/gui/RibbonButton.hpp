@@ -199,8 +199,8 @@ class VN_APPFW_API RibbonButton : public Control {
      *   button only says how much room the answer deserves, so a command that learns to accept another document type
      *   needs no edit here.
      * - `Disable` (the default) keeps the button greyed with the refusal appended to its tooltip.
-     * - `Hide` takes the button off its surface for a refusal the current target cannot outlive (a wrong document
-     *   type) and keeps it greyed for every refusal a click can remove - see `CommandRefusalPolicy`.
+     * - `Hide` takes the button off its surface for a refusal about which document is open (none, or another type), and
+     *   keeps it greyed for every refusal the current moment can remove - see `CommandRefusalPolicy`.
      * - `Ignore` leaves the button as its owner set it; the owner then owns the divergence from dispatch.
      * - A button that is not bound to a command is untouched either way: with no command there is nothing to refuse.
      *

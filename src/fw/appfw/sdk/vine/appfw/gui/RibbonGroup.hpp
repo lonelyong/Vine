@@ -101,9 +101,9 @@ class VN_APPFW_API RibbonGroup : public Control {
      * @details
      * - The group-level spelling of `RibbonButton::setRefusalPolicy()`: a group states its subject once ("the link
      *   chain", "the workcell's objects") instead of marking each entry, and a button added later inherits the rule.
-     * - `Disable` (the default) greys a refused entry with its reason; `Hide` takes away the entries of a refusal the
-     *   open document cannot outlive, and the group's title band leaves with the last of them (`hasShownItems()`);
-     *   `Ignore` leaves each button as its owner set it.
+     * - `Disable` (the default) greys a refused entry with its reason; `Hide` takes away the entries of a refusal about
+     *   which document is open (none, or another type), and the group's title band leaves with the last of them
+     *   (`hasShownItems()`); `Ignore` leaves each button as its owner set it.
      * - The refusal is still the command's own declaration; the group declares no document-type table, so a command
      *   that learns to accept another type appears again with no edit.
      *

@@ -34,21 +34,23 @@ String tooltipText(const String& description, const CommandAvailability& availab
 }
 
 ///
-/// @brief Whether a refusal is a fact the item's current target can never outlive.
+/// @brief Whether a refusal is about WHICH document is open, rather than about the moment.
 ///
 /// @details
-/// - Only these refusals may be hidden: hiding one that a click (or an Open, a selection) can remove would make the
-///   ribbon lose and regain an entry while the user works.
-/// - `WrongDocumentType` is the whole list today. A reason joins it only with a surface that asks for the hiding and a
-///   target whose fact really cannot change (`MissingHostCapability` is the next candidate: a host does not become
-///   graphical while the window lives).
+/// - Only these refusals may be hidden, and the category is the document itself: no document is open, or the open one is
+///   of another type. Both are settled by the user's OWN next act - New, Open, a switch - so an entry that appears after
+///   one of those acts reads as the ribbon following the document the user chose.
+/// - Everything else is about the moment: a busy gate, an empty selection, a view that is not there, a preference the
+///   user turned off. Hiding those would make the page lose and regain entries while the user works, so they grey.
+/// - A further reason joins this list only with a surface that asks for the hiding.
 ///
 /// @param reason The availability answer's reason.
 /// @return true when a `Hide` policy may take the item off its surface for this reason.
 ///
-bool settledRefusal(CommandAvailabilityReason reason)
+bool documentScopeRefusal(CommandAvailabilityReason reason)
 {
-    return reason == CommandAvailabilityReason::WrongDocumentType;
+    return reason == CommandAvailabilityReason::NeedsDocument
+           || reason == CommandAvailabilityReason::WrongDocumentType;
 }
 
 } // namespace
@@ -136,11 +138,12 @@ void CommandBinding::refresh()
         return;
     }
 
-    // Hiding is for a refusal this target cannot outlive: a wrong document type is the one fact a click on the item can
-    // never change, so the entry is absent instead of grey for the document's whole life. Every other refusal can come
-    // back while the user works, and an entry that disappears and returns is worse than a greyed one - so it greys.
+    // Hiding is for a refusal about WHICH document is open (none, or another type): the user's next New / Open / switch
+    // settles it, so the entry appears as the ribbon follows the document that was chosen. Every other refusal is about
+    // the moment - busy, a selection, a view - and an entry that disappears and returns while the user works is worse
+    // than a greyed one, so those stay greyed.
     const bool hidden = refusal_policy_ == CommandRefusalPolicy::Hide && !availability.available
-                        && settledRefusal(availability.reason);
+                        && documentScopeRefusal(availability.reason);
 
     const String description = manager->commandDescription(command_).value_or(String());
     apply_(!hidden, availability.available, tooltipFor(tooltipText(description, availability)), checkedNow());

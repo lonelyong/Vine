@@ -109,9 +109,9 @@ class CommandBinding {
      * @details
      * - The surface owns this choice (`CommandRefusalPolicy`): a refusal that can never change asks for less room than
      *   one that can, and only the surface knows what its entry names.
-     * - `Hide` hides only a refusal the current target cannot outlive (`WrongDocumentType` today) - the refusal is read
-     *   from the command's own declaration, not from a table on the item, so a command that accepts another type
-     *   appears again with no edit. Every other refusal keeps greying and keeps its reason in the tooltip.
+     * - `Hide` hides only a refusal about WHICH document is open (`NeedsDocument`, `WrongDocumentType`): the user's next
+     *   New / Open / switch settles it. Every other refusal keeps greying and keeps its reason in the tooltip, because
+     *   the moment it depends on can change while the same surface is in use.
      * - `Ignore` makes refresh write nothing at all: the surface keeps whatever state it set itself.
      * - Changing the policy re-applies the current answer, so the item is correct before the next event.
      *

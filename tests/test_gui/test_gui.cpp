@@ -1971,9 +1971,10 @@ TEST_F(GuiTest, ACommandItemStatesHowARefusalIsPresented)
     const auto [ignores, ignored] = make_group(u8"ignores", vn::appfw::CommandRefusalPolicy::Ignore);
     wnd->ribbonBar()->addTab(tab);
 
-    // 没有文档：三个条目都在（缺文档下一次打开就能改变），隐藏的策略也不能把它拿走。
+    // 没有文档：这也是"关于打开的是哪份文档"的拒绝（下一次 New/Open 就能改变它）⇒ 隐藏的组不出现；
+    // 另外两种策略仍在页上，一个灰显、一个由拥有者决定。
     EXPECT_TRUE(greys->hasShownItems());
-    EXPECT_TRUE(hides->hasShownItems()) << "缺文档不是可隐藏的拒绝";
+    EXPECT_FALSE(hides->hasShownItems()) << "没有文档也是文档范围的拒绝";
     EXPECT_TRUE(ignores->hasShownItems());
     EXPECT_FALSE(greyed->isEnabled());
     EXPECT_FALSE(hidden->isEnabled()) << "隐藏只决定在不在页上，enabled 仍要正确，回来时才是对的";
@@ -1995,10 +1996,10 @@ TEST_F(GuiTest, ACommandItemStatesHowARefusalIsPresented)
     EXPECT_TRUE(hides->hasShownItems());
     EXPECT_TRUE(hidden->isEnabled());
 
-    // 文档全关 ⇒ 又只剩"缺文档"这一可变拒绝 ⇒ 隐藏的组也回来。
+    // 文档全关 ⇒ 又回到"没有文档"这一文档范围的拒绝 ⇒ 隐藏的组也离开。
     ASSERT_TRUE(documents->close(bound).closed());
     ASSERT_TRUE(documents->close(other).closed());
-    EXPECT_TRUE(hides->hasShownItems());
+    EXPECT_FALSE(hides->hasShownItems());
 
     cm->unregisterCommand(name);
 }
