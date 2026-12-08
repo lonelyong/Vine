@@ -133,12 +133,15 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 ### 2.4 A refusal is a value, not a log line
 
-- What it is: `close()` reports whether the document closed, which half refused (`CloseRefusal`) and, when the gate
-  refused, its sentence (`F2`). The party that requested the close presents that reason.
+- What it is: `close()` reports which rule answered (`CloseRefusal`) and, when it refused with something to say, its
+  sentence (`F2`). The party that requested the close presents that reason.
 - Why: a close that reports only "no" is the failure mode this value exists to remove - the tab and the floating
   window showed nothing at all, and the console command substituted a sentence of its own (`G4`, `G11`).
-- Boundary: the manager returns the outcome and never presents it. The console command turns the gate's sentence into
-  its output; the GUI host writes one `UserIO` line.
+- Boundary: THE OUTCOME IS ONE FACT, HELD ONCE. `CloseResult` stores the answering rule, and `None` is the close
+  itself, so `closed()` derives from it: an outcome cannot say "closed" and name a refusing rule at the same time, and
+  there is no default value that would spell that impossible pair (`G1`, `G4`). The manager returns the outcome and
+  never presents it; the console command turns the sentence into its output, and the GUI host writes one `UserIO` line
+  through the same `presentCloseRefusal()` the window's gate uses (`4.7`).
 
 ### 2.5 The framework never chooses a dialog
 
@@ -309,7 +312,8 @@ interrupted status, or let the work finish and report its own outcome - while a 
   that sentence through `UserIO`; the console command (`close_document`) prints it after the frame. A `Document` refusal
   carries no sentence and no host invents one: what "cannot close" means is the type's own judgement, and it may
   already have asked the user itself. A gate's and a question's sentence are presented through
-  `presentCloseRefusal()`, so every close path shows the same answer.
+  `presentCloseRefusal()` - the window gate passes the `CloseAnswer` it was given, a document close passes the
+  `CloseResult` it was returned - so every close path shows the same answer through one implementation.
 - **Constraints** (`C3`, `C4`, `C6`).
 - **Requirements** (`R2`).
 - **Acceptance** (`T2`).
@@ -401,7 +405,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | `CloseGate` | `CloseAnswer(const Document*)` | the type of the rule; one answer type for every close rule (`CloseAnswer.hpp`) |
 | `setCloseQuestion()` | installs the application's question, asked only when `canClose()` refused; empty removes it | `F8`; the product asks, the framework orders |
 | `CloseQuestion` | `CloseAnswer(Document&)`; it may save the document. `allow()` = the refusal is settled, `cancel()` = the user said no, `refuse(sentence)` = it could not settle it | `F8`; the sentence travels in `CloseResult::reason()` and reaches the user like a gate's |
-| `CloseResult` | `closed()` / `refusal()` / `reason()`: the outcome of one close request | `F2` |
+| `CloseResult` | `closed()` / `refusal()` / `reason()`: the outcome of one close request; the answering rule is the one stored fact (`None` = closed) and `closed()` derives from it | `F2`, `2.4` |
 | `CloseRefusal` | `None` / `Gate` / `Document` / `NotOpen` / `Question`: which rule refused, or that nothing was open | `F2`; `None` exactly when the document closed |
 
 ### 4.2 `CommandManager`
@@ -451,7 +455,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 | Interface | Contract | Note |
 | --- | --- | --- |
-| `presentCloseRefusal()` | presents a refusing rule's sentence through the current application's `UserIO`; silent when there is none | `F2`; the one presentation every close path uses, for a gate's and a question's sentence alike |
+| `presentCloseRefusal()` | presents a refusing rule's sentence through the current application's `UserIO`; silent when there is none. Two forms - one taking the `CloseAnswer` a gate returned, one taking the `CloseResult` a close returned - over one implementation | `F2`, `2.4`; the one presentation every close path uses: a window's gate, a document's tab, a floating window and `close_document` |
 | `DocumentId` | the stable id a manager issues for an open document; `0` means "not held" | `2.13` |
 
 ## 5. Constraints, Requirements and Invariants
@@ -689,7 +693,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T14 | work acting on the document is answered before the question, and work that started while the question was open refuses the close | `DocumentCloseTest.TheGateIsAskedBeforeTheQuestion`, `DocumentCloseTest.AWorkStartedWhileTheQuestionWasOpenRefusesTheClose` (`test_appfw`) |
 | T15 | a robot document's question decides save / discard / cancel, and a failed write keeps the document open | `RobotStudioTest.ACancelledCloseQuestionLeavesTheDirtyDocumentOpen`, `RobotStudioTest.ADiscardedCloseQuestionLetsTheDirtyDocumentCloseWithoutWriting`, `RobotStudioTest.TheSaveAnswerIsTheWritesOwnOutcome` (`test_gui`) |
 | T16 | a close delivered from inside the question's event loop ends the document, and the outer request answers `NotOpen` instead of using what it resolved before | `DocumentCloseTest.ADocumentClosedWhileTheQuestionWasOpenAnswersNotOpen` (`test_appfw`) |
-| T17 | a window gate may refuse with a sentence (which is presented) or cancel silently (which presents nothing) | `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason`, `GuiTest.AWindowCloseGateCanCancelTheCloseSilently` (`test_gui`) |
+| T17 | a window gate may refuse with a sentence (presented through the same rule a document close uses) or cancel silently (which presents nothing) | `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason`, `GuiTest.AWindowCloseGateCanCancelTheCloseSilently` (`test_gui`) |
 | T18 | a quit asks every unsaved document, a cancel leaves the application open, and work acting on a document refuses the quit before the content question | `RobotStudioTest.AQuitAsksEveryDocumentThatCannotCloseSilently`, `RobotStudioTest.ACancelledQuitQuestionKeepsTheApplicationOpen`, `RobotStudioTest.AQuitRefusesWhileACommandActsOnADocument` (`test_gui`) |
 | T19 | every close rule answers the one type: a gate may refuse silently, and a question that states a reason carries it in the outcome | `DocumentCloseTest.AGateMayRefuseSilently`, `DocumentCloseTest.AQuestionThatStatesAReasonCarriesIt` (`test_appfw`) |
 
@@ -700,7 +704,10 @@ interrupted status, or let the work finish and report its own outcome - while a 
 All eight features are landed and covered: the close gate with its `CloseResult`, the refusal reaching the initiator
 (the tab, the floating window and `close_document`), the post-frame close, the named refusal, the window close gate
 (which has its first consumer, `robotstudio.md` `F29`), the teardown, the unattended `QuitPolicy`, and the
-application's close question with its revalidation. The residual gaps are behaviours rather than mechanisms - see 9.2.
+application's close question with its revalidation. The close vocabulary holds each fact once: `CloseResult` stores
+the answering rule with `closed()` derived from it, and `presentCloseRefusal()` has one implementation with two
+entry forms (`CloseAnswer` / `CloseResult`), so a window refusal and a document refusal cannot drift apart. The
+residual gaps are behaviours rather than mechanisms - see 9.2.
 
 ### 9.2 Known Gaps and Backlog
 
@@ -737,6 +744,12 @@ application's close question with its revalidation. The residual gaps are behavi
   `CloseAnswer::refuse(sentence)`; a rule that has nothing to say returns `CloseAnswer::cancel()`, which is what the
   window gate does for a cancelled quit instead of the product inventing a sentence. Deliberate source breaks with the
   gate's one consumer in the tree; no plugin entry point changes, so the plugin ABI stays 27u.
+- `CloseResult` now takes `(CloseRefusal, String)` instead of `(bool, CloseRefusal, String)`: the answering rule is
+  the stored fact and `closed()` derives from it, so the two answers cannot disagree, and the default constructor -
+  the one value that spelled "not closed, and the kind that means it closed" - is deleted. A caller that reads
+  `closed()` / `refusal()` / `reason()` is unaffected; a caller that CONSTRUCTED one moves to the two-argument form,
+  which the manager's own calls already use. `presentCloseRefusal(const CloseAnswer&)` is appended beside the outcome
+  form. No plugin entry point changes, so the plugin ABI stays 27u.
 
 ## 10. References
 

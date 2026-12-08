@@ -14060,11 +14060,20 @@ TEST_F(GuiTest, AButtonCannotStartACommandWhileAnotherWaitsForInput)
     cm->clearHistory();
 }
 
-// A window asks its close gate on every close request and presents the refusal; no gate means the old behaviour.
+// A window asks its close gate on every close request and presents the refusal through the framework's one
+// presentation; no gate means the old behaviour.
 TEST_F(GuiTest, AWindowCloseGateCanRefuseTheCloseAndNamesItsReason)
 {
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
     QWidget host;
     vn::appfw::gui::Window window(&host, /*owns=*/false);
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
 
     int gate_calls = 0;
     window.setCloseGate([&gate_calls] {
@@ -14074,9 +14083,12 @@ TEST_F(GuiTest, AWindowCloseGateCanRefuseTheCloseAndNamesItsReason)
 
     EXPECT_FALSE(host.close()) << "a refused close leaves the window open";
     EXPECT_EQ(gate_calls, 1) << "the gate is asked once per close request";
+    EXPECT_TRUE(output->toPlainText().contains(u8"the window is busy"))
+      << "the window presents its refusal through the same rule a document close uses";
 
     window.setCloseGate({});
     EXPECT_TRUE(host.close()) << "with the gate removed the window closes as it always did";
+    bindConsole(app, nullptr);
 }
 
 // A cancelled close is not a refusal: the window stays and nothing is presented, because the person who answered the

@@ -668,3 +668,14 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   row and `input` for a mesh row); both build one proposed carrier and reach one canonical record
   (`CommandArgumentsTest.ARunTimeValueListIsTheSameTypedCall`). A braced list still selects the initializer-list
   overload.
+
+## Close vocabulary: one fact, one presentation (2026-12-08)
+
+- **`CloseResult` stores ONE fact**: the answering rule (`CloseRefusal`, `None` = closed) plus its sentence, and
+  `closed()` is `refusal() == CloseRefusal::None`. The constructor is `(CloseRefusal, String = {})`; the default
+  constructor is deleted - it used to spell `{closed=false, refusal=None}`, a pair that cannot exist.
+- **`presentCloseRefusal()` has two entry forms over one implementation**: `(const CloseResult&)` for a close that
+  returned, `(const CloseAnswer&)` for a party that holds the answer (the window's `CloseGateFilter`). Before this the
+  window carried its own inline `putString` - a second presentation the design page already claimed did not exist.
+- Trap: `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason` binds a console to assert the sentence;
+  `Application::current()` is set by the Application constructor, so it works without `run()`.

@@ -453,15 +453,14 @@ bool DocumentManager::setCurrent(Document* document)
     return true;
 }
 
-CloseResult::CloseResult(bool closed, CloseRefusal refusal, String reason)
-  : closed_(closed)
-  , refusal_(refusal)
+CloseResult::CloseResult(CloseRefusal refusal, String reason)
+  : refusal_(refusal)
   , reason_(std::move(reason))
 {}
 
 bool CloseResult::closed() const noexcept
 {
-    return closed_;
+    return refusal_ == CloseRefusal::None;
 }
 
 CloseRefusal CloseResult::refusal() const noexcept
@@ -480,7 +479,7 @@ CloseResult DocumentManager::close(Document* document)
     // hold is not a refusal by either half - the document is simply not open here.
     const DocumentId id = documentId(document);
     if (id == 0) {
-        return CloseResult(false, CloseRefusal::NotOpen, String{});
+        return CloseResult(CloseRefusal::NotOpen);
     }
     return close(id);
 }
@@ -495,7 +494,7 @@ CloseResult DocumentManager::close(DocumentId id)
 
     auto held = find_held();
     if (held == d->documents.end()) {
-        return CloseResult(false, CloseRefusal::NotOpen, String{});
+        return CloseResult(CloseRefusal::NotOpen);
     }
 
     Document* document = held->document.get();
@@ -519,7 +518,7 @@ CloseResult DocumentManager::close(DocumentId id)
     };
 
     if (std::optional<CloseAnswer> refused = gate_refusal(); refused.has_value()) {
-        return CloseResult(false, CloseRefusal::Gate, std::move(refused->reason));
+        return CloseResult(CloseRefusal::Gate, std::move(refused->reason));
     }
     if (!document->canClose()) {
         // The document's own rule refused. With no question that refusal is the whole answer (a headless host cannot
@@ -529,13 +528,13 @@ CloseResult DocumentManager::close(DocumentId id)
         if (!d->close_question) {
             // Refused: the open set and the selection are untouched, so the caller can save and try again. No sentence:
             // the judgement is the document type's own product knowledge, not a sentence this manager invents for it.
-            return CloseResult(false, CloseRefusal::Document, String{});
+            return CloseResult(CloseRefusal::Document);
         }
         CloseAnswer answer = d->close_question(*document);
         if (!answer.allowed) {
             // The answer's own sentence travels: a question that could not settle the refusal (a write that failed)
             // says why, and a "do not close" carries none - the person who answered needs no explanation.
-            return CloseResult(false, CloseRefusal::Question, std::move(answer.reason));
+            return CloseResult(CloseRefusal::Question, std::move(answer.reason));
         }
 
         // THE QUESTION YIELDS: it may run a modal on this thread, so the event loop is live for as long as the answer
@@ -544,14 +543,14 @@ CloseResult DocumentManager::close(DocumentId id)
         // iterator and the pointer are stale; the id is not, and an id that stopped matching is exactly `NotOpen`.
         held = find_held();
         if (held == d->documents.end()) {
-            return CloseResult(false, CloseRefusal::NotOpen, String{});
+            return CloseResult(CloseRefusal::NotOpen);
         }
         document = held->document.get();
 
         // The gate's earlier answer is stale by construction, so it is asked again before the document leaves the set:
         // a close must never destroy what a live chain now holds (`P16`).
         if (std::optional<CloseAnswer> refused = gate_refusal(); refused.has_value()) {
-            return CloseResult(false, CloseRefusal::Gate, std::move(refused->reason));
+            return CloseResult(CloseRefusal::Gate, std::move(refused->reason));
         }
     }
 
@@ -571,7 +570,7 @@ CloseResult DocumentManager::close(DocumentId id)
 
     DocumentEventArgs args(document);
     fireEvent(closed, *this, args);
-    return CloseResult(true, CloseRefusal::None, String{});
+    return CloseResult(CloseRefusal::None);
 }
 
 DocumentId DocumentManager::documentId(const Document* document) const
@@ -587,9 +586,17 @@ DocumentId DocumentManager::documentId(const Document* document) const
     return 0;
 }
 
-void presentCloseRefusal(const CloseResult& result)
+namespace
 {
-    if (result.closed() || result.reason().empty()) {
+
+/**
+ * @brief Writes one sentence through the current application's text channel, when there is one to write to.
+ *
+ * @param sentence The sentence to present; an empty one writes nothing.
+ */
+void presentSentence(const String& sentence)
+{
+    if (sentence.empty()) {
         return;
     }
     Application* const app = Application::current();
@@ -597,8 +604,26 @@ void presentCloseRefusal(const CloseResult& result)
         return;
     }
     if (UserIO* const io = app->userIO(); io != nullptr) {
-        io->putString(result.reason());
+        io->putString(sentence);
     }
+}
+
+} // namespace
+
+void presentCloseRefusal(const CloseResult& result)
+{
+    if (result.closed()) {
+        return;
+    }
+    presentSentence(result.reason());
+}
+
+void presentCloseRefusal(const CloseAnswer& answer)
+{
+    if (answer.allowed) {
+        return;
+    }
+    presentSentence(answer.reason);
 }
 
 VN_APPFW_NS_END

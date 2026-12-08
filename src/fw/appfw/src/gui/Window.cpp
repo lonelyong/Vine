@@ -6,8 +6,7 @@
 #include <QEvent>
 #include <QWidget>
 
-#include <vine/appfw/Application.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 
 #include "Convert.hpp"
 #include "WindowData.hpp"
@@ -150,18 +149,11 @@ class CloseGateFilter : public QObject {
         }
 
         static_cast<QCloseEvent*>(event)->ignore();
-        // The window is what an operating-system close request reaches, so it is the party that presents a refusal.
-        // UserIO is the one text channel: a GUI host puts the line in its console panel, a headless host writes it.
-        // A CANCELLED answer carries no reason on purpose - the person who answered the product's question knows why
-        // nothing happened, so nothing is explained back to them.
-        if (answer.reason.empty()) {
-            return true;
-        }
-        if (auto* app = vn::appfw::Application::current(); app != nullptr) {
-            if (auto* io = app->userIO(); io != nullptr) {
-                io->putString(answer.reason);
-            }
-        }
+        // The window is what an operating-system close request reaches, so it is the party that presents the refusal -
+        // through the framework's ONE presentation, so a window refusal and a document refusal cannot drift apart. An
+        // answer that states no sentence (the user cancelled) presents nothing on purpose: the person who answered
+        // knows why nothing happened.
+        vn::appfw::presentCloseRefusal(answer);
         return true;
     }
 
