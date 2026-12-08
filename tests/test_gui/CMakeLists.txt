@@ -1,6 +1,16 @@
 set(TEST_NAME test_gui)
 file(GLOB SRC_FILE_LIST CONFIGURE_DEPENDS *.cpp)
 
+# The RobotStudio plugin's translation units, globbed exactly as vn_add_plugin() globs the plugin's src/: the GUI suite
+# compiles the same code the plugin's load() registers, and one glob keeps a new file from being added to one of the two
+# lists only (the omission used to surface as an undefined symbol at link time).
+# The module's own TU is the one exception: RobotStudioPlugin.cpp declares the plugin metadata (VN_DECLARE_PLUGIN), and
+# that declaration must exist once per process - in the loaded module, never beside it (see the shell's plugin tests).
+file(GLOB_RECURSE ROBOTSTUDIO_PLUGIN_SOURCES CONFIGURE_DEPENDS
+     ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/*.cpp)
+list(REMOVE_ITEM ROBOTSTUDIO_PLUGIN_SOURCES
+     ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotStudioPlugin.cpp)
+
 find_package(Qt6 CONFIG REQUIRED COMPONENTS Core Gui Widgets)
 
 add_executable(${TEST_NAME} ${SRC_FILE_LIST})
@@ -27,9 +37,16 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # directory, so it is found through the include path above.
                                              ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src
                                              # RobotStudioTest.cpp includes the robotstudio plugin's own headers
-                                             # (the two documents, the scene walk and the one view): they are
-                                             # header-only exactly so the suite drives the code load() registers.
+                                             # (the two documents, the scene walk and the one view). Each layer is
+                                             # its own include root, so a header keeps its bare name wherever it
+                                             # lives (robotstudio.md 2.35).
                                              ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src
+                                             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands
+                                             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/documents
+                                             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/forms
+                                             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/panels
+                                             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/ribbon
+                                             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/scene
                                              # ShadingModeCommands.hpp of the shared shell: the display
                                              # commands live there, and the cases include the plugin's
                                              # own path.
@@ -48,42 +65,12 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
 # does, the payload metadata has to move out of this target again.
 target_sources(${TEST_NAME}
     PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/ModelPayload.cpp
-            # The RobotStudio payloads' metadata: the cases register the plugin's OWN loaded-payload openers, and
-            # registerOpener<T> reads T's Type. Nothing here loads the robotstudio plugin module, so the metadata
-            # exists once in this target.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/DocumentPayloads.cpp
-            # The two document types and their openers: the cases install the SAME surface the plugin's load()
-            # registers (a second copy of the factories would let the two drift).
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RoboticsDocumentTypes.cpp
-            # The creation verbs: a New entry binds them, and the cases run them through a REAL command manager.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/CreateDeviceCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/CreateSceneCommand.cpp
-            # The open verbs and `reload_document`: the cases run them through a REAL command manager, and the open
-            # flow is the one recipe both verbs share (worker read, payload install, select) plus each document's own
-            # reload, so their metadata and code live here as well.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/OpenDeviceCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/OpenSceneCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/ReloadRoboticsDocumentCommand.cpp
-            # `add_link`: the builder case runs it through a REAL command manager (definition edit, state reset and
-            # one announcement are pinned there), so the command's own metadata lives here as well.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddLinkCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddCollisionCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveCollisionCommand.cpp
-            # The link-level edit commands the builder panels dispatch through the same manager.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RenameLinkCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveLinkCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/SetJointCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/SetLinkParentCommand.cpp
-            # The scene-edit commands the structure panel's menu dispatches through the same manager.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddRigidObjectCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RenameObjectCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveObjectCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/MountObjectCommand.cpp
-            # The material-library commands the material panel's form dispatches through the same manager.
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AddMaterialCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/SetMaterialColorCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/RemoveMaterialCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/commands/AssignVisualMaterialCommand.cpp
+            # Every RobotStudio plugin source: the cases drive the SAME code the plugin's load() registers (payload
+            # metadata, document types, commands, panels and the view), and nothing here dlopens the robotstudio
+            # module, so each metadata exists exactly once in this target. One glob rather than a list, because a new
+            # plugin .cpp used to be added here by hand and the omission only showed up as an undefined symbol at
+            # link time.
+            ${ROBOTSTUDIO_PLUGIN_SOURCES}
             # The product's ribbon contribution is an ordinary function (not plugin metadata), so the cases call
             # the same one the plugin's load() calls; that is what makes the tab's placement testable here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp
@@ -92,11 +79,8 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp
             # Its icons, addressed by resource path (see AUTORCC above).
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/res/res.qrc
-            # The robotstudio ribbon and Backstage installers are ordinary functions the plugin's load() calls, so
-            # the cases drive the very code that runs in the product - and its icons, likewise addressed by
-            # resource path (the qrc is named distinctly so its generated source cannot collide with meshstudio's).
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotStudioRibbon.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/src/RobotStudioBackstage.cpp
+            # The robotstudio icons: likewise addressed by resource path (the qrc is named distinctly so its
+            # generated source cannot collide with meshstudio's).
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/res/robotstudio.qrc
             # The product's `frame_selection` command: it reads the selection from the view and moves the camera,
             # and the structure-panel cases run it through a REAL command manager, so its metadata lives here.

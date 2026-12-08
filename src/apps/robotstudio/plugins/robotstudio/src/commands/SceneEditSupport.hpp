@@ -24,10 +24,7 @@ namespace robotstudio::detail
  * @param context The execution context; may be null.
  * @return The document, or null when the target is not a workcell's document.
  */
-inline WorkcellDocument* sceneDocumentOf(vn::appfw::CommandExecutionContext* context)
-{
-    return context != nullptr ? dynamic_cast<WorkcellDocument*>(context->target().document) : nullptr;
-}
+WorkcellDocument* sceneDocumentOf(vn::appfw::CommandExecutionContext* context);
 
 /**
  * @brief The scene object a command's optional `object` argument names, or the picture's selection.
@@ -42,27 +39,9 @@ inline WorkcellDocument* sceneDocumentOf(vn::appfw::CommandExecutionContext* con
  * @param argument The optional `object` argument the caller supplied.
  * @return The object, or null when neither the argument nor the selection names one of `cell`.
  */
-inline vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::CommandExecutionContext* context,
-                                                                     const vn::robotics::workcell::Workcell& cell,
-                                                                     const std::optional<vn::String>& argument)
-{
-    if (argument.has_value() && !argument->empty()) {
-        return cell.findObject(*argument);
-    }
-
-    auto* view = context != nullptr ? dynamic_cast<SceneRenderView*>(context->target().view) : nullptr;
-    const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected =
-      view != nullptr ? view->selectedObject() : nullptr;
-    if (selected == nullptr) {
-        return nullptr;
-    }
-    for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : cell.objects()) {
-        if (object == selected) {
-            return object;
-        }
-    }
-    return nullptr;
-}
+vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::CommandExecutionContext* context,
+                                                              const vn::robotics::workcell::Workcell& cell,
+                                                              const std::optional<vn::String>& argument);
 
 /**
  * @brief A resolved mount frame: the frame, or the reason its name did not resolve.
@@ -85,17 +64,7 @@ struct ParentFrame {
  * @param argument The optional `parent` argument the caller supplied.
  * @return The frame, or the reason the named object is not there.
  */
-inline ParentFrame parentFrameOf(const vn::robotics::workcell::Workcell& cell, const std::optional<vn::String>& argument)
-{
-    if (!argument.has_value() || argument->empty()) {
-        return { nullptr, {} };
-    }
-    auto* object = cell.findObject(*argument);
-    if (object == nullptr) {
-        return { nullptr, vn::appfw::translate(u8"robotstudio", u8"No scene object is named ") + *argument };
-    }
-    return { object->baseFrame(), {} };
-}
+ParentFrame parentFrameOf(const vn::robotics::workcell::Workcell& cell, const std::optional<vn::String>& argument);
 
 /**
  * @brief Maps one kit scene edit to a command result.
@@ -108,15 +77,6 @@ inline ParentFrame parentFrameOf(const vn::robotics::workcell::Workcell& cell, c
  * @param edit The kit's answer; consumed.
  * @return The command result.
  */
-inline vn::appfw::CommandResult sceneEditResult(robotstudio::kit::EditResult edit)
-{
-    if (!edit.ok) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(edit.reason));
-    }
-    if (!edit.changed && !edit.reason.empty()) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, std::move(edit.reason));
-    }
-    return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-}
+vn::appfw::CommandResult sceneEditResult(robotstudio::kit::EditResult edit);
 
 } // namespace robotstudio::detail

@@ -1,7 +1,7 @@
 # Robot Studio — the device and workcell product
 
 > **Status**: draft (batch 1 landed: the boot, `robotstudio::Kit`, the two document types with their openers, `open_device` / `open_scene` / `reload_document`, the Robot tab and the Open Backstage page; batch 2 landed: the document family seam `RoboticsDocument`/`SceneSource`, the scene walk and the one 3D view registered for both type ids; batch 3 landed: the structure, properties and joint panels, the joint write and the re-pose path; batch 4 landed: the device-builder surface - a new definition from one base link, `add_link`, the link list and the link information panels, and the panel classes named after their subject; batch 5 landed: the link-level edit surface - `rename_link`, `remove_link`, `set_joint`, their rules in the kit, the link list's context actions, the link information form's name/joint fields, the source-aware close rule, the pose-preserving install and the two joint-panel refresh fixes; batch 6 landed: the scene object edit surface - `add_rigid_object`, `rename_object`, `mount_object`, `remove_object`, the structure tree's context menu, the kit's separated mesh read, and the structure edit that rebuilds the state and keeps the surviving devices' pose; batch 7 landed: the material library - the `Materials` panel, `add_material` / `set_material_color` / `remove_material`, and the recolour rule that replaces the shared material object and rebinds its visuals; batch 8 landed: the visual material assignment - `assign_visual_material`, the kit's both-halves binding rule and the link information panel's Visual tab; batch 9 landed: link re-parenting - `set_link_parent`, the kit's base-link and cycle rules and the link information form's parent row; batch 10 landed: the joint dock becomes the teaching panel - `robotstudio.dock.teaching`, a scene-only surface that states why a device document has no rows; batch 11 landed: device kinds and creation - `kit::deviceKinds()` as the closed kind table, `create_device` / `create_scene`, the New menu and a create factory for the scene type; batch 12 landed: saving - one write path per document, `saveExtensions()` stating the package, and the shell's `save_document_as` in the Document group; batch 13 landed: one chain walk (`kit::deviceChain` / `carrierJoint`) shared by both chain surfaces, and the framework's one answer to "which document host belongs to this window"; batch 14 landed: the framework docks a panel where it belongs, closing one
-hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog; batch 26 landed: the link information panel's identity strip and page layout, and collision bodies on both document types - one `add_collision` / `remove_collision` pair over `RoboticsDocument::addCollision()` / `removeCollision()`, the owner-agnostic `CollisionSpec` / `addCollisionBody()` rule in `CollisionEdit.hpp`, and the link panel's `CollisionEditForm`; batch 27 landed: the body owner seam - `IRigidBody` implemented by `Link` and `RigidObject`, the `RigidBody` value type and `body()` removed, and the kit's collision verbs stated on the interface (kit ABI `4u`))
+hides it, and the Robot tab's Panels group brings it back; batches 15-17 refined the dock-panel framework; batch 18 landed: one document family owns its format rules (read, write, reload) and the product's document types are one list; batch 19 landed: the panel layer's one fact row (`FactRow`), one class per header (`LinkEditForm`, `ProductText`), and the joint value read from the document's own state; the remaining definition edits and undo are backlog; batch 26 landed: the link information panel's identity strip and page layout, and collision bodies on both document types - one `add_collision` / `remove_collision` pair over `RoboticsDocument::addCollision()` / `removeCollision()`, the owner-agnostic `CollisionSpec` / `addCollisionBody()` rule in `CollisionEdit.hpp`, and the link panel's `CollisionEditForm`; batch 27 landed: the body owner seam - `IRigidBody` implemented by `Link` and `RigidObject`, the `RigidBody` value type and `body()` removed, and the kit's collision verbs stated on the interface (kit ABI `4u`)); batch 29 landed: the plugin's six layer directories and one `.cpp` per class (2.35))
 > **Last verified**: 2026-12-07
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -417,6 +417,29 @@ flowchart LR
   same refresh rule (`2.31`) - and adds one table and one form for collision bodies. The pages are the panel's
   presentation choice, not a framework contract: the dock id, the title and the four tab words stay as they were.
 
+### 2.35 The plugin is six layers, and an implementation lives in a `.cpp` (G5, G10, G11, G12)
+
+- **What**: `plugins/robotstudio/src` is one directory per layer - `documents/` (the document family, its payloads and
+  openers), `scene/` (the robotics-to-graphics walk and the one view), `panels/` (the panel base, the shared panel
+  vocabulary and the six docks), `forms/` (the three editor forms), `ribbon/` (the Robot tab and the Backstage pages),
+  `commands/` (one header/.cpp pair per command and its shared support helpers) - and the plugin's own module stays at
+  the root. A header DECLARES: the class, its documentation, its constants and its one-expression accessors; a
+  same-named `.cpp` defines everything else. Two files stay header-only, each for a stated reason:
+  `commands/OpenRobotFile.hpp` (a template recipe over a reader) and `panels/PanelIcons.hpp` (six resource paths, no
+  behaviour).
+- **Why**: one class per header is what keeps a panel navigable, but a header that ALSO holds the implementation makes
+  every consumer compile it, hides the file's real size (a 1380-line header read as "one class" while being a whole
+  widget), and keeps the compiler from building it once. The layer directories answer the other half: a flat directory
+  of 53 headers said nothing about which file belonged to which subject, and the count grew with every feature (`G5`,
+  `G11`, `G12`). The one-expression accessors stay in the class because a caller reads them where it reads the
+  contract; a formatter, a walk or a switch moves out because it is behaviour (`G4`, `G7`).
+- **Boundary**: nothing crosses a seam differently - same classes, same names, same public members, same translation
+  units. Each layer is a private include root of the plugin AND of the GUI suite, so a header keeps its bare name
+  (`#include "PanelBase.hpp"`) and no include states a path; the include-hygiene rule reads a bare quoted include as
+  the same-directory group, which is exactly what these are. The GUI suite globs the plugin's `src/**/*.cpp` (minus
+  the module's own TU, whose plugin metadata must exist once per process), so a new file is compiled by both without a
+  second list to edit (`G10`: the omission used to surface as an undefined symbol at link time).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -522,7 +545,7 @@ flowchart LR
 
 ### 3.11 F10 Test seams
 
-- **Behaviour**: a new headless suite links `robotstudio::Kit` and no `vn::Appfw` (the link line is the boundary's proof); the GUI suite includes the plugin's header-only documents, scene walk, view and five panels and compiles its payload sources - the same openers `load()` registers - so it drives them; an installed-layout CTest (`robotstudio_product_layout`) pins the executable name, the plugin under `plugins/vine/robotstudio`, the shared shell root and the product package's `RobotStudioConfig.cmake`. There is no console suite because there is no console front end.
+- **Behaviour**: a new headless suite links `robotstudio::Kit` and no `vn::Appfw` (the link line is the boundary's proof); the GUI suite compiles the plugin's own translation units (its `src/**/*.cpp`, globbed, minus the module's own TU) and includes their headers, so it drives the documents, the scene walk, the view and the panels exactly as `load()` registers them; an installed-layout CTest (`robotstudio_product_layout`) pins the executable name, the plugin under `plugins/vine/robotstudio`, the shared shell root and the product package's `RobotStudioConfig.cmake`. There is no console suite because there is no console front end.
 - **Constraints**: `C16`.
 - **Requirements**: `R12`.
 - **Acceptance**: `T12`.
@@ -1235,6 +1258,11 @@ consumer.
   is removed, so `DeviceIO::loadPkg` is the only device entry point. The containers did not change, so an existing
   `.vdevpkg` / `.vwspkg` file migrates by renaming it to the new extension; no kit signature or layout changed, so the
   kit ABI stays `4u`.
+- Batch 29 reorganises the plugin's own sources only (2.35): the six layer directories, and one `.cpp` per class. No SDK
+  type, command name, dock id, translation context or included path changed, so a consumer of `robotstudio::Kit` or of
+  the plugin's commands is unaffected; the kit ABI stays `4u`. A contributor migrates by editing the file under its
+  layer (`panels/`, `forms/`, `documents/`, `scene/`, `ribbon/`, `commands/`), which the plugin and the GUI suite reach
+  through the same bare header names as before.
 
 ## 10. References
 
@@ -1247,7 +1275,15 @@ consumer.
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceKinds.hpp` — `DeviceKindInfo`, `deviceKinds()`, `findDeviceKind()`, `kBaseLinkName`: the closed kind table a new device states its kind from (2.23).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceEdit.hpp` — `LinkSpec`, `addLink`, `DefinitionEdit`: the builder's one edit (2.16).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/Chain.hpp` — `ChainLink`, `deviceChain()`, `carrierJoint()`: the chain as the builder's surfaces show it, walked once (2.25).
-- `src/apps/robotstudio/plugins/robotstudio/src/PanelBase.hpp`, `FactRow.hpp`, `ProductText.hpp`, `JointUnits.hpp`, `PanelIcons.hpp`, `SceneObjectTreePanel.hpp`, `SceneObjectInfoPanel.hpp`, `TeachingPanel.hpp`, `JointSlider.hpp`, `WheelGuard.hpp`, `LinkListPanel.hpp`, `LinkInfoPanel.hpp`, `LinkIdentityForm.hpp`, `JointEditForm.hpp`, `CollisionEditForm.hpp`, `MaterialListPanel.hpp` — the six docks, their one subscription and selection rule, the one fact row they are built from, the one unit vocabulary a joint value is stated in, the one picture each panel offers its toggle and the one wheel rule their numeric controls share (2.10, 2.17, 2.26, 2.28, 2.29, 2.30, 2.34).
+- `src/apps/robotstudio/plugins/robotstudio/src/documents/` (`RoboticsDocument`, `DeviceDocument`, `WorkcellDocument`,
+  `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`), `scene/` (`SceneBuild`, `SceneRenderView`),
+  `panels/` (`PanelBase`, `FactRow`, `ProductText`, `JointUnits`, `PanelIcons`, `JointSlider`, `WheelGuard`,
+  `SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`),
+  `forms/` (`LinkIdentityForm`, `JointEditForm`, `CollisionEditForm`), `ribbon/` (`RobotStudioRibbon`,
+  `RobotStudioBackstage`) - the six docks, their one subscription and selection rule, the one fact row they are built
+  from, the one unit vocabulary a joint value is stated in, the one picture each panel offers its toggle and the one
+  wheel rule their numeric controls share; every class declares in a header and defines in its same-named `.cpp` (2.35),
+  and the layers are private include roots of the plugin and of the GUI suite (2.10, 2.17, 2.26, 2.28, 2.29, 2.30, 2.34).
 - `src/apps/meshstudio/`, `src/apps/common`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake` — the composition contract this product follows.
 
 ### 10.2 Documents and ADRs

@@ -32,10 +32,7 @@ namespace robotstudio::detail
  * @param context The execution context; may be null.
  * @return The document, or null when the target is not a robot document.
  */
-inline RoboticsDocument* roboticsDocumentOf(vn::appfw::CommandExecutionContext* context)
-{
-    return context != nullptr ? dynamic_cast<RoboticsDocument*>(context->target().document) : nullptr;
-}
+RoboticsDocument* roboticsDocumentOf(vn::appfw::CommandExecutionContext* context);
 
 /**
  * @brief The rigid body's owner a collision command addresses, in the current document's vocabulary.
@@ -52,47 +49,9 @@ inline RoboticsDocument* roboticsDocumentOf(vn::appfw::CommandExecutionContext* 
  * @param argument The optional `owner` argument the caller supplied.
  * @return The owner's name, or nothing when neither the argument nor the selection names a rigid body.
  */
-inline std::optional<vn::String> collisionOwnerOf(vn::appfw::CommandExecutionContext* context,
-                                                  const RoboticsDocument& document,
-                                                  const std::optional<vn::String>& argument)
-{
-    if (argument.has_value() && !argument->empty()) {
-        return *argument;
-    }
-
-    auto* view = context != nullptr ? dynamic_cast<SceneRenderView*>(context->target().view) : nullptr;
-    if (view == nullptr) {
-        return std::nullopt;
-    }
-
-    if (const vn::raw_ptr<const vn::robotics::workcell::Device> device = document.definitionDevice();
-        device != nullptr) {
-        const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
-        if (links.empty()) {
-            return std::nullopt;
-        }
-        if (view->selectedObject() == device && view->selectedLink() < links.size() &&
-            links[view->selectedLink()] != nullptr) {
-            return links[view->selectedLink()]->name();
-        }
-        return device->baseLink() != nullptr ? std::optional<vn::String>(device->baseLink()->name()) : std::nullopt;
-    }
-
-    const vn::raw_ptr<vn::robotics::workcell::Workcell> cell = document.workcell();
-    const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected =
-      cell != nullptr ? view->selectedObject() : nullptr;
-    if (selected == nullptr) {
-        return std::nullopt;
-    }
-    // ANY selected object of this workcell is the owner; whether it can carry a body is the EDIT's answer, with the
-    // sentence that says what a device's bodies are instead of a silent "nothing selected" (`G4`).
-    for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : cell->objects()) {
-        if (object == selected) {
-            return object->name();
-        }
-    }
-    return std::nullopt;
-}
+std::optional<vn::String> collisionOwnerOf(vn::appfw::CommandExecutionContext* context,
+                                           const RoboticsDocument& document,
+                                           const std::optional<vn::String>& argument);
 
 /**
  * @brief Maps one document edit's answer to a command result.
@@ -105,15 +64,6 @@ inline std::optional<vn::String> collisionOwnerOf(vn::appfw::CommandExecutionCon
  * @param edit The document's answer; consumed.
  * @return The command result.
  */
-inline vn::appfw::CommandResult collisionEditResult(robotstudio::kit::EditResult edit)
-{
-    if (!edit.ok) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(edit.reason));
-    }
-    if (!edit.changed && !edit.reason.empty()) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, std::move(edit.reason));
-    }
-    return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-}
+vn::appfw::CommandResult collisionEditResult(robotstudio::kit::EditResult edit);
 
 } // namespace robotstudio::detail

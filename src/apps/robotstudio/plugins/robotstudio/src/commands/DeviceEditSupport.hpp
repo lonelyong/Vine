@@ -25,10 +25,7 @@ namespace robotstudio::detail
  * @param context The execution context; may be null.
  * @return The document, or null when the target is not a device definition.
  */
-inline DeviceDocument* deviceDocumentOf(vn::appfw::CommandExecutionContext* context)
-{
-    return context != nullptr ? dynamic_cast<DeviceDocument*>(context->target().document) : nullptr;
-}
+DeviceDocument* deviceDocumentOf(vn::appfw::CommandExecutionContext* context);
 
 /**
  * @brief The definition index of the link the picture selected, or `kNoLink`.
@@ -42,16 +39,8 @@ inline DeviceDocument* deviceDocumentOf(vn::appfw::CommandExecutionContext* cont
  * @param device  The device being edited.
  * @return The index into `Device::links()`, or `kNoLink`.
  */
-inline std::uint32_t selectedLinkOf(vn::appfw::CommandExecutionContext* context,
-                                    const vn::robotics::workcell::Device& device)
-{
-    auto* view = context != nullptr ? dynamic_cast<SceneRenderView*>(context->target().view) : nullptr;
-    if (view == nullptr || view->selectedObject() != &device) {
-        return kNoLink;
-    }
-    const std::uint32_t link = view->selectedLink();
-    return link < device.links().size() ? link : kNoLink;
-}
+std::uint32_t selectedLinkOf(vn::appfw::CommandExecutionContext* context,
+                             const vn::robotics::workcell::Device& device);
 
 /**
  * @brief The joint that carries one link, named by its index.
@@ -64,15 +53,8 @@ inline std::uint32_t selectedLinkOf(vn::appfw::CommandExecutionContext* context,
  * @param link   The link index into `Device::links()`.
  * @return The carrying joint, or null for the base link or a bad index.
  */
-inline const vn::robotics::workcell::Joint* carrierJointOf(const vn::robotics::workcell::Device& device,
-                                                           std::uint32_t link)
-{
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
-    if (link >= links.size() || links[link] == nullptr) {
-        return nullptr;
-    }
-    return robotstudio::kit::carrierJoint(device, *links[link]);
-}
+const vn::robotics::workcell::Joint* carrierJointOf(const vn::robotics::workcell::Device& device,
+                                                    std::uint32_t link);
 
 /**
  * @brief Applies one kit definition edit to its document, one content change at most.
@@ -87,20 +69,7 @@ inline const vn::robotics::workcell::Joint* carrierJointOf(const vn::robotics::w
  * @param edit     The kit's answer; consumed.
  * @return The command result.
  */
-inline vn::appfw::CommandResult installEdit(DeviceDocument& document, robotstudio::kit::DefinitionEdit edit)
-{
-    if (edit.definition == nullptr) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(edit.reason));
-    }
-    if (!edit.changed) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-    }
-    const robotstudio::kit::EditResult installed = document.installDefinition(std::move(edit.definition));
-    if (!installed.ok) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, installed.reason);
-    }
-    return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-}
+vn::appfw::CommandResult installEdit(DeviceDocument& document, robotstudio::kit::DefinitionEdit edit);
 
 /**
  * @brief The link name an optional `link` argument names, or the selected link's name.
@@ -110,19 +79,8 @@ inline vn::appfw::CommandResult installEdit(DeviceDocument& document, robotstudi
  * @param argument The optional argument the caller supplied.
  * @return The link name, or nothing when neither the argument nor the selection names a link.
  */
-inline std::optional<vn::String> linkNameOf(vn::appfw::CommandExecutionContext* context,
-                                            const vn::robotics::workcell::Device& device,
-                                            const std::optional<vn::String>& argument)
-{
-    if (argument.has_value() && !argument->empty()) {
-        return *argument;
-    }
-    const std::uint32_t index = selectedLinkOf(context, device);
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
-    if (index >= links.size() || links[index] == nullptr) {
-        return std::nullopt;
-    }
-    return links[index]->name();
-}
+std::optional<vn::String> linkNameOf(vn::appfw::CommandExecutionContext* context,
+                                     const vn::robotics::workcell::Device& device,
+                                     const std::optional<vn::String>& argument);
 
 } // namespace robotstudio::detail

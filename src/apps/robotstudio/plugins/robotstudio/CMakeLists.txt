@@ -24,6 +24,18 @@ target_link_libraries(${ROBOTSTUDIO_TARGET} PRIVATE
     vn::RoboticsIO
     Qt6::Core Qt6::Gui Qt6::Widgets)
 
+# src/ is the module's private root; each LAYER below it is a root too, so a header keeps its bare name
+# wherever it lives (the include rule reads a bare quoted include as "same directory", and a path with a
+# slash would read as third-party in `check_include_hygiene.py`). One layer per directory document, scene,
+# panels, forms, ribbon, commands - the split `robotstudio.md` 2.35 states.
+target_include_directories(${ROBOTSTUDIO_TARGET} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/commands
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/documents
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/forms
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/panels
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ribbon
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/scene)
+
 # The plugin's own UI text: res/translations/robotstudio_<locale>.ts, compiled into :/i18n/robotstudio_<locale>.qm.
 # The loader installs it before load() runs and removes it on unload; the id here is the tr() context and the
 # file-name prefix (see .ai/design/appfw-translation.md).

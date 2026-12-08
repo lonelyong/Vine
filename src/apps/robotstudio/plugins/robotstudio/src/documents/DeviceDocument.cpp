@@ -1,0 +1,191 @@
+#include "DeviceDocument.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <filesystem>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include <vine/String.hpp>
+#include <vine/logging/Log.hpp>
+#include <vine/raw_ptr.hpp>
+#include <vine/robotics/kinematics/QState.hpp>
+#include <vine/robotics/kinematics/State.hpp>
+#include <vine/robotics/workcell/Device.hpp>
+#include <robotstudio/kit/Load.hpp>
+
+namespace robotstudio
+{
+
+DeviceDocument::DeviceDocument(vn::String name, vn::appfw::DocumentSource source,
+                               std::shared_ptr<vn::robotics::workcell::Device> device)
+  : RoboticsDocument(std::move(name), std::move(source), kTypeId)
+  , device_(std::move(device))
+{
+    if (device_ != nullptr) {
+        state_.setup(device_->baseFrame());
+    }
+}
+
+kit::EditResult DeviceDocument::reload()
+{
+    if (!source().valid()) {
+        return { false, false, vn::String(u8"the document has no source to reload from") };
+    }
+    robotstudio::kit::DeviceRead read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source()));
+    if (read.device == nullptr) {
+        return { false, false, std::move(read.reason) };
+    }
+    adoptSourceDevice(std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device)));
+    return { true, true, {} };
+}
+
+SceneSource DeviceDocument::sceneSource() const
+{
+    SceneSource source;
+    if (device_ != nullptr) {
+        source.root = device_->baseFrame();
+        source.objects.push_back(device_.get());
+    }
+    source.state = &state_;
+    return source;
+}
+
+kit::EditResult DeviceDocument::applyJointValues(const vn::robotics::workcell::MotionDevice& device,
+                                                 const vn::robotics::kinematics::Q& q)
+{
+    auto* motion = device_ != nullptr ? dynamic_cast<vn::robotics::workcell::MotionDevice*>(device_.get()) : nullptr;
+    if (motion == nullptr || motion != &device) {
+        return { false, false, vn::String(u8"the device is not this document's device") };
+    }
+    kit::EditResult result = kit::applyQ(*motion, q, state_);
+    if (result.ok && result.changed) {
+        poseChanged.trigger(*this);
+    }
+    return result;
+}
+
+kit::EditResult DeviceDocument::addCollision(const vn::String& owner, const kit::CollisionSpec& spec)
+{
+    if (device_ == nullptr) {
+        return { false, false, vn::String(u8"the document has no device definition to edit") };
+    }
+    kit::DefinitionEdit edit = kit::addLinkCollision(*device_, owner, spec);
+    if (edit.definition == nullptr) {
+        return { false, false, std::move(edit.reason) };
+    }
+    if (!edit.changed) {
+        return { true, false, {} };
+    }
+    return installDefinition(std::move(edit.definition));
+}
+
+kit::EditResult DeviceDocument::removeCollision(const vn::String& owner, std::size_t collision_index)
+{
+    if (device_ == nullptr) {
+        return { false, false, vn::String(u8"the document has no device definition to edit") };
+    }
+    kit::DefinitionEdit edit = kit::removeLinkCollision(*device_, owner, collision_index);
+    if (edit.definition == nullptr) {
+        return { false, false, std::move(edit.reason) };
+    }
+    if (!edit.changed) {
+        return { true, false, {} };
+    }
+    return installDefinition(std::move(edit.definition));
+}
+
+kit::EditResult DeviceDocument::installDefinition(std::unique_ptr<vn::robotics::workcell::DeviceData> definition)
+{
+    if (device_ == nullptr || definition == nullptr) {
+        return { false, false, vn::String(u8"the document has no device definition to replace") };
+    }
+
+    // The old joint frames die in init(), so the pose is captured by NAME before the replacement.
+    std::vector<std::pair<vn::String, vn::robotics::kinematics::Q>> old_values;
+    old_values.reserve(device_->joints().size());
+    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
+        if (joint != nullptr && !joint->dofInfos().empty()) {
+            old_values.emplace_back(joint->name(), state_.qstate(joint).getQ(joint));
+        }
+    }
+
+    try {
+        device_->init(std::move(definition));
+    }
+    catch (const std::exception& e) {
+        return { false, false, vn::String::fromUtf8(e.what()) };
+    }
+    state_ = {};
+    state_.setup(device_->baseFrame());
+
+    const auto* motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(device_.get());
+    vn::robotics::kinematics::Q q;
+    std::size_t offset = 0;
+    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
+        if (joint == nullptr) {
+            continue;
+        }
+        const vn::robotics::kinematics::Q* old = nullptr;
+        for (const auto& entry : old_values) {
+            if (entry.first == joint->name() && entry.second.size() == joint->dofInfos().size()) {
+                old = &entry.second;
+                break;
+            }
+        }
+        for (std::size_t dof = 0; dof < joint->dofInfos().size(); ++dof, ++offset) {
+            double value = old != nullptr ? (*old)[dof] : 0.0;
+            if (motion != nullptr && offset < motion->lowerBounds().size()) {
+                const double lower = motion->lowerBounds()[offset];
+                const double upper = motion->upperBounds()[offset];
+                if (lower < upper) {
+                    value = std::clamp(value, lower, upper);
+                }
+            }
+            q.append(value);
+        }
+    }
+    try {
+        device_->setQ(q, state_);
+    }
+    catch (...) {
+        // A state the new definition refuses (a narrowed limit, a changed dof count) is not the definition's
+        // failure: the install succeeded, and the pose simply starts at zero.
+        state_ = {};
+        state_.setup(device_->baseFrame());
+    }
+    commitChange();
+    return { true, true, {} };
+}
+
+void DeviceDocument::adoptSourceDevice(std::shared_ptr<vn::robotics::workcell::Device> device)
+{
+    device_ = std::move(device);
+    state_  = {};
+    if (device_ != nullptr) {
+        state_.setup(device_->baseFrame());
+    }
+    adoptContent();
+}
+
+bool DeviceDocument::writeSource(const std::filesystem::path& path)
+{
+    if (device_ == nullptr) {
+        return false;
+    }
+    const robotstudio::kit::SaveResult result = robotstudio::kit::saveDeviceFile(*device_, path);
+    if (!result.ok) {
+        VN_LOGW("robotstudio: saving the device failed: {}", result.reason.as_std_str());
+        return false;
+    }
+    return true;
+}
+
+std::vector<vn::String> DeviceDocument::saveFormat() const
+{
+    return robotstudio::kit::deviceSaveExtensions();
+}
+
+} // namespace robotstudio

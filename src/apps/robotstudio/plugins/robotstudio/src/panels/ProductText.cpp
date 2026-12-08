@@ -1,0 +1,60 @@
+#include "ProductText.hpp"
+
+#include <cstddef>
+#include <string_view>
+
+#include <QByteArray>
+#include <QString>
+
+#include <vine/String.hpp>
+#include <vine/appfw/Translation.hpp>
+
+namespace robotstudio
+{
+
+QString productText(const vn::String& text)
+{
+    return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
+}
+
+vn::String commandText(const QString& text)
+{
+    const QByteArray bytes = text.toUtf8();
+    return vn::String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+}
+
+QString jointKindText(const vn::robotics::kinematics::Frame& joint)
+{
+    switch (joint.frameType()) {
+        case vn::robotics::kinematics::FrameType::RevoluteJoint:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · revolute"));
+        case vn::robotics::kinematics::FrameType::PrismaticJoint:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · prismatic"));
+        case vn::robotics::kinematics::FrameType::PlanarJoint:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · planar"));
+        case vn::robotics::kinematics::FrameType::Fixed:
+        default:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · fixed"));
+    }
+}
+
+QString deviceKindText(vn::robotics::workcell::DeviceKind kind)
+{
+    switch (kind) {
+        case vn::robotics::workcell::DeviceKind::Manipulator:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Manipulator"));
+        case vn::robotics::workcell::DeviceKind::ExternalAxis:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"External axis"));
+        case vn::robotics::workcell::DeviceKind::Positioner:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Positioner"));
+        case vn::robotics::workcell::DeviceKind::Scanner:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Scanner"));
+        case vn::robotics::workcell::DeviceKind::Tool:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Tool"));
+        case vn::robotics::workcell::DeviceKind::Other:
+        default:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Other"));
+    }
+}
+
+} // namespace robotstudio
