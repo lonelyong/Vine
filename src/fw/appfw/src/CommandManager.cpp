@@ -38,6 +38,8 @@
 #include <vine/appfw/ProgressHost.hpp>
 #include <vine/appfw/Translation.hpp>
 
+#include "CommandGrammar.hpp"
+
 #include "Format.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -136,48 +138,6 @@ std::string_view toUtf8View(const String& s) noexcept
 }
 
 /**
- * @brief Compares two strings ignoring ASCII case.
- *
- * The rule for a parameter-set discriminant and for a choice: both are typed by a person in the
- * console and written by a script in a command line, and refusing `Size` in one place and
- * accepting it in the other would be a second, unwritten rule.
- *
- * @param left  First string.
- * @param right Second string.
- * @return true when they differ only by case.
- */
-bool equalsIgnoreCase(const String& left, const String& right)
-{
-    return left.toLower() == right.toLower();
-}
-
-/**
- * @brief Whether a token starts like a negative number (or a negative point), which is a VALUE when the awaited positional parameter is numeric.
- *
- * @param token Token to inspect.
- * @return true for `-1`, `-.5`, `-1,-2,-3`.
- */
-bool looksLikeNumber(const String& token)
-{
-    if (token.size() < 2 || token[0] != u8'-') {
-        return false;
-    }
-    const char8_t next = token[1];
-    return (next >= u8'0' && next <= u8'9') || next == u8'.';
-}
-
-/**
- * @brief Whether a kind reads numbers, which is what makes a leading-dash token a value instead of an unknown option.
- *
- * @param kind Kind to test.
- * @return true for Integer, Double and Point3d.
- */
-bool isNumericKind(CommandParameterKind kind)
-{
-    return kind == CommandParameterKind::Integer || kind == CommandParameterKind::Double || kind == CommandParameterKind::Point3d;
-}
-
-/**
  * @brief Parses the WHOLE token as an integer.
  *
  * String::toInt() stops at the first non-digit, which would accept `10abc`; a caller-typed token
@@ -249,40 +209,6 @@ bool parsePointToken(const String& token, math::Point3d& point)
 }
 
 /**
- * @brief The text a usage line and an error message use for a kind.
- *
- * @param kind Kind to name.
- * @return A lowercase label.
- */
-String kindLabel(CommandParameterKind kind)
-{
-    switch (kind) {
-    case CommandParameterKind::String: return String(u8"text");
-    case CommandParameterKind::Integer: return String(u8"integer");
-    case CommandParameterKind::Double: return String(u8"number");
-    case CommandParameterKind::Point3d: return String(u8"x,y,z");
-    case CommandParameterKind::File: return String(u8"file");
-    case CommandParameterKind::Directory: return String(u8"directory");
-    case CommandParameterKind::Choice: return String(u8"choice");
-    }
-    return String(u8"value");
-}
-
-/**
- * @brief The text a usage line and an error message use for a parameter: its kind, plus the direction of a path.
- *
- * @param parameter Parameter to name.
- * @return A lowercase label; `output file` for a `File` the command writes.
- */
-String parameterTypeLabel(const CommandParameter& parameter)
-{
-    if (parameter.kind == CommandParameterKind::File && !parameter.require_existing) {
-        return String(u8"output file");
-    }
-    return kindLabel(parameter.kind);
-}
-
-/**
  * @brief Converts one text token into the value the declared kind names.
  *
  * @param token     Token as typed.
@@ -322,7 +248,7 @@ bool convertToken(const String& token, const CommandParameter& parameter, Comman
     }
     case CommandParameterKind::Choice:
         for (const String& choice : parameter.choices) {
-            if (equalsIgnoreCase(choice, token)) {
+            if (detail::equalsIgnoreCase(choice, token)) {
                 value = CommandValue(choice); // the declared spelling wins, so a record replays deterministically
                 return true;
             }
@@ -330,174 +256,6 @@ bool convertToken(const String& token, const CommandParameter& parameter, Comman
         return false;
     }
     return false;
-}
-
-/**
- * @brief Converts a caller-supplied typed value into the declared kind.
- *
- * An integer is accepted for a number (widening loses nothing); every other kind has to match.
- *
- * @param input     Value the caller proposed.
- * @param parameter Declaration the value is read against.
- * @param value     Receives the converted value.
- * @return true when the value fits the kind; false is a caller error.
- */
-bool convertTypedValue(const CommandValue& input, const CommandParameter& parameter, CommandValue& value)
-{
-    switch (parameter.kind) {
-    case CommandParameterKind::String:
-    case CommandParameterKind::File:
-    case CommandParameterKind::Directory:
-        if (const String* text = input.stringValue()) {
-            value = CommandValue(*text);
-            return true;
-        }
-        return false;
-    case CommandParameterKind::Integer:
-        if (const int* number = input.integerValue()) {
-            value = CommandValue(*number);
-            return true;
-        }
-        return false;
-    case CommandParameterKind::Double:
-        if (const double* number = input.doubleValue()) {
-            value = CommandValue(*number);
-            return true;
-        }
-        if (const int* number = input.integerValue()) {
-            value = CommandValue(static_cast<double>(*number));
-            return true;
-        }
-        return false;
-    case CommandParameterKind::Point3d:
-        if (const math::Point3d* point = input.pointValue()) {
-            value = CommandValue(*point);
-            return true;
-        }
-        return false;
-    case CommandParameterKind::Choice:
-        if (const String* text = input.stringValue()) {
-            for (const String& choice : parameter.choices) {
-                if (equalsIgnoreCase(choice, *text)) {
-                    value = CommandValue(choice);
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-    return false;
-}
-
-/**
- * @brief Whether a declaration name is spelled the way every declaration name must be: one token, no leading dash.
- *
- * One rule for a parameter set, a parameter and an output name (C11, C15), so a name a usage line shows is
- * always a name a command line could have carried.
- *
- * @param name Name to check.
- * @return true when the name can be typed as one token.
- */
-bool isDeclarationName(const String& name) noexcept
-{
-    return !name.empty() && name[0] != u8'-' && name.find_first_of(u8" \t\r\n\"") == String::npos;
-}
-
-/**
- * @brief Checks a declaration the probe read: the rules of C11.
- *
- * @param sets Declaration to check.
- * @return What is wrong, or an empty string when the declaration is valid.
- */
-String declarationProblem(const std::vector<CommandParameterSet>& sets)
-{
-    std::size_t default_count = 0;
-    std::vector<String> set_names;
-    for (const CommandParameterSet& set : sets) {
-        if (set.is_default) {
-            ++default_count;
-        }
-        if (!set.name.empty()) {
-            if (!isDeclarationName(set.name)) {
-                return String(u8"parameter set name '") + set.name + u8"' is not a single token";
-            }
-            const String lowered = set.name.toLower();
-            if (std::ranges::find(set_names, lowered) != set_names.end()) {
-                return String(u8"parameter set '") + set.name + u8"' is declared twice";
-            }
-            set_names.push_back(lowered);
-        }
-        else if (!set.is_default && sets.size() > 1) {
-            return String(u8"a parameter set with several spellings must name itself");
-        }
-
-        std::vector<String> names;
-        std::vector<char8_t> short_names;
-        std::vector<int>    positions;
-        for (const CommandParameter& parameter : set.parameters) {
-            if (!isDeclarationName(parameter.name)) {
-                return String(u8"parameter name '") + parameter.name + u8"' is not a single token";
-            }
-            if (parameter.name == u8"help" || parameter.short_name == u8'h') {
-                return String(u8"'--help' and '-h' are reserved and cannot be declared") + u8" (parameter '" + parameter.name + u8"')";
-            }
-            if (std::ranges::find(names, parameter.name) != names.end()) {
-                return String(u8"parameter '") + parameter.name + u8"' is declared twice in one set";
-            }
-            names.push_back(parameter.name);
-
-            if (parameter.short_name != 0) {
-                if (parameter.short_name == u8'-') {
-                    return String(u8"parameter '") + parameter.name + u8"' uses '-' as its short name";
-                }
-                if (std::ranges::find(short_names, parameter.short_name) != short_names.end()) {
-                    return String(u8"short name '-") + String(&parameter.short_name, 1) + u8"' is declared twice in one set";
-                }
-                short_names.push_back(parameter.short_name);
-            }
-            if (parameter.position >= 0) {
-                if (std::ranges::find(positions, parameter.position) != positions.end()) {
-                    return String(u8"position ") + String::fromUtf8(std::to_string(parameter.position)) + u8" is declared twice in one set";
-                }
-                positions.push_back(parameter.position);
-            }
-            else if (parameter.position < -1) {
-                return String(u8"parameter '") + parameter.name + u8"' has an invalid position";
-            }
-            if (parameter.required && parameter.default_value.has_value()) {
-                return String(u8"required parameter '") + parameter.name + u8"' cannot have a default";
-            }
-            if (parameter.default_value.has_value()) {
-                CommandValue converted;
-                if (!convertTypedValue(*parameter.default_value, parameter, converted)) {
-                    return String(u8"default of parameter '") + parameter.name + u8"' does not match its kind";
-                }
-            }
-            if (parameter.kind == CommandParameterKind::Choice) {
-                if (parameter.choices.empty()) {
-                    return String(u8"choice parameter '") + parameter.name + u8"' declares no choices";
-                }
-                std::vector<String> lowered_choices;
-                for (const String& choice : parameter.choices) {
-                    if (choice.empty()) {
-                        return String(u8"parameter '") + parameter.name + u8"' declares an empty choice";
-                    }
-                    const String lowered = choice.toLower();
-                    if (std::ranges::find(lowered_choices, lowered) != lowered_choices.end()) {
-                        return String(u8"parameter '") + parameter.name + u8"' declares choice '" + choice + u8"' twice";
-                    }
-                    lowered_choices.push_back(lowered);
-                }
-            }
-            else if (!parameter.choices.empty()) {
-                return String(u8"parameter '") + parameter.name + u8"' declares choices but is not a choice parameter";
-            }
-        }
-    }
-    if (default_count > 1) {
-        return String(u8"at most one parameter set may be the default one");
-    }
-    return {};
 }
 
 /**
@@ -510,7 +268,7 @@ String outputDeclarationProblem(std::span<const CommandOutput> outputs)
 {
     std::vector<String> names;
     for (const CommandOutput& output : outputs) {
-        if (!isDeclarationName(output.name)) {
+        if (!detail::isDeclarationName(output.name)) {
             return String(u8"output name '") + output.name + u8"' is not a single token";
         }
         if (output.kind == CommandParameterKind::Choice) {
@@ -592,45 +350,11 @@ String outputsProblem(std::span<const CommandOutput> declared, std::span<const s
             return String(u8"output '") + entry.first + u8"' is not declared";
         }
         if (!valueFitsKind(entry.second, output->kind)) {
-            return String(u8"output '") + entry.first + u8"' is declared " + kindLabel(output->kind) + u8" but produced "
+            return String(u8"output '") + entry.first + u8"' is declared " + detail::kindLabel(output->kind) + u8" but produced "
                  + producedValueLabel(entry.second);
         }
     }
     return {};
-}
-
-/**
- * @brief Formats one declared parameter for the usage line.
- *
- * @param parameter Parameter to describe.
- * @return A token such as `--length <number>` or `<x,y,z>?`.
- */
-String parameterUsage(const CommandParameter& parameter)
-{
-    String text;
-    if (parameter.position >= 0) {
-        text = String(u8"<") + parameter.name + u8":" + parameterTypeLabel(parameter) + u8">";
-    }
-    else {
-        text = String(u8"--") + parameter.name + u8" <" + parameterTypeLabel(parameter) + u8">";
-    }
-    if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
-        String choices;
-        for (const String& choice : parameter.choices) {
-            if (!choices.empty()) {
-                choices += u8"|";
-            }
-            choices += choice;
-        }
-        text += String(u8"(") + choices + u8")";
-    }
-    if (!parameter.required) {
-        text += u8"?";
-    }
-    if (parameter.default_value.has_value()) {
-        text += String(u8"=") + parameter.default_value->toString();
-    }
-    return text;
 }
 
 /// Longest command line, in characters: the text typed into the text entry, or the argument text a
@@ -729,8 +453,9 @@ struct DeclarationValidation {
  *
  * @details
  * - Selects the parameter set (an explicit discriminant, then the default set, then the only set).
- * - Reads named tokens (`--name value`, `--name=value`, `-s value`), positional tokens and `--` the
- *   same way, then fills defaults and refuses whatever is left invalid.
+ * - Reads the words the token list spells through CommandArgumentReading - named tokens (`--name value`,
+ *   `--name=value`, `-s value`), positional tokens and `--` - then converts each value, fills defaults and refuses
+ *   whatever is left invalid. The grammar itself is that reading's, not a second copy of it.
  * - A typed call (`fromValues`) skips the token grammar; its values are checked against the same
  *   kinds and the same required/default rules.
  *
@@ -752,29 +477,15 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
         return result;
     };
 
-    // 1. Select the parameter set. A typed call has no token grammar, so it uses the fallback.
-    std::size_t consumed = 0;
-    if (!typed_input) {
-        for (std::size_t index = 0; index < sets.size(); ++index) {
-            if (!sets[index].name.empty() && !tokens.empty() && equalsIgnoreCase(tokens[0], sets[index].name)) {
-                result.set_index = static_cast<int>(index);
-                consumed         = 1;
-                break;
-            }
-        }
+    // 1. Select the parameter set through the one function that states the rule. A typed call has no token grammar,
+    //    so it brings no discriminant and falls back to the default (or only) set.
+    std::size_t                   consumed = 0;
+    const std::span<const String> selection_tokens = typed_input ? std::span<const String>{} : tokens;
+    if (const std::optional<CommandSetSelection> selection = selectParameterSet(sets, selection_tokens)) {
+        result.set_index = static_cast<int>(selection->index);
+        consumed         = selection->consumed;
     }
-    if (result.set_index < 0) {
-        for (std::size_t index = 0; index < sets.size(); ++index) {
-            if (sets[index].is_default) {
-                result.set_index = static_cast<int>(index);
-                break;
-            }
-        }
-    }
-    if (result.set_index < 0 && sets.size() == 1) {
-        result.set_index = 0;
-    }
-    if (result.set_index < 0) {
+    else {
         for (const CommandParameterSet& set : sets) {
             if (!set.name.empty()) {
                 result.set_names.push_back(set.name);
@@ -796,36 +507,9 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
 
     const CommandParameterSet& set = sets[static_cast<std::size_t>(result.set_index)];
 
-    const auto findByName = [&set](const String& name) -> const CommandParameter* {
-        for (const CommandParameter& parameter : set.parameters) {
-            if (parameter.name == name) {
-                return &parameter;
-            }
-        }
-        return nullptr;
-    };
-    const auto findByShort = [&set](char8_t short_name) -> const CommandParameter* {
-        for (const CommandParameter& parameter : set.parameters) {
-            if (parameter.short_name != 0 && parameter.short_name == short_name) {
-                return &parameter;
-            }
-        }
-        return nullptr;
-    };
-
-    struct Entry
-    {
-        const CommandParameter* parameter;
-        CommandValue               value;
-    };
-    std::vector<Entry> provided;
-    const auto         isProvided = [&provided](const String& name) {
-        return std::ranges::any_of(provided, [&name](const Entry& entry) { return entry.parameter->name == name; });
-    };
-
-    // 2. Resolve what the invocation provides.
+    // 2. Resolve what the invocation provides. A typed call has no token grammar: it is checked by the function both
+    //    entry points share with document creation, and it is complete at that point.
     if (typed_input) {
-        // One conformance rule with document creation: a typed call is checked by the function both entry points share.
         const CheckedArguments checked = checkArguments(set, input);
         if (!checked.ok) {
             return reject(checked.problem);
@@ -833,143 +517,68 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
         result.canonical = checked.canonical;
         return result;
     }
-    else {
-        std::vector<const CommandParameter*> positional;
-        for (const CommandParameter& parameter : set.parameters) {
-            if (parameter.position >= 0) {
-                positional.push_back(&parameter);
-            }
-        }
-        std::ranges::sort(positional, [](const CommandParameter* left, const CommandParameter* right) { return left->position < right->position; });
 
-        std::size_t next_positional = 0;
-        bool        options_ended   = false;
-        for (std::size_t index = consumed; index < tokens.size(); ++index) {
-            const String& token = tokens[index];
-            if (!options_ended && token == u8"--") {
-                options_ended = true;
-                continue;
-            }
+    std::vector<detail::ProvidedArgument> provided;
 
-            // The awaited positional slot: named forms may already have filled earlier slots, so
-            // advance past them before deciding whether a leading-dash token is a value.
-            while (next_positional < positional.size() && isProvided(positional[next_positional]->name)) {
-                ++next_positional;
-            }
-            const bool negative_value = !options_ended && looksLikeNumber(token) && next_positional < positional.size() && isNumericKind(positional[next_positional]->kind);
+    // One reading of the words serves both this validator and console completion; this loop only converts the values
+    // and turns the first illegal word into the refusal callers already know.
+    const std::span<const String> argument_tokens = tokens.subspan(consumed);
+    const CommandArgumentReading  reading(set, argument_tokens);
+    for (const CommandArgumentWord& word : reading.words()) {
+        const String& token = argument_tokens[word.token];
 
-            if (!options_ended && token.size() > 2 && token[0] == u8'-' && token[1] == u8'-') {
-                String            name   = token.substr(2);
-                String            raw;
-                const std::size_t equals = name.find(u8'=');
-                if (equals != String::npos) {
-                    raw  = name.substr(equals + 1);
-                    name = name.substr(0, equals);
-                }
-                else {
-                    if (index + 1 >= tokens.size()) {
-                        return reject(String(u8"missing value for --") + name);
-                    }
-                    raw = tokens[++index];
-                }
-                const CommandParameter* parameter = findByName(name);
-                if (parameter == nullptr) {
-                    return reject(String(u8"unknown parameter --") + name);
-                }
-                if (isProvided(name)) {
-                    return reject(String(u8"duplicate parameter --") + name);
-                }
-                CommandValue converted;
-                if (!convertToken(raw, *parameter, converted)) {
-                    return reject(String(u8"parameter --") + name + u8" expects " + parameterTypeLabel(*parameter));
-                }
-                provided.push_back({ parameter, converted });
-                continue;
-            }
-
-            if (!options_ended && token.size() == 2 && token[0] == u8'-' && token[1] != u8'-' && !negative_value) {
-                const CommandParameter* parameter = findByShort(token[1]);
-                if (parameter == nullptr) {
-                    return reject(String(u8"unknown parameter ") + token);
-                }
-                if (index + 1 >= tokens.size()) {
-                    return reject(String(u8"missing value for ") + token);
-                }
-                if (isProvided(parameter->name)) {
-                    return reject(String(u8"duplicate parameter --") + parameter->name);
-                }
-                const String& raw = tokens[++index];
-                CommandValue  converted;
-                if (!convertToken(raw, *parameter, converted)) {
-                    return reject(String(u8"parameter --") + parameter->name + u8" expects " + parameterTypeLabel(*parameter));
-                }
-                provided.push_back({ parameter, converted });
-                continue;
-            }
-
-            if (!options_ended && token.size() > 1 && token[0] == u8'-' && !negative_value) {
-                // A leading-dash token is a VALUE only when it starts like a negative number and
-                // the awaited positional parameter reads numbers; otherwise it is an unknown option.
-                return reject(String(u8"unknown parameter ") + token);
-            }
-
-            if (next_positional >= positional.size()) {
-                return reject(String(u8"unexpected argument: ") + token);
-            }
-            const CommandParameter* parameter = positional[next_positional++];
-            CommandValue             converted;
-            if (!convertToken(token, *parameter, converted)) {
-                return reject(String(u8"parameter --") + parameter->name + u8" expects " + parameterTypeLabel(*parameter));
-            }
-            provided.push_back({ parameter, converted });
-        }
-    }
-
-    // 3. Fill defaults, then report whatever required parameter is still missing.
-    for (const CommandParameter& parameter : set.parameters) {
-        if (isProvided(parameter.name)) {
+        if (word.kind == CommandArgumentWordKind::Terminator) {
             continue;
         }
-        if (parameter.required) {
-            result.missing_required.push_back(parameter.name);
-            continue;
-        }
-        if (parameter.default_value.has_value()) {
+
+        if (word.kind == CommandArgumentWordKind::Option) {
+            // A long option is named in a message without its attached `=value`; the short and stray spellings are
+            // the token itself.
+            String spelling = token;
+            if (const std::size_t equals = spelling.find(u8'='); token.startsWith(u8"--") && equals != String::npos) {
+                spelling = spelling.substr(0, equals);
+            }
+
+            // The long form reports a missing value before an unknown name, the short form the other way round:
+            // keep each sentence the one the callers and tests already expect.
+            if (token.startsWith(u8"--") && !word.value_token.has_value()) {
+                return reject(String(u8"missing value for ") + spelling);
+            }
+            if (word.parameter == nullptr) {
+                return reject(String(u8"unknown parameter ") + spelling);
+            }
+            if (!word.value_token.has_value()) {
+                return reject(String(u8"missing value for ") + spelling);
+            }
+            if (word.duplicate) {
+                return reject(String(u8"duplicate parameter --") + word.parameter->name);
+            }
             CommandValue converted;
-            if (convertTypedValue(*parameter.default_value, parameter, converted)) {
-                provided.push_back({ &parameter, converted });
+            if (!convertToken(word.value(argument_tokens), *word.parameter, converted)) {
+                return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterTypeLabel(*word.parameter));
             }
+            provided.push_back({ word.parameter, converted });
+            continue;
         }
-    }
-    if (!result.missing_required.empty()) {
-        String problem = result.missing_required.size() == 1 ? String(u8"missing required parameter ") : String(u8"missing required parameters ");
-        for (std::size_t index = 0; index < result.missing_required.size(); ++index) {
-            if (index != 0) {
-                problem += u8", ";
-            }
-            problem += String(u8"--") + result.missing_required[index];
+
+        if (word.parameter == nullptr) {
+            return reject(String(u8"unexpected argument: ") + token);
         }
-        return reject(problem);
+        CommandValue converted;
+        if (!convertToken(token, *word.parameter, converted)) {
+            return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterTypeLabel(*word.parameter));
+        }
+        provided.push_back({ word.parameter, converted });
     }
 
-    // 4. Build the canonical form: the discriminant (unless the set is the default one), then
-    //    `--name value` in declaration order, defaults included.
-    std::vector<String>                          canonical_tokens;
-    std::vector<std::pair<String, CommandValue>> canonical_values;
-    if (!set.is_default && !set.name.empty()) {
-        canonical_tokens.push_back(set.name);
+    // 3. Defaults, the missing report and the canonical record are the step both entries end in, so a token line and
+    //    a typed call cannot leave two different records behind (appfw-command-arguments.md 2.4).
+    detail::AssembledCall assembled = detail::assembleCall(set, provided);
+    result.missing_required         = std::move(assembled.missing_required);
+    if (!assembled.problem.empty()) {
+        return reject(assembled.problem);
     }
-    for (const CommandParameter& parameter : set.parameters) {
-        for (const Entry& entry : provided) {
-            if (entry.parameter == &parameter) {
-                canonical_tokens.push_back(String(u8"--") + parameter.name);
-                canonical_tokens.push_back(entry.value.toString());
-                canonical_values.emplace_back(parameter.name, entry.value);
-                break;
-            }
-        }
-    }
-    result.canonical = CommandArguments(std::move(canonical_tokens), std::move(canonical_values), set.name);
+    result.canonical = std::move(assembled.canonical);
     return result;
 }
 
@@ -1249,128 +858,6 @@ void reportToUser(Application& app, const String& message)
 }
 
 } // namespace
-
-CheckedArguments checkArguments(const CommandParameterSet& declaration, const CommandArguments& input)
-{
-    CheckedArguments result;
-
-    struct Entry
-    {
-        const CommandParameter* parameter;
-        CommandValue             value;
-    };
-    std::vector<Entry> provided;
-    const auto         isProvided = [&provided](const String& name) {
-        return std::ranges::any_of(provided, [&name](const Entry& entry) { return entry.parameter->name == name; });
-    };
-
-    // Every supplied value must name a declared parameter once and fit its kind.
-    for (const auto& [name, value] : input.values()) {
-        const CommandParameter* parameter = nullptr;
-        for (const CommandParameter& candidate : declaration.parameters) {
-            if (candidate.name == name) {
-                parameter = &candidate;
-                break;
-            }
-        }
-        if (parameter == nullptr) {
-            result.problem = String(u8"unknown parameter --") + name;
-            return result;
-        }
-        if (isProvided(name)) {
-            result.problem = String(u8"duplicate parameter --") + name;
-            return result;
-        }
-        CommandValue converted;
-        if (!convertTypedValue(value, *parameter, converted)) {
-            result.problem = String(u8"parameter --") + name + u8" expects " + parameterTypeLabel(*parameter);
-            return result;
-        }
-        provided.push_back({ parameter, converted });
-    }
-
-    // Fill defaults, then report whatever required parameter is still missing.
-    std::vector<String> missing;
-    for (const CommandParameter& parameter : declaration.parameters) {
-        if (isProvided(parameter.name)) {
-            continue;
-        }
-        if (parameter.required) {
-            missing.push_back(parameter.name);
-            continue;
-        }
-        if (parameter.default_value.has_value()) {
-            CommandValue converted;
-            if (convertTypedValue(*parameter.default_value, parameter, converted)) {
-                provided.push_back({ &parameter, converted });
-            }
-        }
-    }
-    if (!missing.empty()) {
-        String problem = missing.size() == 1 ? String(u8"missing required parameter ") : String(u8"missing required parameters ");
-        for (std::size_t index = 0; index < missing.size(); ++index) {
-            if (index != 0) {
-                problem += u8", ";
-            }
-            problem += String(u8"--") + missing[index];
-        }
-        result.problem = std::move(problem);
-        return result;
-    }
-
-    // The canonical form follows the declaration order and carries both spellings: the `--name value` tokens a text
-    // entry would have written and the typed values, so a command body reading either one sees the same call.
-    std::vector<String>                          canonical_tokens;
-    std::vector<std::pair<String, CommandValue>> canonical_values;
-    if (!declaration.is_default && !declaration.name.empty()) {
-        canonical_tokens.push_back(declaration.name);
-    }
-    for (const CommandParameter& parameter : declaration.parameters) {
-        for (const Entry& entry : provided) {
-            if (entry.parameter == &parameter) {
-                canonical_tokens.push_back(String(u8"--") + parameter.name);
-                canonical_tokens.push_back(entry.value.toString());
-                canonical_values.emplace_back(parameter.name, entry.value);
-                break;
-            }
-        }
-    }
-    result.canonical = CommandArguments(std::move(canonical_tokens), std::move(canonical_values), declaration.name);
-    result.ok        = true;
-    return result;
-}
-
-String commandUsageText(const String& command_name, std::span<const CommandParameterSet> sets)
-{
-    if (sets.empty()) {
-        return String(u8"usage: ") + command_name;
-    }
-
-    String usage;
-    bool   first = true;
-    for (const CommandParameterSet& set : sets) {
-        if (first) {
-            usage += String(u8"usage: ") + command_name;
-            first = false;
-        }
-        else {
-            usage += u8"\n       ";
-            usage += command_name;
-        }
-        if (!set.name.empty()) {
-            usage += u8" ";
-            usage += set.name;
-        }
-        for (const CommandParameter& parameter : set.parameters) {
-            usage += u8" ";
-            usage += parameterUsage(parameter);
-        }
-        if (set.is_default) {
-            usage += u8"  (default)";
-        }
-    }
-    return usage;
-}
 
 /**
  * @brief One command chain: what runs together and what cancels it.
@@ -2667,7 +2154,7 @@ vn::async::Task<CommandResult> CommandManager::executeCommandLineAsync(const Str
     // `help [command]` is a HOST query, not a registry entry: it is answered here, from the registration
     // cache, so it never instantiates a command (R9), never enters history and works before anything is
     // registered. A command actually registered under the name `help` keeps the name and wins.
-    if (equalsIgnoreCase(tokens.front(), u8"help") && !lookupRegisteredCommand(tokens.front()).has_value()) {
+    if (detail::equalsIgnoreCase(tokens.front(), u8"help") && !lookupRegisteredCommand(tokens.front()).has_value()) {
         return runGuarded([this, tokens = std::move(tokens)]() -> vn::async::Task<CommandResult> {
             if (tokens.size() >= 2) {
                 if (const std::optional<String> usage = commandUsage(tokens[1]); usage.has_value()) {

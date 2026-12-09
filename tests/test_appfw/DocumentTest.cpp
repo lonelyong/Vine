@@ -1105,6 +1105,34 @@ TEST(DocumentTest, CreationValuesThatDoNotFitAreRefusedWithASentence)
     EXPECT_TRUE(manager.documents().empty());
 }
 
+// A declaration is registration data: the same rule a command's parameter table passes at registration also checks a
+// document type's creation set, so a table no call could ever satisfy is refused where it enters, not at create().
+TEST(DocumentTest, AnInvalidCreationDeclarationIsRefusedAtRegistration)
+{
+    vn::appfw::DocumentManager manager;
+
+    int                              made = 0;
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = u8"broken_creation";
+    registration.creation.parameters.push_back(vn::appfw::CommandParameter{
+      .name = u8"kind",
+      .kind = vn::appfw::CommandParameterKind::Choice, // No choices: no value could ever fit.
+    });
+    registration.create = [&made](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+        ++made;
+        return new TestDocument(u8"broken_creation", false, nullptr);
+    };
+
+    EXPECT_FALSE(manager.registerType(registration));
+    EXPECT_FALSE(manager.isTypeRegistered(u8"broken_creation"));
+    EXPECT_EQ(made, 0);
+
+    // The declaration was refused, not the id: the same registration is accepted once the declaration is valid.
+    registration.creation.parameters[0].choices = { u8"round" };
+    EXPECT_TRUE(manager.registerType(registration));
+    EXPECT_TRUE(manager.isTypeRegistered(u8"broken_creation"));
+}
+
 TEST(DocumentTest, TheNoValueCreateFormRefusesARequiredCreation)
 {
     vn::appfw::DocumentManager manager;

@@ -1,0 +1,164 @@
+#pragma once
+
+#include "appfw_global.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include <vine/String.hpp>
+
+#include <vine/appfw/CommandArguments.hpp>
+
+VN_APPFW_NS_BEGIN
+
+/**
+ * @brief The kind of value a declared parameter or output carries.
+ *
+ * @details
+ * - The kind is a fact of the DECLARATION, not of the token: dispatch converts and validates the
+ *   text (or the caller's typed value) with it, and the command reads the converted value.
+ * - `Choice` is text restricted to CommandParameter::choices, which is how a mode keyword becomes a
+ *   declaration fact instead of a hand-written comparison in every command.
+ * - The kind also names the UserIO call a generated prompt uses, so adding one is both a grammar and a
+ *   prompt decision (see appfw-command-arguments.md F10).
+ * - A declared output (CommandOutput) uses the same kind set; `Choice` is not a valid output kind
+ *   because an output has no list to choose from, and a produced value must hold the declared kind
+ *   exactly.
+ * - The kind is the VALUE's type and nothing else: a path the command reads and a path it writes are both
+ *   `File`, because both convert from the same text and validate the same way. Whether the file has to exist is
+ *   CommandParameter::require_existing, which is picker policy (see that field).
+ * - `std::uint8_t` under the hood: the value crosses the plugin boundary inside a parameter table.
+ */
+enum class CommandParameterKind : std::uint8_t
+{
+    /// Any text; prompted with UserIO::getStringAsync().
+    String,
+
+    /// A whole number; prompted with UserIO::getIntAsync().
+    Integer,
+
+    /// A finite number; prompted with UserIO::getDoubleAsync().
+    Double,
+
+    /// Three finite numbers written `x,y,z`; prompted with UserIO::getPoint3dAsync().
+    Point3d,
+
+    /// A file path; prompted with UserIO::getFileAsync().
+    File,
+
+    /// A directory path; prompted with UserIO::getDirAsync().
+    Directory,
+
+    /// One of `choices`, matched case-insensitively; prompted as text.
+    Choice,
+};
+
+/**
+ * @brief One parameter a command declares.
+ *
+ * @details
+ * - The declaration is the grammar: dispatch parses the tokens (or validates the caller's values) by
+ *   it, refuses a call that does not fit with CommandStatus::InvalidArguments, and fills defaults; the
+ *   command reads the converted value through CommandArguments::value<T>().
+ * - A parameter with `position >= 0` may be given positionally; every parameter may be given by
+ *   `--name value` (or `--name=value`), and by `-s value` when `short_name` is set.
+ * - `required` means every call must provide it; a required parameter has no default, and registration
+ *   refuses the pair.
+ * - For `File` / `Directory`, `extensions` and `require_existing` describe the picker a host shows; they never
+ *   change validation (the command still decides whether the answer is usable).
+ */
+struct CommandParameter
+{
+    /// Name typed after `--`; non-empty, without whitespace, and must not start with '-'.
+    String name;
+
+    /// One-character option name typed after a single '-'; 0 = none.
+    char8_t short_name{ 0 };
+
+    /// What a token is converted to and validated against.
+    CommandParameterKind kind{ CommandParameterKind::String };
+
+    /// Position of a positional token (0-based, unique within the set); -1 = named only.
+    int position{ -1 };
+
+    /// Whether every call must provide the parameter; implies no default.
+    bool required{ false };
+
+    /// Value used when an optional parameter is absent; empty = none.
+    std::optional<CommandValue> default_value;
+
+    /// Human-readable text: the prompt of a generated prompt and the usage line.
+    String description;
+
+    /// Accepted spellings for CommandParameterKind::Choice, in canonical order; empty otherwise.
+    std::vector<String> choices;
+
+    /// Accepted extensions for a `File`/`Directory` picker; empty = no restriction.
+    std::vector<String> extensions;
+
+    /// Whether the file a `File` parameter names must already exist; false = the command creates it.
+    ///
+    /// The DIRECTION of the I/O, and only that: a host reads it to decide which picker to show (a save dialog does
+    /// not demand the file be there, an open dialog does) and to name the value in the usage line. The framework
+    /// never checks it, exactly like `extensions`; a path the command writes is a `File` like any other.
+    bool require_existing{ true };
+};
+
+/**
+ * @brief One result value a command declares.
+ *
+ * @details
+ * - The declaration is the contract a parent command or a host reads a result with: the body sets the
+ *   value by this name (CommandResult::setOutput()) and the framework checks every produced value
+ *   against this kind before the result reaches a caller, the executed event or the history.
+ * - An output is never required: a result may omit a declared value, and a reader then gets
+ *   std::nullopt (a "find" command that found nothing produces nothing).
+ * - The name is one token (no whitespace, no leading '-'), like a parameter name, and is unique within
+ *   the table; `Choice` is refused as a kind because an output has no list to choose from. A registered
+ *   command with an invalid table is refused at registration; an unregistered instance fails its
+ *   first execution.
+ */
+struct CommandOutput
+{
+    /// Name a caller reads the value with (CommandResult::output<T>()); non-empty, one token.
+    String name;
+
+    /// The kind the produced value must hold exactly.
+    CommandParameterKind kind{ CommandParameterKind::String };
+};
+
+/**
+ * @brief One spelling of a command's parameters: a discriminant plus its parameter table.
+ *
+ * @details
+ * - `name` is the discriminant token; dispatch matches it case-insensitively at the first token and
+ *   consumes it. At most one set is `is_default`: its discriminant may be omitted, the canonical record
+ *   omits it, and it is the set a call without a set token uses.
+ * - A set that is not the default must name itself, or no call could ever select it.
+ * - A command with one spelling returns one set and need not mark it default: a call with no
+ *   discriminant selects it when it is the only set (registration treats a single unnamed set as the
+ *   default one).
+ * - A set is a COMPLETE spelling, not a delta on another one: what differs between two spellings is
+ *   stated twice, once per set, so a parameter one spelling does not have is simply absent there. That is
+ *   how a command expresses "these options exist only for this mode" - `meshstudio`'s `export` declares one
+ *   set per writable format, and only the formats that have a binary/text variant declare `encoding`.
+ * - The body reads the spelling the call selected with CommandArguments::setName(); the discriminant is
+ *   also the first token of the canonical record, which is what a replay re-types.
+ */
+struct CommandParameterSet
+{
+    /// Discriminant spelling; may be empty when the set is the default and the only set.
+    String name;
+
+    /// Whether this set applies when the call names none; at most one set is default.
+    bool is_default{ false };
+
+    /// Short label a completer shows beside this spelling's discriminant; may be empty, and a set with no name is never offered.
+    String description;
+
+    /// Parameters of this set, in declaration (= canonical) order.
+    std::vector<CommandParameter> parameters;
+};
+
+VN_APPFW_NS_END

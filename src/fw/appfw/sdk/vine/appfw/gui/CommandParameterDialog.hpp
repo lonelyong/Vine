@@ -6,7 +6,8 @@
 
 #include <vine/String.hpp>
 
-#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/gui/Window.hpp>
 
 VN_APPFWGUI_NS_BEGIN

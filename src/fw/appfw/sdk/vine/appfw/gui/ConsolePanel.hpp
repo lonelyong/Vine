@@ -4,7 +4,7 @@
 
 #include <vine/Signal.hpp>
 
-#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandDeclaration.hpp>
 
 #include "ConsoleTheme.hpp"
 #include "Control.hpp"
@@ -68,6 +68,10 @@ struct ConsoleInputAction {
  * Pure UI: it renders output with semantic coloring, collects a line of input,
  * offers up/down history and Tab completion, and reports Enter/Escape through
  * signals. It knows nothing about commands or business logic.
+ *
+ * Completion fills the line and never runs anything: Tab, and a click on a suggestion in the popup, complete the
+ * candidate into the input line, while Enter runs the line exactly as typed and never applies a suggestion - so the
+ * command that runs is always the one the user can read.
  *
  * A read that wants a path can also be answered by picking it: setInputAction() puts a small picker button inside the
  * input line, and what it picks is written into that line as text - so the picker only ever saves typing, and whatever

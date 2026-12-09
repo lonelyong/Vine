@@ -89,6 +89,12 @@
   reason in `detail`. `VN_DECLARE_PLUGIN` static_asserts the literal; `VN_DECLARE_PLUGIN_DYNAMIC` is checked at load. The
   metadata blob format is **2u** (payload gained the field), and the blob stays an index: the library wins.
   A host whose own `VN_APPFW_VERSION` is not a version warns once and admits the plugin.
+- The blob stays in the module only through its **emission spelling**, because nothing in the module references it: ELF
+  marks it `__attribute__((used))`, Windows exports the definition (`__declspec(dllexport)` on `extern constexpr`).
+  `__declspec(allocate(".vninfo"))` only *selects* a section for a definition the compiler already emits - MSVC emits no
+  unreferenced definition at all, and `/GL` drops an unreferenced external one - so "simplifying" the Windows spelling
+  back to `static constexpr` silently ships modules with no blob (discovery loads every one of them; `VINEPLUGINFO` is
+  absent from the file).
 - `VN_DECLARE_COMMAND` queues a registrar in the module-local queue; `vinePluginRegisterCommands` COPIES the queue
   into the current manager (it no longer consumes it), so a second `Application` in the same process still gets the
   plugin's commands. A duplicate registration into the same manager is refused by name and ignored.

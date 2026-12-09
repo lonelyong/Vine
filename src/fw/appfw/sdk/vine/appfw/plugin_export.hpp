@@ -14,9 +14,12 @@
 #if defined(_WIN32) || defined(_WIN64)
 #    define VN_PLUGIN_EXPORT __declspec(dllexport)
 // The metadata blob is placed in its own read-only section: it is data, not code, and nothing references it (the host
-// reads it from the file). `allocate` is how MSVC keeps a definition in that section instead of dropping it.
+// reads it from the FILE). `allocate` only SELECTS the section for a definition the compiler has already decided to
+// emit - it does not force emission: an unreferenced internal-linkage constant is not emitted at all (no section, no
+// bytes), and /GL drops an unreferenced external one. Exporting the definition is what keeps it on every MSVC link;
+// it is the equivalent of `__attribute__((used))` below, and it is why the blob has external linkage.
 #    pragma section(".vninfo", read)
-#    define VN_PLUGIN_INFO_BLOB_ATTR __declspec(allocate(".vninfo"))
+#    define VN_PLUGIN_INFO_BLOB_ATTR __declspec(allocate(".vninfo")) __declspec(dllexport)
 #else
 #    define VN_PLUGIN_EXPORT __attribute__((visibility("default")))
 // `used` is what stops the compiler from discarding a constant nothing refers to; no `--gc-sections` is used by the
@@ -188,7 +191,7 @@ extern "C"
         ::vn::appfw::detail::pluginInfoBlobText<sizeof(VN_APPFW_VERSION)>(VN_APPFW_VERSION);                                                                   \
     static constexpr auto vnPluginInfoFrameworkText =                                                                                                          \
         std::u8string_view(vnPluginInfoFrameworkVersion.data(), vnPluginInfoFrameworkVersion.size());                                                          \
-    VN_PLUGIN_INFO_BLOB_ATTR static constexpr auto vnPluginInfoBlob =                                                                                          \
+    VN_PLUGIN_INFO_BLOB_ATTR extern constexpr auto vnPluginInfoBlob =                                                                                          \
         ::vn::appfw::detail::makePluginInfoBlob<::vn::appfw::detail::pluginInfoBlobSize(                                                                       \
             VN_PLUGIN_METADATA_ARGS(PluginUuid, vnPluginInfoFrameworkText, PluginName, PluginDisplayName, PluginVersion, PluginMinFrameworkVersion,           \
                                     PluginDescription, PluginVendor, PluginEmail, PluginRepo, PluginIcon, PluginDependencies))>(                           \

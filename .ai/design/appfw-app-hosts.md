@@ -515,7 +515,7 @@ std::unique_ptr<CliApplication> createCliApplication(
 
 `CliInvocation::applyTo(AppConfig&)` is the single mapping from the run flags to `PluginPolicy`, `ConfigPersistence`, `built_in_plugin_dir` and the configuration path; no other layer re-reads the flags.
 
-Placement: `HostKind` / `HostCapability` / `AppHost` in the new host-profile header; `ConfigPersistence` / `PluginPolicy` / `product_id` in `AppConfig.hpp`; `PluginDomain` / `PluginState` / `PluginEntry` / `PluginRegistration` in `PluginManager.hpp`; `CommandRequirements` / `CommandAvailability` / `CommandAvailabilityContext` in `Command.hpp`; the CLI types in headers under `cli/`.
+Placement: `HostKind` / `HostCapability` / `AppHost` in the new host-profile header; `ConfigPersistence` / `PluginPolicy` / `product_id` in `AppConfig.hpp`; `PluginDomain` / `PluginState` / `PluginEntry` / `PluginRegistration` in `PluginManager.hpp`; `CommandRequirements` / `CommandAvailability` / `CommandAvailabilityContext` in `CommandAvailability.hpp`; the CLI types in headers under `cli/`.
 
 CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`; `vn_add_plugin(<target> <short_name> [PRODUCT <product_id>])` installs into the shared root without the keyword and under `plugins/vine/<product_id>` with it, deriving the RUNPATH depth from the same choice. `VN_APP_TARGET` is removed. There is one plugin entry point; D22 records the rejected split.
 

@@ -3,7 +3,7 @@
 #include <functional>
 #include <vector>
 
-#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandAvailability.hpp>
 
 #include "Control.hpp"
 #include "Gui.hpp"

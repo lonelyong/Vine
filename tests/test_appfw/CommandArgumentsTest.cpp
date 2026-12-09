@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,8 @@
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/async/Task.hpp>
+
+#include "CommandGrammar.hpp"
 
 namespace
 {
@@ -775,6 +778,10 @@ TEST_F(CommandArgumentsManagerTest, InvalidInvocationsNeverCreateACommand)
         { u8"declared_probe --length 1 --length 2 2 3", u8"duplicate parameter --length" },
         { u8"declared_probe corners 0,0,0", u8"missing required parameter --second" },
         { u8"declared_probe -z 1 2 3", u8"unknown parameter -z" },
+        { u8"declared_probe --length", u8"missing value for --length" },
+        { u8"declared_probe --bogus", u8"missing value for --bogus" },
+        { u8"declared_probe -u", u8"missing value for -u" },
+        { u8"declared_probe -z", u8"unknown parameter -z" },
     };
     for (const Case& test_case : cases) {
         const std::string line = String(test_case.line).as_std_str();
@@ -850,7 +857,9 @@ TEST_F(CommandArgumentsManagerTest, TypedValuesRequireADeclaration)
     const auto result = manager->executeCommandAndWait(u8"args_probe", vn::appfw::CommandArguments::fromValues({ { u8"x", 1 } }));
 
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
-    EXPECT_NE(result.message().as_std_str().find("takes no parameters"), std::string::npos);
+    // The sentence is translated at run time, and the usage line the refusal appends is not part of any catalogue: that
+    // is the fact a test can hold whatever language the host loaded.
+    EXPECT_NE(result.message().as_std_str().find("usage: args_probe"), std::string::npos);
 }
 
 TEST_F(CommandArgumentsManagerTest, ParameterSetDiscriminantSelectsTheSpelling)
@@ -1118,7 +1127,8 @@ TEST_F(CommandArgumentsManagerTest, TheCommandLineBoundIsExact)
     ASSERT_EQ(line.size(), 8193u);
     const auto over = manager->executeCommandLineAsync(line).result();
     EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments);
-    EXPECT_NE(over.message().as_std_str().find("longer than 8192"), std::string::npos);
+    // The sentence around the number is translated; the bound itself is the fact the refusal must name.
+    EXPECT_NE(over.message().as_std_str().find("8192"), std::string::npos);
     EXPECT_EQ(manager->historyCount(), 1) << "only the accepted line entered the history";
 }
 
@@ -1133,7 +1143,7 @@ TEST_F(CommandArgumentsManagerTest, ATypedCallObeysTheSameBound)
         u8"declared_probe",
         vn::appfw::CommandArguments::fromValues({ { u8"length", 1.0 }, { u8"width", 2.0 }, { u8"height", 3.0 }, { u8"label", longText(8190) } }));
     EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments) << "fromValues cannot smuggle a longer command line past the bound";
-    EXPECT_NE(over.message().as_std_str().find("longer than 8192"), std::string::npos);
+    EXPECT_NE(over.message().as_std_str().find("8192"), std::string::npos);
 }
 
 TEST_F(CommandArgumentsManagerTest, AnUndeclaredCommandAlsoObeysTheCommandLineBound)
@@ -1146,7 +1156,7 @@ TEST_F(CommandArgumentsManagerTest, AnUndeclaredCommandAlsoObeysTheCommandLineBo
     ArgsProbeCommand::s_count     = 0;
     const auto over = manager->executeCommandAndWait(u8"args_probe", CommandArguments(std::vector<String>{ longText(8193) }));
     EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments);
-    EXPECT_NE(over.message().as_std_str().find("longer than 8192"), std::string::npos);
+    EXPECT_NE(over.message().as_std_str().find("8192"), std::string::npos);
     EXPECT_NE(over.message().as_std_str().find("usage: args_probe"), std::string::npos);
     EXPECT_EQ(ArgsProbeCommand::s_count, 0u) << "the command never ran";
 }
@@ -1168,12 +1178,62 @@ TEST_F(CommandArgumentsManagerTest, AnOverLongCommandLineIsRefusedBeforeTheComma
     executed.disconnect();
 
     EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
-    EXPECT_NE(result.message().as_std_str().find("longer than 8192"), std::string::npos);
+    EXPECT_NE(result.message().as_std_str().find("8192"), std::string::npos);
     EXPECT_NE(result.message().as_std_str().find("usage: counted_probe"), std::string::npos);
     EXPECT_EQ(CountingProbeCommand::s_constructions, 1) << "no instance was built for the refused call";
     EXPECT_EQ(executing_count, 0);
     EXPECT_EQ(executed_count, 0);
     EXPECT_EQ(manager->historyCount(), 0) << "the refused call enters no history";
+}
+
+// 一个调用用哪一套参数：派发校验和补全都问这一个函数（设计要点 2.17），所以直接钉住规则本身。
+TEST(CommandSetSelectionTest, DiscriminantDefaultAndOnlySet)
+{
+    vn::appfw::CommandParameterSet size;
+    size.name       = String(u8"size");
+    size.is_default = true;
+    vn::appfw::CommandParameterSet corners;
+    corners.name = String(u8"corners");
+    const std::vector<vn::appfw::CommandParameterSet> sets{ size, corners };
+
+    // 第一个参数词是指别词：大小写不敏感，并消耗掉。
+    const std::vector<String> named_tokens{ String(u8"CORNERS") };
+    const auto                named = vn::appfw::selectParameterSet(sets, named_tokens);
+    ASSERT_TRUE(named.has_value());
+    EXPECT_EQ(named->index, 1u);
+    EXPECT_EQ(named->consumed, 1u);
+
+    // 命名默认集也是一次正常选择：集不变，指别词照样被消耗（规范记录仍会省略它）。
+    const std::vector<String> named_default_tokens{ String(u8"size") };
+    const auto                named_default = vn::appfw::selectParameterSet(sets, named_default_tokens);
+    ASSERT_TRUE(named_default.has_value());
+    EXPECT_EQ(named_default->index, 0u);
+    EXPECT_EQ(named_default->consumed, 1u);
+
+    // 没写指别词：默认集，且不消耗。
+    const auto by_default = vn::appfw::selectParameterSet(sets, std::span<const String>{});
+    ASSERT_TRUE(by_default.has_value());
+    EXPECT_EQ(by_default->index, 0u);
+    EXPECT_EQ(by_default->consumed, 0u);
+
+    // 只有一套时它自己就是默认，不需要 is_default。
+    const std::vector<vn::appfw::CommandParameterSet> one{ corners };
+    const auto                                       only = vn::appfw::selectParameterSet(one, std::span<const String>{});
+    ASSERT_TRUE(only.has_value());
+    EXPECT_EQ(only->index, 0u);
+    EXPECT_EQ(only->consumed, 0u);
+
+    // 多套、没有默认、也没写指别词：没有答案（补全据此建议指别词，派发据此报错）。
+    const std::vector<vn::appfw::CommandParameterSet> ambiguous{ vn::appfw::CommandParameterSet{ .name = u8"a" },
+                                                                  vn::appfw::CommandParameterSet{ .name = u8"b" } };
+    EXPECT_FALSE(vn::appfw::selectParameterSet(ambiguous, std::span<const String>{}).has_value());
+
+    // 只有第一个词能是指别词：后面再写也不看，它属于参数。
+    const std::vector<String> positional_tokens{ String(u8"10"), String(u8"corners") };
+    const auto                positional = vn::appfw::selectParameterSet(sets, positional_tokens);
+    ASSERT_TRUE(positional.has_value());
+    EXPECT_EQ(positional->index, 0u);
+    EXPECT_EQ(positional->consumed, 0u);
 }
 
 TEST(CommandArgumentsTest, CommandResultCarriesNamedOutputs)

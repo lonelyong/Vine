@@ -29,8 +29,8 @@ using vn::appfw::gui::ConsoleCommandEntry;
 using vn::appfw::gui::ConsoleWordCompletion;
 
 /**
- * @brief The declaration the cases complete against: a default `size` set with a positional number, a short-named Choice, a File and a Directory parameter,
- *   plus a `corners` set with positional points.
+ * @brief The declaration the cases complete against: a default `size` set with a positional number and a positional Choice, a short-named Choice, a File
+ *   and a Directory parameter, plus a `corners` set with positional points.
  */
 ConsoleCommandEntry boxEntry()
 {
@@ -42,6 +42,10 @@ ConsoleCommandEntry boxEntry()
                              .is_default = true,
                              .parameters = {
                                  CommandParameter{ .name = u8"length", .kind = CommandParameterKind::Double, .position = 0, .required = true },
+                                 CommandParameter{ .name     = u8"mode",
+                                                   .kind     = CommandParameterKind::Choice,
+                                                   .position = 1,
+                                                   .choices  = { u8"fast", u8"exact" } },
                                  CommandParameter{ .name         = u8"unit",
                                                    .short_name   = u8'u',
                                                    .kind         = CommandParameterKind::Choice,
@@ -50,8 +54,9 @@ ConsoleCommandEntry boxEntry()
                                  CommandParameter{ .name = u8"mesh", .kind = CommandParameterKind::File },
                                  CommandParameter{ .name = u8"dir", .kind = CommandParameterKind::Directory },
                              } },
-        CommandParameterSet{ .name       = u8"corners",
-                             .parameters = {
+        CommandParameterSet{ .name        = u8"corners",
+                             .description = u8"by two corners",
+                             .parameters  = {
                                  CommandParameter{ .name = u8"first", .kind = CommandParameterKind::Point3d, .position = 0, .required = true },
                                  CommandParameter{ .name = u8"second", .kind = CommandParameterKind::Point3d, .position = 1, .required = true },
                              } },
@@ -86,9 +91,9 @@ TEST(CommandCompleterTest, TheFirstWordCompletesCommandNamesAndAliases)
     entry.aliases             = { u8"cube" };
     completer.setEntries({ entry });
 
-    ASSERT_EQ(completer.complete(u8"bo").size(), 1u);
-    ASSERT_EQ(completer.complete(u8"CU").size(), 1u) << "别名与名字一样参与前缀匹配";
-    EXPECT_TRUE(completer.complete(u8"zz").empty());
+    ASSERT_EQ(completer.completeCommand(u8"bo").size(), 1u);
+    ASSERT_EQ(completer.completeCommand(u8"CU").size(), 1u) << "别名与名字一样参与前缀匹配";
+    EXPECT_TRUE(completer.completeCommand(u8"zz").empty());
 }
 
 TEST(CommandCompleterTest, OffersTheDefaultSetsOptionsFromTheSecondWordOn)
@@ -116,9 +121,27 @@ TEST(CommandCompleterTest, FiltersOptionsAndSkipsWhatTheLineAlreadyNames)
     EXPECT_TRUE(hasSuggestion(named, u8"--unit"));
 }
 
+TEST(CommandCompleterTest, APositionalWordAlsoProvidesItsParameter)
+{
+    const ConsoleWordCompletion completion = completeBox(u8"box 10 --");
+
+    EXPECT_FALSE(hasSuggestion(completion, u8"--length")) << "位置值 10 已经填了 length，再建议 --length 会被解析器拒绝为重复参数";
+    EXPECT_TRUE(hasSuggestion(completion, u8"--unit"));
+}
+
+TEST(CommandCompleterTest, AfterTheTerminatorTheNextWordCompletesThePositionalValue)
+{
+    const ConsoleWordCompletion completion = completeBox(u8"box 10 -- e");
+
+    EXPECT_TRUE(hasSuggestion(completion, u8"exact")) << "-- 之后的下一个词是位置值 mode";
+    EXPECT_FALSE(hasSuggestion(completion, u8"--mode")) << "-- 之后的词不会再被读成选项";
+    EXPECT_FALSE(hasSuggestion(completion, u8"--unit"));
+}
+
 TEST(CommandCompleterTest, OffersChoiceValuesAtTheirValuePosition)
 {
     const ConsoleWordCompletion all = completeBox(u8"box --unit ");
+    ASSERT_EQ(all.suggestions.size(), 2u) << "值位置只给值，不给选项";
     EXPECT_TRUE(hasSuggestion(all, u8"mm"));
     EXPECT_TRUE(hasSuggestion(all, u8"cm"));
 
@@ -146,6 +169,23 @@ TEST(CommandCompleterTest, SeveralSetsWithoutADefaultCompleteTheirNames)
     const ConsoleWordCompletion completion = completer.completeWord(String(u8"box "));
     EXPECT_TRUE(hasSuggestion(completion, u8"size"));
     EXPECT_TRUE(hasSuggestion(completion, u8"corners"));
+}
+
+// With a default set present, another spelling is still an accepted first argument word: completion must offer it,
+// and must not offer the default set's own name (already selected; naming it changes nothing).
+TEST(CommandCompleterTest, TheFirstArgumentWordAlsoCompletesTheOtherSpellings)
+{
+    const ConsoleWordCompletion first = completeBox(u8"box ");
+    EXPECT_TRUE(hasSuggestion(first, u8"corners"));
+    EXPECT_FALSE(hasSuggestion(first, u8"size")) << "the default set is already selected; naming it changes nothing";
+
+    const ConsoleWordCompletion filtered = completeBox(u8"box cor");
+    ASSERT_EQ(filtered.suggestions.size(), 1u);
+    EXPECT_EQ(filtered.suggestions.front().text, u8"corners");
+    EXPECT_EQ(filtered.suggestions.front().description, u8"by two corners") << "a set's description is the popup text";
+
+    const ConsoleWordCompletion after_value = completeBox(u8"box 10 ");
+    EXPECT_FALSE(hasSuggestion(after_value, u8"corners")) << "the discriminant is only the first argument word";
 }
 
 TEST(CommandCompleterTest, CompletesFileAndDirectoryPathsAndQuotesWhatNeedsQuotes)

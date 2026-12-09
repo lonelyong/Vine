@@ -458,6 +458,7 @@ deleted (git is still the archive for the page itself), because a review's findi
 proposals are a working record for the batch that follows them, and because the fifth, the eighth to eleventh,
 the seventeenth and the eighteenth reviews compare against the peer engines at a level a design page cannot carry.
 
+- `appfw-command-input-forms-2026-12-08.md` — the proposal currently under review: a product-supplied `CommandInputForm` behind `CommandInputRequest`/`CommandInputFormRegistry`, so a host can present a command's input from the live dispatch target (for `robotstudio`'s `add_link`) while the declaration stays the one grammar; folds into `design/appfw-command-arguments.md` as design points 2.21-2.22 (backlog T19).
 - `appfw-command-capabilities-2026-12-01.md` — proposal for open document/view capability IDs as a listable mirror of target-owned ability interfaces, including the headless CLI boundary and ABI/test implications (T12).
 
 - `graphics-2026-11-18-audit-4.md` — the third-round audit's open items (`B3`-`B14`, `T-04`-`T-16`)

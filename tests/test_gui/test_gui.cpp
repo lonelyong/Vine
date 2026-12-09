@@ -225,6 +225,18 @@ void bindConsole(guifw::GuiApplication* app, guifw::ConsolePanel* panel)
     }
 }
 
+// 控制台补全弹窗是无父对象的 Qt::Tool 顶层窗口（故意不抢焦点），所以按顶层窗口找它，而不是 findChild。
+QListWidget* consoleSuggestPopup()
+{
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* list = qobject_cast<QListWidget*>(widget);
+        if (list != nullptr && list->isVisible()) {
+            return list;
+        }
+    }
+    return nullptr;
+}
+
 // 控制台里含某段文字那一行的**前景色**（取块里第一个 fragment 的格式）。
 //
 // 提示与错误靠颜色区分，所以断言颜色比断言"用了哪个枚举"更接近用户看到的东西；
@@ -12729,21 +12741,228 @@ TEST(UserIOTest, CompletionRefreshFromAWorkerThreadReachesThePanel)
     // 事件只把刷新投递过来：下一次事件泵才生效。
     EXPECT_TRUE(app->mainThreadDispatcher()->deliverPostedCalls());
 
-    // 先解绑：下面的回车只为读面板的补全列表，不该真的执行命令。
+    // 补全列表里有这个名字，Tab 补的是它，而不是原样留下那个前缀。
+    input->setText(QStringLiteral("workerCompletion"));
+    QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+    QApplication::sendEvent(input, &tab);
+    EXPECT_EQ(input->text(), QStringLiteral("workerCompletionProbe ")) << "工作线程注册的命令也要进补全";
+
     bindConsole(app, nullptr);
+    cm->unregisterCommand(name);
+}
+
+// Tab 补全必须真的落到输入行：QLineEdit 里 Tab 先被 QWidget::event() 当成焦点切换，旧实现写在 keyPressEvent
+// 里的分支根本收不到。补全一条命令名后词以空格结束，下一次 Tab 补的是它的参数词。两下都只改行，不执行。
+TEST(UserIOTest, ConsoleTabCompletesTheCommandIntoTheLine)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
+    guifw::ConsolePanel panel;
+    auto* input = panel.impl<QWidget>()->findChild<QLineEdit*>();
+    ASSERT_NE(input, nullptr);
+
+    guifw::ConsoleCommandEntry alpha;
+    alpha.name        = vn::String(u8"alpha");
+    alpha.description = vn::String(u8"first");
+    vn::appfw::CommandParameter length;
+    length.name     = vn::String(u8"length");
+    length.kind     = vn::appfw::CommandParameterKind::Double;
+    length.position = 0;
+    length.required = true;
+    vn::appfw::CommandParameterSet set;
+    set.name             = vn::String(u8"size");
+    set.is_default       = true;
+    set.parameters       = { length };
+    alpha.parameter_sets = { set };
+
+    guifw::ConsoleCommandEntry beta;
+    beta.name = vn::String(u8"beta");
+    panel.setCommandEntries({ alpha, beta });
 
     vn::String entered;
-    auto       handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+    auto handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
 
-    input->setText(QStringLiteral("workerCompletion"));
-    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-    QApplication::sendEvent(input, &enter);
+    const auto press = [input](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(input, &event);
+    };
 
-    // 补全列表里有这个名字，回车取的是它，而不是原样提交那个前缀。
-    EXPECT_EQ(entered, vn::String(u8"workerCompletionProbe")) << "工作线程注册的命令也要进补全";
+    input->setText(QStringLiteral("al"));
+    press(Qt::Key_Tab);
+    EXPECT_EQ(input->text(), QStringLiteral("alpha ")) << "Tab 把候选补进输入行，并把词结束在空格上";
+    EXPECT_EQ(input->cursorPosition(), input->text().size());
+    EXPECT_TRUE(entered.empty()) << "Tab 只补全，不执行";
+
+    // 补全后的词是参数位置：弹窗接着给这条命令的参数，下一次 Tab 补的是它。
+    press(Qt::Key_Tab);
+    EXPECT_EQ(input->text(), QStringLiteral("alpha --length"));
+    EXPECT_TRUE(entered.empty()) << "补参数也不提交";
 
     handler.disconnect();
-    cm->unregisterCommand(name);
+}
+
+// Escape 只关弹窗；Tab 仍然从行里的文字补全（补全的根据是那一行，不是弹窗里剩下的东西）。
+TEST(UserIOTest, EscapeClosesThePopupAndTabStillCompletes)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
+    guifw::ConsolePanel panel;
+    auto* input = panel.impl<QWidget>()->findChild<QLineEdit*>();
+    ASSERT_NE(input, nullptr);
+
+    guifw::ConsoleCommandEntry alpha;
+    alpha.name = vn::String(u8"alpha");
+    panel.setCommandEntries({ alpha });
+
+    vn::String entered;
+    auto       entered_handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+    int        escapes         = 0;
+    auto       escape_handler  = panel.escapePressed.connect([&escapes] { ++escapes; });
+
+    const auto press = [input](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(input, &event);
+    };
+
+    input->setText(QStringLiteral("al"));
+    ASSERT_NE(consoleSuggestPopup(), nullptr) << "输入前缀时弹窗应当已经出现";
+
+    press(Qt::Key_Escape);
+    EXPECT_EQ(consoleSuggestPopup(), nullptr) << "第一次 Escape 只关弹窗";
+    EXPECT_EQ(escapes, 0);
+
+    press(Qt::Key_Tab);
+    EXPECT_EQ(input->text(), QStringLiteral("alpha ")) << "弹窗关了也能从行里的文字补全";
+    EXPECT_TRUE(entered.empty());
+
+    press(Qt::Key_Escape);
+    EXPECT_EQ(escapes, 1) << "弹窗关着时 Escape 才交给面板";
+
+    entered_handler.disconnect();
+    escape_handler.disconnect();
+}
+
+// 鼠标点一条候选 = 补全到输入行，不是执行（旧实现把 itemClicked 直接接到回车路径，点一下命令就跑了）。
+TEST(UserIOTest, ClickingASuggestionFillsTheLineInsteadOfRunningIt)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
+    guifw::ConsolePanel panel;
+    auto* input = panel.impl<QWidget>()->findChild<QLineEdit*>();
+    ASSERT_NE(input, nullptr);
+
+    guifw::ConsoleCommandEntry alpha;
+    alpha.name        = vn::String(u8"alpha");
+    alpha.description = vn::String(u8"first");
+    panel.setCommandEntries({ alpha });
+
+    vn::String entered;
+    auto handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+
+    input->setText(QStringLiteral("al"));
+    QListWidget* popup = consoleSuggestPopup();
+    ASSERT_NE(popup, nullptr) << "输入前缀时弹窗应当已经出现";
+    ASSERT_EQ(popup->count(), 1);
+
+    const QPoint  item_center = popup->visualItemRect(popup->item(0)).center();
+    const QPointF local(item_center);
+    const QPointF global(popup->viewport()->mapToGlobal(item_center));
+    QMouseEvent   press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(popup->viewport(), &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(popup->viewport(), &release);
+
+    EXPECT_EQ(input->text(), QStringLiteral("alpha ")) << "点击是补全，不是执行";
+    EXPECT_TRUE(entered.empty()) << "鼠标点击不能提交命令";
+    EXPECT_EQ(input->cursorPosition(), input->text().size());
+
+    handler.disconnect();
+}
+
+// 有两条候选就必须两整行都看得见：行高由字体和 DPI 决定，旧的“每行 22 像素”估值在更大的行高下会截掉半行
+// （两条候选只露出 1.5 行，条目多时反而被滚动条掩盖）。
+TEST(UserIOTest, ThePopupShowsEveryCandidateItOffers)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
+    guifw::ConsolePanel panel;
+    auto* input = panel.impl<QWidget>()->findChild<QLineEdit*>();
+    ASSERT_NE(input, nullptr);
+
+    guifw::ConsoleCommandEntry alpha;
+    alpha.name  = vn::String(u8"alpha");
+    guifw::ConsoleCommandEntry alpine;
+    alpine.name = vn::String(u8"alpine");
+    panel.setCommandEntries({ alpha, alpine });
+
+    input->setText(QStringLiteral("al"));
+    QListWidget* popup = consoleSuggestPopup();
+    ASSERT_NE(popup, nullptr) << "输入前缀时弹窗应当已经出现";
+    ASSERT_EQ(popup->count(), 2);
+
+    const int row_height = popup->sizeHintForRow(0);
+    ASSERT_GT(row_height, 0);
+    EXPECT_GE(popup->viewport()->height(), 2 * row_height) << "两条候选的高度必须容得下两整行";
+}
+
+// 回车只执行：弹窗开着时它也提交行里原样的文字，不替用户采纳高亮项（采纳是 Tab / 点击的事）。
+TEST(UserIOTest, EnterRunsTheLineAsTypedWhileThePopupIsOpen)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
+    guifw::ConsolePanel panel;
+    auto* input = panel.impl<QWidget>()->findChild<QLineEdit*>();
+    ASSERT_NE(input, nullptr);
+
+    guifw::ConsoleCommandEntry alpha;
+    alpha.name           = vn::String(u8"alpha");
+    vn::appfw::CommandParameter unit;
+    unit.name            = vn::String(u8"unit");
+    unit.kind            = vn::appfw::CommandParameterKind::Double;
+    vn::appfw::CommandParameterSet set;
+    set.is_default       = true;
+    set.parameters       = { unit };
+    alpha.parameter_sets = { set };
+    panel.setCommandEntries({ alpha });
+
+    vn::String entered;
+    auto handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+
+    const auto press = [input](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(input, &event);
+    };
+
+    // 命令名前缀：弹窗里是 alpha，回车照样执行行里写的 "al"（未知命令由命令层报错，不被悄悄改名）。
+    input->setText(QStringLiteral("al"));
+    ASSERT_NE(consoleSuggestPopup(), nullptr) << "命令前缀应当展开弹窗";
+    press(Qt::Key_Return);
+    EXPECT_EQ(entered, vn::String(u8"al")) << "回车执行的必须是行里原样的文字";
+    EXPECT_TRUE(input->text().isEmpty()) << "执行后输入行清空";
+
+    // 参数词的弹窗开着：回车同样不采纳高亮项。
+    entered.clear();
+    input->setText(QStringLiteral("alpha --un"));
+    ASSERT_NE(consoleSuggestPopup(), nullptr) << "参数前缀也应当展开弹窗";
+    press(Qt::Key_Return);
+    EXPECT_EQ(entered, vn::String(u8"alpha --un")) << "回车不能把高亮的 --unit 填进行里";
+
+    // Tab 才是采纳高亮项：补完参数仍然不提交，回车才跑。
+    entered.clear();
+    input->setText(QStringLiteral("alpha --un"));
+    press(Qt::Key_Tab);
+    EXPECT_EQ(input->text(), QStringLiteral("alpha --unit"));
+    EXPECT_TRUE(entered.empty()) << "Tab 只补全，不执行";
+
+    press(Qt::Key_Return);
+    EXPECT_EQ(entered, vn::String(u8"alpha --unit"));
+
+    handler.disconnect();
 }
 
 // 提示的回答不是命令：读等待期间回车的那一行既不能进 ↑ 历史，也不能被补全改名（旧行为两者都做：

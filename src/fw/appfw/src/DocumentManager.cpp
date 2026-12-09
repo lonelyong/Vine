@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -11,6 +12,8 @@
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/UserIO.hpp>
 #include <vine/logging/Log.hpp>
+
+#include "CommandGrammar.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -169,6 +172,14 @@ bool DocumentManager::registerType(const DocumentTypeRegistration& registration)
         // One id is one type. Replacing the factory would leave documents the previous one built answering to an id
         // that no longer means what they are.
         VN_LOGW("document type '{}' is already registered; the second registration is ignored", toUtf8View(registration.type_id));
+        return false;
+    }
+
+    // The creation declaration is registration data, so it is checked where it enters - by the same rule a command's
+    // parameter table passes at registration (C11). A table a call could never satisfy is refused here, instead of
+    // blaming the first caller that had nothing to do with it.
+    if (const String problem = declarationProblem(std::span<const CommandParameterSet>(&registration.creation, 1)); !problem.empty()) {
+        VN_LOGW("document type '{}' declares an invalid creation parameter set: {}", toUtf8View(registration.type_id), toUtf8View(problem));
         return false;
     }
 

@@ -8,7 +8,8 @@
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/raw_ptr.hpp>

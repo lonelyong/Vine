@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandAvailability.hpp>
 #include <vine/raw_ptr.hpp>
 
 #include "Control.hpp"

@@ -468,7 +468,6 @@ src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	param|Control::Control/2
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	param|Control::setEnabled/1
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	param|Control::setSize/1
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	param|Control::setTooltip/1
-src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	param|Control::setVisible/1
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	return|Control::height
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	return|Control::size
 src/fw/appfw/sdk/vine/appfw/gui/Control.hpp	return|Control::tooltip

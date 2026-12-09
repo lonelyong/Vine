@@ -878,7 +878,7 @@ class VN_APPFW_API CommandManager {
      * @brief Generates the usage text of a command from its declaration, read from the registration cache.
      *
      * @details
-     * - The text is commandUsageText() over the cached declaration, so the usage a host prints cannot drift from the
+     * - The text is generated from the cached declaration, so the usage a host prints cannot drift from the
      *   grammar dispatch validates against (C11: usage is generated, never hand-written).
      * - An undeclared command answers `usage: name`; aliases resolve like the execution entry points do.
      * - This never instantiates the command (R9): the registration probe is the only factory call a listing path

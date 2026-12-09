@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
+#include <span>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -12,13 +14,15 @@
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/gui/ConsolePanel.hpp>
 
+#include "CommandGrammar.hpp"
+
 VN_APPFWGUI_NS_BEGIN
 
 /**
  * @brief One candidate for the word being typed after the command name.
  */
 struct ConsoleWordSuggestion {
-    /// What Tab/Return inserts; already quoted when it holds a separator.
+    /// What Tab inserts (and a click accepts); already quoted when it holds a separator.
     String text;
 
     /// Extra text the popup shows beside the candidate; may be empty.
@@ -44,6 +48,12 @@ struct ConsoleWordCompletion {
  *   parameter set's `--name` / `-s` spellings, a Choice parameter's declared values and a File or Directory
  *   parameter's path entries - the same declaration dispatch validates against, so a suggestion is a
  *   spelling the parser accepts.
+ * - A command that declares several spellings completes the spellings themselves at its first argument word:
+ *   every named set except the default one, because that set is already selected and naming it changes nothing.
+ *   A set's description is the popup text shown beside its discriminant.
+ * - Which set a word selects, and what the completed words already provide, are answered by
+ *   `selectParameterSet()` and `CommandArgumentReading` - the declaration's rules dispatch validates with
+ *   (`appfw-command-arguments.md` 2.17, 2.18) - so completion reads the grammar instead of mirroring it.
  * - Pure data: the panel feeds it the command entries and the text, and renders what comes back.
  */
 class CommandCompleter {
@@ -65,22 +75,26 @@ class CommandCompleter {
     }
 
     /**
-     * @brief Returns all entries whose name or alias starts with the prefix.
+     * @brief Returns the entries whose name or alias starts with the prefix.
+     *
+     * @details
+     * - The pointers borrow the entry set and stay valid until the next setEntries(): completing identifies a
+     *   candidate, it does not copy a declaration table (`G10`).
      *
      * @param prefix Text to match against the start of each name/alias.
-     * @return Matching entries, sorted by name.
+     * @return Borrowed matching entries, in the set's order (source, then name).
      */
-    std::vector<ConsoleCommandEntry> complete(const String& prefix) const
+    std::vector<const ConsoleCommandEntry*> completeCommand(const String& prefix) const
     {
-        std::vector<ConsoleCommandEntry> result;
-        for (const auto& entry : entries_) {
+        std::vector<const ConsoleCommandEntry*> result;
+        for (const ConsoleCommandEntry& entry : entries_) {
             if (entry.name.startsWith(prefix, true)) {
-                result.push_back(entry);
+                result.push_back(&entry);
                 continue;
             }
             for (const auto& alias : entry.aliases) {
                 if (alias.startsWith(prefix, true)) {
-                    result.push_back(entry);
+                    result.push_back(&entry);
                     break;
                 }
             }
@@ -92,12 +106,13 @@ class CommandCompleter {
      * @brief Completes the word at the end of one command line: an option, a choice value or a path.
      *
      * @details
-     * - Only from the second word on: the first word is the command name, completed by complete().
+     * - Only from the second word on: the first word is the command name, completed by completeCommand().
      * - The first argument word selects a parameter set when it equals a declared discriminant; otherwise the
      *   default (or only) set applies. Several sets with no default and no discriminant yet complete the set
      *   names themselves.
      * - A word starting with `-` completes the selected set's `--name` / `-s` spellings, minus the parameters
-     *   the line already names, plus the reserved `--help`.
+     *   the line already provides, plus the reserved `--help`; after `--` no option is suggested, because the
+     *   parser reads every later word as a value.
      * - A word at a value position completes a Choice parameter's declared spellings and a File or Directory
      *   parameter's filesystem entries (a directory keeps a trailing separator so the next word descends).
      * - A suggestion is quoted when it holds a separator, so what Tab inserts survives the tokeniser.
@@ -128,147 +143,112 @@ class CommandCompleter {
             partial = partial.substr(1);
         }
 
-        // Parameter set: an explicit discriminant at the first argument word, else the default set, else the
-        // only set - the same selection validateInvocation() makes.
-        const CommandParameterSet* set            = nullptr;
-        std::size_t                first_argument = 1;
-        for (const CommandParameterSet& candidate : entry->parameter_sets) {
-            if (!candidate.name.empty() && context.size() >= 2 && equalsIgnoreCase(context[1], candidate.name)) {
-                set            = &candidate;
-                first_argument = 2;
-                break;
-            }
-        }
-        if (set == nullptr) {
-            for (const CommandParameterSet& candidate : entry->parameter_sets) {
-                if (candidate.is_default) {
-                    set = &candidate;
-                    break;
-                }
-            }
-        }
-        if (set == nullptr && entry->parameter_sets.size() == 1) {
-            set = &entry->parameter_sets.front();
-        }
-        if (set == nullptr) {
+        // Parameter set: the rule dispatch uses, asked of the one function that states it. The completed words after
+        // the command name are the selector's input, so a half-typed discriminant stays a completion candidate.
+        const std::optional<CommandSetSelection> selection =
+            vn::appfw::selectParameterSet(entry->parameter_sets, std::span<const String>(context).subspan(1));
+        if (!selection.has_value()) {
             // Several spellings and none default: the discriminant is what is missing, so suggest it.
-            for (const CommandParameterSet& candidate : entry->parameter_sets) {
-                if (!candidate.name.empty() && candidate.name.startsWith(partial, true)) {
-                    result.suggestions.push_back(
-                        ConsoleWordSuggestion{ quoteIfNeeded(candidate.name, quoted), candidate.description });
-                }
-            }
+            appendSetSuggestions(result.suggestions, entry->parameter_sets, partial, quoted);
             return result;
         }
 
-        const auto named = [&context, first_argument](const CommandParameter& parameter) {
-            for (std::size_t index = first_argument; index < context.size(); ++index) {
-                const String& token = context[index];
-                if (token.startsWith(u8"--")) {
-                    String            name   = token.substr(2);
-                    const std::size_t equals = name.find_first_of(u8'=');
-                    if (equals != String::npos) {
-                        name = name.substr(0, equals);
-                    }
-                    if (name == parameter.name) {
-                        return true;
-                    }
-                }
-                else if (isShortOption(token) && parameter.short_name != 0 && token[1] == parameter.short_name) {
-                    return true;
-                }
-            }
-            return false;
-        };
+        const CommandParameterSet& set = entry->parameter_sets[selection->index];
 
-        if (!partial.empty() && partial[0] == u8'-') {
-            // An option word: the parameters the line does not name yet, then the reserved help.
-            for (const CommandParameter& parameter : set->parameters) {
-                if (named(parameter)) {
-                    continue;
-                }
-                const String long_form = String(u8"--") + parameter.name;
-                if (long_form.startsWith(partial, true)) {
-                    result.suggestions.push_back(
-                        ConsoleWordSuggestion{ quoteIfNeeded(long_form, quoted), parameter.description });
-                }
-                if (parameter.short_name != 0) {
-                    const String short_form = String(u8"-") + String(&parameter.short_name, 1);
-                    if (short_form.startsWith(partial, true)) {
-                        result.suggestions.push_back(ConsoleWordSuggestion{ short_form, parameter.description });
-                    }
-                }
-            }
-            if (String(u8"--help").startsWith(partial, true)) {
-                result.suggestions.push_back(ConsoleWordSuggestion{ String(u8"--help"), String{} });
-            }
+        // The word being typed is the first argument word, so it may still name another spelling: the default set
+        // is already selected, and only the other named spellings are offered (naming the default changes nothing).
+        if (context.size() == 1 && entry->parameter_sets.size() > 1) {
+            appendSetSuggestions(result.suggestions, entry->parameter_sets, partial, quoted);
+        }
+
+        // The words the completed tokens spell: the parser's answer, not a second reading of the grammar.
+        const CommandArgumentReading reading(set, std::span<const String>(context).subspan(1 + selection->consumed));
+
+        // After `--` every word is a value, so no option is a candidate any more.
+        if (reading.isOptionParsingOpen() && !partial.empty() && partial[0] == u8'-') {
+            appendOptionSuggestions(result.suggestions, set, reading, partial, quoted);
             return result;
         }
 
-        if (const CommandParameter* pending = valueAwaiting(*set, context, first_argument); pending != nullptr) {
-            appendValueSuggestions(result.suggestions, *pending, partial, quoted);
+        if (const CommandParameter* awaited = reading.awaitedParameter(); awaited != nullptr) {
+            appendValueSuggestions(result.suggestions, *awaited, partial, quoted);
             return result;
         }
 
         // A fresh word: an option may name a parameter the line has not given yet, and the next positional may
         // complete a value.
-        for (const CommandParameter& parameter : set->parameters) {
-            if (named(parameter)) {
-                continue;
-            }
-            const String long_form = String(u8"--") + parameter.name;
-            if (long_form.startsWith(partial, true)) {
-                result.suggestions.push_back(
-                    ConsoleWordSuggestion{ quoteIfNeeded(long_form, quoted), parameter.description });
-            }
-            if (parameter.short_name != 0) {
-                const String short_form = String(u8"-") + String(&parameter.short_name, 1);
-                if (short_form.startsWith(partial, true)) {
-                    result.suggestions.push_back(ConsoleWordSuggestion{ short_form, parameter.description });
-                }
-            }
+        if (reading.isOptionParsingOpen()) {
+            appendOptionSuggestions(result.suggestions, set, reading, partial, quoted);
         }
-        if (String(u8"--help").startsWith(partial, true)) {
-            result.suggestions.push_back(ConsoleWordSuggestion{ String(u8"--help"), String{} });
-        }
-
-        const std::size_t        positional_index = completedPositionalCount(context, first_argument);
-        const CommandParameter* positional        = nullptr;
-        for (const CommandParameter& parameter : set->parameters) {
-            if (parameter.position >= 0 && static_cast<std::size_t>(parameter.position) == positional_index) {
-                positional = &parameter;
-                break;
-            }
-        }
-        if (positional != nullptr) {
-            appendValueSuggestions(result.suggestions, *positional, partial, quoted);
+        if (const CommandParameter* next = reading.nextPositional(); next != nullptr) {
+            appendValueSuggestions(result.suggestions, *next, partial, quoted);
         }
         return result;
     }
 
   private:
     /**
-     * @brief Case-insensitive comparison of two strings, used for set discriminants and choices.
+     * @brief Appends the named spellings a call may select, except the one the call already uses.
      *
-     * @param left  First string.
-     * @param right Second string.
-     * @return true when they differ only by ASCII case.
+     * @details
+     * - The default set is skipped: the call selects it already, and naming it changes neither the set nor the
+     *   canonical record, so suggesting it would spend a row on a word that says nothing.
+     * - A set with no name has no word to insert; a declared name is always one token, so it needs no quoting
+     *   beyond keeping a word that is already being typed inside quotes.
+     *
+     * @param out     Suggestions to append to.
+     * @param sets    The command's declared spellings.
+     * @param partial Text already typed for the word.
+     * @param quoted  Whether the word is being typed inside quotes.
      */
-    static bool equalsIgnoreCase(const String& left, const String& right)
+    static void appendSetSuggestions(std::vector<ConsoleWordSuggestion>& out,
+                                     std::span<const CommandParameterSet> sets,
+                                     const String&                      partial,
+                                     bool                               quoted)
     {
-        return left.toLower() == right.toLower();
+        for (const CommandParameterSet& set : sets) {
+            if (set.name.empty() || set.is_default) {
+                continue;
+            }
+            if (set.name.startsWith(partial, true)) {
+                out.push_back(ConsoleWordSuggestion{ quoteIfNeeded(set.name, quoted), set.description });
+            }
+        }
     }
 
     /**
-     * @brief Whether a token looks like a one-letter option (`-u`) rather than a negative value (`-1.5`).
+     * @brief Appends the option spellings the line can still name, plus the reserved `--help`.
      *
-     * @param token Token to inspect.
-     * @return true when the token is an option spelling.
+     * @param out     Suggestions to append to.
+     * @param set     Selected parameter set.
+     * @param reading What the completed words provide; a provided parameter is not suggested again.
+     * @param partial Text already typed for the word.
+     * @param quoted  Whether the word is being typed inside quotes.
      */
-    static bool isShortOption(const String& token)
+    static void appendOptionSuggestions(std::vector<ConsoleWordSuggestion>& out,
+                                        const CommandParameterSet&            set,
+                                        const CommandArgumentReading&         reading,
+                                        const String&                         partial,
+                                        bool                                  quoted)
     {
-        return token.size() >= 2 && token[0] == u8'-' && token[1] != u8'-' && !(token[1] >= u8'0' && token[1] <= u8'9') &&
-               token[1] != u8'.';
+        for (const CommandParameter& parameter : set.parameters) {
+            if (reading.isProvided(parameter)) {
+                continue;
+            }
+            const String long_form = String(u8"--") + parameter.name;
+            if (long_form.startsWith(partial, true)) {
+                out.push_back(ConsoleWordSuggestion{ quoteIfNeeded(long_form, quoted), parameter.description });
+            }
+            if (parameter.short_name != 0) {
+                const String short_form = String(u8"-") + String(&parameter.short_name, 1);
+                if (short_form.startsWith(partial, true)) {
+                    out.push_back(ConsoleWordSuggestion{ short_form, parameter.description });
+                }
+            }
+        }
+        if (String(u8"--help").startsWith(partial, true)) {
+            out.push_back(ConsoleWordSuggestion{ String(u8"--help"), String{} });
+        }
     }
 
     /**
@@ -392,92 +372,6 @@ class CommandCompleter {
             }
         }
         return nullptr;
-    }
-
-    /**
-     * @brief Finds a declared parameter by its `--name` spelling.
-     *
-     * @param set  Set to search.
-     * @param name Parameter name.
-     * @return The parameter, or nullptr.
-     */
-    static const CommandParameter* findParameter(const CommandParameterSet& set, const String& name)
-    {
-        for (const CommandParameter& parameter : set.parameters) {
-            if (parameter.name == name) {
-                return &parameter;
-            }
-        }
-        return nullptr;
-    }
-
-    /**
-     * @brief Finds a declared parameter by its one-letter spelling.
-     *
-     * @param set  Set to search.
-     * @param name Short name.
-     * @return The parameter, or nullptr.
-     */
-    static const CommandParameter* findParameterByShort(const CommandParameterSet& set, char8_t name)
-    {
-        for (const CommandParameter& parameter : set.parameters) {
-            if (parameter.short_name != 0 && parameter.short_name == name) {
-                return &parameter;
-            }
-        }
-        return nullptr;
-    }
-
-    /// Returns the parameter the last completed word is waiting for a value of, if any.
-    ///
-    /// @param set            Selected parameter set.
-    /// @param context        Completed words, command name first.
-    /// @param first_argument Index of the first argument word in `context`.
-    /// @return The parameter whose value is being typed, or nullptr.
-    static const CommandParameter*
-    valueAwaiting(const CommandParameterSet& set, const std::vector<String>& context, std::size_t first_argument)
-    {
-        if (context.size() <= first_argument) {
-            return nullptr;
-        }
-
-        const String& previous = context.back();
-        if (previous.startsWith(u8"--") && previous.find_first_of(u8'=') == String::npos) {
-            return findParameter(set, previous.substr(2));
-        }
-        if (isShortOption(previous) && previous.size() == 2) {
-            return findParameterByShort(set, previous[1]);
-        }
-        return nullptr;
-    }
-
-    /**
-     * @brief Counts the positional values the completed words already hold.
-     *
-     * A value of a named option does not consume a position, and a negative number is a positional value.
-     *
-     * @param context        Completed words, command name first.
-     * @param first_argument Index of the first argument word in `context`.
-     * @return Number of positional values already given.
-     */
-    static std::size_t completedPositionalCount(const std::vector<String>& context, std::size_t first_argument)
-    {
-        std::size_t count          = 0;
-        bool        awaiting_value = false;
-        for (std::size_t index = first_argument; index < context.size(); ++index) {
-            const String& token  = context[index];
-            const bool    option = token.startsWith(u8"--") ? token.find_first_of(u8'=') == String::npos : isShortOption(token);
-            if (option) {
-                awaiting_value = true;
-                continue;
-            }
-            if (awaiting_value) {
-                awaiting_value = false;
-                continue;
-            }
-            ++count;
-        }
-        return count;
     }
 
     /**

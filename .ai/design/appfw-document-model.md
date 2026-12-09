@@ -87,7 +87,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   receives the CHECKED values, and only those (`create(const CommandArguments&)`). `DocumentManager::create(DocumentCreation)`
   looks the type up, checks the values against that declaration with the framework's ONE typed-argument rule
   (`checkArguments`, the same rule command dispatch uses), fills defaults, and calls the factory. `create(type_id)`
-  is the "defaults" form. `DocumentTypeInfo::creation` exposes the declaration to whatever lists a type.
+  is the "defaults" form. `DocumentTypeInfo::creation` exposes the declaration to whatever lists a type. The
+  declaration itself is checked where it enters - at `registerType()`, by the same `declarationProblem()` a command's
+  parameter table passes at registration - so a table no call could satisfy is refused before the first `create()`.
 - **Why**: two entries make a document - the shell's `open_document` and a product's New surface - and a type that
   could not state its choice forced every product to either hardcode one kind or duplicate the create path. The
   declaration lives with the type, so the shell never learns a product's vocabulary (`G1`), the factory cannot see
@@ -147,13 +149,15 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 - **Behaviour**: `registerType(type_id, display_name, factory, creation)`; one type per id. `creation` is the
   parameter set a new document of the type may be told (empty: nothing to choose).
-- **Constraints** (C2): a duplicate is refused; an empty id or an empty factory is refused. A creation value the
-  declaration does not state, a value of the wrong kind and a missing required value are refused by `create()` with
-  the sentence (`C9`).
+- **Constraints** (C2): a duplicate is refused; an empty id or an empty factory is refused; a creation declaration
+  the framework's declaration rule rejects (C11 of `appfw-command-arguments.md`) is refused at registration. A
+  creation value the declaration does not state, a value of the wrong kind and a missing required value are refused
+  by `create()` with the sentence (`C9`).
 - **Requirements** (R2): a factory whose document reports a `typeId()` that differs from the registration ⇒ nullptr
   plus a warning. The factory receives the canonical values (defaults filled), never the caller's raw set (R9).
 - **Acceptance** (T2): the registration / duplicate-registration cases in `DocumentTest`, plus
-  `ATypeDeclaresWhatANewOneMayBeTold` and `CreationValuesThatDoNotFitAreRefusedWithASentence`.
+  `ATypeDeclaresWhatANewOneMayBeTold`, `CreationValuesThatDoNotFitAreRefusedWithASentence` and
+  `AnInvalidCreationDeclarationIsRefusedAtRegistration`.
 - **Caveat** (N2): registration must happen in the plugin's `load()`; the manager exists before plugins load.
 
 ### 3.1.3 F3 Opening
@@ -238,7 +242,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `suggestedFileName()` | a title + a type's formats -> the name a save-as picker starts with | free function beside `fileSource()` / `fileSourcePath()` (`2.6`) |
 | `fileSource` / `fileSourcePath` | the `file` scheme's one spelling: `{u8"file", <the path's UTF-8 text>}` and the path back | so two products cannot disagree about what a file source holds |
 | `ContentDocument` | `changed` + final `isDirty()` + `commitChange` / `adoptContent` / `markClean` | an editable type's base; save and close stay the type's |
-| `DocumentManager::registerType` | one type per id, with its creation declaration | a duplicate / empty id / empty factory is refused |
+| `DocumentManager::registerType` | one type per id, with its creation declaration | a duplicate / empty id / empty factory / invalid creation declaration is refused |
 | `DocumentManager::create(DocumentCreation)` | create through the type's declaration; the values are checked and defaults filled | `CreationResult {document, reason}`; does not touch `current` |
 | `DocumentManager::create/open/close/current` | the set and the current document | the events are in §5 |
 | `DocumentManager::findByTitleOrTypeId` | look up the open set by title (first) or type id | returns every match; an empty text or no match gives an empty result |

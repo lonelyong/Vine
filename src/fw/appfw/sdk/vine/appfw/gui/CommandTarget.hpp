@@ -1,6 +1,7 @@
 #pragma once
 
-#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandAvailability.hpp>
 
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
@@ -60,7 +61,7 @@ inline vn::appfw::CommandTarget resolveCommandTarget(MainWindow* window)
  *
  * @details
  * - This is the ONE place that casts: `CommandTarget::view` is an `Object` so that the command layer can name the
- *   target without importing GUI types (see CommandTarget in `vine/appfw/Command.hpp`).
+ *   target without importing GUI types (see CommandTarget in `vine/appfw/CommandAvailability.hpp`).
  *
  * @param target Target handed to the execution.
  * @return The view, or null when the target has no presentation.

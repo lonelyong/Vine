@@ -1,9 +1,9 @@
 # appfw's command arguments
 
 > **Status**: living (F1-F4 and F7-F16 are in the tree)
-> **Last verified**: 2026-12-01
+> **Last verified**: 2026-12-08
 > **Scope**: tokenising one line of text; the declared parameter model (kinds, parameter sets); the three carriers (text tokens, typed values, an instance); dispatch validation, defaults and the prompting policy; the invocation entries and their prompt / error / exit behaviour; help, completion and the canonical record; declared outputs and the result-to-input boundary. Object parameters, a text pipeline, units and dimensions are not covered.
-> **Sources**: `Command.hpp`, `CommandArguments.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `CliApplication.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`
+> **Sources**: `Command.hpp`, `CommandDeclaration.hpp`, `CommandAvailability.hpp`, `CommandGrammar.hpp`, `CommandArguments.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `CommandAvailability.cpp`, `CommandGrammar.cpp`, `CliApplication.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`
 > **Backlog**: `.ai/backlog/appfw-command-arguments.md`
 
 ## 1. Overview
@@ -56,7 +56,7 @@ Boundary: it carries no command name, no type information beyond `CommandValue`,
 Why: G3 (one readable flow) and G1 (one validator). Paying: G7 - dispatch absorbs work the command used to do; the command body keeps the operation's own work - host orchestration and the call into the business layer - never argument parsing (`appfw-command-manager.md` 2.10).
 Boundary: the instance entry takes an already-built command and does not parse (§2.7).
 
-2.4 **A record is a replay**: `toString()` is the canonical form - the parameter-set discriminant first when it is not the default set, then `--name value` in declaration order, enum values in their declared spelling - and `tokenizeCommandLine(toString())` followed by parsing yields the same values. An undeclared command's canonical form stays its original tokens.
+2.4 **A record is a replay**: `toString()` is the canonical form - the parameter-set discriminant first when it is not the default set, then `--name value` in declaration order, enum values in their declared spelling - and `tokenizeCommandLine(toString())` followed by parsing yields the same values. An undeclared command's canonical form stays its original tokens. One assembly step writes it: `detail::assembleCall(declaration, provided)` fills the defaults, names the missing parameters and builds the record, so the token entry and the typed entry cannot leave two different records behind. A test holds the stable facts of a refusal - the status, the generated `usage:` line and the bound it names - never a translated sentence, because the host's language is not part of the contract.
 Why: G4 (a record means what it says). Paying: history text is longer than what the user typed, and the original wording is not kept anywhere.
 Boundary: only declared, serialisable kinds appear in the canonical form (D8).
 
@@ -108,6 +108,26 @@ Boundary: the form is a READER of the declaration, never a second one - it does 
 2.16 **A spelling is readable, not merely replayable**: the canonical record starts with the set discriminant, and `CommandArguments::setName()` answers that same fact as a typed read, so a command whose sets are separate spellings (`export stl out.x` / `export ply out.y`) reads WHICH spelling ran instead of comparing `tokens()[0]` itself. Dispatch fills it; it is empty for an undeclared command and for a set that declares no name.
 Why: G4 - the discriminant is a fact of the call, and a command that sniffs its own first token relies on an unwritten convention. G12 - the record states the fact instead of every body re-deriving it.
 Boundary: this is a READ of the record, never a second declaration, and it changes no validation. A set stays a complete spelling (§4.2 `CommandParameterSet`): the GUI's set drop-down rebuilds the rows from the chosen set, so a parameter one spelling does not have never appears under another one.
+
+2.17 **Which parameter set a call names has one answer**: `selectParameterSet(sets, argument_tokens)` returns the set index and the number of tokens its discriminant consumed - an explicit discriminant first (case-insensitive, the first argument token only), then the default set, then the only set; a typed call brings no tokens and therefore gets the default (or only) set. Dispatch's validator and the console completer both call this one function instead of each reading the rule out of the declaration.
+Why: G1 (one question, one answer - the completer's own copy of the rule could drift from the validator's) and G5 (completion reads the declaration's rule where it is owned instead of mirroring dispatch).
+Paying: G8 - one more function, with two consumers today, both in the tree. G6 - the rule is one function, so a change to it cannot reach dispatch and miss completion. It is mechanism, so it is declared beside the validator rather than in the SDK (2.19).
+Boundary: it SELECTS; it never validates a parameter, fills a default or builds a record. Completion passes the words completed so far and never the word being typed, which is what keeps a half-typed discriminant a candidate instead of a selection.
+
+2.18 **The words of an argument list are one reading against the declaration**: `CommandArgumentReading(set, argument_tokens)` walks the tokens once with the declared grammar - `--` ends option parsing, `--name value` / `--name=value` / `-s value` name a parameter and borrow the next token as its value, a token starting like a negative number is a positional value while the awaited position reads numbers, and every other token is a positional value - and answers what the line already says: the words it spells (`words()`), which parameters they provide (`isProvided()`), which position is next (`nextPositional()`), which value the line still owes (`awaitedParameter()`), and whether an option is still an option (`isOptionParsingOpen()`). Dispatch converts the value tokens and refuses the first illegal word; console completion asks the same reading, so neither side walks the tokens by a rule of its own.
+Why: G1 - the grammar existed twice, so every rule added to the parser (`--`, the negative-number rule, "a positional word fills its slot and is not offered again as an option") had to be mirrored by hand in the completer, and a stale mirror offered a suggestion the parser would refuse. G5 - the rule is asked where the declaration states it instead of being copied beside it. G12 - the concept has a name and an owner: `CommandArgumentReading` in the framework's own `CommandGrammar.hpp`, implemented in `CommandGrammar.cpp`.
+Paying: G10 - one walk per keystroke over a line of a few tokens, copying no declaration table; dispatch already walked the same tokens. G8 does not apply: no capability is added - two existing walks become one.
+Boundary: the reading CLASSIFIES; it never converts a value, fills a default, builds a record or refuses a call. Its walk is deliberately forgiving (an unknown option, a missing value and a word past the last position are reported in the word and the walk continues), because completion works on lines the validator rejects; dispatch stops at the first such word. The refusal sentences and their order stay the validator's, which is why a word carries facts (no value token, unknown name, duplicate) rather than messages.
+
+2.19 **The SDK states what an author declares and implements; the operations on a declaration are mechanism**: `Command.hpp` is the execution contract a command author implements (flags, requirements, availability, result, context, the `Command` base), `CommandDeclaration.hpp` the vocabulary an author declares and a host reads back (`CommandParameterKind`, `CommandParameter`, `CommandParameterSet`, `CommandOutput`), `CommandArguments.hpp` the carrier; the five operations on a declaration - whether it is well formed (`declarationProblem`), which set a call names (`selectParameterSet`), the words a token list spells (`CommandArgumentReading`), whether typed values fit (`checkArguments`) and the generated usage (`commandUsageText`) - are declared in the private `CommandGrammar.hpp` and implemented in `CommandGrammar.cpp`, so a header names one owner and its translation unit holds the code; a host reaches the two it could want through `CommandManager::commandUsage()` / `commandAvailability()`.
+Why: G1 and G5 - each header answers one question for one consumer, and the parser's types stop being authoring vocabulary, because a command body never parses a line (dispatch already did) and no host supplies one to select from. G12 - the boundary states the architecture: the SDK shows what a command IS, the private header shows what the framework DOES with it. G6 - `declarationProblem` is asked by BOTH registration paths (a command's `parameterSets()` at registration, a document type's `creation` at `registerType()`), so a table one entry accepts cannot be refused by the other.
+Paying: G8 and G4 - four names left the SDK; they had no caller outside appfw, and the symbols stay exported for the module's own tests (`CliOutput.hpp` is the same pattern), so no layout and no exported name changed. A plugin that called one would no longer compile; none in the tree does, and a consumer that needs one says so as a backlog item rather than receiving a name by accident.
+Boundary: a name enters the SDK because a consumer OUTSIDE appfw needs it. What a declaration CONTAINS is public (a generated form, a completion cache and a listing each store a `CommandParameterSet`); what the framework COMPUTES from it is not.
+
+2.20 **"May this run?" is a contract of its own, stated below the operation**: `CommandAvailability.hpp` holds the target a command would act on, the facts a candidate run is evaluated against (`CommandAvailabilityContext`), what a command declares about them (`CommandRequirements`), the answer (`CommandAvailability`, `CommandAvailabilityReason`), the surface's presentation choice (`CommandRefusalPolicy`) and the one factory, `CommandAvailability.cpp` implements them, and `Command.hpp` holds the operation - flags, status, result, the execution context and the `Command` base, implemented by `Command.cpp` alone - and includes the first header, because a command implements both halves and the execution context carries the admission it was let in with.
+Why: G1 and G5 - the two questions have different readers and different times: a surface asks availability BEFORE it offers or starts a command and never runs it, while the operation runs once and reports; every mature command system separates the same two acts (COM `IOleCommandTarget::QueryStatus` beside `Exec`, MFC `ON_UPDATE_COMMAND_UI` beside the command handler, WPF `ICommand::CanExecute` beside `Execute`, Blender `Operator.poll()` beside `execute()`, and VS Code stating enablement as a `when` clause on the contribution rather than inside the command). G2 and G10 - the dependency points one way, so a ribbon header that needs only the refusal policy and the requirements stops including the execution contract and its coroutine `Task`; the seam follows a consumer, not a line count.
+Paying: G8 - no capability is added; the types keep their names, layouts and exported symbols, so the plugin ABI does not move and this is a source-level re-home. G4 - `CommandTarget` lives in the lower header although it is the subject of BOTH halves; a type both need must sit below both, and forward-declaring it in `Command.hpp` would make the operation's own signatures unreadable to save a file boundary.
+Boundary: availability is a QUERY and holds no run state - no cancellation, no arguments, no progress. The execution context carries the admission VALUE it was let in with (`admission()`), so a body cannot re-ask a question whose answer may have moved; the declared half stays `CommandRequirements::evaluate()` and the dynamic half stays the command's `availability()` override.
 
 ## 3. Features
 
@@ -172,10 +192,10 @@ Boundary: this is a READ of the record, never a second declaration, and it chang
 
 ### 3.1.8 F8 Parameter sets
 
-- **Behaviour**: a set is a discriminant token plus its own parameter table; `is_default` marks the one set a call without a discriminant uses (a single unnamed set is the implicit default). The first token selects a set case-insensitively; naming the default set is optional and does not change the record; in the text entry, when no set is default, the discriminant is the first thing asked for. `test_createbox` marks `size` default, so a bare `test_createbox` asks for that set's values instead of asking which mode first.
+- **Behaviour**: a set is a discriminant token plus its own parameter table; `is_default` marks the one set a call without a discriminant uses (a single unnamed set is the implicit default). The first token selects a set case-insensitively through `selectParameterSet()` (2.17), the same function dispatch validation and console completion use; naming the default set is optional and does not change the record; in the text entry, when no set is default, the discriminant is the first thing asked for. `test_createbox` marks `size` default, so a bare `test_createbox` asks for that set's values instead of asking which mode first.
 - **Constraints** (C6, C10): at most one default set; a second discriminant is `InvalidArguments`; a set's parameters are validated independently.
 - **Requirements** (R6): each set fixes its token count and kinds; both sets converge on one result.
-- **Acceptance** (T8): `ParameterSetDiscriminantSelectsTheSpelling`, `TheDefaultSetNameIsOptionalAndNotRecorded`, and the console cases `test_createbox 10 20 30` / `size ...` / `corners ...`.
+- **Acceptance** (T8): `ParameterSetDiscriminantSelectsTheSpelling`, `TheDefaultSetNameIsOptionalAndNotRecorded`, `CommandSetSelectionTest.DiscriminantDefaultAndOnlySet`, and the console cases `test_createbox 10 20 30` / `size ...` / `corners ...`.
 - **Caveat**: a parameter name may repeat across sets; it is unique only within one set.
 
 ### 3.1.9 F9 Typed values
@@ -196,10 +216,10 @@ Boundary: this is a READ of the record, never a second declaration, and it chang
 
 ### 3.1.11 F11 Help and completion
 
-- **Behaviour**: `CommandManager` answers `commandUsage(name)` and `commandParameters(name)` from the registration cache, and the free `commandUsageText(name, sets)` is the one generator of a usage line. `--help` / `-h` as the first argument token answers that usage with `Success` instead of running the command, for declared and undeclared commands alike; `--` before the token makes it an ordinary value. `help [command]` is answered by the text entry (`executeCommandLineAsync()`): the usage of the named command, or the command index without a name - a host query, not a registry entry, so a command actually registered as `help` keeps the name and runs. `--list-commands` prints the generated usage per command (a block line in the text form, a `usage` field in the JSON document). The console completer offers, from the second word on, the selected parameter set's `--name` / `-s` spellings (minus the parameters the line already names, plus the reserved `--help`), a Choice parameter's declared values at its value position, and filesystem paths for File and Directory parameters (a directory keeps a trailing separator so the next word descends); a suggestion holding a separator is inserted quoted, and accepting a word suggestion builds the line instead of submitting it.
+- **Behaviour**: `CommandManager` answers `commandUsage(name)` and `commandParameters(name)` from the registration cache, and the free `commandUsageText(name, sets)` is the one generator of a usage line. `--help` / `-h` as the first argument token answers that usage with `Success` instead of running the command, for declared and undeclared commands alike; `--` before the token makes it an ordinary value. `help [command]` is answered by the text entry (`executeCommandLineAsync()`): the usage of the named command, or the command index without a name - a host query, not a registry entry, so a command actually registered as `help` keeps the name and runs. `--list-commands` prints the generated usage per command (a block line in the text form, a `usage` field in the JSON document). The console completer offers, at the first argument word, the other named spellings of a command that declares several parameter sets (never the default one: that set is already selected and naming it changes nothing), each with its set's description as the popup text; from the second word on it offers the selected parameter set's `--name` / `-s` spellings (minus the parameters the line already provides, plus the reserved `--help`), a Choice parameter's declared values at its value position, and filesystem paths for File and Directory parameters (a directory keeps a trailing separator so the next word descends); a suggestion holding a separator is inserted quoted; the set and the word state it completes under are `selectParameterSet()`'s and `CommandArgumentReading`'s (2.17, 2.18), so a suggestion is produced under the rule dispatch will validate with. Acceptance never runs anything: Tab, and a click on a suggestion in the popup, complete the highlighted candidate into the input line - a completed command name ends its word with a space so the next keystroke starts its arguments and the popup then offers that command's options, while accepting a word suggestion builds the line instead of submitting it. Tab recomputes the candidates from the line when the popup is closed (Escape dismisses it), and Enter runs the line exactly as typed - it never applies a highlighted candidate, so a half-typed name is not silently turned into a different command.
 - **Constraints** (C11, C13): `--help` / `-h` are reserved and cannot be declared; usage is generated, never hand-written.
 - **Requirements** (R9): every listing, help and completion path reads `CommandInfo::parameter_sets` and never instantiates a command.
-- **Acceptance** (T13): `CommandUsageIsGeneratedFromTheCachedDeclaration`, `HelpTokenAnswersTheUsageWithoutRunningTheCommand`, `HelpLineAnswersTheUsageOrTheIndex`, `HelpPathsNeverInstantiateACommand`; `CliApplicationTest.CommandHelpIsSuccess` (exit 0 in the CLI) and `CommandListPrintsGeneratedUsage`; `CommandCompleterTest.*` and `UserIOTest.HelpAnswersTheGeneratedUsageOnTheConsole`.
+- **Acceptance** (T13): `CommandUsageIsGeneratedFromTheCachedDeclaration`, `HelpTokenAnswersTheUsageWithoutRunningTheCommand`, `HelpLineAnswersTheUsageOrTheIndex`, `HelpPathsNeverInstantiateACommand`; `CliApplicationTest.CommandHelpIsSuccess` (exit 0 in the CLI) and `CommandListPrintsGeneratedUsage`; `CommandCompleterTest.*`, `UserIOTest.HelpAnswersTheGeneratedUsageOnTheConsole`, `UserIOTest.ConsoleTabCompletesTheCommandIntoTheLine`, `UserIOTest.EscapeClosesThePopupAndTabStillCompletes`, `UserIOTest.ClickingASuggestionFillsTheLineInsteadOfRunningIt` and `UserIOTest.EnterRunsTheLineAsTypedWhileThePopupIsOpen`.
 
 ### 3.1.12 F12 Invocation entries and error classification
 
@@ -266,18 +286,31 @@ Boundary: this is a READ of the record, never a second declaration, and it chang
 
 ### 4.2 `Command` declaration
 
+Declared in `CommandDeclaration.hpp`, the header of the declared vocabulary: what a command states about its arguments (`CommandParameter`, `CommandParameterSet`, `CommandParameterKind`) and its result values (`CommandOutput`). It is a header of its own because its readers - the registration cache, a generated form, a completion cache, a listing - never name a `Command`, and `Command.hpp` includes it, so a command author still writes one include (`G2`, `G5`). The operations on a declaration are framework mechanism and are not part of this surface (2.19).
 | Interface | Contract |
 | --- | --- |
 | `parameterSets()` | virtual, appended after `execute()`; read once by the registration probe and cached |
 | `outputs()` | virtual, appended after `parameterSets()`; read at the report funnel and validated at registration, never cached (2.13) |
 | `CommandParameter` | name, short name, kind, position, required, default, description, choices, extensions, require_existing |
 | `CommandParameterKind` | the closed kind set (`std::uint8_t` under the hood): what a token converts to and validates as |
-| `CommandParameterSet` | a discriminant, an `is_default` flag and one parameter table |
+| `CommandParameterSet` | a discriminant, an `is_default` flag, a short description and one parameter table |
 | `CommandOutput` | a name and the kind the produced value must hold exactly |
-| `commandUsageText(name, sets)` | the generated usage; the one generator `commandUsage()` and the listing call |
 | `CommandValue` | the closed typed value shared by parameters and outputs |
 
-### 4.3 Entries
+### 4.3 Availability and presentation
+
+Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cpp`: the "may this command run, here" contract (2.20). `Command.hpp` includes it, because `Command` implements the two declarations and the execution context carries the admission the run was let in with.
+
+| Interface | Contract |
+| --- | --- |
+| `CommandTarget` | document / view / neither; references only, and what they can do is asked of the object itself |
+| `CommandRequirements` | needs_document, needs_view, document_types, host_capabilities, interactive, top_level_only; `evaluate()` answers in a fixed order, first failure wins |
+| `CommandAvailabilityContext` | application, target, host capabilities, interactive: the value one dispatch or one listing row is answered against |
+| `CommandAvailability` / `CommandAvailabilityReason` | one reason is the whole answer; `None` is available and `isAvailable()` derives from it |
+| `makeCommandAvailabilityContext(application, target)` | the one factory that reads the host facts, so a listing and a dispatch cannot disagree |
+| `CommandRefusalPolicy` | a surface's choice - grey with the reason, hide, or leave it to its owner - for showing a refusal |
+
+### 4.4 Entries
 
 | Interface | Note |
 | --- | --- |
@@ -293,7 +326,7 @@ Boundary: this is a READ of the record, never a second declaration, and it chang
 | `CommandParameter::extensions` | a path parameter's picker filter; display data, never a validation rule |
 | `CommandParameter::require_existing` | whether a `File` path must already exist: picker direction (save vs open) and usage wording; never a validation rule (2.14) |
 
-### 4.4 Manager queries and the outcome
+### 4.5 Manager queries and the outcome
 
 | Interface | Note |
 | --- | --- |
@@ -462,7 +495,7 @@ F1-F4 (tokenising, the carrier, history/events, the text entry), the declared mo
 ### 9.2 Known gaps and backlog
 
 - A text pipeline (T9) is backlog with its own trigger: the declared outputs of F15 are its prerequisite, and a listing or `--json` rendering of an output declaration arrives with that consumer. Object parameters (T4) are a separate item this page does not design.
-- The delegation of a command's whole input to the host-abstracted `UserIO::readInputAsync()` (2.11) is now complete on the visual side as well: the GUI item awaits it, and the generated form is modeless, owned by `VisualUserIO`, and cancelled through the same single interaction slot as console reads. What is still absent is a product-supplied editor (a per-command panel richer than the generated form) and unifying the generated form onto the `InputBox` multi-field engine - both are backlog items. A pick-in-view producer for `Point3d` was considered in ADR-2026-12-01 but has no trigger in the tree, so it is not a backlog item.
+- The delegation of a command's whole input to the host-abstracted `UserIO::readInputAsync()` (2.11) is now complete on the visual side as well: the GUI item awaits it, and the generated form is modeless, owned by `VisualUserIO`, and cancelled through the same single interaction slot as console reads. What is still absent is a product-supplied editor (a per-command panel richer than the generated form) and unifying the generated form onto the `InputBox` multi-field engine - both are backlog items. The first is designed, not landed: `../research/appfw-command-input-forms-2026-12-08.md` (`CommandInputRequest`, `CommandInputForm`, `CommandInputFormRegistry`), whose mechanism folds into this page when it lands. A pick-in-view producer for `Point3d` was considered in ADR-2026-12-01 but has no trigger in the tree, so it is not a backlog item.
 - The interactive prompt path has no automated test: the host creates its own `UserIO` (the base constructor initialises before a subclass override can take effect), so a scripted one needs a seam that does not exist yet; the console cases above stay the record (T10), and the prompt-answer half of F14's bound shares that gap.
 
 ### 9.3 Compatibility and migration
@@ -471,12 +504,14 @@ Adding `extensions` and `require_existing` to `CommandParameter` widens the decl
 
 Adding the `parameterSets()` virtual and changing the `CommandArguments` / `CommandInfo` layouts was plugin-ABI revision **16u**; caching the declaration in the console's `ConsoleCommandEntry` (F11) is **17u**; appending `executeChild(name, args)` to the `CommandExecutionContext` vtable (F13) and `outputs()` to `Command`'s, plus the output table in `CommandResult` (F15), is **18u**, so every plugin is rebuilt (the revision history is in `appfw-plugin-system.md` §9.3). A command without a declaration is unaffected: it keeps `tokens()` and the empty parameter set, and it declares no outputs, so its result carries none. `CommandStatus` gained `InvalidArguments`, so a switch over the status should handle it. History text changes only for declared commands; `test_createbox` migrated from hand parsing to its two declared sets, so its record is now canonical `--name value` text, a malformed line is `InvalidArguments` (CLI exit 2) and a bare console call asks for the default `size` set's values instead of asking the mode first (`corners` still selects the second set). A command line longer than 8192 characters - the typed line, or the summed argument text of a programmatic carrier - is now `InvalidArguments` for every command (F14): a scripted call that used to carry an over-long line gets the usage exit code instead. No layout changed for F14, so it rides the same 18u revision.
 
+The declaration's operations (`selectParameterSet`, `CommandArgumentReading`, `checkArguments`, `commandUsageText`) left the SDK headers for the private `CommandGrammar.hpp` (2.19): no layout and no exported name changed, so a plugin binary loads unchanged, and a plugin that called one of them - none in the tree - would no longer compile. The public half was split by domain in the same batch - `CommandDeclaration.hpp` (2.19), `CommandAvailability.hpp` (2.20) and `Command.hpp` for the operation - which moves declarations between headers and changes no layout, so the plugin ABI revision stays **19u**.
+
 ## 10. References
 
 ### 10.1 Code
 
 - `src/fw/appfw/sdk/vine/appfw/CommandArguments.hpp`, `src/fw/appfw/src/CommandArguments.cpp`
-- `src/fw/appfw/sdk/vine/appfw/Command.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `src/fw/appfw/src/CommandManager.cpp`
+- `src/fw/appfw/sdk/vine/appfw/Command.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandDeclaration.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandAvailability.hpp`, `src/fw/appfw/src/CommandAvailability.cpp`, `src/fw/appfw/src/CommandGrammar.hpp`, `src/fw/appfw/src/CommandGrammar.cpp`, `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `src/fw/appfw/src/CommandManager.cpp`
 - `src/fw/appfw/src/cli/CliApplication.cpp` (exit-code mapping), `src/fw/appfw/src/cli/CliOutput.cpp` (the listing's usage row), `src/fw/appfw/src/gui/VisualUserIO.cpp` (console dispatch)
 - `src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp`, `src/fw/appfw/src/gui/CommandCompleter.hpp` (the popup and its declaration-driven word completion)
 - `src/apps/vntest/plugins/test_plugin/src/commands/TestCreateBoxCommand.cpp` (the first consumer of a declaration)
@@ -490,7 +525,9 @@ Adding the `parameterSets()` virtual and changing the `CommandArguments` / `Comm
 
 ### 10.3 External sources
 
-- Blender `bpy.types.Operator` and its RNA properties: https://docs.blender.org/api/current/bpy.types.Operator.html - one declaration drives validation, the redo panel and the Python call.
+- Blender `bpy.types.Operator` and its RNA properties: https://docs.blender.org/api/current/bpy.types.Operator.html - one declaration drives validation, the redo panel and the Python call; `poll()` returns "can this run" and never runs it (2.20), `execute()` runs it.
+- COM `IOleCommandTarget::QueryStatus` beside `Exec`: https://learn.microsoft.com/en-us/windows/win32/api/docobj/nf-docobj-iolecommandtarget-querystatus - a target is asked for its commands' status before the UI offers them, and the status query cannot execute anything (2.20).
+- VS Code when-clause contexts: https://code.visualstudio.com/api/references/when-clause-contexts - enablement is stated on the menu or keybinding contribution, outside the command implementation, which is the same separation seen from the host side (2.20).
 - Eclipse Commands parameters and `ParameterizedCommand`: https://help.eclipse.org/latest/topic/org.eclipse.platform.doc.isv/reference/api/org/eclipse/core/commands/ParameterizedCommand.html - a declared parameter and a serialisable invocation.
 - PowerShell advanced functions (`Parameter`, `ParameterSetName`, `ValidateSet`): https://learn.microsoft.com/powershell/scripting/developer/cmdlet/parameter-attribute-declaration
 - clap derive API: https://docs.rs/clap/latest/clap/ - usage, completion and conflicts generated from the declaration.

@@ -214,6 +214,8 @@ struct DocumentTypeRegistration {
      * - It is the command-parameter vocabulary: a choice is a `Choice` with its `choices`, a value with a default is
      *   an optional parameter that carries one, and a required one must be supplied. A type with no creation choice
      *   leaves it empty.
+     * - The set itself is checked when the type is registered, by the framework's one declaration rule: a declaration
+     *   a call could only discover as broken is refused before any call is made.
      */
     CommandParameterSet creation;
 
@@ -352,10 +354,12 @@ class VN_APPFW_API DocumentManager {
      *
      * Called by the plugin that owns the type, from its load(). One id is one type: a second registration under a
      * taken id is refused (rather than silently replacing the factory, which would leave the documents already built
-     * by the first one unexplained).
+     * by the first one unexplained). A creation declaration the framework's rules reject is refused here as well,
+     * so an unusable table fails its registration instead of the first create() that reaches it.
      *
      * @param registration The type's id, how to show it and how to create one (see DocumentTypeRegistration).
-     * @return true when the type was registered, false when the id is empty or already taken.
+     * @return true when the type was registered; false when the id is empty, already taken, or its creation
+     *         declaration is invalid.
      */
     bool registerType(const DocumentTypeRegistration& registration);
 

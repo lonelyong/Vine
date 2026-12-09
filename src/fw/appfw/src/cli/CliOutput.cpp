@@ -13,6 +13,8 @@
 #include <QJsonObject>
 #include <QString>
 
+#include "CommandGrammar.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace
