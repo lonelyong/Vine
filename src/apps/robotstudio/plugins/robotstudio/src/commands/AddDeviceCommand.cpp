@@ -86,11 +86,7 @@ vn::async::Task<vn::appfw::CommandResult> AddDeviceCommand::execute(vn::appfw::C
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a scene"));
     }
 
-    const std::optional<vn::String> input = context->arguments().value<vn::String>(u8"input");
-    if (!input.has_value() || input->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"add_device needs a device package"));
-    }
+    const vn::String input = *context->arguments().value<vn::String>(u8"input");
 
     // The parent is resolved before the read, so a bad name is answered without opening a package.
     const detail::ParentFrame parent =
@@ -99,7 +95,7 @@ vn::async::Task<vn::appfw::CommandResult> AddDeviceCommand::execute(vn::appfw::C
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, parent.reason);
     }
 
-    const std::filesystem::path path = std::filesystem::path(input->as_std_u8str());
+    const std::filesystem::path path = std::filesystem::path(input.as_std_u8str());
 
     vn::appfw::OperationProgress progress = context->progress();
     const vn::String             label    = vn::appfw::translate(u8"robotstudio", u8"Reading the device");

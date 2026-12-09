@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -25,6 +26,7 @@
 #include <vine/async/Task.hpp>
 
 #include "CommandGrammar.hpp"
+#include "TokenText.hpp"
 
 namespace
 {
@@ -150,6 +152,7 @@ class DeclaredProbeCommand : public vn::appfw::Command {
                                                        .default_value = CommandValue(u8"mm"),
                                                        .choices       = { u8"mm", u8"cm" } },
                                      CommandParameter{ .name = u8"label", .kind = CommandParameterKind::String, .default_value = CommandValue(u8"box") },
+                                     CommandParameter{ .name = u8"input", .kind = CommandParameterKind::File },
                                  } },
             CommandParameterSet{ .name       = u8"corners",
                                  .parameters = {
@@ -288,8 +291,8 @@ class InvalidDeclarationCommand : public vn::appfw::Command {
 };
 
 /**
- * @brief A command that declares what its values must be: one open lower bound, one length range, one integer interval
- *   and one whole-value pattern. It records whether the body ran and what it read.
+ * @brief A command that declares what its values must be: one open lower bound, one length range, one integer interval,
+ *   one whole-value pattern and one point. It records whether the body ran and what it read.
  */
 class ConstrainedProbeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -337,6 +340,7 @@ class ConstrainedProbeCommand : public vn::appfw::Command {
                                      CommandParameter{ .name       = u8"code",
                                                        .kind       = CommandParameterKind::String,
                                                        .constraint = CommandTextConstraint{ .pattern = u8"^[A-Z][A-Z0-9_]*$" } },
+                                     CommandParameter{ .name = u8"corner", .kind = CommandParameterKind::Point3d },
                                  } },
         };
     }
@@ -888,6 +892,7 @@ TEST_F(CommandArgumentsManagerTest, InvalidInvocationsNeverCreateACommand)
         { u8"declared_probe --bogus 1 2 3", u8"unknown parameter --bogus" },
         { u8"declared_probe 1 2", u8"missing required parameter --height" },
         { u8"declared_probe 1 abc 3", u8"parameter --width expects number" },
+        { u8"declared_probe 1 2 3 --unit inch", u8"parameter --unit expects one of mm, cm" },
         { u8"declared_probe 1 2 3 4", u8"unexpected argument: 4" },
         { u8"declared_probe --length 1 --length 2 2 3", u8"duplicate parameter --length" },
         { u8"declared_probe corners 0,0,0", u8"missing required parameter --second" },
@@ -964,6 +969,13 @@ TEST_F(CommandArgumentsManagerTest, TypedValuesOfTheWrongKindOrNameAreInvalidArg
     const auto duplicate = run({ { u8"length", 1 }, { u8"length", 2 } });
     EXPECT_EQ(duplicate.status(), vn::appfw::CommandStatus::InvalidArguments);
     EXPECT_NE(duplicate.message().as_std_str().find("duplicate parameter --length"), std::string::npos);
+
+    // The typed entry names the whole admitted set too: a choice's spellings come from the one phrase, not a second
+    // answer composed here (G6).
+    const auto bad_choice = run({ { u8"unit", u8"inch" } });
+    EXPECT_EQ(bad_choice.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(bad_choice.message().as_std_str().find("parameter --unit expects one of mm, cm"), std::string::npos)
+      << bad_choice.message().as_std_str();
 }
 
 TEST_F(CommandArgumentsManagerTest, TypedValuesRequireADeclaration)
@@ -1120,6 +1132,28 @@ TEST_F(CommandArgumentsManagerTest, ADeclaredLengthCountsUserPerceivedCharacters
     EXPECT_NE(over.message().as_std_str().find("parameter --name expects text of 1..8 characters"), std::string::npos);
 }
 
+TEST_F(CommandArgumentsManagerTest, ANonFiniteNumberIsRefusedByTheTypedEntry)
+{
+    ConstrainedProbeCommand::s_ran = false;
+
+    // Finiteness is the KIND's invariant, not a declared interval's (appfw-command-constraints.md C1): the typed entry
+    // applies the same rule the text entry's `parseDoubleToken` already applies, and answers with the same whole
+    // expectation the funnel states.
+    const auto nan_ratio = manager->executeCommandAndWait(
+      u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", std::numeric_limits<double>::quiet_NaN() } }));
+    EXPECT_EQ(nan_ratio.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(nan_ratio.message().as_std_str().find("parameter --ratio expects number in (0, 1]"), std::string::npos)
+      << nan_ratio.message().as_std_str();
+
+    const vn::math::Point3d non_finite{ 0.0, std::numeric_limits<double>::infinity(), 0.0 };
+    const auto              nan_corner = manager->executeCommandAndWait(
+      u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"corner", non_finite } }));
+    EXPECT_EQ(nan_corner.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(nan_corner.message().as_std_str().find("parameter --corner expects x,y,z"), std::string::npos)
+      << nan_corner.message().as_std_str();
+    EXPECT_FALSE(ConstrainedProbeCommand::s_ran) << "a non-finite value is not a number the body ever sees";
+}
+
 TEST_F(CommandArgumentsManagerTest, ADeclaredPatternMatchesTheWholeValue)
 {
     const auto lowercase = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"code", u8"abc" } }));
@@ -1143,6 +1177,60 @@ TEST_F(CommandArgumentsManagerTest, TheUsageStatesTheDeclaredConstraint)
     EXPECT_NE(text.find("--code <text matching ^[A-Z][A-Z0-9_]*$>"), std::string::npos) << text;
 }
 
+// ONE phrase answers "what may this be" for every kind - including the one kind whose admitted set is neither a number
+// nor a pattern: a choice. Usage, the console prompt and every refusal read it (`appfw-command-constraints.md` 2.5, N6).
+TEST(CommandGrammarTest, TheExpectationPhraseIsTheWholeAdmittedSet)
+{
+    using namespace vn::appfw;
+
+    const CommandParameter one{ .name = u8"unit", .kind = CommandParameterKind::Choice, .choices = { u8"mm" } };
+    EXPECT_EQ(detail::parameterExpectation(one), String(u8"the value mm")) << "one spelling is a value, not a set of one";
+
+    const CommandParameter many{ .name = u8"unit", .kind = CommandParameterKind::Choice, .choices = { u8"mm", u8"cm" } };
+    EXPECT_EQ(detail::parameterExpectation(many), String(u8"one of mm, cm"));
+
+    // A kind with nothing declared stays the bare kind - which is exactly what the console prompt compares against to
+    // decide whether the description needs the admitted set beside it.
+    const CommandParameter plain{ .name = u8"label", .kind = CommandParameterKind::String };
+    EXPECT_EQ(detail::parameterExpectation(plain), detail::parameterTypeLabel(plain));
+}
+
+// A usage line is the line a user copies back, so its default is spelled as the TOKEN it is: the same package the
+// canonical record uses, not the bare value text (`appfw-command-constraints.md` 2.7, R2).
+TEST(CommandGrammarTest, AUsageDefaultIsSpelledAsTheTokenItIs)
+{
+    using namespace vn::appfw;
+
+    const CommandParameter                  label{ .name           = u8"label",
+                                                   .kind           = CommandParameterKind::String,
+                                                   .default_value = CommandValue(u8"a box") };
+    const std::vector<CommandParameterSet> sets{ CommandParameterSet{ .parameters = { label } } };
+
+    const String usage = commandUsageText(u8"probe", sets);
+    EXPECT_NE(usage.as_std_str().find("--label <text>?=\"a box\""), std::string::npos) << usage.as_std_str();
+
+    // The spelling survives the tokenizer unchanged, which is the whole point of quoting it.
+    EXPECT_EQ(tokenizeCommandLine(detail::quotedToken(u8"a box")), std::vector<String>{ String(u8"a box") });
+}
+
+// A path NAMES something, so the empty text is not a path and the converter refuses it on both entries - before any
+// body can ask (`appfw-command-constraints.md` C1, 6.3). A String's empty text stays legal, which is why a text says
+// `min_length = 1` instead: presence is the declaration's, content is the constraint's, and a path has no content.
+TEST_F(CommandArgumentsManagerTest, AnEmptyPathIsNotAValue)
+{
+    const auto from_tokens = manager->executeCommandLineAsync(u8"declared_probe 1 2 3 --input \"\"").result();
+    EXPECT_EQ(from_tokens.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(from_tokens.message().as_std_str().find("parameter --input expects file"), std::string::npos)
+      << from_tokens.message().as_std_str();
+
+    const auto from_values =
+      manager->executeCommandAndWait(u8"declared_probe", CommandArguments::fromValues({ { u8"input", u8"" } }));
+    EXPECT_EQ(from_values.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(from_values.message().as_std_str().find("parameter --input expects file"), std::string::npos)
+      << from_values.message().as_std_str();
+    EXPECT_EQ(manager->historyCount(), 0) << "a refused value is not an execution";
+}
+
 TEST_F(CommandArgumentsManagerTest, TheProgrammaticEntryRefusesMissingParametersInsteadOfAsking)
 {
     const auto result = manager->executeCommandAndWait(u8"declared_probe");
@@ -1161,7 +1249,9 @@ TEST_F(CommandArgumentsManagerTest, CommandUsageIsGeneratedFromTheCachedDeclarat
     EXPECT_NE(text.find("usage: declared_probe size"), std::string::npos);
     EXPECT_NE(text.find("corners"), std::string::npos) << "每个参数集都占一行";
     EXPECT_NE(text.find("<length:number>"), std::string::npos);
-    EXPECT_NE(text.find("(mm|cm)"), std::string::npos) << "Choice 的拼写来自声明";
+    EXPECT_NE(text.find("--unit <one of mm, cm>?=mm"), std::string::npos)
+      << "Choice 的拼写来自声明，而且整条 usage 行就是可以粘回去的那一行\n"
+      << text;
     EXPECT_NE(text.find("(default)"), std::string::npos);
 
     // An alias answers with the canonical name: the usage is the line a user copies back.

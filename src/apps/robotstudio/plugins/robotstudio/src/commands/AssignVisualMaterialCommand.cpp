@@ -36,9 +36,12 @@ vn::appfw::CommandRequirements AssignVisualMaterialCommand::requirements() const
 
 std::vector<vn::appfw::CommandParameterSet> AssignVisualMaterialCommand::parameterSets() const
 {
+    using vn::appfw::CommandNumberBound;
+    using vn::appfw::CommandNumberInterval;
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
 
     CommandParameterSet set;
     set.is_default  = true;
@@ -47,6 +50,7 @@ std::vector<vn::appfw::CommandParameterSet> AssignVisualMaterialCommand::paramet
     CommandParameter visual;
     visual.name        = u8"visual";
     visual.kind        = CommandParameterKind::Integer;
+    visual.constraint  = CommandNumberInterval{ .lower = CommandNumberBound{ 0.0, false } };
     visual.position    = 0;
     visual.required    = true;
     visual.description = vn::appfw::translate(u8"robotstudio", u8"Visual index in the link (0 is the first)");
@@ -54,6 +58,7 @@ std::vector<vn::appfw::CommandParameterSet> AssignVisualMaterialCommand::paramet
     CommandParameter material;
     material.name        = u8"material";
     material.kind        = CommandParameterKind::String;
+    material.constraint  = CommandTextConstraint{ .min_length = 1 };
     material.position    = 1;
     material.required    = true;
     material.description = vn::appfw::translate(u8"robotstudio", u8"Material name from the device library");
@@ -78,17 +83,9 @@ vn::async::Task<vn::appfw::CommandResult> AssignVisualMaterialCommand::execute(v
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a device definition"));
     }
 
-    const std::optional<int> visual = context->arguments().value<int>(u8"visual");
-    if (!visual.has_value() || *visual < 0) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"assign_visual_material needs a visual index"));
-    }
+    const int visual = *context->arguments().value<int>(u8"visual");
 
-    const std::optional<vn::String> material = context->arguments().value<vn::String>(u8"material");
-    if (!material.has_value() || material->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"assign_visual_material needs a material name"));
-    }
+    const vn::String material = *context->arguments().value<vn::String>(u8"material");
 
     auto* device = document->device();
     const std::optional<vn::String> link =
@@ -100,7 +97,7 @@ vn::async::Task<vn::appfw::CommandResult> AssignVisualMaterialCommand::execute(v
 
     co_return detail::commandResultOf(document->applyDefinitionEdit(
       [&](const vn::robotics::workcell::Device& definition) {
-          return robotstudio::kit::assignVisualMaterial(definition, *link, static_cast<std::size_t>(*visual), *material);
+          return robotstudio::kit::assignVisualMaterial(definition, *link, static_cast<std::size_t>(visual), material);
       }));
 }
 

@@ -8,6 +8,11 @@
 
 VN_APPFW_NS_BEGIN
 
+// One measurement and one anchored compile for every reader that asks "how long is this text" or "does it match".
+// This is MECHANISM, not SDK surface (`ConfigItem.cpp` and `CommandGrammar.cpp` are its only readers), so the
+// declarations carry no export macro: only the module itself links them. A test that needs one adds this header to its
+// include root - and the declaration then needs VN_APPFW_API, because an in-tree test is an executable linking the
+// module's shared library (`check_export_annotations.py`).
 namespace detail
 {
 

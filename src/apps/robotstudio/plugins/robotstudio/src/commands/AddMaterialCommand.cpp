@@ -1,6 +1,5 @@
 #include "AddMaterialCommand.hpp"
 
-#include <optional>
 #include <utility>
 
 #include <vine/appfw/Command.hpp>
@@ -39,6 +38,7 @@ std::vector<vn::appfw::CommandParameterSet> AddMaterialCommand::parameterSets() 
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
     using vn::appfw::CommandValue;
 
     CommandParameterSet set;
@@ -48,6 +48,7 @@ std::vector<vn::appfw::CommandParameterSet> AddMaterialCommand::parameterSets() 
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
+    name.constraint  = CommandTextConstraint{ .min_length = 1 };
     name.position    = 0;
     name.required    = true;
     name.description = vn::appfw::translate(u8"robotstudio", u8"Name of the new material");
@@ -60,6 +61,7 @@ std::vector<vn::appfw::CommandParameterSet> AddMaterialCommand::parameterSets() 
         CommandParameter channel_parameter;
         channel_parameter.name          = parameter_name;
         channel_parameter.kind          = CommandParameterKind::Integer;
+        channel_parameter.constraint    = detail::channelInterval();
         channel_parameter.position      = position;
         channel_parameter.default_value = CommandValue(255);
         channel_parameter.description   = description;
@@ -67,10 +69,10 @@ std::vector<vn::appfw::CommandParameterSet> AddMaterialCommand::parameterSets() 
     };
 
     set.parameters = { name,
-                       channel(u8"red", 1, vn::appfw::translate(u8"robotstudio", u8"Red channel, 0..255")),
-                       channel(u8"green", 2, vn::appfw::translate(u8"robotstudio", u8"Green channel, 0..255")),
-                       channel(u8"blue", 3, vn::appfw::translate(u8"robotstudio", u8"Blue channel, 0..255")),
-                       channel(u8"alpha", 4, vn::appfw::translate(u8"robotstudio", u8"Alpha channel, 0..255")) };
+                       channel(u8"red", 1, vn::appfw::translate(u8"robotstudio", u8"Red channel")),
+                       channel(u8"green", 2, vn::appfw::translate(u8"robotstudio", u8"Green channel")),
+                       channel(u8"blue", 3, vn::appfw::translate(u8"robotstudio", u8"Blue channel")),
+                       channel(u8"alpha", 4, vn::appfw::translate(u8"robotstudio", u8"Alpha channel")) };
     return { set };
 }
 
@@ -82,21 +84,11 @@ vn::async::Task<vn::appfw::CommandResult> AddMaterialCommand::execute(vn::appfw:
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a device definition"));
     }
 
-    const std::optional<vn::String> name = context->arguments().value<vn::String>(u8"name");
-    if (!name.has_value() || name->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"add_material needs a material name"));
-    }
-
-    const std::optional<vn::Colorf> color = detail::colorFromArguments(context->arguments());
-    if (!color.has_value()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"add_material needs RGBA channels in 0..255"));
-    }
+    const vn::String name = *context->arguments().value<vn::String>(u8"name");
 
     robotstudio::kit::MaterialSpec spec;
-    spec.name  = *name;
-    spec.color = *color;
+    spec.name  = name;
+    spec.color = detail::colorFromArguments(context->arguments());
     co_return detail::commandResultOf(document->applyDefinitionEdit(
       [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::addMaterial(definition, spec); }));
 }

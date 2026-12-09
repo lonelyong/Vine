@@ -39,6 +39,8 @@ vn::appfw::CommandRequirements RemoveVisualCommand::requirements() const
 
 std::vector<vn::appfw::CommandParameterSet> RemoveVisualCommand::parameterSets() const
 {
+    using vn::appfw::CommandNumberBound;
+    using vn::appfw::CommandNumberInterval;
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
@@ -50,6 +52,7 @@ std::vector<vn::appfw::CommandParameterSet> RemoveVisualCommand::parameterSets()
     CommandParameter visual;
     visual.name        = u8"visual";
     visual.kind        = CommandParameterKind::Integer;
+    visual.constraint  = CommandNumberInterval{ .lower = CommandNumberBound{ 0.0, false } };
     visual.position    = 0;
     visual.required    = true;
     visual.description = vn::appfw::translate(u8"robotstudio", u8"Visual geometry index in the owner (0 is the first)");
@@ -73,11 +76,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveVisualCommand::execute(vn::appfw
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a robot document"));
     }
 
-    const std::optional<int> visual = context->arguments().value<int>(u8"visual");
-    if (!visual.has_value() || *visual < 0) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"remove_visual needs a visual geometry index"));
-    }
+    const int visual = *context->arguments().value<int>(u8"visual");
 
     const std::optional<vn::String> owner =
       detail::geometryOwnerOf(context, *document, context->arguments().value<vn::String>(u8"owner"));
@@ -86,7 +85,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveVisualCommand::execute(vn::appfw
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link or a rigid object to remove a visual geometry from"));
     }
 
-    co_return detail::commandResultOf(document->removeVisual(*owner, static_cast<std::size_t>(*visual)));
+    co_return detail::commandResultOf(document->removeVisual(*owner, static_cast<std::size_t>(visual)));
 }
 
 } // namespace robotstudio

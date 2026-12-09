@@ -104,20 +104,8 @@
         <translation>当前文档不是场景</translation>
     </message>
     <message>
-        <source>add_coordinate needs a name</source>
-        <translation>add_coordinate 需要一个名称</translation>
-    </message>
-    <message>
-        <source>add_device needs a device package</source>
-        <translation>add_device 需要一个设备包</translation>
-    </message>
-    <message>
         <source>Reading the device</source>
         <translation>正在读取设备</translation>
-    </message>
-    <message>
-        <source>add_rigid_object needs a mesh file</source>
-        <translation>add_rigid_object 需要一个网格文件</translation>
     </message>
     <message>
         <source>Reading the mesh</source>
@@ -508,10 +496,6 @@
         <translation>当前文档不是设备定义</translation>
     </message>
     <message>
-        <source>add_link needs a link name</source>
-        <translation>add_link 需要一个连杆名称</translation>
-    </message>
-    <message>
         <source>General</source>
         <translation>常规</translation>
     </message>
@@ -652,10 +636,6 @@
         <translation>连杆的新名称</translation>
     </message>
     <message>
-        <source>rename_link needs a new link name</source>
-        <translation>rename_link 需要一个新的连杆名称</translation>
-    </message>
-    <message>
         <source>Select a link to rename</source>
         <translation>请选择要重命名的连杆</translation>
     </message>
@@ -748,10 +728,6 @@
         <translation>对象的新名称</translation>
     </message>
     <message>
-        <source>rename_object needs a new object name</source>
-        <translation>rename_object 需要新的对象名称</translation>
-    </message>
-    <message>
         <source>Select a scene object to rename</source>
         <translation>选择一个要重命名的场景对象</translation>
     </message>
@@ -772,28 +748,20 @@
         <translation>新材质的名称</translation>
     </message>
     <message>
-        <source>Red channel, 0..255</source>
+        <source>Red channel</source>
         <translation>红色通道，0..255</translation>
     </message>
     <message>
-        <source>Green channel, 0..255</source>
+        <source>Green channel</source>
         <translation>绿色通道，0..255</translation>
     </message>
     <message>
-        <source>Blue channel, 0..255</source>
+        <source>Blue channel</source>
         <translation>蓝色通道，0..255</translation>
     </message>
     <message>
-        <source>Alpha channel, 0..255</source>
+        <source>Alpha channel</source>
         <translation>透明通道，0..255</translation>
-    </message>
-    <message>
-        <source>add_material needs a material name</source>
-        <translation>add_material 需要材质名称</translation>
-    </message>
-    <message>
-        <source>add_material needs RGBA channels in 0..255</source>
-        <translation>add_material 需要 0..255 的 RGBA 通道</translation>
     </message>
     <message>
         <source>Remove an unused material from the device definition</source>
@@ -804,24 +772,12 @@
         <translation>要移除的材质</translation>
     </message>
     <message>
-        <source>remove_material needs a material name</source>
-        <translation>remove_material 需要材质名称</translation>
-    </message>
-    <message>
         <source>Recolour a material of the device definition</source>
         <translation>修改设备定义中材质的颜色</translation>
     </message>
     <message>
         <source>Material to recolour</source>
         <translation>要改色的材质</translation>
-    </message>
-    <message>
-        <source>set_material_color needs a material name</source>
-        <translation>set_material_color 需要材质名称</translation>
-    </message>
-    <message>
-        <source>set_material_color needs RGBA channels in 0..255</source>
-        <translation>set_material_color 需要 0..255 的 RGBA 通道</translation>
     </message>
     <message>
         <source>Used by</source>
@@ -864,14 +820,6 @@
         <translation>要修改可视形状的连杆；留空使用当前选中的连杆</translation>
     </message>
     <message>
-        <source>assign_visual_material needs a visual index</source>
-        <translation>assign_visual_material 需要一个可视形状索引</translation>
-    </message>
-    <message>
-        <source>assign_visual_material needs a material name</source>
-        <translation>assign_visual_material 需要一个材质名称</translation>
-    </message>
-    <message>
         <source>Select a link to assign a material to</source>
         <translation>请选择要指定材质的连杆</translation>
     </message>
@@ -886,10 +834,6 @@
     <message>
         <source>Link to re-parent; empty uses the selected link</source>
         <translation>要重挂父级的连杆；留空使用当前选中的连杆</translation>
-    </message>
-    <message>
-        <source>set_link_parent needs a parent link</source>
-        <translation>set_link_parent 需要一个父连杆</translation>
     </message>
     <message>
         <source>Select a link to re-parent</source>
@@ -1028,10 +972,6 @@
         <translation>请选择要替换几何的连杆或刚体</translation>
     </message>
     <message>
-        <source>The call needs the geometry&apos;s index</source>
-        <translation>该调用需要几何索引</translation>
-    </message>
-    <message>
         <source>The call needs a geometry kind</source>
         <translation>该调用需要一个几何类型</translation>
     </message>
@@ -1050,10 +990,6 @@
     <message>
         <source>Collision body index in the owner (0 is the first)</source>
         <translation>碰撞体在主体中的序号（0 为第一个）</translation>
-    </message>
-    <message>
-        <source>remove_collision needs a collision body index</source>
-        <translation>remove_collision 需要碰撞体序号</translation>
     </message>
     <message>
         <source>Collision bodies</source>
@@ -1190,10 +1126,6 @@
     <message>
         <source>Link (a device) or scene object (a scene) that loses the geometry; empty uses the selection</source>
         <translation>失去几何的连杆（设备）或场景对象（场景）；留空则使用选中项</translation>
-    </message>
-    <message>
-        <source>remove_visual needs a visual geometry index</source>
-        <translation>remove_visual 需要一个可视几何索引</translation>
     </message>
     <message>
         <source>Select a link or a rigid object to remove a visual geometry from</source>

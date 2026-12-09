@@ -5,86 +5,9 @@
 
 #include <vine/Format.hpp>
 
+#include "TokenText.hpp"
+
 VN_APPFW_NS_BEGIN
-
-namespace
-{
-
-/**
- * @brief Whether a character separates tokens.
- *
- * Only ASCII whitespace separates: the line comes from a console or a process command line,
- * where any other separator has to be quoted anyway.
- *
- * @param ch Character to test.
- * @return true when ch separates tokens outside quotes.
- */
-bool isSeparator(char8_t ch) noexcept
-{
-    return ch == u8' ' || ch == u8'\t' || ch == u8'\r' || ch == u8'\n';
-}
-
-/**
- * @brief Whether a token has to be quoted to survive tokenizeCommandLine() unchanged.
- *
- * @param token Token to test.
- * @return true for an empty token or one holding whitespace or a quote.
- */
-bool needsQuoting(const String& token) noexcept
-{
-    if (token.empty()) {
-        return true;
-    }
-    for (std::size_t i = 0; i < token.size(); ++i) {
-        const char8_t ch = token.data()[i];
-        if (isSeparator(ch) || ch == u8'"') {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * @brief Appends one token to the canonical text, quoting it when it must be.
- *
- * The escaping is the inverse of tokenizeCommandLine(): a run of n backslashes before a quote
- * becomes 2n+1 backslashes plus the quote, and backslashes before the closing quote are doubled,
- * so the Windows C runtime rules recover the original token.
- *
- * @param out   Text being built.
- * @param token Token to append.
- */
-void appendToken(String& out, const String& token)
-{
-    if (!needsQuoting(token)) {
-        out.append(token);
-        return;
-    }
-
-    out.push_back(u8'"');
-    std::size_t backslashes = 0;
-    for (std::size_t i = 0; i < token.size(); ++i) {
-        const char8_t ch = token.data()[i];
-        if (ch == u8'\\') {
-            ++backslashes;
-            continue;
-        }
-        if (ch == u8'"') {
-            out.append(backslashes * 2 + 1, u8'\\');
-            out.push_back(u8'"');
-            backslashes = 0;
-            continue;
-        }
-        out.append(backslashes, u8'\\');
-        backslashes = 0;
-        out.push_back(ch);
-    }
-    // Backslashes directly before the closing quote would otherwise escape it.
-    out.append(backslashes * 2, u8'\\');
-    out.push_back(u8'"');
-}
-
-} // namespace
 
 std::vector<String> tokenizeCommandLine(const String& line)
 {
@@ -136,7 +59,7 @@ std::vector<String> tokenizeCommandLine(const String& line)
             continue;
         }
 
-        if (!in_quotes && isSeparator(ch)) {
+        if (!in_quotes && detail::isTokenSeparator(ch)) {
             if (token_started) {
                 tokens.push_back(std::move(token));
                 token         = String{};
@@ -289,7 +212,7 @@ String CommandArguments::toString() const
         if (i != 0) {
             text.push_back(u8' ');
         }
-        appendToken(text, tokens_[i]);
+        text.append(detail::quotedToken(tokens_[i]));
     }
     return text;
 }

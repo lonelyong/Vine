@@ -15,6 +15,13 @@ scope could be a path; they now sit in the SDK root beside the host half, whose 
 types are defined out of line but never called across the boundary - so "defined out of line" is not
 by itself a reason to export there, and the list is what keeps the check meaningful.
 
+The same rule runs the other way round in appfw, and both halves are checked here because the client
+differs: a graphics mechanism is consumed by backend PLUG-INS, so it belongs in the SDK and a macro in
+src/ is a finding; appfw's mechanism headers (CommandGrammar.hpp, TokenText.hpp) are private yet the
+module's OWN TESTS include them and link the shared library, so their out-of-line declarations must
+carry VN_APPFW_API - on Windows a missing macro is an unresolved external at the test's link, and on
+Linux the macro expands to nothing, so only this gate sees the mistake.
+
 Usage: check_export_annotations.py [sdk-dir-or-file src-dir-or-file]...
 """
 
@@ -55,8 +62,18 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Where private headers live (the appfw convention: next to their .cpp, included with "..."). A
 # declaration that crosses the DLL boundary must sit in the installed API root instead; this mirror
-# rule is what keeps the two from drifting back together.
+# rule is what keeps the two from drifting back together. This is the GRAPHICS half: nothing outside
+# that module includes these headers, so an exported declaration in one is the finding.
 PRIVATE_HEADER_ROOTS = ("src/viz/graphics/src",)
+
+# The appfw half, where the client is the module's own tests: `tests/test_appfw` includes both headers and links the
+# shared library, so every out-of-line declaration they state MUST carry VN_APPFW_API. A test that starts including
+# another private header adds it here - that is how the rule reaches the declaration instead of the other way round
+# (the alternative, compiling the mechanism into the test, would test a private COPY of what ships).
+APPFW_TEST_HEADERS = (
+    ("src/fw/appfw/src/CommandGrammar.hpp", "src/fw/appfw/src/CommandGrammar.cpp"),
+    ("src/fw/appfw/src/TokenText.hpp", "src/fw/appfw/src/TokenText.cpp"),
+)
 
 # A member definition. The member name may be an OPERATOR (`VertexLayoutKey::operator==(`), which a
 # `\w+\s*\(` pattern cannot see: that blind spot is how a key's operator== shipped without its export
@@ -64,7 +81,7 @@ PRIVATE_HEADER_ROOTS = ("src/viz/graphics/src",)
 OWNER = re.compile(r"\b([A-Za-z_]\w*)::(?:~?[A-Za-z_]\w*|operator\s*[^\s(]*)\s*\(")
 # The macro sits between the keyword and the name once a declaration IS annotated, so it must be
 # allowed there - otherwise an annotated type is captured as "VN_GRAPHICS_API" and stops being checked.
-DECL = re.compile(r"^\s*(?:class|struct)\s+(?:VN_GRAPHICS_API\s+)?([A-Za-z_]\w*)")
+DECL = re.compile(r"^\s*(?:class|struct)\s+(?:VN_\w+_API\s+)?([A-Za-z_]\w*)")
 FUNC_DECL = re.compile(r"^(?!static|inline|template|using|typedef|friend|extern|#|//|/\*|\})"
                        r"(?:\[\[nodiscard\]\]\s+)?[A-Za-z_][\w:<>, \s*&]*?\b([A-Za-z_]\w*)\s*\(")
 
@@ -134,8 +151,11 @@ def label_of(paths):
     return f"{first.parent.name}/{first.name}" if first.is_file() else first.name
 
 
-def check(sdk_paths, src_paths):
-    """Return the findings for one set of files as (path, line, message) triples and the annotation ratio."""
+def check(sdk_paths, src_paths, macro="VN_GRAPHICS_API"):
+    """Return the findings for one set of files as (path, line, message) triples and the annotation ratio.
+
+    @param macro Export macro that the module's declarations carry; the two modules state different ones.
+    """
     if isinstance(sdk_paths, (str, pathlib.Path)):
         sdk_paths = (sdk_paths,)
     if isinstance(src_paths, (str, pathlib.Path)):
@@ -152,23 +172,24 @@ def check(sdk_paths, src_paths):
     findings, annotated = [], 0
     for name in sorted(set(declared) & owners) + sorted(n for n in declared if n in defined):
         path, number, window = declared[name]
-        if f"VN_GRAPHICS_API {name}" in window or (name in window and "VN_GRAPHICS_API" in window):
+        if f"{macro} {name}" in window or (name in window and macro in window):
             annotated += 1
             continue
         line = window.split("\n")[0].strip()
         findings.append((path, number,
                          f"'{name}' has out-of-line definitions but its declaration carries no "
-                         f"VN_GRAPHICS_API: {line[:90]}"))
+                         f"{macro}: {line[:90]}"))
     return findings, annotated, len(set(declared) & owners) + len([n for n in declared if n in defined])
 
 
 def private_header_findings():
     """Return the findings for exported declarations that live in a private header.
 
-    The mirror of the rule above: `install(DIRECTORY sdk/)` is what makes the export surface match
-    the installed declarations, so anything exported belongs in `sdk/`. A header under `src/` is
-    private to this module - it is not on any include root, so nothing outside can include it - and
-    it must therefore not carry an export macro at all.
+    The mirror of the rule above, for the modules whose private headers ONLY the module includes (graphics):
+    `install(DIRECTORY sdk/)` is what makes the export surface match the installed declarations, so anything exported
+    belongs in `sdk/`. A header under `src/` is private to this module - it is not on any include root, so nothing
+    outside can include it - and it must therefore not carry an export macro at all. appfw's private mechanism is the
+    opposite case (its tests include it), and `APPFW_TEST_HEADERS` states that half.
     """
     findings = []
     for root in PRIVATE_HEADER_ROOTS:
@@ -199,6 +220,16 @@ def main():
             print(f"{label_of(sdk_paths)}:0: no exported entity found here - a moved file would report a false green")
             total += 1
         print(f"--- {label_of(sdk_paths)}: {annotated}/{needed} exported entity(ies) annotated")
+
+    for sdk_header, src_unit in APPFW_TEST_HEADERS:
+        findings, annotated, needed = check([str(ROOT / sdk_header)], [str(ROOT / src_unit)], "VN_APPFW_API")
+        for path, number, message in findings:
+            print(f"{path}:{number}: {message}")
+        total += len(findings)
+        if needed == 0 and not findings:
+            print(f"{sdk_header}:0: no exported entity found here - a moved file would report a false green")
+            total += 1
+        print(f"--- {label_of([sdk_header])}: {annotated}/{needed} exported entity(ies) annotated")
 
     private = private_header_findings()
     for path, number, message in private:

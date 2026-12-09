@@ -343,7 +343,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> buildClusteredMesh(const vn::
 OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options, vn::progress::ProgressRange progress)
 {
     OperationResult result;
-    if (!(options.ratio > 0.0) || options.ratio > 1.0) {
+    if (!(options.ratio > kMinimumTriangleRatio) || options.ratio > kMaximumTriangleRatio) {
         result.ok      = false;
         result.changed = false;
         result.message = vn::String(u8"the triangle ratio must be in (0, 1]");

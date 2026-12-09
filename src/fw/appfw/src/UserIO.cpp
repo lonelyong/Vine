@@ -6,6 +6,7 @@
 
 #include <vine/logging/Log.hpp>
 
+#include "CommandGrammar.hpp"
 #include "Format.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -50,9 +51,11 @@ String extensionBody(const std::vector<String>& extensions)
 /**
  * @brief Asks for one declared parameter's value through the single-item reads.
  *
- * The prompt is the declaration's description (falling back to the name), with a Choice's spellings beside it. This is
- * the console behaviour of readInputAsync(); the visual host overrides the whole collection with a dialog, so this runs
- * only where "one answer at a time" is the medium.
+ * The prompt is the declaration's description (falling back to the name), with the admitted set beside it when the kind
+ * is not the whole rule - a Choice's spellings, or a declared constraint. Both come from the one expectation phrase the
+ * usage and every refusal read, so the prompt cannot name the same rule a second way. This is the console behaviour of
+ * readInputAsync(); the visual host overrides the whole collection with a dialog, so this runs only where "one answer at
+ * a time" is the medium.
  *
  * @param io        User IO the answer is read through.
  * @param parameter Parameter to ask for.
@@ -64,15 +67,12 @@ vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const C
     if (prompt.empty()) {
         prompt = String(u8"--") + parameter.name;
     }
-    if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
-        String choices;
-        for (const String& choice : parameter.choices) {
-            if (!choices.empty()) {
-                choices += u8"|";
-            }
-            choices += choice;
-        }
-        prompt += String(u8" (") + choices + u8")";
+    // The prompt states what the KIND does not: a choice's spellings or a declared constraint. A bare text, number or
+    // path admits everything its kind does, so the description stays the whole prompt (`N5` of
+    // `appfw-command-constraints.md`).
+    const String expectation = detail::parameterExpectation(parameter);
+    if (expectation != detail::parameterTypeLabel(parameter)) {
+        prompt += String(u8" (") + expectation + u8")";
     }
     prompt += u8": ";
 

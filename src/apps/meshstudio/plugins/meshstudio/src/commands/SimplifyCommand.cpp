@@ -37,6 +37,8 @@ vn::appfw::CommandRequirements SimplifyCommand::requirements() const
 
 std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() const
 {
+    using vn::appfw::CommandNumberBound;
+    using vn::appfw::CommandNumberInterval;
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
@@ -50,7 +52,11 @@ std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() con
     ratio.name          = u8"ratio";
     ratio.kind          = CommandParameterKind::Double;
     ratio.default_value = CommandValue(0.5);
-    ratio.description   = vn::appfw::translate("meshstudio", "Fraction of triangles to keep (0-1)");
+    ratio.description   = vn::appfw::translate("meshstudio", "Fraction of triangles to keep");
+    // The numbers are the kit's, not a copy: `kit::simplify()` refuses a ratio outside that domain, and this declaration
+    // states the same interval so the call is refused before the instance exists (appfw-command-constraints.md 2.10).
+    ratio.constraint = CommandNumberInterval{ .lower = CommandNumberBound{ kit::kMinimumTriangleRatio, true },
+                                              .upper = CommandNumberBound{ kit::kMaximumTriangleRatio, false } };
 
     set.parameters = { ratio };
     return { set };
@@ -66,10 +72,6 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     kit::SimplifyOptions options;
     if (const auto ratio = context->arguments().value<double>(u8"ratio"); ratio.has_value()) {
         options.ratio = *ratio;
-    }
-    if (!(options.ratio > 0.0) || options.ratio > 1.0) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate("meshstudio", "The triangle ratio must be in (0, 1]"));
     }
 
     vn::models::Model* model = document->model();

@@ -1,6 +1,5 @@
 #include "RenameObjectCommand.hpp"
 
-#include <optional>
 #include <utility>
 
 #include <vine/appfw/Command.hpp>
@@ -38,6 +37,7 @@ std::vector<vn::appfw::CommandParameterSet> RenameObjectCommand::parameterSets()
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
 
     CommandParameterSet set;
     set.is_default  = true;
@@ -52,6 +52,7 @@ std::vector<vn::appfw::CommandParameterSet> RenameObjectCommand::parameterSets()
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
+    name.constraint  = CommandTextConstraint{ .min_length = 1 };
     name.position    = 0;
     name.required    = true;
     name.label       = vn::appfw::translate(u8"robotstudio", u8"New name");
@@ -69,11 +70,7 @@ vn::async::Task<vn::appfw::CommandResult> RenameObjectCommand::execute(vn::appfw
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a scene"));
     }
 
-    const std::optional<vn::String> name = context->arguments().value<vn::String>(u8"name");
-    if (!name.has_value() || name->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"rename_object needs a new object name"));
-    }
+    const vn::String name = *context->arguments().value<vn::String>(u8"name");
 
     auto* object = detail::sceneObjectOf(context, *document->workcell(), context->arguments().value<vn::String>(u8"object"));
     if (object == nullptr) {
@@ -82,7 +79,7 @@ vn::async::Task<vn::appfw::CommandResult> RenameObjectCommand::execute(vn::appfw
     }
 
     co_return detail::commandResultOf(
-      document->applyContentEdit([&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::renameObject(cell, *object, *name); }));
+      document->applyContentEdit([&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::renameObject(cell, *object, name); }));
 }
 
 } // namespace robotstudio

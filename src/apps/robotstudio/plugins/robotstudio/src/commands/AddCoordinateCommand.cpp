@@ -1,6 +1,5 @@
 #include "AddCoordinateCommand.hpp"
 
-#include <optional>
 #include <utility>
 
 #include <vine/appfw/Command.hpp>
@@ -38,6 +37,7 @@ std::vector<vn::appfw::CommandParameterSet> AddCoordinateCommand::parameterSets(
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
 
     CommandParameterSet set;
     set.is_default  = true;
@@ -46,6 +46,7 @@ std::vector<vn::appfw::CommandParameterSet> AddCoordinateCommand::parameterSets(
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
+    name.constraint  = CommandTextConstraint{ .min_length = 1 };
     name.position    = 0;
     name.required    = true;
     name.label       = vn::appfw::translate(u8"robotstudio", u8"Name");
@@ -70,11 +71,7 @@ vn::async::Task<vn::appfw::CommandResult> AddCoordinateCommand::execute(vn::appf
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a scene"));
     }
 
-    const std::optional<vn::String> name = context->arguments().value<vn::String>(u8"name");
-    if (!name.has_value() || name->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"add_coordinate needs a name"));
-    }
+    const vn::String name = *context->arguments().value<vn::String>(u8"name");
 
     const detail::ParentFrame parent =
       detail::parentFrameOf(*document->workcell(), context->arguments().value<vn::String>(u8"parent"));
@@ -83,14 +80,14 @@ vn::async::Task<vn::appfw::CommandResult> AddCoordinateCommand::execute(vn::appf
     }
 
     const vn::appfw::CommandResult created = detail::commandResultOf(document->applyStructureEdit(
-      [&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::addCoordinate(cell, *name, parent.frame); }));
+      [&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::addCoordinate(cell, name, parent.frame); }));
     if (!created.succeeded()) {
         co_return created;
     }
 
     // Selecting what was just created is what makes the other panels show it; the coordinate is now the workcell's.
     if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
-        if (auto* object = document->workcell()->findObject(*name); object != nullptr) {
+        if (auto* object = document->workcell()->findObject(name); object != nullptr) {
             view->selectObject(object);
         }
     }

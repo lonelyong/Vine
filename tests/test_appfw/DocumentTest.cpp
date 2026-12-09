@@ -1078,7 +1078,7 @@ TEST(DocumentTest, CreationValuesThatDoNotFitAreRefusedWithASentence)
     const vn::appfw::CreationResult bad_choice = manager.create(vn::appfw::DocumentCreation{
       kType, vn::appfw::CommandArguments::fromValues({ { vn::String(u8"kind"), vn::appfw::CommandValue(u8"triangle") } }) });
     EXPECT_EQ(bad_choice.document, nullptr);
-    EXPECT_NE(bad_choice.reason.find(vn::String(u8"expects choice")), vn::String::npos)
+    EXPECT_NE(bad_choice.reason.find(vn::String(u8"expects one of round, square")), vn::String::npos)
       << bad_choice.reason.as_std_str();
 
     // 必填缺席：默认值不替调用方猜。

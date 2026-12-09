@@ -38,6 +38,8 @@ vn::appfw::CommandRequirements RemoveCollisionCommand::requirements() const
 
 std::vector<vn::appfw::CommandParameterSet> RemoveCollisionCommand::parameterSets() const
 {
+    using vn::appfw::CommandNumberBound;
+    using vn::appfw::CommandNumberInterval;
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
@@ -49,6 +51,7 @@ std::vector<vn::appfw::CommandParameterSet> RemoveCollisionCommand::parameterSet
     CommandParameter collision;
     collision.name        = u8"collision";
     collision.kind        = CommandParameterKind::Integer;
+    collision.constraint  = CommandNumberInterval{ .lower = CommandNumberBound{ 0.0, false } };
     collision.position    = 0;
     collision.required    = true;
     collision.description = vn::appfw::translate(u8"robotstudio", u8"Collision body index in the owner (0 is the first)");
@@ -71,11 +74,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveCollisionCommand::execute(vn::ap
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a robot document"));
     }
 
-    const std::optional<int> collision = context->arguments().value<int>(u8"collision");
-    if (!collision.has_value() || *collision < 0) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"remove_collision needs a collision body index"));
-    }
+    const int collision = *context->arguments().value<int>(u8"collision");
 
     const std::optional<vn::String> owner =
       detail::geometryOwnerOf(context, *document, context->arguments().value<vn::String>(u8"owner"));
@@ -84,7 +83,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveCollisionCommand::execute(vn::ap
                                            vn::appfw::translate(u8"robotstudio", u8"Select a link or a rigid object to remove a collision body from"));
     }
 
-    co_return detail::commandResultOf(document->removeCollision(*owner, static_cast<std::size_t>(*collision)));
+    co_return detail::commandResultOf(document->removeCollision(*owner, static_cast<std::size_t>(collision)));
 }
 
 } // namespace robotstudio

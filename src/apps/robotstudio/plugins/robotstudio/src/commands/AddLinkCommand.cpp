@@ -62,6 +62,7 @@ std::vector<vn::appfw::CommandParameterSet> AddLinkCommand::parameterSets() cons
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
     using vn::appfw::CommandValue;
 
     CommandParameterSet set;
@@ -71,6 +72,7 @@ std::vector<vn::appfw::CommandParameterSet> AddLinkCommand::parameterSets() cons
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
+    name.constraint  = CommandTextConstraint{ .min_length = 1 };
     name.position    = 0;
     name.required    = true;
     name.label       = vn::appfw::translate("robotstudio", "Name");
@@ -107,16 +109,12 @@ vn::async::Task<vn::appfw::CommandResult> AddLinkCommand::execute(vn::appfw::Com
                                            vn::appfw::translate("robotstudio", "The current document is not a device definition"));
     }
 
-    const std::optional<vn::String> name = context->arguments().value<vn::String>(u8"name");
-    if (!name.has_value() || name->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate("robotstudio", "add_link needs a link name"));
-    }
+    const vn::String name = *context->arguments().value<vn::String>(u8"name");
 
     auto* device = document->device();
 
     robotstudio::kit::LinkSpec spec;
-    spec.name = *name;
+    spec.name = name;
 
     // The parent names a link of the definition that is about to be cloned, so the answer travels as a name.
     const std::optional<vn::String> parent = context->arguments().value<vn::String>(u8"parent");

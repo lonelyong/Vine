@@ -52,7 +52,7 @@ related documents**.
 - `appfw-render-view.md` — the render-view design (four-layer API, recipes belong to the chain, input routing, shading modes).
 - `appfw-command-manager.md` — CommandManager.
 - `appfw-command-arguments.md` — command arguments: the declared parameter model (kinds, parameter sets, typed values), the one validator behind every invocation entry, prompting / help / completion and the canonical replayable record.
-- `appfw-command-constraints.md` — **draft**: a parameter's declared value domain (grapheme length, whole-string pattern, numeric interval), the one check at the funnel, the one expectation phrase, and the boundary that keeps document- and algorithm-dependent rules out of the declaration.
+- `appfw-command-constraints.md` — a parameter's declared value domain (grapheme length, whole-string pattern, numeric interval), the one check at the funnel, the one expectation phrase, and the boundary that keeps document- and algorithm-dependent rules out of the declaration.
 - `appfw-eventbus.md` — EventBus.
 - `appfw-plugin-system.md` — the plugin system (disable and uninitialise included; one manager per process; command attribution per registration).
 - `appfw-config.md` — the configuration subsystem.

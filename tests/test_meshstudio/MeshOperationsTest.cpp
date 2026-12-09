@@ -388,15 +388,30 @@ TEST_F(MeshOperationsTest, SimplificationRefusesARatioOutsideTheRange)
     const auto mesh  = firstMesh(*model);
     ASSERT_NE(mesh, nullptr);
 
-    kit::SimplifyOptions too_small;
-    too_small.ratio = 0.0;
-    EXPECT_FALSE(kit::simplify(*model, too_small).ok);
+    // The ends come from the kit's own definition, so a change to the domain moves this case with it.
+    kit::SimplifyOptions at_lower;
+    at_lower.ratio = kit::kMinimumTriangleRatio;
+    EXPECT_FALSE(kit::simplify(*model, at_lower).ok) << "the lower end is exclusive: removing every triangle is no simplification";
 
-    kit::SimplifyOptions too_large;
-    too_large.ratio = 1.5;
-    EXPECT_FALSE(kit::simplify(*model, too_large).ok);
+    kit::SimplifyOptions above_upper;
+    above_upper.ratio = kit::kMaximumTriangleRatio + 1.0;
+    EXPECT_FALSE(kit::simplify(*model, above_upper).ok);
 
     EXPECT_EQ(firstMesh(*model)->triangleCount(), 8u) << "a refused call must leave the model alone";
+}
+
+TEST_F(MeshOperationsTest, SimplificationAdmitsTheUpperEndOfTheRange)
+{
+    auto model = makePlaneModel(2);
+    ASSERT_EQ(firstMesh(*model)->triangleCount(), 8u);
+
+    kit::SimplifyOptions options;
+    options.ratio                     = kit::kMaximumTriangleRatio;
+    const kit::OperationResult result = kit::simplify(*model, options);
+
+    EXPECT_TRUE(result.ok) << result.message.as_std_str();
+    EXPECT_FALSE(result.changed) << "keeping every triangle is a legal target that asks for no work";
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), 8u);
 }
 
 TEST_F(MeshOperationsTest, SimplificationOfATwoTriangleQuadChangesNothing)
@@ -463,7 +478,7 @@ TEST_F(MeshOperationsTest, ConvertRefusesARatioOutsideTheRange)
     kit::ConvertOptions options;
     options.input    = input;
     options.output   = output;
-    options.simplify = 2.0;
+    options.simplify = kit::kMaximumTriangleRatio + 1.0;
 
     const kit::OperationResult result = kit::convert(options);
     EXPECT_FALSE(result.ok);

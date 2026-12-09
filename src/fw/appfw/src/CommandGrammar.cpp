@@ -9,6 +9,7 @@
 #include <vine/Format.hpp>
 
 #include "TextShape.hpp"
+#include "TokenText.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -56,21 +57,12 @@ String parameterUsage(const CommandParameter& parameter)
     else {
         text = String(u8"--") + parameter.name + u8" <" + detail::parameterExpectation(parameter) + u8">";
     }
-    if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
-        String choices;
-        for (const String& choice : parameter.choices) {
-            if (!choices.empty()) {
-                choices += u8"|";
-            }
-            choices += choice;
-        }
-        text += String(u8"(") + choices + u8")";
-    }
     if (!parameter.required) {
         text += u8"?";
     }
     if (parameter.default_value.has_value()) {
-        text += String(u8"=") + parameter.default_value->toString();
+        // The default is spelled as the TOKEN it is, so the line a user copies back reads as the same call.
+        text += String(u8"=") + detail::quotedToken(parameter.default_value->toString());
     }
     return text;
 }
@@ -174,10 +166,49 @@ String lengthPhrase(const CommandTextConstraint& constraint)
     return text;
 }
 
+/**
+ * @brief The admitted spellings of a choice, as the noun phrase the expectation states.
+ *
+ * @details
+ * - A choice's set IS its declaration (`choices`), so it belongs in the same phrase as a text's length or a number's
+ *   interval: usage, the console prompt and every refusal then name it instead of pointing at the kind word "choice"
+ *   (`G1`, `G6`; `N6` in `appfw-command-constraints.md`).
+ * - One spelling reads as a value rather than as a set of one (`the value mm`), several read as `one of mm, cm`.
+ *
+ * @param choices Declared spellings; registration refuses an empty list, so empty here is the total function's fallback.
+ * @return The phrase; empty when no spelling is declared.
+ */
+String choicePhrase(const std::vector<String>& choices)
+{
+    if (choices.empty()) {
+        return {};
+    }
+    if (choices.size() == 1) {
+        return String(u8"the value ") + choices.front();
+    }
+    String text(u8"one of ");
+    for (std::size_t index = 0; index < choices.size(); ++index) {
+        if (index != 0) {
+            text += u8", ";
+        }
+        text += choices[index];
+    }
+    return text;
+}
+
 } // namespace
 
 String parameterExpectation(const CommandParameter& parameter)
 {
+    // A Choice admits exactly its declared spellings and carries no constraint (C4), so its whole answer is the set;
+    // the kind word stands in only for a declaration that names none.
+    if (parameter.kind == CommandParameterKind::Choice) {
+        if (const String set = choicePhrase(parameter.choices); !set.empty()) {
+            return set;
+        }
+        return parameterTypeLabel(parameter);
+    }
+
     String text = parameterTypeLabel(parameter);
     if (!parameter.constraint.has_value()) {
         return text;
@@ -250,9 +281,17 @@ bool convertTypedValue(const CommandValue& input, const CommandParameter& parame
 {
     switch (parameter.kind) {
     case CommandParameterKind::String:
+        if (const String* text = input.stringValue()) {
+            value = CommandValue(*text);
+            return true;
+        }
+        return false;
     case CommandParameterKind::File:
     case CommandParameterKind::Directory:
-        if (const String* text = input.stringValue()) {
+        // A path NAMES something, so the empty text is not a path - the way a NaN is not a number (C1). A String's empty
+        // text is a value in its own right, which is why only the path kinds refuse it here; a text that must not be
+        // empty says so in its constraint (`min_length = 1`).
+        if (const String* text = input.stringValue(); text != nullptr && !text->empty()) {
             value = CommandValue(*text);
             return true;
         }
@@ -265,6 +304,9 @@ bool convertTypedValue(const CommandValue& input, const CommandParameter& parame
         return false;
     case CommandParameterKind::Double:
         if (const double* number = input.doubleValue()) {
+            if (!std::isfinite(*number)) {
+                return false;
+            }
             value = CommandValue(*number);
             return true;
         }
@@ -275,6 +317,9 @@ bool convertTypedValue(const CommandValue& input, const CommandParameter& parame
         return false;
     case CommandParameterKind::Point3d:
         if (const math::Point3d* point = input.pointValue()) {
+            if (!std::isfinite(point->x) || !std::isfinite(point->y) || !std::isfinite(point->z)) {
+                return false;
+            }
             value = CommandValue(*point);
             return true;
         }
@@ -400,7 +445,9 @@ CheckedArguments checkArguments(const CommandParameterSet& declaration, const Co
         }
         CommandValue converted;
         if (!detail::convertTypedValue(value, *parameter, converted)) {
-            result.problem = String(u8"parameter --") + name + u8" expects " + detail::parameterTypeLabel(*parameter);
+            // One phrase answers "what does this parameter expect" on every entry, so the typed entry names the whole
+            // admitted set exactly as the funnel does (G6).
+            result.problem = String(u8"parameter --") + name + u8" expects " + detail::parameterExpectation(*parameter);
             return result;
         }
         provided.push_back({ parameter, converted });

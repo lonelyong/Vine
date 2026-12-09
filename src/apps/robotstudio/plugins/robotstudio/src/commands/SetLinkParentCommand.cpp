@@ -38,6 +38,7 @@ std::vector<vn::appfw::CommandParameterSet> SetLinkParentCommand::parameterSets(
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
 
     CommandParameterSet set;
     set.is_default  = true;
@@ -46,6 +47,7 @@ std::vector<vn::appfw::CommandParameterSet> SetLinkParentCommand::parameterSets(
     CommandParameter parent;
     parent.name         = u8"parent";
     parent.kind         = CommandParameterKind::String;
+    parent.constraint   = CommandTextConstraint{ .min_length = 1 };
     parent.position     = 0;
     parent.required     = true;
     parent.names_object = true;
@@ -71,11 +73,7 @@ vn::async::Task<vn::appfw::CommandResult> SetLinkParentCommand::execute(vn::appf
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a device definition"));
     }
 
-    const std::optional<vn::String> parent = context->arguments().value<vn::String>(u8"parent");
-    if (!parent.has_value() || parent->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"set_link_parent needs a parent link"));
-    }
+    const vn::String parent = *context->arguments().value<vn::String>(u8"parent");
 
     auto* device = document->device();
     const std::optional<vn::String> link =
@@ -86,7 +84,7 @@ vn::async::Task<vn::appfw::CommandResult> SetLinkParentCommand::execute(vn::appf
     }
 
     co_return detail::commandResultOf(document->applyDefinitionEdit(
-      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::setLinkParent(definition, *link, *parent); }));
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::setLinkParent(definition, *link, parent); }));
 }
 
 } // namespace robotstudio

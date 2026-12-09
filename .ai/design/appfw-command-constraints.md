@@ -1,9 +1,9 @@
 # appfw's parameter value constraints
 
-> **Status**: living (F1–F6 are in the tree; F7 and F8 are batches B and C of §9.3)
+> **Status**: living (F1–F8 are in the tree; §9.3 records what each batch changed)
 > **Last verified**: 2026-12-09
 > **Scope**: what a declared command parameter may say about the VALUES it accepts — text length, whole-string pattern, numeric interval — where that fact is checked, where it is rendered, and which rules deliberately stay outside it. The declaration's other facts (kind, required, defaults, choices, `extensions` / `require_existing` / `names_object`) and the argument grammar itself belong to `appfw-command-arguments.md`.
-> **Sources**: `CommandDeclaration.hpp`, `CommandGrammar.hpp`, `CommandGrammar.cpp`, `CommandManager.cpp`, `CommandParameterDialog.cpp`, `ConfigItem.hpp`, `ConfigItem.cpp`, `CliOutput.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_gui/test_gui.cpp`
+> **Sources**: `CommandDeclaration.hpp`, `CommandGrammar.hpp`, `CommandGrammar.cpp`, `CommandManager.cpp`, `CommandParameterDialog.cpp`, `UserIO.cpp`, `TokenText.hpp`, `ConfigItem.hpp`, `ConfigItem.cpp`, `CliOutput.cpp`, `MaterialEditSupport.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_gui/test_gui.cpp`
 > **Backlog**: ../backlog/appfw-command-arguments.md
 
 ## 1. Overview
@@ -16,7 +16,7 @@ Four consequences are visible in the tree.
 
 - **The generated text can name a type, not a domain.** `commandUsageText` renders `--ratio <number>`; the actual contract survives only as prose in `description` ("Fraction of triangles to keep (0-1)"), which nothing checks and no consumer reads structurally.
 - **The generated form opens at the whole numeric range.** `CommandParameterDialog` builds an integer row with the full `int` range and a double row with ±`DBL_MAX`, because the declaration has nothing narrower to hand it.
-- **Every command restates the same value rule.** `SimplifyCommand.cpp` and `ConvertCommand.cpp` each refuse `ratio ∉ (0, 1]` with their own sentence, and the `robotstudio` create and rename commands each refuse an empty name with `!name.has_value() || name->empty()` (the grep in §10.1 lists them). The rules are identical; the sentences, the wording and the exit path are copies.
+- **Every command restated the same value rule.** `SimplifyCommand.cpp` and `ConvertCommand.cpp` each refused `ratio ∉ (0, 1]` with their own sentence, and the `robotstudio` create and rename commands each refused an empty name with `!name.has_value() || name->empty()`. The rules were identical; the sentences, the wording and the exit path were copies - the shape F8 and the `meshstudio` worked case (§2.10) removed.
 - **A programmatic call learns the rule too late.** A value rule that is genuinely part of the declaration is discovered after dispatch has already built the command, so the CLI cannot refuse it before the instance exists, and `--help` cannot state it at all (C8).
 
 The framework already owns the vocabulary for exactly these constraints — for *configuration*, not for commands. `ConfigItem` declares `lengthRange()`, `regularExpression()` and `range()`, states its dialect and its grapheme rule, and validates them through typed accessors (`appfw-config.md` F7). A command parameter cannot, although both are declarations cached for the process lifetime and both are read by a generated editor.
@@ -64,10 +64,10 @@ Why: `assembleCall` is the step both carriers end in (`appfw-command-arguments.m
 Paying: `G8` — a value now walks one function call more on a path that already walks the declaration twice.
 Boundary: the *converters* do not check it. They answer per word (token entry) or per map entry (typed entry), so a check there would report in caller order and before the `unknown parameter` / `duplicate` facts the validator's sentence order already fixes (`appfw-command-arguments.md` 2.18).
 
-2.5 **One phrase states what a parameter expects**: `detail::parameterExpectation(parameter)` returns the admitted values as a noun phrase — `number in (0, 1]`, `output file`, `text of at least 1 character`, `text matching ^[A-Z_][A-Z0-9_]*$`.
-Why: the same fact is rendered in the usage line (`--ratio <number in (0, 1]>`), the CLI report, the completion cache and the refusal sentence (`parameter --ratio expects number in (0, 1]`); without one renderer each site composes it, and the numbers drift (`G6`, `G12`). `parameterTypeLabel` already returns a noun phrase for exactly this reason, so folding the constraint into it is the repo's existing shape, not a new grammar.
-Paying: `G8` — `parameterTypeLabel` loses its two direct call sites and becomes the phrase's private half; no public name moves.
-Boundary: this is presentation, so it is not part of the declaration's ABI; a description keeps stating intent in a sentence ("Fraction of triangles to keep") and must not repeat the numbers (§6.2).
+2.5 **One phrase states what a parameter expects, and it is the WHOLE admitted set**: `detail::parameterExpectation(parameter)` returns a noun phrase — `one of mm, cm`, `the value mm`, `number in (0, 1]`, `output file`, `text of at least 1 character`, `text matching ^[A-Z_][A-Z0-9_]*$`.
+Why: the same fact is rendered in the usage line (`--ratio <number in (0, 1]>`), the console prompt, the CLI report, the completion cache and the refusal sentence (`parameter --ratio expects number in (0, 1]`); without one renderer each site composes it, and the numbers drift (`G6`, `G12`). `parameterTypeLabel` already returns a noun phrase for exactly this reason, so folding the constraint into it is the repo's existing shape, not a new grammar. A choice's admitted set is its declared spellings, so it belongs in this phrase and nowhere else: the usage line and the console prompt each used to join `(a|b|c)` by hand, and a refusal said `expects choice` — a sentence that names the parameter but not the set (`N6`).
+Paying: `G8` — `parameterTypeLabel` stops being a rendering of its own: usage and every refusal read the whole phrase, and only the console prompt reads the kind half, to tell whether the kind is already the whole rule. `parameterUsage` and `UserIO`'s prompt each lose a five-line set join; no public name moves.
+Boundary: this is presentation, so it is not part of the declaration's ABI; a description keeps stating intent in a sentence ("Fraction of triangles to keep") and must not repeat the numbers (§6.2). The kind word "choice" survives only as the total function's fallback for a declaration that names no spelling, which registration refuses.
 
 2.6 **Registration refuses a declaration that contradicts itself, including a default outside the rule**: the new rules join `declarationProblem`, beside the existing `C11` checks.
 Why: `G11` and `G6` — a declaration is the one artifact that can be wrong before a call exists, and the framework already refuses an unknown name, a required parameter with a default and a `Choice` without choices at exactly this point. Four new self-contradictions are decidable without a value: the arm does not fit the kind, `lower > upper`, an equal pair both excluded, `min_length > max_length`; two need the value but only the declaration's own: an uncompilable pattern, and a default outside the constraint.
@@ -77,7 +77,7 @@ Boundary: a *default* is checked here and not at dispatch, because it comes from
 2.7 **A numeric bound is a number of the declaration, not a `CommandValue`**: `CommandNumberBound { double value; bool excluded; }`.
 Why: `G14` decides by what a value describes and how long it lives. `CommandValue` is a value a CALL carries — a converted token, a typed input, a produced output; a bound is grammar, fixed at registration. A `CommandValue` bound also admits `String` and `Point3d`, which is the illegal state §2.3 exists to remove, and it carries a heap string arm into a struct that is copied with every declaration table (`G10`). An earlier draft of this page used `CommandValue` for exactly the surface symmetry with `default_value`; that symmetry compares the wrong two things. `int` is exact in `double`, and the one place the distinction matters — an `Integer` parameter with a fractional bound — is a registration sentence (§2.6), not a runtime case.
 Paying: `G4` — the bound's *type* no longer says "of the parameter's kind", so registration checks integrality for `Integer`; the alternative, `std::variant<int, double>`, was rejected because it buys that one sentence at the price of an authoring rule (a `Double` bound would need `0.0`, or a widening rule of its own).
-Boundary: the rendered spelling of a bound is the value spelling (`vn::format(u8"{}", x)`, the same text `CommandValue::toString()` produces for a double), so help, the usage default and the canonical record agree to the character.
+Boundary: the rendered spelling of a bound is the value spelling (`vn::format(u8"{}", x)`, the same text `CommandValue::toString()` produces for a double), so help, the usage default and the canonical record agree to the character. The default in a usage line is spelled as the TOKEN it is (`detail::quotedToken`), the same function the canonical record uses, so `--label <text>?="a box"` is a line `tokenizeCommandLine()` reads back (`§6.10`).
 
 2.8 **Text length counts grapheme clusters and a pattern matches the WHOLE value, in one implementation**: the rule lives beside the one that already exists for configuration.
 Why: `G1` and `G6` — `ConfigItem` already declares "user-perceived characters" and a whole-string Qt regular expression (`appfw-config.md` F7), so a second copy would be a second dialect and a second length rule inside one library. Moving the measurement and the anchored compile into a private helper and pointing `ConfigItem.cpp` at it removes a duplication that exists today, rather than adding one (`G5`).
@@ -91,7 +91,7 @@ Boundary: what a widget cannot express exactly stays dispatch's — an open boun
 
 2.10 **A rule that needs the document, a sibling parameter or the algorithm is not a constraint**: it stays in the command body, or in the product's kit when both front ends must agree, and comes back as `InvalidArguments` from the body.
 Why: `G1` and `G5` — the declaration is process-lifetime data (2.9 of the arguments page) and cannot see a document; the boundary is the one `appfw-command-arguments.md` 2.15 already draws for the form and 2.10 for "the command is an entry, not the home of the business". `ratio ∈ (0, 1]` belongs to `kit::simplify`'s options, not to a double.
-Paying: `G6` — a value rule can therefore be refused two ways, before and after the instance; the pre-flight half is the declaration's, the authoritative half is the kit's. When both state the same interval, the constant has one definition and two readers, and a test pins them together (§6.1).
+Paying: `G6` — a value rule can therefore be refused two ways, before and after the instance; the pre-flight half is the declaration's, the authoritative half is the kit's. When both state the same interval, the constant has one definition and two readers, and a test pins them together (`meshstudio`'s `ratio`: the kit's `kMinimumTriangleRatio` / `kMaximumTriangleRatio`, mirrored by both declarations, pinned by `test_gui` `MeshStudioTest.TheRatioDeclarationStatesTheKitsDomain`).
 Boundary: a document-dependent *bound* may one day narrow a form's widget through a host hook beside `objectNames()` (`appfw-command-arguments.md` 2.23), but the rule stays the command's; there is no consumer for that hook today.
 
 2.11 **What a constraint never touches**: the canonical record, replay, completion, availability, the instance entry, declared outputs.
@@ -139,8 +139,8 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | F4 | The expectation phrase | `parameterExpectation` renders usage, help, listing, CLI report and every refusal sentence | landed |
 | F5 | Form limits | the generated dialog narrows spin and validator ranges from the constraint | landed |
 | F6 | Shared text mechanics | grapheme count and whole-string pattern compile move to one private helper; `ConfigItem` reads it | landed |
-| F7 | Finite numbers on every entry | typed values refuse a non-finite `Double` / `Point3d` coordinate, as the kind already states | not started |
-| F8 | The non-empty name rule | the product commands that hand-write "must not be empty" declare `min_length = 1` instead | not started |
+| F7 | The kind's own invariant on every entry | typed values refuse a non-finite `Double` / `Point3d` coordinate, and both converters refuse a blank `File` / `Directory` | landed |
+| F8 | The non-empty name rule | the product commands that hand-write "must not be empty" declare `min_length = 1` instead | landed |
 
 ### 3.1.1 F1 The Declared Constraint
 
@@ -168,11 +168,11 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 3.1.4 F4 The Expectation Phrase
 
-- **Behaviour**: `detail::parameterExpectation` answers a noun phrase — the kind, the direction of a path (`output file`) and the admitted set. `parameterUsage` uses it inside `<...>`; both refusal sentences ("expects ...") use it; the listing and `--list-commands` print the usage they already print.
+- **Behaviour**: `detail::parameterExpectation` answers the admitted set as a noun phrase — a choice's declared spellings (`one of mm, cm`, `the value mm`), or the kind plus the direction of a path (`output file`) and the declared constraint. `parameterUsage` uses it inside `<...>`, the console prompt puts it beside the description when the kind is not the whole rule, both refusal sentences and the typed entry's kind refusal say `expects <phrase>`, and the listing and `--list-commands` print the usage they already print.
 - **Constraints** (C7): the phrase is generated from the declaration and never hand-written.
 - **Requirements** (R3): one phrase, every surface.
 - **Acceptance** (T9): see §8.
-- **Caveats** (N8, §6.2): a description states intent and never the numbers.
+- **Caveats** (N8, §6.2): a description states intent and never the numbers; a choice's set lives in `choices` and reaches the user only through this phrase.
 
 ### 3.1.5 F5 Form Limits
 
@@ -190,11 +190,11 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 - **Acceptance** (T2, T11): see §8.
 - **Caveats** (§6.5, §6.6): the axes are different (commands are rejected, config is refused an edit) but the *answer* is shared.
 
-### 3.1.7 F7 Finite Numbers on Every Entry
+### 3.1.7 F7 The Kind's Own Invariant on Every Entry
 
-- **Behaviour**: `detail::convertTypedValue` refuses a non-finite `Double` and a non-finite `Point3d` coordinate, as `parseDoubleToken` already does for a typed token; the declaration's own kind comment ("a finite number") then holds on all three entries.
-- **Constraints** (C1): a kind's own invariant is enforced by the kind's converter, not by a constraint.
-- **Requirements** (R6): the canonical record of a finite value is unchanged.
+- **Behaviour**: `detail::convertTypedValue` refuses a non-finite `Double` and a non-finite `Point3d` coordinate, as `parseDoubleToken` already does for a typed token; both converters (`convertToken` and `convertTypedValue`) refuse a blank `File` / `Directory`. The declarations' own kind comments ("a finite number", "a path names something") then hold on every entry.
+- **Constraints** (C1): a kind's own invariant is enforced by the kind's converter, not by a constraint. A `String`'s empty text is a VALUE, so a text that must not be empty states `min_length = 1` (F8); a path's empty text is not a path at all, which is why the converter refuses it and no command body asks.
+- **Requirements** (R6): the canonical record of a finite value or a named path is unchanged.
 - **Acceptance** (T13): see §8.
 - **Caveats** (§6.9): a `CommandNumberInterval` is not the place for finiteness — a value with no declared interval must still be finite.
 
@@ -228,13 +228,14 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | `assembleCall` | Fills defaults and builds the record; now also refuses the first offending value | existing symbol; no signature change |
 | `declarationProblem` | States every self-contradiction, including the constraint's | existing symbol; more sentences |
 
-### 4.3 The Shared Text Mechanics (`src/TextShape.hpp`, private)
+### 4.3 The Shared Text Mechanics (`src/TextShape.hpp`, `src/TokenText.hpp`, private)
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `graphemeCount` | User-perceived character count of a text | moved out of `ConfigItem.cpp`'s anonymous namespace |
 | `compileWholeStringPattern` | Compiles the declared dialect anchored to the whole value; empty = matches every text | `ConfigItem.cpp` and the command checker both call it |
 | `matchesWholeString` | Whole-value membership of a compiled pattern | the one match both readers use |
+| `isTokenSeparator` / `tokenNeedsQuoting` / `quotedToken` | What splits a line, and the token's spelling inside it (quoted and escaped only when it has to be) | moved out of `CommandArguments.cpp`; the canonical record and a usage line's default both read it |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -242,10 +243,10 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 | # | Constraint |
 | --- | --- |
-| C1 | A constraint judges a CONVERTED value: it never parses text, never sees a token and never rewrites or normalizes the value. A kind's own invariant (a finite `Double`, a finite `Point3d`) is the converter's, not a constraint's. |
+| C1 | A constraint judges a CONVERTED value: it never parses text, never sees a token and never rewrites or normalizes the value. A kind's own invariant (a finite `Double`, a finite `Point3d`, a `File`/`Directory` that names something) is the converter's, not a constraint's. |
 | C2 | A constraint is immutable declaration data cached at registration; dispatch, usage and the form read it. It is not re-consulted per keystroke by the framework, and no consumer mutates it. |
 | C3 | A constraint cannot read the open document, another parameter, the command instance or the availability context. If the rule needs one of those it is not a constraint (§2.10). |
-| C4 | Only the arm its kind allows is legal: `String` takes `CommandTextConstraint`; `Integer` and `Double` take `CommandNumberInterval`; `Point3d`, `File`, `Directory` and `Choice` take neither, because a path's shape is `extensions` (picker policy, 2.14 there) and a `Choice`'s set is `choices`. |
+| C4 | Only the arm its kind allows is legal: `String` takes `CommandTextConstraint`; `Integer` and `Double` take `CommandNumberInterval`; `Point3d`, `File`, `Directory` and `Choice` take neither, because a path's shape is `extensions` (picker policy, 2.14 there) and a `Choice`'s set is `choices`. A path's *emptiness* is not an arm either: the empty text is not a path, so the converter refuses it (F7). |
 | C5 | Every `CommandNumberInterval` bound is finite; an `Integer` parameter's bounds are integral and within `int`; `lower <= upper`, and an equal pair is excluded on at most one side. |
 | C6 | A text length counts grapheme clusters; a pattern matches the WHOLE value; `min_length <= max_length` and neither is negative. |
 | C7 | The pattern dialect is the one configuration already declares (`ConfigItem::regularExpression()`, `appfw-config.md` F7) and is compiled by the same helper; an empty pattern is unconstrained. |
@@ -261,7 +262,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | --- | --- |
 | R1 | Every entry that converts values — text tokens, typed values, a child command, a document type's creation values — reaches the same check and the same sentence. |
 | R2 | The canonical record is unchanged: a constrained value serializes as its kind's spelling, so a replay re-types the same call. |
-| R3 | Usage, `--help`, the listing, the CLI report and the refusal sentences state the same expectation phrase. |
+| R3 | Usage, `--help`, the listing, the CLI report, the console prompt and the refusal sentences state the same expectation phrase. |
 | R4 | A default value is checked exactly once, at registration. |
 | R5 | A parameter with no constraint behaves exactly as before: same conversion, same record, same sentences. |
 | R6 | A form narrows a widget only where the widget expresses the constraint exactly; everything else is dispatch's to refuse. |
@@ -276,7 +277,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | N3 | A refusal never depends on the order a caller supplied its values. |
 | N4 | The check runs after conversion and before the canonical record, so the record never contains a value the constraint refuses. |
 | N5 | "No constraint" (the optional is empty) and "a constraint that admits everything" (an empty `CommandTextConstraint`) are different declarations with the same effect; only the first says nothing. |
-| N6 | The first refused parameter can be located from the sentence alone: it names the parameter and the admitted set. |
+| N6 | The first refused parameter can be located from the sentence alone: it names the parameter and the admitted set - a choice's spellings included. |
 | N7 | A form refuses nothing dispatch would accept, and dispatch refuses nothing a form showed as legal without saying why. |
 | N8 | A description states intent; the numbers live in the constraint and reach the user only through the expectation phrase. |
 
@@ -297,8 +298,9 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 ### 6.3 Reading `required` as "non-empty"
 
 - How it fails: `required` means the CALL supplies the parameter; `--name ""` supplies an empty text, converts as a `String` and reaches the body, which refuses it with a sentence of its own.
-- How to detect it: `!value.has_value() || value->empty()` in a body — the grep in §10.1 lists the sites; a `required` parameter whose body still checks emptiness.
+- How to detect it: `!value.has_value() || value->empty()` in a body for a `String` parameter — after F8 the robotstudio commands that name a link, a material, an object or a coordinate declare `min_length = 1` instead (`test_gui` `RobotStudioTest.AnEmptyLinkNameIsRefusedByTheDeclaration`). For a `File`/`Directory` the same shape is dead code, not a rule: the converter already refused the blank (F7).
 - How to prevent it: `min_length = 1` (F8). The two facts stay separate: presence is the declaration's `required`, content is the constraint.
+- What no longer is: an empty PATH. The empty text is not a path, so both converters refuse it (F7) and `add_device`, `add_rigid_object`, `convert` and the geometry reader read the value the declaration guaranteed instead of asking. Only the geometry reader keeps a check, and it is the *other* fact - `input` is optional there because `shape` decides which argument applies (C3).
 
 ### 6.4 A form that renders its own sentence or runs its own check
 
@@ -332,9 +334,15 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 6.9 A finite number is not a range
 
-- How it fails: no interval is declared, so the interval check runs nothing, and a NaN reaches the body because the typed converter accepted it (F7). `NaN` compares false against every bound, so an interval would even refuse it by accident and hide the real defect.
-- How to detect it: `fromValues` with a non-finite `Double`; a `Point3d` with one non-finite coordinate.
-- How to prevent it: C1 — the kind's converter owns finiteness; the constraint owns only the declared interval.
+- How it fails: no interval is declared, so the interval check runs nothing; if the kind's converter did not own finiteness, a NaN would reach the body. It does (F7), and `NaN` compares false against every bound, so an interval would even refuse it by accident and hide where the rule belongs.
+- How to detect it: a declared interval whose real requirement is "a number at all"; a `Point3d` box used to reject a non-finite coordinate.
+- How to prevent it: C1 — the kind's converter owns finiteness (`convertTypedValue` for a typed value, `parseDoubleToken` for a token); the constraint owns only the declared interval, and an undeclared interval still admits only finite numbers.
+
+### 6.10 A usage line that is not a command line
+
+- How it fails: the usage prints a parameter's default with `CommandValue::toString()`, so a text default holding a space reads `--label <text>=a box` - a line a user copies back and the tokenizer splits into two tokens, or a refusal for a value the help itself showed.
+- How to detect it: a default whose text has whitespace, a quote or a backslash; a copy of the usage line that does not replay.
+- How to prevent it: §2.7's boundary - a token is spelled by `detail::quotedToken`, the same function the canonical record uses, so one fact has one address. The check is `CommandGrammarTest.AUsageDefaultIsSpelledAsTheTokenItIs`.
 
 ## 7. Rejected Options
 
@@ -369,14 +377,22 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | T10 | The generated form sets the spin and validator ranges and installs a pattern validator; a blank required field is still its only own refusal | `test_gui` `CommandParameterDialogTest.*` |
 | T11 | An undeclared constraint changes nothing: the canonical record, its replay and every sentence are the ones of today | `test_appfw` |
 | T12 | A present-but-wrong value never opens the form and never prompts on the console (C5) | `test_gui` / `test_appfw` |
-| T13 | A non-finite `Double` and a `Point3d` with a non-finite coordinate are refused by the typed entry | `test_appfw` |
-| T14 | A product command that declares `min_length = 1` refuses an empty name with the generated sentence and no hand-written check remains | `test_robotstudio` |
+| T13 | A non-finite `Double`, a `Point3d` with a non-finite coordinate and a blank `File` are refused by the typed entry (the blank path on the token entry too) | `test_appfw` `CommandArgumentsManagerTest.ANonFiniteNumberIsRefusedByTheTypedEntry`, `.AnEmptyPathIsNotAValue` |
+| T14 | A product command that declares `min_length = 1` refuses an empty name with the generated sentence and no hand-written check remains | `test_gui` `RobotStudioTest.AnEmptyLinkNameIsRefusedByTheDeclaration` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-F1–F6 are in the tree: the four declaration types, `constraintProblem` with its check in `assembleCall`, the registration rules, `parameterExpectation` rendering the usage and the refusals, the form's widget limits, and the shared text mechanics that `ConfigItem` now reads. `test_appfw` (`CommandArgumentsTest`'s constrained probe and declaration variants, `DocumentTest`'s constrained creation set) and `test_gui` are green. F7 (finiteness on the typed entry) is batch B and F8 (the product commands declaring `min_length = 1`) is batch C; `appfw-command-arguments.md` 2.24 points here, and it keeps owning the declaration and the funnel.
+F1–F8 are in the tree. Batch A: the four declaration types, `constraintProblem` with its check in `assembleCall`, the registration rules, `parameterExpectation` rendering the usage and the refusals, the form's widget limits, and the shared text mechanics that `ConfigItem` now reads. Batch B (F7): `convertTypedValue` refuses a non-finite `Double` and a non-finite `Point3d` coordinate, so the kind's "a finite number" holds on the token entry and the typed entry alike. Batch C (F8): the nine robotstudio commands whose name, material, parent or coordinate content is refused when empty declare `min_length = 1` and read the value the funnel guaranteed instead of re-asking. Batch D: `meshstudio`'s ratio domain is the kit's `kMinimumTriangleRatio` / `kMaximumTriangleRatio`, `simplify()` refuses against those constants, and both declarations (`simplify`'s `ratio`, `convert`'s `simplify`) state the same interval instead of a second hand-written check.
+
+What stays a body rule is stated where it lives: a rule that reads the document, a sibling parameter or the algorithm stays in the command or the kit (§2.10) - the geometry reader's `input` is optional because `shape` decides, so its presence check is that rule, not a copy of "a path names something" (F7).
+
+Batch E (the phrase is the whole answer): `parameterExpectation` states a choice's declared spellings (`one of mm, cm` / `the value mm`), so the usage line, the console prompt and the typed entry's kind refusal stop composing their own sets or saying `expects choice`; `parameterUsage`'s default is spelled by `detail::quotedToken`, the function the canonical record uses.
+
+Batch F (the interval reaches the product): every index in the `robotstudio` commands (`set_visual` / `set_collision`'s shared factory, `remove_visual`, `remove_collision`, `assign_visual_material`) declares `lower = 0` and drops its `*x < 0` check; every RGBA channel (`add_material`, `set_material_color`) declares `channelInterval()` (`[0, uint8_t::max()]`) from `MaterialEditSupport`, loses `, 0..255` from its description, and `colorFromArguments` converts instead of re-checking.
+
+`test_appfw` (`CommandArgumentsTest`'s constrained probe, declaration variants, finiteness case, phrase and token-spelling cases; `DocumentTest`'s constrained creation set), `test_meshstudio`, `test_gui`, `test_cli` and both product plugins are green. `appfw-command-arguments.md` 2.24 points here, and it keeps owning the declaration and the funnel.
 
 ### 9.2 Known Gaps and Backlog
 
@@ -395,9 +411,12 @@ The batches, each committable on its own:
 | Batch | Content | State |
 | --- | --- | --- |
 | A | the four declaration types, `constraintProblem`, `parameterExpectation`, the check in `assembleCall`, the registration rules, the form limits, the shared text helper, this page's status, the ADR | landed (`test_appfw` / `test_gui` green; no declared constraint means no behaviour change) |
-| B | `convertTypedValue` refuses a non-finite `Double` / `Point3d` (F7) | a typed call that carried `NaN` becomes `InvalidArguments` |
-| C | the product commands declare `min_length = 1` and delete their hand-written emptiness checks (F8) | the sentence changes from a hand-written one to the generated one |
-| D | `meshstudio`'s `ratio` interval moves into the kit's constant, the two declarations mirror it, a test pins them | none; the rule keeps one definition and gains a pre-flight half |
+| B | `convertTypedValue` refuses a non-finite `Double` / `Point3d` (F7) | landed (`test_appfw`); a typed call that carried `NaN` is now `InvalidArguments`, while a token call already was |
+| C | the product commands declare `min_length = 1` and delete their hand-written emptiness checks (F8) | landed (`test_gui`); the nine String sites now refuse with the generated sentence, and the empty-PATH sites stay body rules (C4) |
+| D | `meshstudio`'s `ratio` interval moves into the kit's constant, the two declarations mirror it, a test pins them | landed (`test_meshstudio`, `test_gui`); the rule keeps one definition and gains a pre-flight half |
+| E | `parameterExpectation` states a choice's spellings; the usage and the console prompt stop composing them; the usage default is spelled as a token | landed (`test_appfw`, `test_cli`); the same call now reads `one of mm, cm` in help and in a refusal |
+| F | the product's indices and RGBA channels declare their interval and drop the hand-written checks | landed (`test_gui`, `test_appfw`); the form narrows a channel to a byte and an index to `>= 0` for free |
+| G | the path kinds refuse a blank value in both converters (F7); `add_device`, `add_rigid_object`, `convert` and the geometry reader lose their own emptiness checks | landed (`test_appfw`, `test_cli`); the last hand-written "must not be empty" checks are gone |
 
 An ADR lands with batch A if the decision is re-litigated — the argument for "data, not a callback" is §2.1 and §7 here, and the naming record is §2.12.
 
@@ -406,11 +425,14 @@ An ADR lands with batch A if the decision is re-litigated — the argument for "
 ### 10.1 Code
 
 - `CommandDeclaration.hpp` — the vocabulary an author declares.
-- `CommandGrammar.hpp` / `CommandGrammar.cpp` — the operations on a declaration: `declarationProblem`, `checkArguments`, `assembleCall`, the kind and type labels, and the usage generator.
+- `CommandGrammar.hpp` / `CommandGrammar.cpp` — the operations on a declaration: `declarationProblem`, `checkArguments`, `assembleCall`, the kind and type labels, the expectation phrase, and the usage generator.
+- `TokenText.hpp` / `TokenText.cpp` — what splits a line and how a token is spelled; the canonical record and the usage default both read it.
 - `CommandManager.cpp` — the token entry and its conversion, the only other caller of `assembleCall`.
 - `CommandParameterDialog.cpp` — the generated form and the widget it builds per kind.
 - `ConfigItem.hpp` / `ConfigItem.cpp` — the existing declaration with `lengthRange()`, `regularExpression()` and `range()`, and the grapheme/pattern mechanics this design shares.
-- The empty-name sites: `grep -rn 'x->empty()' src/apps/robotstudio/plugins/robotstudio/src/commands/`.
+- `Operations.hpp` / `Simplify.cpp` / `SimplifyCommand.cpp` / `ConvertCommand.cpp` — `meshstudio`'s worked case: the kit's `kMinimumTriangleRatio` / `kMaximumTriangleRatio`, the algorithm's refusal, and the two declarations that mirror the interval.
+- The empty-name migration: `grep -rn 'needs a .*name' src/apps/robotstudio/plugins/robotstudio/src/commands/` returns only the facts that are not a name's content (an index, a path).
+- The interval's product consumers: `GeometrySupport.cpp` (the geometry edit factory), `RemoveVisualCommand.cpp`, `RemoveCollisionCommand.cpp`, `AssignVisualMaterialCommand.cpp`, `AddMaterialCommand.cpp`, `SetMaterialColorCommand.cpp`, and `MaterialEditSupport.{hpp,cpp}` for `channelInterval()` and the colour read.
 
 ### 10.2 Documents and ADRs
 

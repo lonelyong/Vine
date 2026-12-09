@@ -22,7 +22,12 @@ VN_APPFW_NS_BEGIN
 // This is framework MECHANISM, not SDK surface. An author DECLARES (CommandDeclaration.hpp) and IMPLEMENTS
 // (Command.hpp); a command body never parses a line, because dispatch already did, and a host reads
 // CommandManager::commandUsage() / commandAvailability() instead of calling these. The header lives in src/ so the
-// SDK carries only what an author states and implements; the symbols stay exported for the module's own tests.
+// SDK carries only what an author states and implements
+//
+// The symbols still carry VN_APPFW_API, and that is a LINK fact, not an SDK promise: this module is a DLL, the module's
+// own tests are executables that link it and include this header, and on Windows a declaration without the macro is an
+// unresolved external at their link. On Linux VN_APPFW_API expands to nothing (the module hides no visibility), which is
+// why an omission would go unnoticed here - `scripts/check_export_annotations.py` checks every such declaration.
 //
 // The `detail` namespace at the end holds what this file shares with the dispatcher and the registration checks - one
 // declaration name, one kind label, one typed-value conversion, one case-insensitive compare - so no translation unit
@@ -159,8 +164,17 @@ enum class CommandArgumentWordKind : std::uint8_t
  * - A positional word that finds no free position keeps `parameter == nullptr` instead of disappearing, so a
  *   caller sees that it was there.
  */
-struct CommandArgumentWord
+struct VN_APPFW_API CommandArgumentWord
 {
+    /**
+     * @brief Returns the text of the value the word holds.
+     *
+     * @param tokens The token span the reading was taken from.
+     * @return The value text; empty when the word holds no value or when an attached value is empty. A caller that
+     *         must tell those apart checks `value_token` first.
+     */
+    String value(std::span<const String> tokens) const;
+
     /// What the word is.
     CommandArgumentWordKind kind{ CommandArgumentWordKind::Value };
 
@@ -176,15 +190,6 @@ struct CommandArgumentWord
 
     /// Whether an earlier word already provides the same parameter.
     bool duplicate{ false };
-
-    /**
-     * @brief Returns the text of the value the word holds.
-     *
-     * @param tokens The token span the reading was taken from.
-     * @return The value text; empty when the word holds no value or when an attached value is empty. A caller that
-     *         must tell those apart checks `value_token` first.
-     */
-    String value(std::span<const String> tokens) const;
 };
 
 /**
@@ -274,7 +279,7 @@ namespace detail
  * @param name Name to check.
  * @return true when a command line could carry the name as one token.
  */
-bool isDeclarationName(const String& name) noexcept;
+VN_APPFW_API bool isDeclarationName(const String& name) noexcept;
 
 /**
  * @brief Compares two strings ignoring ASCII case, the rule a set discriminant and a choice both follow.
@@ -283,7 +288,7 @@ bool isDeclarationName(const String& name) noexcept;
  * @param right Second string.
  * @return true when they differ only by case.
  */
-bool equalsIgnoreCase(const String& left, const String& right);
+VN_APPFW_API bool equalsIgnoreCase(const String& left, const String& right);
 
 /**
  * @brief The text a usage line and an error message use for a kind.
@@ -291,33 +296,39 @@ bool equalsIgnoreCase(const String& left, const String& right);
  * @param kind Kind to name.
  * @return A lowercase label.
  */
-String kindLabel(CommandParameterKind kind);
+VN_APPFW_API String kindLabel(CommandParameterKind kind);
 
 /**
  * @brief The text a usage line and an error message use for a parameter: its kind, plus the direction of a path.
  *
  * @details
- * - This is the KIND half of parameterExpectation(); a caller that has a declaration to render asks for the whole
- *   expectation instead, so the constraint's numbers are stated by one function (`G6`).
+ * - This is the KIND half of parameterExpectation(): what the value IS, without what it must be. A caller that has a
+ *   declaration to render asks for the whole expectation, so the admitted set is stated by one function (`G6`).
+ * - A `Choice` is the one kind whose whole answer is its declared set, which `parameterExpectation()` states in place of
+ *   the word `choice`; this function therefore returns the bare kind word.
  *
  * @param parameter Parameter to name.
  * @return A lowercase label; `output file` for a `File` the command writes.
  */
-String parameterTypeLabel(const CommandParameter& parameter);
+VN_APPFW_API String parameterTypeLabel(const CommandParameter& parameter);
 
 /**
- * @brief What a value of this parameter must be, as one noun phrase a usage line and a refusal sentence both read.
+ * @brief What a value of this parameter may be, as one noun phrase a usage line and a refusal sentence both read.
  *
  * @details
- * - The phrase is the kind (plus a path's direction) and, when the parameter declares a constraint, the admitted set:
- *   `number in (0, 1]`, `integer at least 1`, `text of 1..64 characters matching ^[A-Z_]+$`, `output file`.
- * - Usage writes it inside `<...>`, a refusal writes `expects <phrase>`; generating both from one function is what
- *   keeps help and the refusal from naming the same rule two ways (`G1`, `G12`).
+ * - The phrase is the ADMITTED SET, which is everything the declaration states about a value: a choice's declared
+ *   spellings (`one of mm, cm`, `the value mm`), or the kind (plus a path's direction) with the declared constraint
+ *   (`number in (0, 1]`, `integer at least 1`, `text of 1..64 characters matching ^[A-Z_]+$`, `output file`).
+ * - One reader per surface, one wording: a usage line writes it inside `<...>`, a console prompt beside the
+ *   description, a refusal `expects <phrase>`, so help, the prompt and the refusal cannot name the same rule two ways
+ *   (`G1`, `G12`).
+ * - This is presentation, not part of the declaration's layout: a description keeps stating intent and must not repeat
+ *   the numbers (`appfw-command-constraints.md` `N8`).
  *
  * @param parameter Parameter to describe.
  * @return The phrase; never empty.
  */
-String parameterExpectation(const CommandParameter& parameter);
+VN_APPFW_API String parameterExpectation(const CommandParameter& parameter);
 
 /**
  * @brief Why a converted value does not fit its parameter's declared constraint, or empty when it fits.
@@ -333,17 +344,25 @@ String parameterExpectation(const CommandParameter& parameter);
  * @param value     The converted value.
  * @return The sentence naming the parameter and what it expects; empty when the value fits.
  */
-String constraintProblem(const CommandParameter& parameter, const CommandValue& value);
+VN_APPFW_API String constraintProblem(const CommandParameter& parameter, const CommandValue& value);
 
 /**
  * @brief Converts a caller-supplied typed value into the declared kind (an integer widens to a number).
  *
+ * @details
+ * - A `Double` and every `Point3d` coordinate must be FINITE: the kind's declaration says "a finite number", and the
+ *   text entry already enforces it (`parseDoubleToken`). Here is the typed entry's half of that one invariant, which is
+ *   the converter's and never a constraint's - a finite number with no declared interval still has to be finite.
+ * - A `File` and a `Directory` must name something: the empty text is not a path, the way a NaN is not a number. A
+ *   `String`'s empty text IS a value, so a text that must not be empty declares `min_length = 1` instead (the same
+ *   split `appfw-command-constraints.md` 6.3 draws between presence and content).
+ *
  * @param input     Value the caller proposed.
  * @param parameter Declaration the value is read against.
  * @param value     Receives the converted value.
- * @return true when the value fits the kind; false is a caller error.
+ * @return true when the value fits the kind and is finite where the kind demands it; false is a caller error.
  */
-bool convertTypedValue(const CommandValue& input, const CommandParameter& parameter, CommandValue& value);
+VN_APPFW_API bool convertTypedValue(const CommandValue& input, const CommandParameter& parameter, CommandValue& value);
 
 /// One declared parameter together with the value a call supplies for it.
 struct ProvidedArgument
@@ -384,7 +403,7 @@ struct AssembledCall
  * @param provided    The parameters the call supplies, in the order the caller found them.
  * @return The canonical record, or the missing-parameter sentence with `canonical` left empty.
  */
-AssembledCall assembleCall(const CommandParameterSet& declaration, std::span<const ProvidedArgument> provided);
+VN_APPFW_API AssembledCall assembleCall(const CommandParameterSet& declaration, std::span<const ProvidedArgument> provided);
 
 } // namespace detail
 

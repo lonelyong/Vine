@@ -210,7 +210,12 @@ bool parsePointToken(const String& token, math::Point3d& point)
 }
 
 /**
- * @brief Converts one text token into the value the declared kind names.
+ * @brief Converts one text token into the value the declared kind names; a path's empty text is not a path.
+ *
+ * @details
+ * - The kind's own invariant belongs here, as finiteness does for a number (`parseDoubleToken`): a `File`/`Directory`
+ *   token must name something, while a `String` token may be empty because an empty text IS a value. The typed entry
+ *   states the same rule in `detail::convertTypedValue` (`appfw-command-constraints.md` C1).
  *
  * @param token     Token as typed.
  * @param parameter Declaration the token is read against.
@@ -220,9 +225,14 @@ bool parsePointToken(const String& token, math::Point3d& point)
 bool convertToken(const String& token, const CommandParameter& parameter, CommandValue& value)
 {
     switch (parameter.kind) {
-    case CommandParameterKind::String:
+    case CommandParameterKind::String: value = CommandValue(token); return true;
     case CommandParameterKind::File:
-    case CommandParameterKind::Directory: value = CommandValue(token); return true;
+    case CommandParameterKind::Directory:
+        if (token.empty()) {
+            return false;
+        }
+        value = CommandValue(token);
+        return true;
     case CommandParameterKind::Integer: {
         int parsed = 0;
         if (!parseIntegerToken(token, parsed)) {

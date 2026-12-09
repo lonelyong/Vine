@@ -1,6 +1,4 @@
 #include "RemoveMaterialCommand.hpp"
-
-#include <optional>
 #include <utility>
 
 #include <vine/appfw/Command.hpp>
@@ -38,6 +36,7 @@ std::vector<vn::appfw::CommandParameterSet> RemoveMaterialCommand::parameterSets
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
 
     CommandParameterSet set;
     set.is_default  = true;
@@ -46,6 +45,7 @@ std::vector<vn::appfw::CommandParameterSet> RemoveMaterialCommand::parameterSets
     CommandParameter material;
     material.name        = u8"material";
     material.kind        = CommandParameterKind::String;
+    material.constraint  = CommandTextConstraint{ .min_length = 1 };
     material.position    = 0;
     material.required    = true;
     material.description = vn::appfw::translate(u8"robotstudio", u8"Material to remove");
@@ -62,14 +62,10 @@ vn::async::Task<vn::appfw::CommandResult> RemoveMaterialCommand::execute(vn::app
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a device definition"));
     }
 
-    const std::optional<vn::String> material = context->arguments().value<vn::String>(u8"material");
-    if (!material.has_value() || material->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"remove_material needs a material name"));
-    }
+    const vn::String material = *context->arguments().value<vn::String>(u8"material");
 
     co_return detail::commandResultOf(document->applyDefinitionEdit(
-      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::removeMaterial(definition, *material); }));
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::removeMaterial(definition, material); }));
 }
 
 } // namespace robotstudio

@@ -23,6 +23,8 @@ vn::String ConvertCommand::description() const
 
 std::vector<vn::appfw::CommandParameterSet> ConvertCommand::parameterSets() const
 {
+    using vn::appfw::CommandNumberBound;
+    using vn::appfw::CommandNumberInterval;
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
@@ -63,7 +65,11 @@ std::vector<vn::appfw::CommandParameterSet> ConvertCommand::parameterSets() cons
     CommandParameter simplify;
     simplify.name        = u8"simplify";
     simplify.kind        = CommandParameterKind::Double;
-    simplify.description = vn::appfw::translate("meshstudio", "Simplify to this triangle ratio (0-1] before writing");
+    simplify.description = vn::appfw::translate("meshstudio", "Simplify to this triangle ratio before writing");
+    // One domain, defined by the kit: the ratio `kit::simplify()` accepts, stated here so the token is refused before
+    // the composition starts (appfw-command-constraints.md 2.10).
+    simplify.constraint = CommandNumberInterval{ .lower = CommandNumberBound{ kit::kMinimumTriangleRatio, true },
+                                                 .upper = CommandNumberBound{ kit::kMaximumTriangleRatio, false } };
 
     CommandParameter normals;
     normals.name          = u8"normals";
@@ -91,16 +97,12 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
     }
 
     const vn::appfw::CommandArguments& args   = context->arguments();
-    const auto                         input  = args.value<vn::String>(u8"input");
-    const auto                         output = args.value<vn::String>(u8"output");
-    if (!input.has_value() || !output.has_value()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate("meshstudio", "convert needs an input and an output path"));
-    }
+    const vn::String                   input  = *args.value<vn::String>(u8"input");
+    const vn::String                   output = *args.value<vn::String>(u8"output");
 
     kit::ConvertOptions options;
-    options.input  = std::filesystem::path(input->as_std_u8str());
-    options.output = std::filesystem::path(output->as_std_u8str());
+    options.input  = std::filesystem::path(input.as_std_u8str());
+    options.output = std::filesystem::path(output.as_std_u8str());
 
     if (const auto format = args.value<vn::String>(u8"format"); format.has_value()) {
         options.format = kit::formatFromName(*format);
@@ -111,13 +113,8 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
     if (const auto encoding = args.value<vn::String>(u8"encoding"); encoding.has_value()) {
         options.text = encoding->as_std_u8str() == u8"text";
     }
-    // The two processing steps are optional and run in the operation's fixed order (simplify, then normals); a
-    // ratio outside (0, 1] is refused here so the caller is told which token is wrong.
+    // The two processing steps are optional and run in the operation's fixed order (simplify, then normals).
     if (const auto simplify = args.value<double>(u8"simplify"); simplify.has_value()) {
-        if (!(*simplify > 0.0) || *simplify > 1.0) {
-            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                               vn::appfw::translate("meshstudio", "The triangle ratio must be in (0, 1]"));
-        }
         options.simplify = *simplify;
     }
     if (const auto normals = args.value<vn::String>(u8"normals"); normals.has_value()) {

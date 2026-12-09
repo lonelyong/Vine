@@ -2,7 +2,6 @@
 
 #include <exception>
 #include <filesystem>
-#include <optional>
 #include <utility>
 
 #include <vine/appfw/Command.hpp>
@@ -91,11 +90,7 @@ vn::async::Task<vn::appfw::CommandResult> AddRigidObjectCommand::execute(vn::app
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a scene"));
     }
 
-    const std::optional<vn::String> input = context->arguments().value<vn::String>(u8"input");
-    if (!input.has_value() || input->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"add_rigid_object needs a mesh file"));
-    }
+    const vn::String input = *context->arguments().value<vn::String>(u8"input");
 
     // The parent is resolved before the read, so a bad name is answered without parsing a mesh.
     const detail::ParentFrame parent =
@@ -104,7 +99,7 @@ vn::async::Task<vn::appfw::CommandResult> AddRigidObjectCommand::execute(vn::app
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, parent.reason);
     }
 
-    const std::filesystem::path path(input->as_std_u8str());
+    const std::filesystem::path path(input.as_std_u8str());
     const vn::String            name = context->arguments().value<vn::String>(u8"name").value_or(vn::String{});
 
     vn::appfw::OperationProgress progress = context->progress();

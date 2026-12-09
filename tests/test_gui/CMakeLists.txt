@@ -89,6 +89,11 @@ target_sources(${TEST_NAME}
             # has to exist in this target.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/DeleteTrianglesCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/MergeCommand.cpp
+            # The two commands that state the kit's triangle-ratio domain: the case reads their declarations against the
+            # kit's own constants, which is what keeps the declared interval from drifting
+            # (appfw-command-constraints.md 2.10), so the same code the plugin registers is what the case reads.
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/SimplifyCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ConvertCommand.cpp
             # `reload_document`: the cases run it through a REAL command manager (the source record and the
             # read-first/install-second rule are pinned there), so its metadata lives here as well.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp

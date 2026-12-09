@@ -166,12 +166,15 @@ std::vector<vn::appfw::CommandParameterSet> geometryEditParameterSets(const vn::
                                                                      const vn::String& index_name,
                                                                      const vn::String& index_description)
 {
+    using vn::appfw::CommandNumberBound;
+    using vn::appfw::CommandNumberInterval;
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
 
     CommandParameter index;
     index.name        = index_name;
     index.kind        = CommandParameterKind::Integer;
+    index.constraint  = CommandNumberInterval{ .lower = CommandNumberBound{ 0.0, false } };
     index.position    = 0;
     index.required    = true;
     index.description = index_description;
@@ -312,7 +315,7 @@ vn::async::Task<GeometryRequest> readGeometry(vn::appfw::CommandExecutionContext
     }
     else {
         const std::optional<vn::String> input = context->arguments().value<vn::String>(u8"input");
-        if (!input.has_value() || input->empty()) {
+        if (!input.has_value()) {
             co_return refuse(vn::appfw::CommandStatus::InvalidArguments,
                              vn::appfw::translate(u8"robotstudio", u8"A mesh geometry needs a mesh file"));
         }
@@ -379,18 +382,14 @@ vn::async::Task<vn::appfw::CommandResult> setGeometryFromArguments(vn::appfw::Co
         co_return *target.refusal;
     }
 
-    const std::optional<int> index = context->arguments().value<int>(visual ? u8"visual" : u8"collision");
-    if (!index.has_value() || *index < 0) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"The call needs the geometry's index"));
-    }
+    const int index = *context->arguments().value<int>(visual ? u8"visual" : u8"collision");
 
     const GeometryRequest request = co_await readGeometry(context);
     if (request.refusal.has_value()) {
         co_return *request.refusal;
     }
 
-    const std::size_t position = static_cast<std::size_t>(*index);
+    const std::size_t position = static_cast<std::size_t>(index);
     co_return commandResultOf(
       visual ? target.document->setVisual(target.owner, position, request.shape, request.placement)
              : target.document->setCollision(target.owner, position, request.shape, request.placement));

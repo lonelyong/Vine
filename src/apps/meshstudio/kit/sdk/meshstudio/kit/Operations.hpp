@@ -44,12 +44,26 @@ namespace meshstudio::kit
 {
 
 /**
+ * @brief The open lower end of the triangle-ratio domain: a ratio must be GREATER than this.
+ *
+ * @details
+ * - The domain is ONE definition with two readers: the algorithms refuse a value outside it (`simplify()`, and
+ *   `convert()` through it), and a command declaration states the same interval so a call is refused before the
+ *   instance exists (`G1`, `G6`; `.ai/design/appfw-command-constraints.md` 2.10).
+ * - Removing every triangle is not a simplification, so the lower end is exclusive.
+ */
+inline constexpr double kMinimumTriangleRatio{ 0.0 };
+
+/// The closed upper end of the triangle-ratio domain: a ratio may BE this value, which keeps every triangle.
+inline constexpr double kMaximumTriangleRatio{ 1.0 };
+
+/**
  * @brief Options for simplifying a model in memory.
  *
  * @details
- * - `ratio` is the fraction of triangles to KEEP, in (0, 1]. It is a target, not a promise: the grid the
- *   operation reduces with can only hit the counts its own cells allow, so the result is the resolution whose
- *   triangle count is closest to `ratio * triangleCount()`.
+ * - `ratio` is the fraction of triangles to KEEP, in `(kMinimumTriangleRatio, kMaximumTriangleRatio]`. It is a target,
+ *   not a promise: the grid the operation reduces with can only hit the counts its own cells allow, so the result is
+ *   the resolution whose triangle count is closest to `ratio * triangleCount()`.
  */
 struct SimplifyOptions {
     double ratio{ 0.5 };

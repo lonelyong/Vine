@@ -68,6 +68,10 @@
         <translation>无法打开该模型</translation>
     </message>
     <message>
+        <source>Fraction of triangles to keep</source>
+        <translation>保留的三角形比例</translation>
+    </message>
+    <message>
         <source>The simplification failed</source>
         <translation>简化失败</translation>
     </message>
@@ -120,28 +124,16 @@
         <translation>二进制或文本输出</translation>
     </message>
     <message>
-        <source>Simplify to this triangle ratio (0-1] before writing</source>
-        <translation>写出前简化到的三角面比例（0-1]</translation>
+        <source>Simplify to this triangle ratio before writing</source>
+        <translation>写出前简化到的三角面比例</translation>
     </message>
     <message>
         <source>Normals to author before writing</source>
         <translation>写出前生成的法线</translation>
     </message>
     <message>
-        <source>convert needs an input and an output path</source>
-        <translation>convert 需要输入与输出路径</translation>
-    </message>
-    <message>
         <source>Unknown output format</source>
         <translation>未知的输出格式</translation>
-    </message>
-    <message>
-        <source>The triangle ratio must be in (0, 1]</source>
-        <translation>三角面比例必须在 (0, 1] 之间</translation>
-    </message>
-    <message>
-        <source>Fraction of triangles to keep (0-1)</source>
-        <translation>保留的三角形比例（0-1）</translation>
     </message>
     <message>
         <source>Normals across shared vertices (smooth) or per face (flat)</source>
@@ -288,7 +280,7 @@
         <translation>这份文档不是从文件打开的，没有可重新加载的来源</translation>
     </message>
     <message>
-        <source>This document's source cannot be read</source>
+        <source>This document&apos;s source cannot be read</source>
         <translation>这份文档的来源无法读取</translation>
     </message>
 </context>

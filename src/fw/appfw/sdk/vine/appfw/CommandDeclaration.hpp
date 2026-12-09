@@ -29,6 +29,10 @@ VN_APPFW_NS_BEGIN
  * - The kind is the VALUE's type and nothing else: a path the command reads and a path it writes are both
  *   `File`, because both convert from the same text and validate the same way. Whether the file has to exist is
  *   CommandParameter::require_existing, which is picker policy (see that field).
+ * - A kind's own invariant belongs to its converter and is stated here: a number and a point are FINITE, and a
+ *   `File`/`Directory` names something - the empty text is not a path, the way a NaN is not a number. A `String`'s
+ *   empty text IS a value, so a text that must not be empty states `min_length` in its constraint instead
+ *   (appfw-command-constraints.md F7, C1).
  * - `std::uint8_t` under the hood: the value crosses the plugin boundary inside a parameter table.
  */
 enum class CommandParameterKind : std::uint8_t
@@ -45,10 +49,10 @@ enum class CommandParameterKind : std::uint8_t
     /// Three finite numbers written `x,y,z`; prompted with UserIO::getPoint3dAsync().
     Point3d,
 
-    /// A file path; prompted with UserIO::getFileAsync().
+    /// A file path that names something (the empty text is not a path); prompted with UserIO::getFileAsync().
     File,
 
-    /// A directory path; prompted with UserIO::getDirAsync().
+    /// A directory path that names something (the empty text is not a path); prompted with UserIO::getDirAsync().
     Directory,
 
     /// One of `choices`, matched case-insensitively; prompted as text.

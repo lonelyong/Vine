@@ -38,6 +38,7 @@ std::vector<vn::appfw::CommandParameterSet> RenameLinkCommand::parameterSets() c
     using vn::appfw::CommandParameter;
     using vn::appfw::CommandParameterKind;
     using vn::appfw::CommandParameterSet;
+    using vn::appfw::CommandTextConstraint;
 
     CommandParameterSet set;
     set.is_default  = true;
@@ -52,6 +53,7 @@ std::vector<vn::appfw::CommandParameterSet> RenameLinkCommand::parameterSets() c
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
+    name.constraint  = CommandTextConstraint{ .min_length = 1 };
     name.position    = 0;
     name.required    = true;
     name.label       = vn::appfw::translate(u8"robotstudio", u8"New name");
@@ -69,11 +71,7 @@ vn::async::Task<vn::appfw::CommandResult> RenameLinkCommand::execute(vn::appfw::
                                            vn::appfw::translate(u8"robotstudio", u8"The current document is not a device definition"));
     }
 
-    const std::optional<vn::String> name = context->arguments().value<vn::String>(u8"name");
-    if (!name.has_value() || name->empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
-                                           vn::appfw::translate(u8"robotstudio", u8"rename_link needs a new link name"));
-    }
+    const vn::String name = *context->arguments().value<vn::String>(u8"name");
 
     auto* device = document->device();
     const std::optional<vn::String> link =
@@ -84,7 +82,7 @@ vn::async::Task<vn::appfw::CommandResult> RenameLinkCommand::execute(vn::appfw::
     }
 
     co_return detail::commandResultOf(document->applyDefinitionEdit(
-      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::renameLink(definition, *link, *name); }));
+      [&](const vn::robotics::workcell::Device& definition) { return robotstudio::kit::renameLink(definition, *link, name); }));
 }
 
 } // namespace robotstudio
