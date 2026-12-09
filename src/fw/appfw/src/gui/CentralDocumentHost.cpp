@@ -1,5 +1,4 @@
-#include <vine/appfw/Translation.hpp>
-#include <vine/appfw/gui/CentralDocumentHost.hpp>
+﻿#include <vine/appfw/gui/CentralDocumentHost.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -19,9 +18,10 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
-#include <vine/appfw/Application.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>

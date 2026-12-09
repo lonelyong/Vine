@@ -1,11 +1,11 @@
 #pragma once
 
+#include <vine/appfw/appfw_global.hpp>
+
 #include <QFrame>
 #include <QHeaderView>
 #include <QString>
 #include <QTableWidget>
-
-#include <vine/appfw/appfw_global.hpp>
 
 VN_APPFWGUI_NS_BEGIN
 

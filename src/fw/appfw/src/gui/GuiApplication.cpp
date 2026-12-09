@@ -108,7 +108,7 @@ QPalette createDarkPalette()
 {
     QPalette pal;
 
-    // ------------------------ Active / Inactive (normal state) ------------------------
+    // The active/inactive group: the colours a widget uses while it is enabled.
     // *Window*: Generic window/panel background (e.g., main window, dialogs)
     pal.setColor(QPalette::Window, QColor(43, 45, 48)); // very dark gray (bg)
     // *WindowText*: Text on Window backgrounds (e.g., window title, labels)
@@ -144,8 +144,8 @@ QPalette createDarkPalette()
     // *Mid*: Mid-tone color, used for 3D elements (borders, separators, etc.)
     pal.setColor(QPalette::Mid, QColor(90, 92, 96)); // mid gray
 
-    // ------------------------ Disabled state ------------------------
-    // Explicitly set the Disabled group for widgets enabled=false.
+    // The Disabled group (widgets with enabled=false) is set explicitly, because a palette role the dark scheme
+    // leaves unset would fall back to Fusion's own light disabled colours.
     // *WindowText* when disabled (text on Window background)
     pal.setColor(QPalette::Disabled, QPalette::WindowText, QColor(125, 127, 130));
     // *Text* when disabled (text on Base/AlternateBase)
@@ -172,7 +172,7 @@ QPalette createLightPalette()
 {
     QPalette pal;
 
-    // ------------------------ Active / Inactive ------------------------
+    // The active/inactive group: the colours a widget uses while it is enabled.
     // *Window*: Generic window/panel background
     pal.setColor(QPalette::Window, QColor(245, 245, 245)); // very light gray
     // *WindowText*: Text on Window backgrounds
@@ -208,7 +208,7 @@ QPalette createLightPalette()
     // *Mid*: Mid-tone (borders/separators)
     pal.setColor(QPalette::Mid, QColor(170, 170, 170)); // medium gray
 
-    // ------------------------ Disabled state ------------------------
+    // The Disabled group: the colours a widget uses while it is disabled, across every role the palette above sets.
     pal.setColor(QPalette::Disabled, QPalette::WindowText, QColor(155, 155, 155));
     pal.setColor(QPalette::Disabled, QPalette::Text, QColor(155, 155, 155));
     pal.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(150, 150, 150));

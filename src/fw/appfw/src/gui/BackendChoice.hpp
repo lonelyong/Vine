@@ -1,9 +1,11 @@
 #pragma once
+
+#include <vine/appfw/appfw_global.hpp>
+
 #include <span>
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/appfw/appfw_global.hpp>
 #include <vine/graphics/RenderBackendRegistry.hpp>
 
 VN_APPFWGUI_NS_BEGIN

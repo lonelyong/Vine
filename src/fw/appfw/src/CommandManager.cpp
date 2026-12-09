@@ -1984,11 +1984,12 @@ class CommandManager::Context : public CommandExecutionContext {
      */
     struct ChildGuard
     {
-        bool* running;
         ~ChildGuard()
         {
             *running = false;
         }
+
+        bool* running;
     };
 
     CommandManager*        manager_;

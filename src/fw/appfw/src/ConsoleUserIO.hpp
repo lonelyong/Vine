@@ -54,6 +54,8 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     /**
      * @brief True when stdin is a terminal; a pipe or a redirected stream answers false, so a prompting command is refused with a reason instead of waiting for
      *   input that will never arrive.
+     *
+     * @return true when a person may be asked through stdin.
      */
     bool isInteractive() const override;
 
@@ -123,6 +125,8 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     /**
      * @brief Claims the interaction slot, starting the reader thread on first use; false when another read is already waiting or when the destructor already
      *   closed the I/O.
+     *
+     * @return true when the slot is now this read's, false when the read must be refused.
      */
     bool beginRead();
     /**
@@ -131,14 +135,26 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     void endRead() noexcept;
     /**
      * @brief Waits for the next line of stdin; std::nullopt when the read was cancelled or the stream ended.
+     *
+     * @param prompt Text printed before the read.
+     * @return The line without its newline, or std::nullopt when nothing was read.
      */
     vn::async::Task<std::optional<String>> readLineAsync(const String& prompt);
     /**
      * @brief Reads one line and checks it as a single path; a refusal is printed and ends the read (no re-prompt: a script has nothing to retype).
+     *
+     * @param prompt   Text printed before the read.
+     * @param options  What a path must look like (extensions, existing/absent, and so on).
+     * @param directory true for a directory, false for a file.
+     * @return The accepted path, or std::nullopt when the read was refused or cancelled.
      */
     vn::async::Task<std::optional<std::filesystem::path>> readPathAsync(const String& prompt, const FileReadOptions& options, bool directory);
     /**
      * @brief Reads one line and checks it as one or more ';'-separated paths, with the same report-and-stop behaviour.
+     *
+     * @param prompt  Text printed before the read.
+     * @param options What every path must look like (extensions, existing/absent, and so on).
+     * @return The accepted paths, or std::nullopt when the read was refused or cancelled.
      */
     vn::async::Task<std::optional<PathList>> readPathsAsync(const String& prompt, const FileReadOptions& options);
     /**
@@ -147,10 +163,14 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
      * Non-virtual on purpose: the progress reporter is a member, so it is still
      * writing while the rest of this object is being destroyed - a virtual call
      * there would dispatch to UserIO::putString(), which is pure.
+     *
+     * @param str Text of the line; a newline is appended.
      */
     void writeLine(const String& str);
     /**
      * @brief Writes one progress line to the stream this instance selected (stdout by default).
+     *
+     * @param str Text of the line; a newline is appended.
      */
     void writeProgressLine(const String& str);
 

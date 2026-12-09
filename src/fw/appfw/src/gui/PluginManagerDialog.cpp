@@ -363,7 +363,7 @@ PluginManagerDialog::PluginManagerDialog(vn::appfw::PluginManager* manager)
     splitter->setChildrenCollapsible(false);
     outer->addWidget(splitter, 1);
 
-    // ---- Left: filter + plugin list + the two "bring a plugin in" actions ----
+    // Left pane: the filter, the plugin list and the two "bring a plugin in" actions.
     auto* left     = new QWidget(splitter);
     auto* left_lay = new QVBoxLayout(left);
     left_lay->setContentsMargins(0, 0, 0, 0);
@@ -408,7 +408,7 @@ PluginManagerDialog::PluginManagerDialog(vn::appfw::PluginManager* manager)
 
     splitter->addWidget(left);
 
-    // ---- Right: placeholder + detail page ----
+    // Right pane: a placeholder and the detail page, in a stack.
     data->stack = new QStackedWidget(splitter);
 
     // Placeholder: what the dialog is for, so an empty right pane is not a blank.
@@ -616,7 +616,7 @@ PluginManagerDialog::PluginManagerDialog(vn::appfw::PluginManager* manager)
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({ 300, 620 });
 
-    // ---- Bottom: feedback on the left, dialog commands on the right ----
+    // Bottom row: feedback on the left, the dialog's commands on the right.
     auto* bottom_lay = new QHBoxLayout();
     bottom_lay->setSpacing(8);
 
@@ -999,7 +999,7 @@ void PluginManagerDialog::showDetail(const vn::String& name)
     const QString id      = Convert::toQString(plugin_name);
     const QString display = entry != nullptr && !entry->info.display_name.empty() ? Convert::toQString(entry->info.display_name) : id;
 
-    // ---- Header: icon, title, identity, vendor contact, state badge ----
+    // Header: icon, title, identity, vendor contact and state badge.
     data->icon_label->setPixmap(data->iconFor(entry != nullptr ? entry->info.icon : vn::String{}, 56));
     data->title_label->setText(display);
 
@@ -1034,7 +1034,7 @@ void PluginManagerDialog::showDetail(const vn::String& name)
     data->status_badge->setStyleSheet(badgeStyle(entry));
     data->status_label->setText(stateExplanation(entry));
 
-    // ---- Actions: only what can take effect is shown ----
+    // Actions: only the ones that can take effect are offered.
     const bool toggleable = entry != nullptr && entry->scope != vn::appfw::PluginScope::BuiltIn &&
                             entry->state != vn::appfw::PluginState::SkippedByHost && entry->state != vn::appfw::PluginState::Shadowed &&
                             entry->state != vn::appfw::PluginState::Unavailable;
@@ -1053,7 +1053,7 @@ void PluginManagerDialog::showDetail(const vn::String& name)
 
     data->current_repo = entry != nullptr && !entry->info.repo.empty() ? Convert::toQString(entry->info.repo) : QString();
 
-    // ---- Info tab: the description leads, then the metadata ----
+    // Info tab: the description leads, then the metadata.
     data->desc_label->setText(entry != nullptr && !entry->info.description.empty() ? Convert::toQString(entry->info.description) : QStringLiteral("—"));
     const auto value = [](const vn::String& text) { return text.empty() ? QStringLiteral("—") : Convert::toQString(text); };
 

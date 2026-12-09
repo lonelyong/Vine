@@ -1,9 +1,10 @@
 ﻿#include <vine/appfw/gui/RibbonGroup.hpp>
 
-#include <QToolButton>
-#include <SARibbon.h>
 #include <algorithm>
 #include <vector>
+
+#include <QToolButton>
+#include <SARibbon.h>
 
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>

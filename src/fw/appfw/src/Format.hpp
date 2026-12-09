@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vine/appfw/appfw_global.hpp>
+
 #include <initializer_list>
 #include <string_view>
 
@@ -8,8 +10,6 @@
 #include <QStringView>
 
 #include <vine/String.hpp>
-
-#include <vine/appfw/appfw_global.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -126,7 +126,8 @@ String formatQt(const String& pattern, const Values&... values)
 {
     QString text = detail::toQtString(pattern);
     if constexpr (sizeof...(values) > 0) {
-        // 逗号折叠在 MSVC 上对这种"赋值包展开"会报语法错；用初始化列表展开，求值顺序同样是左到右。
+        // A comma fold over this "assignment pack expansion" is a syntax error on MSVC; the initializer list expands
+        // the same pack and still evaluates it left to right.
         const int ordered[] = { 0, (text = text.arg(detail::toQtText(values)), 0)... };
         static_cast<void>(ordered);
     }

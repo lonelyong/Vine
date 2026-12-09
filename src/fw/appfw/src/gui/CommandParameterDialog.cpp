@@ -1,5 +1,10 @@
 #include <vine/appfw/gui/CommandParameterDialog.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -15,11 +20,6 @@
 #include <QSpinBox>
 #include <QStringList>
 #include <QVBoxLayout>
-
-#include <algorithm>
-#include <cmath>
-#include <limits>
-#include <utility>
 
 #include "Convert.hpp"
 #include "GuiText.hpp"

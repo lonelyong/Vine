@@ -1,13 +1,14 @@
 ﻿#include <vine/appfw/gui/RibbonButton.hpp>
 
+#include <algorithm>
+#include <optional>
+#include <utility>
+
 #include <QAction>
 #include <QIcon>
 #include <QSize>
 #include <QToolButton>
 #include <SARibbon.h>
-#include <algorithm>
-#include <optional>
-#include <utility>
 
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>

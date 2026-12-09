@@ -10,6 +10,13 @@ order, not an alphabet:
     4. local libraries (vine/..., and a product's own root - see local_owners)
     5. same-directory headers (quoted)
 
+A QUOTED include is a path relative to the including file, so group 5 also holds
+`"../Private.hpp"` from a subdirectory - `group_of()` classifies a quoted path as
+same-directory, not as third-party, and a sibling header placed before the local
+group is therefore an inversion. The global header is exempt from the ORDER check
+(`check_file()` skips it): the tree's habit of letting it follow the std group is
+flagged only by the rule in `.github/copilot-instructions.md`.
+
 Two kinds of defect are invisible to the compiler and therefore rot silently:
 
   * a group out of order (a `<vector>` after the local group), which makes the
@@ -37,8 +44,9 @@ stops naming one of its mechanisms is drift, and a mechanism added to the list w
 is an undocumented decision. Coverage is checked, staleness is not: both pages name mechanisms in other
 sections too, so "a page says a mechanism the list does not hold" cannot be decided from prose.
 
-In a .cpp the FIRST include is the file's own header (the rule says so), so it is
-not part of the group order — but the group ORDER is only checked in headers:
+In a .cpp the FIRST include is the file's own header (the rule says so). That
+one fact IS checked - a `.cpp` whose first include is not its sibling `<stem>.hpp`
+is reported - but the GROUP order after it is checked only in headers:
 
   * a header has one owner and one obvious order, so the rule applies verbatim;
   * a plugin's .cpp files open with the module's own headers (its own header plus
@@ -47,9 +55,18 @@ not part of the group order — but the group ORDER is only checked in headers:
     separate decision about that house style, not a typo to gate on, and a gate
     that fires 123 times on it would be turned off instead of followed.
 
+The own-header rule is checked by FILE NAME, which is what makes it cheap; a .cpp
+with no sibling header (main.cpp, an aggregator) is skipped. It exists because
+`SortIncludes: true` in .clang-format sorts WITHIN a blank-line block and would
+otherwise put `"<...Translation.hpp>"` in front of the file's own header whenever
+the two shared a block - appfw's MessageBox.cpp and CentralDocumentHost.cpp did.
+
 Duplicate includes are checked in both, and a .cpp's own header written a SECOND
 time among the plugin headers is reported (that is the §44 leftover this check was
 written after).
+
+Everything is read as utf-8-sig: 410 files in src/ start with a byte-order mark,
+and read as plain utf-8 it hides their first line from every rule above.
 
 Usage: python3 scripts/check_include_hygiene.py [paths...]
        (defaults to src, tests and tools — the whole tree, which is clean)
@@ -173,7 +190,12 @@ def group_of(quote, header):
         return LOCAL
     if header in STD_HEADERS:
         return STD
-    if quote == '"' and "/" not in header:
+    if quote == '"':
+        # A quoted include is a file path relative to the including file - "Sibling.hpp" or, from a subdirectory,
+        # "../Private.hpp". A library root is spelled with angle brackets (and the local roots above are checked
+        # first), so a quoted path is always this module's own private header: it belongs to the LAST group,
+        # path or no path. Classifying a quoted path as third-party would place a sibling header before the
+        # library group and call the inversion legal, which is how GuiApplicationData.hpp hid one.
         return SAME_DIR
     return THIRD_PARTY
 
@@ -365,17 +387,20 @@ def graphics_module_file_set_findings():
 
 def check_file(path):
     """Return the findings for one file as (line, message) pairs."""
-    lines = path.read_text(encoding="utf-8", errors="ignore").split("\n")
+    # utf-8-sig, not utf-8: 410 files in src/ open with a byte-order mark, and read as plain utf-8 that mark stays
+    # in front of the first line, where `^\s*#` does not match - so the file's FIRST include was invisible to every
+    # rule below (a \".cpp\" whose own header was written there looked like a file with no own header at all).
+    lines = path.read_text(encoding="utf-8-sig", errors="ignore").split("\n")
     includes = []
     for number, line in enumerate(lines, start=1):
         match = INCLUDE.match(line)
         if match:
-            includes.append((number, group_of(match.group(1), match.group(2)), match.group(0)))
+            includes.append((number, group_of(match.group(1), match.group(2)), match.group(2), match.group(0)))
 
     findings = []
     if path.suffix == ".hpp":
         highest = 0
-        for number, group, text in includes:
+        for number, group, _, text in includes:
             if group == GLOBAL_HEADER:
                 continue
             if group < highest:
@@ -383,9 +408,18 @@ def check_file(path):
                     (number, f"{GROUP_NAMES[group]} group after {GROUP_NAMES[highest]}: {text}"))
             else:
                 highest = group
+    elif includes:
+        # A .cpp opens with its own header: that is the one TU where the declaration and the definition meet, so a
+        # header that has drifted from its implementation has nowhere else to show it. Checked only when a sibling
+        # `<stem>.hpp` exists (a main.cpp or an aggregator has none).
+        own = path.with_suffix(".hpp")
+        number, _, header, text = includes[0]
+        if own.exists() and header != own.name and not header.endswith("/" + own.name):
+            findings.append(
+                (number, f"a .cpp's first include is its own header ({own.name}), not: {text}"))
 
     seen = {}
-    for number, _, text in includes:
+    for number, _, _, text in includes:
         if text in seen:
             findings.append((number, f"duplicated (also on line {seen[text]}): {text}"))
         else:

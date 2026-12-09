@@ -2,10 +2,7 @@
 
 #include <QMetaObject>
 
-namespace vn
-{
-namespace appfw
-{
+VN_APPFW_NS_BEGIN
 namespace async
 {
 
@@ -22,5 +19,4 @@ void Scheduler::postResume(std::coroutine_handle<> h)
 }
 
 } // namespace async
-} // namespace appfw
-} // namespace vn
+VN_APPFW_NS_END

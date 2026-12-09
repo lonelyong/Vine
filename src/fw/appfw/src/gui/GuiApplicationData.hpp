@@ -4,12 +4,12 @@
 #include <memory>
 #include <vector>
 
-#include "../ApplicationData.hpp"
-
 #include <vine/Signal.hpp>
 
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
+
+#include "../ApplicationData.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -57,8 +57,11 @@ struct GuiApplicationData : public ApplicationData {
     /// called for - not a host that forgot the call, which is what the warnings key on.
     bool boot_ended = false;
 
-    Theme theme         = Theme::Light; // currently active theme
-    bool  follow_system = true;         // whether to follow the system theme
+    /// Theme currently applied to the GUI.
+    Theme theme = Theme::Light;
+
+    /// Whether theme changes follow the system setting rather than the stored choice.
+    bool follow_system = true;
 };
 
 VN_APPFWGUI_NS_END

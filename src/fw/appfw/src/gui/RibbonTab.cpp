@@ -1,8 +1,9 @@
 ﻿#include <vine/appfw/gui/RibbonTab.hpp>
 
-#include <SARibbon.h>
 #include <algorithm>
 #include <vector>
+
+#include <SARibbon.h>
 
 #include <vine/Exception.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>

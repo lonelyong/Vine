@@ -1,11 +1,12 @@
-#include <vine/appfw/Translation.hpp>
-#include <vine/appfw/gui/MessageBox.hpp>
+﻿#include <vine/appfw/gui/MessageBox.hpp>
+
+#include <functional>
 
 #include <QCoreApplication>
 #include <QMessageBox>
 #include <QThread>
 
-#include <functional>
+#include <vine/appfw/Translation.hpp>
 
 #include "Convert.hpp"
 #include "WindowData.hpp"

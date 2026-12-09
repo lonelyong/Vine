@@ -1,5 +1,11 @@
 #include "SurfaceWindow.hpp"
 
+#include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <utility>
+
 #include <QAction>
 #include <QCursor>
 #include <QEvent>
@@ -16,22 +22,15 @@
 #include <QWidget>
 #include <QWindow>
 
-#include <chrono>
-#include <cstdlib>
-#include <memory>
-#include <string>
-#include <utility>
-
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/Viewer.hpp>
+#include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/RenderBackendRegistry.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderEngine.hpp>
-#include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/SceneView.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/logging/Log.hpp>
-
 #include <vine/windowing/KeyCode.hpp>
 #include <vine/windowing/MouseButton.hpp>
 

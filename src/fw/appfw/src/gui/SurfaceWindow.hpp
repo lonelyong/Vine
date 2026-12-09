@@ -157,10 +157,16 @@ class SurfaceWindow : public QWindow {
      */
     void setContinuousRendering(bool on, int interval_ms);
 
-    /** @brief Gets where the surface lifecycle currently stands. */
+    /** @brief Returns where the surface lifecycle currently stands.
+     *
+     * @return The state the surface reports to its control.
+     */
     SurfaceState state() const;
 
-    /** @brief Gets why the surface reached Failed (empty otherwise). */
+    /** @brief Returns why the surface reached Failed.
+     *
+     * @return The failure reason; empty unless the state is Failed.
+     */
     String failureReason() const;
 
   public:
@@ -203,7 +209,8 @@ class SurfaceWindow : public QWindow {
     /** @brief Renders the frame a continuous tick owes, unless there is nothing to draw into or for. */
     void tickContinuous();
     /** @brief Resolves the view that owns a surface point (the router's answer, vetted; own view otherwise). */
-    vn::graphics::SceneView* routedView(int x, int y); /** @brief Pushes an event to @p target when it is not null (the one place a view is handed an event). */
+    vn::graphics::SceneView* routedView(int x, int y);
+    /** @brief Pushes an event to @p target when it is not null (the one place a view is handed an event). */
     void                     pushToView(vn::graphics::SceneView* target, const vn::windowing::MouseEvent& event);
     void                     pushToView(vn::graphics::SceneView* target, const vn::windowing::ScrollEvent& event);
     void                     pushToView(vn::graphics::SceneView* target, const vn::windowing::KeyEvent& event);

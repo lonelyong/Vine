@@ -39,6 +39,15 @@ class TranslationCatalog
     TranslationCatalog(const TranslationCatalog&)            = delete;
     TranslationCatalog& operator=(const TranslationCatalog&) = delete;
 
+  private:
+    /**
+     * @brief Takes ownership of a translator that the caller has already installed.
+     *
+     * @param translator Installed translator; an empty pointer produces an empty catalog.
+     */
+    explicit TranslationCatalog(std::unique_ptr<QTranslator> translator);
+
+  public:
     /**
      * @brief Installs Qt's own catalogs for @p language_tag: the text of `QMessageBox`, `QFileDialog` and the line-edit
      *        context menu.
@@ -92,13 +101,6 @@ class TranslationCatalog
     bool isInstalled() const noexcept;
 
   private:
-    /**
-     * @brief Takes ownership of a translator that the caller has already installed.
-     *
-     * @param translator Installed translator; an empty pointer produces an empty catalog.
-     */
-    explicit TranslationCatalog(std::unique_ptr<QTranslator> translator);
-
     std::unique_ptr<QTranslator> translator_;
 };
 

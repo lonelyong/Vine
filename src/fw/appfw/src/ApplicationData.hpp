@@ -29,9 +29,15 @@ VN_APPFW_NS_BEGIN
 class StartupProgress;
 
 struct ApplicationData {
-    // Members are destroyed in reverse declaration order; the order below is
-    // deliberately reversed so destruction matches the legacy explicit delete
-    // order (user_io first ... main_dispatcher last).
+    /**
+     * @brief Releases every member in the reverse of the declaration order below.
+     *
+     * @details
+     * - The order is deliberate: the members are declared in the reverse of the sequence the legacy explicit deletes
+     *   ran (the user I/O first, the main-thread dispatcher last), so destruction keeps that sequence.
+     * - The Qt application object is destroyed last, which is what lets the process construct the next Application.
+     */
+    virtual ~ApplicationData();
 
     /// The process-wide Qt application object a leaf stores here: a QCoreApplication for a headless host, the
     /// QApplication a GUI leaf builds instead (see GuiApplication). Declared FIRST, so it is destroyed LAST -
@@ -121,8 +127,6 @@ struct ApplicationData {
     /// the phases still to come are skipped (see Application::bootAbandoned()) instead of putting a main window on
     /// screen in an application that is already being torn down.
     bool boot_abandoned = false;
-
-    virtual ~ApplicationData();
 };
 
 VN_APPFW_NS_END

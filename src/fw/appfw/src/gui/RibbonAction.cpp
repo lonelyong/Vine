@@ -1,12 +1,12 @@
 ﻿#include <vine/appfw/gui/RibbonAction.hpp>
 
-#include <QAction>
-#include <QIcon>
 #include <optional>
 #include <utility>
 
-#include <vine/appfw/gui/CommandTarget.hpp>
+#include <QAction>
+#include <QIcon>
 
+#include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/UIElementData.hpp>
 
 #include "CommandBinding.hpp"

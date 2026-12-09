@@ -1,5 +1,9 @@
 #include <vine/appfw/gui/InputBox.hpp>
 
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -11,10 +15,6 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QVBoxLayout>
-
-#include <algorithm>
-#include <cstdint>
-#include <limits>
 
 #include "Convert.hpp"
 #include "GuiText.hpp"
