@@ -10,6 +10,7 @@
 VN_APPFWGUI_NS_BEGIN
 
 class ConsolePanel;
+class CommandInputFormRegistry;
 
 /**
  * @brief UserIO that shows its output and prompts in a ConsolePanel.
@@ -74,6 +75,19 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      */
     void setConsolePanel(ConsolePanel* console);
 
+    /**
+     * @brief Binds the table of product-supplied forms the collector consults before the generated one.
+     *
+     * @details
+     * - The application owns the table and binds it once, right after it creates this IO (GuiApplication::createUserIO());
+     *   a product never binds one.
+     * - Borrowed, and read only while a read is being collected. An unbind (nullptr) restores the generated form for
+     *   every command.
+     *
+     * @param registry The host's input-form table, or nullptr to unbind.
+     */
+    void setCommandInputFormRegistry(CommandInputFormRegistry* registry);
+
     void setCommandManager(vn::appfw::CommandManager* manager) override;
 
   public:
@@ -112,6 +126,20 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      */
     virtual vn::async::Task<std::optional<vn::appfw::CommandArguments>>
         readInputAsync(const String& command, const String& title, std::span<const vn::appfw::CommandParameterSet> sets) override;
+
+    /**
+     * @brief Collects a command's input from a request, preferring a registered product form over the generated one.
+     *
+     * @details
+     * - Resolves the form on the application thread: a form registered for the request's command (through the bound
+     *   `CommandInputFormRegistry`) when it builds one, else the generated `CommandParameterDialog`.
+     * - The three-parameter overload forwards here with an empty target, so the console fallback and the visual
+     *   collector answer through one code path.
+     *
+     * @param request What to ask, for which command, and about which target.
+     * @return The arguments to append, or `std::nullopt` when the user cancelled or the slot was busy.
+     */
+    virtual vn::async::Task<std::optional<vn::appfw::CommandArguments>> readInputAsync(const vn::appfw::CommandInputRequest& request) override;
     virtual vn::async::Task<std::optional<PathList>>              getDirsAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
 
   private:

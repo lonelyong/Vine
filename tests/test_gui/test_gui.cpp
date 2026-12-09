@@ -68,6 +68,8 @@
 #include <vine/appfw/gui/AboutPanel.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandManagerDialog.hpp>
+#include <vine/appfw/gui/CommandInputForm.hpp>
+#include <vine/appfw/gui/CommandInputFormRegistry.hpp>
 #include <vine/appfw/gui/CommandParameterDialog.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/ConfigWindow.hpp>
@@ -13980,6 +13982,49 @@ vn::appfw::CommandParameterSet singleSet(const vn::appfw::CommandParameter& para
     return set;
 }
 
+/**
+ * @brief A product form for the collector cases: records the request's target and answers a prepared value.
+ *
+ * It plays the part `robotstudio`'s `AddLinkForm` plays - a form a product registered for a command - so the collector's
+ * preference, its one answer and its release can be driven without a real command or document.
+ */
+class RecordingForm final : public guifw::CommandInputForm {
+    VN_OBJECT_META(RecordingForm, guifw::CommandInputForm)
+
+  public:
+    RecordingForm(vn::appfw::CommandTarget target, std::optional<vn::appfw::CommandArguments> answer)
+      : CommandInputForm(new QDialog(nullptr))
+      , target(target)
+      , answer(std::move(answer))
+    {}
+
+    void askModeless(AnswerHandler handler) override
+    {
+        asked_   = true;
+        handler_ = std::move(handler);
+        // Answer on the next turn, like a user leaving a real form: the collector has parked on its done event by then.
+        QTimer::singleShot(0, impl<QDialog>(), [this] {
+            if (handler_) {
+                auto pending = std::move(handler_);
+                pending(std::move(answer));
+            }
+        });
+    }
+
+    /// Whether the collector asked this form for an answer.
+    [[nodiscard]] bool asked() const
+    {
+        return asked_;
+    }
+
+    vn::appfw::CommandTarget                   target; ///< The target the request carried.
+    std::optional<vn::appfw::CommandArguments> answer; ///< What the form answers; emptied once answered.
+
+  private:
+    AnswerHandler handler_;
+    bool          asked_{ false };
+};
+
 } // namespace
 
 // 默认值进表单、再由表单原样送出：GUI 因此能跑到与 CLI 相同的参数上，而不只是声明的默认值。
@@ -14399,6 +14444,169 @@ TEST_F(GuiTest, AButtonCannotStartACommandWhileAnotherWaitsForInput)
     bindConsole(app, nullptr);
     cm->unregisterCommand(name);
     cm->clearHistory();
+}
+
+// The input-form table: a duplicate is refused (a form is that command's policy, not a stack), an empty name and a null
+// factory are refused, and unregistering restores the generated fallback.
+TEST(CommandInputFormRegistryTest, ADuplicateIsRefusedAndUnregisterRestoresTheFallback)
+{
+    guifw::CommandInputFormRegistry registry;
+    const vn::String                name(u8"probe");
+
+    const auto factory = [](const vn::appfw::CommandInputRequest&) -> std::unique_ptr<guifw::CommandInputForm> {
+        return std::make_unique<RecordingForm>(vn::appfw::CommandTarget{}, std::nullopt);
+    };
+
+    EXPECT_FALSE(registry.hasForm(name));
+    EXPECT_TRUE(registry.registerForm(name, factory));
+    EXPECT_TRUE(registry.hasForm(name));
+    EXPECT_FALSE(registry.registerForm(name, factory)) << "a second form for one command is refused";
+    EXPECT_FALSE(registry.registerForm(vn::String(), factory)) << "an empty name is refused";
+    EXPECT_FALSE(registry.registerForm(u8"null_factory", {})) << "a null factory is refused";
+
+    EXPECT_TRUE(registry.unregisterForm(name));
+    EXPECT_FALSE(registry.hasForm(name)) << "unregistering restores the generated fallback";
+    EXPECT_FALSE(registry.unregisterForm(name));
+}
+
+// The collector prefers a registered product form over the generated one, hands it the dispatch target, and answers the
+// call with what the form returned.
+TEST_F(GuiTest, ARegisteredFormAnswersThroughTheCollectorAndSeesTheTarget)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    // Declared before the registry, so the registry (which holds the capturing factory) is destroyed first.
+    vn::appfw::CommandTarget seen_target;
+    guifw::CommandInputFormRegistry registry;
+    const vn::String                name(u8"form_registry_probe");
+    ASSERT_TRUE(registry.registerForm(
+      name, [&seen_target](const vn::appfw::CommandInputRequest& request) -> std::unique_ptr<guifw::CommandInputForm> {
+          seen_target = request.target;
+          return std::make_unique<RecordingForm>(
+            request.target,
+            vn::appfw::CommandArguments({ vn::String(u8"--label"), vn::String(u8"from-form") }));
+      }));
+    io->setCommandInputFormRegistry(&registry);
+
+    vn::appfw::CommandParameter label;
+    label.name = u8"label";
+    label.kind = vn::appfw::CommandParameterKind::String;
+    std::vector<vn::appfw::CommandParameterSet> sets{ singleSet(label) };
+
+    // A sentinel, never dereferenced: this pins that the request's target travels to the form unchanged.
+    auto* sentinel = reinterpret_cast<vn::appfw::Document*>(std::uintptr_t{ 0x1234 });
+
+    bool                                       done = false;
+    std::optional<vn::appfw::CommandArguments> answer;
+    [&]() -> vn::async::DetachedTask {
+        vn::appfw::CommandInputRequest request;
+        request.command         = name;
+        request.title           = u8"Probe";
+        request.sets            = sets;
+        request.target.document = sentinel;
+        answer                  = co_await io->readInputAsync(request);
+        done                    = true;
+    }();
+    pumpUntil([&] { return done; });
+
+    ASSERT_TRUE(done);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ(findParameterForm(), nullptr) << "the generated dialog is not used when a product form answers";
+    ASSERT_EQ(answer->tokens().size(), 2u);
+    EXPECT_EQ(answer->tokens()[1], vn::String(u8"from-form"));
+    EXPECT_EQ(seen_target.document, sentinel) << "the form receives the dispatch target, not a current one";
+
+    io->setCommandInputFormRegistry(app->commandInputFormRegistry());
+}
+
+// A factory that declines (answers null) falls back to the generated dialog, so a form is an addition, never a
+// requirement.
+TEST_F(GuiTest, AFallingBackFactoryUsesTheGeneratedForm)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    guifw::CommandInputFormRegistry registry;
+    const vn::String                name(u8"form_registry_decliner");
+    ASSERT_TRUE(registry.registerForm(
+      name, [](const vn::appfw::CommandInputRequest&) -> std::unique_ptr<guifw::CommandInputForm> { return nullptr; }));
+    io->setCommandInputFormRegistry(&registry);
+
+    vn::appfw::CommandParameter label;
+    label.name          = u8"label";
+    label.kind          = vn::appfw::CommandParameterKind::String;
+    label.default_value = vn::appfw::CommandValue(u8"generated");
+    std::vector<vn::appfw::CommandParameterSet> sets{ singleSet(label) };
+
+    bool                                       done = false;
+    std::optional<vn::appfw::CommandArguments> answer;
+    [&]() -> vn::async::DetachedTask {
+        vn::appfw::CommandInputRequest request;
+        request.command = name;
+        request.sets    = sets;
+        answer          = co_await io->readInputAsync(request);
+        done            = true;
+    }();
+    pumpUntil([&] { return findParameterForm() != nullptr; });
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr) << "a declining factory falls back to the generated form";
+    clickOk(form);
+    pumpUntil([&] { return done; });
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_EQ(answer->tokens().size(), 2u);
+    EXPECT_EQ(answer->tokens()[1], vn::String(u8"generated"));
+
+    io->setCommandInputFormRegistry(app->commandInputFormRegistry());
+}
+
+// The GUI entry asks a registered form even when the command declares nothing: the product decided what to ask, so the
+// empty declaration does not skip the form.
+TEST_F(GuiTest, AFormIsAskedForACommandWithoutADeclaration)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"no_declaration_form_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<DummyCommand>(name));
+
+    auto* forms = app->commandInputFormRegistry();
+    ASSERT_NE(forms, nullptr);
+
+    auto* built = new std::atomic<bool>{ false };
+    ASSERT_TRUE(forms->registerForm(
+      name, [built](const vn::appfw::CommandInputRequest&) -> std::unique_ptr<guifw::CommandInputForm> {
+          built->store(true);
+          return std::make_unique<RecordingForm>(vn::appfw::CommandTarget{}, vn::appfw::CommandArguments{});
+      }));
+
+    guifw::executeCommandFromUi(name);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!built->load() && std::chrono::steady_clock::now() < deadline) {
+        app->mainThreadDispatcher()->deliverPostedCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    EXPECT_TRUE(built->load()) << "a form is asked even when the command declares nothing";
+
+    while (cm->historyCount() < 1 && std::chrono::steady_clock::now() < deadline) {
+        app->mainThreadDispatcher()->deliverPostedCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_GE(cm->historyCount(), 1) << "the form's empty answer still dispatches the command";
+    EXPECT_EQ(cm->historyAt(0)->result.status(), vn::appfw::CommandStatus::Success);
+
+    static_cast<void>(forms->unregisterForm(name));
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+    delete built;
 }
 
 // A window asks its close gate on every close request and presents the refusal through the framework's one

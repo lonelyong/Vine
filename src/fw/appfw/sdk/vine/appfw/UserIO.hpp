@@ -10,6 +10,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
+#include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/raw_ptr.hpp>
@@ -328,6 +329,27 @@ class VN_APPFW_API UserIO : public Object {
      *       against an older header keep the slot indices they already used.
      */
     virtual bool hasPendingInput() const = 0;
+
+    /**
+     * @brief Collects one command's input from a request that also names the dispatch target.
+     *
+     * @details
+     * - The request form of the one "collect the command's parameters" seam. It exists beside the
+     *   `(command, title, sets)` overload because a product's own form may need the document the dispatch resolved: a
+     *   choice list that exists only while a particular document is open is a fact of the TARGET, not of the declaration.
+     * - The default implementation forwards to the `(command, title, sets)` overload, so a host compiled against the older
+     *   header keeps working, and an implementation that overrides only that one answers requests through it.
+     * - The visual implementation prefers a registered `gui::CommandInputForm` for the command and falls back to the
+     *   generated dialog; a headless implementation prompts item by item (through the forwarded overload).
+     *
+     * @param request What to ask, for which command, and about which target; the request borrows its declaration.
+     * @return The arguments to append (discriminant + `--name value`), or `std::nullopt` when the user cancelled.
+     *
+     * @note Declared after every earlier virtual on purpose - including `hasPendingInput()` - so appending it keeps the
+     *       slot indices of implementations compiled against an older header. A form is created and shown on the
+     *       application thread; the implementation marshals when it has to.
+     */
+    virtual vn::async::Task<std::optional<CommandArguments>> readInputAsync(const CommandInputRequest& request);
 
     /**
      * @brief Returns the bound command manager.

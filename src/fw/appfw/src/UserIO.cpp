@@ -253,6 +253,14 @@ UserIO::readInputAsync(const String& command, const String& title, std::span<con
     co_return CommandArguments(std::move(tokens));
 }
 
+vn::async::Task<std::optional<CommandArguments>> UserIO::readInputAsync(const CommandInputRequest& request)
+{
+    // The request form is the three-parameter seam plus the dispatch target. An implementation that predates it (or a
+    // headless one that needs no target) answers through its own `(command, title, sets)` override, which the virtual
+    // dispatch below reaches - so a host compiled against the older header keeps working.
+    co_return co_await readInputAsync(request.command, request.title, request.sets);
+}
+
 UserIO::PathCheck UserIO::checkPath(const String& text, const FileReadOptions& options)
 {
     return checkPath(text, /*directory=*/false, options);

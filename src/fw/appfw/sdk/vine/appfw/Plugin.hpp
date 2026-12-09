@@ -188,6 +188,13 @@
  * (its width is part of `EventBusError`'s layout; the backlog parked that change on the next ABI batch), so both layout
  * changes rebuild every plugin.
  *
+ * 29u: a command's input can be collected from a request that names its dispatch target. `UserIO` gained an appended
+ * `readInputAsync(const CommandInputRequest&)` virtual (the earlier slots keep their indices), and
+ * `CommandParameterDialog` gained `CommandInputForm` as its base, which changes its vtable and layout. The new
+ * `CommandInputRequest`, `gui::CommandInputForm` and `gui::CommandInputFormRegistry` are SDK types, and
+ * `GuiApplication::commandInputFormRegistry()` / `CommandManager::canonicalName()` are non-virtual additions.
+ * Every plugin is rebuilt before it loads.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -197,7 +204,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 28u
+#define VN_APPFW_PLUGIN_ABI_VERSION 29u
 
 VN_APPFW_NS_BEGIN
 

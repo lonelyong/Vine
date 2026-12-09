@@ -24,6 +24,7 @@
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/appfw/ConfigManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/UserIO.hpp>
@@ -2284,7 +2285,7 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
                 }
 
                 // 2) Required parameters are missing: collect them in ONE host-abstracted interaction. A visual host
-                //    shows a dialog for the whole reduced set, a console host prompts them in order - the UserIO
+                //    shows a form for the whole reduced set, a console host prompts them in order - the UserIO
                 //    implementation decides, and this loop never touches a widget. A present-but-wrong token is a
                 //    caller error, so this runs only for the missing case (N6).
                 if (!validation.ok && validation.set_index >= 0 && !validation.missing_required.empty()) {
@@ -2302,8 +2303,16 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
                         }
                     }
 
-                    const std::optional<CommandArguments> collected = co_await io->readInputAsync(
-                        name, commandDescription(name).value_or(name), std::span<const CommandParameterSet>(&pending, 1));
+                    // The request names the dispatch's OWN target: a product form opened here presents the same subject
+                    // the call acts on, exactly as the GUI entry's request does (2.21, R16). A console host ignores the
+                    // target and prompts item by item through the forwarded overload.
+                    CommandInputRequest request;
+                    request.command = name;
+                    request.title   = commandDescription(name).value_or(name);
+                    request.sets    = std::span<const CommandParameterSet>(&pending, 1);
+                    request.target  = target;
+
+                    const std::optional<CommandArguments> collected = co_await io->readInputAsync(request);
                     if (!collected) {
                         co_return cancelledResult();
                     }
@@ -3047,6 +3056,16 @@ std::optional<std::vector<CommandParameterSet>> CommandManager::commandParameter
         return std::nullopt;
     }
     return it->second.parameter_sets;
+}
+
+std::optional<String> CommandManager::canonicalName(const String& name) const
+{
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    const auto                  it = d->registry.find(d->resolveName(name));
+    if (it == d->registry.end()) {
+        return std::nullopt;
+    }
+    return it->first;
 }
 
 std::optional<String> CommandManager::commandUsage(const String& name) const

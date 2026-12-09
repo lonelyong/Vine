@@ -1,9 +1,9 @@
 # appfw's command arguments
 
-> **Status**: living (F1-F4 and F7-F16 are in the tree)
+> **Status**: living (F1-F4 and F7-F17 are in the tree)
 > **Last verified**: 2026-12-08
 > **Scope**: tokenising one line of text; the declared parameter model (kinds, parameter sets); the three carriers (text tokens, typed values, an instance); dispatch validation, defaults and the prompting policy; the invocation entries and their prompt / error / exit behaviour; help, completion and the canonical record; declared outputs and the result-to-input boundary. Object parameters, a text pipeline, units and dimensions are not covered.
-> **Sources**: `Command.hpp`, `CommandDeclaration.hpp`, `CommandAvailability.hpp`, `CommandGrammar.hpp`, `CommandArguments.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `CommandAvailability.cpp`, `CommandGrammar.cpp`, `CliApplication.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`
+> **Sources**: `Command.hpp`, `CommandDeclaration.hpp`, `CommandAvailability.hpp`, `CommandInputRequest.hpp`, `CommandGrammar.hpp`, `CommandArguments.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `CommandAvailability.cpp`, `CommandGrammar.cpp`, `UserIO.hpp`, `gui/CommandInputForm.hpp`, `gui/CommandInputFormRegistry.hpp`, `CliApplication.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`, `tests/test_gui/test_gui.cpp`
 > **Backlog**: `.ai/backlog/appfw-command-arguments.md`
 
 ## 1. Overview
@@ -86,7 +86,7 @@ Boundary: an object result (a document, view or id) reaches the next command as 
 
 2.11 **Prompting is a property of the entry, not of the process**: `CommandAvailabilityContext::interactive` says whether input is *possible*; two entries treat that as permission to ask - the text entry and a GUI command item - and both now ask through one host-abstracted seam, `UserIO::readInputAsync()`, whose visual implementation is the generated form (`CommandParameterDialog`, F16) and whose console implementation prompts item by item. The visual collector is MODELESS and occupies the same single interaction slot as every other read: a second collection while one is open answers no arguments, and host shutdown releases the waiter. The GUI item no longer calls the form builder itself or runs a nested event loop. The programmatic name entry (CLI one-shot, C++, macro replay) and the instance entry never prompt.
 Why: G4 (a programmatic call must not block on a terminal) and G3 (a script reads the same flow every run). Paying: G6 - the entries have different prompt behaviour; the entry matrix (F12) is the one place that states it. G1/G6 - one collector (`readInputAsync`) instead of "console asks in dispatch, GUI builds its own dialog", so a host states only how to ask, not a second grammar.
-Boundary: the console and the CLI REPL prompt; a one-shot CLI run with a TTY does not, and answers `InvalidArguments`; a GUI item asks only where a declaration exists, and an undeclared command keeps asking through `UserIO` itself. Both prompting entries refuse a new command while the INTERACTION SLOT is busy - the console reports it in `onLineEntered()`, and `executeCommandFromUi()` asks `UserIO::hasPendingInput()` for ribbon and Backstage clicks - so a second click cannot start a command whose own read would be refused by the single slot. "The slot is busy", not "a command is running": a command that merely runs touches no interaction, and the serialization gate alone decides what may run beside it (`ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`), so a view/file command stays clickable while a document task runs. The collector returns the arguments to APPEND (discriminant + `--name value`), which the caller merges and the one validator checks; `readInputAsync` never validates or builds a record of its own.
+Boundary: the console and the CLI REPL prompt; a one-shot CLI run with a TTY does not, and answers `InvalidArguments`; a GUI item asks where the command declares parameters OR a form is registered for it (2.22), and an otherwise undeclared command keeps asking through `UserIO` itself. Both prompting entries refuse a new command while the INTERACTION SLOT is busy - the console reports it in `onLineEntered()`, and `executeCommandFromUi()` asks `UserIO::hasPendingInput()` for ribbon and Backstage clicks - so a second click cannot start a command whose own read would be refused by the single slot. "The slot is busy", not "a command is running": a command that merely runs touches no interaction, and the serialization gate alone decides what may run beside it (`ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`), so a view/file command stays clickable while a document task runs. The collector returns the arguments to APPEND (discriminant + `--name value`), which the caller merges and the one validator checks; `readInputAsync` never validates or builds a record of its own.
 
 2.12 **One command line is bounded; per-parameter bounds are not**: the text typed into the text entry and the argument text a programmatic carrier holds (tokens or value spellings summed; the command name is not counted) is at most `kMaxCommandLineLength` (8192) characters. A longer one is refused in the dispatch funnel as `InvalidArguments` before the command is instantiated, and the text entry refuses the raw line before splitting it; one line bound covers any single argument, so no per-parameter rule exists.
 Why: G10 (the framework carries the text and must cost it) and G8 (no command needs a tighter bound today). Paying: G4 - a declared command's canonical record can be longer than the input line, because the declaration adds `--name ` prefixes and defaults.
@@ -129,6 +129,16 @@ Why: G1 and G5 - the two questions have different readers and different times: a
 Paying: G8 - no capability is added; the types keep their names, layouts and exported symbols, so the plugin ABI does not move and this is a source-level re-home. G4 - `CommandTarget` lives in the lower header although it is the subject of BOTH halves; a type both need must sit below both, and forward-declaring it in `Command.hpp` would make the operation's own signatures unreadable to save a file boundary.
 Boundary: availability is a QUERY and holds no run state - no cancellation, no arguments, no progress. The execution context carries the admission VALUE it was let in with (`admission()`), so a body cannot re-ask a question whose answer may have moved; the declared half stays `CommandRequirements::evaluate()` and the dynamic half stays the command's `availability()` override.
 
+2.21 **One collection request, and it carries the dispatch target**: `UserIO::readInputAsync(const CommandInputRequest&)` is appended after the three-parameter one (and after every earlier virtual, so the slots an older host compiled against keep their indices). `CommandInputRequest` carries `command` (canonical), `title`, `sets` (what to ask) and `target` (the document and view the dispatch resolved), and both prompting entries - the GUI item and the console dispatcher - build one. It is a request object rather than a fourth parameter because the four facts are one ask (`G12`), not because a fifth is expected; the three-parameter overload stays as the forwarder a host or a worker thread still reaches (`VisualUserIO` forwards it into the request with an empty target, the console keeps prompting through it).
+Why: `G4` and `G10` - the three loose parameters cannot carry the document a dynamic choice list is a fact of, and a form that resolved `MainWindow::current()` for itself would answer "what is current when the form shows" instead of "what the dispatch resolved", which is the unwritten convention `G4` forbids. An appended virtual keeps every existing slot index, so a host built against the older header keeps its override.
+Paying: `G2` and `G10` - every `UserIO` consumer now includes the availability vocabulary (a lower header with no coroutine), and the request borrows its declaration: the caller keeps `sets` alive until the returned task completes, and a form copies what it keeps.
+Boundary: the request BORROWS; the target's layers may all be null (the console dispatcher resolves none). A form opened for one target keeps describing that target even if the user switches tabs meanwhile - the dispatch it answers also goes there, the same rule `CommandTarget` states for an awaiting command.
+
+2.22 **A product's form presents the command's input; the declaration is still the grammar**: `gui::CommandInputForm` is a `Window` with one virtual, `askModeless(AnswerHandler)`, that answers the call's `CommandArguments` (or nothing on cancel). A product registers a factory for one command in `GuiApplication::commandInputFormRegistry()` (a `gui::CommandInputFormRegistry`, a sibling of the view registry, keyed by the canonical name); `VisualUserIO` asks it first and falls back to the generated `gui::CommandParameterDialog`, which is itself a `CommandInputForm`. `executeCommandFromUi()` resolves the canonical name once (`CommandManager::canonicalName()`), puts the target in the request, and asks a form even when the declaration is empty when one is registered. A form reads the declaration and the target, presents only the parameters the request names and leaves the rest absent; dispatch validates, fills defaults and canonicalizes exactly as it does for any call.
+Why: `G1` and `G12` - two descriptions of "what this command accepts" drift the moment one changes, and the CLI and help read the declaration, so a form is a READER, not a second grammar. `G5` - "which form presents this command" is a fact of the host's UI, so a plugin registers it where it registers its views. `G8` - the consumer exists today (`robotstudio`'s `add_link`, whose parent list is a fact of the open definition). `G9` - one table with a fallback means a form is an addition, never a requirement.
+Paying: `G10` - a `std::function` registered by a plugin points into that plugin's code, so the plugin removes its rows in `unload()`; the registry owns the factories and never the forms, and one form is created per read. `G8` - there is no layout/field framework behind this: a form is the product's own widget, with no palette, preview hook or wizard state.
+Boundary: a form never mutates a document, dispatches, or reports the command's outcome; the one check it may make itself is "a required field was left blank". GUI only - a headless host has no table and the console never consults one. The collector owns the form for one read, dismisses it (closing its widget directly, never through a product's own close gate), and a cancellation may end a read on another thread, so the form is released where Qt may destroy a widget (the next read or the collector's destruction), never inline from the cancellation.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -149,6 +159,7 @@ Boundary: availability is a QUERY and holds no run state - no cancellation, no a
 | F14 | Command line length bound | one command line / argument text is at most 8192 characters; a longer one is `InvalidArguments` | landed (T5) |
 | F15 | Declared outputs | `Command::outputs()` names each result value and its kind; every produced value is checked at the report funnel | landed (T8) |
 | F16 | GUI parameter form | a command item asks for the declared parameters through a form built from the declaration, then dispatches the answer | landed (T18) |
+| F17 | Product input forms | a product registers its own form for a command (which may read the dispatch target); the collector prefers it over the generated form | landed (T19) |
 
 ### 3.1.1 F1 Tokenising text
 
@@ -229,7 +240,7 @@ Boundary: availability is a QUERY and holds no run state - no cancellation, no a
 | CLI one-shot | tokens | yes | no | canonical |
 | C++ name entry | tokens | yes | no | canonical |
 | C++ typed `fromValues` | values | yes | no | canonical |
-| GUI item `executeCommandFromUi()` | tokens (built by the form) | yes | yes, through the generated form | canonical |
+| GUI item `executeCommandFromUi()` | tokens (built by the registered or generated form) | yes | yes, through the registered or generated form | canonical |
 | ribbon / shortcut / macro | tokens | yes | no | canonical |
 | C++ instance / `executeChild(unique_ptr)` | fields | no (C7) | no | empty arguments |
 
@@ -270,7 +281,15 @@ Boundary: availability is a QUERY and holds no run state - no cancellation, no a
 - **Requirements** (R9): the declaration is read through `commandParameters()`, so showing the form instantiates nothing; the values a click sends are exactly the values `getStringAsync`-style prompts and the CLI produce.
 - **Acceptance** (T18).
 - **Caveat**: a whole-number editor always holds a value, so an optional `Integer` is sent with the number it shows; declare a default when "absent" has to stay expressible (N7). A path row's dialog filter comes from the declaration (`extensions`), and a row with no extension list still offers every file. A parameter that only applies to some modes is expressed as a parameter SET, not as a hidden row: `meshstudio`'s `export` declares one spelling per format, so the set drop-down IS the format picker and a spelling never shows an option it would ignore.
+# 3.1.17 F17 Product input forms
 
+- **Behaviour**: `gui::CommandInputForm` is a `Window` with one virtual, `askModeless(AnswerHandler)`, that shows itself modelessly and answers once: the call's `CommandArguments` (discriminant unless the default set, then `--name value` pairs) or `std::nullopt` on cancel or close. A product registers a `Factory` for one command's canonical name in `GuiApplication::commandInputFormRegistry()` (`registerForm()`, `unregisterForm()`, `hasForm()`, `createForm()`); a duplicate, an empty name and a null factory are refused, and a factory that throws or answers null falls back to the generated dialog. `VisualUserIO::readInputAsync(const CommandInputRequest&)` resolves the form on the application thread - the registered one first, the generated `CommandParameterDialog` otherwise - and the three-parameter overload forwards into it with an empty target. `gui::executeCommandFromUi(name)` resolves the canonical name once (`CommandManager::canonicalName()`), passes the command's whole declaration and the dispatch target, and asks a form even when the declaration is empty when one is registered; a command with neither a declaration nor a form is dispatched directly. The console dispatcher builds the same request from inside the dispatch, so it carries the target it is dispatching to as well as the still-missing subset - a form opened mid-call presents the same subject as the call - and no console ever consults the table.
+- **Constraints** (C16, C17, C18): a form is a presentation - no grammar, no validation beyond a blank required field, no document write, no dispatch; every value it sends is one the user saw; an omitted parameter stays absent. The table is GUI-only, application-thread-only, keyed by canonical name, and refuses a duplicate. The request borrows its declaration.
+- **Requirements** (R14, R15, R16): a form is optional (every command still runs from the declaration in the console, the CLI and the programmatic entries); a plugin removes every registered row in `unload()`; a form receives the dispatch target, never "the current document at show time".
+- **Acceptance** (T19): `CommandInputFormRegistryTest.ADuplicateIsRefusedAndUnregisterRestoresTheFallback`, `GuiTest.ARegisteredFormAnswersThroughTheCollectorAndSeesTheTarget`, `GuiTest.AFallingBackFactoryUsesTheGeneratedForm`, `GuiTest.AFormIsAskedForACommandWithoutADeclaration`; `robotstudio`'s `add_link` form (`AddLinkForm`) is the worked consumer.
+- **Caveat**: a form that re-implements a command's rule, or supplies a value the user never saw, forks the rule the declaration and the command body own (N8, §6.11, §6.15). The form's initial row may NAME the command's rule in its placeholder and prefill a choice the user can change; that is presenting a default, not inventing one. An installed `robotstudio` definition always has a base link (`deviceKinds()` creates `base`), so the product's form never meets a zero-link definition.
+
+##
 ## 4. Public Interface
 
 ### 4.1 `CommandArguments` / tokenising
@@ -337,10 +356,28 @@ Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cp
 | `CommandStatus` | gains `InvalidArguments`, mapped by the CLI to its usage exit code |
 | `CommandResult` | `data()` stays an opaque host payload; `setOutput(name, value)` / `output<T>(name)` / `outputs()` are the declared channel, checked before a result leaves the manager |
 
+### 4.6 Input requests and product forms
+
+Declared in `CommandInputRequest.hpp` (the request and its two includes: `CommandDeclaration.hpp` for the sets, `CommandAvailability.hpp` for the target) and `gui/CommandInputForm.hpp` / `gui/CommandInputFormRegistry.hpp` (the form base and the host table). The request has a header of its own so a product form can name the value it is built from without pulling the host's whole interaction contract (`UserIO.hpp`) into a widget.
+
+| Interface | Contract |
+| --- | --- |
+| `CommandInputRequest` | `command` (canonical), `title`, `sets` (what to ask; borrowed) and `target` (the resolved `CommandTarget`; layers may be null) |
+| `UserIO::readInputAsync(const CommandInputRequest&)` | appended virtual; the default forwards to the three-parameter overload, so an older host keeps working |
+| `gui::CommandInputForm` | abstract `Window`: `askModeless(AnswerHandler)` answers once - the call's arguments or `std::nullopt`; the collector owns it and dismisses it with `Window::close()` |
+| `gui::CommandParameterDialog : gui::CommandInputForm` | the generated implementation; `setDeclaration(title, sets)` is its filler |
+| `gui::CommandInputFormRegistry` | `registerForm` / `unregisterForm` / `hasForm` / `createForm`; owns the factories, never the forms; a duplicate, empty name or null factory is refused |
+| `GuiApplication::commandInputFormRegistry()` | the host table; a sibling of `viewRegistry()`, built with the application data so `createUserIO()` binds it |
+| `VisualUserIO::setCommandInputFormRegistry(...)` | borrowed; bound by the application that created both, read only while collecting |
+| `CommandManager::canonicalName(name)` | the canonical command name an alias resolves to, read without instantiating; `nullopt` for an unresolved name |
+
 ## 5. Constraints, Requirements and Invariants
 
 | # | Constraint |
 | --- | --- |
+| C16 | A form is a presentation: it answers the call's arguments and nothing else. It declares no kind, default, range or rule; it does not validate beyond a blank required field; it does not mutate a document, dispatch, or report an outcome. It presents only the parameters the request NAMES - the request says what to ask, and the dispatcher asks only what a call still lacks - and every value it sends is one the user saw in the form, so an omitted parameter stays absent and is supplied by the declaration's default or the command's own rule. The collector creates and destroys it for one read; it never deletes itself. A form may receive an empty target; it then answers null (the collector falls back) or presents only what needs none. |
+| C17 | The input-form table is GUI-only, application-thread-only, keyed by the canonical command name, and refuses a duplicate. It is host data, not an operation on a declaration (2.19). A headless host has no table; the console never consults one. |
+| C18 | The request borrows its declaration: the caller keeps it alive until the returned task completes, and a form copies what it keeps. |
 | C1 | Tokenising is lexical only and interprets no options; a backslash escapes only immediately before a quote. |
 | C2 | Arguments have value semantics and are immutable during execution; they are never written into the command object. |
 | C3 | History and events record the canonical form. |
@@ -369,6 +406,9 @@ Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cp
 | R8 | Defaults are filled at dispatch on both declared carriers; the instance entry fills none. |
 | R9 | Listing, help and completion read the registration cache and never instantiate a command. |
 | R10 | The CLI maps `InvalidArguments` to 2, `Failed` to 1, `NotApplicable` to 3 and `Cancelled` to 130; the mapping is explicit code. |
+| R14 | A form is optional. Every command still runs from the declaration alone in the console, the CLI and the programmatic entries, and a command with no form keeps the generated form. |
+| R15 | A plugin removes every form it registered in `unload()`, before its library goes away; the framework does not track owners. |
+| R16 | A form receives the dispatch target, never "the current document at show time"; a command's target stays the one the dispatch resolved. |
 | R11 | `value<T>()` returns `std::nullopt` when the parameter is absent and no default exists; `T` must match the declared kind. |
 | R12 | The command-line bound is the framework's and covers the raw typed line and every programmatic carrier (declared, undeclared, typed, child); only the input text is bounded, not the canonical record's prefixes and defaults. |
 | R13 | Declared outputs are checked once, where every execution reports its result, so the caller, the `executed` event and the history see the checked result; an absent declared output is legal; a registered command's invalid table is refused at registration and an unregistered instance's fails its first run. |
@@ -376,6 +416,8 @@ Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cp
 | # | Invariant |
 | --- | --- |
 | N1 | One execution has one argument list, destroyed with the frame when it ends. |
+| N8 | One read, one form, one answer. A second read while one is open is refused before a form exists; cancellation and shutdown answer nothing. |
+| N9 | The dispatcher's validator is the only judge of a call, whatever produced its arguments. |
 | N2 | The name and the arguments travel separately; the name takes no token slot. |
 | N3 | A non-default set's discriminant appears in the call record; the default set's does not, whether or not the caller typed it. |
 | N4 | One execution has one canonical argument record, whichever carrier built it. |
@@ -446,6 +488,41 @@ Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cp
 - How to detect it: a parent that casts `data()`; the child's `outputs()` is empty although it produces a value.
 - How to prevent it: declare the value (F15) and set it with `setOutput()`; keep `data()` for a host that owns the type it stores there.
 
+### 6.11 A form that re-implements a command rule
+
+- How it fails: the form computes "the parent is the selected link, else the base" itself and sends it explicitly; a later change to the command's fallback leaves two answers, and a script and a click disagree.
+- How to detect it: the form's code names a rule the command documents; the command has the same branch.
+- How to prevent it: the form's initial row names the rule and sends nothing; the command's rule runs (2.22).
+
+### 6.12 A factory that outlives its plugin
+
+- How it fails: a plugin is unloaded without `unregisterForm()`, the table keeps a `std::function` whose code is gone, and the next click jumps into an unmapped page.
+- How to detect it: `hasForm()` still answers after `unload()`; a test unloads and asks.
+- How to prevent it: `unload()` removes every row (R15); `robotstudio`'s `AddLinkForm` row is removed there.
+
+### 6.13 A form parented to a widget that dies first
+
+- How it fails: the product parents its dialog to a panel or a window that is destroyed while the read waits; Qt destroys the wrapper with it and the answer never arrives.
+- How to detect it: the read never completes after the owner closes; `hasPendingInput()` stays true.
+- How to prevent it: the form is parentless and owned by the collector, the same rule the generated dialog already follows (2.22).
+
+| D15 | The command opens its own window in `execute()` | The command must run headless (CLI, scripts, tests), so a widget in it breaks the layering (`G2`); the entry already asked the declaration, so the user would meet two forms (`G1`); the window would bypass the interaction slot, cancellation and shutdown (`G10`). | none |
+| D16 | Dynamic `choices` on `CommandParameter` | The declaration is the process-lifetime grammar the CLI, help and completion read; a list that depends on the open document makes that grammar stateful and the CLI unable to answer it (`G1`, `G4`). | none |
+| D17 | A product `UserIO` subclass carrying the forms | `UserIO` is the host's input channel, not a per-product type; the application creates it, so a product would have to replace the shell to reach it, and two products could not coexist (`G5`, `G7`). | none |
+| D18 | A form registered per document type as well as per command | The form already receives the target and can branch; a second key would be a second lookup rule with no consumer (`G8`). | none |
+| D19 | A form that validates its own fields | A second refusal path with its own wording, and a rule the declaration already states; the one validator is what makes a click and a script agree (`G1`, `G4`). | none |
+### 6.14 A request's declaration used after the read
+
+- How it fails: the form stores the `std::span` instead of copying the sets, and reads freed memory when it rebuilds its rows later.
+- How to detect it: a form that rebuilds on a set change after the collector returned; a sanitizer build catches it.
+- How to prevent it: copy at construction (C18).
+
+### 6.15 A form that supplies what it never showed
+
+- How it fails: the form computes a value itself (the selected link as the parent, an axis it reasoned about) and sends `--parent <x>`; the user never saw the choice, the CLI cannot reproduce the call, and a later change to the command's rule leaves two answers.
+- How to detect it: the form's code constructs `CommandArguments` from values no row displays; the canonical record names a parameter the request's `sets` no form field carried.
+- How to prevent it: an absent parameter is sent as absent (C16); the form's row may NAME the rule in its placeholder and prefill a choice the user CAN change, which is the difference between presenting a default and inventing one.
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -480,6 +557,7 @@ Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cp
 | T11 | error classification | `InvalidInvocationsNeverCreateACommand` (no instance, no history entry, no event), `CliApplicationTest.MalformedCommandLineIsAUsageError` (CLI exit 2) |
 | T12 | instance entry | `InstanceEntryBypassesValidationAndFillsNoDefaults` (empty record, no defaults; the warning is in the log) |
 | T13 | help, completion and listing | usage contains every set and parameter; `--help` exits 0 in the CLI; `--list-commands` prints signatures; the completer suggests options and enum values (evidence: `CommandUsageIsGeneratedFromTheCachedDeclaration`, `HelpTokenAnswersTheUsageWithoutRunningTheCommand`, `HelpLineAnswersTheUsageOrTheIndex`, `HelpPathsNeverInstantiateACommand`, `CliApplicationTest.CommandHelpIsSuccess`, `CliApplicationTest.CommandListPrintsGeneratedUsage`, `CommandCompleterTest.*`, `UserIOTest.HelpAnswersTheGeneratedUsageOnTheConsole`) |
+| T19 | Product input forms | a registered form replaces the generated one and its answer reaches the collector, the request's target reaches the form unchanged; a factory that declines falls back to the generated dialog; a form is asked for a command with an empty declaration; a duplicate row and an empty name/null factory are refused and unregistering restores the fallback (evidence: `CommandInputFormRegistryTest.ADuplicateIsRefusedAndUnregisterRestoresTheFallback`, `GuiTest.ARegisteredFormAnswersThroughTheCollectorAndSeesTheTarget`, `GuiTest.AFallingBackFactoryUsesTheGeneratedForm`, `GuiTest.AFormIsAskedForACommandWithoutADeclaration`; `robotstudio`'s `AddLinkForm` is the worked consumer) |
 | T14 | child arguments | `executeChild(name, args)` joins the parent chain; the parent reads the result; a child's `InvalidArguments` stops the composition (evidence: `ChildTypedValuesValidateAgainstTheChildDeclaration`, `ChildTokenArgumentsAreParsedLikeTheTextEntry`, `ChildInvalidArgumentsReachesTheParentUnchanged`, `ChildRunsUnderItsOwnNameInHistoryAndEvents`, `TypedChildNestingIsBoundedByTheChainBudget`) |
 | T15 | canonical round-trip | `TypedValuesReachTheCommandThroughTheSameValidator`, `TheCanonicalRecordReplaysToTheSameValues` |
 | T16 | command line bound | a line of 8192 characters runs and 8193 answers `InvalidArguments`; a typed carrier whose value spellings sum to the bound behaves the same; an undeclared command is covered; the refused call builds no instance, fires no event and enters no history (evidence: `TheCommandLineBoundIsExact`, `ATypedCallObeysTheSameBound`, `AnUndeclaredCommandAlsoObeysTheCommandLineBound`, `AnOverLongCommandLineIsRefusedBeforeTheCommandExists`) |
@@ -490,12 +568,12 @@ Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cp
 
 ### 9.1 Current status
 
-F1-F4 (tokenising, the carrier, history/events, the text entry), the declared model F7-F10, F12, generated help and completion F11, child arguments F13, the command-line length bound F14, declared outputs F15 and the GUI parameter form F16 are in the tree; `test_createbox` is the first consumer of a declaration and its hand parser is gone, the demo parent `test_nested_progress` runs `test_nested_child` with a typed `steps` value and reads the child's declared `steps_completed`, the console host is the first HOST consumer: it prints every declared output with the result (`app-vntest-cli.md` F5, T27), and a GUI command item reaches the same values through the generated form (`meshstudio`'s ribbon, `.ai/design/meshstudio.md` F9); that form is now a modeless collector reached through `UserIO::readInputAsync()` (ADR-2026-12-01) (T1, T2, T3, T5, T6, T7, T8 closed). `executeChild(name)` and `executeChild(name, args)` validate through the same funnel and never prompt.
+F1-F4 (tokenising, the carrier, history/events, the text entry), the declared model F7-F10, F12, generated help and completion F11, child arguments F13, the command-line length bound F14, declared outputs F15 and the GUI parameter form F16 are in the tree; `test_createbox` is the first consumer of a declaration and its hand parser is gone, the demo parent `test_nested_progress` runs `test_nested_child` with a typed `steps` value and reads the child's declared `steps_completed`, the console host is the first HOST consumer: it prints every declared output with the result (`app-vntest-cli.md` F5, T27), and a GUI command item reaches the same values through the generated form (`meshstudio`'s ribbon, `.ai/design/meshstudio.md` F9); that form is now a modeless collector reached through `UserIO::readInputAsync()` (ADR-2026-12-01) (T1, T2, T3, T5, T6, T7, T8 closed). A product registers its own form when a command's input depends on the open document (`F17`: `CommandInputRequest`, `gui::CommandInputForm`, `gui::CommandInputFormRegistry`; `robotstudio`'s `add_link` is the worked consumer), and the collector prefers it over the generated dialog (T19 closed). `executeChild(name)` and `executeChild(name, args)` validate through the same funnel and never prompt.
 
 ### 9.2 Known gaps and backlog
 
 - A text pipeline (T9) is backlog with its own trigger: the declared outputs of F15 are its prerequisite, and a listing or `--json` rendering of an output declaration arrives with that consumer. Object parameters (T4) are a separate item this page does not design.
-- The delegation of a command's whole input to the host-abstracted `UserIO::readInputAsync()` (2.11) is now complete on the visual side as well: the GUI item awaits it, and the generated form is modeless, owned by `VisualUserIO`, and cancelled through the same single interaction slot as console reads. What is still absent is a product-supplied editor (a per-command panel richer than the generated form) and unifying the generated form onto the `InputBox` multi-field engine - both are backlog items. The first is designed, not landed: `../research/appfw-command-input-forms-2026-12-08.md` (`CommandInputRequest`, `CommandInputForm`, `CommandInputFormRegistry`), whose mechanism folds into this page when it lands. A pick-in-view producer for `Point3d` was considered in ADR-2026-12-01 but has no trigger in the tree, so it is not a backlog item.
+- The delegation of a command's whole input to the host-abstracted `UserIO::readInputAsync()` (2.11) is now complete on the visual side as well: the GUI item awaits it, and the generated form is modeless, owned by `VisualUserIO`, and cancelled through the same single interaction slot as console reads. A product-supplied editor (a per-command panel richer than the generated form) is now F17 and landed: the product registers a `gui::CommandInputForm`, the collector prefers it, and the panel still answers `CommandArguments` for the one validator. What is still absent is unifying the generated form onto the `InputBox` multi-field engine - a backlog item. A pick-in-view producer for `Point3d` was considered in ADR-2026-12-01 but has no trigger in the tree, so it is not a backlog item.
 - The interactive prompt path has no automated test: the host creates its own `UserIO` (the base constructor initialises before a subclass override can take effect), so a scripted one needs a seam that does not exist yet; the console cases above stay the record (T10), and the prompt-answer half of F14's bound shares that gap.
 
 ### 9.3 Compatibility and migration
@@ -506,12 +584,18 @@ Adding the `parameterSets()` virtual and changing the `CommandArguments` / `Comm
 
 The declaration's operations (`selectParameterSet`, `CommandArgumentReading`, `checkArguments`, `commandUsageText`) left the SDK headers for the private `CommandGrammar.hpp` (2.19): no layout and no exported name changed, so a plugin binary loads unchanged, and a plugin that called one of them - none in the tree - would no longer compile. The public half was split by domain in the same batch - `CommandDeclaration.hpp` (2.19), `CommandAvailability.hpp` (2.20) and `Command.hpp` for the operation - which moves declarations between headers and changes no layout, so the plugin ABI revision stays **19u**.
 
+Product input forms (`F17`) append `readInputAsync(const CommandInputRequest&)` to the `UserIO` vtable and rebase `CommandParameterDialog` onto `gui::CommandInputForm`, which changes that class' vtable and layout: the plugin ABI is **29u**, so every plugin is rebuilt before it loads. The request overload is appended after every earlier virtual (`hasPendingInput()` included), so the slots an older host already used keep their indices and its three-parameter override still answers. `CommandInputRequest`, `gui::CommandInputForm` and `gui::CommandInputFormRegistry` are new SDK types; `GuiApplication::commandInputFormRegistry()` and `CommandManager::canonicalName()` are non-virtual additions, so nothing a plugin compiles changes layout.
+
 ## 10. References
 
 ### 10.1 Code
+- `src/fw/appfw/sdk/vine/appfw/CommandInputRequest.hpp` (the collection request and its two includes)
+- `src/fw/appfw/sdk/vine/appfw/gui/CommandInputForm.hpp`, `src/fw/appfw/src/gui/CommandInputForm.cpp` (the form base)
+- `src/fw/appfw/sdk/vine/appfw/gui/CommandInputFormRegistry.hpp`, `src/fw/appfw/src/gui/CommandInputFormRegistry.cpp` (the host table)
 
 - `src/fw/appfw/sdk/vine/appfw/CommandArguments.hpp`, `src/fw/appfw/src/CommandArguments.cpp`
-- `src/fw/appfw/sdk/vine/appfw/Command.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandDeclaration.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandAvailability.hpp`, `src/fw/appfw/src/CommandAvailability.cpp`, `src/fw/appfw/src/CommandGrammar.hpp`, `src/fw/appfw/src/CommandGrammar.cpp`, `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `src/fw/appfw/src/CommandManager.cpp`
+- `src/fw/appfw/sdk/vine/appfw/Command.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandDeclaration.hpp`, `src/fw/appfw/sd
+- `src/apps/robotstudio/plugins/robotstudio/src/forms/AddLinkForm.hpp`, `src/apps/robotstudio/plugins/robotstudio/src/forms/AddLinkForm.cpp` (the first product form)k/vine/appfw/CommandAvailability.hpp`, `src/fw/appfw/src/CommandAvailability.cpp`, `src/fw/appfw/src/CommandGrammar.hpp`, `src/fw/appfw/src/CommandGrammar.cpp`, `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `src/fw/appfw/src/CommandManager.cpp`
 - `src/fw/appfw/src/cli/CliApplication.cpp` (exit-code mapping), `src/fw/appfw/src/cli/CliOutput.cpp` (the listing's usage row), `src/fw/appfw/src/gui/VisualUserIO.cpp` (console dispatch)
 - `src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp`, `src/fw/appfw/src/gui/CommandCompleter.hpp` (the popup and its declaration-driven word completion)
 - `src/apps/vntest/plugins/test_plugin/src/commands/TestCreateBoxCommand.cpp` (the first consumer of a declaration)

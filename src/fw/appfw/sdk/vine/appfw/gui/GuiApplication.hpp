@@ -11,6 +11,7 @@ class MainWindow;
 class BootSplash;
 class Window;
 class DocumentViewRegistry;
+class CommandInputFormRegistry;
 class CentralDocumentHost;
 class ProgressPresenter;
 
@@ -94,6 +95,21 @@ class VN_APPFW_API GuiApplication : public Application {
      * @return The registry, owned by this application; never null for a constructed GuiApplication.
      */
     raw_ptr<DocumentViewRegistry> viewRegistry() const;
+
+    /**
+     * @brief Returns the input-form table: which command's input a product presents with its own form.
+     *
+     * @details
+     * - GUI-ONLY, like the view registry: a form is a UIElement, so a headless Application has none rather than an empty
+     *   table nobody could fill. A product registers a form for a command whose input depends on the dispatch target
+     *   (the open document); the visual collector prefers it over the generated form and falls back when none is
+     *   registered.
+     * - It exists before the user IO (`createUserIO()` binds it), so registration from a plugin's `load()` and the
+     *   collector's lookup share one table.
+     *
+     * @return The registry, owned by this application; never null for a constructed GuiApplication.
+     */
+    raw_ptr<CommandInputFormRegistry> commandInputFormRegistry() const;
 
     /**
      * @brief Returns the host that shows the current document in the central client area.

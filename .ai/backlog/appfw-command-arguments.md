@@ -7,13 +7,7 @@ drives parsing, defaults and prompting for every carrier, a malformed invocation
 instead of `Failed`, and every result value is checked against the command's declaration before the result
 leaves the manager. What follows is what is still not in the tree.
 
-## 1. Actionable Now (No Trigger)
-
-| # | Item | What | Trigger | Source |
-|---|---|---|---|---|
-| T19 | Product-supplied command form | the mechanism designed in `../research/appfw-command-input-forms-2026-12-08.md`: `CommandInputRequest` (command, title, sets, dispatch target), `CommandInputForm` on a `CommandInputFormRegistry` the host owns, and a visual collector that prefers a registered form over the generated one - which still answers `CommandArguments` for the one validator. Trigger fired: `robotstudio`'s `add_link` needs a parent list from the open definition; implementation pending. | fired: a product command needs UI the declaration cannot express | `../research/appfw-command-input-forms-2026-12-08.md`, `../design/appfw-command-arguments.md` §2.11, §2.15 |
-
-## 2. Trigger-gated
+## 1. Trigger-gated
 
 | # | Item | What | Trigger | Source |
 |---|---|---|---|---|

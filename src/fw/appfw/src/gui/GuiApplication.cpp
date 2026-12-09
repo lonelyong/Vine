@@ -22,6 +22,7 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/BootSplash.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/CommandInputFormRegistry.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/ProgressPresenter.hpp>
@@ -76,6 +77,10 @@ void selectX11UnderWslg()
 VN_APPFWGUI_NS_BEGIN
 
 VN_OBJECT_META_IMPL(GuiApplication, Application)
+
+GuiApplicationData::GuiApplicationData()
+  : input_form_registry(std::make_unique<CommandInputFormRegistry>())
+{}
 
 GuiApplicationData::~GuiApplicationData() = default;
 
@@ -391,7 +396,14 @@ GuiApplication::~GuiApplication()
 
 UserIO* GuiApplication::createUserIO()
 {
-    return new VisualUserIO;
+    auto* io = new VisualUserIO;
+
+    // The form table is built with the application data, so it exists before this call and is bound once here: a product
+    // never binds one, and the collector (VisualUserIO) consults it before the generated form.
+    if (auto* d = static_cast<GuiApplicationData*>(dptr()); d->input_form_registry != nullptr) {
+        io->setCommandInputFormRegistry(d->input_form_registry.get());
+    }
+    return io;
 }
 
 void GuiApplication::createWindows(const SplashConfig& splash)
@@ -550,6 +562,12 @@ raw_ptr<DocumentViewRegistry> GuiApplication::viewRegistry() const
 {
     const auto* d = static_cast<const GuiApplicationData*>(dptr());
     return d->view_registry.get();
+}
+
+raw_ptr<CommandInputFormRegistry> GuiApplication::commandInputFormRegistry() const
+{
+    const auto* d = static_cast<const GuiApplicationData*>(dptr());
+    return d->input_form_registry.get();
 }
 
 raw_ptr<CentralDocumentHost> GuiApplication::centralDocumentHost() const

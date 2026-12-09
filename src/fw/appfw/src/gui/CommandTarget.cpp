@@ -5,10 +5,13 @@
 #include <vector>
 
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/CommandInputFormRegistry.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/async/DetachedTask.hpp>
 
 VN_APPFWGUI_NS_BEGIN
@@ -64,6 +67,17 @@ std::optional<UiDispatch> beginUiDispatch(const String& command)
     return UiDispatch{ manager, io };
 }
 
+/**
+ * @brief Returns the host's input-form table, or null when this is not a GUI application.
+ *
+ * @return The registry (borrowed), or null.
+ */
+vn::appfw::gui::CommandInputFormRegistry* inputFormRegistry()
+{
+    auto* app = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current());
+    return app != nullptr ? app->commandInputFormRegistry() : nullptr;
+}
+
 } // namespace
 
 void executeCommandFromUi(const String& command)
@@ -77,26 +91,51 @@ void executeCommandFromUi(const String& command)
 
     const vn::appfw::CommandTarget target = resolveCommandTarget(MainWindow::current());
 
-    // The declaration is read without instantiating the command (R9 of appfw-command-arguments.md), and an
-    // unregistered name keeps the old path so dispatch reports it instead of this function staying silent.
-    std::optional<std::vector<vn::appfw::CommandParameterSet>> sets = manager->commandParameters(command);
-    if (!sets.has_value() || sets->empty()) {
+    // Resolve the canonical name once: the form table is keyed by it, and the surface may have named an alias.
+    const std::optional<String> canonical = manager->canonicalName(command);
+    if (!canonical.has_value()) {
+        // An unregistered name keeps the old path so dispatch reports it instead of this function staying silent.
         manager->executeDetached(command, target);
         return;
     }
 
-    // One collector for every host: the visual I/O opens its modeless form, a console host prompts item by item.
-    // This entry does not build a form or run a nested event loop, so the click returns while the user fills it in.
-    const String title = manager->commandDescription(command).value_or(command);
+    // The declaration is read without instantiating the command (R9 of appfw-command-arguments.md).
+    std::optional<std::vector<vn::appfw::CommandParameterSet>> sets = manager->commandParameters(*canonical);
+    const bool has_declaration = sets.has_value() && !sets->empty();
+
+    // A product form may exist for a command with NO declaration (the product decided what to ask). A command with
+    // neither a declaration nor a form is dispatched directly, which is the fast path for a parameterless command.
+    bool has_form = false;
+    if (auto* forms = inputFormRegistry(); forms != nullptr) {
+        has_form = forms->hasForm(*canonical);
+    }
+    if (!has_declaration && !has_form) {
+        manager->executeDetached(*canonical, target);
+        return;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> declaration =
+      has_declaration ? std::move(*sets) : std::vector<vn::appfw::CommandParameterSet>{};
+    const String title = manager->commandDescription(*canonical).value_or(*canonical);
+
+    // One collector for every host: the visual I/O prefers a registered product form and falls back to the generated
+    // dialog; a console host prompts item by item. The request carries the dispatch TARGET, so a form that reads the
+    // open document presents the same subject the dispatch acts on. This entry builds no form, so the click returns.
     [](vn::appfw::UserIO* user_io, vn::appfw::CommandManager* commands, String name, String prompt,
        vn::appfw::CommandTarget where, std::vector<vn::appfw::CommandParameterSet> declaration) -> vn::async::DetachedTask {
-        const auto arguments = co_await user_io->readInputAsync(name, prompt, declaration);
+        vn::appfw::CommandInputRequest request;
+        request.command = name;
+        request.title   = prompt;
+        request.sets    = declaration;
+        request.target  = where;
+
+        const auto arguments = co_await user_io->readInputAsync(request);
         if (!arguments.has_value()) {
             // Cancelled, or another read already owns the interaction slot: an empty call is not what the user meant.
             co_return;
         }
         commands->executeDetached(name, *arguments, where);
-    }(io, manager, command, title, target, std::move(*sets));
+    }(io, manager, *canonical, title, target, std::move(declaration));
 }
 
 void executeCommandFromUi(const String& command, const CommandArguments& values)

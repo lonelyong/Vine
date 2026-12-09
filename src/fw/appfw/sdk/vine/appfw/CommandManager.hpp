@@ -875,6 +875,20 @@ class VN_APPFW_API CommandManager {
     std::optional<std::vector<CommandParameterSet>> commandParameters(const String& name) const;
 
     /**
+     * @brief Resolves a name (a command's or an alias's) to the canonical command name it runs.
+     *
+     * @details
+     * - Aliases resolve like the execution entry points do, so a table keyed by "which command" - the GUI's input-form
+     *   registry, above all - can be keyed by one spelling while the user may click any of them.
+     * - This is a read of the registration cache, the same family as commandDescription(): it never instantiates a
+     *   command. A name that resolves to nothing answers nullopt.
+     *
+     * @param name Command or alias name.
+     * @return The canonical name, or std::nullopt when the name does not resolve to a registered command.
+     */
+    std::optional<String> canonicalName(const String& name) const;
+
+    /**
      * @brief Generates the usage text of a command from its declaration, read from the registration cache.
      *
      * @details

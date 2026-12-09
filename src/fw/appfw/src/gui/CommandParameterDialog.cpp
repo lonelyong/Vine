@@ -381,7 +381,7 @@ bool readRow(const ParameterRow& row, bool& provided, CommandValue& value, QStri
 
 } // namespace
 
-VN_OBJECT_META_IMPL(CommandParameterDialog, Window)
+VN_OBJECT_META_IMPL(CommandParameterDialog, CommandInputForm)
 
 struct CommandParameterDialog::Impl : public WindowData {
     std::vector<CommandParameterSet> sets;
@@ -401,7 +401,7 @@ struct CommandParameterDialog::Impl : public WindowData {
 };
 
 CommandParameterDialog::CommandParameterDialog(Window* owner)
-  : Window(new Impl(), new QDialog(owner != nullptr ? owner->impl<QWidget>() : nullptr))
+  : CommandInputForm(new Impl(), new QDialog(owner != nullptr ? owner->impl<QWidget>() : nullptr))
 {
     auto* root = impl<QDialog>();
     root->setWindowTitle(translate("appfw", "Parameters"));

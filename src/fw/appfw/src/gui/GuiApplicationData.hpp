@@ -16,11 +16,16 @@ VN_APPFWGUI_NS_BEGIN
 class BootSplash;
 class MainWindow;
 class DocumentViewRegistry;
+class CommandInputFormRegistry;
 class CentralDocumentHost;
 class ProgressPresenter;
 
 struct GuiApplicationData : public ApplicationData {
-    GuiApplicationData()  = default;
+    /**
+     * @brief Defined in GuiApplication.cpp: it builds the framework's host tables and destroys the widgets below,
+     *        whose types this header only forward-declares.
+     */
+    GuiApplicationData();
     /**
      * @brief Defined in GuiApplication.cpp: it destroys the widgets below, whose types this header only forward-declares.
      */
@@ -36,6 +41,10 @@ struct GuiApplicationData : public ApplicationData {
 
     /// Which view presents which document type. GUI-only: a view is a UIElement, so a headless run has no views at all.
     std::unique_ptr<DocumentViewRegistry> view_registry;
+
+    /// Which command's input a product presents with its own form. Built with the application data (before the user IO,
+    /// which binds it), so a form can be registered from a plugin's load() and consulted by the collector.
+    std::unique_ptr<CommandInputFormRegistry> input_form_registry;
 
     /// Shows the current document in the central client area (see CentralDocumentHost). Created with the registry.
     std::unique_ptr<CentralDocumentHost> central_host;

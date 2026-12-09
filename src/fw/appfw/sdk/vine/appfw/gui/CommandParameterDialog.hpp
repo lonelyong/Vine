@@ -8,7 +8,7 @@
 
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
-#include <vine/appfw/gui/Window.hpp>
+#include <vine/appfw/gui/CommandInputForm.hpp>
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -36,18 +36,10 @@ VN_APPFWGUI_NS_BEGIN
  *
  * @note Application (GUI) thread only. The form holds no command state and never dispatches anything.
  */
-class VN_APPFW_API CommandParameterDialog : public Window {
+class VN_APPFW_API CommandParameterDialog : public CommandInputForm {
     VN_OBJECT_META_DECL;
 
   public:
-    /**
-     * @brief Called once with the answer, on the application thread.
-     *
-     * @details `std::nullopt` means the user cancelled or closed the form; empty `CommandArguments` is a real answer
-     *          (a declaration with no parameters has nothing to ask, yet the command still runs).
-     */
-    using AnswerHandler = std::function<void(std::optional<CommandArguments>)>;
-
     /**
      * @brief Constructs an empty form.
      *
@@ -86,7 +78,7 @@ class VN_APPFW_API CommandParameterDialog : public Window {
      *
      * @param handler Called once with the arguments to dispatch, or `std::nullopt` when the user cancelled.
      */
-    void askModeless(AnswerHandler handler);
+    void askModeless(AnswerHandler handler) override;
 
   private:
     void rebuild();
