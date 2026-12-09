@@ -873,6 +873,8 @@ TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)
     spec.axis                        = { 0.0, 0.0, 1.0 };
     spec.lower                       = -2.0;
     spec.upper                       = 2.0;
+    spec.velocity_limit              = 1.25;
+    spec.acceleration_limit          = 2.5;
     spec.offset                      = { 1.0, 2.0, 3.0 };
     spec.rotation                    = { 10.0, 20.0, 30.0 };
 
@@ -886,6 +888,8 @@ TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)
     EXPECT_NEAR(1.0, written.axis.z, 1.0e-12);
     EXPECT_DOUBLE_EQ(-2.0, written.lower);
     EXPECT_DOUBLE_EQ(2.0, written.upper);
+    EXPECT_DOUBLE_EQ(1.25, written.velocity_limit);
+    EXPECT_DOUBLE_EQ(2.5, written.acceleration_limit);
     EXPECT_NEAR(1.0, written.offset.x, 1.0e-9);
     EXPECT_NEAR(2.0, written.offset.y, 1.0e-9);
     EXPECT_NEAR(3.0, written.offset.z, 1.0e-9);

@@ -459,9 +459,11 @@ JointSpec jointSpec(const vn::robotics::workcell::Joint& joint)
     JointSpec spec;
     if (!joint.dofInfos().empty()) {
         const vn::robotics::kinematics::DofInfo& dof = joint.dofInfos().front();
-        spec.axis  = dof.axis;
-        spec.lower = dof.lower;
-        spec.upper = dof.upper;
+        spec.axis               = dof.axis;
+        spec.lower              = dof.lower;
+        spec.upper              = dof.upper;
+        spec.velocity_limit     = dof.velocity_limit;
+        spec.acceleration_limit = dof.acceleration_limit;
     }
     const vn::math::Isometry3d pose = joint.fixedTransform();
     spec.offset   = { pose.translation.x, pose.translation.y, pose.translation.z };
@@ -471,7 +473,8 @@ JointSpec jointSpec(const vn::robotics::workcell::Joint& joint)
 
 DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::String& joint_name, const JointSpec& spec)
 {
-    if (!isFinite(spec.axis) || !isFinite(spec.offset) || !isFinite(spec.rotation) || !isFinite(spec.lower) || !isFinite(spec.upper)) {
+    if (!isFinite(spec.axis) || !isFinite(spec.offset) || !isFinite(spec.rotation) || !isFinite(spec.lower) || !isFinite(spec.upper) ||
+        !isFinite(spec.velocity_limit) || !isFinite(spec.acceleration_limit)) {
         return refuse(vn::String(u8"the joint state is not a finite value"));
     }
 
@@ -496,6 +499,8 @@ DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::
         dofs.front().axis  = spec.axis.normalized();
         dofs.front().lower = std::min(spec.lower, spec.upper);
         dofs.front().upper = std::max(spec.lower, spec.upper);
+        dofs.front().velocity_limit     = spec.velocity_limit;
+        dofs.front().acceleration_limit = spec.acceleration_limit;
     }
 
     const vn::math::Isometry3d current_pose = joint->fixedTransform();
@@ -505,7 +510,9 @@ DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::
     if (dofs.size() == 1) {
         const vn::robotics::kinematics::DofInfo& old = joint->dofInfos().front();
         changed = changed || !old.axis.isEqual(dofs.front().axis, detail::kPoseEpsilon) ||
-                  old.lower != dofs.front().lower || old.upper != dofs.front().upper;
+                  old.lower != dofs.front().lower || old.upper != dofs.front().upper ||
+                  old.velocity_limit != dofs.front().velocity_limit ||
+                  old.acceleration_limit != dofs.front().acceleration_limit;
     }
     if (!changed) {
         return draft.unchanged();

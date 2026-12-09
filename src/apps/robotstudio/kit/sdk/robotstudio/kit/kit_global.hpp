@@ -29,7 +29,10 @@
  *   shape and placement in two slots, and a stored shape's dimensions are read on its own row.
  * - 6u added `SceneSummary::coordinate_count`: a workcell now holds three kinds of object (device, rigid object,
  *   coordinate), and `rigid_count` states one kind, so the count of a coordinate needed its own field.
+ * - 7u added `JointSpec::velocity_limit` / `acceleration_limit`: the model's `DofInfo` already carried the two
+ *   per-degree-of-freedom dynamic limits, but the edit that states a joint could not carry them, so an editor had no
+ *   way to read or write them.
  * - The package's `RobotStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number states
  *   the binary contract a plugin and its host share.
  */
-#define ROBOTSTUDIO_KIT_ABI_VERSION 6u
+#define ROBOTSTUDIO_KIT_ABI_VERSION 7u

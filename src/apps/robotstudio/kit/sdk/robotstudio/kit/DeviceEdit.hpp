@@ -106,6 +106,9 @@ struct ROBOTSTUDIO_KIT_API DefinitionEdit {
  *   `lower >= upper` is the model's sentinel for an unbounded joint, so an untouched pair stays (0, 0) and is unbounded.
  *   An INVERTED pair (`lower > upper`) is the same interval read backwards and the edit stores it ordered, so (0, 0) is
  *   the only spelling of "unbounded".
+ * - `velocity_limit` / `acceleration_limit` are the degree of freedom's dynamic limits in the variable's own unit per
+ *   second (and per second squared); zero is the model's "unset", the same sentinel `DofInfo` states. They describe a
+ *   movable joint only: a fixed joint carries no degree of freedom and ignores them.
  * - `offset` and `rotation` are the joint's fixed transform in its parent link's base frame: `offset` in millimetres, and
  *   `rotation` in degrees as extrinsic XYZ (the UI's X / Y / Z rotation fields, applied X first).
  * - A fixed joint has no degree of freedom: its axis and limits are ignored, its pose is still editable.
@@ -117,6 +120,10 @@ struct ROBOTSTUDIO_KIT_API JointSpec {
     double lower{ 0.0 };
     /// Upper limit in the variable's unit.
     double upper{ 0.0 };
+    /// Maximum velocity in the variable's unit per second; 0 means unset.
+    double velocity_limit{ 0.0 };
+    /// Maximum acceleration in the variable's unit per second squared; 0 means unset.
+    double acceleration_limit{ 0.0 };
     /// Joint placement in the parent link's base frame, millimetres.
     vn::math::Vec3d offset{ 0.0, 0.0, 0.0 };
     /// Joint orientation in the parent link's base frame, degrees, extrinsic XYZ.
@@ -156,7 +163,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit addLink(const vn::robotics::workcell::Device&
 ROBOTSTUDIO_KIT_API JointSpec jointSpec(const vn::robotics::workcell::Joint& joint);
 
 /**
- * @brief Replaces one joint's axis, limits and fixed transform in a complete new definition.
+ * @brief Replaces one joint's axis, travel limits, dynamic limits and fixed transform in a complete new definition.
  *
  * @details
  * - The same rule as `addLink()`: the live definition is cloned, the edit is validated, and only a complete valid
