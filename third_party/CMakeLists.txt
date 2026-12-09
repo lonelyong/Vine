@@ -5,6 +5,7 @@ endif()
 add_subdirectory(argparse)
 add_subdirectory(boolinq)
 add_subdirectory(exprtk)
+add_subdirectory(magic_enum)
 add_subdirectory(DockingPanes)
 # QWindowKit is added BEFORE SARibbon because the ribbon's frameless title bar is built
 # on it (SARIBBON_USE_3RDPARTY_FRAMELESSHELPER, stated in SARibbon/CMakeLists.txt): the
